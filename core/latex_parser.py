@@ -432,6 +432,20 @@ def scan_annotations(
     comments. ``tokens``/``citations`` let a caller that needs only one skip the
     other's argument parsing.
     """
+    if _native is not None:
+        raw_tokens, raw_citations = _native.scan_annotations(text, tokens, citations)
+        return AnnotationSpans(
+            tokens=tuple(
+                {"kind": kind, "key": key, "start": start, "end": end,
+                 "command_start": command_start}
+                for kind, key, start, end, command_start in raw_tokens
+            ),
+            citations=tuple(
+                {"kind": "citation", "key": key, "start": start, "end": end,
+                 "command_start": command_start, "line": line, "column": column}
+                for key, start, end, command_start, line, column in raw_citations
+            ),
+        )
     found_tokens: list[LatexToken] = []
     found_citations: list[LatexOccurrence] = []
     length = len(text)

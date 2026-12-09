@@ -8,10 +8,12 @@
 //! string indices.  Internally everything works on bytes: every delimiter is
 //! ASCII, and UTF-8 continuation bytes are never equal to ASCII.
 
+pub mod annotations;
+
 use pq_latex_commands::CommandTables;
 
 /// Whether the byte at `position` has an odd number of backslashes before it.
-fn escaped_at_byte(bytes: &[u8], position: usize) -> bool {
+pub(crate) fn escaped_at_byte(bytes: &[u8], position: usize) -> bool {
     let mut slashes = 0usize;
     let mut pos = position;
     while pos > 0 && bytes[pos - 1] == b'\\' {
@@ -31,19 +33,19 @@ pub fn is_latex_escaped(text: &str, position: usize) -> bool {
 const LITERAL_ARG_COMMANDS: &[&str] = &["url", "path", "href"];
 
 /// Byte offset for a character index (clamped to the end).
-fn byte_at(text: &str, char_index: usize) -> usize {
+pub(crate) fn byte_at(text: &str, char_index: usize) -> usize {
     text.char_indices()
         .nth(char_index)
         .map_or(text.len(), |(byte, _)| byte)
 }
 
 /// Character index for a byte offset on a char boundary.
-fn char_at(text: &str, byte: usize) -> usize {
+pub(crate) fn char_at(text: &str, byte: usize) -> usize {
     text[..byte].chars().count()
 }
 
 /// Scan `\name` at `pos` (a backslash). Returns `(end, name)`.
-fn command_name(text: &str, pos: usize) -> Option<(usize, &str)> {
+pub(crate) fn command_name(text: &str, pos: usize) -> Option<(usize, &str)> {
     let bytes = text.as_bytes();
     let mut i = pos + 1;
     if i >= bytes.len() || !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'@') {
@@ -57,7 +59,7 @@ fn command_name(text: &str, pos: usize) -> Option<(usize, &str)> {
 }
 
 /// Matching `}` for a literal group, with `%` treated as text.
-fn literal_group_end(text: &str, start: usize) -> Option<usize> {
+pub(crate) fn literal_group_end(text: &str, start: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     if start >= bytes.len() || bytes[start] != b'{' {
         return None;
@@ -255,9 +257,21 @@ pub fn strip_latex_comments(text: &str) -> String {
 ///
 /// The opening and closing delimiters are excluded; `end` is exclusive.
 pub fn read_latex_group(text: &str, start: usize, opening: char) -> Option<(usize, usize)> {
-    let start_byte = byte_at(text, start);
+    let (content_start_byte, content_end_byte) =
+        group_span_bytes(text, byte_at(text, start), opening as u8)?;
+    Some((
+        char_at(text, content_start_byte),
+        char_at(text, content_end_byte),
+    ))
+}
+
+/// Byte-based balanced-group reader: content span (delimiters excluded).
+pub(crate) fn group_span_bytes(
+    text: &str,
+    start_byte: usize,
+    opening: u8,
+) -> Option<(usize, usize)> {
     let bytes = text.as_bytes();
-    let opening = opening as u8;
     let closing = if opening == b'{' { b'}' } else { b']' };
     let length = bytes.len();
     if start_byte >= length || bytes[start_byte] != opening {
@@ -271,7 +285,7 @@ pub fn read_latex_group(text: &str, start: usize, opening: char) -> Option<(usiz
     {
         let inner = &bytes[start_byte + 1..end];
         if !inner.contains(&opening) && !inner.contains(&b'\\') && !inner.contains(&b'%') {
-            return Some((start + 1, char_at(text, end)));
+            return Some((start_byte + 1, end));
         }
     }
     let mut depth = 1i32;
@@ -293,7 +307,7 @@ pub fn read_latex_group(text: &str, start: usize, opening: char) -> Option<(usiz
         } else if bytes[index] == closing {
             depth -= 1;
             if depth == 0 {
-                return Some((start + 1, char_at(text, index)));
+                return Some((start_byte + 1, index));
             }
         }
         index += 1;

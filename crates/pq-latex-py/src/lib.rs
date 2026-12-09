@@ -81,6 +81,8 @@ fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mask_latex_comments, m)?)?;
     m.add_function(wrap_pyfunction!(strip_latex_comments, m)?)?;
     m.add_function(wrap_pyfunction!(read_latex_group, m)?)?;
+    m.add_function(wrap_pyfunction!(command_sets, m)?)?;
+    m.add_function(wrap_pyfunction!(scan_annotations, m)?)?;
     Ok(())
 }
 
@@ -106,4 +108,40 @@ fn strip_latex_comments(text: &str) -> String {
 #[pyfunction]
 fn read_latex_group(text: &str, start: usize, opening: char) -> Option<(usize, usize)> {
     pq_latex::read_latex_group(text, start, opening)
+}
+
+/// The command sets shared with the Python module (for the drift test).
+#[pyfunction]
+fn command_sets() -> Vec<(&'static str, Vec<&'static str>)> {
+    pq_latex::annotations::command_sets()
+        .iter()
+        .map(|(name, entries)| (*name, entries.to_vec()))
+        .collect()
+}
+
+/// One token: `(kind, key, start, end, command_start)`.
+type PyToken = (&'static str, String, usize, usize, usize);
+/// One citation: `(key, start, end, command_start, line, column)`.
+type PyCitation = (String, usize, usize, usize, usize, usize);
+
+/// Scan labels, references and citations: `(tokens, citations)`.
+#[pyfunction]
+fn scan_annotations(
+    text: &str,
+    tokens: bool,
+    citations: bool,
+) -> (Vec<PyToken>, Vec<PyCitation>) {
+    let spans = pq_latex::annotations::scan_annotations(text, tokens, citations);
+    (
+        spans
+            .tokens
+            .into_iter()
+            .map(|t| (t.kind, t.key, t.start, t.end, t.command_start))
+            .collect(),
+        spans
+            .citations
+            .into_iter()
+            .map(|c| (c.key, c.start, c.end, c.command_start, c.line, c.column))
+            .collect(),
+    )
 }

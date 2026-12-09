@@ -99,3 +99,65 @@ def test_fuzz_matches_python():
     rng = random.Random(20261209)
     for _ in range(200):
         _compare(_random_latex(rng))
+
+
+# ── scan_annotations ─────────────────────────────────────────────────────────
+
+def test_command_sets_match_python():
+    sets = dict(rust.command_sets())
+    assert set(sets["label"]) == latex_parser._LABEL_COMMANDS
+    assert set(sets["reference"]) == latex_parser._REFERENCE_COMMANDS
+    assert set(sets["multi_reference"]) == latex_parser._MULTI_REFERENCE_COMMANDS
+    assert set(sets["opaque_group"]) == latex_parser._OPAQUE_GROUP_COMMANDS
+    assert set(sets["verbatim"]) == latex_parser._VERBATIM_COMMANDS
+    assert set(sets["opaque_environments"]) == latex_parser._OPAQUE_ENVIRONMENTS
+    assert set(sets["citation"]) == latex_parser._CITATION_COMMANDS
+
+
+def _annotation_summary(spans):
+    return (
+        [(t["kind"], t["key"], t["start"], t["end"], t["command_start"]) for t in spans.tokens],
+        [(c["key"], c["start"], c["end"], c["command_start"], c["line"], c["column"]) for c in spans.citations],
+    )
+
+
+ANNOTATION_CORPUS = [
+    "",
+    r"\label{a} \ref{b} \eqref{c} \cref{d,e} \crefrange{f}{g}",
+    r"\cite{x} \citep{y,z} \textcite{w} \parencites[a]{k}[b]{l,m}",
+    "% \\label{commented}\n\\label{real}",
+    r"\verb|\label{verb}| \url{http://x/\ref{y}} \href{http://x/%20}{t}",
+    "\\begin{verbatim}\n\\label{no}\n\\end{verbatim}\n\\label{yes}",
+    r"\hyperref[target,other]{text} \label{after}",
+    "àè\\label{città} 日本語 \\cite{chiave}",
+    r"\texttt{\label{inside}} \emph{x} \mbox{y}",
+    "\\\\label{escaped} \\\\% comment\n\\label{ok}",
+    "line1\nline2 \\cite{a}\nline3",
+    r"\begin{comment}\n\label{hidden}\n\end{comment}\label{visible}",
+    r"\mintinline{python}{x = \label{y}} \lstinline[opt]{z}",
+]
+
+
+@pytest.mark.parametrize("text", ANNOTATION_CORPUS, ids=range(len(ANNOTATION_CORPUS)))
+def test_scan_annotations_matches_python(text):
+    expected = _annotation_summary(latex_parser.scan_annotations(text))
+    actual = rust.scan_annotations(text, True, True)
+    assert (actual[0], actual[1]) == expected
+
+
+def test_scan_annotations_real_files_and_fuzz():
+    rng = random.Random(777)
+    texts = [
+        (ROOT / "core" / "latex_parser.py").read_text(encoding="utf-8"),
+        (ROOT / "MANUAL_IT.md").read_text(encoding="utf-8"),
+    ]
+    atoms = [
+        r"\label{", r"\ref{", r"\cite{", "\\", "%", "{", "}", ",", "\n", " ", "a",
+        r"\verb|", "|", r"\begin{verbatim}", r"\end{verbatim}", r"\url{", r"\hyperref[",
+    ]
+    for _ in range(300):
+        texts.append("".join(rng.choice(atoms) for _ in range(rng.randint(0, 50))))
+    for text in texts:
+        expected = _annotation_summary(latex_parser.scan_annotations(text))
+        actual = rust.scan_annotations(text, True, True)
+        assert (actual[0], actual[1]) == expected, text[:80]
