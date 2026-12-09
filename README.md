@@ -1,0 +1,99 @@
+# NotePadPQv2 — da NotePadPQ 2.3.0 a MIRAGGIO
+
+Questa cartella è il **punto di partenza della versione 3**: contiene lo snapshot
+completo del codice 2.3.0 (che resta la **specifica eseguibile** e l'**oracolo**) e
+la documentazione di progetto riscritta da zero.
+
+Non c'è ancora codice nuovo. C'è tutto il materiale per decidere *prima* cosa
+costruire, con quali numeri e in che ordine — e per non perdere nulla di ciò che
+esiste.
+
+## Regola numero zero
+
+**Il codice Python in questa cartella è la specifica.** I manuali descrivono il
+comportamento atteso, i test sono il contratto minimo. Quando codice, test e
+manuali divergono, non si sceglie: si segnala al maintainer.
+
+## Ordine di lettura
+
+| # | Documento | A cosa serve |
+|---|---|---|
+| 0 | [`miraggio.md`](miraggio.md) | Il piano strategico v2: requisiti, percorso, linguaggio come conseguenza |
+| 1 | [`docs/requisiti.md`](docs/requisiti.md) | Le quattro parole (veloce, sicura, leggera, completa) trasformate in numeri, condizioni e verifiche |
+| 2 | [`docs/decisioni.md`](docs/decisioni.md) | Cosa è reversibile e cosa no: dove va speso il budget di decisione |
+| 3 | [`docs/percorso.md`](docs/percorso.md) | Le fasi, i cancelli, i punti di uscita. Valore consegnabile in ogni fase |
+| 4 | [`docs/architettura.md`](docs/architettura.md) | Crate, confini, regola del C++ congelato, mappa requisito → componente |
+| 5 | [`docs/verifica.md`](docs/verifica.md) | Oracolo, test differenziali, fuzz, benchmark, definition of done |
+| 6 | [`docs/ledger.md`](docs/ledger.md) | Come si dimostra che "completa" è vera |
+| 7 | [`docs/divergenze.md`](docs/divergenze.md) | Politica per tutto ciò che *non* può coincidere con il Python |
+| 8 | [`miraggio-ai.md`](miraggio-ai.md) | **Il prompt operativo per l'agente**: leggilo per intero a ogni sessione |
+| 9 | [`docs/stato.md`](docs/stato.md) | Dove siamo, cosa è bloccato, cosa serve dal maintainer |
+| 10 | [`AGENTS.md`](AGENTS.md) | Riassunto in una pagina per agenti e per chi riprende dopo una pausa |
+
+I documenti storici (piano precedente e prompt v1) sono in
+[`docs/storico/`](docs/storico/), **non modificati**: servono come traccia delle
+decisioni già prese e come fonte di dettagli tecnici validi (la mappa del codice,
+le ricette di traduzione).
+
+## Cosa c'è in questa cartella
+
+```
+NotePadPQv2/
+├── miraggio.md           piano strategico v2
+├── miraggio-ai.md        prompt operativo per l'agente (da leggere a ogni sessione)
+├── AGENTS.md             riassunto breve + comandi
+├── docs/                 documentazione operativa
+│   ├── requisiti.md      soglie e condizioni di misura
+│   ├── decisioni.md      reversibile / irreversibile, tagli approvati
+│   ├── percorso.md       fasi, gate, vie d'uscita
+│   ├── architettura.md   crate, confini, regole di costruzione
+│   ├── verifica.md       oracolo, differenziali, CI, definition of done
+│   ├── ledger.md         schema del ledger
+│   ├── ledger.toml       stato di ogni funzione (16 voci seed)
+│   ├── divergenze.md     registro delle differenze rispetto al Python
+│   ├── stato.md          dove siamo e cosa è bloccato
+│   ├── adr/              5 decisioni architetturali registrate
+│   └── storico/          piano v1, prompt v1, README 2.3.0 — non modificati
+├── tools/ledger_check.py validatore del ledger (python tools/ledger_check.py)
+├── core/ editor/ ui/ ... sorgente 2.3.0 invariato (oracolo)
+├── native/               acceleratori C++ 2.3.0 (congelati, vedi architettura)
+├── tests/                850 test = contratto minimo
+└── pyproject.toml setup.py ... build della 2.3.0 invariato
+```
+
+## Numeri verificati del punto di partenza
+
+Rilevati il 2026-12-09 su questa copia:
+
+| Voce | Valore |
+|---|---|
+| Righe Python | 117.890 in 246 file `.py` |
+| Test raccolti da pytest | **850** (il piano v1 diceva 804) |
+| Plugin | **16** plugin reali in `plugins/` (più `base_plugin`, `plugin_manager` e `__init__`) |
+| Lingue | 6: `en` 2064 chiavi, `it` 1862, `de/es/fr/pl` 1867 |
+| Acceleratori nativi | `core._latex_native` e `core._code_native` (C++, opzionali, con fallback Python) |
+| Python di riferimento | 3.14.10 (`requires-python >= 3.10`) |
+| Licenza | Apache-2.0 (le release 2.x già pubblicate restano EUPL-1.2) |
+
+## Come si esegue l'oracolo
+
+```bash
+python -m pytest -q                                  # tutti i test
+QT_QPA_PLATFORM=offscreen python -m pytest tests/    # senza display
+```
+
+Gli acceleratori C++ si compilano con `pip install -e .`; se il compilatore non
+c'è, il pacchetto funziona lo stesso in Python puro — ed è esattamente il
+meccanismo che la Fase 0 estende al Rust.
+
+## Licenza
+
+Tutto il repository — codice nuovo, codice 2.3.0, documentazione — è distribuito
+sotto **Apache License 2.0** ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)).
+
+È permissiva come la MIT, ma con tre cose che la MIT non ha: una concessione
+esplicita sui brevetti, termini chiari per i contributi e la tutela del nome del
+progetto (il fork è libero, il marchio no). È lo standard de facto per editor e
+tool di sviluppo scritti in Rust: Neovim, Lapce, Alacritty.
+
+I contributi richiedono `Signed-off-by` (vedi [`CONTRIBUTING.md`](CONTRIBUTING.md)).

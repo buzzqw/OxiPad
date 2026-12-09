@@ -1,0 +1,45 @@
+# AGENTS.md
+
+Istruzioni brevi per agenti (e per chi riprende il progetto dopo una pausa).
+Il documento completo è [`miraggio-ai.md`](miraggio-ai.md); qui solo l'essenziale.
+
+## Cos'è questo repository
+
+Il codice **NotePadPQ 2.3.0** (Python/PyQt6, 117.890 righe, 850 test) è la
+**specifica eseguibile** e l'**oracolo**. La nuova implementazione è
+**MIRAGGIO**, e inizia dai kernel nativi dietro le firme Python esistenti.
+
+## Ordine di lettura
+
+1. [`docs/stato.md`](docs/stato.md) — dove siamo, cosa è bloccato
+2. [`docs/requisiti.md`](docs/requisiti.md) — cosa significa "fatto"
+3. [`docs/decisioni.md`](docs/decisioni.md) — cosa non si può decidere da soli
+4. [`docs/percorso.md`](docs/percorso.md) — fasi e gate
+5. [`miraggio-ai.md`](miraggio-ai.md) — il metodo completo
+
+## Regole in cinque righe
+
+1. Non inventare comportamenti: il Python e i suoi test sono la verità.
+2. Non riscrivere codice che funziona (il C++ in `native/` è congelato).
+3. Una funzione alla volta, con un test differenziale contro la 2.3.0.
+4. Non prendere decisioni irreversibili (formati, API plugin, buffer, toolkit).
+5. Non dire "fatto" senza test verdi e numeri misurati.
+
+## Comandi
+
+```bash
+# Oracolo
+python -m pytest -q
+QT_QPA_PLATFORM=offscreen python -m pytest tests/
+
+# Ledger
+python tools/ledger_check.py
+
+# Fase 0 (quando esiste)
+maturin develop --release
+maturin build --release
+```
+
+## Licenza
+
+Apache-2.0 per tutto il repository. Vedi [`LICENSE`](LICENSE) e [`NOTICE`](NOTICE).

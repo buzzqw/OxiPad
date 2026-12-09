@@ -1,0 +1,74 @@
+# Divergenze
+
+> Ogni differenza di comportamento rispetto alla 2.3.0 è una decisione, non un
+> incidente. Questo file è il registro. Una divergenza non documentata è un bug.
+
+---
+
+## 1. Tre classi di divergenza
+
+| Classe | Definizione | Chi decide | Cosa serve |
+|---|---|---|---|
+| **A — Comportamento** | la funzione fa una cosa diversa | maintainer | approvazione esplicita + test che fissa il nuovo comportamento |
+| **B — Output** | la funzione fa la stessa cosa ma il risultato differisce nel formato | agente, con documentazione | analisi dell'impatto utente + test sul corpus |
+| **C — Bug** | la 2.3.0 sbaglia e non va replicata | maintainer | bug report, verifica, nota nel ledger |
+
+Regola: una classe A non si sceglie mai in fase di porting. Una classe C non si
+corregge in silenzio.
+
+---
+
+## 2. Sostituzioni note (policy a priori)
+
+Prima ancora di incontrare il caso, si decide come trattarlo. Serve a evitare
+che ogni agente scelga da solo.
+
+| Ambito | 2.3.0 | 3.0 | Classe attesa | Policy |
+|---|---|---|---|---|
+| Regex | `re` (Python) | `regex` + `fancy-regex` | B | compatibilità per costruzione; differenze su `\b`, case folding, condizionali → DIV documentate, avviso nella UI |
+| Markdown | `markdown` | `comrak` | B | l'HTML può differire; il preview deve restare corretto; corpus di confronto |
+| Encoding | `chardet` | `chardetng` | B | sul corpus le scelte devono coincidere; in caso di dubbio, encoding esplicito |
+| Diff | `difflib` | `imara-diff` | B | gli hunk possono raggrupparsi diversamente: si confrontano le modifiche, non i blocchi |
+| Highlight codice | Pygments | tree-sitter | B | i confini dei token cambiano; conta la mappa stile→token semantico |
+| PDF | PyMuPDF (AGPL) | pdfium + hayro | B | ordine di estrazione del testo diverso; la ricerca per stringa deve restare stabile |
+| Spellcheck | `pyspellchecker` | `spellbook` | B | dizionari e suggerimenti diversi per costruzione |
+| Formule spreadsheet | `openpyxl` (valori) | IronCalc | B / taglio | se il motore non è un requisito, si legge il valore salvato |
+| DOCX | `mammoth` | `docx-rs` | B | impaginazione diversa; il testo deve coincidere |
+| Header cifrati | `cryptography` | RustCrypto | **A** | byte per byte: se non coincide, non si rilascia (requisito S10) |
+
+---
+
+## 3. Registro
+
+| ID | Ambito | Classe | Cosa differisce | Impatto utente | Stato | Test |
+|---|---|---|---|---|---|---|
+| DIV-001 | regex | B | Case folding Unicode e `\b` in casi limite | ricerca può trovare/non trovare casi rari | prevista | — |
+| DIV-002 | markdown | B | HTML generato da `comrak` vs `markdown` | preview leggermente diverso | prevista | — |
+| DIV-003 | encoding | B | Scelta dell'encoding su file ambigui | possibile riapertura con encoding diverso | prevista | — |
+| DIV-004 | diff | B | Raggruppamento degli hunk | vista di confronto diversa | prevista | — |
+| DIV-005 | highlight | B | Confini dei token | colorazione di un caso limite diversa | prevista | — |
+| DIV-006 | pdf | B | Ordine di estrazione del testo | selezione/ricerca su PDF patologici | prevista | — |
+| DIV-007 | spellcheck | B | Suggerimenti e dizionari | correzioni proposte diverse | prevista | — |
+| DIV-008 | spreadsheet | B | Valutazione delle formule | se il motore non c'è, solo valori salvati | prevista | — |
+
+Quando una divergenza diventa reale, si aggiungono: input concreto, output
+Python, output Rust, motivazione, approvazione e link al test che la fissa.
+
+---
+
+## 4. Come si registra (procedura)
+
+1. Riproduci con un input minimo che stia in un test.
+2. Classifica (A, B o C) e proponi la policy.
+3. Se B: scrivi il test che documenta la differenza, aggiorna il registro,
+   aggiungi l'ID al ledger (`divergences = ["DIV-00x"]`).
+4. Se A o C: **fermati** e chiedi al maintainer. Non mergiare.
+
+---
+
+## 5. Cosa non è una divergenza
+
+- Un bug introdotto dal porting: si corregge, non si documenta.
+- Una scelta di stile o di architettura.
+- Una funzione nuova: non è una divergenza, è una funzione fuori dal ledger (e va
+  approvata).

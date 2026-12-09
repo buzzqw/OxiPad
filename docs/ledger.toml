@@ -1,0 +1,189 @@
+# Ledger — seed iniziale
+#
+# Schema e regole: docs/ledger.md. Validazione: python tools/ledger_check.py
+# Le voci qui sotto sono il punto di partenza della Fase 0, non il ledger completo.
+
+schema = 1
+
+[[feature]]
+id = "latex.lexer"
+title = "Highlighting LaTeX"
+area = "latex"
+source = ["editor/lexer_latex_custom.py", "native/latex_native.cpp"]
+crate = "pq-latex-lexer"
+state = "todo"
+requirements = ["P5"]
+tests = ["tests/test_latex_native.py"]
+divergences = []
+notes = "Primo kernel della Fase 0. Oracolo gia' esistente; riferimento C++ 47,5 ms."
+
+[[feature]]
+id = "editor.syntax-highlight"
+title = "Highlighting del codice (Pygments sostituito)"
+area = "editor"
+source = ["editor/pygments_lexer.py", "native/code_native.cpp"]
+crate = "pq-syntax"
+state = "todo"
+requirements = ["P2", "P5"]
+tests = ["tests/test_pygments_lexer.py"]
+divergences = []
+notes = "L'acceleratore C++ copre pochi linguaggi; il resto e' Pygments."
+
+[[feature]]
+id = "latex.parser"
+title = "Parser del documento LaTeX"
+area = "latex"
+source = ["core/latex_parser.py", "core/latex_tokenizer.py"]
+crate = "pq-latex"
+state = "todo"
+requirements = ["P5", "P6"]
+tests = ["tests/test_latex_parser.py", "tests/test_latex_tokenizer.py"]
+divergences = []
+notes = "scan_annotations: graffe annidate e multiriga, punto piu' delicato."
+
+[[feature]]
+id = "latex.structure"
+title = "Struttura del documento (sezioni, ambienti)"
+area = "latex"
+source = ["core/latex_structure.py"]
+crate = "pq-latex"
+state = "todo"
+requirements = ["P6"]
+tests = ["tests/test_latex_structure.py"]
+divergences = []
+
+[[feature]]
+id = "latex.index"
+title = "Indice di progetto incrementale"
+area = "latex"
+source = ["core/latex_index.py", "core/latex_project.py"]
+crate = "pq-latex"
+state = "todo"
+requirements = ["P6"]
+tests = ["tests/test_latex_index.py", "tests/test_latex_project.py"]
+divergences = []
+notes = "Obiettivo: < 5 ms su un file di un progetto da 4."
+
+[[feature]]
+id = "latex.checks"
+title = "Checker e diagnostiche LaTeX"
+area = "latex"
+source = ["core/latex_checks.py", "core/latex_lint.py"]
+crate = "pq-latex"
+state = "todo"
+requirements = ["P6", "C1"]
+tests = ["tests/test_latex_checks.py", "tests/test_latex_lint.py"]
+divergences = []
+
+[[feature]]
+id = "latex.quickfixes"
+title = "Quickfix LaTeX"
+area = "latex"
+source = ["core/latex_quickfixes.py"]
+crate = "pq-latex"
+state = "todo"
+requirements = ["C1"]
+tests = ["tests/test_latex_quickfixes.py"]
+divergences = []
+
+[[feature]]
+id = "latex.magic-program"
+title = "Magic comment % !TeX program"
+area = "build"
+source = ["core/latex_toolchain.py", "core/build_manager.py"]
+crate = "pq-build"
+state = "todo"
+requirements = ["C1"]
+tests = ["tests/test_latex_magic_program.py"]
+divergences = []
+
+[[feature]]
+id = "build.variables"
+title = "Espansione variabili ${FILE} e $(FILE)"
+area = "build"
+source = ["core/build_manager.py"]
+crate = "pq-build"
+state = "todo"
+requirements = ["C1"]
+tests = ["tests/test_build_manager.py"]
+divergences = []
+
+[[feature]]
+id = "build.diagnostics"
+title = "Parser delle diagnostiche dai log di compilazione"
+area = "build"
+source = ["core/diagnostics.py"]
+crate = "pq-build"
+state = "todo"
+requirements = ["P6", "C1"]
+tests = ["tests/test_diagnostics.py"]
+divergences = []
+
+[[feature]]
+id = "search.regex-python"
+title = "Ricerca e sostituzione con sintassi Python re"
+area = "editor"
+source = ["core/safe_regex.py", "core/text_search.py", "ui/find_replace.py"]
+crate = "pq-regex"
+state = "todo"
+requirements = ["P7", "S1"]
+tests = ["tests/test_non_latex_replace_unicode.py", "tests/test_find_in_files_search.py"]
+divergences = []
+notes = "Ogni esempio del §18 del manuale va nel corpus."
+
+[[feature]]
+id = "encoding.detect"
+title = "Rilevamento encoding ed EOL"
+area = "editor"
+source = ["core/file_manager.py", "core/latex_project.py"]
+crate = "pq-encoding"
+state = "todo"
+requirements = ["C5", "S1"]
+tests = ["tests/test_latex_encoding.py"]
+divergences = []
+
+[[feature]]
+id = "bibtex.parse"
+title = "Parser BibTeX"
+area = "latex"
+source = ["core/bibtex_parser.py", "core/bibtex_format.py"]
+crate = "pq-bibtex"
+state = "todo"
+requirements = ["C1", "S1"]
+tests = ["tests/test_bibtex_parser.py", "tests/test_bibtex_format.py"]
+divergences = []
+
+[[feature]]
+id = "crypto.envelopes"
+title = "Buste cifrate NPQ1:AGCM, NPQ1:C20P, legacy"
+area = "platform"
+source = ["plugins/encrypt_plugin.py"]
+crate = "pq-crypto"
+state = "todo"
+requirements = ["S10"]
+tests = ["test_security_hardening.py"]
+divergences = []
+notes = "Compatibilita' byte per byte: fixture prodotte dalla 2.3.0."
+
+[[feature]]
+id = "session.restore"
+title = "Ripristino sessione e layout di tiling"
+area = "platform"
+source = ["core/session.py", "core/persistence.py"]
+crate = "pq-session"
+state = "todo"
+requirements = ["D1", "S7"]
+tests = ["tests/test_persistence.py", "tests/test_tiling_view.py"]
+divergences = []
+
+[[feature]]
+id = "config.import-qsettings"
+title = "Import delle impostazioni QSettings"
+area = "platform"
+source = ["config/settings.py", "core/platform.py"]
+crate = "pq-config"
+state = "todo"
+requirements = ["D1", "D2", "C5"]
+tests = ["tests/test_preferences_tooltips.py"]
+divergences = []
+notes = "Booleani come stringhe; round-trip con la 2.x obbligatorio."

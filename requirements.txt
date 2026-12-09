@@ -1,0 +1,3 @@
+# Compatibility entry point for full source and binary builds.
+# pyproject.toml is the authoritative dependency and extra definition.
+.[all]
