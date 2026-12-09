@@ -160,11 +160,11 @@ title = "Indice di progetto incrementale"
 area = "latex"
 source = ["core/latex_index.py", "core/latex_project.py"]
 crate = "pq-latex"
-state = "todo"
+state = "done"
 requirements = ["P6"]
-tests = ["tests/test_latex_index.py", "tests/test_latex_project.py"]
+tests = ["tests/test_latex_index.py", "tests/test_latex_project.py", "tests/test_latex_caches.py"]
 divergences = []
-notes = "Cablato in core/latex_index.py con _from_native e fallback; cache per revisione ancora Python. Scansioni lineari: 3 MB/60k label in 123 ms (Rust), 247 ms via Python. Obiettivo: < 5 ms su un file di un progetto da 4."
+notes = "Indice cablato con _from_native e fallback. Cache: scansioni per sorgente, IndexedSource (mask+line starts) e Path, invalidazione per path. Progetti piccoli (<=512 KB) usano il build Python con le scansioni in cache per evitare il ponte PyO3; i grandi usano il kernel. Misura su 4 file/600 sezioni: 4,96 ms per file modificato (era 7,17), cold 10 ms. 19 test verdi."
 
 
 [[feature]]

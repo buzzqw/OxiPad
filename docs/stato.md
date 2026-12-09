@@ -765,3 +765,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Salvataggio atomico UTF-8 (permessi preservati) e Undo/Redo per i documenti piccoli; Ctrl+S/Z/Y/O; apertura non-UTF-8 rifiutata senza scritture pericolose. |
 | 2026-12-09 | `pq-session`: parser/validator read-only di session.json (tab, buffer, spreadsheet, layout tiling) con 5 test; nessuna scrittura finche` D-01 non e` decisa. |
 | 2026-12-09 | `pq-desktop` ripristina i tab da `session.json` all'avvio (read-only, senza scrivere formati); layout e cursori restano fuori. |
+| 2026-12-09 | Indice LaTeX incrementale: cache per sorgente/IndexedSource/Path e scelta Python-per-piccoli/nativo-per-grandi; 4 file/600 sezioni: 7,17 -> 4,96 ms per file modificato, cold 10 ms. 19 test verdi. |

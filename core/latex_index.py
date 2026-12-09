@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import threading
 from bisect import bisect_right
+from functools import lru_cache
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -146,6 +147,10 @@ class LatexIndex:
                               if source.path is not None}
         data = native.to_dict()
 
+        # Cache Path objects per file string: a project has few files but
+        # thousands of items, and `Path(...)` was the dominant incremental cost.
+        path_cache: dict[str, Path] = {}
+
         def items(name: str) -> list[dict]:
             # The binding owns these dicts; convert `file` in place instead of
             # copying tens of thousands of them.
@@ -153,7 +158,11 @@ class LatexIndex:
             for item in result:
                 file = item.get("file")
                 if file is not None:
-                    item["file"] = self._native_paths.get(file, Path(file))
+                    path = path_cache.get(file)
+                    if path is None:
+                        path = self._native_paths.get(file) or Path(file)
+                        path_cache[file] = path
+                    item["file"] = path
             return result
 
         self.definitions = items("definitions")
@@ -423,6 +432,10 @@ class LatexAnalysisCache:
         # multi-file project reuses the scans of files that did not change.
         self._sources: dict[tuple, SourceScan] = {}
         self._source_order: list[tuple] = []
+        # `IndexedSource` include il testo mascherato e gli inizi riga: costano
+        # una passata per file a ogni rebuild anche quando il file non cambia.
+        self._indexed: dict[tuple, IndexedSource] = {}
+        self._indexed_order: list[tuple] = []
 
     def get_index(self, key: tuple) -> LatexIndex | None:
         with self._lock:
@@ -466,6 +479,24 @@ class LatexAnalysisCache:
             while len(self._source_order) > _MAX_SOURCE_CACHE:
                 self._sources.pop(self._source_order.pop(0), None)
 
+    def get_indexed(self, key: tuple) -> IndexedSource | None:
+        with self._lock:
+            cached = self._indexed.get(key)
+            if cached is not None:
+                if key in self._indexed_order:
+                    self._indexed_order.remove(key)
+                self._indexed_order.append(key)
+            return cached
+
+    def put_indexed(self, key: tuple, value: IndexedSource) -> None:
+        with self._lock:
+            self._indexed[key] = value
+            if key in self._indexed_order:
+                self._indexed_order.remove(key)
+            self._indexed_order.append(key)
+            while len(self._indexed_order) > 64:
+                self._indexed.pop(self._indexed_order.pop(0), None)
+
     def put_paths(self, current: Path, value: tuple) -> None:
         with self._lock:
             self._project_paths[current] = value
@@ -482,6 +513,8 @@ class LatexAnalysisCache:
                 self._project_paths.clear()
                 self._sources.clear()
                 self._source_order.clear()
+                self._indexed.clear()
+                self._indexed_order.clear()
                 return
             resolved = Path(path).resolve()
             self._project_paths.pop(resolved, None)
@@ -503,6 +536,7 @@ _INCLUDE_HINT_RE = re.compile(
 )
 
 
+@lru_cache(maxsize=8)
 def _line_starts(text: str) -> tuple[int, ...]:
     # Posizioni di inizio riga tramite str.find, senza scandire ogni carattere
     # in Python (un generatore su milioni di caratteri costava ~150 ms/3 MB).
@@ -593,21 +627,29 @@ def get_latex_index(text: str, tex_path: Path | None = None,
                 source_text = text if current is not None and path == current else read_cached_text(path)
             except OSError:
                 continue
-            source = IndexedSource(
-                path=path,
-                text=source_text,
-                # Masking removes comments semantically while preserving offsets;
-                # label/reference positions must still map to the editor buffer.
-                code=mask_latex_comments(source_text),
-                line_starts=_line_starts(source_text),
-            )
+            source_key = (path, hash(source_text), len(source_text))
+            source = _DEFAULT_ANALYSIS_CACHE.get_indexed(source_key)
+            if source is None:
+                source = IndexedSource(
+                    path=path,
+                    text=source_text,
+                    # Masking removes comments semantically while preserving
+                    # offsets; label/reference positions map to the buffer.
+                    code=mask_latex_comments(source_text),
+                    line_starts=_line_starts(source_text),
+                )
+                _DEFAULT_ANALYSIS_CACHE.put_indexed(source_key, source)
             sources.append(source)
         if not sources and text:
             sources.append(IndexedSource(
                 None, text, mask_latex_comments(text), _line_starts(text)
             ))
 
-        if _native is not None:
+        # Per i progetti piccoli il ponte PyO3 (to_dict + conversione) costa
+        # piu' del build Python con le scansioni gia' in cache; il nativo
+        # conviene sui documenti grandi.
+        small = sum(len(source.text) for source in sources) <= 512 * 1024
+        if _native is not None and not small:
             try:
                 native = _native.Index(
                     [(None if source.path is None else str(source.path),
