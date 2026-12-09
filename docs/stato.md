@@ -355,6 +355,19 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Utility di testo (`pq-latex::text`)
+
+- `crates/pq-latex/src/text.rs`: port di `core/latex_text.py` —
+  `find_open_environments`, `count_words` (preambolo e comandi esclusi, classi
+  `\w`/`\s` come Python), `is_in_math_mode` (delimitatori `$`, `$$`, `\(`,
+  `\[`, ambienti math, commenti ed escape).
+- Cablato in `core/latex_text.py` con fallback.
+- Differenziale `tests/test_pq_latex_text_native.py` (32 test): 30 seed di
+  documenti casuali con ambienti, commenti, math e Unicode, più i casi del
+  conteggio parole; verdi anche i 16 test mirati di `test_latex_support.py`.
+
+---
+
 ## Checker tabellare e TikZ (`pq-latex::tabular`, `pq-latex::tikz`)
 
 - `crates/pq-latex/src/tabular.rs`: port di `read_group`,
@@ -481,3 +494,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Portato `latex_labels` in `pq-latex::labels`, cablato con fallback; differenziale su 300 contesti casuali e test indice verdi. |
 | 2026-12-09 | Portati checker tabellare e TikZ in `pq-latex` (tabella: specifiche, multicolumn, excess; TikZ: punti e virgola), cablati con fallback. Differenziale 36 test + 17 oracolo + 22 checker verdi. |
 | 2026-12-09 | Checkpoint: committati e pushati `pq-search` (matcher+walker), `pq-latex-project`, label e checker tabellare/TikZ. Tutti i differenziali mirati verdi; prossimo passo l'indice condiviso. |
+| 2026-12-09 | Portate `latex_text` in `pq-latex::text` (ambienti aperti, conteggi, math mode), cablate con fallback; 32 differenziali + 16 test mirati verdi. |

@@ -13,6 +13,7 @@ pub mod checks;
 pub mod labels;
 pub mod structure;
 pub mod tabular;
+pub mod text;
 pub mod tikz;
 pub mod tokenizer;
 

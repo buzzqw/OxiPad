@@ -18,6 +18,12 @@ from core.latex_parser import (
     strip_latex_comments,
 )
 
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python implementation.
+    from core import pq_latex_native as _native
+except (ImportError, OSError):
+    _native = None
+
 _MATH_ENV_NAMES = MATH_ENVIRONMENTS
 
 # Compiled once: ``Pattern.match(text, pos, endpos)`` scans in place without
@@ -32,6 +38,8 @@ def find_open_environments(text: str, line: int, col: int) -> list[str]:
 
     Ignores comments; used to suggest the right environment after ``\\end{``.
     """
+    if _native is not None:
+        return _native.find_open_environments(text, line, col)
     all_lines = text.split("\n")
     lines = all_lines[:line]
     if line < len(all_lines):
@@ -61,6 +69,8 @@ def count_words(text: str) -> dict:
     Excludes the preamble and LaTeX commands.  Returns
     ``{words, chars, chars_nospace, lines, paragraphs}``.
     """
+    if _native is not None:
+        return _native.count_words(text)
     text_nc = strip_latex_comments(text)
     m = re.search(r'\\begin\{document\}', text_nc)
     body = text_nc[m.end():] if m else text_nc
@@ -84,6 +94,8 @@ def count_words(text: str) -> dict:
 
 def is_in_math_mode(text: str, pos: int) -> bool:
     """True when ``pos`` sits inside a math delimiter or math environment."""
+    if _native is not None:
+        return _native.is_in_math_mode(text, pos)
     limit = max(0, min(pos, len(text)))
     i = 0
     dollar_delim: str | None = None

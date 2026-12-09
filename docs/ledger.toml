@@ -90,13 +90,26 @@ tests = ["tests/test_latex_index.py", "tests/test_latex_project.py"]
 divergences = []
 notes = "Obiettivo: < 5 ms su un file di un progetto da 4."
 
+
+[[feature]]
+id = "latex.text"
+title = "Utility di testo LaTeX (ambienti aperti, conteggi, math mode)"
+area = "latex"
+source = ["core/latex_text.py"]
+crate = "pq-latex"
+state = "port"
+requirements = ["P6"]
+tests = ["tests/test_pq_latex_text_native.py", "tests/test_latex_support.py"]
+divergences = []
+notes = "Kernel Rust puro in pq-latex::text, cablato con fallback. Offset e conteggi in caratteri; insieme delle parole e degli spazi identico a Python."
+
 [[feature]]
 id = "latex.checks"
 title = "Checker e diagnostiche LaTeX"
 area = "latex"
 source = ["core/latex_checks.py", "core/latex_lint.py"]
 crate = "pq-latex"
-state = "todo"
+state = "port"
 requirements = ["P6", "C1"]
 tests = ["tests/test_latex_checks.py", "tests/test_latex_lint.py"]
 divergences = []
@@ -118,7 +131,7 @@ title = "Magic comment % !TeX program"
 area = "build"
 source = ["core/latex_toolchain.py", "core/build_manager.py"]
 crate = "pq-build"
-state = "todo"
+state = "port"
 requirements = ["C1"]
 tests = ["tests/test_latex_magic_program.py"]
 divergences = []

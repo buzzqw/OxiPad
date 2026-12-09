@@ -235,6 +235,30 @@ fn tikz_semicolon_issues(
         .collect()
 }
 
+// ─── LaTeX text utilities ───────────────────────────────────────────────────
+
+#[pyfunction]
+fn find_open_environments(py: Python<'_>, text: &str, line: usize, col: usize) -> Vec<String> {
+    py.detach(|| pq_latex::text::find_open_environments(text, line, col))
+}
+
+#[pyfunction]
+fn count_words(py: Python<'_>, text: &str) -> PyResult<Py<PyDict>> {
+    let counts = py.detach(|| pq_latex::text::count_words(text));
+    let dict = PyDict::new(py);
+    dict.set_item("words", counts.words)?;
+    dict.set_item("chars", counts.chars)?;
+    dict.set_item("chars_nospace", counts.chars_nospace)?;
+    dict.set_item("lines", counts.lines)?;
+    dict.set_item("paragraphs", counts.paragraphs)?;
+    Ok(dict.into())
+}
+
+#[pyfunction]
+fn is_in_math_mode(py: Python<'_>, text: &str, position: usize) -> bool {
+    py.detach(|| pq_latex::text::is_in_math_mode(text, position))
+}
+
 #[pymodule]
 fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add(
@@ -270,6 +294,9 @@ fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(excess_col_positions, m)?)?;
     m.add_function(wrap_pyfunction!(tabular_column_issues, m)?)?;
     m.add_function(wrap_pyfunction!(tikz_semicolon_issues, m)?)?;
+    m.add_function(wrap_pyfunction!(find_open_environments, m)?)?;
+    m.add_function(wrap_pyfunction!(count_words, m)?)?;
+    m.add_function(wrap_pyfunction!(is_in_math_mode, m)?)?;
     Ok(())
 }
 
