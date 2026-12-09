@@ -273,6 +273,21 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## CWL (`pq-cwl`)
+
+- `crates/pq-cwl`: port delle parti pure di `editor/cwl.py` (parsing dei file
+  `.cwl`, metadati `#D`/`#S`/`#N`, ambienti, keyvals, include anche condizionali,
+  merge dei pacchetti, query e completamenti). Nessuna dipendenza.
+- Verificato sul corpus reale `editor/cwl/`: 72 pacchetti, 708 comandi, 110
+  ambienti, 762 varianti: **identici** al Python; 19 test Rust verdi, clippy
+  pulito.
+- **Non ancora cablato** in `editor/cwl.py` (lettura file, cache, popup Qt
+  restano Python): e' il passo successivo.
+- Divergenze note: `casefold` copre i casi latini comuni (non quelli esotici);
+  cifre Unicode non accettate in `#N{n}`.
+
+---
+
 ## Osservazioni sull'oracolo (importanti)
 
 1. **`.so` vecchio, non un bug del sorgente.** All'inizio
@@ -333,3 +348,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Portato `scan_annotations` in Rust (offset in byte interni, conversione ai bordi), binding e integrazione in core/latex_parser.py; 42 differenziali verdi, suite completa 1392 test verdi. Sub-agente in parallelo su pq-config |
 | 2026-12-09 | Sub-agente su `pq-config`: parser INI di QSettings portato con oracolo PyQt6 (25 unit test + differenziale verdi). Non cablato in `config/settings.py` perche' le impostazioni sono dati utente (D-01) |
 | 2026-12-09 | Portato `latex_tokenizer` (scan_document + viste) in `pq-latex`, binding e integrazione con fallback; 43 differenziali verdi, suite completa 1393 test verdi, clippy pulito. Sub-agente in parallelo su pq-cwl |
+| 2026-12-09 | Sub-agente su `pq-cwl`: port delle parti pure di editor/cwl.py; 72 pacchetti / 708 comandi / 110 ambienti identici al Python sul corpus reale, 19 test Rust verdi |

@@ -199,3 +199,15 @@ requirements = ["D1", "D2", "C5"]
 tests = ["tests/test_preferences_tooltips.py"]
 divergences = []
 notes = "Kernel Rust pq-config pronto e verificato contro QSettings. Integrazione in config/settings.py da approvare (D-01): serve invalidazione dopo ogni set()."
+
+[[feature]]
+id = "latex.cwl"
+title = "Completamenti CWL"
+area = "latex"
+source = ["editor/cwl.py"]
+crate = "pq-cwl"
+state = "port"
+requirements = ["C1"]
+tests = []
+divergences = []
+notes = "Kernel Rust verificato sul corpus reale (72 pacchetti, 708 comandi). Integrazione in editor/cwl.py ancora da fare."
