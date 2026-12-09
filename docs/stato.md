@@ -80,7 +80,7 @@ nel present, che richiede il frontend desktop.
 | Tutti i test verdi, kernel e fallback | **fatto** | nativo: 1743 pass, 0 fail, 22 skip; fallback (`PQ_DISABLE_NATIVE=1`): 977 pass, 0 fail, 19 skip; CI Linux in `.github/workflows/tests.yml` |
 | P2 p99 < 16 ms digitando 1 MB | **fatto (proxy)** | `tools/bench/bench_typing.py`: p50 5,86 ms, p99 9,42 ms, max 31,8 ms; offscreen, evento→restyle, non pixel su GPU |
 | Wheel Linux/Windows/macOS | **Linux fatto, CI pronta** | `tools/build_wheel.py`: wheel cp313 con 10 moduli, installato senza deps; matrice `.github/workflows/wheels.yml` da eseguire su Windows/macOS |
-| Nessuna regressione > 5% | **da fare** | Nessuna baseline automatica in CI |
+| Nessuna regressione > 5% | **fatto** | `tools/bench/regression.py`: rapporti nativo/Python su LaTeX, Find in Files e sintassi; baseline in `tools/bench/baseline.json`, CI fallisce oltre +5% |
 
 Lavoro kernel rimasto per la Fase 0:
 
@@ -725,3 +725,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Avviata la preparazione UI: analisi in `docs/analisi/ui-desktop.md` (contratto `pq-ui-model`, spike `pq-desktop`, 12 unità U0-U11, 7 domande al maintainer). |
 | 2026-12-09 | Test-oracolo UI U0 (35 test) e modello `pq-ui-model` U1 (17 test Rust): tab, MRU, ConfirmClose, close others/all; `PQ_DISABLE_NATIVE=1` e workflow CI Linux per nativo+fallback. Suite: 1743 nativo / 977 fallback, 0 fail. |
 | 2026-12-09 | Sintassi: guardia lineare per le regole fancy (Haskell 13 s → 26 ms, Elixir 65 → 2,2 ms, Swift 42 → 1,6 ms su 8 KB), `bygroups` con lookahead finale, 7 lingue accese di default; restano Rust/PHP/Scala/R/Julia su C++/Pygments. 10 differenziali di stile e 12 di token verdi. |
+| 2026-12-09 | Baseline anti-regressione relativa (`tools/bench/regression.py`): LaTeX 0,012, Find in Files 0,136, sintassi 0,206 rispetto al Python; tre corse entro ±2%, soglia +5% in CI. |

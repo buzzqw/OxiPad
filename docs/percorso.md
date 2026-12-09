@@ -44,7 +44,7 @@ Gli acceleratori C++ esistenti (`_latex_native`, `_code_native`) sono
 - [x] P5 misurato e sotto i 15 ms su `OBSSv2.tex` (10,8 ms).
 - [x] P2 p99 < 16 ms digitando in un file LaTeX da 1 MB (proxy: 9,42 ms).
 - [x] Wheel Linux installabile senza compilatore locale (Windows/macOS rinviati su indicazione del maintainer).
-- [ ] Nessuna regressione > 5% su nessuna metrica.
+- [x] Nessuna regressione > 5% su nessuna metrica (`tools/bench/regression.py --check` in CI).
 
 **Cosa la Fase 0 NON risolve**: avvio (P1/P1b), RAM (P8), CPU a riposo (P9),
 dimensione del binario (P10), TUI e WASM (T5/T6). Per quelli serve la

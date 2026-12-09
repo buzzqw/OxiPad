@@ -48,6 +48,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           QTWEBENGINE_CHROMIUM_FLAGS: "--no-sandbox --disable-gpu"
         run: python -m pytest -q tests/
+      - name: Performance regression (>5%)
+        if: matrix.kernels == 'native' && matrix.python-version == '3.13'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tools/bench/regression.py --check
       - name: Test Python fallback
         if: matrix.kernels == 'fallback'
         env:
