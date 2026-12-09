@@ -40,7 +40,7 @@ Ultimo lavoro completato e pushato:
 | UI: guscio U3 | `crates/pq-desktop` | iced 0.14, menubar 2.3.0 (13 menu, 494 voci, icone reali), tab/statusbar |
 | UI: viewport U5 | `pq-editor-view` | mmap, 100k righe/4 GB, sola lettura |
 | Buffer Rust | `pq-text` | piece table, offset, undo, 10k cursori <16 ms |
-| UI: editor OxiPad | `pq-editor` | canvas editabile sopra pq-text, file grandi; encoding non UTF-8 in sola lettura |
+| UI: editor OxiPad | `pq-editor` | canvas editabile sopra pq-text, file grandi; encoding preservato al salvataggio |
 | UI: palette e scorciatoie | `crates/pq-desktop` | Ctrl+Shift+P, Ctrl+N/W/Q/Tab, tab con × |
 | UI: apertura file | `crates/pq-desktop` | dialogo nativo `rfd` + CLI |
 | UI: toolbar | `crates/pq-desktop` | icone reali schiarite per tema scuro |
@@ -776,3 +776,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Il nuovo editor si chiama **OxiPad** (ADR-0011); titolo finestra e README aggiornati. I crate restano `pq-*` fino al rename meccanico. |
 | 2026-12-09 | OxiPad usa `pq-editor` (canvas + pq-text) al posto di text_editor/pq-editor-view: editing reale, cursore/selezione, undo/redo, file grandi in mmap. 14 test; integrazione verificata su piccolo.tex e OBSSv2. |
 | 2026-12-09 | OxiPad apre file non UTF-8 con `pq-encoding` (detection Rust) e li mostra in sola lettura; UTF-8 resta mmap/editabile. |
+| 2026-12-09 | OxiPad salva preservando l'encoding (encode_text in pq-encoding): Latin-1 modificato e riscritto in Latin-1, BOM/UTF-16/32 round-trip testati. Statusbar con cursore reale. |

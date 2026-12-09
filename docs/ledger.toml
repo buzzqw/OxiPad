@@ -28,7 +28,7 @@ state = "port"
 requirements = ["P2", "P3", "P4"]
 tests = ["crates/pq-editor/src/tests.rs"]
 divergences = []
-notes = "Widget canvas editabile: cursore/selezione byte, tastiera, click/drag, scroll, undo/redo per transazione. Usa pq-text (mmap per i file grandi) e sostituisce text_editor/pq-editor-view in OxiPad. 14 test Rust."
+notes = "Widget canvas editabile: cursore/selezione byte, tastiera, click/drag, scroll, undo/redo. Usa pq-text (mmap per i file grandi) e sostituisce text_editor/pq-editor-view in OxiPad. Apertura/salvataggio con encoding preservato via pq-encoding; 14 test Rust."
 
 [[feature]]
 id = "ui.editor-view"

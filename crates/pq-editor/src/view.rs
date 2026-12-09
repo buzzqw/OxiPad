@@ -106,7 +106,12 @@ pub fn key_input(event: &keyboard::Event) -> Option<KeyInput> {
             Some(named(key))
         }
         keyboard::Key::Character(c) if modifiers.control() && !modifiers.alt() => {
-            Some(named(Key::Text(c.to_string())))
+            // Solo le scorciatoie dell'editor vengono catturate; Ctrl+S/N/W/Q...
+            // devono arrivare alla subscription globale dell'applicazione.
+            match c.to_lowercase().as_str() {
+                "z" | "y" | "a" => Some(named(Key::Text(c.to_string()))),
+                _ => None,
+            }
         }
         _ => {
             let text = text.as_ref()?;

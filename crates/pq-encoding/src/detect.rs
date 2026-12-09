@@ -342,3 +342,89 @@ pub fn python_codec(label: &str, bom: bool) -> &'static str {
         _ => "latin-1",
     }
 }
+
+/// Errore di codifica: il testo contiene caratteri non rappresentabili o
+/// l'encoding non è supportato in scrittura.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EncodeError {
+    Unsupported,
+    Unmappable,
+}
+
+impl std::fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unsupported => write!(f, "encoding non supportato in scrittura"),
+            Self::Unmappable => write!(f, "caratteri non rappresentabili nell'encoding"),
+        }
+    }
+}
+
+impl std::error::Error for EncodeError {}
+
+/// Codifica `text` nell'encoding rilevato, ripristinando la BOM.
+///
+/// Serve a salvare un file senza cambiarne l'encoding. Se un carattere non è
+/// rappresentabile restituisce [`EncodeError::Unmappable`]: il chiamante deve
+/// rifiutare il salvataggio, non sostituire caratteri.
+pub fn encode_text(text: &str, detection: &Detection) -> Result<Vec<u8>, EncodeError> {
+    let mut out = Vec::new();
+    match detection.label {
+        "UTF-32LE" | "UTF-32BE" => {
+            let big = detection.label == "UTF-32BE";
+            if let Some(bom) = detection.bom {
+                out.extend_from_slice(bom.bytes());
+            }
+            for ch in text.chars() {
+                let value = ch as u32;
+                let raw = if big {
+                    value.to_be_bytes()
+                } else {
+                    value.to_le_bytes()
+                };
+                out.extend_from_slice(&raw);
+            }
+            return Ok(out);
+        }
+        "UTF-16LE" | "UTF-16BE" => {
+            let big = detection.label == "UTF-16BE";
+            if let Some(bom) = detection.bom {
+                out.extend_from_slice(bom.bytes());
+            }
+            for unit in text.encode_utf16() {
+                let raw = if big {
+                    unit.to_be_bytes()
+                } else {
+                    unit.to_le_bytes()
+                };
+                out.extend_from_slice(&raw);
+            }
+            return Ok(out);
+        }
+        _ => {}
+    }
+    let encoding = detection.encoding().ok_or(EncodeError::Unsupported)?;
+    let (bytes, _, unmappable) = encoding.encode(text);
+    if unmappable {
+        return Err(EncodeError::Unmappable);
+    }
+    if let Some(bom) = detection.bom {
+        // `encoding_rs::encode` non emette la BOM per UTF-8/16/32.
+        out.extend_from_slice(bom.bytes());
+    }
+    out.extend_from_slice(&bytes);
+    Ok(out)
+}
+
+impl Bom {
+    /// Bytes della firma.
+    pub fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::Utf8 => &[0xef, 0xbb, 0xbf],
+            Self::Utf16Le => &[0xff, 0xfe],
+            Self::Utf16Be => &[0xfe, 0xff],
+            Self::Utf32Le => &[0xff, 0xfe, 0, 0],
+            Self::Utf32Be => &[0, 0, 0xfe, 0xff],
+        }
+    }
+}

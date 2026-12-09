@@ -266,3 +266,35 @@ fn koi8_u_differs_from_koi8_r_only_on_box_drawing() {
         "є"
     );
 }
+
+#[test]
+fn encode_round_trips_every_fixture() {
+    let fixtures: &[(&str, &[u8])] = &[
+        ("utf8", include_bytes!("fixtures/utf8.bin")),
+        ("utf8_bom", include_bytes!("fixtures/utf8_bom.bin")),
+        ("utf16le_bom", include_bytes!("fixtures/utf16le_bom.bin")),
+        ("utf16be_bom", include_bytes!("fixtures/utf16be_bom.bin")),
+        (
+            "utf16le_nobom",
+            include_bytes!("fixtures/utf16le_nobom.bin"),
+        ),
+        ("utf32le_bom", include_bytes!("fixtures/utf32le_bom.bin")),
+        ("utf32be_bom", include_bytes!("fixtures/utf32be_bom.bin")),
+        ("latin1_it", include_bytes!("fixtures/latin1_it.bin")),
+        ("cp1252_euro", include_bytes!("fixtures/cp1252_euro.bin")),
+        ("shift_jis", include_bytes!("fixtures/shift_jis.bin")),
+        ("gbk", include_bytes!("fixtures/gbk.bin")),
+        ("gb18030", include_bytes!("fixtures/gb18030.bin")),
+        ("cp1251", include_bytes!("fixtures/cp1251.bin")),
+        ("koi8r", include_bytes!("fixtures/koi8r.bin")),
+    ];
+    for (name, bytes) in fixtures {
+        let decoded = pq_encoding::decode_bytes(bytes);
+        if decoded.detection.needs_review {
+            continue;
+        }
+        let encoded = pq_encoding::encode_text(&decoded.text, &decoded.detection)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(&encoded, bytes, "{name}");
+    }
+}

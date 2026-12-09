@@ -7,7 +7,10 @@
 
 mod detect;
 
-pub use detect::{Bom, Decoded, Detection, Method, decode_bytes, detect_encoding, python_codec};
+pub use detect::{
+    Bom, Decoded, Detection, EncodeError, Method, decode_bytes, detect_encoding, encode_text,
+    python_codec,
+};
 
 /// BOM signatures, longest first: `(bom, encoding name)`.
 const BOM_MAP: &[(&[u8], &str)] = &[

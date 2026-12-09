@@ -115,6 +115,7 @@ struct State {
     palette_selection: usize,
     confirm_close: Option<TabId>,
     readonly: HashSet<TabId>,
+    detections: HashMap<TabId, pq_encoding::Detection>,
 }
 
 fn load_default_session() -> Option<pq_session::Session> {
@@ -157,6 +158,7 @@ impl State {
             palette_selection: 0,
             confirm_close: None,
             readonly: HashSet::new(),
+            detections: HashMap::new(),
             icon_handles: icons::ENTRIES
                 .iter()
                 .filter_map(|(key, index)| {
@@ -210,13 +212,17 @@ impl State {
                             // read-only until encoding-preserving save exists.
                             let decoded = pq_encoding::decode_bytes(&bytes);
                             let mut editor = Editor::from_text(&decoded.text);
-                            editor.set_read_only(true);
-                            self.readonly.insert(tab);
+                            let read_only = decoded.detection.read_only();
+                            editor.set_read_only(read_only);
+                            if read_only {
+                                self.readonly.insert(tab);
+                            }
+                            self.detections.insert(tab, decoded.detection.clone());
                             self.doc_stats
                                 .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
                             self.documents.insert(tab, editor);
                             self.status = format!(
-                                "{}: {} in sola lettura (encoding non UTF-8)",
+                                "{}: {} (encoding non UTF-8)",
                                 path.display(),
                                 decoded.detection.label
                             );
@@ -233,6 +239,7 @@ impl State {
                     self.documents.remove(&tab);
                     self.doc_stats.remove(&tab);
                     self.readonly.remove(&tab);
+                    self.detections.remove(&tab);
                 }
                 Event::ConfirmClose { tab } => {
                     self.confirm_close = Some(tab);
@@ -286,9 +293,19 @@ impl State {
             return;
         };
         let text = editor.text();
+        let bytes = if let Some(detection) = self.detections.get(&tab) {
+            match pq_encoding::encode_text(text, detection) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    self.status = format!("Errore salvando {}: {error}", path.display());
+                    return;
+                }
+            }
+        } else {
+            text.as_bytes().to_vec()
+        };
         let temp = path.with_extension(format!("pq-save-{}", std::process::id()));
-        let result =
-            std::fs::write(&temp, text.as_bytes()).and_then(|()| std::fs::rename(&temp, &path));
+        let result = std::fs::write(&temp, &bytes).and_then(|()| std::fs::rename(&temp, &path));
         if let Err(error) = result {
             let _ = std::fs::remove_file(&temp);
             self.status = format!("Errore salvando {}: {error}", path.display());
@@ -920,7 +937,20 @@ fn status_view(state: &State) -> Element<'_, Msg> {
         .active()
         .and_then(|tab| state.doc_stats.get(&tab).copied())
         .unwrap_or((0, 0));
-    let details = format!("{lines} righe  ·  {bytes} byte  ·  UTF-8  ·  LF  ·  Ln 1, Col 1");
+    let tab = state.active();
+    let (line, column) = tab
+        .and_then(|tab| state.documents.get(&tab))
+        .map(|editor| editor.cursor_position())
+        .unwrap_or((0, 0));
+    let encoding = tab
+        .and_then(|tab| state.detections.get(&tab))
+        .map(|detection| detection.label)
+        .unwrap_or("UTF-8");
+    let details = format!(
+        "{lines} righe  ·  {bytes} byte  ·  {encoding}  ·  Ln {}, Col {}",
+        line + 1,
+        column + 1
+    );
     container(
         row![
             text(&state.status).size(12),
