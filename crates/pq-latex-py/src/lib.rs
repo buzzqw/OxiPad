@@ -473,13 +473,16 @@ impl PyIndex {
     }
 }
 
+/// `(title, [(start, end, replacement)])` for a quick fix.
+type PyQuickFix = (&'static str, Vec<(usize, usize, String)>);
+
 #[pyfunction]
 fn quick_fix_for(
     source: &str,
     code: &str,
     line: &str,
     column: Option<usize>,
-) -> Option<(&'static str, Vec<(usize, usize, String)>)> {
+) -> Option<PyQuickFix> {
     pq_latex::quickfix::quick_fix_for(source, code, line, column).map(|fix| {
         (
             fix.title,
