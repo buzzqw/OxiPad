@@ -126,11 +126,7 @@ type PyCitation = (String, usize, usize, usize, usize, usize);
 
 /// Scan labels, references and citations: `(tokens, citations)`.
 #[pyfunction]
-fn scan_annotations(
-    text: &str,
-    tokens: bool,
-    citations: bool,
-) -> (Vec<PyToken>, Vec<PyCitation>) {
+fn scan_annotations(text: &str, tokens: bool, citations: bool) -> (Vec<PyToken>, Vec<PyCitation>) {
     let spans = pq_latex::annotations::scan_annotations(text, tokens, citations);
     (
         spans

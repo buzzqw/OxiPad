@@ -1,0 +1,279 @@
+{
+  "description": "QSettings INI oracle. 'file' is the exact INI content; 'values' is what a fresh QSettings returns for each key.",
+  "cases": [
+    {
+      "name": "generated_by_qsettings",
+      "file": "[editor]\nauto_indent=true\nfont_family=\nfont_size=11\nuse_tabs=false\nword_wrap=false\n\n[file]\nautobackup_dir=/home/user/My Backups\n\n[i18n]\nlanguage=@Invalid()\n\n[latex]\ncwl_directories=@Invalid()\ncwl_dirs_many=/a, /b c, \"/d,e\"\nenv_usage_counts={}\n\n[preview]\nexternal_viewer_command=\n\n[theme]\nactive=Dark\n\n[tricky]\nat=@@foo\nbackslash=C:\\\\path\\\\to\ncomma=\"x, y\"\nequals=\"a=b\"\nnewline=line1\\nline2\nnon_ascii=città àèìòù 日本語\nquotes=he said \\\"hi\\\"\nsemicolon=\"a;b\"\nspaces=\"  padded  \"\ntab=a\\tb\ntrue_string=true\n\n[view]\ntiling_edge_ratio=0.25\n\n[window]\nfullscreen=false\ngeometry=@ByteArray(\\x1\\x2\\xff\\0\\x61\\x62\\x63)\nstate=@ByteArray()\n",
+      "values": {
+        "editor/auto_indent": [
+          "string",
+          "true"
+        ],
+        "editor/font_family": [
+          "string",
+          ""
+        ],
+        "editor/font_size": [
+          "string",
+          "11"
+        ],
+        "editor/use_tabs": [
+          "string",
+          "false"
+        ],
+        "editor/word_wrap": [
+          "string",
+          "false"
+        ],
+        "file/autobackup_dir": [
+          "string",
+          "/home/user/My Backups"
+        ],
+        "i18n/language": [
+          "invalid",
+          null
+        ],
+        "latex/cwl_directories": [
+          "invalid",
+          null
+        ],
+        "latex/cwl_dirs_many": [
+          "list",
+          [
+            "/a",
+            "/b c",
+            "/d,e"
+          ]
+        ],
+        "latex/env_usage_counts": [
+          "string",
+          "{}"
+        ],
+        "preview/external_viewer_command": [
+          "string",
+          ""
+        ],
+        "theme/active": [
+          "string",
+          "Dark"
+        ],
+        "tricky/at": [
+          "string",
+          "@foo"
+        ],
+        "tricky/backslash": [
+          "string",
+          "C:\\path\\to"
+        ],
+        "tricky/comma": [
+          "string",
+          "x, y"
+        ],
+        "tricky/equals": [
+          "string",
+          "a=b"
+        ],
+        "tricky/newline": [
+          "string",
+          "line1\nline2"
+        ],
+        "tricky/non_ascii": [
+          "string",
+          "città àèìòù 日本語"
+        ],
+        "tricky/quotes": [
+          "string",
+          "he said \"hi\""
+        ],
+        "tricky/semicolon": [
+          "string",
+          "a;b"
+        ],
+        "tricky/spaces": [
+          "string",
+          "  padded  "
+        ],
+        "tricky/tab": [
+          "string",
+          "a\tb"
+        ],
+        "tricky/true_string": [
+          "string",
+          "true"
+        ],
+        "view/tiling_edge_ratio": [
+          "string",
+          "0.25"
+        ],
+        "window/fullscreen": [
+          "string",
+          "false"
+        ],
+        "window/geometry": [
+          "bytearray",
+          "0102ff00616263"
+        ],
+        "window/state": [
+          "bytearray",
+          ""
+        ]
+      }
+    },
+    {
+      "name": "handcrafted",
+      "file": "; hand-edited file: comments, continuation, repeated sections\n# hash comment at line start\ntop_level=before-any-section\n[General]\ngeneral_key=root\n\n[editor]\nfont_size=12\nplain=hello\ntrimmed =  value with spaces\nquoted=\"  keep  \"\nwith_equals=\"x=y\"\nwith_semi=\"a;b\"\nsemi_unquoted=a;b\nhash_unquoted=a#b\nescaped_newline=line1\\nline2\nescaped_tab=a\\tb\nescaped_backslash=C:\\\\path\nescaped_quote=he said \\\"hi\\\"\ncontinuation=line1\\\nline2\ncontinuation_indented=line1\\\n   line2\nempty=\nempty_quoted=\"\"\nlist=a, b, c\nlist_quoted=\"a,b\", c\nlist_spaces= one , two\nat_invalid=@Invalid()\nat_doubled=@@foo\nat_string=@String(hello)\nat_quoted_invalid=\"@Invalid()\"\nat_bytearray=@ByteArray(\\x41\\0B)\nescaped_comma=a\\,b\noctal=\\101\nhex=\\x41\nnon_ascii=caffè\nkey%20with%20space=v\ngrouped\\key=nested\n[editor]\nrepeated=second\n[editor/sub]\nnested=yes\n[ spaced section ]\nk=v\n",
+      "values": {
+        "editor/at_bytearray": [
+          "bytearray",
+          "410042"
+        ],
+        "editor/at_doubled": [
+          "string",
+          "@foo"
+        ],
+        "editor/at_invalid": [
+          "invalid",
+          null
+        ],
+        "editor/at_quoted_invalid": [
+          "invalid",
+          null
+        ],
+        "editor/at_string": [
+          "string",
+          "hello"
+        ],
+        "editor/continuation": [
+          "string",
+          "line1line2"
+        ],
+        "editor/continuation_indented": [
+          "string",
+          "line1   line2"
+        ],
+        "editor/empty": [
+          "string",
+          ""
+        ],
+        "editor/empty_quoted": [
+          "string",
+          ""
+        ],
+        "editor/escaped_backslash": [
+          "string",
+          "C:\\path"
+        ],
+        "editor/escaped_comma": [
+          "string",
+          "ab"
+        ],
+        "editor/escaped_newline": [
+          "string",
+          "line1\nline2"
+        ],
+        "editor/escaped_quote": [
+          "string",
+          "he said \"hi\""
+        ],
+        "editor/escaped_tab": [
+          "string",
+          "a\tb"
+        ],
+        "editor/font_size": [
+          "string",
+          "12"
+        ],
+        "editor/grouped/key": [
+          "string",
+          "nested"
+        ],
+        "editor/hash_unquoted": [
+          "string",
+          "a#b"
+        ],
+        "editor/hex": [
+          "string",
+          "A"
+        ],
+        "editor/key with space": [
+          "string",
+          "v"
+        ],
+        "editor/list": [
+          "list",
+          [
+            "a",
+            "b",
+            "c"
+          ]
+        ],
+        "editor/list_quoted": [
+          "list",
+          [
+            "a,b",
+            "c"
+          ]
+        ],
+        "editor/list_spaces": [
+          "list",
+          [
+            "one",
+            "two"
+          ]
+        ],
+        "editor/non_ascii": [
+          "string",
+          "caffè"
+        ],
+        "editor/octal": [
+          "string",
+          "A"
+        ],
+        "editor/plain": [
+          "string",
+          "hello"
+        ],
+        "editor/quoted": [
+          "string",
+          "  keep  "
+        ],
+        "editor/repeated": [
+          "string",
+          "second"
+        ],
+        "editor/semi_unquoted": [
+          "string",
+          "a"
+        ],
+        "editor/sub/nested": [
+          "string",
+          "yes"
+        ],
+        "editor/trimmed": [
+          "string",
+          "value with spaces"
+        ],
+        "editor/with_equals": [
+          "string",
+          "x=y"
+        ],
+        "editor/with_semi": [
+          "string",
+          "a;b"
+        ],
+        "general_key": [
+          "string",
+          "root"
+        ],
+        "spaced section/k": [
+          "string",
+          "v"
+        ],
+        "top_level": [
+          "string",
+          "before-any-section"
+        ]
+      }
+    }
+  ]
+}

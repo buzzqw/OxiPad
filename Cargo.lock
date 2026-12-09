@@ -299,6 +299,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "pq-config"
+version = "0.1.0"
+
+[[package]]
 name = "pq-crypto"
 version = "0.1.0"
 dependencies = [

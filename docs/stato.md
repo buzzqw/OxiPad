@@ -248,6 +248,27 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Import delle impostazioni QSettings (`pq-config`)
+
+- `crates/pq-config`: parser INI di QSettings (sezioni, gruppi con `\`, escape,
+  continuazioni, liste, tipi speciali `@Invalid()`, `@String()`, `@ByteArray()`)
+  e `get(key, fallback)` con la stessa coercizione di `config/settings.py`
+  (bool `"true"/"1"/"yes"`, int con `trim`). Nessuna dipendenza.
+- Oracolo: `tools/oracle/gen_qsettings_fixture.py` scrive con QSettings in un
+  file temporaneo e **rilegge in un processo figlio** (nello stesso processo Qt
+  restituisce i tipi originali in cache), producendo
+  `fixtures/config/qsettings.json`.
+- `crates/pq-config/tests/oracle.rs` confronta chiave e valore 1:1 con la
+  fixture: 25 unit test + differenziale, tutti verdi, clippy pulito.
+- **Non cablato in `config/settings.py`**: le impostazioni sono dati utente e la
+  decisione sul formato è aperta (D-01). Il kernel è pronto; l'integrazione
+  (lettura nativa su Linux con invalidazione dopo ogni `set()`) richiede
+  l'approvazione del maintainer.
+- Limiti noti: `@Variant(...)` non decodificato (l'app non lo scrive); ordine
+  delle chiavi in code point invece che UTF-16 (differisce solo per non-BMP).
+
+---
+
 ## Osservazioni sull'oracolo (importanti)
 
 1. **`.so` vecchio, non un bug del sorgente.** All'inizio
@@ -306,3 +327,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Implementato `pq-regex::python_compat` (classificazione, template di sostituzione, find_all/sub con regex e fancy-regex), binding con offset in caratteri; differenziale sui 41 pattern unici del §18: 0 divergenze, 52 test. Sub-agenti: corpus §18 estratto, analisi del parser LaTeX salvata in docs/analisi/latex-parser.md |
 | 2026-12-09 | Creato `pq-latex` (mask/strip commenti, gruppi bilanciati) e `pq-latex-commands` condiviso; binding nel lexer; differenziale 27 test con 2 bug reali corretti. I primitivi a indice non sono cablati: conversione O(prefisso) quadratica, documentato in docs/analisi/latex-parser.md |
 | 2026-12-09 | Portato `scan_annotations` in Rust (offset in byte interni, conversione ai bordi), binding e integrazione in core/latex_parser.py; 42 differenziali verdi, suite completa 1392 test verdi. Sub-agente in parallelo su pq-config |
+| 2026-12-09 | Sub-agente su `pq-config`: parser INI di QSettings portato con oracolo PyQt6 (25 unit test + differenziale verdi). Non cablato in `config/settings.py` perche' le impostazioni sono dati utente (D-01) |
