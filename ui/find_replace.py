@@ -55,6 +55,13 @@ from PyQt6.QtWidgets import (
 from core.file_manager import FileManager
 from core.qt_thread import SafeQThread
 from core.text_search import literal_search_source
+
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python implementation for
+    # patterns the native engines cannot express.
+    from core import pq_search_native as _search_native
+except (ImportError, OSError):
+    _search_native = None
 from core.worker_pool import ManagedWorker
 from editor.editor_widget import (
     INDICATOR_FIND,
@@ -262,6 +269,15 @@ def _search_text(text: str, pattern: re.Pattern, prefilter: re.Pattern | None,
     Entrambi lavorano a blocchi di righe intere: un match di una riga sta
     sempre dentro un blocco, quindi il risultato non cambia.
     """
+    if _search_native is not None:
+        try:
+            return _search_native.search_text(
+                text, pattern.pattern,
+                bool(pattern.flags & re.IGNORECASE),
+                _MAX_FIND_ENTRIES_PER_FILE)
+        except ValueError:
+            # A Python-only construct: use the reference loop below.
+            pass
     if prefilter is not None and not any(
             prefilter.search(text, start, end) for start, end in _line_chunks(text)):
         return 0, []

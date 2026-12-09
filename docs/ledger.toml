@@ -141,7 +141,19 @@ state = "port"
 requirements = ["P7", "S1"]
 tests = ["tests/test_non_latex_replace_unicode.py", "tests/test_find_in_files_search.py", "tests/test_pq_regex_native.py"]
 divergences = []
-notes = "Portati safe_regex e text_search nel kernel pq-regex. Resta la compatibilita' della sintassi re (sostituzioni, lookaround) e il §18 del manuale come corpus."
+notes = "Portati safe_regex e text_search nel kernel pq-regex. `python_compat` traduce \\w, \\s, \\b, \\B sull'insieme esatto di Python e replica i match vuoti di Python 3.7+. Resta il cablaggio della sostituzione nella UI."
+
+[[feature]]
+id = "search.find-in-files"
+title = "Cerca nei file (matcher per-file)"
+area = "editor"
+source = ["ui/find_replace.py"]
+crate = "pq-search"
+state = "port"
+requirements = ["P7", "S1"]
+tests = ["tests/test_pq_search_native.py", "tests/test_find_in_files_search.py", "tests/test_non_latex_replace_unicode.py"]
+divergences = []
+notes = "Kernel Rust (pq-search + pq-search-py) per `_search_text`: conteggi e hit identici a Python su corpus, CRLF, Unicode, match vuoti e costrutti fancy. Walking, filtri, limiti e decodifica restano Python."
 
 [[feature]]
 id = "encoding.detect"

@@ -8,14 +8,13 @@
 
 ## Dove siamo in una riga
 
-Il workspace Rust esiste e **cinque moduli della Fase 0 sono portati e
-testati**: il lexer LaTeX (`P5` raggiunto: 8,5 ms su 3 MB), la guardia ReDoS e
-la ricerca letterale di `core/text_search.py` (`core.pq_regex_native`), il
-parser BibTeX (`core.pq_bibtex_native`), le parti deterministiche
-dell'encoding di `core/file_manager.py` (`core.pq_encoding_native`) e le buste
-cifrate AEAD di `plugins/encrypt_plugin.py` (`core.pq_crypto_native`). Il
-rilevamento probabilistico (`chardet`) resta in Python: vedi la sezione
-`pq-encoding`.
+Il workspace Rust esiste e i kernel della Fase 0 sono portati e testati: lexer
+LaTeX (`P5` raggiunto: 8,5 ms su 3 MB), guardia ReDoS e `text_search`
+(`core.pq_regex_native`), parser e struttura LaTeX (`pq-latex`), BibTeX, parti
+deterministiche dell'encoding, crypto AEAD, impostazioni QSettings, CWL,
+espansione comandi di build e — ultimo — il matcher di **Find in Files**
+(`pq-search`). Il rilevamento probabilistico (`chardet`) resta in Python: vedi
+la sezione `pq-encoding`.
 
 ---
 
@@ -300,6 +299,37 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Ricerca su disco (`pq-search`)
+
+- `crates/pq-search`: matcher per-file di Find in Files, port di `_search_text`
+  in `ui/find_replace.py`. Scansiona `text.split("\n")`, conta **tutti** i
+  match e riporta il primo di ogni riga, con il cap di 5000 righe. Il motore
+  regex è `pq_regex::python_compat` (nuovo `CompiledRegex` riusabile, compilato
+  una volta per file).
+- `crates/pq-search-py`: binding `core.pq_search_native`; gli offset tornano in
+  **caratteri**, come `re`, non in byte.
+- `ui/find_replace.py`: `_search_text` preferisce il kernel; su
+  `ValueError` (costrutto Python non esprimibile) usa il loop di riferimento.
+  I/O, walking, filtri `fnmatch` e decodifica restano in Python: lì `chardet`
+  è ancora l'oracolo (D-15).
+- Differenziale `tests/test_pq_search_native.py` (23 test): corpus con accenti
+  decomposti, CRLF, controlli U+001C–001F, match vuoti (`a|`), `\w`, `\s`,
+  `\b`, `\B`, lookaround e backreference; 20 seed × 20 testi casuali.
+  Verdi anche `tests/test_find_in_files_search.py` (34, col worker reale) e
+  `tests/test_non_latex_replace_unicode.py` (36).
+- Miglioramenti al livello `re` trovati da questo differenziale:
+  - `\w`/`\W` tradotti nell'insieme esatto di Python (`\p{L}\p{N}_`): Rust
+    includeva i segni combinanti, Python no;
+  - `\b`/`\B` tradotti con lookaround sullo stesso insieme (Rust includeva i
+    combinanti; `\B` non deve matchare la stringa vuota);
+  - `\s`/`\S` tradotti su `str.isspace()` (Python include U+001C–U+001F);
+  - iterazione dei match vuoti allineata a Python 3.7+ (un match vuoto subito
+    dopo uno non vuoto viene restituito).
+- Resta da portare: walking con `ignore`, filtri `fnmatch`, limite di dimensione
+  e skip dei binari (oggi sono Python; il crate ha già le dipendenze pronte).
+
+---
+
 ## Osservazioni sull'oracolo (importanti)
 
 1. **`.so` vecchio, non un bug del sorgente.** All'inizio
@@ -364,3 +394,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Cablato `pq-cwl` in `editor/cwl.py` via `pq-cwl-py` (`core.pq_cwl_native`): parsing e query preferiscono il kernel, fallback Python intatto; differenziale su 72 file e modello completo con 0 differenze, 25 test CWL verdi col kernel e senza |
 | 2026-12-09 | Portato `latex_structure` in `pq-latex` (fancy-regex), binding e integrazione con fallback; 38 test verdi tra differenziale e oracolo. Sub-agente in parallelo sull'integrazione CWL |
 | 2026-12-09 | Portata l'espansione comandi di build in `pq-build` + binding `core.pq_build_native`, integrata in `core/build_manager.py` con fallback; 58 differenziali verdi, 68 test esistenti verdi (il fallimento di `test_latex_profiles` dopo `test_build_manager` esiste anche nel repo originale: isolamento tra test preesistente). Workspace Rust: 126 test verdi |
+| 2026-12-09 | Implementato `pq-search` (matcher di Find in Files) + binding `core.pq_search_native`, integrato in `_search_text` con fallback. `python_compat` ora traduce `\w`, `\s`, `\b`, `\B` sull'insieme esatto di Python e replica i match vuoti di Python 3.7+. Differenziale 23 test, 34 test Find in Files e 36 comportamentali verdi; clippy e fmt puliti |

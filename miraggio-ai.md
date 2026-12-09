@@ -64,6 +64,12 @@ Se non è chiaro in che fase sei, **chiedi**. Un lavoro fatto nella fase sbaglia
     qualcosa, dillo.
 12. **Non correggere un bug in silenzio.** Annotalo in `docs/divergenze.md` con
     input, output Python, output Rust e motivazione; poi chiedi.
+13. **Test e benchmark solo quando servono.** Esegui i test mirati all'unità in
+    corso; la suite completa e le misure di performance non sono un rituale.
+14. **La parità non è un dogma.** Dove il kernel può fare meglio (semantica più
+    corretta, meno casi limite, prestazioni) adotta il comportamento migliore,
+    purché il contratto visibile all'utente non peggiori; registra lo
+    scostamento in `docs/divergenze.md`.
 
 ---
 

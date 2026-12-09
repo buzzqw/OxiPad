@@ -25,6 +25,16 @@ Il codice **NotePadPQ 2.3.0** (Python/PyQt6, 117.890 righe, 850 test) è la
 4. Non prendere decisioni irreversibili (formati, API plugin, buffer, toolkit).
 5. Non dire "fatto" senza test verdi e numeri misurati.
 
+## Note del maintainer (2026-12-09)
+
+1. **Test e benchmark solo quando servono.** Si eseguono i test mirati
+   all'unità in corso; la suite completa e le misure di performance non sono
+   un rituale.
+2. **La parità non è un dogma.** Dove il kernel può fare meglio (semantica più
+   corretta, meno casi limite, prestazioni) si adotta il comportamento
+   migliore, purché il contratto visibile all'utente non peggiori. Ogni
+   scostamento va registrato in `docs/divergenze.md`.
+
 ## Comandi
 
 ```bash

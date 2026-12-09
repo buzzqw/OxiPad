@@ -87,8 +87,20 @@ pub fn classify(pattern: &str) -> Result<Classification, RegexError> {
                     if next == 'b' || next == 'B' {
                         return Err(unsupported("\\b inside a character class"));
                     }
-                    out.push('\\');
-                    out.push(next);
+                    match next {
+                        // Python's `\w` is `str.isalnum()` plus `_`: combining
+                        // marks are not alphanumeric, while the Rust `\w` also
+                        // matches `\p{M}`.  Spell the Python set out.
+                        'w' => out.push_str(r"\p{L}\p{N}_"),
+                        's' => out.push_str(r"\t\n\x0b\f\r\x1c-\x1f \x85\p{Z}"),
+                        'W' | 'S' => {
+                            return Err(unsupported("negated class inside a character class"));
+                        }
+                        _ => {
+                            out.push('\\');
+                            out.push(next);
+                        }
+                    }
                     continue;
                 }
                 match next {
@@ -98,6 +110,28 @@ pub fn classify(pattern: &str) -> Result<Classification, RegexError> {
                         out.push(next);
                     }
                     'Z' => out.push_str("\\z"),
+                    'w' => out.push_str(r"[\p{L}\p{N}_]"),
+                    'W' => out.push_str(r"[^\p{L}\p{N}_]"),
+                    // Python's `\s` is `str.isspace()`: White_Space plus the
+                    // four ASCII information separators U+001C..U+001F.
+                    's' => out.push_str(r"[\t\n\x0b\f\r\x1c-\x1f \x85\p{Z}]"),
+                    'S' => out.push_str(r"[^\t\n\x0b\f\r\x1c-\x1f \x85\p{Z}]"),
+                    // Python's word boundaries use the same `\w` set as
+                    // above (Rust's `\b` includes combining marks) and `\B`
+                    // never matches the empty string.  Spell both out with
+                    // lookaround; the engine becomes `fancy-regex`.
+                    'b' => {
+                        engine = Engine::Fancy;
+                        out.push_str(
+                            r"(?:(?<=[\p{L}\p{N}_])(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?=[\p{L}\p{N}_]))",
+                        );
+                    }
+                    'B' => {
+                        engine = Engine::Fancy;
+                        out.push_str(
+                            r"(?:(?=[\s\S])|(?<=[\s\S]))(?:(?<=[\p{L}\p{N}_])(?=[\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?![\p{L}\p{N}_]))",
+                        );
+                    }
                     _ => {
                         out.push('\\');
                         out.push(next);
@@ -370,9 +404,81 @@ fn compile(pattern: &str, flags: Flags) -> Result<(Compiled, Classification), Re
     Ok((compiled, classification))
 }
 
+/// A compiled Python-compatible pattern, reusable across many texts.
+///
+/// `find_all` compiles on every call, which is fine for one-shot use; Find in
+/// Files runs the same pattern over every line of every file, so it needs a
+/// handle that keeps the engine alive.
+pub struct CompiledRegex {
+    compiled: Compiled,
+    classification: Classification,
+}
+
+impl CompiledRegex {
+    /// Compile `pattern` for the engine selected by [`classify`].
+    pub fn new(pattern: &str, flags: Flags) -> Result<Self, RegexError> {
+        let (compiled, classification) = compile(pattern, flags)?;
+        Ok(Self {
+            compiled,
+            classification,
+        })
+    }
+
+    /// The translated source and the engine that runs it.
+    pub fn classification(&self) -> &Classification {
+        &self.classification
+    }
+
+    /// Call `on_match` for every non-overlapping match, in order.
+    ///
+    /// Returns the first backtracking error from `fancy-regex`.
+    pub fn find_iter(
+        &self,
+        text: &str,
+        mut on_match: impl FnMut(usize, usize),
+    ) -> Result<(), RegexError> {
+        // Python 3.7+ reports an empty match even when it immediately follows
+        // a non-empty one (`re.finditer("a|", "a")` -> `(0, 1), (1, 1)`).
+        // `regex::find_iter` skips those, so the loop is driven explicitly.
+        let mut pos = 0usize;
+        loop {
+            let found = match &self.compiled {
+                Compiled::Linear(re) => re.find_at(text, pos).map(|m| (m.start(), m.end())),
+                Compiled::Fancy(re) => re
+                    .find_from_pos(text, pos)
+                    .map_err(|e| RegexError::Invalid(e.to_string()))?
+                    .map(|m| (m.start(), m.end())),
+            };
+            let Some((start, end)) = found else {
+                break;
+            };
+            on_match(start, end);
+            if end > start {
+                pos = end;
+            } else if end >= text.len() {
+                break;
+            } else {
+                pos = end + text[end..].chars().next().map_or(1, char::len_utf8);
+            }
+        }
+        Ok(())
+    }
+
+    /// The first match, if any.
+    pub fn find(&self, text: &str) -> Result<Option<(usize, usize)>, RegexError> {
+        match &self.compiled {
+            Compiled::Linear(re) => Ok(re.find(text).map(|m| (m.start(), m.end()))),
+            Compiled::Fancy(re) => re
+                .find(text)
+                .map(|found| found.map(|m| (m.start(), m.end())))
+                .map_err(|e| RegexError::Invalid(e.to_string())),
+        }
+    }
+}
+
 /// All non-overlapping matches, with their groups.
 pub fn find_all(pattern: &str, text: &str, flags: Flags) -> Result<Vec<Match>, RegexError> {
-    let (compiled, _) = compile(pattern, flags)?;
+    let compiled = CompiledRegex::new(pattern, flags)?.compiled;
     let mut out = Vec::new();
     match &compiled {
         Compiled::Linear(re) => {
@@ -647,5 +753,38 @@ mod tests {
             sub(r"(a)", r"\2", "a", flags()),
             Err(RegexError::MissingGroup("2".into()))
         );
+    }
+}
+
+#[cfg(test)]
+mod compiled_tests {
+    use super::*;
+
+    #[test]
+    fn compiled_iteration_matches_find_all() {
+        let text = "alfa beta alfa\nbeta";
+        for (pattern, flags) in [
+            ("alfa", Flags::default()),
+            ("(?i)ALFA", Flags::default()),
+            (r"\w+", Flags::default()),
+            (r"(?<!x)b", Flags::default()),
+        ] {
+            let expected: Vec<(usize, usize)> = find_all(pattern, text, flags)
+                .unwrap()
+                .into_iter()
+                .map(|m| (m.start, m.end))
+                .collect();
+            let compiled = CompiledRegex::new(pattern, flags).unwrap();
+            let mut actual = Vec::new();
+            compiled
+                .find_iter(text, |start, end| actual.push((start, end)))
+                .unwrap();
+            assert_eq!(expected, actual, "{pattern}");
+            assert_eq!(
+                compiled.find(text).unwrap(),
+                expected.first().copied(),
+                "{pattern}"
+            );
+        }
     }
 }
