@@ -1,0 +1,422 @@
+//! Encryption envelopes ported from `plugins/encrypt_plugin.py`.
+//!
+//! Byte-for-byte compatible with the Python implementation:
+//!
+//! - `NPQ1:AGCM:` + base64(salt[16] || nonce[12] || AES-256-GCM ciphertext+tag),
+//!   AAD `b"NPQ1:AGCM"`, PBKDF2-HMAC-SHA256 with 600 000 iterations;
+//! - `NPQ1:C20P:` + base64(salt || nonce || ChaCha20-Poly1305 ciphertext+tag),
+//!   AAD `b"NPQ1:C20P"`, same KDF;
+//! - legacy (pre-NPQ1) blobs: base64(salt || nonce || ciphertext+tag) with no
+//!   AAD and 100 000 iterations.
+//!
+//! The legacy CBC/DES readers stay in Python for now (they need more
+//! primitives); XOR and Caesar are ported here because they are trivial.
+
+use std::fmt;
+
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce as AesNonce};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use chacha20poly1305::{ChaCha20Poly1305, Nonce as ChaChaNonce};
+use pbkdf2::pbkdf2_hmac;
+use sha2::Sha256;
+
+pub const ENVELOPE_PREFIX: &str = "NPQ1";
+/// Iterations for the authenticated envelopes.
+pub const MODERN_KDF_ITERATIONS: u32 = 600_000;
+/// Iterations for the pre-NPQ1 formats.
+pub const LEGACY_KDF_ITERATIONS: u32 = 100_000;
+
+const SALT_LEN: usize = 16;
+const NONCE_LEN: usize = 12;
+const TAG_LEN: usize = 16;
+
+/// `(salt, nonce, ciphertext+tag)` split from an envelope.
+type EnvelopeParts = (Vec<u8>, Vec<u8>, Vec<u8>);
+
+const AAD_AES_GCM: &[u8] = b"NPQ1:AGCM";
+const AAD_CHACHA: &[u8] = b"NPQ1:C20P";
+
+/// Authenticated algorithm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Algorithm {
+    AesGcm,
+    ChaCha20,
+}
+
+impl Algorithm {
+    fn envelope_name(self) -> &'static str {
+        match self {
+            Algorithm::AesGcm => "AGCM",
+            Algorithm::ChaCha20 => "C20P",
+        }
+    }
+
+    fn aad(self) -> &'static [u8] {
+        match self {
+            Algorithm::AesGcm => AAD_AES_GCM,
+            Algorithm::ChaCha20 => AAD_CHACHA,
+        }
+    }
+}
+
+/// Why an operation failed.  Messages mirror the Python `ValueError`s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CryptoError {
+    /// Not a supported authenticated envelope.
+    NotAnEnvelope,
+    /// Base64 is not valid.
+    InvalidEncoding,
+    /// Envelope too short (missing salt, nonce or tag).
+    InvalidEnvelope,
+    /// The AEAD authentication failed (wrong password or tampered data).
+    AuthenticationFailed,
+    /// The decrypted bytes are not valid UTF-8.
+    InvalidUtf8,
+}
+
+impl fmt::Display for CryptoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CryptoError::NotAnEnvelope => {
+                f.write_str("Not a supported authenticated encryption envelope")
+            }
+            CryptoError::InvalidEncoding => f.write_str("Invalid encryption envelope encoding"),
+            CryptoError::InvalidEnvelope => f.write_str("Invalid encryption envelope"),
+            CryptoError::AuthenticationFailed => f.write_str("Invalid key or corrupted data"),
+            CryptoError::InvalidUtf8 => f.write_str("Decrypted data is not valid UTF-8"),
+        }
+    }
+}
+
+impl std::error::Error for CryptoError {}
+
+/// PBKDF2-HMAC-SHA256, like `hashlib.pbkdf2_hmac`.
+pub fn derive_key(password: &str, salt: &[u8], key_len: usize, iterations: u32) -> Vec<u8> {
+    let mut key = vec![0u8; key_len];
+    pbkdf2_hmac::<Sha256>(password.as_bytes(), salt, iterations, &mut key);
+    key
+}
+
+fn random_bytes(length: usize) -> Vec<u8> {
+    let mut buf = vec![0u8; length];
+    // INVARIANT: the OS RNG is available on every supported platform; a
+    // failure here would mean the process cannot safely encrypt anyway.
+    getrandom::getrandom(&mut buf).expect("OS random source available");
+    buf
+}
+
+/// `NPQ1:<algorithm>:` + base64(salt || nonce || ciphertext).
+pub fn encode_envelope(
+    algorithm: Algorithm,
+    salt: &[u8],
+    nonce: &[u8],
+    ciphertext: &[u8],
+) -> String {
+    let mut blob = Vec::with_capacity(salt.len() + nonce.len() + ciphertext.len());
+    blob.extend_from_slice(salt);
+    blob.extend_from_slice(nonce);
+    blob.extend_from_slice(ciphertext);
+    format!(
+        "{ENVELOPE_PREFIX}:{}:{}",
+        algorithm.envelope_name(),
+        BASE64.encode(blob)
+    )
+}
+
+/// Split an envelope into `(salt, nonce, ciphertext+tag)`.
+pub fn decode_envelope(
+    text: &str,
+    algorithm: Algorithm,
+) -> Result<EnvelopeParts, CryptoError> {
+    let prefix = format!("{ENVELOPE_PREFIX}:{}:", algorithm.envelope_name());
+    let trimmed = text.trim();
+    let Some(encoded) = trimmed.strip_prefix(&prefix) else {
+        return Err(CryptoError::NotAnEnvelope);
+    };
+    let blob = BASE64
+        .decode(encoded)
+        .map_err(|_| CryptoError::InvalidEncoding)?;
+    if blob.len() < SALT_LEN + NONCE_LEN + TAG_LEN {
+        return Err(CryptoError::InvalidEnvelope);
+    }
+    Ok((
+        blob[..SALT_LEN].to_vec(),
+        blob[SALT_LEN..SALT_LEN + NONCE_LEN].to_vec(),
+        blob[SALT_LEN + NONCE_LEN..].to_vec(),
+    ))
+}
+
+fn aead_encrypt(
+    algorithm: Algorithm,
+    key: &[u8],
+    nonce: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    let payload = Payload {
+        msg: plaintext,
+        aad: algorithm.aad(),
+    };
+    match algorithm {
+        Algorithm::AesGcm => Aes256Gcm::new_from_slice(key)
+            .map_err(|_| CryptoError::InvalidEnvelope)?
+            .encrypt(AesNonce::from_slice(nonce), payload),
+        Algorithm::ChaCha20 => ChaCha20Poly1305::new_from_slice(key)
+            .map_err(|_| CryptoError::InvalidEnvelope)?
+            .encrypt(ChaChaNonce::from_slice(nonce), payload),
+    }
+    .map_err(|_| CryptoError::AuthenticationFailed)
+}
+
+fn aead_decrypt(
+    algorithm: Algorithm,
+    key: &[u8],
+    nonce: &[u8],
+    ciphertext: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    let payload = Payload {
+        msg: ciphertext,
+        aad,
+    };
+    match algorithm {
+        Algorithm::AesGcm => Aes256Gcm::new_from_slice(key)
+            .map_err(|_| CryptoError::InvalidEnvelope)?
+            .decrypt(AesNonce::from_slice(nonce), payload),
+        Algorithm::ChaCha20 => ChaCha20Poly1305::new_from_slice(key)
+            .map_err(|_| CryptoError::InvalidEnvelope)?
+            .decrypt(ChaChaNonce::from_slice(nonce), payload),
+    }
+    .map_err(|_| CryptoError::AuthenticationFailed)
+}
+
+fn utf8(bytes: Vec<u8>) -> Result<String, CryptoError> {
+    String::from_utf8(bytes).map_err(|_| CryptoError::InvalidUtf8)
+}
+
+/// Encrypt with an explicit salt and nonce (deterministic; for tests).
+pub fn encrypt_with(
+    algorithm: Algorithm,
+    text: &str,
+    password: &str,
+    salt: &[u8],
+    nonce: &[u8],
+) -> String {
+    assert_eq!(salt.len(), SALT_LEN);
+    assert_eq!(nonce.len(), NONCE_LEN);
+    let key = derive_key(password, salt, 32, MODERN_KDF_ITERATIONS);
+    // INVARIANT: key length is 32 and nonce length is 12, checked above.
+    let ciphertext =
+        aead_encrypt(algorithm, &key, nonce, text.as_bytes()).expect("valid key and nonce");
+    encode_envelope(algorithm, salt, nonce, &ciphertext)
+}
+
+/// Encrypt into a versioned, authenticated text envelope.
+pub fn encrypt(algorithm: Algorithm, text: &str, password: &str) -> String {
+    let salt = random_bytes(SALT_LEN);
+    let nonce = random_bytes(NONCE_LEN);
+    encrypt_with(algorithm, text, password, &salt, &nonce)
+}
+
+/// Decrypt a current envelope.
+pub fn decrypt(
+    algorithm: Algorithm,
+    envelope: &str,
+    password: &str,
+) -> Result<String, CryptoError> {
+    let (salt, nonce, ciphertext) = decode_envelope(envelope, algorithm)?;
+    let key = derive_key(password, &salt, 32, MODERN_KDF_ITERATIONS);
+    utf8(aead_decrypt(
+        algorithm,
+        &key,
+        &nonce,
+        &ciphertext,
+        algorithm.aad(),
+    )?)
+}
+
+fn decode_legacy(text: &str) -> Result<EnvelopeParts, CryptoError> {
+    let blob = BASE64
+        .decode(text.trim())
+        .map_err(|_| CryptoError::InvalidEncoding)?;
+    if blob.len() < SALT_LEN + NONCE_LEN + TAG_LEN {
+        return Err(CryptoError::InvalidEnvelope);
+    }
+    Ok((
+        blob[..SALT_LEN].to_vec(),
+        blob[SALT_LEN..SALT_LEN + NONCE_LEN].to_vec(),
+        blob[SALT_LEN + NONCE_LEN..].to_vec(),
+    ))
+}
+
+/// Compatibility reader for the pre-NPQ1 authenticated formats.
+pub fn legacy_decrypt(
+    algorithm: Algorithm,
+    envelope: &str,
+    password: &str,
+) -> Result<String, CryptoError> {
+    let (salt, nonce, ciphertext) = decode_legacy(envelope)?;
+    let key = derive_key(password, &salt, 32, LEGACY_KDF_ITERATIONS);
+    utf8(aead_decrypt(algorithm, &key, &nonce, &ciphertext, &[])?)
+}
+
+/// Base64 decode with Python's default (lenient) behavior: characters
+/// outside the alphabet are discarded.
+fn base64_decode_lenient(text: &str) -> Result<Vec<u8>, CryptoError> {
+    let filtered: String = text
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
+        .collect();
+    BASE64
+        .decode(filtered)
+        .map_err(|_| CryptoError::InvalidEncoding)
+}
+
+/// XOR decrypt from Base64 (unauthenticated legacy format).
+pub fn xor_decrypt(envelope: &str, password: &str) -> Result<String, CryptoError> {
+    let raw = base64_decode_lenient(envelope.trim())?;
+    let key = password.as_bytes();
+    if key.is_empty() {
+        // Python raises ZeroDivisionError; an explicit error is friendlier.
+        return Err(CryptoError::AuthenticationFailed);
+    }
+    let out: Vec<u8> = raw
+        .iter()
+        .enumerate()
+        .map(|(i, &b)| b ^ key[i % key.len()])
+        .collect();
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Caesar decrypt, with Python's `isupper`/`islower` semantics (Unicode
+/// letters are shifted by their code point, exactly like the reference).
+pub fn caesar_decrypt(text: &str, shift: i32) -> String {
+    text.chars()
+        .map(|c| {
+            let code = c as i32;
+            let shifted = if c.is_uppercase() {
+                Some((code - 65 - shift).rem_euclid(26) + 65)
+            } else if c.is_lowercase() {
+                Some((code - 97 - shift).rem_euclid(26) + 97)
+            } else {
+                None
+            };
+            shifted
+                .and_then(|v| u32::try_from(v).ok())
+                .and_then(char::from_u32)
+                .unwrap_or(c)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip_modern() {
+        for algorithm in [Algorithm::AesGcm, Algorithm::ChaCha20] {
+            for text in ["", "hello", "Città – 日本語 😀", &"x".repeat(10_000)] {
+                let envelope = encrypt(algorithm, text, "pässwörd");
+                assert!(envelope.starts_with("NPQ1:"));
+                assert_eq!(decrypt(algorithm, &envelope, "pässwörd").unwrap(), text);
+                assert_eq!(
+                    decrypt(algorithm, &envelope, "wrong"),
+                    Err(CryptoError::AuthenticationFailed)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn aad_binds_the_algorithm() {
+        // A C20P envelope must not decrypt as AGCM, even with the right key.
+        let envelope = encrypt(Algorithm::ChaCha20, "secret", "pw");
+        assert_eq!(
+            decrypt(Algorithm::AesGcm, &envelope, "pw"),
+            Err(CryptoError::NotAnEnvelope)
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_envelopes() {
+        assert_eq!(
+            decode_envelope("not an envelope", Algorithm::AesGcm),
+            Err(CryptoError::NotAnEnvelope)
+        );
+        assert_eq!(
+            decode_envelope("NPQ1:AGCM:!!!", Algorithm::AesGcm),
+            Err(CryptoError::InvalidEncoding)
+        );
+        assert_eq!(
+            decode_envelope("NPQ1:AGCM:AAAA", Algorithm::AesGcm),
+            Err(CryptoError::InvalidEnvelope)
+        );
+    }
+
+    #[test]
+    fn legacy_round_trip() {
+        for algorithm in [Algorithm::AesGcm, Algorithm::ChaCha20] {
+            let salt = [7u8; 16];
+            let nonce = [9u8; 12];
+            let key = derive_key("pw", &salt, 32, LEGACY_KDF_ITERATIONS);
+            let ciphertext = match algorithm {
+                Algorithm::AesGcm => Aes256Gcm::new_from_slice(&key)
+                    .unwrap()
+                    .encrypt(
+                        AesNonce::from_slice(&nonce),
+                        Payload {
+                            msg: b"legacy text",
+                            aad: &[],
+                        },
+                    )
+                    .unwrap(),
+                Algorithm::ChaCha20 => ChaCha20Poly1305::new_from_slice(&key)
+                    .unwrap()
+                    .encrypt(
+                        ChaChaNonce::from_slice(&nonce),
+                        Payload {
+                            msg: b"legacy text",
+                            aad: &[],
+                        },
+                    )
+                    .unwrap(),
+            };
+            let mut blob = salt.to_vec();
+            blob.extend_from_slice(&nonce);
+            blob.extend_from_slice(&ciphertext);
+            let envelope = BASE64.encode(blob);
+            assert_eq!(
+                legacy_decrypt(algorithm, &envelope, "pw").unwrap(),
+                "legacy text"
+            );
+        }
+    }
+
+    #[test]
+    fn xor_and_caesar() {
+        let raw = b"hello world";
+        let key = b"key";
+        let xored: Vec<u8> = raw
+            .iter()
+            .enumerate()
+            .map(|(i, &b)| b ^ key[i % key.len()])
+            .collect();
+        let encoded = BASE64.encode(&xored);
+        assert_eq!(xor_decrypt(&encoded, "key").unwrap(), "hello world");
+        assert_eq!(caesar_decrypt("Wklv lv d Whvw", 3), "This is a Test");
+        assert_eq!(caesar_decrypt("Città", 3), "Zfqqu");
+    }
+
+    #[test]
+    fn derive_key_matches_known_vector() {
+        // PBKDF2-HMAC-SHA256("password", "salt", 1, 32)
+        let key = derive_key("password", b"salt", 32, 1);
+        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+        );
+    }
+}

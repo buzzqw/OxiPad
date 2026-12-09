@@ -43,6 +43,12 @@ from PyQt6.QtWidgets import (
 from i18n.i18n import tr
 from plugins.base_plugin import BasePlugin
 
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the cryptography/hashlib code.
+    from core import pq_crypto_native as _native
+except (ImportError, OSError):
+    _native = None
+
 if TYPE_CHECKING:
     from editor.editor_widget import EditorWidget
     from ui.main_window import MainWindow
@@ -82,6 +88,8 @@ def _decode_envelope(text: str, algorithm: str) -> tuple[bytes, bytes, bytes]:
 
 def _aes_gcm_encrypt(text: str, password: str) -> str:
     """AES-256-GCM into a versioned, authenticated text envelope."""
+    if _native is not None:
+        return _native.aes_gcm_encrypt(text, password)
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     salt  = os.urandom(16)
@@ -95,6 +103,8 @@ def _aes_gcm_encrypt(text: str, password: str) -> str:
 
 def _aes_gcm_decrypt(b64text: str, password: str) -> str:
     """Decrypt only the current AES-GCM envelope format."""
+    if _native is not None:
+        return _native.aes_gcm_decrypt(b64text, password)
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     salt, nonce, ct = _decode_envelope(b64text, "AGCM")
@@ -106,6 +116,8 @@ def _aes_gcm_decrypt(b64text: str, password: str) -> str:
 
 def _legacy_aes_gcm_decrypt(b64text: str, password: str) -> str:
     """Compatibility reader for the pre-NPQ1 AES-GCM blob format."""
+    if _native is not None:
+        return _native.legacy_aes_gcm_decrypt(b64text, password)
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     try:
@@ -121,6 +133,8 @@ def _legacy_aes_gcm_decrypt(b64text: str, password: str) -> str:
 
 def _chacha20_encrypt(text: str, password: str) -> str:
     """ChaCha20-Poly1305 encrypt → Base64. AEAD."""
+    if _native is not None:
+        return _native.chacha20_encrypt(text, password)
     from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
     salt  = os.urandom(16)
@@ -134,6 +148,8 @@ def _chacha20_encrypt(text: str, password: str) -> str:
 
 def _chacha20_decrypt(b64text: str, password: str) -> str:
     """ChaCha20-Poly1305 decrypt da Base64."""
+    if _native is not None:
+        return _native.chacha20_decrypt(b64text, password)
     from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
     salt, nonce, ct = _decode_envelope(b64text, "C20P")
@@ -145,6 +161,8 @@ def _chacha20_decrypt(b64text: str, password: str) -> str:
 
 def _legacy_chacha20_decrypt(b64text: str, password: str) -> str:
     """Compatibility reader for the pre-NPQ1 ChaCha20-Poly1305 blob format."""
+    if _native is not None:
+        return _native.legacy_chacha20_decrypt(b64text, password)
     from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
     try:
@@ -208,6 +226,8 @@ def _des_decrypt(b64text: str, password: str, triple: bool = False) -> str:
 
 def _xor_decrypt(b64text: str, password: str) -> str:
     """XOR decrypt da Base64."""
+    if _native is not None:
+        return _native.xor_decrypt(b64text, password)
     raw = base64.b64decode(b64text.strip())
     key = password.encode("utf-8")
     out = bytes(b ^ key[i % len(key)] for i, b in enumerate(raw))
@@ -215,6 +235,8 @@ def _xor_decrypt(b64text: str, password: str) -> str:
 
 
 def _caesar_decrypt(text: str, shift: int) -> str:
+    if _native is not None:
+        return _native.caesar_decrypt(text, shift)
     result = []
     for ch in text:
         if ch.isupper():
