@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use pq_latex_commands::CommandTables;
 use regex::Regex;
 
-use crate::{byte_at, is_latex_escaped, strip_latex_comments};
+use crate::strip_latex_comments;
 
 fn begin_end() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -70,8 +70,23 @@ fn paragraph_break() -> &'static Regex {
 }
 
 fn prefix_chars(text: &str, limit: usize) -> &str {
-    let byte = byte_at(text, limit);
+    let byte = text
+        .char_indices()
+        .nth(limit)
+        .map_or(text.len(), |(byte, _)| byte);
     &text[..byte]
+}
+
+/// True when the character at `index` is preceded by an odd number of
+/// backslashes (same rule as `is_latex_escaped`, without rescanning the text).
+fn escaped_at(chars: &[char], index: usize) -> bool {
+    let mut count = 0usize;
+    let mut cursor = index;
+    while cursor > 0 && chars[cursor - 1] == '\\' {
+        count += 1;
+        cursor -= 1;
+    }
+    count % 2 == 1
 }
 
 /// Environments still open just before `(line, col)`, innermost first.
@@ -149,14 +164,16 @@ pub fn count_words(text: &str) -> WordCount {
 pub fn is_in_math_mode(text: &str, position: usize) -> bool {
     let chars: Vec<char> = text.chars().collect();
     let limit = position.min(chars.len());
-    let limit_byte = byte_at(text, limit);
+    let mut byte_offsets: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
+    byte_offsets.push(text.len());
+    let limit_byte = byte_offsets[limit];
     let mut index = 0usize;
     let mut dollar_delimiter: Option<&'static str> = None;
     let mut paired_delimiter: Option<&'static str> = None;
     let mut env_stack: Vec<String> = Vec::new();
 
     while index < limit {
-        if chars[index] == '%' && !is_latex_escaped(text, index) {
+        if chars[index] == '%' && !escaped_at(&chars, index) {
             index = match chars[index..limit].iter().position(|&c| c == '\n') {
                 Some(offset) => index + offset + 1,
                 None => limit,
@@ -165,7 +182,7 @@ pub fn is_in_math_mode(text: &str, position: usize) -> bool {
         }
 
         if !env_stack.is_empty() {
-            let rest = &text[byte_at(text, index)..limit_byte];
+            let rest = &text[byte_offsets[index]..limit_byte];
             if let Some(found) = begin_end_math().captures(rest) {
                 let name = found
                     .get(2)
@@ -194,7 +211,7 @@ pub fn is_in_math_mode(text: &str, position: usize) -> bool {
                 .chars()
                 .enumerate()
                 .all(|(offset, expected)| chars.get(index + offset) == Some(&expected));
-            if starts && !is_latex_escaped(text, index) {
+            if starts && !escaped_at(&chars, index) {
                 index += delimiter.chars().count();
                 dollar_delimiter = None;
             } else {
@@ -208,7 +225,7 @@ pub fn is_in_math_mode(text: &str, position: usize) -> bool {
                 .chars()
                 .enumerate()
                 .all(|(offset, expected)| chars.get(index + offset) == Some(&expected));
-            if starts && !is_latex_escaped(text, index) {
+            if starts && !escaped_at(&chars, index) {
                 index += 2;
                 paired_delimiter = None;
             } else {
@@ -217,7 +234,7 @@ pub fn is_in_math_mode(text: &str, position: usize) -> bool {
             continue;
         }
 
-        let escaped = is_latex_escaped(text, index);
+        let escaped = escaped_at(&chars, index);
         if chars.get(index) == Some(&'\\') && matches!(chars.get(index + 1), Some('(' | '[')) {
             paired_delimiter = Some(if chars[index + 1] == '(' {
                 "\\("
@@ -238,7 +255,7 @@ pub fn is_in_math_mode(text: &str, position: usize) -> bool {
             continue;
         }
 
-        let rest = &text[byte_at(text, index)..limit_byte];
+        let rest = &text[byte_offsets[index]..limit_byte];
         if let Some(found) = begin_end_math().captures(rest) {
             if found.get(1).map(|value| value.as_str()) == Some("begin") {
                 let name = found

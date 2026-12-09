@@ -4,6 +4,7 @@
 //! nearest sectioning command or environment in the preceding 600 characters
 //! (comments stripped).
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use regex::Regex;
@@ -90,21 +91,61 @@ fn section_type(name: &str) -> &'static str {
     }
 }
 
-/// Byte index of character offset `char_offset` in `text`.
-fn byte_at(text: &str, char_offset: usize) -> usize {
-    text.char_indices()
-        .nth(char_offset)
-        .map_or(text.len(), |(byte, _)| byte)
-}
-
 /// Sorted `(key, kind)` for the unique label definitions.
 pub fn label_contexts(
     definitions: &[LabelDefinition<'_>],
     sources: &[LabelSource<'_>],
 ) -> Vec<(String, String)> {
+    // Resolve each definition's source once, then map only the character
+    // offsets we actually need in one pass per source.  Scanning from the
+    // start for every label was O(text × labels).
+    let source_index: Vec<Option<usize>> = definitions
+        .iter()
+        .map(|definition| {
+            definition
+                .file
+                .and_then(|file| sources.iter().position(|source| source.path == Some(file)))
+                .or_else(|| sources.iter().position(|source| source.path.is_none()))
+        })
+        .collect();
+    let mut needed: Vec<Vec<usize>> = vec![Vec::new(); sources.len()];
+    for (definition, source) in definitions.iter().zip(&source_index) {
+        if let Some(source) = source {
+            let end = definition.command_start;
+            needed[*source].push(end.saturating_sub(600));
+            needed[*source].push(end);
+        }
+    }
+    let mut offsets: Vec<HashMap<usize, usize>> = Vec::with_capacity(sources.len());
+    for (source, wanted) in sources.iter().zip(&mut needed) {
+        wanted.sort_unstable();
+        wanted.dedup();
+        let mut map: HashMap<usize, usize> = HashMap::with_capacity(wanted.len());
+        let mut next = 0usize;
+        let mut char_index = 0usize;
+        for (byte, _) in source.text.char_indices() {
+            while wanted.get(next) == Some(&char_index) {
+                map.insert(char_index, byte);
+                next += 1;
+            }
+            char_index += 1;
+        }
+        let end = source.text.len();
+        while wanted.get(next) == Some(&char_index) {
+            map.insert(char_index, end);
+            next += 1;
+        }
+        // Offsets beyond the text clamp to the end, like Python slicing.
+        while next < wanted.len() {
+            map.insert(wanted[next], end);
+            next += 1;
+        }
+        offsets.push(map);
+    }
+
     let mut seen: Vec<String> = Vec::new();
     let mut result: Vec<(String, String)> = Vec::new();
-    for definition in definitions {
+    for (position, definition) in definitions.iter().enumerate() {
         let key = definition.key.to_string();
         if seen.iter().any(|existing| existing == &key) {
             continue;
@@ -115,15 +156,11 @@ pub fn label_contexts(
             result.push((key, kind.to_string()));
             continue;
         }
-        let source = definition
-            .file
-            .and_then(|file| sources.iter().find(|source| source.path == Some(file)))
-            .or_else(|| sources.iter().find(|source| source.path.is_none()));
-        let context = match source {
+        let context = match source_index[position] {
             Some(source) => {
-                let end = byte_at(source.text, definition.command_start);
-                let start = byte_at(source.text, definition.command_start.saturating_sub(600));
-                strip_latex_comments(&source.text[start..end])
+                let start = offsets[source][&definition.command_start.saturating_sub(600)];
+                let end = offsets[source][&definition.command_start];
+                strip_latex_comments(&sources[source].text[start..end])
             }
             None => String::new(),
         };

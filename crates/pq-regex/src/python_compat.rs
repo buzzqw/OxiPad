@@ -191,10 +191,11 @@ fn classify_with(pattern: &str, exact_boundaries: bool) -> Result<Classification
                 out.push_str("\\]");
                 class_start = false;
             }
-            ':' if in_class && class_start => {
-                // `[[:alpha:]]` is a POSIX class in Rust but literal junk in
-                // Python: not worth translating.
-                return Err(unsupported("POSIX character class"));
+            '[' if in_class => {
+                // Python treats `[` inside a class as a literal; Rust would
+                // parse a nested class (and `[[:alpha:]]` as POSIX).
+                out.push_str("\\[");
+                class_start = false;
             }
             '&' | '~' | '-' if in_class && !class_start && chars.peek() == Some(&c) => {
                 // Rust treats `&&`, `~~`, `--` as set operations.
@@ -794,6 +795,20 @@ mod tests {
 #[cfg(test)]
 mod compiled_tests {
     use super::*;
+
+    #[test]
+    fn classes_starting_with_colon_are_literal_not_posix() {
+        // Python treats `[` inside a class as a literal; Rust would parse
+        // `[[:alpha:]]` as POSIX.  The translation must keep Python's set.
+        assert!(classify(r"[:!#$%&*+.\\/<=>?@^|~-]+").is_ok());
+        assert_eq!(
+            classify(r"[[:alpha:]]").unwrap().translated,
+            r"[\[:alpha:]]"
+        );
+        let found = find_all(r"[:!]+", "a:!b", Flags::default()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].start, found[0].end), (1, 3));
+    }
 
     #[test]
     fn compiled_iteration_matches_find_all() {

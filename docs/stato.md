@@ -355,6 +355,27 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Sintassi: tabelle Pygments (U0)
+
+- `tools/oracle/gen_pygments_tables.py` esporta per introspezione i 12 lexer
+  Pygments in `fixtures/syntax/lexers.json` (859 KB) e le tabelle dei
+  post-filtri in `fixtures/syntax/post_filters.json` (279 KB), con versione
+  Pygments, stati, regole in ordine, azioni strutturate, `words()`, stack
+  iniziale e flag. Output deterministico (`--check`, exit 1 se stale).
+- Copertura: 12 alias, **759 regole `match`**, 119 `include`, 11 `default`.
+- **11 pattern non supportati** da `python_compat` (tutti classi negate con
+  `\W`/`\S`): go 1, kotlin 5, scala 1, dart 3, julia 1. Sono elencati nel
+  fixture; quei lexer resteranno su Pygments finché l'interprete non gestisce
+  le classi negate annidate.
+- Il generatore ha scoperto un bug reale in `python_compat`: una classe che
+  inizia con `:` (es. `[:!#$...]`) veniva rifiutata come POSIX. Ora `[` dentro
+  una classe è tradotto come letterale, come in Python; `[[:alpha:]]` resta
+  fedele e i test regex sono verdi.
+- Test `tests/test_pq_syntax_tables.py` (2): schema del fixture e stabilità del
+  generatore (`--check`).
+
+---
+
 ## Sintassi: stili (`pq-syntax`, U1)
 
 - Primo crate del rimpiazzo Pygments (analisi in
@@ -538,3 +559,5 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Portato `LatexIndex` in `pq-latex::index` (Rust puro) e aggiunto il differenziale su 20 seed multi-sorgente + progetto con bibliografia (21 test). Non ancora cablato nella cache Python. |
 | 2026-12-09 | Creato `pq-syntax` (U1): `Style` e `classify` identici a `editor/pygments_lexer.py`, verificati su tutti i tipi token Pygments, le mappe tema e 1000 percorsi casuali. |
 | 2026-12-09 | `pq-syntax`: aggiunti i metadati delle 12 lingue (estensioni, display, commenti) e il lookup case-insensitive; differenziale portato a 4 test verdi. |
+| 2026-12-09 | U0 sintassi: generatore e fixture dei 12 lexer Pygments (759 regole match, 119 include), post-filtri e pattern non supportati; corretto il falso POSIX di `python_compat`. |
+| 2026-12-09 | Ottimizzazioni: `is_in_math_mode` non usa piu' `byte_at` per iterazione (O(n) invece di O(n^2)); `label_contexts` mappa carattere->byte in una passata per sorgente. |

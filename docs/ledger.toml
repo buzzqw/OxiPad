@@ -18,6 +18,19 @@ divergences = ["DIV-009"]
 notes = "Kernel Rust (crates/pq-latex-lexer + pq-latex-py) integrato nel lexer Python. P5 misurato: 8,5 ms su 3 MB via binding, 7,1 ms core (soglia 15 ms). C++ 5,3 ms."
 
 
+
+[[feature]]
+id = "editor.syntax-tables"
+title = "Tabelle Pygments esportate per il motore Rust"
+area = "editor"
+source = ["editor/pygments_lexer.py", "editor/lexers.py"]
+crate = "pq-syntax"
+state = "done"
+requirements = ["P5"]
+tests = ["tests/test_pq_syntax_tables.py"]
+divergences = []
+notes = "U0: generator e fixture deterministici dei 12 lexer (759 match, 119 include, 11 default) e dei post-filtri. 11 pattern con classi negate \\W/\\S restano non supportati e sono elencati nel fixture."
+
 [[feature]]
 id = "editor.syntax-style"
 title = "Stili e classificazione dei token di sintassi"
