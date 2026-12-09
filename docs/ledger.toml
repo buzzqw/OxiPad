@@ -19,6 +19,18 @@ divergences = []
 notes = "Wheel Linux verificato senza compilatore locale; matrice CI Linux/Windows/macOS pronta ma non ancora eseguita."
 
 [[feature]]
+id = "ui.editor"
+title = "Editor editabile iced sopra pq-text"
+area = "editor"
+source = ["docs/adr/0009-buffer-rust.md", "crates/pq-desktop/src/main.rs"]
+crate = "pq-editor"
+state = "port"
+requirements = ["P2", "P3", "P4"]
+tests = ["crates/pq-editor/src/tests.rs"]
+divergences = []
+notes = "Widget canvas editabile: cursore/selezione byte, tastiera, click/drag, scroll, undo/redo per transazione. Usa pq-text (mmap per i file grandi) e sostituisce text_editor/pq-editor-view in OxiPad. 14 test Rust."
+
+[[feature]]
 id = "ui.editor-view"
 title = "Vista a viewport per file di testo grandi"
 area = "ui"

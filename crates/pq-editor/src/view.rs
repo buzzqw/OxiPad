@@ -1,0 +1,297 @@
+//! Widget iced 0.14: un `canvas` che disegna solo le righe visibili.
+//!
+//! ```text
+//! canvas
+//! ├─ gutter: numeri di riga allineati a destra
+//! └─ testo:  selezione (rettangoli) → testo monospace → cursore (barra)
+//! ```
+//!
+//! Il canvas traduce mouse e tastiera in [`Message`]; tutta la logica sta
+//! in [`Editor::handle`].
+
+use iced::keyboard::{self, key::Named};
+use iced::mouse::{self, ScrollDelta};
+use iced::widget::canvas::{self, Canvas, Frame, Geometry, Text};
+use iced::widget::text::{LineHeight, Shaping};
+use iced::{Color, Element, Font, Length, Pixels, Point, Rectangle, Renderer, Size, Task, Theme};
+
+use crate::editor::{Editor, Key, KeyInput, Message};
+
+/// Pixel per unità di `ScrollDelta::Lines`, come lo `scrollable` di iced.
+const WHEEL_LINE_PX: f32 = 60.0;
+
+/// Colori del widget.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Palette {
+    pub background: Color,
+    pub gutter_background: Color,
+    pub gutter_text: Color,
+    pub text: Color,
+    pub selection: Color,
+    pub cursor: Color,
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Self {
+            background: Color::from_rgb(0.12, 0.14, 0.18),
+            gutter_background: Color::from_rgb(0.10, 0.12, 0.15),
+            gutter_text: Color::from_rgb(0.45, 0.50, 0.58),
+            text: Color::from_rgb(0.86, 0.88, 0.92),
+            selection: Color::from_rgb(0.22, 0.32, 0.48),
+            cursor: Color::from_rgb(0.95, 0.80, 0.30),
+        }
+    }
+}
+
+impl Editor {
+    /// Il widget con la tavolozza di default.
+    pub fn view(&self) -> Element<'_, Message> {
+        self.view_with(Palette::default())
+    }
+
+    /// Il widget con una tavolozza scelta dal chiamante.
+    pub fn view_with(&self, palette: Palette) -> Element<'_, Message> {
+        Canvas::new(Program {
+            editor: self,
+            palette,
+        })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    }
+
+    /// Gestisce un messaggio del componente.
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        self.handle(message);
+        Task::none()
+    }
+}
+
+/// Traduce un evento tastiera iced in [`KeyInput`]; `None` se l'editor non
+/// lo usa. Pubblica perché un guscio possa inoltrare i tasti da sé.
+pub fn key_input(event: &keyboard::Event) -> Option<KeyInput> {
+    let keyboard::Event::KeyPressed {
+        key,
+        modifiers,
+        text,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    let named = |key| KeyInput {
+        key,
+        shift: modifiers.shift(),
+        ctrl: modifiers.control(),
+    };
+    match key {
+        keyboard::Key::Named(name) => {
+            let key = match name {
+                Named::Enter => Key::Enter,
+                Named::Tab if !modifiers.control() => Key::Tab,
+                Named::Backspace => Key::Backspace,
+                Named::Delete => Key::Delete,
+                Named::ArrowLeft => Key::Left,
+                Named::ArrowRight => Key::Right,
+                Named::ArrowUp => Key::Up,
+                Named::ArrowDown => Key::Down,
+                Named::Home => Key::Home,
+                Named::End => Key::End,
+                Named::PageUp => Key::PageUp,
+                Named::PageDown => Key::PageDown,
+                Named::Space if !modifiers.control() => Key::Text(" ".into()),
+                _ => return None,
+            };
+            Some(named(key))
+        }
+        keyboard::Key::Character(c) if modifiers.control() && !modifiers.alt() => {
+            Some(named(Key::Text(c.to_string())))
+        }
+        _ => {
+            let text = text.as_ref()?;
+            if modifiers.control() && !modifiers.alt() || text.chars().any(char::is_control) {
+                return None;
+            }
+            Some(KeyInput::text(text.to_string()))
+        }
+    }
+}
+
+struct Program<'a> {
+    editor: &'a Editor,
+    palette: Palette,
+}
+
+/// Stato del canvas tra un evento e l'altro.
+#[derive(Debug)]
+struct State {
+    focused: bool,
+    dragging: bool,
+    modifiers: keyboard::Modifiers,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        // A fuoco all'avvio: l'editor è il widget principale della finestra.
+        Self {
+            focused: true,
+            dragging: false,
+            modifiers: keyboard::Modifiers::default(),
+        }
+    }
+}
+
+impl canvas::Program<Message> for Program<'_> {
+    type State = State;
+
+    fn update(
+        &self,
+        state: &mut State,
+        event: &iced::Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<canvas::Action<Message>> {
+        let editor = self.editor;
+        match event {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let Some(position) = cursor.position_in(bounds) else {
+                    state.focused = false;
+                    return None;
+                };
+                state.focused = true;
+                state.dragging = true;
+                let (line, column) = editor.cell_at(position.x, position.y);
+                Some(
+                    canvas::Action::publish(Message::Click {
+                        line,
+                        column,
+                        extend: state.modifiers.shift(),
+                    })
+                    .and_capture(),
+                )
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                state.dragging = false;
+                None
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { position }) if state.dragging => {
+                let (line, column) = editor.cell_at(position.x - bounds.x, position.y - bounds.y);
+                Some(canvas::Action::publish(Message::Drag { line, column }))
+            }
+            iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                cursor.position_in(bounds)?;
+                let row = editor.metrics().row_height;
+                let lines = match delta {
+                    ScrollDelta::Lines { y, .. } => -y * WHEEL_LINE_PX / row,
+                    ScrollDelta::Pixels { y, .. } => -y / row,
+                };
+                Some(canvas::Action::publish(Message::Scroll { lines }).and_capture())
+            }
+            iced::Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+                state.modifiers = *modifiers;
+                None
+            }
+            iced::Event::Keyboard(event) if state.focused => {
+                let input = key_input(event)?;
+                Some(canvas::Action::publish(Message::Key(input)).and_capture())
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(
+        &self,
+        state: &State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let editor = self.editor;
+        let palette = &self.palette;
+        let metrics = *editor.metrics();
+        let row_h = metrics.row_height;
+        let cell_w = metrics.char_width;
+        let gutter_w = editor.gutter_width();
+        let text_x = editor.text_origin_x();
+
+        let rows = (bounds.height / row_h).floor() as usize;
+        let columns = ((bounds.width - text_x).max(0.0) / cell_w).floor() as usize;
+        editor.set_viewport(rows, columns);
+
+        let mut frame = Frame::new(renderer, bounds.size());
+        frame.fill_rectangle(Point::ORIGIN, bounds.size(), palette.background);
+        frame.fill_rectangle(
+            Point::ORIGIN,
+            Size::new(gutter_w, bounds.height),
+            palette.gutter_background,
+        );
+
+        let top = editor.top_line();
+        let left = editor.left_column();
+        let end = (top + rows as u64 + 1).min(editor.line_count());
+        let digits = editor.gutter_digits();
+        let text = |content: String, x: f32, y: f32, color: Color| Text {
+            content,
+            position: Point::new(x, y),
+            color,
+            size: Pixels(metrics.font_size),
+            line_height: LineHeight::Absolute(Pixels(row_h)),
+            font: Font::MONOSPACE,
+            shaping: Shaping::Advanced,
+            ..Text::default()
+        };
+        let column_x = |column: u64| text_x + column.saturating_sub(left) as f32 * cell_w;
+
+        for line in top..end {
+            let y = (line - top) as f32 * row_h;
+            if let Some((first, last)) = editor.selection_columns(line)
+                && last > left
+            {
+                let x0 = column_x(first);
+                frame.fill_rectangle(
+                    Point::new(x0, y),
+                    Size::new(column_x(last) - x0, row_h),
+                    palette.selection,
+                );
+            }
+            frame.fill_text(text(
+                format!("{:>digits$}", line + 1),
+                metrics.padding,
+                y,
+                palette.gutter_text,
+            ));
+            frame.fill_text(text(
+                editor.visible_segment(line, left as usize, columns + 1),
+                text_x,
+                y,
+                palette.text,
+            ));
+        }
+
+        let (line, column) = editor.cursor_position();
+        if state.focused && (top..end).contains(&line) && column >= left {
+            frame.fill_rectangle(
+                Point::new(column_x(column) - 1.0, (line - top) as f32 * row_h),
+                Size::new(2.0, row_h),
+                palette.cursor,
+            );
+        }
+
+        vec![frame.into_geometry()]
+    }
+
+    fn mouse_interaction(
+        &self,
+        _state: &State,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if cursor.is_over(bounds) {
+            mouse::Interaction::Text
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+}

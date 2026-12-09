@@ -1,0 +1,41 @@
+//! MIRAGGIO: editor modificabile per iced 0.14 sopra `pq-text` (ADR-0009).
+//!
+//! - [`Editor`]: buffer [`pq_text::TextBuffer`], cursore e selezione in byte
+//!   UTF-8, scroll verticale/orizzontale, undo/redo (una transazione
+//!   `pq-text` per tasto).
+//! - Feature `view` (default): widget `canvas` che disegna solo le righe
+//!   visibili, con numeri di riga, selezione e cursore.
+//!
+//! Non usa `text_editor` di iced né `pq-editor-view`.
+//!
+//! ```no_run
+//! use pq_editor::{Editor, Message};
+//!
+//! struct App { editor: Editor }
+//!
+//! fn update(app: &mut App, message: Message) -> iced::Task<Message> {
+//!     app.editor.update(message)
+//! }
+//!
+//! fn view(app: &App) -> iced::Element<'_, Message> {
+//!     app.editor.view()
+//! }
+//!
+//! let editor = Editor::open("nota.txt").unwrap();
+//! ```
+
+#![deny(unsafe_code)]
+
+mod editor;
+#[cfg(feature = "view")]
+mod view;
+
+pub use editor::{
+    DEFAULT_COLUMNS, DEFAULT_ROWS, Editor, Key, KeyInput, Message, Metrics, Selection,
+};
+pub use pq_text::{BufferError, ByteOffset, TextBuffer};
+#[cfg(feature = "view")]
+pub use view::{Palette, key_input};
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,316 @@
+//! Test puri (nessuna GPU): movimento, selezione, edit, undo/redo, scroll.
+
+use crate::{ByteOffset, Editor, Key, KeyInput, Message, Selection};
+
+fn key(editor: &mut Editor, key: Key) -> bool {
+    editor.handle(Message::Key(KeyInput::new(key)))
+}
+
+fn shift(editor: &mut Editor, key: Key) -> bool {
+    editor.handle(Message::Key(KeyInput::new(key).shift()))
+}
+
+fn ctrl(editor: &mut Editor, c: &str) -> bool {
+    editor.handle(Message::Key(KeyInput::text(c).ctrl()))
+}
+
+fn typed(editor: &mut Editor, text: &str) {
+    for c in text.chars() {
+        editor.handle(Message::Key(KeyInput::text(c.to_string())));
+    }
+}
+
+fn at(offset: u64) -> ByteOffset {
+    ByteOffset(offset)
+}
+
+#[test]
+fn frecce_rispettano_i_confini_utf8() {
+    let mut e = Editor::from_text("aè日🙂b");
+    let mut seen = vec![e.cursor().0];
+    for _ in 0..6 {
+        key(&mut e, Key::Right);
+        seen.push(e.cursor().0);
+    }
+    assert_eq!(seen, [0, 1, 3, 6, 10, 11, 11]);
+    for _ in 0..5 {
+        key(&mut e, Key::Left);
+    }
+    assert_eq!(e.cursor(), at(0));
+}
+
+#[test]
+fn su_giu_conservano_la_colonna_desiderata() {
+    let mut e = Editor::from_text("abcdef\nxy\nàèìòùz");
+    key(&mut e, Key::End); // colonna 6
+    key(&mut e, Key::Down);
+    assert_eq!(e.cursor_position(), (1, 2));
+    key(&mut e, Key::Down);
+    assert_eq!(e.cursor_position(), (2, 6));
+    assert_eq!(e.cursor(), at(10 + 11)); // 5 vocali da 2 byte + 'z'
+    key(&mut e, Key::Up);
+    key(&mut e, Key::Up);
+    assert_eq!(e.cursor(), at(6));
+    // Su dalla prima riga non si muove.
+    assert!(!key(&mut e, Key::Up));
+}
+
+#[test]
+fn home_end_e_ctrl() {
+    let mut e = Editor::from_text("uno\ndue\ntre");
+    key(&mut e, Key::Down);
+    key(&mut e, Key::Right);
+    key(&mut e, Key::End);
+    assert_eq!(e.cursor(), at(7));
+    key(&mut e, Key::Home);
+    assert_eq!(e.cursor(), at(4));
+    e.handle(Message::Key(KeyInput::new(Key::End).ctrl()));
+    assert_eq!(e.cursor(), at(11));
+    e.handle(Message::Key(KeyInput::new(Key::Home).ctrl()));
+    assert_eq!(e.cursor(), at(0));
+}
+
+#[test]
+fn shift_estende_e_freccia_collassa() {
+    let mut e = Editor::from_text("ciao mondo");
+    for _ in 0..4 {
+        shift(&mut e, Key::Right);
+    }
+    assert_eq!(
+        e.selection(),
+        Selection {
+            anchor: at(0),
+            head: at(4)
+        }
+    );
+    assert_eq!(e.selected_text(), "ciao");
+    key(&mut e, Key::Left);
+    assert_eq!(e.selection(), Selection::caret(at(0)));
+    shift(&mut e, Key::End);
+    key(&mut e, Key::Right);
+    assert_eq!(e.selection(), Selection::caret(at(10)));
+}
+
+#[test]
+fn digitare_sostituisce_la_selezione() {
+    let mut e = Editor::from_text("ciao mondo");
+    shift(&mut e, Key::End);
+    for _ in 0..5 {
+        shift(&mut e, Key::Left);
+    }
+    assert_eq!(e.selected_text(), "ciao ");
+    typed(&mut e, "è");
+    assert_eq!(e.text(), "èmondo");
+    assert_eq!(e.cursor(), at(2));
+    assert_eq!(e.buffer().text(), "èmondo");
+}
+
+#[test]
+fn backspace_delete_e_invio() {
+    let mut e = Editor::from_text("a日b");
+    key(&mut e, Key::End);
+    key(&mut e, Key::Left);
+    key(&mut e, Key::Backspace);
+    assert_eq!(e.text(), "ab");
+    assert_eq!(e.cursor(), at(1));
+    key(&mut e, Key::Delete);
+    assert_eq!(e.text(), "a");
+    assert!(!key(&mut e, Key::Delete));
+    key(&mut e, Key::Enter);
+    typed(&mut e, "c");
+    assert_eq!(e.text(), "a\nc");
+    assert_eq!(e.cursor_position(), (1, 1));
+    key(&mut e, Key::Home);
+    key(&mut e, Key::Backspace);
+    assert_eq!(e.text(), "ac");
+    key(&mut e, Key::Home);
+    assert!(!key(&mut e, Key::Backspace));
+}
+
+#[test]
+fn crlf_e_un_solo_passo() {
+    let mut e = Editor::from_text("ab\r\ncd");
+    key(&mut e, Key::End);
+    assert_eq!(e.cursor(), at(2));
+    key(&mut e, Key::Right);
+    assert_eq!(e.cursor(), at(4));
+    key(&mut e, Key::Backspace);
+    assert_eq!(e.text(), "abcd");
+    key(&mut e, Key::Enter);
+    // Invio usa il terminatore del file... che ora non ne ha più: `\n`.
+    assert_eq!(e.text(), "ab\ncd");
+
+    let mut e = Editor::from_text("x\r\ny");
+    key(&mut e, Key::End);
+    key(&mut e, Key::Enter);
+    assert_eq!(e.text(), "x\r\n\r\ny");
+    assert_eq!(e.line_text(1), "");
+    // Il cursore non finisce mai tra `\r` e `\n`.
+    e.set_selection(Selection::caret(at(2)));
+    assert_eq!(e.cursor(), at(1));
+}
+
+#[test]
+fn undo_redo_una_transazione_per_tasto() {
+    let mut e = Editor::from_text("x");
+    key(&mut e, Key::End);
+    typed(&mut e, "àb");
+    assert_eq!(e.text(), "xàb");
+    let rev = e.revision();
+    assert!(ctrl(&mut e, "z"));
+    assert_eq!(e.text(), "xà");
+    assert_eq!(e.cursor(), at(3));
+    assert!(ctrl(&mut e, "Z"));
+    assert_eq!(e.text(), "x");
+    assert_eq!(e.cursor(), at(1));
+    assert!(!ctrl(&mut e, "z"));
+    assert!(ctrl(&mut e, "y"));
+    assert_eq!(e.text(), "xà");
+    assert!(e.handle(Message::Key(KeyInput::text("z").ctrl().shift())));
+    assert_eq!(e.text(), "xàb");
+    assert_eq!(e.cursor(), at(4));
+    assert!(e.revision() > rev);
+    // Una nuova modifica svuota il redo.
+    ctrl(&mut e, "z");
+    typed(&mut e, "q");
+    assert!(!ctrl(&mut e, "y"));
+    assert_eq!(e.text(), "xàq");
+}
+
+#[test]
+fn undo_ripristina_la_selezione_sostituita() {
+    let mut e = Editor::from_text("abc");
+    ctrl(&mut e, "a");
+    assert_eq!(e.selected_text(), "abc");
+    typed(&mut e, "z");
+    assert_eq!(e.text(), "z");
+    e.undo();
+    assert_eq!(e.text(), "abc");
+    assert_eq!(e.selected_text(), "abc");
+}
+
+#[test]
+fn click_drag_e_tab() {
+    let mut e = Editor::from_text("\tab\ncd");
+    // Tab di 4 colonne: colonna 1 → prima del tab, 3 → dopo.
+    e.handle(Message::Click {
+        line: 0,
+        column: 1,
+        extend: false,
+    });
+    assert_eq!(e.cursor(), at(0));
+    e.handle(Message::Click {
+        line: 0,
+        column: 3,
+        extend: false,
+    });
+    assert_eq!(e.cursor(), at(1));
+    e.handle(Message::Click {
+        line: 0,
+        column: 5,
+        extend: false,
+    });
+    assert_eq!(e.cursor(), at(2));
+    e.handle(Message::Drag {
+        line: 9,
+        column: 99,
+    });
+    assert_eq!(
+        e.selection(),
+        Selection {
+            anchor: at(2),
+            head: at(6)
+        }
+    );
+    e.handle(Message::Click {
+        line: 0,
+        column: 0,
+        extend: true,
+    });
+    assert_eq!(e.selection().head, at(0));
+    assert_eq!(e.selection().anchor, at(2));
+}
+
+#[test]
+fn scroll_pagine_e_cursore_visibile() {
+    let text: String = (0..200).map(|i| format!("riga {i}\n")).collect();
+    let mut e = Editor::from_text(&text);
+    e.set_viewport(50, 80);
+    assert_eq!(e.line_count(), 201);
+    e.handle(Message::Scroll { lines: 0.5 });
+    assert_eq!(e.top_line(), 0);
+    e.handle(Message::Scroll { lines: 0.6 });
+    assert_eq!(e.top_line(), 1);
+    e.handle(Message::Scroll { lines: 1000.0 });
+    assert_eq!(e.top_line(), 151);
+    e.handle(Message::Scroll { lines: -1000.0 });
+    assert_eq!(e.top_line(), 0);
+
+    key(&mut e, Key::PageDown);
+    assert_eq!(e.cursor_position().0, 49);
+    assert_eq!(e.top_line(), 49);
+    shift(&mut e, Key::PageUp);
+    assert_eq!(e.cursor_position().0, 0);
+    assert_eq!(e.top_line(), 0);
+    assert_eq!(e.selection().anchor.0, text.find("riga 49").unwrap() as u64);
+
+    e.handle(Message::Key(KeyInput::new(Key::End).ctrl()));
+    assert_eq!(e.cursor_position(), (200, 0));
+    assert_eq!(e.top_line(), 151);
+}
+
+#[test]
+fn scroll_orizzontale_segue_il_cursore() {
+    let mut e = Editor::from_text(&"x".repeat(300));
+    e.set_viewport(10, 80);
+    key(&mut e, Key::End);
+    assert_eq!(e.left_column(), 221);
+    assert_eq!(e.visible_segment(0, 221, 80).len(), 79);
+    key(&mut e, Key::Home);
+    assert_eq!(e.left_column(), 0);
+}
+
+#[test]
+fn segmento_visibile_e_colonne_di_selezione() {
+    let mut e = Editor::from_text("a\tb日\nzz");
+    assert_eq!(e.visible_segment(0, 0, 80), "a   b日");
+    assert_eq!(e.visible_segment(0, 2, 3), "  b");
+    assert_eq!(e.selection_columns(0), None);
+    // Selezione da 'b' fino a dopo il primo 'z'.
+    e.set_selection(Selection {
+        anchor: at(2),
+        head: at(8),
+    });
+    assert_eq!(e.selection_columns(0), Some((4, 7)));
+    assert_eq!(e.selection_columns(1), Some((0, 1)));
+    // Click a metà del gutter/testo.
+    let x = e.text_origin_x() + 4.4 * e.metrics().char_width;
+    assert_eq!(e.cell_at(x, e.metrics().row_height * 1.5), (1, 4));
+}
+
+#[test]
+fn file_utf8_multibyte_aperto_e_modificato() {
+    let dir = std::env::temp_dir().join(format!("pq-editor-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("multibyte.txt");
+    std::fs::write(&path, "prima riga\nperché 日本語 🙂\nultima\n").unwrap();
+
+    let mut e = Editor::open(&path).unwrap();
+    assert_eq!(e.line_count(), 4);
+    key(&mut e, Key::Down);
+    key(&mut e, Key::End);
+    assert_eq!(e.cursor_position(), (1, 12));
+    key(&mut e, Key::Backspace); // via 🙂 (4 byte)
+    shift(&mut e, Key::Left);
+    typed(&mut e, "→ ok");
+    // Riga 1 cambiata, le altre no.
+    assert_eq!(e.line_text(1), "perché 日本語→ ok");
+    assert_eq!(e.line_text(0), "prima riga");
+    assert_eq!(e.line_text(2), "ultima");
+    assert_eq!(e.buffer().text(), "prima riga\nperché 日本語→ ok\nultima\n");
+    // Undo di tutti i tasti riporta al file originale.
+    while e.undo() {}
+    assert_eq!(e.text(), std::fs::read_to_string(&path).unwrap());
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

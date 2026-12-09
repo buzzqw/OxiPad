@@ -40,6 +40,7 @@ Ultimo lavoro completato e pushato:
 | UI: guscio U3 | `crates/pq-desktop` | iced 0.14, menubar 2.3.0 (13 menu, 494 voci, icone reali), tab/statusbar |
 | UI: viewport U5 | `pq-editor-view` | mmap, 100k righe/4 GB, sola lettura |
 | Buffer Rust | `pq-text` | piece table, offset, undo, 10k cursori <16 ms |
+| UI: editor OxiPad | `pq-editor` | canvas editabile sopra pq-text, file grandi |
 | UI: palette e scorciatoie | `crates/pq-desktop` | Ctrl+Shift+P, Ctrl+N/W/Q/Tab, tab con × |
 | UI: apertura file | `crates/pq-desktop` | dialogo nativo `rfd` + CLI |
 | UI: toolbar | `crates/pq-desktop` | icone reali schiarite per tema scuro |
@@ -773,3 +774,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | `pq-text`: buffer UTF-8 con piece table (mmap/owned), edit batch atomico, undo/redo a transazioni, offset byte/char/UTF-16; 7 test inclusi 10.000 cursori in una transazione <16 ms. |
 | 2026-12-09 | Encoding Rust completo (BOM, UTF-8, chardetng + round-trip, needs_review): 9 test e DIV-014/015/016/017. Config TOML schema 1 + import QSettings in `[legacy]`: 14 test. |
 | 2026-12-09 | Il nuovo editor si chiama **OxiPad** (ADR-0011); titolo finestra e README aggiornati. I crate restano `pq-*` fino al rename meccanico. |
+| 2026-12-09 | OxiPad usa `pq-editor` (canvas + pq-text) al posto di text_editor/pq-editor-view: editing reale, cursore/selezione, undo/redo, file grandi in mmap. 14 test; integrazione verificata su piccolo.tex e OBSSv2. |
