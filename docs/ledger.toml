@@ -39,7 +39,7 @@ state = "port"
 requirements = ["P5", "P6"]
 tests = ["tests/test_latex_parser.py", "tests/test_latex_tokenizer.py", "tests/test_pq_latex_parser_native.py"]
 divergences = []
-notes = "scan_annotations e tokenizer (scan_document) portati in Rust e cablati. Resta latex_structure."
+notes = "scan_annotations, tokenizer (scan_document) e structure portati in Rust e cablati. Le viste restano in Python dove sono generatori (iter_command_calls)."
 
 [[feature]]
 id = "latex.structure"

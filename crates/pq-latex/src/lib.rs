@@ -9,6 +9,7 @@
 //! ASCII, and UTF-8 continuation bytes are never equal to ASCII.
 
 pub mod annotations;
+pub mod structure;
 pub mod tokenizer;
 
 use pq_latex_commands::CommandTables;

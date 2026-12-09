@@ -14,6 +14,12 @@ from dataclasses import dataclass
 from core.latex_parser import mask_latex_comments
 from core.latex_tokenizer import is_latex_escaped
 
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python implementation.
+    from core import pq_latex_native as _native
+except (ImportError, OSError):
+    _native = None
+
 SECTION_LEVELS = (
     "part", "chapter", "section", "subsection",
     "subsubsection", "paragraph", "subparagraph",
@@ -64,6 +70,8 @@ _MATH_PATTERNS: tuple[tuple[re.Pattern, str], ...] = (
 def wrap_with_environment(selected: str, environment: str,
                           options: str = "") -> str:
     """Wrap ``selected`` in ``\\begin{environment}`` / ``\\end``."""
+    if _native is not None:
+        return _native.wrap_with_environment(selected, environment, options)
     opening = f"\\begin{{{environment}}}"
     if options:
         opening += f"[{options}]"
@@ -86,6 +94,9 @@ def toggle_math_delimiters(text: str, line_index: int,
     ``align*`` back to ``\\[...\\]`` is refused when the body contains ``&``,
     because brackets cannot contain alignment tabs.
     """
+    if _native is not None:
+        result = _native.toggle_math_delimiters(text, line_index, column)
+        return None if result is None else SelectionEdit(*result)
     if not text:
         return None
     newlines = [match.start() for match in re.finditer("\n", text)]
@@ -171,6 +182,8 @@ def section_shift_edits(text: str, line_index: int, delta: int) -> list[SectionE
     """
     if not text or delta == 0 or line_index < 0:
         return []
+    if _native is not None:
+        return [SectionEdit(*edit) for edit in _native.section_shift_edits(text, line_index, delta)]
     spans = _section_spans(text)
     if not spans:
         return []

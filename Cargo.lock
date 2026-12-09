@@ -342,6 +342,7 @@ dependencies = [
 name = "pq-latex"
 version = "0.1.0"
 dependencies = [
+ "fancy-regex",
  "pq-latex-commands",
 ]
 

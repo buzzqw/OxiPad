@@ -238,8 +238,13 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
   (`scan_document` e viste: package, opzioni, comandi custom, ambienti,
   hypertarget, bibliografia, chiavi BibTeX e citazioni), cablato in
   `core/latex_tokenizer.py` con fallback.
+- `crates/pq-latex/src/structure.rs`: port di `core/latex_structure.py`
+  (`wrap_with_environment`, `toggle_math_delimiters`, `section_shift_edits`),
+  con `fancy-regex` per lookaround e backreference, cablato in
+  `core/latex_structure.py` con fallback.
 - Differenziale `tests/test_pq_latex_parser_native.py` (43 test): corpus, file
-  reali e input casuali. Ha trovato e fatto correggere due bug reali nel port:
+  reali e input casuali. `tests/test_pq_latex_structure_native.py`: 38 test tra
+  differenziale e oracolo esistente. Ha trovato e fatto correggere due bug reali nel port:
   conteggio dei byte invece dei caratteri nel mascheramento dei commenti, e
   indice-carattere letto come indice-byte in `is_latex_escaped`.
 - **Perché `is_latex_escaped` e `read_latex_group` non sono ancora cablati**:
@@ -349,3 +354,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Sub-agente su `pq-config`: parser INI di QSettings portato con oracolo PyQt6 (25 unit test + differenziale verdi). Non cablato in `config/settings.py` perche' le impostazioni sono dati utente (D-01) |
 | 2026-12-09 | Portato `latex_tokenizer` (scan_document + viste) in `pq-latex`, binding e integrazione con fallback; 43 differenziali verdi, suite completa 1393 test verdi, clippy pulito. Sub-agente in parallelo su pq-cwl |
 | 2026-12-09 | Sub-agente su `pq-cwl`: port delle parti pure di editor/cwl.py; 72 pacchetti / 708 comandi / 110 ambienti identici al Python sul corpus reale, 19 test Rust verdi |
+| 2026-12-09 | Portato `latex_structure` in `pq-latex` (fancy-regex), binding e integrazione con fallback; 38 test verdi tra differenziale e oracolo. Sub-agente in parallelo sull'integrazione CWL |

@@ -88,6 +88,9 @@ fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(scan_package_options, m)?)?;
     m.add_function(wrap_pyfunction!(scan_bib_entries, m)?)?;
     m.add_function(wrap_pyfunction!(scan_citation_keys, m)?)?;
+    m.add_function(wrap_pyfunction!(wrap_with_environment, m)?)?;
+    m.add_function(wrap_pyfunction!(toggle_math_delimiters, m)?)?;
+    m.add_function(wrap_pyfunction!(section_shift_edits, m)?)?;
     Ok(())
 }
 
@@ -214,5 +217,51 @@ fn scan_bib_entries(code: &str) -> Vec<String> {
 fn scan_citation_keys(code: &str) -> Vec<String> {
     pq_latex::tokenizer::scan_citation_keys(code)
         .into_iter()
+        .collect()
+}
+
+/// Wrap `selected` in `\begin{environment}` / `\end`.
+#[pyfunction]
+fn wrap_with_environment(selected: &str, environment: &str, options: &str) -> String {
+    pq_latex::structure::wrap_with_environment(selected, environment, options)
+}
+
+/// Cycle the math delimiters around the cursor:
+/// `(start_line, start_column, end_line, end_column, replacement)`.
+#[pyfunction]
+fn toggle_math_delimiters(
+    text: &str,
+    line_index: usize,
+    column: usize,
+) -> Option<(usize, usize, usize, usize, String)> {
+    pq_latex::structure::toggle_math_delimiters(text, line_index, column).map(|edit| {
+        (
+            edit.start_line,
+            edit.start_column,
+            edit.end_line,
+            edit.end_column,
+            edit.replacement,
+        )
+    })
+}
+
+/// Edits that promote/demote the section at `line_index`:
+/// `(line, start_column, end_column, replacement)`.
+#[pyfunction]
+fn section_shift_edits(
+    text: &str,
+    line_index: usize,
+    delta: i32,
+) -> Vec<(usize, usize, usize, String)> {
+    pq_latex::structure::section_shift_edits(text, line_index, delta)
+        .into_iter()
+        .map(|edit| {
+            (
+                edit.line,
+                edit.start_column,
+                edit.end_column,
+                edit.replacement,
+            )
+        })
         .collect()
 }

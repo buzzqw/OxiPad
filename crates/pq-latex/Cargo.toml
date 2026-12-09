@@ -8,4 +8,5 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+fancy-regex = "0.14"
 pq-latex-commands = { path = "../pq-latex-commands" }
