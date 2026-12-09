@@ -1,0 +1,14 @@
+[package]
+name = "pq-search"
+version = "0.1.0"
+description = "On-disk text search kernel ported from NotePadPQ's Find in Files."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+grep-searcher = "0.1"
+ignore = "0.4"
+pq-encoding = { path = "../pq-encoding" }
+pq-regex = { path = "../pq-regex" }
