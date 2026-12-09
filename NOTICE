@@ -8,3 +8,11 @@ http://www.apache.org/licenses/LICENSE-2.0
 NotePadPQ è un marchio del progetto. La licenza Apache-2.0 concede il diritto
 di usare, modificare e ridistribuire il codice, ma non concede l'uso del nome o
 del logo del progetto per identificare versioni derivate (Apache-2.0, §6).
+
+---------------------------------------------------------------------------
+Icone della menu bar (fixtures/ui/icons) e icone dell'app (icons/lucide)
+---------------------------------------------------------------------------
+Lucide (https://lucide.dev), licenza ISC.
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part
+of Feather (MIT). All other copyright (c) for Lucide are held by Lucide
+Contributors 2022.
