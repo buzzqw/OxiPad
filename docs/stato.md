@@ -199,6 +199,28 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Livello di compatibilita' `re` (`pq-regex::python_compat`)
+
+- `classify(pattern)` -> `Engine::Linear` | `Engine::Fancy` | `Unsupported`:
+  riconosce lookaround e backreference (fancy), gruppi condizionali,
+  quantificatori possessivi e flag solo-Python (non supportati). Traduce `\Z`
+  -> `\z`, `{n}` letterale -> `\{n}`, `]` iniziale nelle classi, `&&`/`~~`/`--`
+  nelle classi.
+- `parse_replacement` + `sub`: template Python (`\1`, `\g<nome>`, `\n`, `\\`)
+  espansi sui gruppi; `find_all` e `sub` funzionano sia con `regex` sia con
+  `fancy-regex`.
+- Binding `core.pq_regex_native`: `classify`, `find_all`, `sub` con offset in
+  **caratteri** (convertiti in una passata).
+- Differenziale `tests/test_pq_regex_compat.py` (52 test) sugli 82 esempi del §18
+  estratti dai manuali in `fixtures/regex/manual_examples.json`: 41 pattern
+  unici, 0 divergenze (match e sostituzioni). `IGNORECASE` verificato; resta la
+  divergenza di case folding su `İ` (DIV-012).
+- **Non ancora cablato** nella UI (`ui/find_replace.py` usa ancora `re`): il
+  livello esiste e ha l'oracolo, l'integrazione e' il passo successivo
+  (vedi `docs/analisi/latex-parser.md` per il parser e l'analisi regex per il resto).
+
+---
+
 ## Osservazioni sull'oracolo (importanti)
 
 1. **`.so` vecchio, non un bug del sorgente.** All'inizio
@@ -254,3 +276,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Collegato il kernel `format.rs` alla Python: binding `parse_bib_entries`/`format_bibtex`/`sort_bibtex`/`find_duplicate_keys`, integrazione con fallback in `core/bibtex_format.py`, differenziale su corpus di casi difficili e 300 input casuali identico al Python |
 | 2026-12-09 | Portate le buste cifrate AEAD in `pq-crypto` + binding, integrate nel plugin con fallback; differenziale: 21 test (round-trip incrociato, busta identica a salt/nonce fissi, legacy, errori, fuzz XOR/Caesar), 12 test di sicurezza verdi. Sub-agente in parallelo su `bibtex_format` |
 | 2026-12-09 | Il binding crypto ora solleva lo stesso `InvalidTag` del Python (drop-in anche nelle eccezioni), scoperto da `test_spreadsheet_db_workers`: suite completa 1298 test verdi, clippy pulito |
+| 2026-12-09 | Implementato `pq-regex::python_compat` (classificazione, template di sostituzione, find_all/sub con regex e fancy-regex), binding con offset in caratteri; differenziale sui 41 pattern unici del §18: 0 divergenze, 52 test. Sub-agenti: corpus §18 estratto, analisi del parser LaTeX salvata in docs/analisi/latex-parser.md |

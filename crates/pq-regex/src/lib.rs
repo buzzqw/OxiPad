@@ -8,6 +8,7 @@
 //! The detector itself must never backtrack: it uses the `regex` crate, which
 //! guarantees linear time.
 
+pub mod python_compat;
 pub mod text_search;
 
 use std::sync::OnceLock;

@@ -1,0 +1,825 @@
+{
+  "format": "Una voce per riga di tabella della sezione 18 di ciascun manuale. 'manual' indica il manuale (EN/IT), 'line' la riga 1-based. Le voci EN e IT sono mantenute separate (stessi esempi, righe diverse). 'kind' vale 'syntax' per le tabelle di costrutti e 'find_replace' per la tabella Esempi pratici. 'replacement' è null per 'syntax', stringa (anche vuota) per 'find_replace'. 'text' è null: la sezione 18 non mostra testo di esempio, solo pattern. 'flags' è vuoto: il manuale non specifica flag.",
+  "examples": [
+    {
+      "manual": "EN",
+      "line": 1223,
+      "kind": "syntax",
+      "pattern": ".",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Any character except newline"
+    },
+    {
+      "manual": "EN",
+      "line": 1224,
+      "kind": "syntax",
+      "pattern": "\\d",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Decimal digit [0-9]"
+    },
+    {
+      "manual": "EN",
+      "line": 1225,
+      "kind": "syntax",
+      "pattern": "\\D",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Non-digit"
+    },
+    {
+      "manual": "EN",
+      "line": 1226,
+      "kind": "syntax",
+      "pattern": "\\w",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Word character [a-zA-Z0-9_]"
+    },
+    {
+      "manual": "EN",
+      "line": 1227,
+      "kind": "syntax",
+      "pattern": "\\W",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Non-word character"
+    },
+    {
+      "manual": "EN",
+      "line": 1228,
+      "kind": "syntax",
+      "pattern": "\\s",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Whitespace (space, tab, \\n, \\r)"
+    },
+    {
+      "manual": "EN",
+      "line": 1229,
+      "kind": "syntax",
+      "pattern": "\\S",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Non-whitespace"
+    },
+    {
+      "manual": "EN",
+      "line": 1230,
+      "kind": "syntax",
+      "pattern": "\\b",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Word boundary (between \\w and \\W)"
+    },
+    {
+      "manual": "EN",
+      "line": 1231,
+      "kind": "syntax",
+      "pattern": "\\B",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Non-word boundary"
+    },
+    {
+      "manual": "EN",
+      "line": 1232,
+      "kind": "syntax",
+      "pattern": "\\n",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Newline"
+    },
+    {
+      "manual": "EN",
+      "line": 1233,
+      "kind": "syntax",
+      "pattern": "\\t",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Tab"
+    },
+    {
+      "manual": "EN",
+      "line": 1239,
+      "kind": "syntax",
+      "pattern": "*",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "0 or more times (greedy)"
+    },
+    {
+      "manual": "EN",
+      "line": 1240,
+      "kind": "syntax",
+      "pattern": "+",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "1 or more times (greedy)"
+    },
+    {
+      "manual": "EN",
+      "line": 1241,
+      "kind": "syntax",
+      "pattern": "?",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "0 or 1 time"
+    },
+    {
+      "manual": "EN",
+      "line": 1242,
+      "kind": "syntax",
+      "pattern": "*?",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "0 or more times (non-greedy)"
+    },
+    {
+      "manual": "EN",
+      "line": 1243,
+      "kind": "syntax",
+      "pattern": "+?",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "1 or more times (non-greedy)"
+    },
+    {
+      "manual": "EN",
+      "line": 1244,
+      "kind": "syntax",
+      "pattern": "{n}",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Exactly n times"
+    },
+    {
+      "manual": "EN",
+      "line": 1245,
+      "kind": "syntax",
+      "pattern": "{n,}",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "At least n times"
+    },
+    {
+      "manual": "EN",
+      "line": 1246,
+      "kind": "syntax",
+      "pattern": "{n,m}",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Between n and m times"
+    },
+    {
+      "manual": "EN",
+      "line": 1252,
+      "kind": "syntax",
+      "pattern": "^",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Start of line"
+    },
+    {
+      "manual": "EN",
+      "line": 1253,
+      "kind": "syntax",
+      "pattern": "$",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "End of line"
+    },
+    {
+      "manual": "EN",
+      "line": 1259,
+      "kind": "syntax",
+      "pattern": "[abc]",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "One of a, b, c"
+    },
+    {
+      "manual": "EN",
+      "line": 1260,
+      "kind": "syntax",
+      "pattern": "[^abc]",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "None of a, b, c"
+    },
+    {
+      "manual": "EN",
+      "line": 1261,
+      "kind": "syntax",
+      "pattern": "[a-z]",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Any lowercase letter"
+    },
+    {
+      "manual": "EN",
+      "line": 1262,
+      "kind": "syntax",
+      "pattern": "[A-Z]",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Any uppercase letter"
+    },
+    {
+      "manual": "EN",
+      "line": 1263,
+      "kind": "syntax",
+      "pattern": "[0-9]",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Any digit"
+    },
+    {
+      "manual": "EN",
+      "line": 1264,
+      "kind": "syntax",
+      "pattern": "[a-zA-Z0-9]",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Alphanumeric"
+    },
+    {
+      "manual": "EN",
+      "line": 1270,
+      "kind": "syntax",
+      "pattern": "(...)",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Capturing group"
+    },
+    {
+      "manual": "EN",
+      "line": 1271,
+      "kind": "syntax",
+      "pattern": "(?:...)",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Non-capturing group"
+    },
+    {
+      "manual": "EN",
+      "line": 1272,
+      "kind": "syntax",
+      "pattern": "(?P<n>...)",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Named group"
+    },
+    {
+      "manual": "EN",
+      "line": 1273,
+      "kind": "syntax",
+      "pattern": "a|b",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Alternation: a or b (the manual table shows a\\|b due to Markdown pipe escaping)"
+    },
+    {
+      "manual": "EN",
+      "line": 1279,
+      "kind": "syntax",
+      "pattern": "\\1, \\2",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Value of group 1, 2, ... (two code spans in the same cell, joined with \", \")"
+    },
+    {
+      "manual": "EN",
+      "line": 1280,
+      "kind": "syntax",
+      "pattern": "\\g<n>",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Value of named group"
+    },
+    {
+      "manual": "EN",
+      "line": 1286,
+      "kind": "find_replace",
+      "pattern": "\\d+",
+      "replacement": "NUM",
+      "text": null,
+      "flags": "",
+      "note": "Replace all numbers with NUM"
+    },
+    {
+      "manual": "EN",
+      "line": 1287,
+      "kind": "find_replace",
+      "pattern": "\\bdef\\s+(\\w+)",
+      "replacement": "def \\1",
+      "text": null,
+      "flags": "",
+      "note": "Normalize spaces after def"
+    },
+    {
+      "manual": "EN",
+      "line": 1288,
+      "kind": "find_replace",
+      "pattern": "(\\w+)@(\\w+)\\.(\\w+)",
+      "replacement": "[\\1 at \\2 dot \\3]",
+      "text": null,
+      "flags": "",
+      "note": "Obfuscate emails"
+    },
+    {
+      "manual": "EN",
+      "line": 1289,
+      "kind": "find_replace",
+      "pattern": "^\\s+",
+      "replacement": "",
+      "text": null,
+      "flags": "",
+      "note": "Remove leading spaces from each line"
+    },
+    {
+      "manual": "EN",
+      "line": 1290,
+      "kind": "find_replace",
+      "pattern": "\\s+$",
+      "replacement": "",
+      "text": null,
+      "flags": "",
+      "note": "Remove trailing spaces from each line"
+    },
+    {
+      "manual": "EN",
+      "line": 1291,
+      "kind": "find_replace",
+      "pattern": "^(.+)$",
+      "replacement": "> \\1",
+      "text": null,
+      "flags": "",
+      "note": "Add > to each line (quote)"
+    },
+    {
+      "manual": "EN",
+      "line": 1292,
+      "kind": "find_replace",
+      "pattern": "  +",
+      "replacement": " ",
+      "text": null,
+      "flags": "",
+      "note": "Reduce multiple spaces to one"
+    },
+    {
+      "manual": "EN",
+      "line": 1293,
+      "kind": "find_replace",
+      "pattern": "#.*$",
+      "replacement": "",
+      "text": null,
+      "flags": "",
+      "note": "Remove Python comments (simplified)"
+    },
+    {
+      "manual": "IT",
+      "line": 1243,
+      "kind": "syntax",
+      "pattern": ".",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Qualsiasi carattere eccetto newline"
+    },
+    {
+      "manual": "IT",
+      "line": 1244,
+      "kind": "syntax",
+      "pattern": "\\d",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Cifra decimale [0-9]"
+    },
+    {
+      "manual": "IT",
+      "line": 1245,
+      "kind": "syntax",
+      "pattern": "\\D",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Non-cifra"
+    },
+    {
+      "manual": "IT",
+      "line": 1246,
+      "kind": "syntax",
+      "pattern": "\\w",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Carattere \"parola\" [a-zA-Z0-9_]"
+    },
+    {
+      "manual": "IT",
+      "line": 1247,
+      "kind": "syntax",
+      "pattern": "\\W",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Non-carattere parola"
+    },
+    {
+      "manual": "IT",
+      "line": 1248,
+      "kind": "syntax",
+      "pattern": "\\s",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Spazio bianco (spazio, tab, \\n, \\r)"
+    },
+    {
+      "manual": "IT",
+      "line": 1249,
+      "kind": "syntax",
+      "pattern": "\\S",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Non-spazio bianco"
+    },
+    {
+      "manual": "IT",
+      "line": 1250,
+      "kind": "syntax",
+      "pattern": "\\b",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Confine di parola (tra \\w e \\W)"
+    },
+    {
+      "manual": "IT",
+      "line": 1251,
+      "kind": "syntax",
+      "pattern": "\\B",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Non-confine di parola"
+    },
+    {
+      "manual": "IT",
+      "line": 1252,
+      "kind": "syntax",
+      "pattern": "\\n",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Newline"
+    },
+    {
+      "manual": "IT",
+      "line": 1253,
+      "kind": "syntax",
+      "pattern": "\\t",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Tab"
+    },
+    {
+      "manual": "IT",
+      "line": 1259,
+      "kind": "syntax",
+      "pattern": "*",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "0 o più volte (greedy)"
+    },
+    {
+      "manual": "IT",
+      "line": 1260,
+      "kind": "syntax",
+      "pattern": "+",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "1 o più volte (greedy)"
+    },
+    {
+      "manual": "IT",
+      "line": 1261,
+      "kind": "syntax",
+      "pattern": "?",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "0 o 1 volta"
+    },
+    {
+      "manual": "IT",
+      "line": 1262,
+      "kind": "syntax",
+      "pattern": "*?",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "0 o più volte (non-greedy)"
+    },
+    {
+      "manual": "IT",
+      "line": 1263,
+      "kind": "syntax",
+      "pattern": "+?",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "1 o più volte (non-greedy)"
+    },
+    {
+      "manual": "IT",
+      "line": 1264,
+      "kind": "syntax",
+      "pattern": "{n}",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Esattamente n volte"
+    },
+    {
+      "manual": "IT",
+      "line": 1265,
+      "kind": "syntax",
+      "pattern": "{n,}",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Almeno n volte"
+    },
+    {
+      "manual": "IT",
+      "line": 1266,
+      "kind": "syntax",
+      "pattern": "{n,m}",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Da n a m volte"
+    },
+    {
+      "manual": "IT",
+      "line": 1272,
+      "kind": "syntax",
+      "pattern": "^",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Inizio riga"
+    },
+    {
+      "manual": "IT",
+      "line": 1273,
+      "kind": "syntax",
+      "pattern": "$",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Fine riga"
+    },
+    {
+      "manual": "IT",
+      "line": 1279,
+      "kind": "syntax",
+      "pattern": "[abc]",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Uno tra a, b, c"
+    },
+    {
+      "manual": "IT",
+      "line": 1280,
+      "kind": "syntax",
+      "pattern": "[^abc]",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Nessuno tra a, b, c"
+    },
+    {
+      "manual": "IT",
+      "line": 1281,
+      "kind": "syntax",
+      "pattern": "[a-z]",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Qualsiasi lettera minuscola"
+    },
+    {
+      "manual": "IT",
+      "line": 1282,
+      "kind": "syntax",
+      "pattern": "[A-Z]",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Qualsiasi lettera maiuscola"
+    },
+    {
+      "manual": "IT",
+      "line": 1283,
+      "kind": "syntax",
+      "pattern": "[0-9]",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Qualsiasi cifra"
+    },
+    {
+      "manual": "IT",
+      "line": 1284,
+      "kind": "syntax",
+      "pattern": "[a-zA-Z0-9]",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Alfanumerico"
+    },
+    {
+      "manual": "IT",
+      "line": 1290,
+      "kind": "syntax",
+      "pattern": "(...)",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Gruppo catturante"
+    },
+    {
+      "manual": "IT",
+      "line": 1291,
+      "kind": "syntax",
+      "pattern": "(?:...)",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Gruppo non catturante"
+    },
+    {
+      "manual": "IT",
+      "line": 1292,
+      "kind": "syntax",
+      "pattern": "(?P<n>...)",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Gruppo con nome"
+    },
+    {
+      "manual": "IT",
+      "line": 1293,
+      "kind": "syntax",
+      "pattern": "a|b",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Alternativa: a oppure b (la tabella del manuale mostra a\\|b per l'escaping del pipe in Markdown)"
+    },
+    {
+      "manual": "IT",
+      "line": 1299,
+      "kind": "syntax",
+      "pattern": "\\1, \\2",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Valore del gruppo 1, 2, ... (due code span nella stessa cella, uniti con \", \")"
+    },
+    {
+      "manual": "IT",
+      "line": 1300,
+      "kind": "syntax",
+      "pattern": "\\g<n>",
+      "replacement": null,
+      "text": null,
+      "flags": "",
+      "note": "Valore del gruppo con nome"
+    },
+    {
+      "manual": "IT",
+      "line": 1306,
+      "kind": "find_replace",
+      "pattern": "\\d+",
+      "replacement": "NUM",
+      "text": null,
+      "flags": "",
+      "note": "Sostituisce tutti i numeri con NUM"
+    },
+    {
+      "manual": "IT",
+      "line": 1307,
+      "kind": "find_replace",
+      "pattern": "\\bdef\\s+(\\w+)",
+      "replacement": "def \\1",
+      "text": null,
+      "flags": "",
+      "note": "Normalizza spazi dopo def"
+    },
+    {
+      "manual": "IT",
+      "line": 1308,
+      "kind": "find_replace",
+      "pattern": "(\\w+)@(\\w+)\\.(\\w+)",
+      "replacement": "[\\1 at \\2 dot \\3]",
+      "text": null,
+      "flags": "",
+      "note": "Offusca email"
+    },
+    {
+      "manual": "IT",
+      "line": 1309,
+      "kind": "find_replace",
+      "pattern": "^\\s+",
+      "replacement": "",
+      "text": null,
+      "flags": "",
+      "note": "Rimuove spazi iniziali da ogni riga"
+    },
+    {
+      "manual": "IT",
+      "line": 1310,
+      "kind": "find_replace",
+      "pattern": "\\s+$",
+      "replacement": "",
+      "text": null,
+      "flags": "",
+      "note": "Rimuove spazi finali da ogni riga"
+    },
+    {
+      "manual": "IT",
+      "line": 1311,
+      "kind": "find_replace",
+      "pattern": "^(.+)$",
+      "replacement": "> \\1",
+      "text": null,
+      "flags": "",
+      "note": "Aggiunge > a ogni riga (citazione)"
+    },
+    {
+      "manual": "IT",
+      "line": 1312,
+      "kind": "find_replace",
+      "pattern": "  +",
+      "replacement": " ",
+      "text": null,
+      "flags": "",
+      "note": "Riduce spazi multipli a uno"
+    },
+    {
+      "manual": "IT",
+      "line": 1313,
+      "kind": "find_replace",
+      "pattern": "#.*$",
+      "replacement": "",
+      "text": null,
+      "flags": "",
+      "note": "Rimuove commenti Python (semplificato)"
+    }
+  ]
+}

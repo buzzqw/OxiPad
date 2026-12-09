@@ -9,4 +9,5 @@ authors.workspace = true
 
 [dependencies]
 regex = "1"
+fancy-regex = "0.14"
 unicode-normalization = "0.1"
