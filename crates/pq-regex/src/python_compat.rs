@@ -70,6 +70,13 @@ fn unsupported(pattern: &'static str) -> RegexError {
 ///
 /// Runs in `O(n)` over the pattern, respecting escapes and character classes.
 pub fn classify(pattern: &str) -> Result<Classification, RegexError> {
+    classify_with(pattern, true)
+}
+
+/// Like [`classify`], but `exact_boundaries == false` leaves `\b`/`\B` to
+/// the linear engine.  On ASCII text the two definitions coincide; on other
+/// text the exact version is required (Rust's `\w` includes combining marks).
+fn classify_with(pattern: &str, exact_boundaries: bool) -> Result<Classification, RegexError> {
     let mut out = String::with_capacity(pattern.len());
     let mut engine = Engine::Linear;
     let mut in_class = false;
@@ -120,17 +127,21 @@ pub fn classify(pattern: &str) -> Result<Classification, RegexError> {
                     // above (Rust's `\b` includes combining marks) and `\B`
                     // never matches the empty string.  Spell both out with
                     // lookaround; the engine becomes `fancy-regex`.
-                    'b' => {
+                    'b' if exact_boundaries => {
                         engine = Engine::Fancy;
                         out.push_str(
                             r"(?:(?<=[\p{L}\p{N}_])(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?=[\p{L}\p{N}_]))",
                         );
                     }
-                    'B' => {
+                    'B' if exact_boundaries => {
                         engine = Engine::Fancy;
                         out.push_str(
                             r"(?:(?=[\s\S])|(?<=[\s\S]))(?:(?<=[\p{L}\p{N}_])(?=[\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?![\p{L}\p{N}_]))",
                         );
+                    }
+                    'b' | 'B' => {
+                        out.push('\\');
+                        out.push(next);
                     }
                     _ => {
                         out.push('\\');
@@ -417,7 +428,31 @@ pub struct CompiledRegex {
 impl CompiledRegex {
     /// Compile `pattern` for the engine selected by [`classify`].
     pub fn new(pattern: &str, flags: Flags) -> Result<Self, RegexError> {
-        let (compiled, classification) = compile(pattern, flags)?;
+        Self::new_with(pattern, flags, true)
+    }
+
+    /// Compile with linear (`exact_boundaries == false`) or Python-exact word
+    /// boundaries.  Only the linear variant is useful for a fast path.
+    pub fn new_with(
+        pattern: &str,
+        flags: Flags,
+        exact_boundaries: bool,
+    ) -> Result<Self, RegexError> {
+        let classification = classify_with(pattern, exact_boundaries)?;
+        let prefix = build_flags(flags);
+        let source = if prefix.is_empty() {
+            classification.translated.clone()
+        } else {
+            format!("(?{prefix}){}", classification.translated)
+        };
+        let compiled = match classification.engine {
+            Engine::Linear => Compiled::Linear(
+                Regex::new(&source).map_err(|e| RegexError::Invalid(e.to_string()))?,
+            ),
+            Engine::Fancy => Compiled::Fancy(
+                fancy_regex::Regex::new(&source).map_err(|e| RegexError::Invalid(e.to_string()))?,
+            ),
+        };
         Ok(Self {
             compiled,
             classification,

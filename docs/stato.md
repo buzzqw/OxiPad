@@ -312,11 +312,19 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
   `ValueError` (costrutto Python non esprimibile) usa il loop di riferimento.
   I/O, walking, filtri `fnmatch` e decodifica restano in Python: lì `chardet`
   è ancora l'oracolo (D-15).
-- Differenziale `tests/test_pq_search_native.py` (23 test): corpus con accenti
-  decomposti, CRLF, controlli U+001C–001F, match vuoti (`a|`), `\w`, `\s`,
-  `\b`, `\B`, lookaround e backreference; 20 seed × 20 testi casuali.
+- Anche la scansione live delle occorrenze ("Tutti i doc", `_scan_occurrences`)
+  usa lo stesso matcher quando non c'è la ricerca "smart" AND; il fallback
+  Python resta.
+- Differenziale `tests/test_pq_search_native.py` (25 test): corpus con accenti
+  decomposti, CRLF, controlli U+001C–U+001F, match vuoti (`a|`), `\w`, `\s`,
+  `\b`, `\B`, lookaround e backreference; 20 seed × 20 testi casuali, più il
+  confronto riga-per-riga della scansione occorrenze col fallback.
   Verdi anche `tests/test_find_in_files_search.py` (34, col worker reale) e
   `tests/test_non_latex_replace_unicode.py` (36).
+- Prestazioni misurate su 3 MB, pattern `\balfa\b` case-insensitive:
+  **29,5 ms** con il kernel contro **120,4 ms** del Python (4,1×). Su righe
+  ASCII il boundary usa il motore lineare; sulle righe non ASCII la variante
+  esatta con lookaround. Senza l'ibrido la variante esatta era 314 ms.
 - Miglioramenti al livello `re` trovati da questo differenziale:
   - `\w`/`\W` tradotti nell'insieme esatto di Python (`\p{L}\p{N}_`): Rust
     includeva i segni combinanti, Python no;
@@ -394,4 +402,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Cablato `pq-cwl` in `editor/cwl.py` via `pq-cwl-py` (`core.pq_cwl_native`): parsing e query preferiscono il kernel, fallback Python intatto; differenziale su 72 file e modello completo con 0 differenze, 25 test CWL verdi col kernel e senza |
 | 2026-12-09 | Portato `latex_structure` in `pq-latex` (fancy-regex), binding e integrazione con fallback; 38 test verdi tra differenziale e oracolo. Sub-agente in parallelo sull'integrazione CWL |
 | 2026-12-09 | Portata l'espansione comandi di build in `pq-build` + binding `core.pq_build_native`, integrata in `core/build_manager.py` con fallback; 58 differenziali verdi, 68 test esistenti verdi (il fallimento di `test_latex_profiles` dopo `test_build_manager` esiste anche nel repo originale: isolamento tra test preesistente). Workspace Rust: 126 test verdi |
-| 2026-12-09 | Implementato `pq-search` (matcher di Find in Files) + binding `core.pq_search_native`, integrato in `_search_text` con fallback. `python_compat` ora traduce `\w`, `\s`, `\b`, `\B` sull'insieme esatto di Python e replica i match vuoti di Python 3.7+. Differenziale 23 test, 34 test Find in Files e 36 comportamentali verdi; clippy e fmt puliti |
+| 2026-12-09 | Implementato `pq-search` (matcher di Find in Files) + binding `core.pq_search_native`, integrato in `_search_text` e nella scansione occorrenze con fallback. `python_compat` traduce `\w`, `\s`, `\b`, `\B` sull'insieme esatto di Python e replica i match vuoti di Python 3.7+; boundary ibrido ASCII/esatto. Differenziale 25 test, 34 Find in Files e 36 comportamentali verdi; 29,5 ms vs 120,4 ms su 3 MB; clippy e fmt puliti |

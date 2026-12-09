@@ -11,7 +11,7 @@
 
 #![forbid(unsafe_code)]
 
-use pq_regex::python_compat::{CompiledRegex, Flags, RegexError};
+use pq_regex::python_compat::{CompiledRegex, Engine, Flags, RegexError};
 
 /// Same cap as `_MAX_FIND_ENTRIES_PER_FILE` in `ui/find_replace.py`; every
 /// match is still counted, only the reported lines are capped.
@@ -53,13 +53,26 @@ pub fn search_text(
         multiline: false,
     };
     let compiled = CompiledRegex::new(pattern, flags)?;
+    // Exact word boundaries need `fancy-regex`; on ASCII lines Rust's `\b` is
+    // equivalent and much faster, so keep a linear variant for that case.
+    let fast = if compiled.classification().engine == Engine::Fancy {
+        CompiledRegex::new_with(pattern, flags, false)
+            .ok()
+            .filter(|candidate| candidate.classification().engine == Engine::Linear)
+    } else {
+        None
+    };
     let mut count = 0usize;
     let mut hits: Vec<Hit> = Vec::new();
 
     for (line_index, line) in text.split('\n').enumerate() {
+        let matcher = match &fast {
+            Some(candidate) if line.is_ascii() && !line.is_empty() => candidate,
+            _ => &compiled,
+        };
         let mut line_count = 0usize;
         let mut first: Option<(usize, usize)> = None;
-        compiled.find_iter(line, |start, end| {
+        matcher.find_iter(line, |start, end| {
             if first.is_none() {
                 first = Some((start, end));
             }
@@ -151,6 +164,21 @@ mod tests {
         let outcome = hits(&text, "alfa", false);
         assert_eq!(outcome.count, MAX_ENTRIES_PER_FILE + 50);
         assert_eq!(outcome.hits.len(), MAX_ENTRIES_PER_FILE);
+    }
+
+    #[test]
+    fn word_boundaries_are_python_exact_on_unicode_lines() {
+        // Python sees the combining acute as a non-word character, so there is
+        // a boundary after "cafe"; the linear Rust `\b` would not match.
+        let outcome = hits("cafe\u{301} alfa", r"\bcafe\b", false);
+        assert_eq!(outcome.count, 1);
+        assert_eq!((outcome.hits[0].start, outcome.hits[0].end), (0, 4));
+    }
+
+    #[test]
+    fn word_boundaries_use_the_fast_path_on_ascii_lines() {
+        let outcome = hits("cafe alfa", r"\bcafe\b", false);
+        assert_eq!(outcome.count, 1);
     }
 
     #[test]

@@ -537,6 +537,31 @@ def _scan_occurrences(text: str, compiled, smart_patterns,
     count = 0
     truncated = False
     snippet_chars = 8_000
+    if smart_patterns is None and _search_native is not None:
+        try:
+            # One extra row tells us whether the result is truncated without
+            # scanning the text twice.
+            count, hits = _search_native.search_text(
+                text, compiled.pattern,
+                bool(compiled.flags & re.IGNORECASE),
+                max_items + 1)
+        except ValueError:
+            pass  # Python-only construct: reference loop below.
+        else:
+            for line_idx, line_text, start, end in hits:
+                if len(rows) >= max_items:
+                    truncated = True
+                    break
+                snippet_start = 0
+                snippet = line_text
+                if len(line_text) > snippet_chars:
+                    snippet_start = max(0, start - snippet_chars // 2)
+                    snippet_end = min(len(line_text), end + snippet_chars // 2)
+                    snippet = line_text[snippet_start:snippet_end]
+                rows.append((
+                    line_idx, start, end - start, snippet_start, snippet,
+                ))
+            return count, truncated, rows
     for line_idx, line_text in enumerate(text.split("\n")):
         if should_cancel is not None and should_cancel():
             break

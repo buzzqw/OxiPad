@@ -81,3 +81,46 @@ def test_native_counts_beyond_the_reported_cap():
 def test_unsupported_pattern_raises_value_error_for_the_python_fallback():
     with pytest.raises(ValueError):
         rust.search_text("x", "(?a)x", False, MAX_ENTRIES)
+
+
+def _random_document(rng: random.Random) -> str:
+    lines = []
+    for _ in range(rng.randrange(0, 60)):
+        lines.append(" ".join(rng.choice(WORDS) for _ in range(rng.randrange(0, 8))))
+    return rng.choice(["\n", "\r\n"]).join(lines)
+
+
+def test_occurrence_scan_matches_the_python_fallback(monkeypatch):
+    """The live occurrence panel must see exactly the fallback's rows."""
+    from ui import find_replace as fr
+
+    rng = random.Random(7)
+    cases = [(f"alfa {w}", 0) for w in WORDS] + [
+        (r"\w+", 0),
+        (r"a|", re.IGNORECASE),
+        (r"\balfa\b", re.IGNORECASE),
+        (r"(?<=a)b", 0),
+    ]
+    for _ in range(60):
+        text = _random_document(rng)
+        source, flags = rng.choice(cases)
+        pattern = re.compile(source, flags)
+        for limit in (1, 3, 20, 5_000):
+            native = fr._scan_occurrences(text, pattern, None, limit)
+            monkeypatch.setattr(fr, "_search_native", None)
+            fallback = fr._scan_occurrences(text, pattern, None, limit)
+            monkeypatch.undo()
+            assert native == fallback, (source, flags, limit, text)
+
+
+def test_occurrence_scan_truncates_long_lines_around_the_match():
+    from ui import find_replace as fr
+
+    text = "x" * 20_000 + " alfa " + "y" * 20_000
+    pattern = re.compile("alfa")
+    count, truncated, rows = fr._scan_occurrences(text, pattern, None, 10)
+    assert (count, truncated) == (1, False)
+    line_idx, col, length, snippet_start, snippet = rows[0]
+    assert (line_idx, col, length) == (0, 20_001, 4)
+    assert snippet_start > 0 and len(snippet) == 8_004
+    assert snippet[col - snippet_start:col - snippet_start + 4] == "alfa"
