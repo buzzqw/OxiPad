@@ -299,6 +299,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pq-build"
+version = "0.1.0"
+
+[[package]]
+name = "pq-build-py"
+version = "0.1.0"
+dependencies = [
+ "pq-build",
+ "pyo3",
+]
+
+[[package]]
 name = "pq-config"
 version = "0.1.0"
 
@@ -325,6 +337,14 @@ dependencies = [
 [[package]]
 name = "pq-cwl"
 version = "0.1.0"
+
+[[package]]
+name = "pq-cwl-py"
+version = "0.1.0"
+dependencies = [
+ "pq-cwl",
+ "pyo3",
+]
 
 [[package]]
 name = "pq-encoding"

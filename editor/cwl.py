@@ -15,6 +15,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python implementation.
+    from core import pq_cwl_native as _native
+except (ImportError, OSError):
+    _native = None
+
 _COMMAND_RE = re.compile(r"^(\\[A-Za-z@:_]+)(\*?)(.*)$")
 _GROUP_RE = re.compile(
     r"(\[[^\]]*\]|\{[^{}]*\}|\([^()]*\)|<[^<>]*>)"
@@ -108,12 +114,27 @@ class CWLModel:
     commands: dict[str, CWLCommand] = field(default_factory=dict)
     variants: dict[str, list[CWLCommand]] = field(default_factory=dict)
     environments: dict[str, CWLEnvironment] = field(default_factory=dict)
+    # Modello Rust già convertito (pq_cwl_native.NativeModel).  Costruito una
+    # volta da load_cwl_directories: le query non ripagano la conversione.
+    _native_model: object | None = field(default=None, repr=False, compare=False)
 
     @property
     def package_names(self) -> list[str]:
         return sorted(package.name for package in self.packages.values())
 
     def commands_for(self, packages: Iterable[str]) -> list[CWLCommand]:
+        packages = list(packages)
+        if _native is not None and self._native_model is not None:
+            try:
+                return [
+                    _command_from_native(command)
+                    for command in _native.commands_for(
+                        self._native_model,
+                        [str(package) for package in packages],
+                    )
+                ]
+            except Exception:
+                pass
         wanted = {str(package).strip().casefold() for package in packages}
 
         def all_variants(package: CWLPackage) -> list[CWLCommand]:
@@ -151,6 +172,17 @@ class CWLModel:
         return result
 
     def environments_for(self, packages: Iterable[str]) -> list[CWLEnvironment]:
+        packages = list(packages)
+        if _native is not None:
+            try:
+                return [
+                    _environment_from_native(environment)
+                    for environment in _native.environments_for(
+                        _model_to_native(self), [str(package) for package in packages]
+                    )
+                ]
+            except Exception:
+                pass
         wanted = {str(package).strip().casefold() for package in packages}
         if not wanted:
             return list(self.environments.values())
@@ -174,6 +206,15 @@ class CWLModel:
     def option_candidates_for(self, command: str,
                               packages: Iterable[str] = ()) -> list[str]:
         """Return optional arguments and ``#keyvals`` hints for a command."""
+        packages = list(packages)
+        if _native is not None:
+            try:
+                return list(_native.option_candidates_for(
+                    _model_to_native(self), str(command),
+                    [str(package) for package in packages],
+                ))
+            except Exception:
+                pass
         wanted = {str(package).strip().casefold() for package in packages}
         command_name = str(command).casefold()
         candidates: set[str] = set()
@@ -198,6 +239,127 @@ class CWLModel:
                 if context_name == command_name or base_context == command_name:
                     candidates.update(entries)
         return sorted(candidates)
+
+
+def _command_from_native(data: Mapping) -> CWLCommand:
+    return CWLCommand(
+        name=data["name"],
+        signature=data["signature"],
+        arguments=tuple(
+            CWLArgument(name, optional, opening, closing)
+            for name, optional, opening, closing in data["arguments"]
+        ),
+        description=data["description"],
+        package=data["package"],
+        star=data["star"],
+    )
+
+
+def _environment_from_native(data: Mapping) -> CWLEnvironment:
+    return CWLEnvironment(
+        name=data["name"],
+        description=data["description"],
+        package=data["package"],
+    )
+
+
+def _package_from_native(data: Mapping, source: Path | None = None) -> CWLPackage:
+    commands: dict[str, CWLCommand] = {}
+    for raw in data["commands"]:
+        command = _command_from_native(raw)
+        commands.setdefault(command.name, command)
+    environments: dict[str, CWLEnvironment] = {}
+    for raw in data["environments"]:
+        environment = _environment_from_native(raw)
+        environments[environment.name.casefold()] = environment
+    native_source = data.get("source")
+    return CWLPackage(
+        name=data["name"],
+        source=source if source is not None else (
+            Path(native_source) if native_source else None
+        ),
+        description=data["description"],
+        commands=commands,
+        variants={
+            name: [_command_from_native(command) for command in group]
+            for name, group in data["variants"].items()
+        },
+        environments=environments,
+        keyvals={key: tuple(values) for key, values in data["keyvals"].items()},
+        includes=tuple(data["includes"]),
+        conditional_includes=tuple(
+            (include, tuple(conditions))
+            for include, conditions in data["conditional_includes"]
+        ),
+    )
+
+
+def _command_to_native(command: CWLCommand) -> dict:
+    return {
+        "name": command.name,
+        "signature": command.signature,
+        "arguments": [
+            (argument.name, argument.optional, argument.opening, argument.closing)
+            for argument in command.arguments
+        ],
+        "description": command.description,
+        "package": command.package,
+        "star": command.star,
+    }
+
+
+def _environment_to_native(environment: CWLEnvironment) -> dict:
+    return {
+        "name": environment.name,
+        "description": environment.description,
+        "package": environment.package,
+    }
+
+
+def _package_to_native(package: CWLPackage) -> dict:
+    return {
+        "name": package.name,
+        "source": str(package.source) if package.source is not None else None,
+        "description": package.description,
+        "commands": [
+            _command_to_native(command) for command in package.commands.values()
+        ],
+        "variants": {
+            name: [_command_to_native(command) for command in group]
+            for name, group in package.variants.items()
+        },
+        "environments": [
+            _environment_to_native(environment)
+            for environment in package.environments.values()
+        ],
+        "keyvals": {
+            context: list(entries) for context, entries in package.keyvals.items()
+        },
+        "includes": list(package.includes),
+        "conditional_includes": [
+            (include, list(conditions))
+            for include, conditions in package.conditional_includes
+        ],
+    }
+
+
+def _model_to_native(model: CWLModel) -> dict:
+    return {
+        "packages": [
+            _package_to_native(package) for package in model.packages.values()
+        ],
+        "commands": [
+            _command_to_native(command) for command in model.commands.values()
+        ],
+        "variants": {
+            name: [_command_to_native(command) for command in group]
+            for name, group in model.variants.items()
+        },
+        "environments": [
+            _environment_to_native(environment)
+            for environment in model.environments.values()
+        ],
+    }
 
 
 def _description_and_metadata(
@@ -229,6 +391,18 @@ def parse_cwl(text: str, package: str = "", source: Path | None = None) -> CWLPa
     entries are exposed as environments.
     """
     package_name = str(package or "").strip()
+    if _native is not None:
+        try:
+            return _package_from_native(
+                _native.parse_cwl(
+                    str(text or ""),
+                    package_name,
+                    str(source) if source is not None else None,
+                ),
+                source,
+            )
+        except Exception:
+            pass
     result = CWLPackage(package_name, source=source)
     package_description = ""
     includes: list[str] = []

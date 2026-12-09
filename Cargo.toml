@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/pq-latex-commands", "crates/pq-latex-lexer", "crates/pq-latex", "crates/pq-latex-py", "crates/pq-regex", "crates/pq-regex-py", "crates/pq-bibtex", "crates/pq-bibtex-py", "crates/pq-encoding", "crates/pq-encoding-py", "crates/pq-crypto", "crates/pq-crypto-py", "crates/pq-config", "crates/pq-cwl"]
+members = ["crates/pq-latex-commands", "crates/pq-latex-lexer", "crates/pq-latex", "crates/pq-latex-py", "crates/pq-regex", "crates/pq-regex-py", "crates/pq-bibtex", "crates/pq-bibtex-py", "crates/pq-encoding", "crates/pq-encoding-py", "crates/pq-crypto", "crates/pq-crypto-py", "crates/pq-config", "crates/pq-cwl", "crates/pq-cwl-py", "crates/pq-build", "crates/pq-build-py"]
 resolver = "2"
 
 [workspace.package]

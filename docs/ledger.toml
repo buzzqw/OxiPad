@@ -103,9 +103,9 @@ title = "Espansione variabili ${FILE} e $(FILE)"
 area = "build"
 source = ["core/build_manager.py"]
 crate = "pq-build"
-state = "todo"
+state = "port"
 requirements = ["C1"]
-tests = ["tests/test_build_manager.py"]
+tests = ["tests/test_build_manager.py", "tests/test_pq_build_native.py"]
 divergences = []
 
 [[feature]]
@@ -206,8 +206,8 @@ title = "Completamenti CWL"
 area = "latex"
 source = ["editor/cwl.py"]
 crate = "pq-cwl"
-state = "port"
+state = "done"
 requirements = ["C1"]
-tests = []
+tests = ["tests/test_cwl.py"]
 divergences = []
-notes = "Kernel Rust verificato sul corpus reale (72 pacchetti, 708 comandi). Integrazione in editor/cwl.py ancora da fare."
+notes = "Kernel Rust cablato in editor/cwl.py tramite pq-cwl-py (parse e query con fallback Python). Corpus reale: 72 pacchetti, 708 comandi, 0 differenze col fallback. Lettura file, cache e popup Qt restano Python."

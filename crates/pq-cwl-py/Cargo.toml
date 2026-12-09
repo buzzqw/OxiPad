@@ -1,0 +1,16 @@
+[package]
+name = "pq-cwl-py"
+version = "0.1.0"
+description = "Python binding for the Rust CWL parser and completion queries."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "pq_cwl_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pq-cwl = { path = "../pq-cwl" }
+pyo3 = { version = "0.30", features = ["extension-module"] }

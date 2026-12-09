@@ -283,11 +283,18 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 - `crates/pq-cwl`: port delle parti pure di `editor/cwl.py` (parsing dei file
   `.cwl`, metadati `#D`/`#S`/`#N`, ambienti, keyvals, include anche condizionali,
   merge dei pacchetti, query e completamenti). Nessuna dipendenza.
+- `crates/pq-cwl-py`: binding PyO3, modulo `core.pq_cwl_native` con
+  `parse_cwl` e le query `commands_for`, `environments_for`,
+  `option_candidates_for`.
+- `editor/cwl.py` preferisce il kernel per parsing e query; le implementazioni
+  Python restano come fallback (`_native = None` le riattiva). Lettura file,
+  cache e popup Qt restano Python.
 - Verificato sul corpus reale `editor/cwl/`: 72 pacchetti, 708 comandi, 110
   ambienti, 762 varianti: **identici** al Python; 19 test Rust verdi, clippy
   pulito.
-- **Non ancora cablato** in `editor/cwl.py` (lettura file, cache, popup Qt
-  restano Python): e' il passo successivo.
+- Differenziale: 72 file di parsing + modello completo + query confrontati col
+  fallback, **0 differenze**; `tests/test_cwl.py` 25 test verdi sia col kernel
+  sia con `_native = None`.
 - Divergenze note: `casefold` copre i casi latini comuni (non quelli esotici);
   cifre Unicode non accettate in `#N{n}`.
 
@@ -354,4 +361,6 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Sub-agente su `pq-config`: parser INI di QSettings portato con oracolo PyQt6 (25 unit test + differenziale verdi). Non cablato in `config/settings.py` perche' le impostazioni sono dati utente (D-01) |
 | 2026-12-09 | Portato `latex_tokenizer` (scan_document + viste) in `pq-latex`, binding e integrazione con fallback; 43 differenziali verdi, suite completa 1393 test verdi, clippy pulito. Sub-agente in parallelo su pq-cwl |
 | 2026-12-09 | Sub-agente su `pq-cwl`: port delle parti pure di editor/cwl.py; 72 pacchetti / 708 comandi / 110 ambienti identici al Python sul corpus reale, 19 test Rust verdi |
+| 2026-12-09 | Cablato `pq-cwl` in `editor/cwl.py` via `pq-cwl-py` (`core.pq_cwl_native`): parsing e query preferiscono il kernel, fallback Python intatto; differenziale su 72 file e modello completo con 0 differenze, 25 test CWL verdi col kernel e senza |
 | 2026-12-09 | Portato `latex_structure` in `pq-latex` (fancy-regex), binding e integrazione con fallback; 38 test verdi tra differenziale e oracolo. Sub-agente in parallelo sull'integrazione CWL |
+| 2026-12-09 | Portata l'espansione comandi di build in `pq-build` + binding `core.pq_build_native`, integrata in `core/build_manager.py` con fallback; 58 differenziali verdi, 68 test esistenti verdi (il fallimento di `test_latex_profiles` dopo `test_build_manager` esiste anche nel repo originale: isolamento tra test preesistente). Workspace Rust: 126 test verdi |
