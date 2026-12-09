@@ -33,6 +33,7 @@ const SEP_H: f32 = 9.0;
 const MENUBAR: &str = include_str!("../../../fixtures/ui/menubar.json");
 const ACTIONS: &str = include_str!("../../../fixtures/ui/actions.json");
 const PALETTE_INPUT: &str = "pq-command-palette";
+const FIND_INPUT: &str = "pq-find-input";
 
 #[derive(Debug, Clone, Deserialize)]
 struct Node {
@@ -94,6 +95,9 @@ enum Msg {
     PaletteSubmit,
     PaletteRun(String),
     PaletteClose,
+    FindInput(String),
+    FindStep(bool),
+    FindClose,
     OpenPicked(Vec<PathBuf>),
     SaveAsPicked(Option<PathBuf>),
     ResolveClose(CloseReply),
@@ -114,6 +118,10 @@ struct State {
     palette_query: String,
     palette_selection: usize,
     confirm_close: Option<TabId>,
+    find_open: bool,
+    find_query: String,
+    find_matches: Vec<(u64, u64)>,
+    find_index: usize,
     readonly: HashSet<TabId>,
     detections: HashMap<TabId, pq_encoding::Detection>,
 }
@@ -157,6 +165,10 @@ impl State {
             palette_query: String::new(),
             palette_selection: 0,
             confirm_close: None,
+            find_open: false,
+            find_query: String::new(),
+            find_matches: Vec::new(),
+            find_index: 0,
             readonly: HashSet::new(),
             detections: HashMap::new(),
             icon_handles: icons::ENTRIES
@@ -463,6 +475,21 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                         keyboard::Key::Character(c) if c.eq_ignore_ascii_case("o") => {
                             return run_action(state, "Open...");
                         }
+                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("f") => {
+                            state.find_open = true;
+                            state.find_query.clear();
+                            state.find_matches.clear();
+                            return operation::focus(FIND_INPUT);
+                        }
+                        _ => {}
+                    }
+                }
+                if state.find_open {
+                    match key {
+                        keyboard::Key::Named(Named::Escape) => state.find_open = false,
+                        keyboard::Key::Named(Named::Enter) => {
+                            find_step(state, !modifiers.shift());
+                        }
                         _ => {}
                     }
                 }
@@ -536,6 +563,12 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.handle_events(events);
             }
         }
+        Msg::FindInput(query) => {
+            state.find_query = query;
+            refresh_find(state);
+        }
+        Msg::FindStep(next) => find_step(state, next),
+        Msg::FindClose => state.find_open = false,
         Msg::OpenPicked(paths) => {
             if !paths.is_empty() {
                 let events = state.model.apply(Command::OpenPaths(paths));
@@ -566,6 +599,9 @@ fn view(state: &State) -> Element<'_, Msg> {
     }
     if state.confirm_close.is_some() {
         root = root.push(confirm_overlay());
+    }
+    if state.find_open {
+        root = root.push(find_overlay(state));
     }
     root.into()
 }
@@ -790,6 +826,94 @@ async fn open_dialog() -> Vec<PathBuf> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn refresh_find(state: &mut State) {
+    state.find_matches.clear();
+    state.find_index = 0;
+    let Some(tab) = state.active() else { return };
+    let Some(editor) = state.documents.get(&tab) else {
+        return;
+    };
+    let text = editor.text().to_owned();
+    if state.find_query.is_empty() {
+        return;
+    }
+    state.find_matches = text
+        .match_indices(&state.find_query)
+        .map(|(start, value)| (start as u64, (start + value.len()) as u64))
+        .collect();
+    if let Some((start, end)) = state.find_matches.first().copied()
+        && let Some(editor) = state.documents.get_mut(&tab)
+    {
+        editor.set_selection(pq_editor::Selection {
+            anchor: pq_editor::ByteOffset(start),
+            head: pq_editor::ByteOffset(end),
+        });
+    }
+}
+
+fn find_step(state: &mut State, forward: bool) {
+    if state.find_matches.is_empty() {
+        return;
+    }
+    let count = state.find_matches.len();
+    state.find_index = if forward {
+        (state.find_index + 1) % count
+    } else {
+        (state.find_index + count - 1) % count
+    };
+    let index = state.find_index;
+    let (start, end) = state.find_matches[index];
+    if let Some(tab) = state.active()
+        && let Some(editor) = state.documents.get_mut(&tab)
+    {
+        editor.set_selection(pq_editor::Selection {
+            anchor: pq_editor::ByteOffset(start),
+            head: pq_editor::ByteOffset(end),
+        });
+    }
+}
+
+fn find_overlay(state: &State) -> Element<'_, Msg> {
+    let count = if state.find_matches.is_empty() {
+        "nessun risultato".to_string()
+    } else {
+        format!("{} di {}", state.find_index + 1, state.find_matches.len())
+    };
+    let input = text_input("Cerca nel file...", &state.find_query)
+        .id(FIND_INPUT)
+        .on_input(Msg::FindInput)
+        .on_submit(Msg::FindStep(true))
+        .padding(Padding::from([6.0, 10.0]));
+    let panel = container(
+        column![
+            row![input, text(count).size(11)].spacing(8),
+            row![text("Invio: successiva  ·  Shift+Invio: precedente  ·  Esc: chiudi").size(10),],
+        ]
+        .spacing(6),
+    )
+    .width(Length::Fixed(560.0))
+    .padding(Padding::from(10))
+    .style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgb(0.10, 0.12, 0.15))),
+        border: Border {
+            color: Color::from_rgb(0.30, 0.32, 0.36),
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    });
+    mouse_area(
+        container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Top)
+            .padding(Padding::from([6.0, 0.0])),
+    )
+    .on_press(Msg::FindClose)
+    .into()
 }
 
 fn confirm_overlay() -> Element<'static, Msg> {
