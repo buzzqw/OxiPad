@@ -769,12 +769,13 @@ fn menu_column<'a>(
         let mut path = prefix.to_vec();
         path.push(index);
         let has_sub = !node.items.is_empty();
+        let text_label = node.text.replace("🖊  ", "").replace("🖊", "");
         let label = if node.checkable && node.checked {
-            format!("✓ {}", node.text)
+            format!("✓ {text_label}")
         } else if node.checkable {
-            format!("   {}", node.text)
+            format!("   {text_label}")
         } else {
-            node.text.clone()
+            text_label
         };
         let key = if labels.is_empty() {
             node.text.clone()
