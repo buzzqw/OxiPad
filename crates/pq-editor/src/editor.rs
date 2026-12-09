@@ -170,6 +170,7 @@ pub struct Editor {
     undo_selections: Vec<(Selection, Selection)>,
     redo_selections: Vec<(Selection, Selection)>,
     revision: u64,
+    read_only: bool,
 }
 
 impl fmt::Debug for Editor {
@@ -202,6 +203,7 @@ impl Editor {
             undo_selections: Vec::new(),
             redo_selections: Vec::new(),
             revision: 0,
+            read_only: false,
         };
         editor.refresh();
         editor
@@ -230,6 +232,14 @@ impl Editor {
     }
 
     /// Posizione del cursore (`selection().head`).
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
     pub fn cursor(&self) -> ByteOffset {
         self.selection.head
     }
@@ -374,6 +384,15 @@ impl Editor {
 
     fn key(&mut self, input: KeyInput) -> bool {
         let KeyInput { key, shift, ctrl } = input;
+        if self.read_only {
+            match &key {
+                Key::Text(text) if ctrl && text.eq_ignore_ascii_case("a") => {}
+                Key::Text(_) | Key::Enter | Key::Tab | Key::Backspace | Key::Delete => {
+                    return false;
+                }
+                _ => {}
+            }
+        }
         match key {
             Key::Text(text) if ctrl => match text.to_lowercase().as_str() {
                 "z" if shift => self.redo(),

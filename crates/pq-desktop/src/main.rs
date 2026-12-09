@@ -204,15 +204,30 @@ impl State {
                             .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
                         self.documents.insert(tab, editor);
                     }
-                    Err(error) => {
-                        self.readonly.insert(tab);
-                        self.doc_stats.insert(tab, (0, 0));
-                        self.documents.insert(tab, Editor::from_text(""));
-                        self.status = format!(
-                            "{}: {error} (solo UTF-8 in U3, apertura rifiutata)",
-                            path.display()
-                        );
-                    }
+                    Err(error) => match std::fs::read(&path) {
+                        Ok(bytes) => {
+                            // UTF-8 mmap failed: detect/decode in Rust and keep
+                            // read-only until encoding-preserving save exists.
+                            let decoded = pq_encoding::decode_bytes(&bytes);
+                            let mut editor = Editor::from_text(&decoded.text);
+                            editor.set_read_only(true);
+                            self.readonly.insert(tab);
+                            self.doc_stats
+                                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+                            self.documents.insert(tab, editor);
+                            self.status = format!(
+                                "{}: {} in sola lettura (encoding non UTF-8)",
+                                path.display(),
+                                decoded.detection.label
+                            );
+                        }
+                        Err(_) => {
+                            self.readonly.insert(tab);
+                            self.doc_stats.insert(tab, (0, 0));
+                            self.documents.insert(tab, Editor::from_text(""));
+                            self.status = format!("{}: {error}", path.display());
+                        }
+                    },
                 },
                 Event::TabClosed { tab } => {
                     self.documents.remove(&tab);
