@@ -25,7 +25,7 @@ use serde::Deserialize;
 mod icons;
 use ::image as image_crate;
 
-const TITLE: &str = "NotePadPQ — MIRAGGIO";
+const TITLE: &str = "OxiPad";
 const MENU_W: f32 = 84.0;
 const MENU_TOP: f32 = 28.0;
 const COL_W: f32 = 340.0;
@@ -400,7 +400,7 @@ fn window_title(state: &State) -> String {
                 TabTitle::Name(name) => name.clone(),
             };
             let star = if tab.modified { " *" } else { "" };
-            format!("{name}{star} — NotePadPQ")
+            format!("{name}{star} — OxiPad")
         }
         None => TITLE.to_string(),
     }

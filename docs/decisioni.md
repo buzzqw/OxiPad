@@ -198,3 +198,4 @@ Esistenti:
 - [ADR-0008](adr/0008-full-rust-senza-convivenza.md) — full Rust, senza convivenza 2.x (D-01, D-02, D-05)
 - [ADR-0009](adr/0009-buffer-rust.md) — buffer, offset e multicursore (D-03)
 - [ADR-0010](adr/0010-encoding-rust.md) — encoding in Rust (D-15)
+- [ADR-0011](adr/0011-nome-oxipad.md) — il nuovo editor si chiama OxiPad

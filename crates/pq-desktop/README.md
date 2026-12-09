@@ -1,6 +1,6 @@
-# pq-desktop (U3 shell)
+# OxiPad desktop (pq-desktop)
 
-Guscio iced 0.14 con la **menubar reale della 2.3.0**, tab e statusbar.
+OxiPad: guscio iced 0.14 con la **menubar reale della 2.3.0**, tab e statusbar.
 
 - `fixtures/ui/menubar.json` è esportato da `QMenuBar` con
   `tools/oracle/export_menubar.py`: 13 menu, 494 voci, 31 sottomenu,

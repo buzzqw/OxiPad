@@ -772,3 +772,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Verifica finale: Rust workspace verde (escluso pq-desktop), Python 1767/991, ledger 29 voci con 0 errori. `latex.index` chiuso: 4,96 ms per file su 4, cold 10 ms. |
 | 2026-12-09 | `pq-text`: buffer UTF-8 con piece table (mmap/owned), edit batch atomico, undo/redo a transazioni, offset byte/char/UTF-16; 7 test inclusi 10.000 cursori in una transazione <16 ms. |
 | 2026-12-09 | Encoding Rust completo (BOM, UTF-8, chardetng + round-trip, needs_review): 9 test e DIV-014/015/016/017. Config TOML schema 1 + import QSettings in `[legacy]`: 14 test. |
+| 2026-12-09 | Il nuovo editor si chiama **OxiPad** (ADR-0011); titolo finestra e README aggiornati. I crate restano `pq-*` fino al rename meccanico. |
