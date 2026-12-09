@@ -38,7 +38,7 @@ Ultimo lavoro completato e pushato:
 | UI: fixture U2 | `fixtures/ui/` | 193 azioni, 17 temi, mappa stili |
 | UI: guscio U3 | `crates/pq-desktop` | iced 0.14, menubar 2.3.0 (13 menu, 494 voci, icone reali), tab/statusbar |
 | UI: viewport U5 | `pq-editor-view` | mmap, 100k righe/4 GB, sola lettura |
-| UI: palette comandi | `crates/pq-desktop` | Ctrl+Shift+P, 193 azioni, filtro |
+| UI: palette e scorciatoie | `crates/pq-desktop` | Ctrl+Shift+P, Ctrl+N/W/Q/Tab, tab con × |
 | Benchmark UI | `tools/bench/frameworks/` | iced 60 fps vs GPUI ~20 fps (software) |
 | Fallback Python senza kernel | `PQ_DISABLE_NATIVE=1` | suite completa verde in CI |
 | Baseline anti-regressione | `tools/bench/regression.py` | rapporti nativo/Python, soglia +5% |
@@ -749,3 +749,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Menu con icone: 164 icone reali (97 PNG deduplicati, ISC/Lucide) embeddate in `src/icons.rs`; generatore `gen_menu_icons_rs.py` con `--check`, test di stabilita`. Attribuzione in NOTICE. |
 | 2026-12-09 | Palette comandi (Ctrl+Shift+P) con le 193 azioni reali, filtro, selezione da tastiera e dispatcher condiviso con la menubar; icone della menubar embeddate. |
 | 2026-12-09 | Sintassi: guardia relaxed + lookbehind, tutte le 11 lingue sotto 3,5 ms su 8 KB (Rust 20->3,4; Scala 200->3,4; R 65->1,3; Julia 630->2,7; PHP 341->1,5 ma resta su C++ per startinline). Default Rust esteso a 11 lingue; 82 test verdi. |
+| 2026-12-09 | Guscio: scorciatoie globali Ctrl+N/W/Q/Tab (MRU), pulsanti di chiusura sui tab, palette che esegue il dispatcher dei menu. Screenshot verificati. |

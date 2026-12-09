@@ -85,6 +85,7 @@ enum Msg {
     Activate(String),
     CloseMenus,
     Tab(TabId),
+    CloseTab(TabId),
     Editor(text_editor::Action),
     EditorView(EditorMsg),
     Key(keyboard::Event),
@@ -263,6 +264,13 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             state.model.apply(Command::ActivateTab(id));
             state.close_menus();
         }
+        Msg::CloseTab(id) => {
+            state.close(Command::CloseTab {
+                tab: id,
+                unsaved: UnsavedPolicy::Discard,
+            });
+            state.close_menus();
+        }
         Msg::Editor(action) => {
             if let Some(tab) = state.active()
                 && let Some(Doc::Text(content)) = state.documents.get_mut(&tab)
@@ -278,6 +286,27 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             if let keyboard::Event::KeyPressed { key, modifiers, .. } = event {
                 let is_p =
                     matches!(&key, keyboard::Key::Character(c) if c.eq_ignore_ascii_case("p"));
+                if modifiers.control() && !modifiers.shift() {
+                    match &key {
+                        keyboard::Key::Named(Named::Tab) => {
+                            state.model.apply(Command::ActivateMru(1));
+                            return Task::none();
+                        }
+                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("n") => {
+                            run_action(state, "New");
+                            return Task::none();
+                        }
+                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("w") => {
+                            run_action(state, "Close");
+                            return Task::none();
+                        }
+                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("q") => {
+                            run_action(state, "Quit");
+                            return Task::none();
+                        }
+                        _ => {}
+                    }
+                }
                 if modifiers.control() && modifiers.shift() && is_p {
                     state.palette_open = true;
                     state.palette_query.clear();
@@ -293,9 +322,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                             {
                                 let text = action.text.clone();
                                 state.palette_open = false;
-                                state.model.apply(Command::NewUntitled);
-                                state.insert_empty_tab();
-                                state.status = format!("Palette: {text}");
+                                run_action(state, &text);
                             }
                         }
                         keyboard::Key::Named(Named::ArrowDown) => {
@@ -428,9 +455,10 @@ fn tabs_view(state: &State) -> Element<'_, Msg> {
                 ..Default::default()
             });
         tabs = tabs.push(mouse_area(item).on_press(Msg::Tab(tab.id)));
-        if snapshot.active == Some(tab.id) {
-            tabs = tabs.push(text("").width(Length::Fixed(2.0)));
-        }
+        tabs = tabs.push(
+            mouse_area(container(text("×").size(13)).padding(Padding::from([4.0, 6.0])))
+                .on_press(Msg::CloseTab(tab.id)),
+        );
     }
     container(tabs)
         .width(Length::Fill)
