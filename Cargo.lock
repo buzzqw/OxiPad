@@ -2858,6 +2858,7 @@ name = "pq-desktop"
 version = "0.1.0"
 dependencies = [
  "iced",
+ "image",
  "pq-editor-view",
  "pq-ui-model",
  "rfd",

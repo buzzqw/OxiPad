@@ -23,6 +23,7 @@ use pq_ui_model::{Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy
 use serde::Deserialize;
 
 mod icons;
+use ::image as image_crate;
 
 const TITLE: &str = "NotePadPQ — MIRAGGIO";
 const MENU_W: f32 = 84.0;
@@ -123,6 +124,20 @@ struct State {
     palette_selection: usize,
 }
 
+fn light_icon(bytes: &[u8]) -> Option<image::Handle> {
+    let image = image_crate::load_from_memory(bytes).ok()?.to_rgba8();
+    let (width, height) = image.dimensions();
+    let mut pixels = image.into_raw();
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        if pixel[3] > 0 {
+            pixel[0] = 0xd0;
+            pixel[1] = 0xd4;
+            pixel[2] = 0xdc;
+        }
+    }
+    Some(image::Handle::from_rgba(width, height, pixels))
+}
+
 impl State {
     fn new() -> Self {
         let menubar: Menubar = serde_json::from_str(MENUBAR).expect("menubar fixture");
@@ -142,11 +157,8 @@ impl State {
             palette_selection: 0,
             icon_handles: icons::ENTRIES
                 .iter()
-                .map(|(key, index)| {
-                    (
-                        (*key).to_string(),
-                        image::Handle::from_bytes(icons::FILES[*index]),
-                    )
+                .filter_map(|(key, index)| {
+                    light_icon(icons::FILES[*index]).map(|handle| ((*key).to_string(), handle))
                 })
                 .collect(),
         };
@@ -417,6 +429,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
 fn view(state: &State) -> Element<'_, Msg> {
     let base = column![
         menubar_view(state),
+        toolbar_view(state),
         tabs_view(state),
         editor_view(state),
         status_view(state),
@@ -465,6 +478,43 @@ fn menubar_view(state: &State) -> Element<'_, Msg> {
     }
     container(bar)
         .width(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgb(0.10, 0.12, 0.15))),
+            ..Default::default()
+        })
+        .into()
+}
+
+fn toolbar_view(state: &State) -> Element<'_, Msg> {
+    let mut bar = row![].spacing(2).height(Length::Fixed(38.0));
+    for (menu, item, action) in [
+        ("File", "New", "New"),
+        ("File", "Open...", "Open..."),
+        ("File", "Save", "Save"),
+        ("Edit", "Undo", "Undo"),
+        ("Edit", "Redo", "Redo"),
+        ("Search", "Find...", "Find..."),
+    ] {
+        let key = format!("{menu}\x1f{item}");
+        let content: Element<'_, Msg> = if let Some(handle) = state.icon_handles.get(&key) {
+            image(handle.clone())
+                .width(Length::Fixed(20.0))
+                .height(Length::Fixed(20.0))
+                .into()
+        } else {
+            text(item).size(12).into()
+        };
+        let button = container(content)
+            .padding(Padding::from([6.0, 8.0]))
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color::from_rgb(0.12, 0.14, 0.18))),
+                ..Default::default()
+            });
+        bar = bar.push(mouse_area(button).on_press(Msg::Activate(action.to_string())));
+    }
+    container(bar)
+        .width(Length::Fill)
+        .padding(Padding::from([2.0, 6.0]))
         .style(|_| container::Style {
             background: Some(Background::Color(Color::from_rgb(0.10, 0.12, 0.15))),
             ..Default::default()

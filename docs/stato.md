@@ -40,6 +40,7 @@ Ultimo lavoro completato e pushato:
 | UI: viewport U5 | `pq-editor-view` | mmap, 100k righe/4 GB, sola lettura |
 | UI: palette e scorciatoie | `crates/pq-desktop` | Ctrl+Shift+P, Ctrl+N/W/Q/Tab, tab con × |
 | UI: apertura file | `crates/pq-desktop` | dialogo nativo `rfd` + CLI |
+| UI: toolbar | `crates/pq-desktop` | icone reali schiarite per tema scuro |
 | Benchmark UI | `tools/bench/frameworks/` | iced 60 fps vs GPUI ~20 fps (software) |
 | Fallback Python senza kernel | `PQ_DISABLE_NATIVE=1` | suite completa verde in CI |
 | Baseline anti-regressione | `tools/bench/regression.py` | rapporti nativo/Python, soglia +5% |
@@ -755,3 +756,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Guscio: scorciatoie globali Ctrl+N/W/Q/Tab (MRU), pulsanti di chiusura sui tab, palette che esegue il dispatcher dei menu. Screenshot verificati. |
 | 2026-12-09 | Checkpoint UI: guscio iced con menubar 2.3.0 (494 voci, icone reali), palette Ctrl+Shift+P, tab con ×, scorciatoie Ctrl+N/W/Q/Tab, statusbar con righe/byte, viewport mmap fino a 4 GB. Suite 1767 nativo / 991 fallback. |
 | 2026-12-09 | Apertura file da dialogo nativo (`rfd`, xdg-portal) oltre che da CLI; i file aperti passano da `pq-ui-model` e dal viewport/text_editor. |
+| 2026-12-09 | Toolbar con icone reali, schiarite a runtime per il tema scuro; titolo finestra dinamico con `*`; palette con scorciatoie allineate. |

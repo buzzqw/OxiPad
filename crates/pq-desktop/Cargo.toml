@@ -24,4 +24,5 @@ pq-ui-model = { path = "../pq-ui-model" }
 pq-editor-view = { path = "../pq-editor-view" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = { version = "=0.18.0", default-features = false, features = ["xdg-portal"] }
