@@ -503,6 +503,19 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Quickfix ChkTeX (`pq-latex::quickfix`)
+
+- `crates/pq-latex/src/quickfix.rs`: port di `core/latex_quickfixes.py` —
+  comando seguito da spazio, spazio non separabile prima di `\ref`, `...`,
+  virgolette tipografiche, delimitatori math inline/display. Edit in
+  **caratteri**, applicazione in ordine inverso.
+- Cablato in `core/latex_quickfixes.py` con fallback.
+- Differenziale `tests/test_pq_latex_quickfix_native.py` (20 seed × 40 casi) e
+  11 test oracolo verdi; il differenziale ha trovato una divergenza reale
+  (ricerca della virgoletta in avanti, non all'indietro).
+
+---
+
 ## Utility di testo (`pq-latex::text`)
 
 - `crates/pq-latex/src/text.rs`: port di `core/latex_text.py` —

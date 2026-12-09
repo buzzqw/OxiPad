@@ -10,6 +10,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python implementation.
+    from core import pq_latex_native as _native
+except (ImportError, OSError):
+    _native = None
+
 _REF_COMMANDS_RE = re.compile(
     r"\\(?:ref|eqref|pageref|autoref|cref|Cref|cite|citep|citet|parencite|"
     r"textcite|vref|vpageref|labelcref)\b"
@@ -159,6 +165,17 @@ def quick_fix_for(diagnostic, line: str) -> QuickFix | None:
     if getattr(diagnostic, "source", "") != "chktex":
         return None
     code = str(getattr(diagnostic, "code", "") or "")
+    if _native is not None:
+        try:
+            result = _native.quick_fix_for(
+                "chktex", code, line,
+                getattr(diagnostic, "column", None))
+        except (TypeError, ValueError):
+            result = None
+        else:
+            if result is not None:
+                title, edits = result
+                return QuickFix(title, tuple(TextEdit(*edit) for edit in edits))
     handler = _FIXES.get(code)
     if handler is None:
         return None

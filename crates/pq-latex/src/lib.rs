@@ -12,6 +12,7 @@ pub mod annotations;
 pub mod checks;
 pub mod index;
 pub mod labels;
+pub mod quickfix;
 pub mod structure;
 pub mod tabular;
 pub mod text;

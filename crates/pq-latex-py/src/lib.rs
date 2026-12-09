@@ -473,6 +473,24 @@ impl PyIndex {
     }
 }
 
+#[pyfunction]
+fn quick_fix_for(
+    source: &str,
+    code: &str,
+    line: &str,
+    column: Option<usize>,
+) -> Option<(&'static str, Vec<(usize, usize, String)>)> {
+    pq_latex::quickfix::quick_fix_for(source, code, line, column).map(|fix| {
+        (
+            fix.title,
+            fix.edits
+                .into_iter()
+                .map(|edit| (edit.start, edit.end, edit.text))
+                .collect(),
+        )
+    })
+}
+
 #[pymodule]
 fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add(
@@ -512,6 +530,7 @@ fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(count_words, m)?)?;
     m.add_function(wrap_pyfunction!(is_in_math_mode, m)?)?;
     m.add_class::<PyIndex>()?;
+    m.add_function(wrap_pyfunction!(quick_fix_for, m)?)?;
     Ok(())
 }
 

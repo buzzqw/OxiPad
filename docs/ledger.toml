@@ -159,10 +159,11 @@ title = "Quickfix LaTeX"
 area = "latex"
 source = ["core/latex_quickfixes.py"]
 crate = "pq-latex"
-state = "todo"
+state = "port"
 requirements = ["C1"]
-tests = ["tests/test_latex_quickfixes.py"]
+tests = ["tests/test_latex_quickfixes.py", "tests/test_pq_latex_quickfix_native.py"]
 divergences = []
+notes = "Kernel Rust in pq-latex::quickfix, cablato con fallback; edit in caratteri."
 
 [[feature]]
 id = "latex.magic-program"
