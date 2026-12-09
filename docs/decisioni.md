@@ -13,11 +13,11 @@
 
 | ID | Decisione | Reversibile? | Costo se si cambia | Entro quando | Stato |
 |---|---|---|---|---|---|
-| **D-01** | Formati utente: impostazioni, sessioni, profili, snippet, template | **No** | perdita dati utente | prima del primo rilascio con scrittura | aperta |
-| **D-02** | API dei plugin (WIT, permessi, compatibilità 2.x) | **No** | rottura dell'ecosistema | prima del primo plugin WASM | aperta |
-| **D-03** | Modello del buffer (unità, rope, undo) | **Quasi no** | 30 crate costruiti sopra | prima di `pq-text` | aperta |
+| **D-01** | Formati utente: impostazioni, sessioni, profili, snippet, template | **No** | perdita dati utente | prima del primo rilascio con scrittura | **deciso: TOML versionato + import 2.x una tantum** (ADR-0008) |
+| **D-02** | API dei plugin (WIT, permessi, compatibilità 2.x) | **No** | rottura dell'ecosistema | prima del primo plugin WASM | **deciso: Rust/WASM, niente plugin Python** (ADR-0008) |
+| **D-03** | Modello del buffer (unità, rope, undo) | **Quasi no** | 30 crate costruiti sopra | prima di `pq-text` | **deciso: piece table byte UTF-8, undo ad albero** (ADR-0009) |
 | **D-04** | Toolkit UI desktop | **No** | 6–12 mesi-persona | mese 2 (cancello) | **deciso: iced 0.14** (ADR-0007) |
-| **D-05** | Modello di sicurezza (dove gira il codice non fidato) | **No** | compromesso su tutti i target | prima dei plugin di terzi | aperta |
+| **D-05** | Modello di sicurezza (dove gira il codice non fidato) | **No** | compromesso su tutti i target | prima dei plugin di terzi | **deciso: WASM firmato, capability, rete off** (ADR-0008) |
 | **D-06** | Linguaggio dei kernel nativi | Sì | 2 settimane per 1.500 righe | — | **deciso: Rust** (ADR-0002) |
 | **D-07** | Motore regex | Sì | giorni | — | default: `regex` + `fancy-regex` |
 | **D-08** | Motore diff | Sì | giorni | — | default: `imara-diff` |
@@ -143,13 +143,13 @@ si fa rispettare il confine.
 
 **Verifica di accettazione**: i test negativi di `requisiti.md` §3.
 
-### D-15 (proposta) — Rilevamento encoding: `chardet` o `chardetng`?
+### D-15 — Rilevamento encoding
 
-Non ancora una decisione: è un rischio di perdita dati. `chardetng` non
-restituisce gli stessi encoding di `chardet` e il risultato cambia con quale
-encoding un file viene aperto e risalvato. Opzioni in `docs/stato.md`,
-sezione `pq-encoding`. Chi la prende deve avere un corpus di file reali con
-l'encoding atteso.
+**Deciso (2026-12-09)**: `encoding_rs` + `chardetng` (ADR-0010). `chardet`
+Python resta solo come oracolo nei test; le divergenze vanno registrate in
+`docs/divergenze.md` con un fixture. In caso di ambiguità non si sceglie un
+encoding distruttivo: UTF-8 stretto, poi il candidato con confidenza
+sufficiente, altrimenti apertura in sola lettura con avviso.
 
 ---
 
@@ -193,3 +193,8 @@ Esistenti:
 - [ADR-0003](adr/0003-tui-prima-del-desktop.md) — TUI come primo frontend
 - [ADR-0004](adr/0004-compatibilita-bidirezionale.md) — formati 2.x bidirezionali durante la sovrapposizione
 - [ADR-0005](adr/0005-licenza-apache-2.0.md) — una sola licenza per tutto il repository: Apache-2.0
+- [ADR-0006](adr/0006-desktop-gpui-kit.md) — desktop-first con gpui-kit (superato da ADR-0007)
+- [ADR-0007](adr/0007-desktop-iced.md) — desktop con iced 0.14
+- [ADR-0008](adr/0008-full-rust-senza-convivenza.md) — full Rust, senza convivenza 2.x (D-01, D-02, D-05)
+- [ADR-0009](adr/0009-buffer-rust.md) — buffer, offset e multicursore (D-03)
+- [ADR-0010](adr/0010-encoding-rust.md) — encoding in Rust (D-15)

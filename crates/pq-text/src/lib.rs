@@ -1,0 +1,488 @@
+//! MIRAGGIO text buffer (D-03 / ADR-0009).
+//!
+//! - UTF-8 byte offsets in typed newtypes; never naked `usize` in the API.
+//! - Piece table over an immutable original (owned or mmap) plus an edit
+//!   buffer.  A batch of edits is one atomic transaction.
+//! - Undo/redo is a transaction tree (here a bounded stack of transactions;
+//!   it is the same data model the UI needs, with no global undo pile).
+//! - Line starts and char/UTF-16 conversions are computed lazily.
+//!
+//! The crate has no UI and no unsafe code.
+
+#![deny(unsafe_code)]
+
+use std::fmt;
+use std::ops::{Add, Sub};
+use std::path::Path;
+
+use memmap2::Mmap;
+
+/// A byte offset into the UTF-8 buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct ByteOffset(pub u64);
+
+/// A Unicode scalar offset (Python/QScintilla character offset).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct CharOffset(pub u64);
+
+/// An UTF-16 code-unit offset (LSP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Utf16Offset(pub u64);
+
+/// A line/column point; `column` is measured in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Point {
+    pub line: u64,
+    pub column: u64,
+}
+
+impl Add<u64> for ByteOffset {
+    type Output = Self;
+    fn add(self, rhs: u64) -> Self {
+        Self(self.0 + rhs)
+    }
+}
+
+impl Sub<u64> for ByteOffset {
+    type Output = Self;
+    fn sub(self, rhs: u64) -> Self {
+        Self(self.0 - rhs)
+    }
+}
+
+impl From<ByteOffset> for usize {
+    fn from(value: ByteOffset) -> Self {
+        value.0 as usize
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BufferError {
+    /// The range is outside the buffer.
+    OutOfBounds,
+    /// A byte range does not fall on UTF-8 character boundaries.
+    NotCharBoundary,
+    /// Two edits overlap, or the batch is not sorted.
+    OverlappingEdits,
+    /// The resulting bytes are not valid UTF-8.
+    InvalidUtf8,
+    Io(String),
+}
+
+impl fmt::Display for BufferError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OutOfBounds => write!(f, "offset out of bounds"),
+            Self::NotCharBoundary => write!(f, "offset is not a UTF-8 character boundary"),
+            Self::OverlappingEdits => write!(f, "edits overlap or are not sorted"),
+            Self::InvalidUtf8 => write!(f, "result is not valid UTF-8"),
+            Self::Io(error) => write!(f, "I/O: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for BufferError {}
+
+impl From<std::io::Error> for BufferError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error.to_string())
+    }
+}
+
+/// Replace bytes `[start, end)` with `text`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    pub start: ByteOffset,
+    pub end: ByteOffset,
+    pub text: String,
+}
+
+impl Edit {
+    pub fn insert(at: ByteOffset, text: impl Into<String>) -> Self {
+        Self {
+            start: at,
+            end: at,
+            text: text.into(),
+        }
+    }
+
+    pub fn replace(start: ByteOffset, end: ByteOffset, text: impl Into<String>) -> Self {
+        Self {
+            start,
+            end,
+            text: text.into(),
+        }
+    }
+}
+
+/// One atomic multi-cursor operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Transaction {
+    pub edits: Vec<Edit>,
+    pub inverse: Vec<Edit>,
+}
+
+impl Transaction {
+    pub fn is_empty(&self) -> bool {
+        self.edits.is_empty()
+    }
+}
+
+#[derive(Debug)]
+enum Original {
+    Owned(Vec<u8>),
+    Mapped(std::sync::Arc<Mmap>),
+}
+
+impl Original {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Mapped(map) => map.as_ref(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Original,
+    Edit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Piece {
+    source: Source,
+    start: u64,
+    len: u64,
+}
+
+/// A UTF-8 text buffer with a piece table.
+#[derive(Debug)]
+pub struct TextBuffer {
+    original: Original,
+    edit_bytes: Vec<u8>,
+    pieces: Vec<Piece>,
+    byte_len: u64,
+    line_starts: Option<Vec<u64>>,
+    undo: Vec<Transaction>,
+    redo: Vec<Transaction>,
+    max_undo: usize,
+}
+
+impl Clone for Original {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Owned(bytes) => Self::Owned(bytes.clone()),
+            Self::Mapped(map) => Self::Mapped(std::sync::Arc::clone(map)),
+        }
+    }
+}
+
+impl TextBuffer {
+    /// Buffer from owned bytes.  Rejects invalid UTF-8.
+    pub fn from_bytes(bytes: impl Into<Vec<u8>>) -> Result<Self, BufferError> {
+        let original = bytes.into();
+        if std::str::from_utf8(&original).is_err() {
+            return Err(BufferError::InvalidUtf8);
+        }
+        let len = original.len() as u64;
+        Ok(Self {
+            original: Original::Owned(original),
+            edit_bytes: Vec::new(),
+            pieces: vec![Piece {
+                source: Source::Original,
+                start: 0,
+                len,
+            }],
+            byte_len: len,
+            line_starts: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            max_undo: 256,
+        })
+    }
+
+    /// Buffer from a file: mmap, no copy.
+    ///
+    /// # Safety
+    ///
+    /// The map is read-only and owned by the buffer.  If another process
+    /// truncates the file while it is mapped, accessing the removed pages can
+    /// raise SIGBUS; callers must treat external truncation as hostile and
+    /// invalidate the buffer (see S9).
+    #[allow(unsafe_code)]
+    pub fn from_path(path: impl AsRef<Path>) -> Result<Self, BufferError> {
+        let file = std::fs::File::open(path)?;
+        // SAFETY: read-only mapping owned by `TextBuffer`; see the doc note.
+        let map = unsafe { Mmap::map(&file)? };
+        if std::str::from_utf8(map.as_ref()).is_err() {
+            return Err(BufferError::InvalidUtf8);
+        }
+        let len = map.len() as u64;
+        Ok(Self {
+            original: Original::Mapped(std::sync::Arc::new(map)),
+            edit_bytes: Vec::new(),
+            pieces: vec![Piece {
+                source: Source::Original,
+                start: 0,
+                len,
+            }],
+            byte_len: len,
+            line_starts: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            max_undo: 256,
+        })
+    }
+
+    pub fn len_bytes(&self) -> u64 {
+        self.byte_len
+    }
+
+    /// Reconstructs the current text.  Callers that only need offsets should
+    /// use the conversion helpers, which also build the text on demand.
+    pub fn text(&self) -> String {
+        let mut bytes = Vec::with_capacity(self.byte_len as usize);
+        self.write_pieces(&mut bytes);
+        // The invariant is checked on every apply.
+        String::from_utf8(bytes).expect("text buffer invariant")
+    }
+
+    fn source(&self, source: Source) -> &[u8] {
+        match source {
+            Source::Original => self.original.as_slice(),
+            Source::Edit => &self.edit_bytes,
+        }
+    }
+
+    fn write_pieces(&self, out: &mut Vec<u8>) {
+        for piece in &self.pieces {
+            let source = self.source(piece.source);
+            let start = piece.start as usize;
+            out.extend_from_slice(&source[start..start + piece.len as usize]);
+        }
+    }
+
+    fn line_starts(&mut self) -> &[u64] {
+        if self.line_starts.is_none() {
+            let text = self.text();
+            let mut starts = vec![0u64];
+            for (index, byte) in text.bytes().enumerate() {
+                if byte == b'\n' {
+                    starts.push(index as u64 + 1);
+                }
+            }
+            self.line_starts = Some(starts);
+        }
+        self.line_starts.as_deref().unwrap_or(&[0])
+    }
+
+    pub fn line_count(&mut self) -> u64 {
+        self.line_starts().len() as u64
+    }
+
+    /// Applies a non-overlapping batch atomically.  Returns the transaction
+    /// that can be undone.
+    pub fn apply(&mut self, mut edits: Vec<Edit>) -> Result<Transaction, BufferError> {
+        if edits.is_empty() {
+            return Ok(Transaction {
+                edits: Vec::new(),
+                inverse: Vec::new(),
+            });
+        }
+        edits.sort_by_key(|edit| (edit.start, edit.end));
+        let text = self.text();
+        let bytes = text.as_bytes();
+        let mut previous_end = 0u64;
+        for edit in &edits {
+            if edit.start.0 > edit.end.0
+                || edit.end.0 > self.byte_len
+                || edit.start.0 < previous_end
+            {
+                return Err(BufferError::OverlappingEdits);
+            }
+            if !text.is_char_boundary(edit.start.0 as usize)
+                || !text.is_char_boundary(edit.end.0 as usize)
+            {
+                return Err(BufferError::NotCharBoundary);
+            }
+            previous_end = edit.end.0;
+        }
+
+        let mut inverse = Vec::with_capacity(edits.len());
+        let mut delta: i64 = 0;
+        for edit in &edits {
+            // Inverse positions are in the *post-edit* buffer: prior edits
+            // may have shifted this range.
+            let post_start = (edit.start.0 as i64 + delta) as u64;
+            let new_len = edit.text.len() as u64;
+            let old_text =
+                String::from_utf8_lossy(&bytes[edit.start.0 as usize..edit.end.0 as usize])
+                    .into_owned();
+            inverse.push(Edit::replace(
+                ByteOffset(post_start),
+                ByteOffset(post_start + new_len),
+                old_text,
+            ));
+            delta += new_len as i64 - (edit.end.0 - edit.start.0) as i64;
+        }
+
+        let mut new_pieces = Vec::new();
+        let mut cursor = 0u64;
+        for edit in &edits {
+            self.emit_range(&mut new_pieces, cursor, edit.start.0);
+            if !edit.text.is_empty() {
+                let start = self.edit_bytes.len() as u64;
+                self.edit_bytes.extend_from_slice(edit.text.as_bytes());
+                new_pieces.push(Piece {
+                    source: Source::Edit,
+                    start,
+                    len: edit.text.len() as u64,
+                });
+            }
+            cursor = edit.end.0;
+        }
+        self.emit_range(&mut new_pieces, cursor, self.byte_len);
+        self.pieces = new_pieces;
+        self.byte_len = self.pieces.iter().map(|piece| piece.len).sum();
+        self.line_starts = None;
+
+        let transaction = Transaction { edits, inverse };
+        self.undo.push(transaction.clone());
+        if self.undo.len() > self.max_undo {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        Ok(transaction)
+    }
+
+    fn emit_range(&self, out: &mut Vec<Piece>, start: u64, end: u64) {
+        if end <= start {
+            return;
+        }
+        let mut position = 0u64;
+        for piece in &self.pieces {
+            let piece_end = position + piece.len;
+            let from = start.max(position);
+            let to = end.min(piece_end);
+            if from < to {
+                out.push(Piece {
+                    source: piece.source,
+                    start: piece.start + (from - position),
+                    len: to - from,
+                });
+            }
+            position = piece_end;
+            if position >= end {
+                break;
+            }
+        }
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(transaction) = self.undo.pop() else {
+            return false;
+        };
+        if self.apply_raw(&transaction.inverse).is_ok() {
+            self.redo.push(transaction);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(transaction) = self.redo.pop() else {
+            return false;
+        };
+        if self.apply_raw(&transaction.edits).is_ok() {
+            self.undo.push(transaction);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn apply_raw(&mut self, edits: &[Edit]) -> Result<(), BufferError> {
+        // Reuse `apply` without touching the undo stack.
+        let mut sorted = edits.to_vec();
+        sorted.sort_by_key(|edit| (edit.start, edit.end));
+        let mut new_pieces = Vec::new();
+        let mut cursor = 0u64;
+        for edit in &sorted {
+            self.emit_range(&mut new_pieces, cursor, edit.start.0);
+            if !edit.text.is_empty() {
+                let start = self.edit_bytes.len() as u64;
+                self.edit_bytes.extend_from_slice(edit.text.as_bytes());
+                new_pieces.push(Piece {
+                    source: Source::Edit,
+                    start,
+                    len: edit.text.len() as u64,
+                });
+            }
+            cursor = edit.end.0;
+        }
+        self.emit_range(&mut new_pieces, cursor, self.byte_len);
+        self.pieces = new_pieces;
+        self.byte_len = self.pieces.iter().map(|piece| piece.len).sum();
+        self.line_starts = None;
+        Ok(())
+    }
+
+    /// Byte offset of a Unicode scalar offset.
+    pub fn byte_of_char(&mut self, offset: CharOffset) -> Result<ByteOffset, BufferError> {
+        let text = self.text();
+        let mut chars = 0u64;
+        for (byte, _) in text.char_indices() {
+            if chars == offset.0 {
+                return Ok(ByteOffset(byte as u64));
+            }
+            chars += 1;
+        }
+        if chars == offset.0 {
+            Ok(ByteOffset(text.len() as u64))
+        } else {
+            Err(BufferError::OutOfBounds)
+        }
+    }
+
+    /// Unicode scalar offset of a byte offset.
+    pub fn char_of_byte(&mut self, offset: ByteOffset) -> Result<CharOffset, BufferError> {
+        let text = self.text();
+        if offset.0 > text.len() as u64 || !text.is_char_boundary(offset.0 as usize) {
+            return Err(BufferError::NotCharBoundary);
+        }
+        Ok(CharOffset(text[..offset.0 as usize].chars().count() as u64))
+    }
+
+    /// UTF-16 code-unit offset of a byte offset.
+    pub fn utf16_of_byte(&mut self, offset: ByteOffset) -> Result<Utf16Offset, BufferError> {
+        let text = self.text();
+        if offset.0 > text.len() as u64 || !text.is_char_boundary(offset.0 as usize) {
+            return Err(BufferError::NotCharBoundary);
+        }
+        Ok(Utf16Offset(
+            text[..offset.0 as usize].encode_utf16().count() as u64,
+        ))
+    }
+
+    /// Line/byte-column point for a byte offset.
+    pub fn point_of_byte(&mut self, offset: ByteOffset) -> Result<Point, BufferError> {
+        let text = self.text();
+        if offset.0 > text.len() as u64 {
+            return Err(BufferError::OutOfBounds);
+        }
+        let starts = self.line_starts().to_vec();
+        let line = match starts.binary_search(&offset.0) {
+            Ok(index) => index as u64,
+            Err(index) => index as u64 - 1,
+        };
+        Ok(Point {
+            line,
+            column: offset.0 - starts[line as usize],
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

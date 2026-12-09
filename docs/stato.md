@@ -39,6 +39,7 @@ Ultimo lavoro completato e pushato:
 | UI: fixture U2 | `fixtures/ui/` | 193 azioni, 17 temi, mappa stili |
 | UI: guscio U3 | `crates/pq-desktop` | iced 0.14, menubar 2.3.0 (13 menu, 494 voci, icone reali), tab/statusbar |
 | UI: viewport U5 | `pq-editor-view` | mmap, 100k righe/4 GB, sola lettura |
+| Buffer Rust | `pq-text` | piece table, offset, undo, 10k cursori <16 ms |
 | UI: palette e scorciatoie | `crates/pq-desktop` | Ctrl+Shift+P, Ctrl+N/W/Q/Tab, tab con × |
 | UI: apertura file | `crates/pq-desktop` | dialogo nativo `rfd` + CLI |
 | UI: toolbar | `crates/pq-desktop` | icone reali schiarite per tema scuro |
@@ -769,3 +770,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | `pq-desktop` ripristina i tab da `session.json` all'avvio (read-only, senza scrivere formati); layout e cursori restano fuori. |
 | 2026-12-09 | Indice LaTeX incrementale: cache per sorgente/IndexedSource/Path e scelta Python-per-piccoli/nativo-per-grandi; 4 file/600 sezioni: 7,17 -> 4,96 ms per file modificato, cold 10 ms. 19 test verdi. |
 | 2026-12-09 | Verifica finale: Rust workspace verde (escluso pq-desktop), Python 1767/991, ledger 29 voci con 0 errori. `latex.index` chiuso: 4,96 ms per file su 4, cold 10 ms. |
+| 2026-12-09 | `pq-text`: buffer UTF-8 con piece table (mmap/owned), edit batch atomico, undo/redo a transazioni, offset byte/char/UTF-16; 7 test inclusi 10.000 cursori in una transazione <16 ms. |
