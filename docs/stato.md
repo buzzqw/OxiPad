@@ -1,6 +1,6 @@
 # Stato del progetto
 
-> Aggiornato: **2026-12-09** (sessione 2: primo kernel Rust).
+> Aggiornato: **2026-12-09** (sessione 3: ricerca su disco, progetto LaTeX e checker).
 > Questo file è la memoria tra una sessione e l'altra: all'inizio di ogni
 > sessione si legge, alla fine si aggiorna. Il prossimo agente riparte da qui.
 
@@ -10,11 +10,28 @@
 
 Il workspace Rust esiste e i kernel della Fase 0 sono portati e testati: lexer
 LaTeX (`P5` raggiunto: 8,5 ms su 3 MB), guardia ReDoS e `text_search`
-(`core.pq_regex_native`), parser e struttura LaTeX (`pq-latex`), BibTeX, parti
-deterministiche dell'encoding, crypto AEAD, impostazioni QSettings, CWL,
-espansione comandi di build e — ultimo — il matcher di **Find in Files**
-(`pq-search`). Il rilevamento probabilistico (`chardet`) resta in Python: vedi
-la sezione `pq-encoding`.
+(`core.pq_regex_native`), parser/struttura/label/checker LaTeX (`pq-latex`),
+risoluzione del progetto (`pq-latex-project`), BibTeX, parti deterministiche
+dell'encoding, crypto AEAD, impostazioni QSettings, CWL, espansione comandi di
+build e la ricerca su disco di Find in Files (`pq-search`, walking e matcher).
+Il rilevamento probabilistico (`chardet`) resta in Python: vedi la sezione
+`pq-encoding`.
+
+### Checkpoint 2026-12-09 (commit `251a3b2`)
+
+Ultimo lavoro completato e pushato:
+
+| Unità | Crate | Stato |
+|---|---|---|
+| Matcher Find in Files + walking/filtri | `pq-search` | port, differenziale verde |
+| Root/inclusi/magic comment LaTeX | `pq-latex-project` | port, differenziale verde |
+| Classificatore label | `pq-latex::labels` | port, differenziale verde |
+| Checker tabellare e TikZ | `pq-latex::tabular`/`tikz` | port, 36 differenziali verdi |
+
+Prossimo passo naturale: l'indice condiviso (`core/latex_index.py`), che ora ha
+tutte le dipendenze in Rust (parser, tokenizer, progetto, label, bilanciamento).
+Root e inclusi sono ancora Python finché non esiste una cache Rust per
+path+signature (vedi `pq-latex-project`).
 
 ---
 
@@ -463,3 +480,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Creato `pq-latex-project` (Rust puro) per root, inclusi, magic comment e output LaTeX; binding temporaneo e helper puri cablati con fallback. Differenziale 16 test + 12 oracolo verdi. |
 | 2026-12-09 | Portato `latex_labels` in `pq-latex::labels`, cablato con fallback; differenziale su 300 contesti casuali e test indice verdi. |
 | 2026-12-09 | Portati checker tabellare e TikZ in `pq-latex` (tabella: specifiche, multicolumn, excess; TikZ: punti e virgola), cablati con fallback. Differenziale 36 test + 17 oracolo + 22 checker verdi. |
+| 2026-12-09 | Checkpoint: committati e pushati `pq-search` (matcher+walker), `pq-latex-project`, label e checker tabellare/TikZ. Tutti i differenziali mirati verdi; prossimo passo l'indice condiviso. |
