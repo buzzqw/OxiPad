@@ -42,7 +42,15 @@ fn expand_vars(
 ) -> String {
     pq_build::expand_vars(
         command,
-        &context(path, line, column, output_dir, root_file, quote_paths, windows),
+        &context(
+            path,
+            line,
+            column,
+            output_dir,
+            root_file,
+            quote_paths,
+            windows,
+        ),
     )
 }
 

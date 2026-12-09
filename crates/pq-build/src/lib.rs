@@ -124,12 +124,17 @@ pub fn command_needs_shell(command: &str) -> bool {
 fn values(context: &BuildContext) -> Vec<(&'static str, String)> {
     let path = context.path.as_deref();
     let mut vals: Vec<(&'static str, String)> = vec![
-        ("FILE", path.map_or(String::new(), |p| p.display().to_string())),
+        (
+            "FILE",
+            path.map_or(String::new(), |p| p.display().to_string()),
+        ),
         ("DIR", path.map_or(String::new(), parent_display)),
         ("BASENAME", path.map_or(String::new(), stem)),
         (
             "BASEFILE",
-            path.map_or(String::new(), |p| format!("{}/{}", parent_display(p), stem(p))),
+            path.map_or(String::new(), |p| {
+                format!("{}/{}", parent_display(p), stem(p))
+            }),
         ),
         ("EXT", path.map_or(String::new(), suffix)),
         ("FILENAME", path.map_or(String::new(), name)),
@@ -222,10 +227,7 @@ mod tests {
     #[test]
     fn expands_all_placeholders() {
         let out = expand_vars("${FILE}|$(DIR)|${BASENAME}|${EXT}|${LINE}:${COL}", &ctx());
-        assert_eq!(
-            out,
-            "/home/u/doc/main.tex|/home/u/doc|main|.tex|12:4"
-        );
+        assert_eq!(out, "/home/u/doc/main.tex|/home/u/doc|main|.tex|12:4");
         assert_eq!(expand_vars("${OUTDIR}", &ctx()), "/tmp/out");
         assert_eq!(expand_vars("${ROOT}", &ctx()), "/home/u/doc/main.tex");
     }
