@@ -19,6 +19,12 @@ from dataclasses import dataclass
 
 from core.latex_parser import BEGIN_END_RE as _BEGIN_END_RE
 
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python implementation.
+    from core import pq_latex_native as _native
+except (ImportError, OSError):
+    _native = None
+
 # ── Environment balance ───────────────────────────────────────────────────────
 
 
@@ -48,6 +54,11 @@ def environment_balance(code: str) -> list[BalanceIssue]:
     ``\\begin{a}\\begin{b}\\end{a}\\end{b}`` yields two issues rather than a
     silent cascade.
     """
+    if _native is not None:
+        try:
+            return [BalanceIssue(*issue) for issue in _native.environment_balance(code)]
+        except Exception:
+            pass
     stack: list[tuple[str, int]] = []
     issues: list[BalanceIssue] = []
     for match in _BEGIN_END_RE.finditer(code):

@@ -9,6 +9,7 @@
 //! ASCII, and UTF-8 continuation bytes are never equal to ASCII.
 
 pub mod annotations;
+pub mod checks;
 pub mod structure;
 pub mod tokenizer;
 

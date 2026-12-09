@@ -91,6 +91,7 @@ fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(wrap_with_environment, m)?)?;
     m.add_function(wrap_pyfunction!(toggle_math_delimiters, m)?)?;
     m.add_function(wrap_pyfunction!(section_shift_edits, m)?)?;
+    m.add_function(wrap_pyfunction!(environment_balance, m)?)?;
     Ok(())
 }
 
@@ -261,6 +262,32 @@ fn section_shift_edits(
                 edit.start_column,
                 edit.end_column,
                 edit.replacement,
+            )
+        })
+        .collect()
+}
+
+/// One balance issue: `(kind, environment, offset, open_environment,
+/// open_offset)`, with character offsets like the Python dataclass.
+#[pyfunction]
+fn environment_balance(
+    code: &str,
+) -> Vec<(
+    &'static str,
+    String,
+    usize,
+    Option<String>,
+    Option<usize>,
+)> {
+    pq_latex::checks::environment_balance(code)
+        .into_iter()
+        .map(|issue| {
+            (
+                issue.kind,
+                issue.environment,
+                issue.offset,
+                issue.open_environment,
+                issue.open_offset,
             )
         })
         .collect()
