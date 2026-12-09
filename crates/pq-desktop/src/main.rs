@@ -11,7 +11,12 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
-use iced::widget::{Space, column, container, image, mouse_area, row, stack, text, text_editor};
+use iced::keyboard;
+use iced::keyboard::key::Named;
+use iced::widget::{
+    Space, column, container, image, mouse_area, operation, row, stack, text, text_editor,
+    text_input,
+};
 use iced::{Background, Border, Color, Element, Font, Length, Padding, Task, Theme};
 use pq_editor_view::{EditorView, Message as EditorMsg};
 use pq_ui_model::{Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
@@ -26,6 +31,8 @@ const COL_W: f32 = 340.0;
 const ITEM_H: f32 = 24.0;
 const SEP_H: f32 = 9.0;
 const MENUBAR: &str = include_str!("../../../fixtures/ui/menubar.json");
+const ACTIONS: &str = include_str!("../../../fixtures/ui/actions.json");
+const PALETTE_INPUT: &str = "pq-command-palette";
 
 #[derive(Debug, Clone, Deserialize)]
 struct Node {
@@ -56,6 +63,19 @@ struct Menubar {
     menus: Vec<Node>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct ActionItem {
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    palette_label: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ActionFile {
+    actions: Vec<ActionItem>,
+}
+
 #[derive(Debug, Clone)]
 enum Msg {
     ToggleTop(usize),
@@ -67,6 +87,11 @@ enum Msg {
     Tab(TabId),
     Editor(text_editor::Action),
     EditorView(EditorMsg),
+    Key(keyboard::Event),
+    PaletteInput(String),
+    PaletteSubmit,
+    PaletteRun(String),
+    PaletteClose,
     Nothing,
 }
 
@@ -87,6 +112,10 @@ struct State {
     model: Model,
     documents: HashMap<TabId, Doc>,
     icon_handles: HashMap<String, image::Handle>,
+    actions: Vec<ActionItem>,
+    palette_open: bool,
+    palette_query: String,
+    palette_selection: usize,
 }
 
 impl State {
@@ -99,6 +128,12 @@ impl State {
             status: "Ready".to_string(),
             model: Model::new(Options::default()),
             documents: HashMap::new(),
+            actions: serde_json::from_str::<ActionFile>(ACTIONS)
+                .expect("actions fixture")
+                .actions,
+            palette_open: false,
+            palette_query: String::new(),
+            palette_selection: 0,
             icon_handles: icons::ENTRIES
                 .iter()
                 .map(|(key, index)| {
@@ -179,11 +214,6 @@ impl State {
         self.open_top = None;
         self.open_path.clear();
     }
-
-    fn activate(&mut self) {
-        self.close_menus();
-        self.status = "Azione del guscio: il comando reale arriva con U4+".to_string();
-    }
 }
 
 fn main() -> iced::Result {
@@ -191,6 +221,7 @@ fn main() -> iced::Result {
         .title(TITLE)
         .theme(theme)
         .window_size((1200.0, 800.0))
+        .subscription(|_| keyboard::listen().map(Msg::Key))
         .run()
 }
 
@@ -226,45 +257,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
         }
-        Msg::Activate(label) => match label.as_str() {
-            "New" => {
-                state.model.apply(Command::NewUntitled);
-                state.insert_empty_tab();
-                state.close_menus();
-                state.status = "Nuovo documento".to_string();
-            }
-            "Open..." => {
-                state.close_menus();
-                state.status =
-                    "Apri: usa `pq-desktop file...` in U3; il dialogo arriva con U4".to_string();
-            }
-            "Close" => {
-                if let Some(tab) = state.active() {
-                    state.close(Command::CloseTab {
-                        tab,
-                        unsaved: UnsavedPolicy::Discard,
-                    });
-                }
-                state.close_menus();
-            }
-            "Close Others" => {
-                if let Some(keep) = state.active() {
-                    state.close(Command::CloseOthers {
-                        keep,
-                        unsaved: UnsavedPolicy::Discard,
-                    });
-                }
-                state.close_menus();
-            }
-            "Close All" => {
-                state.close(Command::CloseAll {
-                    unsaved: UnsavedPolicy::Discard,
-                });
-                state.close_menus();
-            }
-            "Quit" => std::process::exit(0),
-            _ => state.activate(),
-        },
+        Msg::Activate(label) => run_action(state, &label),
         Msg::CloseMenus => state.close_menus(),
         Msg::Tab(id) => {
             state.model.apply(Command::ActivateTab(id));
@@ -281,6 +274,64 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 });
             }
         }
+        Msg::Key(event) => {
+            if let keyboard::Event::KeyPressed { key, modifiers, .. } = event {
+                let is_p =
+                    matches!(&key, keyboard::Key::Character(c) if c.eq_ignore_ascii_case("p"));
+                if modifiers.control() && modifiers.shift() && is_p {
+                    state.palette_open = true;
+                    state.palette_query.clear();
+                    state.palette_selection = 0;
+                    return operation::focus(PALETTE_INPUT);
+                }
+                if state.palette_open {
+                    match key {
+                        keyboard::Key::Named(Named::Escape) => state.palette_open = false,
+                        keyboard::Key::Named(Named::Enter) => {
+                            if let Some(action) =
+                                filtered_actions(state).get(state.palette_selection)
+                            {
+                                let text = action.text.clone();
+                                state.palette_open = false;
+                                state.model.apply(Command::NewUntitled);
+                                state.insert_empty_tab();
+                                state.status = format!("Palette: {text}");
+                            }
+                        }
+                        keyboard::Key::Named(Named::ArrowDown) => {
+                            let count = filtered_actions(state).len();
+                            if count > 0 {
+                                state.palette_selection = (state.palette_selection + 1) % count;
+                            }
+                        }
+                        keyboard::Key::Named(Named::ArrowUp) => {
+                            let count = filtered_actions(state).len();
+                            if count > 0 {
+                                state.palette_selection =
+                                    (state.palette_selection + count - 1) % count;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Msg::PaletteInput(query) => {
+            state.palette_query = query;
+            state.palette_selection = 0;
+        }
+        Msg::PaletteSubmit => {
+            if let Some(action) = filtered_actions(state).get(state.palette_selection) {
+                let label = action.text.clone();
+                state.palette_open = false;
+                run_action(state, &label);
+            }
+        }
+        Msg::PaletteRun(label) => {
+            state.palette_open = false;
+            run_action(state, &label);
+        }
+        Msg::PaletteClose => state.palette_open = false,
         Msg::EditorView(message) => {
             if let Some(tab) = state.active()
                 && let Some(Doc::Large(view)) = state.documents.get_mut(&tab)
@@ -302,11 +353,14 @@ fn view(state: &State) -> Element<'_, Msg> {
     ]
     .height(Length::Fill);
 
+    let mut root = stack![base];
     if state.open_top.is_some() {
-        stack![base, menu_overlay(state)].into()
-    } else {
-        base.into()
+        root = root.push(menu_overlay(state));
     }
+    if state.palette_open {
+        root = root.push(palette_overlay(state));
+    }
+    root.into()
 }
 
 fn menubar_view(state: &State) -> Element<'_, Msg> {
@@ -386,6 +440,109 @@ fn tabs_view(state: &State) -> Element<'_, Msg> {
             ..Default::default()
         })
         .into()
+}
+
+fn run_action(state: &mut State, label: &str) {
+    match label {
+        "New" => {
+            state.model.apply(Command::NewUntitled);
+            state.insert_empty_tab();
+            state.close_menus();
+            state.status = "Nuovo documento".to_string();
+        }
+        "Open..." => {
+            state.close_menus();
+            state.status =
+                "Apri: usa `pq-desktop file...` in U3; il dialogo arriva con U4".to_string();
+        }
+        "Close" => {
+            if let Some(tab) = state.active() {
+                state.close(Command::CloseTab {
+                    tab,
+                    unsaved: UnsavedPolicy::Discard,
+                });
+            }
+            state.close_menus();
+        }
+        "Close Others" => {
+            if let Some(keep) = state.active() {
+                state.close(Command::CloseOthers {
+                    keep,
+                    unsaved: UnsavedPolicy::Discard,
+                });
+            }
+            state.close_menus();
+        }
+        "Close All" => {
+            state.close(Command::CloseAll {
+                unsaved: UnsavedPolicy::Discard,
+            });
+            state.close_menus();
+        }
+        "Quit" => std::process::exit(0),
+        _ => {
+            state.close_menus();
+            state.status = format!("Azione non ancora collegata: {label}");
+        }
+    }
+}
+
+fn filtered_actions(state: &State) -> Vec<&ActionItem> {
+    let query = state.palette_query.to_lowercase();
+    state
+        .actions
+        .iter()
+        .filter(|action| query.is_empty() || action.palette_label.to_lowercase().contains(&query))
+        .take(40)
+        .collect()
+}
+
+fn palette_overlay(state: &State) -> Element<'_, Msg> {
+    let mut list = column![].spacing(1);
+    for (index, action) in filtered_actions(state).iter().take(12).enumerate() {
+        let selected = index == state.palette_selection;
+        let background = if selected {
+            Color::from_rgb(0.20, 0.32, 0.48)
+        } else {
+            Color::from_rgb(0.14, 0.16, 0.20)
+        };
+        let label = action.palette_label.clone();
+        let item = container(text(label).size(13))
+            .width(Length::Fill)
+            .padding(Padding::from([5.0, 10.0]))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(background)),
+                ..Default::default()
+            });
+        list = list.push(mouse_area(item).on_press(Msg::PaletteRun(action.text.clone())));
+    }
+    let input = text_input("Cerca un comando...", &state.palette_query)
+        .id(PALETTE_INPUT)
+        .on_input(Msg::PaletteInput)
+        .on_submit(Msg::PaletteSubmit)
+        .padding(Padding::from([6.0, 10.0]));
+    let panel = container(column![input, list].spacing(6))
+        .width(Length::Fixed(620.0))
+        .padding(Padding::from(10))
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgb(0.10, 0.12, 0.15))),
+            border: Border {
+                color: Color::from_rgb(0.30, 0.32, 0.36),
+                width: 1.0,
+                radius: 4.0.into(),
+            },
+            ..Default::default()
+        });
+    mouse_area(
+        container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Top)
+            .padding(Padding::from([80.0, 0.0])),
+    )
+    .on_press(Msg::PaletteClose)
+    .into()
 }
 
 fn editor_view(state: &State) -> Element<'_, Msg> {

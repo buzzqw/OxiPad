@@ -38,6 +38,7 @@ Ultimo lavoro completato e pushato:
 | UI: fixture U2 | `fixtures/ui/` | 193 azioni, 17 temi, mappa stili |
 | UI: guscio U3 | `crates/pq-desktop` | iced 0.14, menubar 2.3.0 (13 menu, 494 voci, icone reali), tab/statusbar |
 | UI: viewport U5 | `pq-editor-view` | mmap, 100k righe/4 GB, sola lettura |
+| UI: palette comandi | `crates/pq-desktop` | Ctrl+Shift+P, 193 azioni, filtro |
 | Benchmark UI | `tools/bench/frameworks/` | iced 60 fps vs GPUI ~20 fps (software) |
 | Fallback Python senza kernel | `PQ_DISABLE_NATIVE=1` | suite completa verde in CI |
 | Baseline anti-regressione | `tools/bench/regression.py` | rapporti nativo/Python, soglia +5% |
@@ -746,3 +747,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Guscio iced U3: menubar esportata dalla QMenuBar reale (`fixtures/ui/menubar.json`, 13 menu, 494 voci, 31 sottomenu, 85 separatori, profondità 3), rendering con sottomenu, tab e statusbar da `pq-ui-model`; test di stabilità del fixture. LaTeX resta dinamico (nascosto senza .tex). |
 | 2026-12-09 | Viewport `pq-editor-view` (U5, sola lettura): mmap + indice sparso, solo righe visibili, spacer per la barra; 9 test Rust. Integrato in `pq-desktop` sopra 2 MB, `text_editor` sotto; OBSSv2 si apre senza i ~20 s del caricamento integrale. |
 | 2026-12-09 | Menu con icone: 164 icone reali (97 PNG deduplicati, ISC/Lucide) embeddate in `src/icons.rs`; generatore `gen_menu_icons_rs.py` con `--check`, test di stabilita`. Attribuzione in NOTICE. |
+| 2026-12-09 | Palette comandi (Ctrl+Shift+P) con le 193 azioni reali, filtro, selezione da tastiera e dispatcher condiviso con la menubar; icone della menubar embeddate. |
