@@ -191,12 +191,13 @@ divergences = []
 id = "build.diagnostics"
 title = "Parser delle diagnostiche dai log di compilazione"
 area = "build"
-source = ["core/diagnostics.py"]
+source = ["core/latex_external_tools.py"]
 crate = "pq-build"
-state = "todo"
+state = "port"
 requirements = ["P6", "C1"]
-tests = ["tests/test_diagnostics.py"]
+tests = ["tests/test_latex_external_tools.py", "tests/test_pq_latex_diagnostics_native.py"]
 divergences = []
+notes = "Kernel Rust in pq-build::diagnostics, cablato con fallback; il sorgente reale e latex_external_tools.py, non diagnostics.py."
 
 [[feature]]
 id = "search.redos-guard"

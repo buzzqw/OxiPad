@@ -1,0 +1,203 @@
+//! Compiler-log diagnostics, ported from
+//! `core/latex_external_tools.py::parse_latex_diagnostics`.
+
+use std::collections::HashSet;
+use std::sync::OnceLock;
+
+use regex::Regex;
+
+/// One parsed diagnostic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub file: Option<String>,
+    pub line: Option<usize>,
+    pub column: Option<usize>,
+    pub message: String,
+    pub severity: String,
+    pub source: String,
+    pub code: Option<String>,
+}
+
+fn chktex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r#"(?i)^\s*(?P<severity>Warning|Error|Info)\s+(?P<code>\d+)\s+in\s+(?P<file>.+?)\s+line\s+(?P<line>\d+)\s*(?:column\s+(?P<column>\d+)\s*)?(?:--\s*)?(?P<message>.*)$"#,
+        )
+        .expect("constant regex is valid")
+    })
+}
+
+fn quoted() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r#"(?i)^\s*["']?(?P<file>.+?)["']?,\s*line\s+(?P<line>\d+)(?:,\s*column\s+(?P<column>\d+))?\s*:\s*(?P<message>.+?)\s*$"#,
+        )
+        .expect("constant regex is valid")
+    })
+}
+
+fn file_line() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r#"(?m)^\s*(?P<file>(?:[A-Za-z]:[\\/])?[^:\n]+?):(?P<line>\d+)(?::(?P<column>\d+))?(?:\s*:\s*|\s+-\s*|\s+)(?P<message>.+?)\s*$"#,
+        )
+        .expect("constant regex is valid")
+    })
+}
+
+fn severity_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(error|warning|info|fatal)\b").expect("constant regex is valid")
+    })
+}
+
+fn parse_number(value: Option<regex::Match<'_>>) -> Option<usize> {
+    value.and_then(|found| found.as_str().parse().ok())
+}
+
+fn from_captures(captures: &regex::Captures<'_>, source: &str) -> Diagnostic {
+    let file = captures.name("file").map(|found| {
+        found
+            .as_str()
+            .trim()
+            .trim_matches(|character| character == '"' || character == '\'')
+            .to_string()
+    });
+    let message = captures
+        .name("message")
+        .map(|found| found.as_str().trim().to_string())
+        .unwrap_or_default();
+    let mut severity = captures
+        .name("severity")
+        .map(|found| found.as_str().to_lowercase())
+        .unwrap_or_default();
+    if severity.is_empty() {
+        severity = severity_re()
+            .captures(&message)
+            .and_then(|found| found.get(1))
+            .map(|found| found.as_str().to_lowercase())
+            .unwrap_or_else(|| "warning".to_string());
+    }
+    if severity == "fatal" {
+        severity = "error".to_string();
+    }
+    Diagnostic {
+        file,
+        line: parse_number(captures.name("line")),
+        column: parse_number(captures.name("column")),
+        message,
+        severity,
+        source: source.to_string(),
+        code: captures
+            .name("code")
+            .map(|found| found.as_str().to_string()),
+    }
+}
+
+/// Parse ChkTeX/lacheck/LaTeX `file:line[:column]` diagnostics.
+pub fn parse_latex_diagnostics(
+    output: &str,
+    source: &str,
+    default_file: Option<&str>,
+) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    let mut seen: HashSet<(Option<String>, Option<usize>, Option<usize>, String, String)> =
+        HashSet::new();
+    for raw_line in output.lines() {
+        let captures = chktex()
+            .captures(raw_line)
+            .or_else(|| quoted().captures(raw_line))
+            .or_else(|| file_line().captures(raw_line));
+        let Some(captures) = captures else {
+            continue;
+        };
+        let mut diagnostic = from_captures(&captures, source);
+        if diagnostic.file.as_deref().is_none_or(str::is_empty) {
+            diagnostic.file = default_file.map(str::to_string);
+        }
+        let key = (
+            diagnostic.file.clone(),
+            diagnostic.line,
+            diagnostic.column,
+            diagnostic.message.clone(),
+            diagnostic.source.clone(),
+        );
+        if seen.insert(key) {
+            diagnostics.push(diagnostic);
+        }
+    }
+    diagnostics
+}
+
+fn auxiliary_patterns() -> [(&'static str, Regex); 3] {
+    [
+        (
+            "makeglossaries",
+            Regex::new(r"\\makeglossaries\b").expect("constant regex is valid"),
+        ),
+        (
+            "nomencl",
+            Regex::new(r"\\makenomenclature\b").expect("constant regex is valid"),
+        ),
+        (
+            "makeindex",
+            Regex::new(r"\\makeindex\b|\\printindex\b").expect("constant regex is valid"),
+        ),
+    ]
+}
+
+/// Auxiliary index/glossary tools requested by LaTeX source.
+pub fn detect_latex_auxiliary_tools(text: &str) -> Vec<&'static str> {
+    let mut code = String::with_capacity(text.len());
+    let mut in_comment = false;
+    let mut previous = '\0';
+    for character in text.chars() {
+        if character == '\n' {
+            in_comment = false;
+        }
+        if !in_comment {
+            if character == '%' && previous != '\\' {
+                in_comment = true;
+            } else {
+                code.push(character);
+            }
+        }
+        previous = character;
+    }
+    auxiliary_patterns()
+        .iter()
+        .filter(|(_, pattern)| pattern.is_match(&code))
+        .map(|(name, _)| *name)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chktex_quoted_and_file_line_forms_are_parsed() {
+        let output = "Warning 1 in doc.tex line 4 -- Missing space after command.\n\"chapters/a.tex\", line 12: Bad spelling.\ndoc.tex:8:3: error: Undefined control sequence.\n";
+        let diagnostics = parse_latex_diagnostics(output, "chktex", None);
+        assert_eq!(diagnostics.len(), 3);
+        assert_eq!(diagnostics[0].file.as_deref(), Some("doc.tex"));
+        assert_eq!(diagnostics[0].line, Some(4));
+        assert_eq!(diagnostics[0].code.as_deref(), Some("1"));
+        assert_eq!(diagnostics[1].file.as_deref(), Some("chapters/a.tex"));
+        assert_eq!(diagnostics[2].column, Some(3));
+        assert_eq!(diagnostics[2].severity, "error");
+    }
+
+    #[test]
+    fn auxiliary_tools_ignore_comments() {
+        let source = "\\makeindex\n\\makeglossaries\n% \\makenomenclature\n\\makenomenclature";
+        assert_eq!(
+            detect_latex_auxiliary_tools(source),
+            vec!["makeglossaries", "nomencl", "makeindex"]
+        );
+    }
+}

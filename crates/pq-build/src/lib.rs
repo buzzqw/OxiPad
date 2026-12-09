@@ -4,6 +4,8 @@
 //! quoting and the "does this command need a shell?" decision.  The Qt parts
 //! (editor cursor, signals, process launch) stay in Python.
 
+pub mod diagnostics;
+
 use std::path::{Path, PathBuf};
 
 /// Everything the substitution needs, resolved by the caller.

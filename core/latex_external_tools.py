@@ -21,6 +21,12 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python implementation.
+    from core import pq_build_native as _native
+except (ImportError, OSError):
+    _native = None
 from pathlib import Path
 from typing import Final
 
@@ -340,6 +346,14 @@ def parse_latex_diagnostics(
 ) -> list[LatexDiagnostic]:
     """Parse common ChkTeX/lacheck ``file:line[:column]`` diagnostics."""
     fallback = os.fspath(default_file) if default_file is not None else None
+    if _native is not None:
+        try:
+            rows = _native.parse_latex_diagnostics(
+                output, source, None if fallback is None else str(fallback))
+        except (TypeError, ValueError):
+            pass
+        else:
+            return [LatexDiagnostic(**row) for row in rows]
     diagnostics: list[LatexDiagnostic] = []
     seen: set[tuple[object, ...]] = set()
     for raw_line in output.splitlines():
@@ -379,6 +393,11 @@ def detect_latex_auxiliary_tools(text: str) -> tuple[str, ...]:
     if not isinstance(text, str):
         return ()
     # A percent in an escaped command is not a comment marker.
+    if _native is not None:
+        try:
+            return tuple(_native.detect_latex_auxiliary_tools(text))
+        except (TypeError, ValueError):
+            pass
     code = re.sub(r"(?<!\\)%[^\n]*", "", text)
     return tuple(name for name, pattern in _AUXILIARY_COMMANDS if pattern.search(code))
 

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use pq_build::BuildContext;
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
 fn context(
     path: Option<&str>,
@@ -84,11 +85,45 @@ fn command_needs_shell(command: &str) -> bool {
     pq_build::command_needs_shell(command)
 }
 
+/// Parse compiler diagnostics: list of dicts for `LatexDiagnostic`.
+#[pyfunction]
+#[pyo3(signature = (output, source="latex", default_file=None))]
+fn parse_latex_diagnostics(
+    py: Python<'_>,
+    output: &str,
+    source: &str,
+    default_file: Option<&str>,
+) -> PyResult<Vec<Py<PyDict>>> {
+    let diagnostics =
+        py.detach(|| pq_build::diagnostics::parse_latex_diagnostics(output, source, default_file));
+    diagnostics
+        .into_iter()
+        .map(|diagnostic| {
+            let dict = PyDict::new(py);
+            dict.set_item("file", diagnostic.file)?;
+            dict.set_item("line", diagnostic.line)?;
+            dict.set_item("column", diagnostic.column)?;
+            dict.set_item("message", diagnostic.message)?;
+            dict.set_item("severity", diagnostic.severity)?;
+            dict.set_item("source", diagnostic.source)?;
+            dict.set_item("code", diagnostic.code)?;
+            Ok(dict.into())
+        })
+        .collect()
+}
+
+#[pyfunction]
+fn detect_latex_auxiliary_tools(text: &str) -> Vec<&'static str> {
+    pq_build::diagnostics::detect_latex_auxiliary_tools(text)
+}
+
 #[pymodule]
 fn pq_build_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(expand_vars, m)?)?;
     m.add_function(wrap_pyfunction!(expand_shell_vars, m)?)?;
     m.add_function(wrap_pyfunction!(quote_shell_value, m)?)?;
     m.add_function(wrap_pyfunction!(command_needs_shell, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_latex_diagnostics, m)?)?;
+    m.add_function(wrap_pyfunction!(detect_latex_auxiliary_tools, m)?)?;
     Ok(())
 }

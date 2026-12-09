@@ -503,6 +503,21 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Diagnostiche dai log (`pq-build::diagnostics`)
+
+- `crates/pq-build/src/diagnostics.rs`: port di
+  `core/latex_external_tools.py::parse_latex_diagnostics` — formati ChkTeX
+  (`Warning 1 in file line N`), lacheck tra virgolette e
+  `file:line[:column]:`, severità dal campo o dal messaggio, deduplica,
+  fallback sul file corrente. Anche `detect_latex_auxiliary_tools`
+  (makeindex/nomencl/makeglossaries, con commenti esclusi).
+- Cablati in `core/latex_external_tools.py` con fallback.
+- Differenziale `tests/test_pq_latex_diagnostics_native.py` (21 test):
+  20 seed di log casuali e 300 stringhe per i tool ausiliari, identici al
+  Python; 13 test oracolo di `test_latex_external_tools.py` verdi.
+
+---
+
 ## Quickfix ChkTeX (`pq-latex::quickfix`)
 
 - `crates/pq-latex/src/quickfix.rs`: port di `core/latex_quickfixes.py` —
