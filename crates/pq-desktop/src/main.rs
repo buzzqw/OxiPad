@@ -69,6 +69,8 @@ struct ActionItem {
     text: String,
     #[serde(default)]
     palette_label: String,
+    #[serde(default)]
+    shortcut: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -227,7 +229,7 @@ impl State {
 
 fn main() -> iced::Result {
     iced::application(State::new, update, view)
-        .title(TITLE)
+        .title(window_title)
         .theme(theme)
         .window_size((1200.0, 800.0))
         .subscription(|_| keyboard::listen().map(Msg::Key))
@@ -236,6 +238,24 @@ fn main() -> iced::Result {
 
 fn theme(_: &State) -> Theme {
     Theme::Dark
+}
+
+fn window_title(state: &State) -> String {
+    let snapshot = state.model.snapshot();
+    let active = snapshot
+        .active
+        .and_then(|id| snapshot.tabs.iter().find(|tab| tab.id == id));
+    match active {
+        Some(tab) => {
+            let name = match &tab.title {
+                TabTitle::Untitled => "Untitled".to_string(),
+                TabTitle::Name(name) => name.clone(),
+            };
+            let star = if tab.modified { " *" } else { "" };
+            format!("{name}{star} — NotePadPQ")
+        }
+        None => TITLE.to_string(),
+    }
 }
 
 fn update(state: &mut State, msg: Msg) -> Task<Msg> {
@@ -320,6 +340,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     }
                 }
                 if modifiers.control() && modifiers.shift() && is_p {
+                    state.close_menus();
                     state.palette_open = true;
                     state.palette_query.clear();
                     state.palette_selection = 0;
@@ -360,6 +381,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             state.palette_selection = 0;
         }
         Msg::PaletteSubmit => {
+            if !state.palette_open {
+                return Task::none();
+            }
             if let Some(action) = filtered_actions(state).get(state.palette_selection) {
                 let label = action.text.clone();
                 state.palette_open = false;
@@ -546,8 +570,13 @@ fn palette_overlay(state: &State) -> Element<'_, Msg> {
         } else {
             Color::from_rgb(0.14, 0.16, 0.20)
         };
-        let label = action.palette_label.clone();
-        let item = container(text(label).size(13))
+        let row = row![
+            text(action.text.clone()).size(13),
+            Space::new().width(Length::Fill),
+            text(action.shortcut.clone()).size(11),
+        ]
+        .align_y(iced::alignment::Vertical::Center);
+        let item = container(row)
             .width(Length::Fill)
             .padding(Padding::from([5.0, 10.0]))
             .style(move |_| container::Style {

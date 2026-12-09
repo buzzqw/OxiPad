@@ -56,7 +56,13 @@ def main() -> int:
 
     if not args.no_build:
         subprocess.run(
-            ["cargo", "build", "--release", "--workspace"],
+            [
+                "cargo", "build", "--release", "--workspace",
+                # I crate UI non producono moduli Python e porterebbero
+                # iced/GPUI nella build del wheel.
+                "--exclude", "pq-desktop",
+                "--exclude", "pq-editor-view",
+            ],
             cwd=ROOT, check=True)
 
     suffix = sysconfig.get_config_var("EXT_SUFFIX") or ".so"
