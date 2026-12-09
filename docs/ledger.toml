@@ -28,7 +28,7 @@ source = ["editor/pygments_lexer.py"]
 crate = "pq-syntax"
 state = "port"
 requirements = ["P5"]
-tests = ["tests/test_pq_syntax_go_native.py", "tests/test_pq_syntax_rust_native.py"]
+tests = ["tests/test_pq_syntax_go_native.py", "tests/test_pq_syntax_rust_native.py", "tests/test_pq_syntax_languages_native.py", "tests/test_pq_syntax_style_native.py"]
 divergences = []
 notes = "U2/U3: interprete e pipeline style con cache. Go e Rust identici a Pygments e cablati nell'editor (38 ms vs 158 ms); Kotlin/Scala/Dart hanno divergenze di stack e Swift attende il post-filtro U5. Manca la pipeline style e il cablaggio."
 

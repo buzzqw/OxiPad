@@ -353,6 +353,7 @@ pub fn parse_replacement(template: &str) -> Result<Vec<TemplatePart>, RegexError
 pub struct Flags {
     pub case_insensitive: bool,
     pub multiline: bool,
+    pub dot_all: bool,
 }
 
 /// One match.
@@ -394,6 +395,9 @@ fn build_flags(flags: Flags) -> String {
     }
     if flags.multiline {
         inline.push('m');
+    }
+    if flags.dot_all {
+        inline.push('s');
     }
     inline
 }

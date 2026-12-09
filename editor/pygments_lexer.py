@@ -10,6 +10,8 @@ SCI_SETSTYLINGEX. Senza l'estensione si usa Pygments come sempre.
 """
 from __future__ import annotations
 
+import os
+
 from typing import TYPE_CHECKING
 
 from PyQt6.Qsci import QsciLexerCustom
@@ -170,8 +172,14 @@ class PygmentsLexer(QsciLexerCustom):
         # Disattivabile (test, confronto con Pygments): resta comunque
         # necessario Pygments per ``_pygments_lexer``, usato come fallback.
         self._native_enabled = alias in NATIVE_LANGUAGES
+        # The Rust engine is token-identical on 9 languages, but fancy-regex
+        # rules make large windows slower than Pygments/C++ for now.  It stays
+        # behind an explicit flag until the anchored-match path is optimized.
         self._rust_enabled = (
-            _syntax_native is not None and alias in ("go", "rust"))
+            os.environ.get("NOTEPADPQ_RUST_SYNTAX") == "1"
+            and _syntax_native is not None
+            and alias in ("go", "rust", "kotlin", "swift", "scala", "dart",
+                          "r", "julia"))
         self._load_lexer()
 
     # Pygments non è incrementale e ristilare tutto il documento a ogni tasto

@@ -17,6 +17,8 @@ use crate::Style;
 
 /// U0 tables embedded so the wheel does not depend on the repository.
 pub const TABLES_JSON: &str = include_str!("../../../fixtures/syntax/lexers.json");
+/// Post-filter tables written by the same generator (Swift Cocoa names, ...).
+pub const POST_FILTERS_JSON: &str = include_str!("../../../fixtures/syntax/post_filters.json");
 
 /// One emitted token.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +61,8 @@ struct Rule {
 pub struct Lexer {
     states: HashMap<String, Vec<Rule>>,
     initial_stack: Vec<String>,
+    /// Swift's `get_tokens_unprocessed` post-filter.
+    cocoa: Option<HashSet<String>>,
 }
 
 #[derive(Debug)]
@@ -228,9 +232,37 @@ fn compile_rules(
     Ok(out)
 }
 
+fn cocoa_names(filters_json: &str, alias: &str) -> Option<HashSet<String>> {
+    if alias != "swift" {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(filters_json).ok()?;
+    let swift = value.get("tables")?.get("swift")?;
+    let mut names = HashSet::new();
+    for key in ["COCOA_INTERFACES", "COCOA_PROTOCOLS", "COCOA_PRIMITIVES"] {
+        if let Some(values) = swift.get(key).and_then(|value| value.as_array()) {
+            names.extend(
+                values
+                    .iter()
+                    .filter_map(|value| value.as_str().map(str::to_string)),
+            );
+        }
+    }
+    Some(names)
+}
+
 impl Lexer {
     /// Parse `fixtures/syntax/lexers.json` and compile one alias.
     pub fn from_tables(json: &str, alias: &str) -> Result<Self, EngineError> {
+        Self::from_tables_with_filters(json, POST_FILTERS_JSON, alias)
+    }
+
+    /// Like [`Lexer::from_tables`], with an explicit post-filter table JSON.
+    pub fn from_tables_with_filters(
+        json: &str,
+        filters_json: &str,
+        alias: &str,
+    ) -> Result<Self, EngineError> {
         let tables: Tables =
             serde_json::from_str(json).map_err(|error| EngineError(error.to_string()))?;
         let lexer = tables
@@ -241,6 +273,7 @@ impl Lexer {
         let flags = Flags {
             case_insensitive: lexer.flags_value & 2 != 0,
             multiline: lexer.flags_value & 8 != 0,
+            dot_all: lexer.flags_value & 16 != 0,
         };
         let states = lexer
             .states
@@ -257,12 +290,23 @@ impl Lexer {
             } else {
                 lexer.initial_stack
             },
+            cocoa: cocoa_names(filters_json, alias),
         })
     }
 
     /// Pygments `get_tokens_unprocessed`, as byte spans.
     pub fn tokenize(&self, text: &str) -> Vec<Token> {
-        self.tokenize_from(text, self.initial_stack.clone(), 0)
+        let mut tokens = self.tokenize_from(text, self.initial_stack.clone(), 0);
+        if let Some(cocoa) = &self.cocoa {
+            for token in &mut tokens {
+                if (token.token_type == "Token.Name" || token.token_type == "Token.Name.Class")
+                    && cocoa.contains(&text[token.start..token.end])
+                {
+                    token.token_type = "Token.Name.Builtin.Pseudo".to_string();
+                }
+            }
+        }
+        tokens
     }
 
     fn tokenize_from(&self, text: &str, stack: Vec<String>, base: usize) -> Vec<Token> {
@@ -311,12 +355,24 @@ impl Lexer {
                         continue;
                     }
                 }
-                let width = text[pos..].chars().next().map_or(1, char::len_utf8);
-                tokens.push(Token {
-                    start: base + pos,
-                    end: base + pos + width,
-                    token_type: "Token.Error".to_string(),
-                });
+                let character = text[pos..].chars().next();
+                let width = character.map_or(1, char::len_utf8);
+                if character == Some('\n') {
+                    // Pygments resets to `root` on an unmatched newline and
+                    // reports it as Whitespace, not Error.
+                    stack = vec!["root".to_string()];
+                    tokens.push(Token {
+                        start: base + pos,
+                        end: base + pos + width,
+                        token_type: "Token.Text.Whitespace".to_string(),
+                    });
+                } else {
+                    tokens.push(Token {
+                        start: base + pos,
+                        end: base + pos + width,
+                        token_type: "Token.Error".to_string(),
+                    });
+                }
                 pos += width;
                 continue;
             };
@@ -344,7 +400,9 @@ impl Lexer {
                                 }),
                                 GroupAction::UsingSelf(override_stack) => {
                                     let stack = if override_stack.is_empty() {
-                                        stack.clone()
+                                        // `using(this)` without a stack starts
+                                        // from `root`, like Pygments' default.
+                                        vec!["root".to_string()]
                                     } else {
                                         override_stack.clone()
                                     };
@@ -393,6 +451,22 @@ pub fn token_style(token: &Token) -> Style {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swift_cocoa_names_become_builtin_pseudo() {
+        let lexer = Lexer::from_tables(
+            include_str!("../../../fixtures/syntax/lexers.json"),
+            "swift",
+        )
+        .expect("swift lexer");
+        let tokens = lexer.tokenize("class P: NSObject {}\n");
+        assert!(
+            tokens
+                .iter()
+                .any(|token| token.token_type == "Token.Name.Builtin.Pseudo"),
+            "{tokens:?}"
+        );
+    }
 
     #[test]
     fn go_fixture_tokenizes_a_small_source() {

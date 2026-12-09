@@ -408,15 +408,21 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 - Offset interni in byte; il binding li converte in caratteri come Pygments.
 - Prove differenziali: **Go** 32 test (12 sorgenti + 20 seed × 20 testi) e
   **Rust** 9 sorgenti, token identici a `get_tokens_unprocessed`.
+- **Nove lingue token-identiche** a Pygments: Go, Rust, Kotlin, Swift, Scala,
+  Dart, PHP, R, Julia (`tests/test_pq_syntax_languages_native.py`). Swift
+  include il post-filtro Cocoa; `DOTALL`/`IGNORECASE` della fixture sono
+  rispettati. Restano divergenti Haskell, Elixir e TOML.
 - **U3**: `pq-syntax::style` produce i byte di stile (buchi → Default,
   troncamento a `span`, newline finale solo per la tokenizzazione) e il binding
   espone `style()` + `tables_json()` con cache del lexer compilato per alias.
   Differenziale contro `PygmentsLexer._style_runs` su Go/Rust, UTF-8, CRLF e
   span arbitrari: 3 test verdi. Sul campione Go da 180 KB: **38 ms contro
   158 ms** di Pygments (4,1×).
-- **Cablaggio**: `editor/pygments_lexer.py` usa il motore Rust per Go e Rust;
-  gli altri linguaggi restano su `_code_native`/Pygments. `test_pygments_lexer`
-  19 verdi, 13 skip (C++ non compilato).
+- **Cablaggio dietro flag**: `editor/pygments_lexer.py` può usare il motore
+  Rust per 8 linguaggi con `NOTEPADPQ_RUST_SYNTAX=1`, ma è **disattivo di
+  default**. Misure: Go 7,8 ms su 10 KB, Swift 45 ms su 30 KB, Rust 4,8 s e
+  Scala 39 s su ~30 KB: le regole `fancy-regex` non ancorate riscansiono il
+  testo e regredirebbero l'editor. Il percorso C++/Pygments resta il default.
 - Restano divergenti Kotlin/Scala/Dart (semantica di stack/include) e Swift
   (post-filtro Cocoa, U5); gli altri 12 lexer compilano comunque.
 
