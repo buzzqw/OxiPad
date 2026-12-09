@@ -1,0 +1,2647 @@
+{
+ "schema": 1,
+ "source": "ui.main_window._build_menus + _rebuild_toolbar",
+ "language": "en",
+ "count": 164,
+ "unique": 97,
+ "icons": [
+  {
+   "path": [
+    "File",
+    "New"
+   ],
+   "indices": [
+    0,
+    0
+   ],
+   "label": "New",
+   "action": "new",
+   "file": "13c0f14deb02f0e5.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "9adb5ab7bc9d9be8490db300985e28efbd1fe2829bb49924dba60432843f289d"
+  },
+  {
+   "path": [
+    "File",
+    "Open..."
+   ],
+   "indices": [
+    0,
+    3
+   ],
+   "label": "Open...",
+   "action": "open",
+   "file": "22ffa9e76106290a.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "1cc759728fce4041965554e56b94bd0c74a4fbeb0b847683efcc73654b2a7421"
+  },
+  {
+   "path": [
+    "File",
+    "Open Selected File"
+   ],
+   "indices": [
+    0,
+    4
+   ],
+   "label": "Open Selected File",
+   "action": "open_selected",
+   "file": "3d4e780ffa679e7d.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "8f22d253ee61e3c86134577e60c25b248f75ba6ee18817bec9e2b0a3a2220e34"
+  },
+  {
+   "path": [
+    "File",
+    "Save"
+   ],
+   "indices": [
+    0,
+    7
+   ],
+   "label": "Save",
+   "action": "save",
+   "file": "2773fa84692532e9.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "40683ee59f642d8ff073248fd65232416afb8c84f56d91c892dc2b1a52291a06"
+  },
+  {
+   "path": [
+    "File",
+    "Save As..."
+   ],
+   "indices": [
+    0,
+    8
+   ],
+   "label": "Save As...",
+   "action": "save_as",
+   "file": "9171e1596b223940.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "b11ca3b675b65f5989fd9fe86957d29402bff221266c22c36041c1310540f87a"
+  },
+  {
+   "path": [
+    "File",
+    "Save All"
+   ],
+   "indices": [
+    0,
+    9
+   ],
+   "label": "Save All",
+   "action": "save_all",
+   "file": "48d324a1f1e8b98a.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "61e3aa337cde16a10d081546f60f3ddb13e71cfd4d0445c515f0a18f640ce52b"
+  },
+  {
+   "path": [
+    "File",
+    "Reload from Disk"
+   ],
+   "indices": [
+    0,
+    11
+   ],
+   "label": "Reload from Disk",
+   "action": "reload",
+   "file": "31163e83027c3805.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "22a886d3c05bc9fea715adc50a3c0eb98c4bcf47a9d1abf5ccb510176fd1b3e7"
+  },
+  {
+   "path": [
+    "File",
+    "Diff with saved file"
+   ],
+   "indices": [
+    0,
+    12
+   ],
+   "label": "Diff with saved file",
+   "action": "diff_vs_saved",
+   "file": "a15ff02d6a8a25e6.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "0cbaa7b0a5e28cb6497be9d3bbc24ebf19a89e00caa32d2f8392a1e81ec8e293"
+  },
+  {
+   "path": [
+    "File",
+    "Properties"
+   ],
+   "indices": [
+    0,
+    15
+   ],
+   "label": "Properties",
+   "action": "file_properties",
+   "file": "7ba198caddf5f4b9.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "0f7adce6475bb96716a05e699cf7e71f1ac9bcd6faa41aac82459e665c7ef824"
+  },
+  {
+   "path": [
+    "File",
+    "Print..."
+   ],
+   "indices": [
+    0,
+    18
+   ],
+   "label": "Print...",
+   "action": "print",
+   "file": "9b6746beab4276ef.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "6d7c65227a2a33ad2ea90077617b401b14d77d4868566712e401a47a476b55ff"
+  },
+  {
+   "path": [
+    "File",
+    "Print Preview"
+   ],
+   "indices": [
+    0,
+    19
+   ],
+   "label": "Print Preview",
+   "action": "print_preview",
+   "file": "3a6f032338117a12.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "d33e10602a28d008c1fad3d13433065f10e869788ff3561bff799655b58cb7b4"
+  },
+  {
+   "path": [
+    "File",
+    "Generate PDF"
+   ],
+   "indices": [
+    0,
+    20
+   ],
+   "label": "Generate PDF",
+   "action": "export_pdf",
+   "file": "fbb9ba72650081d1.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "590164313829b2924b5dc0d65381c0399cf541e0c938ce38c228350494d08901"
+  },
+  {
+   "path": [
+    "File",
+    "Close"
+   ],
+   "indices": [
+    0,
+    23
+   ],
+   "label": "Close",
+   "action": "close",
+   "file": "605db0d14b938219.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "cd820d06bf2c5572101846f756a14cad85652181db494a2677382f8ac02fccb1"
+  },
+  {
+   "path": [
+    "File",
+    "Close Others"
+   ],
+   "indices": [
+    0,
+    24
+   ],
+   "label": "Close Others",
+   "action": "close_others",
+   "file": "fa642a85caa0a3f3.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "e67cfc36423a7e3648963421626eda617ecd787bfd1c97031c27d155517019fc"
+  },
+  {
+   "path": [
+    "File",
+    "Close All"
+   ],
+   "indices": [
+    0,
+    25
+   ],
+   "label": "Close All",
+   "action": "close_all",
+   "file": "33f532047905308b.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "d88e3adf37042da47c8b44d7f481f2723dd36c06e94d109270c0b0a7b5950409"
+  },
+  {
+   "path": [
+    "File",
+    "Quit"
+   ],
+   "indices": [
+    0,
+    27
+   ],
+   "label": "Quit",
+   "action": "quit",
+   "file": "5a8f0432b240c377.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "9494279344f9c2608193bae415adcaba7f3d138b55c91eb0d97c78d6ef24e059"
+  },
+  {
+   "path": [
+    "Edit",
+    "Undo"
+   ],
+   "indices": [
+    1,
+    0
+   ],
+   "label": "Undo",
+   "action": "undo",
+   "file": "db2aa0017af161f4.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "58fa5191539530f315e933a3ac41a87e474424f850c01fdca75e7534b8882c07"
+  },
+  {
+   "path": [
+    "Edit",
+    "Redo"
+   ],
+   "indices": [
+    1,
+    1
+   ],
+   "label": "Redo",
+   "action": "redo",
+   "file": "479b2237187a254f.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "2118ac3c94cbb78e132f1652b1877ec49f138849e33272897aed95658a79747d"
+  },
+  {
+   "path": [
+    "Edit",
+    "Cut"
+   ],
+   "indices": [
+    1,
+    3
+   ],
+   "label": "Cut",
+   "action": "cut",
+   "file": "480d244f95bd5e7b.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "5d4684f11404d4c8f1a74cfee6884bd9be4f2cf140e494ad43af8b0ffcb1585a"
+  },
+  {
+   "path": [
+    "Edit",
+    "Copy"
+   ],
+   "indices": [
+    1,
+    4
+   ],
+   "label": "Copy",
+   "action": "copy",
+   "file": "cbaa2f64b495133f.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "b7748014110416381888bc7c8d6ef3541ed224813d4a3dc2f6637b46f35fff59"
+  },
+  {
+   "path": [
+    "Edit",
+    "Paste"
+   ],
+   "indices": [
+    1,
+    5
+   ],
+   "label": "Paste",
+   "action": "paste",
+   "file": "2e0c9d043f175996.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3637ac5470d69e8e177b91eee02a132527778bac2a0126bcfb15f429f9e1b4f0"
+  },
+  {
+   "path": [
+    "Edit",
+    "Delete"
+   ],
+   "indices": [
+    1,
+    6
+   ],
+   "label": "Delete",
+   "action": "delete",
+   "file": "31ccbd380ca5588c.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "76b4a5366f5799b6706bc6509c3ac41603c9fbf4c543eebb62e5d31dbca8e1dd"
+  },
+  {
+   "path": [
+    "Edit",
+    "Select All"
+   ],
+   "indices": [
+    1,
+    8
+   ],
+   "label": "Select All",
+   "action": "select_all",
+   "file": "02204b08c635e347.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3e90f200e5b4458a8a132e21f71b1c888224cae9426e4bc28927135f0e2a7116"
+  },
+  {
+   "path": [
+    "Edit",
+    "Copy File Path"
+   ],
+   "indices": [
+    1,
+    9
+   ],
+   "label": "Copy File Path",
+   "action": "copy_path",
+   "file": "5cdbd2afa933ee49.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3ab5025000be8e5b14474474527b19696861b22489f3ac3044008c22cd535f14"
+  },
+  {
+   "path": [
+    "Edit",
+    "Copy File Name"
+   ],
+   "indices": [
+    1,
+    10
+   ],
+   "label": "Copy File Name",
+   "action": "copy_filename",
+   "file": "040efcd6c030dac8.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "e8afd3e14b8382d7779683a19552b61d1ba45dab6f0737782818ba3a876b9259"
+  },
+  {
+   "path": [
+    "Text",
+    "Bold"
+   ],
+   "indices": [
+    2,
+    0
+   ],
+   "label": "Bold",
+   "action": "markup_bold",
+   "file": "e06c56ef3127046d.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "f63b0e6f254ccd51cc251abf4c26c1ae1437d39b2b27832995ad1f95b323de52"
+  },
+  {
+   "path": [
+    "Text",
+    "Italic"
+   ],
+   "indices": [
+    2,
+    1
+   ],
+   "label": "Italic",
+   "action": "markup_italic",
+   "file": "3b3342b52361fd03.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "6be28be2e1553d8d44b44c453958715c469d2bd36609cf5f8142c8dd67fdc7b2"
+  },
+  {
+   "path": [
+    "Text",
+    "Strikethrough"
+   ],
+   "indices": [
+    2,
+    2
+   ],
+   "label": "Strikethrough",
+   "action": "markup_strike",
+   "file": "77801919f69e5951.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "bbde428ba9508236cb2d98316dd935db6164835c583a9c8f295a6548391294fd"
+  },
+  {
+   "path": [
+    "Text",
+    "Wrap in Environment..."
+   ],
+   "indices": [
+    2,
+    3
+   ],
+   "label": "Wrap in Environment...",
+   "action": "wrap_env",
+   "file": "7b2eed9050f1461d.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "9088b8aea7a9c486b5f766689846162adedc9098d6805a89d43bb29578ad6bd5"
+  },
+  {
+   "path": [
+    "Text",
+    "Toggle Comment"
+   ],
+   "indices": [
+    2,
+    5
+   ],
+   "label": "Toggle Comment",
+   "action": "toggle_comment",
+   "file": "2caa01387c7bc3b9.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "a3f9038cf6127fd345a6f9b8a11261c1fb48d4facacae265ef1b53fb2d765b46"
+  },
+  {
+   "path": [
+    "Text",
+    "Comment Line(s)"
+   ],
+   "indices": [
+    2,
+    6
+   ],
+   "label": "Comment Line(s)",
+   "action": "comment_line",
+   "file": "2caa01387c7bc3b9.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "a3f9038cf6127fd345a6f9b8a11261c1fb48d4facacae265ef1b53fb2d765b46"
+  },
+  {
+   "path": [
+    "Text",
+    "Uncomment Line(s)"
+   ],
+   "indices": [
+    2,
+    7
+   ],
+   "label": "Uncomment Line(s)",
+   "action": "uncomment_line",
+   "file": "a163bb04f31b5d6f.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "78c48b0dac721808283ff54bf93576c94f699d265e56fcd77a64ab6395bacc4d"
+  },
+  {
+   "path": [
+    "Text",
+    "Align Table"
+   ],
+   "indices": [
+    2,
+    9
+   ],
+   "label": "Align Table",
+   "action": "align_table",
+   "file": "18bd9e2dbe27f78c.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "ea60e37a355a421bdea69a9a52075694293c7338346bfe1afc38a7e822a4542b"
+  },
+  {
+   "path": [
+    "Text",
+    "Increase Indent"
+   ],
+   "indices": [
+    2,
+    12
+   ],
+   "label": "Increase Indent",
+   "action": "indent",
+   "file": "9c207e4757cfda22.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "6aff005d350d9daf2e3a18f318e5776197ccf51e248cb1f42e7dca7ffde4d60a"
+  },
+  {
+   "path": [
+    "Text",
+    "Decrease Indent"
+   ],
+   "indices": [
+    2,
+    13
+   ],
+   "label": "Decrease Indent",
+   "action": "unindent",
+   "file": "e297714431fe76ec.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "da9268273f0eb4e36e38b99595e2f9de6ead32403390eb02d52fb59bf63ddac0"
+  },
+  {
+   "path": [
+    "Text",
+    "Smart Indent"
+   ],
+   "indices": [
+    2,
+    14
+   ],
+   "label": "Smart Indent",
+   "action": "indent_smart",
+   "file": "437123c18f224640.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "063ba2d6b6928342a9a75b955e23c737851d5f9940dee315f96d64b163f623f3"
+  },
+  {
+   "path": [
+    "Text",
+    "Trim Trailing Whitespace"
+   ],
+   "indices": [
+    2,
+    16
+   ],
+   "label": "Trim Trailing Whitespace",
+   "action": "trim_trailing",
+   "file": "05c6b4b74051ac2d.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "525e04009e23879d2c46ad5ad348ed8310fc51cb8e10db2cbd9a92de15eda272"
+  },
+  {
+   "path": [
+    "Text",
+    "Convert Tabs to Spaces"
+   ],
+   "indices": [
+    2,
+    17
+   ],
+   "label": "Convert Tabs to Spaces",
+   "action": "tabs_to_spaces",
+   "file": "931a0f1d603011b6.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3b4472c1e8a8e3f47ae635c8d180fc4cfc7a242c79ca80d1fdd375ee261dea6e"
+  },
+  {
+   "path": [
+    "Text",
+    "Convert Spaces to Tabs"
+   ],
+   "indices": [
+    2,
+    18
+   ],
+   "label": "Convert Spaces to Tabs",
+   "action": "spaces_to_tabs",
+   "file": "e297714431fe76ec.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "da9268273f0eb4e36e38b99595e2f9de6ead32403390eb02d52fb59bf63ddac0"
+  },
+  {
+   "path": [
+    "Text",
+    "Column Editor…"
+   ],
+   "indices": [
+    2,
+    20
+   ],
+   "label": "Column Editor…",
+   "action": "column_editor",
+   "file": "54763ad06f58c17e.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "d46086e5160d2f61ae5b687dfe6619f55c4091a0b9aa69526af36e212806f595"
+  },
+  {
+   "path": [
+    "Text",
+    "Join Lines"
+   ],
+   "indices": [
+    2,
+    22
+   ],
+   "label": "Join Lines",
+   "action": "join_lines",
+   "file": "c9cb7d42fd95c573.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "6815189746dbdaf38fdf753a599210fb83b6ee58bc2d4c81983d926e9b68711f"
+  },
+  {
+   "path": [
+    "Text",
+    "Insert Line Break"
+   ],
+   "indices": [
+    2,
+    23
+   ],
+   "label": "Insert Line Break",
+   "action": "line_break",
+   "file": "87f66bd23ab79504.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "24f5cb739a2867a8621f54946bf6d3113a93bd273c89c4a1657bc4ac73f406fa"
+  },
+  {
+   "path": [
+    "Text",
+    "Wrap Lines/Block"
+   ],
+   "indices": [
+    2,
+    24
+   ],
+   "label": "Wrap Lines/Block",
+   "action": "wrap_lines",
+   "file": "720fb9386ec814ef.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "8b783f7ac9442adb5504f9af316b6c0ab9cfa89eccec38e718216151d925fe0c"
+  },
+  {
+   "path": [
+    "Text",
+    "UPPERCASE"
+   ],
+   "indices": [
+    2,
+    26
+   ],
+   "label": "UPPERCASE",
+   "action": "uppercase",
+   "file": "289e9605e58ceb12.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "66362e7d76c25bdad64153a398bfc3c241ddc6092c6434d106f664043376889f"
+  },
+  {
+   "path": [
+    "Text",
+    "lowercase"
+   ],
+   "indices": [
+    2,
+    27
+   ],
+   "label": "lowercase",
+   "action": "lowercase",
+   "file": "5ba326e92b0e6fce.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "9453fed2abeb44dfa170b08310f1a07ed858619a4fab5e11fd34c6d487a8289e"
+  },
+  {
+   "path": [
+    "Text",
+    "Title Case"
+   ],
+   "indices": [
+    2,
+    28
+   ],
+   "label": "Title Case",
+   "action": "titlecase",
+   "file": "35ed38f6bbd684f2.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "10700fcece60f193e8f0d53e6e943a64d152f79ca6a06e6113e180bc9d052935"
+  },
+  {
+   "path": [
+    "Text",
+    "iNVERT cASE"
+   ],
+   "indices": [
+    2,
+    29
+   ],
+   "label": "iNVERT cASE",
+   "action": "invert_case",
+   "file": "931a0f1d603011b6.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3b4472c1e8a8e3f47ae635c8d180fc4cfc7a242c79ca80d1fdd375ee261dea6e"
+  },
+  {
+   "path": [
+    "Text",
+    "Insert Date/Time"
+   ],
+   "indices": [
+    2,
+    31
+   ],
+   "label": "Insert Date/Time",
+   "action": "insert_date",
+   "file": "e856116efacb9750.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "d28e007fe1b636ad08d59db412c990e8b5410897c4153f21e66ac9903313ebad"
+  },
+  {
+   "path": [
+    "Text",
+    "Format Document"
+   ],
+   "indices": [
+    2,
+    32
+   ],
+   "label": "Format Document",
+   "action": "format_document",
+   "file": "9171e1596b223940.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "b11ca3b675b65f5989fd9fe86957d29402bff221266c22c36041c1310540f87a"
+  },
+  {
+   "path": [
+    "Lines",
+    "Sort Lines..."
+   ],
+   "indices": [
+    3,
+    0
+   ],
+   "label": "Sort Lines...",
+   "action": "sort_lines_menu",
+   "file": "94822b2b7fb3dd24.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "bf89954867fee4647f848245b2628128101a637fcf19ceba06e90efda3dee3e4"
+  },
+  {
+   "path": [
+    "Lines",
+    "Sort Lines Ascending"
+   ],
+   "indices": [
+    3,
+    2
+   ],
+   "label": "Sort Lines Ascending",
+   "action": "sort_asc",
+   "file": "fd14714b595a9507.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "51414a28541b6827d66fa80e89a755582a10c060f43b7c4b3a5bbf19fb7a2159"
+  },
+  {
+   "path": [
+    "Lines",
+    "Sort Lines Descending"
+   ],
+   "indices": [
+    3,
+    3
+   ],
+   "label": "Sort Lines Descending",
+   "action": "sort_desc",
+   "file": "d6c268b7cfc8864c.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "d323c98621c6378f9fa3ec1587ed0ef96ca65768fae043499716cd7ca65a5eda"
+  },
+  {
+   "path": [
+    "Lines",
+    "Sort by Length (↑)"
+   ],
+   "indices": [
+    3,
+    4
+   ],
+   "label": "Sort by Length (↑)",
+   "action": "sort_by_length_asc",
+   "file": "94822b2b7fb3dd24.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "bf89954867fee4647f848245b2628128101a637fcf19ceba06e90efda3dee3e4"
+  },
+  {
+   "path": [
+    "Lines",
+    "Sort by Length (↓)"
+   ],
+   "indices": [
+    3,
+    5
+   ],
+   "label": "Sort by Length (↓)",
+   "action": "sort_by_length_desc",
+   "file": "94822b2b7fb3dd24.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "bf89954867fee4647f848245b2628128101a637fcf19ceba06e90efda3dee3e4"
+  },
+  {
+   "path": [
+    "Lines",
+    "Sort Randomly"
+   ],
+   "indices": [
+    3,
+    6
+   ],
+   "label": "Sort Randomly",
+   "action": "sort_random",
+   "file": "9964cd78f52f26d7.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "aec6c55f6177aeaa59babfcc9c352e4b71751170976659642196991ab4958e25"
+  },
+  {
+   "path": [
+    "Lines",
+    "Remove Duplicate Lines (Sorted)"
+   ],
+   "indices": [
+    3,
+    8
+   ],
+   "label": "Remove Duplicate Lines (Sorted)",
+   "action": "remove_dup_sorted",
+   "file": "cbaa2f64b495133f.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "b7748014110416381888bc7c8d6ef3541ed224813d4a3dc2f6637b46f35fff59"
+  },
+  {
+   "path": [
+    "Lines",
+    "Remove Duplicate Lines (Ordered)"
+   ],
+   "indices": [
+    3,
+    9
+   ],
+   "label": "Remove Duplicate Lines (Ordered)",
+   "action": "remove_dup_ordered",
+   "file": "33f532047905308b.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "d88e3adf37042da47c8b44d7f481f2723dd36c06e94d109270c0b0a7b5950409"
+  },
+  {
+   "path": [
+    "Lines",
+    "Remove Unique Lines"
+   ],
+   "indices": [
+    3,
+    10
+   ],
+   "label": "Remove Unique Lines",
+   "action": "remove_unique",
+   "file": "fa642a85caa0a3f3.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "e67cfc36423a7e3648963421626eda617ecd787bfd1c97031c27d155517019fc"
+  },
+  {
+   "path": [
+    "Lines",
+    "Keep Unique Lines"
+   ],
+   "indices": [
+    3,
+    11
+   ],
+   "label": "Keep Unique Lines",
+   "action": "keep_unique",
+   "file": "02204b08c635e347.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3e90f200e5b4458a8a132e21f71b1c888224cae9426e4bc28927135f0e2a7116"
+  },
+  {
+   "path": [
+    "Lines",
+    "Remove Empty Lines"
+   ],
+   "indices": [
+    3,
+    13
+   ],
+   "label": "Remove Empty Lines",
+   "action": "remove_empty",
+   "file": "05c6b4b74051ac2d.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "525e04009e23879d2c46ad5ad348ed8310fc51cb8e10db2cbd9a92de15eda272"
+  },
+  {
+   "path": [
+    "Lines",
+    "Remove Whitespace Lines"
+   ],
+   "indices": [
+    3,
+    14
+   ],
+   "label": "Remove Whitespace Lines",
+   "action": "remove_whitespace",
+   "file": "5ba326e92b0e6fce.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "9453fed2abeb44dfa170b08310f1a07ed858619a4fab5e11fd34c6d487a8289e"
+  },
+  {
+   "path": [
+    "Lines",
+    "Remove Every Nth Line..."
+   ],
+   "indices": [
+    3,
+    16
+   ],
+   "label": "Remove Every Nth Line...",
+   "action": "remove_every_nth",
+   "file": "0b08aabb6a1d7ab2.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "e61fdf346de049e303e4eaf86bd04e4739951bb6e603070f8806a4927eedd4fc"
+  },
+  {
+   "path": [
+    "Search",
+    "Command list..."
+   ],
+   "indices": [
+    4,
+    0
+   ],
+   "label": "Command list...",
+   "action": "command_palette",
+   "file": "32d5e082424c087f.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "9f643844e7a627d4be2e4f6ae285b11726d29662ed4ef78e343ff2c5183ba25a"
+  },
+  {
+   "path": [
+    "Search",
+    "Go to... (file, line, symbol)"
+   ],
+   "indices": [
+    4,
+    1
+   ],
+   "label": "Go to... (file, line, symbol)",
+   "action": "goto_anything",
+   "file": "28feab62c6138ae4.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3d43059b055d43d2dd1208dfed44de69649e5fae3c8934b8ca1d81baafa36161"
+  },
+  {
+   "path": [
+    "Search",
+    "Find..."
+   ],
+   "indices": [
+    4,
+    4
+   ],
+   "label": "Find...",
+   "action": "find",
+   "file": "f3d03ccd747567b6.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "0765f84f18e3a4eef510e3332f72567ce5947a1c797d40b35a8a549779155bc9"
+  },
+  {
+   "path": [
+    "Search",
+    "Find Next"
+   ],
+   "indices": [
+    4,
+    5
+   ],
+   "label": "Find Next",
+   "action": "find_next",
+   "file": "5dfb7138d0f12eef.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "953de696eb1ea8aa7acd345fb71d048f42719ca7cb46fbfc8c6ac2c61661ff21"
+  },
+  {
+   "path": [
+    "Search",
+    "Find Previous"
+   ],
+   "indices": [
+    4,
+    6
+   ],
+   "label": "Find Previous",
+   "action": "find_prev",
+   "file": "56d3b3d8836f56c7.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "5613fbe496d10010aaca0b6a17a7a4db7dbcec1ed9deaa283025cfc5173543cf"
+  },
+  {
+   "path": [
+    "Search",
+    "Replace..."
+   ],
+   "indices": [
+    4,
+    7
+   ],
+   "label": "Replace...",
+   "action": "replace",
+   "file": "9964cd78f52f26d7.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "aec6c55f6177aeaa59babfcc9c352e4b71751170976659642196991ab4958e25"
+  },
+  {
+   "path": [
+    "Search",
+    "Find  Replace in Directory..."
+   ],
+   "indices": [
+    4,
+    9
+   ],
+   "label": "Find  Replace in Directory...",
+   "action": "find_in_files",
+   "file": "3bab8256454d0852.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "a8d58402ea7b7024e1301c569ece65cfe4ab046d490a3152afb83b6dd5de15d3"
+  },
+  {
+   "path": [
+    "Search",
+    "Go to Line..."
+   ],
+   "indices": [
+    4,
+    12
+   ],
+   "label": "Go to Line...",
+   "action": "go_to_line",
+   "file": "2caa01387c7bc3b9.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "a3f9038cf6127fd345a6f9b8a11261c1fb48d4facacae265ef1b53fb2d765b46"
+  },
+  {
+   "path": [
+    "Search",
+    "Go to Match (bracket/environment)"
+   ],
+   "indices": [
+    4,
+    13
+   ],
+   "label": "Go to Match (bracket/environment)",
+   "action": "go_to_matching",
+   "file": "7b2eed9050f1461d.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "9088b8aea7a9c486b5f766689846162adedc9098d6805a89d43bb29578ad6bd5"
+  },
+  {
+   "path": [
+    "Search",
+    "Toggle Bookmark"
+   ],
+   "indices": [
+    4,
+    15
+   ],
+   "label": "Toggle Bookmark",
+   "action": "toggle_bookmark",
+   "file": "0a6ddba50b421184.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "41ebeac076d4dc76ac7898fa85e6f16c723cfc35306d6d2ada81aefc0236870b"
+  },
+  {
+   "path": [
+    "Search",
+    "Next Bookmark"
+   ],
+   "indices": [
+    4,
+    16
+   ],
+   "label": "Next Bookmark",
+   "action": "next_bookmark",
+   "file": "95d77080366615ef.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "8c58f1d6299f947bdf84fe7cc52656aa461143030148e9bea9d6a73fc44663de"
+  },
+  {
+   "path": [
+    "Search",
+    "Previous Bookmark"
+   ],
+   "indices": [
+    4,
+    17
+   ],
+   "label": "Previous Bookmark",
+   "action": "prev_bookmark",
+   "file": "c3dc3ae6b4e0f736.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "53f95752e8271dbba5332995f75da7a583455cbe0219abe05307ac11ee9fda01"
+  },
+  {
+   "path": [
+    "Search",
+    "Clear All Bookmarks"
+   ],
+   "indices": [
+    4,
+    18
+   ],
+   "label": "Clear All Bookmarks",
+   "action": "clear_bookmarks",
+   "file": "d7d224295bba573b.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "1cd71bcadf8cb5e2493311cdfbde549040c7a8cd29796bc415802671ddb1c8cb"
+  },
+  {
+   "path": [
+    "View",
+    "Toolbar"
+   ],
+   "indices": [
+    5,
+    0
+   ],
+   "label": "Toolbar",
+   "action": "view_toolbar",
+   "file": "3a6f032338117a12.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "d33e10602a28d008c1fad3d13433065f10e869788ff3561bff799655b58cb7b4"
+  },
+  {
+   "path": [
+    "View",
+    "Customize Toolbar…"
+   ],
+   "indices": [
+    5,
+    1
+   ],
+   "label": "Customize Toolbar…",
+   "action": "customize_toolbar",
+   "file": "72bcd7dfd6b32bab.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "9e81c4eea1d644d2431dd64eacb7a1c2eb3e53b2101f67c0f7dbeb823afe6c43"
+  },
+  {
+   "path": [
+    "View",
+    "Language Toolbar (LaTeX/Markdown)"
+   ],
+   "indices": [
+    5,
+    3
+   ],
+   "label": "Language Toolbar (LaTeX/Markdown)",
+   "action": "view_lang_toolbar",
+   "file": "a163bb04f31b5d6f.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "78c48b0dac721808283ff54bf93576c94f699d265e56fcd77a64ab6395bacc4d"
+  },
+  {
+   "path": [
+    "View",
+    "Status Bar"
+   ],
+   "indices": [
+    5,
+    4
+   ],
+   "label": "Status Bar",
+   "action": "view_statusbar",
+   "file": "2874c4b194d99edb.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "b0b21f3dc2f4fc2623da7ff19c4e38b00443a02ed22fe042ecfc4b561b8111e5"
+  },
+  {
+   "path": [
+    "View",
+    "Line Numbers"
+   ],
+   "indices": [
+    5,
+    6
+   ],
+   "label": "Line Numbers",
+   "action": "view_line_numbers",
+   "file": "35ed38f6bbd684f2.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "10700fcece60f193e8f0d53e6e943a64d152f79ca6a06e6113e180bc9d052935"
+  },
+  {
+   "path": [
+    "View",
+    "Fold Margin"
+   ],
+   "indices": [
+    5,
+    7
+   ],
+   "label": "Fold Margin",
+   "action": "view_fold_margin",
+   "file": "0b08aabb6a1d7ab2.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "e61fdf346de049e303e4eaf86bd04e4739951bb6e603070f8806a4927eedd4fc"
+  },
+  {
+   "path": [
+    "View",
+    "Show Whitespace"
+   ],
+   "indices": [
+    5,
+    8
+   ],
+   "label": "Show Whitespace",
+   "action": "view_whitespace",
+   "file": "5ba326e92b0e6fce.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "9453fed2abeb44dfa170b08310f1a07ed858619a4fab5e11fd34c6d487a8289e"
+  },
+  {
+   "path": [
+    "View",
+    "Show End of Line"
+   ],
+   "indices": [
+    5,
+    9
+   ],
+   "label": "Show End of Line",
+   "action": "view_eol",
+   "file": "87f66bd23ab79504.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "24f5cb739a2867a8621f54946bf6d3113a93bd273c89c4a1657bc4ac73f406fa"
+  },
+  {
+   "path": [
+    "View",
+    "Minimap"
+   ],
+   "indices": [
+    5,
+    11
+   ],
+   "label": "Minimap",
+   "action": "view_minimap",
+   "file": "fcf84dd9ad45266a.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "efa54df7e4328255747d31ec1e372e08876321867dbc8cab3bc7ce4d51140b84"
+  },
+  {
+   "path": [
+    "View",
+    "Minimap: hover preview"
+   ],
+   "indices": [
+    5,
+    12
+   ],
+   "label": "Minimap: hover preview",
+   "action": "view_minimap_hover",
+   "file": "4b34e6569f0d23d4.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "ca87ad101ff2dbfd041695af0d50bbd80f9d792fa8599cc737051188d56519f5"
+  },
+  {
+   "path": [
+    "View",
+    "Build  Terminal Panel"
+   ],
+   "indices": [
+    5,
+    13
+   ],
+   "label": "Build  Terminal Panel",
+   "action": "view_build_panel",
+   "file": "d6b2983614eed89c.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "c2d3903d5ac323cf704a8c5b0cc5df585658fdef6e3614e041ce0352788f9867"
+  },
+  {
+   "path": [
+    "View",
+    "Terminal"
+   ],
+   "indices": [
+    5,
+    14
+   ],
+   "label": "Terminal",
+   "action": "view_terminal",
+   "file": "d6b2983614eed89c.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "c2d3903d5ac323cf704a8c5b0cc5df585658fdef6e3614e041ce0352788f9867"
+  },
+  {
+   "path": [
+    "View",
+    "File Browser"
+   ],
+   "indices": [
+    5,
+    15
+   ],
+   "label": "File Browser",
+   "action": "view_file_browser",
+   "file": "42959e199afe3227.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3602d8b407670ed93de707ba00f0a23072d82250d920e9ea2943f76620d10211"
+  },
+  {
+   "path": [
+    "View",
+    "Project Manager"
+   ],
+   "indices": [
+    5,
+    16
+   ],
+   "label": "Project Manager",
+   "action": "view_project_manager",
+   "file": "42959e199afe3227.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3602d8b407670ed93de707ba00f0a23072d82250d920e9ea2943f76620d10211"
+  },
+  {
+   "path": [
+    "View",
+    "Character Panel"
+   ],
+   "indices": [
+    5,
+    17
+   ],
+   "label": "Character Panel",
+   "action": "view_character_panel",
+   "file": "289e9605e58ceb12.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "66362e7d76c25bdad64153a398bfc3c241ddc6092c6434d106f664043376889f"
+  },
+  {
+   "path": [
+    "View",
+    "Show/Hide Preview"
+   ],
+   "indices": [
+    5,
+    19
+   ],
+   "label": "Show/Hide Preview",
+   "action": "preview_toggle",
+   "file": "4b34e6569f0d23d4.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "ca87ad101ff2dbfd041695af0d50bbd80f9d792fa8599cc737051188d56519f5"
+  },
+  {
+   "path": [
+    "View",
+    "Zoom In"
+   ],
+   "indices": [
+    5,
+    21
+   ],
+   "label": "Zoom In",
+   "action": "view_zoom_in",
+   "file": "31f8c35ad4188c7c.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "efdc26b5ca1a175f7bbd7fae6159aa6e37ed71a5ccf07bc089b8d6f7baa79d4d"
+  },
+  {
+   "path": [
+    "View",
+    "Zoom Out"
+   ],
+   "indices": [
+    5,
+    22
+   ],
+   "label": "Zoom Out",
+   "action": "view_zoom_out",
+   "file": "791acffd8937592b.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "a48c0b9daf05966d71826408babbac3999296fa555dec25789fdfa0e58ef00a7"
+  },
+  {
+   "path": [
+    "View",
+    "Reset Zoom"
+   ],
+   "indices": [
+    5,
+    23
+   ],
+   "label": "Reset Zoom",
+   "action": "view_zoom_reset",
+   "file": "a107d7824c7894ac.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "b93976e6de53dab2fe4119e2c908110e733f9d3289bf4faeedf8e18c7203ee2e"
+  },
+  {
+   "path": [
+    "View",
+    "Split View"
+   ],
+   "indices": [
+    5,
+    25
+   ],
+   "label": "Split View",
+   "action": null,
+   "file": "622c548d97da85a6.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "b298a72ce380cab702b6e659f8166fd755d0c0115784cad8b91f099fd1a102df"
+  },
+  {
+   "path": [
+    "View",
+    "Split View",
+    "Split View (Left/Right)"
+   ],
+   "indices": [
+    5,
+    25,
+    0
+   ],
+   "label": "Split View (Left/Right)",
+   "action": "split_vertical",
+   "file": "622c548d97da85a6.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "b298a72ce380cab702b6e659f8166fd755d0c0115784cad8b91f099fd1a102df"
+  },
+  {
+   "path": [
+    "View",
+    "Split View",
+    "Split View (Top/Bottom)"
+   ],
+   "indices": [
+    5,
+    25,
+    1
+   ],
+   "label": "Split View (Top/Bottom)",
+   "action": "split_horizontal",
+   "file": "9db3553b086890c3.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "92640fe3694ab026c3205894e256a40053e0e640cad290171b35bb750beb2c9a"
+  },
+  {
+   "path": [
+    "View",
+    "Split View",
+    "Rotate Split"
+   ],
+   "indices": [
+    5,
+    25,
+    2
+   ],
+   "label": "Rotate Split",
+   "action": "split_rotate",
+   "file": "31163e83027c3805.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "22a886d3c05bc9fea715adc50a3c0eb98c4bcf47a9d1abf5ccb510176fd1b3e7"
+  },
+  {
+   "path": [
+    "View",
+    "Split View",
+    "Move Tab to Other Panel"
+   ],
+   "indices": [
+    5,
+    25,
+    4
+   ],
+   "label": "Move Tab to Other Panel",
+   "action": "split_move_tab",
+   "file": "931a0f1d603011b6.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3b4472c1e8a8e3f47ae635c8d180fc4cfc7a242c79ca80d1fdd375ee261dea6e"
+  },
+  {
+   "path": [
+    "View",
+    "Split View",
+    "Sync Cursor Between Panels"
+   ],
+   "indices": [
+    5,
+    25,
+    5
+   ],
+   "label": "Sync Cursor Between Panels",
+   "action": "split_sync_cursor",
+   "file": "5cdbd2afa933ee49.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3ab5025000be8e5b14474474527b19696861b22489f3ac3044008c22cd535f14"
+  },
+  {
+   "path": [
+    "View",
+    "Split View",
+    "Sync Zoom Between Panels"
+   ],
+   "indices": [
+    5,
+    25,
+    6
+   ],
+   "label": "Sync Zoom Between Panels",
+   "action": "split_sync_zoom",
+   "file": "31f8c35ad4188c7c.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "efdc26b5ca1a175f7bbd7fae6159aa6e37ed71a5ccf07bc089b8d6f7baa79d4d"
+  },
+  {
+   "path": [
+    "View",
+    "Split View",
+    "Close Split View"
+   ],
+   "indices": [
+    5,
+    25,
+    8
+   ],
+   "label": "Close Split View",
+   "action": "unsplit",
+   "file": "a107d7824c7894ac.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "b93976e6de53dab2fe4119e2c908110e733f9d3289bf4faeedf8e18c7203ee2e"
+  },
+  {
+   "path": [
+    "View",
+    "Focus Mode (Distraction-Free)"
+   ],
+   "indices": [
+    5,
+    27
+   ],
+   "label": "Focus Mode (Distraction-Free)",
+   "action": "distraction_free",
+   "file": "fb6518cd6906dd54.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "5487ec9b3ea2de8d191772ec9986f246bfc4af86ba0810c00bda16119ecd7c91"
+  },
+  {
+   "path": [
+    "View",
+    "Typewriter Mode (centered line)"
+   ],
+   "indices": [
+    5,
+    28
+   ],
+   "label": "Typewriter Mode (centered line)",
+   "action": "view_typewriter",
+   "file": "289e9605e58ceb12.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "66362e7d76c25bdad64153a398bfc3c241ddc6092c6434d106f664043376889f"
+  },
+  {
+   "path": [
+    "View",
+    "Plain Text Mode"
+   ],
+   "indices": [
+    5,
+    29
+   ],
+   "label": "Plain Text Mode",
+   "action": "view_plain_text_mode",
+   "file": "040efcd6c030dac8.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "e8afd3e14b8382d7779683a19552b61d1ba45dab6f0737782818ba3a876b9259"
+  },
+  {
+   "path": [
+    "View",
+    "Git Changes in Margin (gutter)"
+   ],
+   "indices": [
+    5,
+    31
+   ],
+   "label": "Git Changes in Margin (gutter)",
+   "action": "view_git_gutter",
+   "file": "9deb08c0ff0c3e4d.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "cb8fe53856f74779013864616606373c02e2aa8c1bd3b32885c234da2c845bb6"
+  },
+  {
+   "path": [
+    "View",
+    "Git Blame Inline (author per line)"
+   ],
+   "indices": [
+    5,
+    32
+   ],
+   "label": "Git Blame Inline (author per line)",
+   "action": "view_git_blame_inline",
+   "file": "c8de55aa3aeda197.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "318af5bca863802629696245e31d203958b5edb521c98f7b6c515afe922c647f"
+  },
+  {
+   "path": [
+    "Document",
+    "Word Wrap"
+   ],
+   "indices": [
+    6,
+    0
+   ],
+   "label": "Word Wrap",
+   "action": "view_word_wrap",
+   "file": "720fb9386ec814ef.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "8b783f7ac9442adb5504f9af316b6c0ab9cfa89eccec38e718216151d925fe0c"
+  },
+  {
+   "path": [
+    "Document",
+    "Auto Indent"
+   ],
+   "indices": [
+    6,
+    1
+   ],
+   "label": "Auto Indent",
+   "action": "auto_indent",
+   "file": "9c207e4757cfda22.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "6aff005d350d9daf2e3a18f318e5776197ccf51e248cb1f42e7dca7ffde4d60a"
+  },
+  {
+   "path": [
+    "Document",
+    "Auto-indent on Paste"
+   ],
+   "indices": [
+    6,
+    2
+   ],
+   "label": "Auto-indent on Paste",
+   "action": "auto_indent_paste",
+   "file": "9c207e4757cfda22.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "6aff005d350d9daf2e3a18f318e5776197ccf51e248cb1f42e7dca7ffde4d60a"
+  },
+  {
+   "path": [
+    "Document",
+    "Auto-close Brackets/Quotes"
+   ],
+   "indices": [
+    6,
+    3
+   ],
+   "label": "Auto-close Brackets/Quotes",
+   "action": "autoclose_toggle",
+   "file": "7b2eed9050f1461d.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "9088b8aea7a9c486b5f766689846162adedc9098d6805a89d43bb29578ad6bd5"
+  },
+  {
+   "path": [
+    "Document",
+    "Spell Check"
+   ],
+   "indices": [
+    6,
+    4
+   ],
+   "label": "Spell Check",
+   "action": "spell_check",
+   "file": "24feba9ae0b284ee.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3da0abc92f228f91810fab577655620c3818946fa564e5b893f767478d01e3ab"
+  },
+  {
+   "path": [
+    "Document",
+    "Indent Type"
+   ],
+   "indices": [
+    6,
+    10
+   ],
+   "label": "Indent Type",
+   "action": null,
+   "file": "72bcd7dfd6b32bab.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "9e81c4eea1d644d2431dd64eacb7a1c2eb3e53b2101f67c0f7dbeb823afe6c43"
+  },
+  {
+   "path": [
+    "Document",
+    "Indent Width"
+   ],
+   "indices": [
+    6,
+    11
+   ],
+   "label": "Indent Width",
+   "action": "indent_width",
+   "file": "72bcd7dfd6b32bab.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "9e81c4eea1d644d2431dd64eacb7a1c2eb3e53b2101f67c0f7dbeb823afe6c43"
+  },
+  {
+   "path": [
+    "Document",
+    "Read Only"
+   ],
+   "indices": [
+    6,
+    13
+   ],
+   "label": "Read Only",
+   "action": "read_only",
+   "file": "22032ade025f02be.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "fc8cac5943b8800a968322f4e16a09676b78ea072c0539e568504db6966fa96f"
+  },
+  {
+   "path": [
+    "Document",
+    "Write Unicode BOM"
+   ],
+   "indices": [
+    6,
+    14
+   ],
+   "label": "Write Unicode BOM",
+   "action": "write_bom",
+   "file": "4f55d91001ba12d0.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3a2bad482459de469e17986acdaf35d7fd4a5f6426d0c9c52ab74a533266cdc4"
+  },
+  {
+   "path": [
+    "Document",
+    "Follow file (tail -f)"
+   ],
+   "indices": [
+    6,
+    15
+   ],
+   "label": "Follow file (tail -f)",
+   "action": "tail_mode_toggle",
+   "file": "9964cd78f52f26d7.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "aec6c55f6177aeaa59babfcc9c352e4b71751170976659642196991ab4958e25"
+  },
+  {
+   "path": [
+    "Document",
+    "Clone Document"
+   ],
+   "indices": [
+    6,
+    21
+   ],
+   "label": "Clone Document",
+   "action": "clone_document",
+   "file": "cbaa2f64b495133f.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "b7748014110416381888bc7c8d6ef3541ed224813d4a3dc2f6637b46f35fff59"
+  },
+  {
+   "path": [
+    "Document",
+    "Fold All"
+   ],
+   "indices": [
+    6,
+    23
+   ],
+   "label": "Fold All",
+   "action": "fold_all",
+   "file": "fd14714b595a9507.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "51414a28541b6827d66fa80e89a755582a10c060f43b7c4b3a5bbf19fb7a2159"
+  },
+  {
+   "path": [
+    "Document",
+    "Unfold All"
+   ],
+   "indices": [
+    6,
+    24
+   ],
+   "label": "Unfold All",
+   "action": "unfold_all",
+   "file": "d6c268b7cfc8864c.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "d323c98621c6378f9fa3ec1587ed0ef96ca65768fae043499716cd7ca65a5eda"
+  },
+  {
+   "path": [
+    "Document",
+    "Remove Markers"
+   ],
+   "indices": [
+    6,
+    26
+   ],
+   "label": "Remove Markers",
+   "action": "remove_markers",
+   "file": "05c6b4b74051ac2d.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "525e04009e23879d2c46ad5ad348ed8310fc51cb8e10db2cbd9a92de15eda272"
+  },
+  {
+   "path": [
+    "Document",
+    "Remove Error Indicators"
+   ],
+   "indices": [
+    6,
+    27
+   ],
+   "label": "Remove Error Indicators",
+   "action": "remove_error_markers",
+   "file": "fa642a85caa0a3f3.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "e67cfc36423a7e3648963421626eda617ecd787bfd1c97031c27d155517019fc"
+  },
+  {
+   "path": [
+    "Document",
+    "Insert/update Markdown table of contents"
+   ],
+   "indices": [
+    6,
+    31
+   ],
+   "label": "Insert/update Markdown table of contents",
+   "action": "markdown_toc",
+   "file": "72c8d3ebe7cc8aa6.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "f6518274943bbb86b9bfbc1f18c57abdcd5632ce0861fdcb67c00eea3c356367"
+  },
+  {
+   "path": [
+    "Document",
+    "Insert Markdown wikilink"
+   ],
+   "indices": [
+    6,
+    32
+   ],
+   "label": "Insert Markdown wikilink",
+   "action": "markdown_wikilink",
+   "file": "5cdbd2afa933ee49.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3ab5025000be8e5b14474474527b19696861b22489f3ac3044008c22cd535f14"
+  },
+  {
+   "path": [
+    "Document",
+    "Show Markdown backlinks"
+   ],
+   "indices": [
+    6,
+    33
+   ],
+   "label": "Show Markdown backlinks",
+   "action": "markdown_backlinks",
+   "file": "3d4e780ffa679e7d.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "8f22d253ee61e3c86134577e60c25b248f75ba6ee18817bec9e2b0a3a2220e34"
+  },
+  {
+   "path": [
+    "Document",
+    "Word Count"
+   ],
+   "indices": [
+    6,
+    35
+   ],
+   "label": "Word Count",
+   "action": "word_count",
+   "file": "289e9605e58ceb12.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "66362e7d76c25bdad64153a398bfc3c241ddc6092c6434d106f664043376889f"
+  },
+  {
+   "path": [
+    "Document",
+    "Word Frequency..."
+   ],
+   "indices": [
+    6,
+    36
+   ],
+   "label": "Word Frequency...",
+   "action": "word_frequency",
+   "file": "30c0f8526ec0f2df.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3f27129a1fdb8483adc25cc28226dfd1280e284dcf61320d333a59cb4e542645"
+  },
+  {
+   "path": [
+    "Document",
+    "Writing Goal..."
+   ],
+   "indices": [
+    6,
+    38
+   ],
+   "label": "Writing Goal...",
+   "action": "writing_goal_set",
+   "file": "0a6ddba50b421184.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "41ebeac076d4dc76ac7898fa85e6f16c723cfc35306d6d2ada81aefc0236870b"
+  },
+  {
+   "path": [
+    "Tools",
+    "Record Macro"
+   ],
+   "indices": [
+    7,
+    0
+   ],
+   "label": "Record Macro",
+   "action": "record_macro",
+   "file": "8b9ac905d88fdc71.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "476159a427deb593ea0e1f7bb0c31a114ac7bbc22553354d3a80b65daf38ec91"
+  },
+  {
+   "path": [
+    "Tools",
+    "Stop Recording"
+   ],
+   "indices": [
+    7,
+    1
+   ],
+   "label": "Stop Recording",
+   "action": "stop_macro",
+   "file": "6287943d2ac4d2e5.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "5c1b2317da39362aca8cd7aedfb1d179fddd4d0d69654b2656fed0689921d762"
+  },
+  {
+   "path": [
+    "Tools",
+    "Play Macro"
+   ],
+   "indices": [
+    7,
+    2
+   ],
+   "label": "Play Macro",
+   "action": "play_macro",
+   "file": "b7a1219ee8ad1835.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "424f94920a50dc571c5c7dd6b28cdf27aff52762be10cedfa44f52f39d2f4dea"
+  },
+  {
+   "path": [
+    "Tools",
+    "Run Macro N Times..."
+   ],
+   "indices": [
+    7,
+    3
+   ],
+   "label": "Run Macro N Times...",
+   "action": "play_macro_n",
+   "file": "b7a1219ee8ad1835.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "424f94920a50dc571c5c7dd6b28cdf27aff52762be10cedfa44f52f39d2f4dea"
+  },
+  {
+   "path": [
+    "Tools",
+    "Save Macro..."
+   ],
+   "indices": [
+    7,
+    4
+   ],
+   "label": "Save Macro...",
+   "action": "save_macro",
+   "file": "2773fa84692532e9.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "40683ee59f642d8ff073248fd65232416afb8c84f56d91c892dc2b1a52291a06"
+  },
+  {
+   "path": [
+    "Tools",
+    "Load Macro..."
+   ],
+   "indices": [
+    7,
+    5
+   ],
+   "label": "Load Macro...",
+   "action": "load_macro",
+   "file": "22ffa9e76106290a.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "1cc759728fce4041965554e56b94bd0c74a4fbeb0b847683efcc73654b2a7421"
+  },
+  {
+   "path": [
+    "Tools",
+    "Session Manager..."
+   ],
+   "indices": [
+    7,
+    7
+   ],
+   "label": "Session Manager...",
+   "action": "named_sessions",
+   "file": "33f532047905308b.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "d88e3adf37042da47c8b44d7f481f2723dd36c06e94d109270c0b0a7b5950409"
+  },
+  {
+   "path": [
+    "Tools",
+    "Compare Files..."
+   ],
+   "indices": [
+    7,
+    9
+   ],
+   "label": "Compare Files...",
+   "action": "compare_files",
+   "file": "a15ff02d6a8a25e6.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "0cbaa7b0a5e28cb6497be9d3bbc24ebf19a89e00caa32d2f8392a1e81ec8e293"
+  },
+  {
+   "path": [
+    "Tools",
+    "Color Picker..."
+   ],
+   "indices": [
+    7,
+    10
+   ],
+   "label": "Color Picker...",
+   "action": "color_picker",
+   "file": "61267af7814ae4af.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "bd21f275cd0abeb9b0858853b7de9d3435be34ae5d6c97ba59fc6208e78d9955"
+  },
+  {
+   "path": [
+    "Tools",
+    "Regular Expression Tester..."
+   ],
+   "indices": [
+    7,
+    11
+   ],
+   "label": "Regular Expression Tester...",
+   "action": "regex_tester",
+   "file": "dad13563ad72b593.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "7019188afc97b7626a47d3466ba3a911874e69a2f77e9bc248bb1030af4c0f1f"
+  },
+  {
+   "path": [
+    "Tools",
+    "Number Converter..."
+   ],
+   "indices": [
+    7,
+    12
+   ],
+   "label": "Number Converter...",
+   "action": "number_converter",
+   "file": "2caa01387c7bc3b9.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "a3f9038cf6127fd345a6f9b8a11261c1fb48d4facacae265ef1b53fb2d765b46"
+  },
+  {
+   "path": [
+    "Tools",
+    "Column Statistics…"
+   ],
+   "indices": [
+    7,
+    13
+   ],
+   "label": "Column Statistics…",
+   "action": "column_stats",
+   "file": "30c0f8526ec0f2df.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3f27129a1fdb8483adc25cc28226dfd1280e284dcf61320d333a59cb4e542645"
+  },
+  {
+   "path": [
+    "Tools",
+    "Insert Placeholder Text (Lorem Ipsum)…"
+   ],
+   "indices": [
+    7,
+    14
+   ],
+   "label": "Insert Placeholder Text (Lorem Ipsum)…",
+   "action": "lorem_ipsum",
+   "file": "cd7d9102ca89ae1c.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "f6eb6798d057d794e7f8829823987e26714719980e2153be97c9a676deb46e6d"
+  },
+  {
+   "path": [
+    "Tools",
+    "Convert Text…"
+   ],
+   "indices": [
+    7,
+    15
+   ],
+   "label": "Convert Text…",
+   "action": "text_converter",
+   "file": "931a0f1d603011b6.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "3b4472c1e8a8e3f47ae635c8d180fc4cfc7a242c79ca80d1fdd375ee261dea6e"
+  },
+  {
+   "path": [
+    "Tools",
+    "Keyboard Shortcuts Editor..."
+   ],
+   "indices": [
+    7,
+    17
+   ],
+   "label": "Keyboard Shortcuts Editor...",
+   "action": "keybinding_editor",
+   "file": "58ac6f5fd7ba0567.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "dd8e3a843e6c37332df6afdd555d009b0d29410555782d13ef492e2277802154"
+  },
+  {
+   "path": [
+    "Tools",
+    "Preferences..."
+   ],
+   "indices": [
+    7,
+    20
+   ],
+   "label": "Preferences...",
+   "action": "preferences",
+   "file": "eae3ccf37fcc23d9.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "b6eff8cfef96d48465a833dead4ec7a7d86d07e90cd0941d1c1200bb469f63d8"
+  },
+  {
+   "path": [
+    "Tools",
+    "Open Terminal Here"
+   ],
+   "indices": [
+    7,
+    22
+   ],
+   "label": "Open Terminal Here",
+   "action": "open_terminal",
+   "file": "d6b2983614eed89c.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "c2d3903d5ac323cf704a8c5b0cc5df585658fdef6e3614e041ce0352788f9867"
+  },
+  {
+   "path": [
+    "Build/Run",
+    "Run"
+   ],
+   "indices": [
+    8,
+    0
+   ],
+   "label": "Run",
+   "action": "run",
+   "file": "2d3b6cbd46e37907.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "aede8282b816cf47b8e0170f00a9589671a25da7349162ca1cbdc289f4c36ad8"
+  },
+  {
+   "path": [
+    "Build/Run",
+    "Compile"
+   ],
+   "indices": [
+    8,
+    1
+   ],
+   "label": "Compile",
+   "action": "compile",
+   "file": "10898a5d85262264.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "7c410f4161c5edecf4e9c28907e3283ec65bb64722dea4e1aa2ba223b3d3b8d6"
+  },
+  {
+   "path": [
+    "Build/Run",
+    "Build"
+   ],
+   "indices": [
+    8,
+    2
+   ],
+   "label": "Build",
+   "action": "build",
+   "file": "ff6344cf9fb80da2.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "eb838081599f57fa4baadae9bba8b99815c70382045368dc5d8bf01b175ad9cc"
+  },
+  {
+   "path": [
+    "Build/Run",
+    "Stop"
+   ],
+   "indices": [
+    8,
+    4
+   ],
+   "label": "Stop",
+   "action": "stop_build",
+   "file": "6287943d2ac4d2e5.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "5c1b2317da39362aca8cd7aedfb1d179fddd4d0d69654b2656fed0689921d762"
+  },
+  {
+   "path": [
+    "Build/Run",
+    "Build Profiles..."
+   ],
+   "indices": [
+    8,
+    5
+   ],
+   "label": "Build Profiles...",
+   "action": "build_profiles",
+   "file": "72bcd7dfd6b32bab.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "9e81c4eea1d644d2431dd64eacb7a1c2eb3e53b2101f67c0f7dbeb823afe6c43"
+  },
+  {
+   "path": [
+    "Build/Run",
+    "Next error"
+   ],
+   "indices": [
+    8,
+    7
+   ],
+   "label": "Next error",
+   "action": "build_next_error",
+   "file": "5dfb7138d0f12eef.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "953de696eb1ea8aa7acd345fb71d048f42719ca7cb46fbfc8c6ac2c61661ff21"
+  },
+  {
+   "path": [
+    "Build/Run",
+    "Previous error"
+   ],
+   "indices": [
+    8,
+    8
+   ],
+   "label": "Previous error",
+   "action": "build_prev_error",
+   "file": "56d3b3d8836f56c7.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "5613fbe496d10010aaca0b6a17a7a4db7dbcec1ed9deaa283025cfc5173543cf"
+  },
+  {
+   "path": [
+    "Build/Run",
+    "Go to Definition"
+   ],
+   "indices": [
+    8,
+    25
+   ],
+   "label": "Go to Definition",
+   "action": "lsp_goto_def",
+   "file": "b28573d0c9f2ef22.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "d2f4e82cbf0a1ceaf08bcf7c45034f49bd634fa711efc98b6b68980caa341859"
+  },
+  {
+   "path": [
+    "Build/Run",
+    "Find References"
+   ],
+   "indices": [
+    8,
+    26
+   ],
+   "label": "Find References",
+   "action": "lsp_refs",
+   "file": "c9cb7d42fd95c573.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "6815189746dbdaf38fdf753a599210fb83b6ee58bc2d4c81983d926e9b68711f"
+  },
+  {
+   "path": [
+    "Build/Run",
+    "Rename Symbol"
+   ],
+   "indices": [
+    8,
+    27
+   ],
+   "label": "Rename Symbol",
+   "action": "lsp_rename",
+   "file": "c8de55aa3aeda197.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "318af5bca863802629696245e31d203958b5edb521c98f7b6c515afe922c647f"
+  },
+  {
+   "path": [
+    "Build/Run",
+    "Format Document (LSP)"
+   ],
+   "indices": [
+    8,
+    28
+   ],
+   "label": "Format Document (LSP)",
+   "action": "lsp_format",
+   "file": "437123c18f224640.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "063ba2d6b6928342a9a75b955e23c737851d5f9940dee315f96d64b163f623f3"
+  },
+  {
+   "path": [
+    "Build/Run",
+    "Show Diagnostics"
+   ],
+   "indices": [
+    8,
+    29
+   ],
+   "label": "Show Diagnostics",
+   "action": "lsp_diag",
+   "file": "a430f64c30120db9.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "86f4bbb84b1e7027710d7b3879fec5db17ae786141d0c1256f23dd96b6b251ee"
+  },
+  {
+   "path": [
+    "Plugins",
+    "Plugin Manager..."
+   ],
+   "indices": [
+    9,
+    0
+   ],
+   "label": "Plugin Manager...",
+   "action": "plugin_manager",
+   "file": "ae2da1ec9f331662.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "31a7a6b9d29492d9150dccc2741d95652e8decfd60d8f7f366b5c46d936efc0a"
+  },
+  {
+   "path": [
+    "Help",
+    "Context Help"
+   ],
+   "indices": [
+    12,
+    0
+   ],
+   "label": "Context Help",
+   "action": "context_help",
+   "file": "589535385a48cbaa.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "b51f7689a69b1711146f194a434500c9084a60121ecb966fcb4e83cfd8e03b3a"
+  },
+  {
+   "path": [
+    "Help",
+    "Manual"
+   ],
+   "indices": [
+    12,
+    1
+   ],
+   "label": "Manual",
+   "action": "manual",
+   "file": "48e36a124fcf40ee.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "46838367240670c5faf6ebef42b0e85fe85775b9b50c608595b216c20963539b"
+  },
+  {
+   "path": [
+    "Help",
+    "About NotePadPQ..."
+   ],
+   "indices": [
+    12,
+    3
+   ],
+   "label": "About NotePadPQ...",
+   "action": "about",
+   "file": "58b67182765cf59f.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "4e3047af63e3edb0f1553142d252a048da275bbeb899c5e22635d91f24a7c0d0"
+  },
+  {
+   "path": [
+    "Help",
+    "About Qt..."
+   ],
+   "indices": [
+    12,
+    4
+   ],
+   "label": "About Qt...",
+   "action": "about_qt",
+   "file": "58b67182765cf59f.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "4e3047af63e3edb0f1553142d252a048da275bbeb899c5e22635d91f24a7c0d0"
+  },
+  {
+   "path": [
+    "Help",
+    "Check for Updates..."
+   ],
+   "indices": [
+    12,
+    6
+   ],
+   "label": "Check for Updates...",
+   "action": "check_updates",
+   "file": "9964cd78f52f26d7.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "aec6c55f6177aeaa59babfcc9c352e4b71751170976659642196991ab4958e25"
+  },
+  {
+   "path": [
+    "Help",
+    "Support the Project (PayPal)..."
+   ],
+   "indices": [
+    12,
+    8
+   ],
+   "label": "Support the Project (PayPal)...",
+   "action": "donate",
+   "file": "665aa06d9dbfe99f.png",
+   "width": 24,
+   "height": 24,
+   "sha256": "dec59f4c18c2b30f9e16e7fa8bb6e979d64cae86ed94ecece7b3633606017229"
+  }
+ ]
+}
