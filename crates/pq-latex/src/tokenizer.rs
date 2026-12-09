@@ -213,14 +213,21 @@ pub fn scan_document(code: &str) -> DocumentSpans {
     let bytes = code.as_bytes();
     let mut spans = DocumentSpans::default();
     let mut index = 0usize;
+    // Character offset of `index`; advanced incrementally so each command does
+    // not rescan the prefix (that was O(document × commands)).
+    let mut char_index = 0usize;
     while index < bytes.len() {
         let Some(backslash) = code[index..].find('\\').map(|p| p + index) else {
             break;
         };
+        char_index += code[index..backslash].chars().count();
+        let backslash_char = char_index;
         let Some((command_end, name)) = crate::command_name(code, backslash) else {
             index = backslash + 1;
+            char_index += 1;
             continue;
         };
+        char_index += code[backslash..command_end].chars().count();
         index = command_end;
         // An escaped backslash ("\\") starts no command.
         if escaped_at_byte(bytes, backslash) {
@@ -243,7 +250,7 @@ pub fn scan_document(code: &str) -> DocumentSpans {
             spans.sections.push(SectionSpan {
                 kind: name.to_string(),
                 name: title.to_string(),
-                offset: crate::char_at(code, backslash),
+                offset: backslash_char,
             });
         } else if PACKAGE_COMMANDS.contains(&name) {
             let (_, mandatories) = read_arguments(code, after, 1, 1);
@@ -268,7 +275,7 @@ pub fn scan_document(code: &str) -> DocumentSpans {
                 if !environment.is_empty() {
                     spans.custom_environments.push(CustomEnvironmentSpan {
                         name: environment.to_string(),
-                        offset: crate::char_at(code, backslash),
+                        offset: backslash_char,
                     });
                 }
             }
@@ -307,14 +314,19 @@ pub fn iter_command_calls<'a>(
     let mut out = Vec::new();
     let bytes = code.as_bytes();
     let mut index = 0usize;
+    let mut char_index = 0usize;
     while index < bytes.len() {
         let Some(backslash) = code[index..].find('\\').map(|p| p + index) else {
             break;
         };
+        char_index += code[index..backslash].chars().count();
+        let backslash_char = char_index;
         let Some((command_end, name)) = crate::command_name(code, backslash) else {
             index = backslash + 1;
+            char_index += 1;
             continue;
         };
+        char_index += code[backslash..command_end].chars().count();
         index = command_end;
         if escaped_at_byte(bytes, backslash) || !names.contains(&name) {
             continue;
@@ -322,7 +334,19 @@ pub fn iter_command_calls<'a>(
         let star = usize::from(bytes.get(command_end) == Some(&b'*'));
         let (optionals, mandatories) =
             read_arguments(code, command_end + star, n_optional, n_mandatory);
-        out.push((name, backslash, optionals, mandatories));
+        let to_char = |byte: usize| backslash_char + code[backslash..byte].chars().count();
+        out.push((
+            name,
+            backslash,
+            optionals
+                .into_iter()
+                .map(|(start, end)| (to_char(start), to_char(end)))
+                .collect(),
+            mandatories
+                .into_iter()
+                .map(|(start, end)| (to_char(start), to_char(end)))
+                .collect(),
+        ));
     }
     out
 }

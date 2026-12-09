@@ -147,13 +147,13 @@ class LatexIndex:
         data = native.to_dict()
 
         def items(name: str) -> list[dict]:
-            result = []
-            for item in data.get(name, []):
-                item = dict(item)
+            # The binding owns these dicts; convert `file` in place instead of
+            # copying tens of thousands of them.
+            result = data.get(name, [])
+            for item in result:
                 file = item.get("file")
                 if file is not None:
                     item["file"] = self._native_paths.get(file, Path(file))
-                result.append(item)
             return result
 
         self.definitions = items("definitions")

@@ -4,7 +4,7 @@
 //! nearest sectioning command or environment in the preceding 600 characters
 //! (comments stripped).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use regex::Regex;
@@ -143,14 +143,13 @@ pub fn label_contexts(
         offsets.push(map);
     }
 
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
     let mut result: Vec<(String, String)> = Vec::new();
     for (position, definition) in definitions.iter().enumerate() {
         let key = definition.key.to_string();
-        if seen.iter().any(|existing| existing == &key) {
+        if !seen.insert(key.clone()) {
             continue;
         }
-        seen.push(key.clone());
         let prefix = key.split_once(':').map(|(prefix, _)| prefix.to_lowercase());
         if let Some(kind) = prefix.as_deref().and_then(prefix_type) {
             result.push((key, kind.to_string()));

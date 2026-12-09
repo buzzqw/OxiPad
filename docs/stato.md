@@ -421,6 +421,12 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
   `test_latex_checks`, `test_latex_checker_refactor`, differenziale), incluso
   il contratto che ogni `file` sia un `Path` identico a quello della sorgente
   e il riuso della cache.
+- Prestazioni su un documento sintetico da 3 MB con 60.000 label: il build
+  Rust puro scende a **123 ms** (era 2,6 s per una scansione quadratica),
+  `get_latex_index` ibrido a **247 ms** contro **291 ms** del fallback (1,18×).
+  La scansione `scan_document` passa da 2.575 ms a **17,7 ms**: `char_at` per
+  ogni comando è stato sostituito da un contatore incrementale in
+  `scan_document` e `iter_command_calls`.
 
 ---
 
@@ -570,3 +576,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | U0 sintassi: generatore e fixture dei 12 lexer Pygments (759 regole match, 119 include), post-filtri e pattern non supportati; corretto il falso POSIX di `python_compat`. |
 | 2026-12-09 | Ottimizzazioni: `is_in_math_mode` non usa piu' `byte_at` per iterazione (O(n) invece di O(n^2)); `label_contexts` mappa carattere->byte in una passata per sorgente. |
 | 2026-12-09 | Cablato l'indice Rust in `core/latex_index.py` con `_from_native` e fallback; file come `Path`, document_words/balance nativi, cache Python invariata. 57 test mirati verdi. |
+| 2026-12-09 | Eliminate due quadratiche: `char_at` per comando in `scan_document`/`iter_command_calls` (2.575->17,7 ms su 3 MB) e ricerche lineari nei label. Indice ibrido 247 ms vs 291 ms; build Rust 123 ms. |

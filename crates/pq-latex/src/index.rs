@@ -5,7 +5,7 @@
 //! `environment_balance`.  There is no cache here; the caller owns revision
 //! keys and invalidation.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -291,10 +291,14 @@ impl LatexIndex {
         index.custom_command_completions = index.custom_commands.clone();
 
         let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+        let mut group_by_key: HashMap<String, usize> = HashMap::new();
         for (position, definition) in index.definitions.iter().enumerate() {
-            match groups.iter_mut().find(|(key, _)| key == &definition.key) {
-                Some((_, positions)) => positions.push(position),
-                None => groups.push((definition.key.clone(), vec![position])),
+            match group_by_key.get(&definition.key) {
+                Some(group) => groups[*group].1.push(position),
+                None => {
+                    group_by_key.insert(definition.key.clone(), groups.len());
+                    groups.push((definition.key.clone(), vec![position]));
+                }
             }
         }
         let defined: HashSet<&str> = groups.iter().map(|(key, _)| key.as_str()).collect();
