@@ -355,6 +355,26 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Indice condiviso (`pq-latex::index`)
+
+- `crates/pq-latex/src/index.rs`: port di `LatexIndex` in Rust puro. Costruisce
+  definizioni/riferimenti, sezioni, package, ambienti e comandi personalizzati,
+  hypertarget, citazioni, chiavi BibTeX (incluse le bibliografie referenziate),
+  duplicati/non usati/non definiti, contesti dei label e parole del documento.
+- `IndexedSource` calcola mascheramento commenti e inizi riga (char e byte) in
+  una passata; `line_for_offset` usa gli offset in caratteri del parser,
+  `line_text` usa quelli in byte.
+- Binding temporaneo `pq_latex_native.Index` con `to_dict()` e
+  `current_document_words()`, usato solo dal differenziale.
+- Differenziale `tests/test_pq_latex_index_native.py` (21 test): 20 seed di
+  documenti casuali multi-sorgente più un progetto con file e bibliografia;
+  confronto di tutte le collezioni. Le parole sono confrontate come insiemi:
+  l'ordine di Python dipende dall'hash della `set`, non è un contratto.
+- **Non ancora cablato** in `core/latex_index.py`: la cache per revisione e la
+  costruzione degli `IndexedSource` restano Python. È il passo successivo.
+
+---
+
 ## Utility di testo (`pq-latex::text`)
 
 - `crates/pq-latex/src/text.rs`: port di `core/latex_text.py` —
@@ -495,3 +515,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Portati checker tabellare e TikZ in `pq-latex` (tabella: specifiche, multicolumn, excess; TikZ: punti e virgola), cablati con fallback. Differenziale 36 test + 17 oracolo + 22 checker verdi. |
 | 2026-12-09 | Checkpoint: committati e pushati `pq-search` (matcher+walker), `pq-latex-project`, label e checker tabellare/TikZ. Tutti i differenziali mirati verdi; prossimo passo l'indice condiviso. |
 | 2026-12-09 | Portate `latex_text` in `pq-latex::text` (ambienti aperti, conteggi, math mode), cablate con fallback; 32 differenziali + 16 test mirati verdi. |
+| 2026-12-09 | Portato `LatexIndex` in `pq-latex::index` (Rust puro) e aggiunto il differenziale su 20 seed multi-sorgente + progetto con bibliografia (21 test). Non ancora cablato nella cache Python. |

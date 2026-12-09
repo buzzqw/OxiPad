@@ -9,7 +9,7 @@
 //! The heavy work lives in `pq-latex-lexer`; this module only converts.
 
 use pq_latex_lexer::{Mode, scan_state, style as lex_style};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyTuple};
@@ -259,6 +259,168 @@ fn is_in_math_mode(py: Python<'_>, text: &str, position: usize) -> bool {
     py.detach(|| pq_latex::text::is_in_math_mode(text, position))
 }
 
+
+// ─── Shared analysis index ──────────────────────────────────────────────────
+
+use pq_latex::index::{AnnotationItem, IndexedSource, LatexIndex};
+
+fn path_item(path: &Option<PathBuf>) -> Option<String> {
+    path.as_ref().map(|path| path.to_string_lossy().into_owned())
+}
+
+fn annotation_dict(py: Python<'_>, item: &AnnotationItem) -> PyResult<Py<PyDict>> {
+    let dict = PyDict::new(py);
+    dict.set_item("kind", &item.kind)?;
+    dict.set_item("key", &item.key)?;
+    dict.set_item("start", item.start)?;
+    dict.set_item("end", item.end)?;
+    dict.set_item("command_start", item.command_start)?;
+    dict.set_item("line", item.line)?;
+    dict.set_item("file", path_item(&item.file))?;
+    Ok(dict.into())
+}
+
+/// Temporary wrapper around the pure Rust index, for the Python oracle tests.
+#[pyclass(name = "Index")]
+struct PyIndex {
+    inner: LatexIndex,
+}
+
+#[pymethods]
+impl PyIndex {
+    #[new]
+    #[pyo3(signature = (sources, current=None))]
+    fn new(sources: Vec<(Option<String>, String)>, current: Option<String>) -> Self {
+        let sources = sources
+            .into_iter()
+            .map(|(path, text)| IndexedSource::new(path.map(PathBuf::from), text))
+            .collect();
+        Self {
+            inner: LatexIndex::build(sources, current.map(PathBuf::from)),
+        }
+    }
+
+    fn to_dict(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        let dict = PyDict::new(py);
+        dict.set_item(
+            "definitions",
+            self.inner
+                .definitions
+                .iter()
+                .map(|item| annotation_dict(py, item))
+                .collect::<PyResult<Vec<_>>>()?,
+        )?;
+        dict.set_item(
+            "references",
+            self.inner
+                .references
+                .iter()
+                .map(|item| annotation_dict(py, item))
+                .collect::<PyResult<Vec<_>>>()?,
+        )?;
+        dict.set_item(
+            "duplicates",
+            self.inner
+                .duplicates
+                .iter()
+                .map(|item| annotation_dict(py, item))
+                .collect::<PyResult<Vec<_>>>()?,
+        )?;
+        dict.set_item(
+            "unused",
+            self.inner
+                .unused
+                .iter()
+                .map(|item| annotation_dict(py, item))
+                .collect::<PyResult<Vec<_>>>()?,
+        )?;
+        dict.set_item(
+            "undefined",
+            self.inner
+                .undefined
+                .iter()
+                .map(|item| annotation_dict(py, item))
+                .collect::<PyResult<Vec<_>>>()?,
+        )?;
+
+        let sections = self
+            .inner
+            .sections
+            .iter()
+            .map(|section| {
+                let dict = PyDict::new(py);
+                dict.set_item("kind", &section.kind)?;
+                dict.set_item("name", &section.name)?;
+                dict.set_item("line", section.line)?;
+                dict.set_item("level", section.level)?;
+                dict.set_item("signature", &section.signature)?;
+                dict.set_item("icon", section.icon)?;
+                dict.set_item("file", path_item(&section.file))?;
+                Ok(dict.into())
+            })
+            .collect::<PyResult<Vec<Py<PyDict>>>>()?;
+        dict.set_item("sections", sections)?;
+
+        let declarations = self
+            .inner
+            .custom_declarations
+            .iter()
+            .map(|declaration| {
+                let dict = PyDict::new(py);
+                dict.set_item("name", &declaration.name)?;
+                dict.set_item("kind", declaration.kind)?;
+                dict.set_item("line", declaration.line)?;
+                dict.set_item("file", path_item(&declaration.file))?;
+                dict.set_item("signature", &declaration.signature)?;
+                Ok(dict.into())
+            })
+            .collect::<PyResult<Vec<Py<PyDict>>>>()?;
+        dict.set_item("custom_declarations", declarations)?;
+
+        let citations = self
+            .inner
+            .citation_occurrences
+            .iter()
+            .map(|occurrence| {
+                let dict = PyDict::new(py);
+                dict.set_item("key", &occurrence.key)?;
+                dict.set_item("line", occurrence.line)?;
+                dict.set_item("column", occurrence.column)?;
+                dict.set_item("file", path_item(&occurrence.file))?;
+                Ok(dict.into())
+            })
+            .collect::<PyResult<Vec<Py<PyDict>>>>()?;
+        dict.set_item("citation_occurrences", citations)?;
+
+        dict.set_item("packages", self.inner.packages.iter().collect::<Vec<_>>())?;
+        dict.set_item(
+            "custom_environments",
+            self.inner.custom_environments.iter().collect::<Vec<_>>(),
+        )?;
+        dict.set_item("custom_commands", &self.inner.custom_commands)?;
+        dict.set_item(
+            "custom_command_completions",
+            &self.inner.custom_command_completions,
+        )?;
+        dict.set_item("hypertargets", self.inner.hypertargets.iter().collect::<Vec<_>>())?;
+        dict.set_item(
+            "citation_references",
+            self.inner.citation_references.iter().collect::<Vec<_>>(),
+        )?;
+        dict.set_item("bibtex_keys", self.inner.bibtex_keys.iter().collect::<Vec<_>>())?;
+        dict.set_item("labels", self.inner.labels.iter().collect::<Vec<_>>())?;
+        dict.set_item("label_contexts", &self.inner.label_contexts)?;
+        dict.set_item("document_words", self.inner.document_words())?;
+        Ok(dict.into())
+    }
+
+    #[pyo3(signature = (current=None))]
+    fn current_document_words(&self, current: Option<String>) -> Vec<String> {
+        self.inner
+            .current_document_words(current.as_deref().map(Path::new))
+    }
+}
+
 #[pymodule]
 fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add(
@@ -297,6 +459,7 @@ fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(find_open_environments, m)?)?;
     m.add_function(wrap_pyfunction!(count_words, m)?)?;
     m.add_function(wrap_pyfunction!(is_in_math_mode, m)?)?;
+    m.add_class::<PyIndex>()?;
     Ok(())
 }
 
