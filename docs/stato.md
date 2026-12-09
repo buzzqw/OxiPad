@@ -44,6 +44,18 @@ Finché la decisione non è registrata, il percorso ufficiale resta l'ADR-0003.
 Prossimo passo naturale: chiudere i gap del gate G0 elencati sotto; in
 parallelo, se il maintainer conferma, aprire il cancello D-04.
 
+### Wheel self-contained
+
+- `tools/build_wheel.py` compila il workspace, copia i 10 cdylib PyO3 in
+  `core/` con il suffisso dell'interprete e lancia `python -m build`.
+- `pyproject.toml` include i moduli come package-data; il wheel risultante
+  (`notepadpq-2.3.0-cp313-cp313-linux_x86_64.whl`, 8,5 MB) è stato installato
+  in un venv pulito con `--no-deps`: i moduli `pq_*_native` si importano e
+  funzionano senza compilatore locale.
+- `.github/workflows/wheels.yml` esegue la stessa ricetta su
+  ubuntu/windows/macos e carica gli artifact. La matrice non è ancora stata
+  eseguita: Windows/macOS restano da verificare.
+
 ### Misura P2 (proxy)
 
 `tools/bench/bench_typing.py` inietta 500 tasti in un LaTeX da 1 MB con
@@ -59,7 +71,7 @@ nel present, che richiede il frontend desktop.
 | P5 < 15 ms su OBSSv2 | **fatto** | Core: 10,8 ms OBSSv2, 13,7 ms SADE (chunk 256 KB, best of 5) |
 | Tutti i test verdi, kernel e fallback | **parziale** | 1579 pass, 4 fail ambientali (mancano `fitz` e `spellchecker`, API Qt nei test tiling), 23 skip; manca la corsa con i kernel disattivati in CI |
 | P2 p99 < 16 ms digitando 1 MB | **fatto (proxy)** | `tools/bench/bench_typing.py`: p50 5,86 ms, p99 9,42 ms, max 31,8 ms; offscreen, evento→restyle, non pixel su GPU |
-| Wheel Linux/Windows/macOS | **da fare** | Nessun `maturin`/wheel matrix; packaging attuale resta setuptools/PyInstaller |
+| Wheel Linux/Windows/macOS | **Linux fatto, CI pronta** | `tools/build_wheel.py`: wheel cp313 con 10 moduli, installato senza deps; matrice `.github/workflows/wheels.yml` da eseguire su Windows/macOS |
 | Nessuna regressione > 5% | **da fare** | Nessuna baseline automatica in CI |
 
 Lavoro kernel rimasto per la Fase 0:

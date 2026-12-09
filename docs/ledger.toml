@@ -5,6 +5,19 @@
 
 schema = 1
 
+
+[[feature]]
+id = "packaging.wheel"
+title = "Wheel con i moduli nativi precompilati"
+area = "build"
+source = ["pyproject.toml", "tools/build_wheel.py"]
+crate = "pq-build"
+state = "port"
+requirements = ["C1"]
+tests = ["tools/build_wheel.py"]
+divergences = []
+notes = "Wheel Linux verificato senza compilatore locale; matrice CI Linux/Windows/macOS pronta ma non ancora eseguita."
+
 [[feature]]
 id = "latex.lexer"
 title = "Highlighting LaTeX"
