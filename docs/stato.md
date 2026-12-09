@@ -36,21 +36,25 @@ Ultimo lavoro completato e pushato:
 | P2 (proxy) | `tools/bench/bench_typing.py` | p99 9,42 ms su 1 MB |
 | UI: test-oracolo U0 + modello U1 | `pq-ui-model` | 35 test Python + 17 test Rust |
 | UI: fixture U2 | `fixtures/ui/` | 193 azioni, 17 temi, mappa stili |
+| UI: spike U3 | `crates/pq-desktop` | iced 0.14, 6,9 MB, build stabile |
+| Benchmark UI | `tools/bench/frameworks/` | iced 60 fps vs GPUI ~20 fps (software) |
 | Fallback Python senza kernel | `PQ_DISABLE_NATIVE=1` | suite completa verde in CI |
 | Baseline anti-regressione | `tools/bench/regression.py` | rapporti nativo/Python, soglia +5% |
 
 ### Direzione frontend (deciso, 2026-12-09)
 
 Il maintainer ha **saltato la Fase 2 (TUI)** e scelto di partire direttamente
-dalla Fase 3 (desktop). Toolkit: **`gpui-kit` 0.13.0 su GPUI** (`gpui-pre`
-0.3.16), licenza Apache-2.0 verificata. Dettagli e rischi:
-`docs/adr/0006-desktop-gpui-kit.md`; l'ADR-0003 è superato e D-04 è chiusa.
+dalla Fase 3 (desktop). Toolkit: **iced 0.14.0**, MIT, Rust stabile.
+gpui-kit/GPUI è stato scartato: `gpui-pre` è uno snapshot pre-rilascio e usa
+`DropGuard` instabile; la release stabile `gpui 0.2.2` non compila. Dettagli,
+benchmark e verifica: `docs/adr/0007-desktop-iced.md` e
+`docs/bench/ui-frameworks.md`. ADR-0003 e ADR-0006 sono superati.
 
 La TUI resta un frontend opzionale successivo. Il contratto `pq-ui-model`
 (comandi → snapshot → eventi) resta il confine tra core e desktop.
 U0 (35 test-oracolo sulla 2.3.0), U1 (crate `pq-ui-model`: tab, MRU,
-ConfirmClose, close others/all) e U2 (fixture: 193 azioni, 17 temi, mappa
-stili) sono fatti. U3 (prima finestra gpui-kit) è in corso.
+ConfirmClose, close others/all), U2 (fixture: 193 azioni, 17 temi, mappa
+stili) e U3 (spike iced: finestra 800×500 su Rust stabile) sono fatti.
 
 Prossimo passo naturale: chiudere i gap del gate G0 elencati sotto e avviare
 lo spike desktop con gpui-kit su una schermata reale.
@@ -736,3 +740,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Baseline anti-regressione relativa (`tools/bench/regression.py`): LaTeX 0,012, Find in Files 0,136, sintassi 0,206 rispetto al Python; tre corse entro ±2%, soglia +5% in CI. |
 | 2026-12-09 | Checkpoint `5e623c2`: 12 lingue sintassi (7 Rust di default), replace su kernel lineare, fallback `PQ_DISABLE_NATIVE` verde (977 pass), 35 test UI U0 + crate `pq-ui-model` U1, baseline P11 relativa in CI. Suite nativa 1750 pass, 0 fail. |
 | 2026-12-09 | U2 UI: generatore `tools/oracle/gen_ui_tables.py` e fixture (193 azioni ordinate, 17 temi built-in, mappa stili LaTeX/Pygments); 6 test verdi. Gate G0 Linux chiuso con deroghe registrate (P2 proxy, wheel Win/mac rinviate, regressione relativa). |
+| 2026-12-09 | Toolkit desktop: gpui-kit/GPUI scartato (gpui-pre pre-rilascio, DropGuard instabile, gpui 0.2.2 non compila); benchmark 100k–4GB in `docs/bench/ui-frameworks.md` (iced p95 <=2 ms vs GPUI ~33 ms, 6,9 MB vs 36 MB); ADR-0007, spike iced U3 verde. |

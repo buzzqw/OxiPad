@@ -1,5 +1,11 @@
 # Analisi per la UI desktop (`pq-ui-model` + spike `pq-desktop`)
 
+> **Aggiornamento 2026-12-09 — toolkit cambiato a iced 0.14.0 (ADR-0007).**
+> Le parti che citano gpui-kit/GPUI restano come analisi storica e per il
+> contratto `pq-ui-model`, ma il frontend da costruire usa iced. Motivo:
+> `gpui-pre` richiede nightly/`DropGuard` instabile ed è pre-rilascio; benchmark
+> in `docs/bench/ui-frameworks.md`. `pq-ui-model` è indipendente dal toolkit.
+
 > Prodotta da un sub-agente in sola lettura il 2026-12-09. Nessun codice, test
 > o altro documento modificato; nessun test eseguito; nessun accesso di rete.
 > Fonti: `AGENTS.md`, `docs/{stato,requisiti,decisioni,percorso,architettura,divergenze}.md`,

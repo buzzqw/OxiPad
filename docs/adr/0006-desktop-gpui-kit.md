@@ -1,6 +1,6 @@
 # 0006 — Desktop-first con gpui-kit (GPUI)
 
-- **Stato**: accettato
+- **Stato**: superato da ADR-0007 (iced)
 - **Data**: 2026-12-09
 - **Decisori**: maintainer
 - **Requisiti toccati**: `T1`, `T2`, `T3`, `P1`, `P2`, `P8`, `A1`–`A4`

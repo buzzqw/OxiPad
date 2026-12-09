@@ -1,0 +1,11 @@
+[package]
+name = "pq-bench-gpui"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+gpui-pre = { version = "=0.3.16", default-features = false, features = ["x11"] }
+gpui-pre-platform = { version = "=0.3.16", default-features = false, features = ["x11"] }
+memmap2 = "0.9"
+
+[workspace]
