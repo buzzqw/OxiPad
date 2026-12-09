@@ -31,6 +31,11 @@ fn looks_binary(raw: &[u8]) -> bool {
     kernel::looks_binary(raw)
 }
 
+#[pyfunction]
+fn detect_line_ending(text: &str) -> &'static str {
+    pq_encoding::detect_line_ending(text).name()
+}
+
 #[pymodule]
 fn pq_encoding_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ENCODING_SAMPLE_BYTES", kernel::ENCODING_SAMPLE_BYTES)?;
@@ -38,5 +43,6 @@ fn pq_encoding_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(detect_bomless_unicode, m)?)?;
     m.add_function(wrap_pyfunction!(encoding_sample, m)?)?;
     m.add_function(wrap_pyfunction!(looks_binary, m)?)?;
+    m.add_function(wrap_pyfunction!(detect_line_ending, m)?)?;
     Ok(())
 }

@@ -219,6 +219,14 @@ Python è reso con `to_lowercase()`: differisce solo per nomi di campo non ASCII
 - Differenziale: file reali del repo + encoding generati + 300 input casuali,
   identico al Python.
 
+### Fatto (EOL): rilevamento line ending
+
+- `pq-encoding::detect_line_ending`: port di `LineEnding.detect`
+  (`editor/editor_widget.py`), con la stessa precedenza LF/CRLF/CR.
+- Cablato in `LineEnding.detect` con fallback; differenziale
+  `tests/test_pq_line_ending_native.py` su 20 seed × 200 testi, più 24 test
+  di encoding verdi.
+
 ### Rinviato (C): il rilevamento probabilistico
 
 `_chardet_detect` resta in Python. Studio fatto:

@@ -545,6 +545,12 @@ class LineEnding(Enum):
         solo: un file quasi tutto LF con una riga incollata da Windows veniva
         riscritto interamente in CRLF al salvataggio.
         """
+        try:
+            from core import pq_encoding_native as _encoding_native
+        except (ImportError, OSError):
+            _encoding_native = None
+        if _encoding_native is not None:
+            return cls[_encoding_native.detect_line_ending(text)]
         crlf = text.count("\r\n")
         cr = text.count("\r") - crlf
         lf = text.count("\n") - crlf

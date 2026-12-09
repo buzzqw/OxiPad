@@ -229,3 +229,53 @@ mod tests {
         assert!(!looks_binary("\u{feff}text".as_bytes()));
     }
 }
+
+/// Predominant line ending of a text, like `LineEnding.detect`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineEnding {
+    Lf,
+    CrLf,
+    Cr,
+}
+
+impl LineEnding {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Lf => "LF",
+            Self::CrLf => "CRLF",
+            Self::Cr => "CR",
+        }
+    }
+}
+
+/// Choose the predominant line ending; ties prefer CRLF, then LF.
+pub fn detect_line_ending(text: &str) -> LineEnding {
+    let crlf = text.matches("\r\n").count();
+    let cr = text.matches('\r').count() - crlf;
+    let lf = text.matches('\n').count() - crlf;
+    if crlf == 0 && cr == 0 && lf == 0 {
+        return LineEnding::Lf;
+    }
+    if crlf >= cr && crlf >= lf {
+        return LineEnding::CrLf;
+    }
+    if cr > lf {
+        return LineEnding::Cr;
+    }
+    LineEnding::Lf
+}
+
+#[cfg(test)]
+mod line_ending_tests {
+    use super::*;
+
+    #[test]
+    fn predominant_ending_is_chosen() {
+        assert_eq!(detect_line_ending(""), LineEnding::Lf);
+        assert_eq!(detect_line_ending("a\nb\n"), LineEnding::Lf);
+        assert_eq!(detect_line_ending("a\r\nb\r\n"), LineEnding::CrLf);
+        assert_eq!(detect_line_ending("a\rb\r"), LineEnding::Cr);
+        assert_eq!(detect_line_ending("a\r\nb\n\n"), LineEnding::Lf);
+        assert_eq!(detect_line_ending("a\r\nb\r"), LineEnding::CrLf);
+    }
+}
