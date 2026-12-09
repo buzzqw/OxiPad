@@ -8,11 +8,12 @@
 
 ## Dove siamo in una riga
 
-Il workspace Rust esiste e il **primo kernel della Fase 0 è portato e testato**:
-il lexer LaTeX, con binding Python drop-in per `core._latex_native` e test
-differenziali contro la reference Python. La suite completa passa (910 test) e
-il target di prestazioni `P5` è raggiunto (8,5 ms su 3 MB contro una soglia di
-15 ms; il C++ fa 5,3 ms).
+Il workspace Rust esiste e **due unità della Fase 0 sono portate e testate**: il
+lexer LaTeX (con binding Python drop-in per `core._latex_native`, `P5`
+raggiunto: 8,5 ms su 3 MB) e la guardia ReDoS di `core/safe_regex.py` (con
+binding `core.pq_regex_native`, differenziale contro il Python su 2000 pattern
+casuali). Il prossimo pezzo di `pq-regex` è la conversione della sintassi `re`
+in `regex` per ricerca e sostituzione.
 
 ---
 
@@ -95,6 +96,31 @@ porzione: 35 ms → 7 ms).
 
 ---
 
+## Il kernel ReDoS (`pq-regex`, primo pezzo)
+
+### Cosa è stato fatto
+
+- `crates/pq-regex`: `has_catastrophic_backtracking` portato da
+  `core/safe_regex.py`. Il lookbehind `(?<!\\)` del Python è sostituito dal
+  controllo del byte precedente sul match di `find_at` (il crate `regex` non ha
+  lookaround). Il rilevatore stesso usa `regex`, quindi è a tempo lineare: non
+  può andare in backtracking catastrofico.
+- `crates/pq-regex-py`: binding `core.pq_regex_native`.
+- `core/safe_regex.py`: preferisce il kernel, fallback Python invariato.
+- `tests/test_pq_regex_native.py`: corpus di casi limite + fuzz su 2000 pattern
+  casuali confrontati con il regex Python. I test comportamentali esistenti
+  (`tests/test_non_latex_replace_unicode.py`, 36 test) passano con il kernel.
+
+### Cosa resta di `pq-regex`
+
+`core/text_search.py` (ricerca letterale tollerante alle varianti tipografiche,
+normalizzazione NFC/NFD) e la compatibilità della sintassi `re` per
+ricerca/sostituzione. Richiedono i crate `unicode-normalization` e una tabella
+di traduzione dei costrutti (`\1`, `\g<1>`, `(?P<nome>)`, `\Z`), con il §18 del
+manuale come corpus.
+
+---
+
 ## Osservazioni sull'oracolo (importanti)
 
 1. **`.so` vecchio, non un bug del sorgente.** All'inizio
@@ -143,3 +169,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Creata la cartella, copiato il sorgente 2.3.0, scritti documenti v2, ADR, ledger e validatore; licenza consolidata su Apache-2.0 |
 | 2026-12-09 | Sbloccata la rete cargo (CA del proxy); creato il workspace Rust; portato il lexer LaTeX con binding PyO3; integrazione nel lexer Python; test differenziali (60) e suite completa (910) verdi; benchmark: Rust 11,5x più veloce del Python, 9x più lento del C++ (ottimizzazione in corso) |
 | 2026-12-09 | Ottimizzato il core (una sola passata per speciali+newline): 35,3 ms → 7,1 ms su 3 MB. P5 raggiunto (8,5 ms via binding, soglia 15 ms). 60 test differenziali verdi. Ledger `latex.lexer` → `done`. Clippy e fmt puliti |
+| 2026-12-09 | Portata la guardia ReDoS (`pq-regex` + `pq-regex-py`), integrata in `core/safe_regex.py` con fallback; differenziale su 2000 pattern casuali e corpus: identico al Python; 36 test UI esistenti verdi |

@@ -50,7 +50,8 @@ fn style(
         output.safe,
         PyBytes::new(py, &output.styles).unbind(),
         checkpoints,
-    ))}
+    ))
+}
 
 /// Compute the LaTeX state over a byte range.
 #[pyfunction]

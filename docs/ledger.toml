@@ -120,6 +120,18 @@ tests = ["tests/test_diagnostics.py"]
 divergences = []
 
 [[feature]]
+id = "search.redos-guard"
+title = "Guardia contro regex con backtracking catastrofico"
+area = "editor"
+source = ["core/safe_regex.py"]
+crate = "pq-regex"
+state = "done"
+requirements = ["S1"]
+tests = ["tests/test_pq_regex_native.py", "tests/test_non_latex_replace_unicode.py"]
+divergences = []
+notes = "Kernel Rust (pq-regex + pq-regex-py) integrato con fallback Python. Differenziale su 2000 pattern casuali: identico."
+
+[[feature]]
 id = "search.regex-python"
 title = "Ricerca e sostituzione con sintassi Python re"
 area = "editor"

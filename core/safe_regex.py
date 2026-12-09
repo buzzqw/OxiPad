@@ -11,6 +11,12 @@ from __future__ import annotations
 
 import re
 
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python heuristic below.
+    from core import pq_regex_native as _native
+except (ImportError, OSError):
+    _native = None
+
 _QUANTIFIER = r"(?:[*+]|\{\s*\d+\s*,\s*\})"
 _NESTED_QUANTIFIER = re.compile(
     r"(?<!\\)\((?:[^()\\]|\\.)*" + _QUANTIFIER
@@ -20,6 +26,8 @@ _NESTED_QUANTIFIER = re.compile(
 
 def has_catastrophic_backtracking(pattern: str) -> bool:
     """True for common nested-quantifier regex patterns."""
+    if _native is not None:
+        return bool(_native.has_catastrophic_backtracking(pattern or ""))
     return bool(_NESTED_QUANTIFIER.search(pattern or ""))
 
 

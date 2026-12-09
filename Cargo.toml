@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/pq-latex-lexer", "crates/pq-latex-py"]
+members = ["crates/pq-latex-lexer", "crates/pq-latex-py", "crates/pq-regex", "crates/pq-regex-py"]
 resolver = "2"
 
 [workspace.package]
