@@ -1,0 +1,340 @@
+//! BibTeX entry scanning, ported from `core/bibtex_parser.py`.
+//!
+//! The parser is deliberately forgiving: malformed entries are skipped, never
+//! raised.  Internally everything works on `char` slices, so indices have the
+//! same meaning as Python string indices (codepoints); delimiters and escapes
+//! are ASCII, but values may contain any Unicode text.
+
+/// Metadata kept for each entry (the fields used by the citation popup).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub entry_type: String,
+    pub author: String,
+    pub year: String,
+    pub title: String,
+}
+
+fn to_chars(text: &str) -> Vec<char> {
+    text.chars().collect()
+}
+
+fn collect(chars: &[char]) -> String {
+    chars.iter().collect()
+}
+
+/// Remove `%` comments outside braced fields and quoted strings.
+pub fn strip_bib_comments(text: &str) -> String {
+    let chars = to_chars(text);
+    let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    let mut depth = 0usize;
+    let mut in_quote = false;
+    let mut index = 0;
+    let length = chars.len();
+    while index < length {
+        let c = chars[index];
+        if c == '\\' && index + 1 < length {
+            out.push(c);
+            out.push(chars[index + 1]);
+            index += 2;
+            continue;
+        }
+        if c == '"' {
+            in_quote = !in_quote;
+        } else if !in_quote {
+            if c == '{' {
+                depth += 1;
+            } else if c == '}' && depth > 0 {
+                depth -= 1;
+            } else if c == '%' && depth == 0 {
+                index = chars[index..]
+                    .iter()
+                    .position(|&x| x == '\n')
+                    .map_or(length, |p| p + index);
+                continue;
+            }
+        }
+        out.push(c);
+        index += 1;
+    }
+    out.into_iter().collect()
+}
+
+/// Split an entry body on top-level commas, respecting braces and quotes.
+pub fn split_bibtex_items(text: &str) -> Vec<String> {
+    split_items(&to_chars(text))
+}
+
+/// Matching closing delimiter for a BibTeX entry, as a char index.
+pub fn find_bibtex_entry_end(text: &str, opening_index: usize, opening: char) -> Option<usize> {
+    find_end(&to_chars(text), opening_index, opening)
+}
+
+/// Entry header: `@type` followed by `{` or `(`.
+struct Header {
+    entry_type: Vec<char>,
+    opening: char,
+    /// Char index just after the opening delimiter (Python `match.end()`).
+    end: usize,
+}
+
+fn find_header(chars: &[char], from: usize) -> Option<Header> {
+    let mut i = from;
+    while i < chars.len() {
+        if chars[i] != '@' {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        let Some(&first) = chars.get(j) else { break };
+        if !first.is_ascii_alphabetic() {
+            i += 1;
+            continue;
+        }
+        j += 1;
+        while j < chars.len() && (chars[j].is_alphanumeric() || chars[j] == '_' || chars[j] == '-')
+        {
+            j += 1;
+        }
+        let type_end = j;
+        while j < chars.len() && chars[j].is_whitespace() {
+            j += 1;
+        }
+        if let Some(&opening) = chars.get(j) {
+            if opening == '{' || opening == '(' {
+                return Some(Header {
+                    entry_type: chars[i + 1..type_end].to_vec(),
+                    opening,
+                    end: j + 1,
+                });
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_end(chars: &[char], opening_index: usize, opening: char) -> Option<usize> {
+    let closing = if opening == '{' { '}' } else { ')' };
+    let mut depth: i32 = 0;
+    let mut brace_depth: i32 = 0;
+    let quote_depth: i32 = if opening == '{' { 1 } else { 0 };
+    let mut quoted = false;
+    let mut escaped = false;
+    for (index, &c) in chars.iter().enumerate().skip(opening_index) {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if c == '\\' {
+            escaped = true;
+        } else if c == '"' && brace_depth <= quote_depth {
+            quoted = !quoted;
+        } else if !quoted {
+            if c == '{' {
+                brace_depth += 1;
+            } else if c == '}' {
+                brace_depth = (brace_depth - 1).max(0);
+            }
+            if c == opening {
+                depth += 1;
+            } else if c == closing && (opening == '{' || brace_depth == 0) {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn split_items(chars: &[char]) -> Vec<String> {
+    let mut items: Vec<String> = Vec::new();
+    let mut start = 0usize;
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut escaped = false;
+    for (index, &c) in chars.iter().enumerate() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if c == '\\' {
+            escaped = true;
+        } else if c == '"' && depth == 0 {
+            quoted = !quoted;
+        } else if !quoted && (c == '{' || c == '(') {
+            depth += 1;
+        } else if !quoted && (c == '}' || c == ')') {
+            depth = depth.saturating_sub(1);
+        } else if c == ',' && !quoted && depth == 0 {
+            items.push(collect(&chars[start..index]));
+            start = index + 1;
+        }
+    }
+    items.push(collect(&chars[start..]));
+    items
+}
+
+fn is_ignored(entry_type: &str) -> bool {
+    matches!(entry_type, "comment" | "preamble" | "string")
+}
+
+/// Extract ordinary entry keys, excluding comments and metadata entries.
+pub fn find_bibtex_keys(text: &str) -> Vec<String> {
+    let uncommented = to_chars(&strip_bib_comments(text));
+    let mut keys: Vec<String> = Vec::new();
+    let mut pos = 0usize;
+    while let Some(header) = find_header(&uncommented, pos) {
+        let Some(end) = find_end(&uncommented, header.end - 1, header.opening) else {
+            pos = header.end;
+            continue;
+        };
+        let parts = split_items(&uncommented[header.end..end]);
+        let entry_type = collect(&header.entry_type).to_lowercase();
+        if !is_ignored(&entry_type) && !parts.is_empty() && !parts[0].trim().is_empty() {
+            keys.push(parts[0].trim().to_string());
+        }
+        pos = end + 1;
+    }
+    keys
+}
+
+fn clean_value(value: &str) -> String {
+    let mut value = value.trim().trim_end_matches(',').trim();
+    while value.chars().count() >= 2
+        && ((value.starts_with('{') && value.ends_with('}'))
+            || (value.starts_with('"') && value.ends_with('"')))
+    {
+        value = value[1..value.len() - 1].trim();
+    }
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn first_author_surname(author: &str) -> String {
+    let first = author.split(" and ").next().unwrap_or("").trim();
+    if first.is_empty() {
+        return String::new();
+    }
+    if let Some((before, _)) = first.split_once(',') {
+        return before.trim().to_string();
+    }
+    first.split_whitespace().last().unwrap_or("").to_string()
+}
+
+/// `{key: metadata}` for ordinary BibTeX entries, in insertion order.
+///
+/// A repeated key keeps its first position and takes the last value, like a
+/// Python dict.
+pub fn parse_bibtex_entries(text: &str) -> Vec<(String, Entry)> {
+    let uncommented = to_chars(&strip_bib_comments(text));
+    let mut entries: Vec<(String, Entry)> = Vec::new();
+    let mut index_of: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut pos = 0usize;
+    while let Some(header) = find_header(&uncommented, pos) {
+        let Some(end) = find_end(&uncommented, header.end - 1, header.opening) else {
+            pos = header.end;
+            continue;
+        };
+        let entry_type = collect(&header.entry_type).to_lowercase();
+        let parts = split_items(&uncommented[header.end..end]);
+        pos = end + 1;
+        if is_ignored(&entry_type) || parts.is_empty() {
+            continue;
+        }
+        let key = parts[0].trim().to_string();
+        if key.is_empty() {
+            continue;
+        }
+        let mut fields: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for part in &parts[1..] {
+            let Some((name, value)) = part.split_once('=') else {
+                continue;
+            };
+            let name = name.trim().to_lowercase();
+            if !name.is_empty() {
+                fields.insert(name, clean_value(value));
+            }
+        }
+        let author = fields.get("author").cloned().unwrap_or_default();
+        let mut year = fields.get("year").cloned().unwrap_or_default();
+        if year.is_empty() {
+            if let Some(date) = fields.get("date") {
+                year = date.chars().take(4).collect();
+            }
+        }
+        let entry = Entry {
+            entry_type,
+            author: first_author_surname(&author),
+            year,
+            title: fields.get("title").cloned().unwrap_or_default(),
+        };
+        match index_of.get(&key) {
+            Some(&i) => entries[i].1 = entry,
+            None => {
+                index_of.insert(key.clone(), entries.len());
+                entries.push((key, entry));
+            }
+        }
+    }
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comments_respect_braces_and_quotes() {
+        assert_eq!(strip_bib_comments("a % c\nb"), "a \nb");
+        assert_eq!(
+            strip_bib_comments("title={50% coverage}"),
+            "title={50% coverage}"
+        );
+        assert_eq!(strip_bib_comments("x \"% y\" z"), "x \"% y\" z");
+    }
+
+    #[test]
+    fn splits_on_top_level_commas() {
+        assert_eq!(
+            split_bibtex_items("key, title={a, b}, year=1"),
+            vec!["key", " title={a, b}", " year=1"]
+        );
+    }
+
+    #[test]
+    fn finds_matching_delimiter() {
+        let text = "@article{k, title={x}, year=1}";
+        let open = text.find('{').unwrap();
+        assert_eq!(find_bibtex_entry_end(text, open, '{'), text.rfind('}'));
+    }
+
+    #[test]
+    fn parses_entries() {
+        let text = r#"
+@article{doe2020,
+  author = {Doe, John and Smith, Jane},
+  title = {A {Great} Title},
+  year = 2020,
+}
+@book{roe1999, author = "Roe", date = {1999-05}, title = "The 5\" disk"}
+"#;
+        let entries = parse_bibtex_entries(text);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].0, "doe2020");
+        assert_eq!(entries[0].1.entry_type, "article");
+        assert_eq!(entries[0].1.author, "Doe");
+        assert_eq!(entries[0].1.year, "2020");
+        assert_eq!(entries[0].1.title, "A {Great} Title");
+        assert_eq!(entries[1].1.year, "1999");
+        assert_eq!(entries[1].1.author, "Roe");
+        assert_eq!(entries[1].1.title, r#"The 5\" disk"#);
+    }
+
+    #[test]
+    fn keys_skip_metadata_entries() {
+        let text = "@string{x = {y}}\n@comment{c}\n@article{a1, title={t}}\n@preamble{p}";
+        assert_eq!(find_bibtex_keys(text), vec!["a1"]);
+    }
+}

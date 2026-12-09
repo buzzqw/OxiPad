@@ -8,12 +8,11 @@
 
 ## Dove siamo in una riga
 
-Il workspace Rust esiste e **due unità della Fase 0 sono portate e testate**: il
-lexer LaTeX (con binding Python drop-in per `core._latex_native`, `P5`
-raggiunto: 8,5 ms su 3 MB) e la guardia ReDoS di `core/safe_regex.py` (con
-binding `core.pq_regex_native`, differenziale contro il Python su 2000 pattern
-casuali). Il prossimo pezzo di `pq-regex` è la conversione della sintassi `re`
-in `regex` per ricerca e sostituzione.
+Il workspace Rust esiste e **tre moduli della Fase 0 sono portati e testati**:
+il lexer LaTeX (`P5` raggiunto: 8,5 ms su 3 MB), la guardia ReDoS e la ricerca
+letterale di `core/text_search.py` (entrambe con binding `core.pq_regex_native`),
+e il parser BibTeX (`core.pq_bibtex_native`). Il prossimo passo è decidere
+`pq-encoding` (vedi sotto) e completare la compatibilità della sintassi `re`.
 
 ---
 
@@ -128,6 +127,43 @@ collegamento alla ricerca su disco.
 
 ---
 
+## Il kernel BibTeX (`pq-bibtex`)
+
+- `crates/pq-bibtex`: port di `core/bibtex_parser.py` (220 righe):
+  `strip_bib_comments`, `split_bibtex_items`, `find_bibtex_entry_end`,
+  `find_bibtex_keys`, `parse_bibtex_entries`. Nessuna dipendenza.
+- `crates/pq-bibtex-py`: binding `core.pq_bibtex_native`.
+- `core/bibtex_parser.py` preferisce il kernel, fallback invariato.
+- Differenziale: corpus di 19 casi difficili + 500 input casuali, identici al
+  Python; 25 test esistenti (`test_bibtex_parser`, `test_bibtex_format`,
+  `test_latex_bib_metadata`) verdi col kernel attivo.
+
+Note di fedeltà: gli indici sono in caratteri (come il Python). `casefold()`
+Python è reso con `to_lowercase()`: differisce solo per nomi di campo non ASCII
+(irrealistico in BibTeX).
+
+---
+
+## `pq-encoding`: RINVIATO (richiede una decisione)
+
+`core/file_manager.py` usa `chardet` per indovinare l'encoding dei file che non
+sono UTF-8 valido. Il sostituto Rust naturale è `chardetng`, ma **non produce
+gli stessi risultati** di `chardet` (es. latin-1 vs windows-1252): cambiarli
+significa cambiare con quale encoding un file utente viene aperto e, alla prima
+salvata, riscritto. È un rischio di perdita dati (requisito `S7`, `D2`), non un
+dettaglio.
+
+Prima di portarlo serve una decisione:
+- A) portare solo le parti deterministiche (`_detect_bomless_unicode`, BOM, EOL)
+  e lasciare `chardet` per la parte probabilistica;
+- B) passare a `chardetng` e accettare la divergenza `DIV-003` con un test di
+  non-regressione sul corpus di file reali;
+- C) rinviare finché c'è un corpus di 100+ file reali con l'encoding atteso.
+
+Raccomandazione: **A** adesso, **C** per il resto.
+
+---
+
 ## Osservazioni sull'oracolo (importanti)
 
 1. **`.so` vecchio, non un bug del sorgente.** All'inizio
@@ -178,3 +214,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Ottimizzato il core (una sola passata per speciali+newline): 35,3 ms → 7,1 ms su 3 MB. P5 raggiunto (8,5 ms via binding, soglia 15 ms). 60 test differenziali verdi. Ledger `latex.lexer` → `done`. Clippy e fmt puliti |
 | 2026-12-09 | Portata la guardia ReDoS (`pq-regex` + `pq-regex-py`), integrata in `core/safe_regex.py` con fallback; differenziale su 2000 pattern casuali e corpus: identico al Python; 36 test UI esistenti verdi |
 | 2026-12-09 | Portato `core/text_search.py` (varianti tipografiche + NFC/NFD) nel kernel `pq-regex`, integrato con fallback; differenziale su corpus e 400 query casuali identico al Python; 16 test della quick search verdi |
+| 2026-12-09 | Portato `core/bibtex_parser.py` in `pq-bibtex` + binding; integrazione con fallback; differenziale su corpus e 500 input casuali identico al Python; 25 test esistenti verdi. `pq-encoding` rinviato in attesa di decisione (chardet vs chardetng) |

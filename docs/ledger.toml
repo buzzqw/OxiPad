@@ -160,9 +160,9 @@ title = "Parser BibTeX"
 area = "latex"
 source = ["core/bibtex_parser.py", "core/bibtex_format.py"]
 crate = "pq-bibtex"
-state = "todo"
+state = "done"
 requirements = ["C1", "S1"]
-tests = ["tests/test_bibtex_parser.py", "tests/test_bibtex_format.py"]
+tests = ["tests/test_bibtex_parser.py", "tests/test_bibtex_format.py", "tests/test_pq_bibtex_native.py"]
 divergences = []
 
 [[feature]]

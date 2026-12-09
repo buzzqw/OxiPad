@@ -140,6 +140,14 @@ si fa rispettare il confine.
 
 **Verifica di accettazione**: i test negativi di `requisiti.md` §3.
 
+### D-15 (proposta) — Rilevamento encoding: `chardet` o `chardetng`?
+
+Non ancora una decisione: è un rischio di perdita dati. `chardetng` non
+restituisce gli stessi encoding di `chardet` e il risultato cambia con quale
+encoding un file viene aperto e risalvato. Opzioni in `docs/stato.md`,
+sezione `pq-encoding`. Chi la prende deve avere un corpus di file reali con
+l'encoding atteso.
+
 ---
 
 ## 3. Le decisioni reversibili (decidile e vai avanti)

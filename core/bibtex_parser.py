@@ -4,6 +4,12 @@ from __future__ import annotations
 
 import re
 
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python implementation.
+    from core import pq_bibtex_native as _native
+except (ImportError, OSError):
+    _native = None
+
 _ENTRY_HEADER_RE = re.compile(r"@([A-Za-z][\w-]*)\s*([{(])")
 
 
@@ -14,6 +20,8 @@ def _strip_bib_comments(text: str) -> str:
     ``title={50% coverage}`` rendeva l'entry incompleta e il titolo spariva
     dai suggerimenti di citazione.
     """
+    if _native is not None:
+        return _native.strip_bib_comments(text)
     if not text:
         return ""
     out: list[str] = []
@@ -45,6 +53,8 @@ def _strip_bib_comments(text: str) -> str:
 
 def split_bibtex_items(text: str) -> list[str]:
     """Split an entry body on top-level commas, respecting braces and quotes."""
+    if _native is not None:
+        return _native.split_bibtex_items(text)
     items: list[str] = []
     start = 0
     depth = 0
@@ -84,6 +94,8 @@ def find_bibtex_entry_end(
     l'intera voce viene scartata. Anche la ``)`` di un entry parentesizzata
     non deve chiudere se si trova dentro graffe.
     """
+    if _native is not None:
+        return _native.find_bibtex_entry_end(text, opening_index, opening)
     closing = "}" if opening == "{" else ")"
     depth = 0
     brace_depth = 0
@@ -118,6 +130,8 @@ def find_bibtex_entry_end(
 
 def find_bibtex_keys(text: str) -> list[str]:
     """Extract ordinary entry keys, excluding comments and metadata entries."""
+    if _native is not None:
+        return _native.find_bibtex_keys(text)
     uncommented = _strip_bib_comments(text)
     ignored = {"comment", "preamble", "string"}
     keys: list[str] = []
@@ -167,6 +181,8 @@ def parse_bibtex_entries(text: str) -> dict[str, dict[str, str]]:
     popup: first author surname, year and title.  The parser is deliberately
     forgiving; malformed entries are skipped instead of raising.
     """
+    if _native is not None:
+        return _native.parse_bibtex_entries(text)
     uncommented = _strip_bib_comments(text)
     ignored = {"comment", "preamble", "string"}
     entries: dict[str, dict[str, str]] = {}

@@ -1,0 +1,16 @@
+[package]
+name = "pq-bibtex-py"
+version = "0.1.0"
+description = "Python binding for the Rust BibTeX scanner."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "pq_bibtex_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pq-bibtex = { path = "../pq-bibtex" }
+pyo3 = { version = "0.30", features = ["extension-module"] }
