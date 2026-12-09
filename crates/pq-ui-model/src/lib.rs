@@ -60,6 +60,11 @@ pub enum Command {
         tab: TabId,
         modified: bool,
     },
+    /// Il documento è stato salvato con un nuovo nome: aggiorna path e titolo.
+    SetPath {
+        tab: TabId,
+        path: PathBuf,
+    },
     /// `_on_close_requested`: chiude un tab senza attivarlo.
     CloseTab {
         tab: TabId,
@@ -266,6 +271,11 @@ impl Model {
             Command::SetModified { tab, modified } => {
                 if let Some(i) = self.index_of(tab) {
                     self.tabs[i].modified = modified;
+                }
+            }
+            Command::SetPath { tab, path } => {
+                if let Some(i) = self.index_of(tab) {
+                    self.tabs[i].path = Some(path);
                 }
             }
             Command::CloseTab { tab, unsaved } => {

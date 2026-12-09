@@ -457,3 +457,23 @@ fn snapshot_is_send_and_sync() {
     fn assert_send<T: Send>() {}
     assert_send::<Model>();
 }
+
+#[test]
+fn set_path_updates_title_and_keeps_state() {
+    let mut m = Model::new(Options::default());
+    m.apply(Command::NewUntitled);
+    let tab = m.snapshot().active.unwrap();
+    m.apply(Command::SetModified {
+        tab,
+        modified: true,
+    });
+    m.apply(Command::SetPath {
+        tab,
+        path: PathBuf::from("/tmp/nuovo.tex"),
+    });
+    let snapshot = m.snapshot();
+    let entry = snapshot.tabs.iter().find(|entry| entry.id == tab).unwrap();
+    assert_eq!(entry.path.as_deref(), Some(Path::new("/tmp/nuovo.tex")));
+    assert!(matches!(entry.title, TabTitle::Name(_)));
+    assert!(entry.modified);
+}

@@ -97,6 +97,7 @@ enum Msg {
     PaletteRun(String),
     PaletteClose,
     OpenPicked(Vec<PathBuf>),
+    SaveAsPicked(Option<PathBuf>),
     ResolveClose(CloseReply),
     Nothing,
 }
@@ -577,6 +578,14 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 return view.update(message).map(Msg::EditorView);
             }
         }
+        Msg::SaveAsPicked(path) => {
+            if let Some(path) = path
+                && let Some(tab) = state.active()
+            {
+                state.model.apply(Command::SetPath { tab, path });
+                state.save_active();
+            }
+        }
         Msg::ResolveClose(reply) => {
             if let Some(tab) = state.confirm_close.take() {
                 let events = state.model.apply(Command::ResolveClose { tab, reply });
@@ -734,6 +743,35 @@ fn tabs_view(state: &State) -> Element<'_, Msg> {
         .into()
 }
 
+fn active_path(state: &State) -> Option<PathBuf> {
+    let snapshot = state.model.snapshot();
+    snapshot
+        .active
+        .and_then(|id| snapshot.tabs.iter().find(|tab| tab.id == id))
+        .and_then(|tab| tab.path.clone())
+}
+
+fn active_name(state: &State) -> String {
+    active_path(state)
+        .and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "senza-nome.txt".to_string())
+}
+
+async fn save_as_dialog(name: String) -> Option<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .set_file_name(name)
+        .save_file()
+        .await
+        .map(|handle| handle.path().to_path_buf())
+}
+
+fn save_as_task(state: &State) -> Task<Msg> {
+    Task::perform(save_as_dialog(active_name(state)), Msg::SaveAsPicked)
+}
+
 fn run_action(state: &mut State, label: &str) -> Task<Msg> {
     match label {
         "New" => {
@@ -748,7 +786,15 @@ fn run_action(state: &mut State, label: &str) -> Task<Msg> {
             return Task::perform(open_dialog(), Msg::OpenPicked);
         }
         "Save" => {
+            if active_path(state).is_none() {
+                state.close_menus();
+                return save_as_task(state);
+            }
             state.save_active();
+        }
+        "Save As..." => {
+            state.close_menus();
+            return save_as_task(state);
         }
         "Undo" => {
             state.undo_active(false);

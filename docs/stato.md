@@ -34,7 +34,7 @@ Ultimo lavoro completato e pushato:
 | Replace Find/Replace | `pq-regex::python_compat` | port, UI cablata, fallback |
 | Wheel self-contained | `tools/build_wheel.py` | Linux verificato, CI 3 OS pronta |
 | P2 (proxy) | `tools/bench/bench_typing.py` | p99 9,42 ms su 1 MB |
-| UI: test-oracolo U0 + modello U1 | `pq-ui-model` | 35 test Python + 17 test Rust |
+| UI: test-oracolo U0 + modello U1 | `pq-ui-model` | 35 test Python + 18 test Rust |
 | UI: fixture U2 | `fixtures/ui/` | 193 azioni, 17 temi, mappa stili |
 | UI: guscio U3 | `crates/pq-desktop` | iced 0.14, menubar 2.3.0 (13 menu, 494 voci, icone reali), tab/statusbar |
 | UI: viewport U5 | `pq-editor-view` | mmap, 100k righe/4 GB, sola lettura |
@@ -43,7 +43,7 @@ Ultimo lavoro completato e pushato:
 | UI: toolbar | `crates/pq-desktop` | icone reali schiarite per tema scuro |
 | Sessione (lettura) | `pq-session` | parser/validator read-only + tab ripristinati all'avvio |
 | UI: chiusura sicura | `crates/pq-desktop` | modale Discard/Cancel su tab modificato |
-| UI: save/undo | `crates/pq-desktop` | salvataggio atomico UTF-8, Undo/Redo su piccoli |
+| UI: save/undo | `crates/pq-desktop` | salvataggio atomico UTF-8, Save As, Undo/Redo |
 | Benchmark UI | `tools/bench/frameworks/` | iced 60 fps vs GPUI ~20 fps (software) |
 | Fallback Python senza kernel | `PQ_DISABLE_NATIVE=1` | suite completa verde in CI |
 | Baseline anti-regressione | `tools/bench/regression.py` | rapporti nativo/Python, soglia +5% |
