@@ -95,6 +95,7 @@ enum Msg {
     PaletteSubmit,
     PaletteRun(String),
     PaletteClose,
+    OpenPicked(Vec<PathBuf>),
     Nothing,
 }
 
@@ -286,7 +287,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
         }
-        Msg::Activate(label) => run_action(state, &label),
+        Msg::Activate(label) => return run_action(state, &label),
         Msg::CloseMenus => state.close_menus(),
         Msg::Tab(id) => {
             state.model.apply(Command::ActivateTab(id));
@@ -325,15 +326,15 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                             return Task::none();
                         }
                         keyboard::Key::Character(c) if c.eq_ignore_ascii_case("n") => {
-                            run_action(state, "New");
+                            let _ = run_action(state, "New");
                             return Task::none();
                         }
                         keyboard::Key::Character(c) if c.eq_ignore_ascii_case("w") => {
-                            run_action(state, "Close");
+                            let _ = run_action(state, "Close");
                             return Task::none();
                         }
                         keyboard::Key::Character(c) if c.eq_ignore_ascii_case("q") => {
-                            run_action(state, "Quit");
+                            let _ = run_action(state, "Quit");
                             return Task::none();
                         }
                         _ => {}
@@ -355,7 +356,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                             {
                                 let text = action.text.clone();
                                 state.palette_open = false;
-                                run_action(state, &text);
+                                let _ = run_action(state, &text);
                             }
                         }
                         keyboard::Key::Named(Named::ArrowDown) => {
@@ -387,12 +388,12 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             if let Some(action) = filtered_actions(state).get(state.palette_selection) {
                 let label = action.text.clone();
                 state.palette_open = false;
-                run_action(state, &label);
+                return run_action(state, &label);
             }
         }
         Msg::PaletteRun(label) => {
             state.palette_open = false;
-            run_action(state, &label);
+            return run_action(state, &label);
         }
         Msg::PaletteClose => state.palette_open = false,
         Msg::EditorView(message) => {
@@ -400,6 +401,12 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 && let Some(Doc::Large(view)) = state.documents.get_mut(&tab)
             {
                 return view.update(message).map(Msg::EditorView);
+            }
+        }
+        Msg::OpenPicked(paths) => {
+            if !paths.is_empty() {
+                let events = state.model.apply(Command::OpenPaths(paths));
+                state.handle_events(events);
             }
         }
         Msg::Nothing => {}
@@ -506,7 +513,7 @@ fn tabs_view(state: &State) -> Element<'_, Msg> {
         .into()
 }
 
-fn run_action(state: &mut State, label: &str) {
+fn run_action(state: &mut State, label: &str) -> Task<Msg> {
     match label {
         "New" => {
             state.model.apply(Command::NewUntitled);
@@ -516,8 +523,8 @@ fn run_action(state: &mut State, label: &str) {
         }
         "Open..." => {
             state.close_menus();
-            state.status =
-                "Apri: usa `pq-desktop file...` in U3; il dialogo arriva con U4".to_string();
+            state.status = "Scegli i file da aprire...".to_string();
+            return Task::perform(open_dialog(), Msg::OpenPicked);
         }
         "Close" => {
             if let Some(tab) = state.active() {
@@ -549,6 +556,20 @@ fn run_action(state: &mut State, label: &str) {
             state.status = format!("Azione non ancora collegata: {label}");
         }
     }
+    Task::none()
+}
+
+async fn open_dialog() -> Vec<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .pick_files()
+        .await
+        .map(|handles| {
+            handles
+                .into_iter()
+                .map(|handle| handle.path().to_path_buf())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn filtered_actions(state: &State) -> Vec<&ActionItem> {
