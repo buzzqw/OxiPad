@@ -60,6 +60,22 @@ Nessun blocco tecnico. Il progetto è bloccato solo dalle decisioni in attesa
 sopra: fino ad allora si può lavorare sui kernel della Fase 0, che non dipendono
 da nessuna di esse.
 
+### Anomalia rilevata nel punto di partenza
+
+`tests/test_latex_native.py::test_native_scanner_matches_python_reference`
+**fallisce già nella 2.3.0**, non per effetto della copia: l'acceleratore C++
+compilato (`core/_latex_native*.so`) non è allineato alla reference Python.
+È il primo esempio concreto del tipo di drift che il ledger e il differenziale
+devono intercettare: non va corretto in silenzio, va registrato e deciso
+(`divergenze.md`, classe C). Con il compilatore assente il test viene saltato,
+quindi il problema è invisibile a chi usa il fallback Python.
+
+Per riprodurre:
+
+```bash
+QT_QPA_PLATFORM=offscreen python -m pytest -q tests/test_latex_native.py
+```
+
 ---
 
 ## Registro delle sessioni
