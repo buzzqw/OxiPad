@@ -63,7 +63,8 @@ def test_random_index_matches_python(seed):
                  for _ in range(rng.randrange(1, 4))]
         python_sources = [_python_source(text) for text in texts]
         expected = LatexIndex(python_sources, None)
-        actual = rust.Index([(None, text) for text in texts], None).to_dict()
+        native = rust.Index([(None, text) for text in texts], None)
+        actual = native.to_dict()
 
         for field in ("definitions", "references", "duplicates", "unused",
                       "undefined", "sections", "custom_declarations",
@@ -77,7 +78,7 @@ def test_random_index_matches_python(seed):
         assert (actual["custom_command_completions"]
                 == list(expected.custom_command_completions)), texts
         assert actual["label_contexts"] == list(expected.label_contexts), texts
-        assert set(actual["document_words"]) == set(expected.document_words), texts
+        assert set(native.document_words()) == set(expected.document_words), texts
 
 
 def test_index_with_paths_and_bibliography(tmp_path):
@@ -95,14 +96,33 @@ def test_index_with_paths_and_bibliography(tmp_path):
         _python_source(chapter.read_text(encoding="utf-8"), chapter),
     ]
     expected = LatexIndex(python_sources, main)
-    actual = rust.Index(
+    native = rust.Index(
         [(str(main), main_text), (str(chapter), chapter.read_text(encoding="utf-8"))],
-        str(main)).to_dict()
+        str(main))
+    actual = native.to_dict()
 
     assert _normalise_items(actual["definitions"]) == _normalise_items(expected.definitions)
     assert set(actual["bibtex_keys"]) == set(expected.bibtex_keys)
-    assert actual["current_document_words"] if "current_document_words" in actual else True
-    native_current = rust.Index(
-        [(str(main), main_text), (str(chapter), chapter.read_text(encoding="utf-8"))],
-        str(main)).current_document_words(str(main))
-    assert set(native_current) == set(expected.current_document_words)
+    assert set(native.current_document_words(str(main))) == set(
+        expected.current_document_words)
+
+
+def test_native_index_exposes_paths_and_reuses_the_cache(tmp_path):
+    from core.latex_index import get_latex_index
+
+    main = tmp_path / "main.tex"
+    chapter = tmp_path / "chapter.tex"
+    main.write_text("\\documentclass{article}\\input{chapter}\n", encoding="utf-8")
+    chapter.write_text("\\section{Cap}\\label{sec:cap}\n", encoding="utf-8")
+
+    index = get_latex_index(main.read_text(encoding="utf-8"), main)
+    assert index is get_latex_index(main.read_text(encoding="utf-8"), main)
+    paths = {source.path for source in index.sources if source.path is not None}
+    for field in ("definitions", "references", "sections",
+                  "custom_declarations", "citation_occurrences"):
+        for item in getattr(index, field):
+            if "file" in item:
+                assert isinstance(item["file"], Path), (field, item)
+                assert item["file"] in paths, (field, item)
+    assert all(isinstance(issue.get("file", main), Path)
+               for issue in index.balance_issues)

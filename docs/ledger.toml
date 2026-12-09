@@ -114,7 +114,7 @@ state = "todo"
 requirements = ["P6"]
 tests = ["tests/test_latex_index.py", "tests/test_latex_project.py"]
 divergences = []
-notes = "Obiettivo: < 5 ms su un file di un progetto da 4."
+notes = "Cablato in core/latex_index.py con _from_native e fallback; cache per revisione ancora Python. Obiettivo: < 5 ms su un file di un progetto da 4."
 
 
 [[feature]]

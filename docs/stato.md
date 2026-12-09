@@ -411,8 +411,16 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
   documenti casuali multi-sorgente più un progetto con file e bibliografia;
   confronto di tutte le collezioni. Le parole sono confrontate come insiemi:
   l'ordine di Python dipende dall'hash della `set`, non è un contratto.
-- **Non ancora cablato** in `core/latex_index.py`: la cache per revisione e la
-  costruzione degli `IndexedSource` restano Python. È il passo successivo.
+- **Cablato** in `core/latex_index.py` come ramo nativo con fallback:
+  `LatexIndex._from_native` costruisce lo snapshot dal binding senza `_build`,
+  converte i `file` negli oggetti `Path` delle sorgenti e delega
+  `document_words`/`current_document_words`/`balance_issues`. La cache per
+  revisione, l'invalidazione e la costruzione degli `IndexedSource` restano
+  Python (impalcatura Fase 0).
+- Verifica: 57 test mirati verdi (`test_latex_index`, `test_latex_caches`,
+  `test_latex_checks`, `test_latex_checker_refactor`, differenziale), incluso
+  il contratto che ogni `file` sia un `Path` identico a quello della sorgente
+  e il riuso della cache.
 
 ---
 
@@ -561,3 +569,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | `pq-syntax`: aggiunti i metadati delle 12 lingue (estensioni, display, commenti) e il lookup case-insensitive; differenziale portato a 4 test verdi. |
 | 2026-12-09 | U0 sintassi: generatore e fixture dei 12 lexer Pygments (759 regole match, 119 include), post-filtri e pattern non supportati; corretto il falso POSIX di `python_compat`. |
 | 2026-12-09 | Ottimizzazioni: `is_in_math_mode` non usa piu' `byte_at` per iterazione (O(n) invece di O(n^2)); `label_contexts` mappa carattere->byte in una passata per sorgente. |
+| 2026-12-09 | Cablato l'indice Rust in `core/latex_index.py` con `_from_native` e fallback; file come `Path`, document_words/balance nativi, cache Python invariata. 57 test mirati verdi. |

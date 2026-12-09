@@ -27,6 +27,12 @@ from core.latex_project import (
 )
 from core.latex_tokenizer import DocumentSpans, scan_bib_entries, scan_document
 
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python build below.
+    from core import pq_latex_native as _native
+except (ImportError, OSError):
+    _native = None
+
 _WORD_RE = re.compile(r"(?u)[\w\\]{2,}")
 
 _SECTION_LEVELS = {
@@ -108,6 +114,8 @@ class LatexIndex:
         # all'autocomplete): vedi le property document_words/current_document_words.
         self._all_words: tuple[str, ...] | None = None
         self._current_words: tuple[str, ...] | None = None
+        self._native = None
+        self._native_paths: dict[str, Path] = {}
 
         self._build()
         # Freeze the published collections.  A worker may still hold an older
@@ -123,6 +131,64 @@ class LatexIndex:
                 "packages", "custom_environments", "hypertargets",
                 "citation_references", "bibtex_keys", "labels"):
             setattr(self, name, frozenset(getattr(self, name)))
+
+    @classmethod
+    def _from_native(cls, sources: list[IndexedSource], current_path: Path | None,
+                     native) -> "LatexIndex":
+        """Build the snapshot from the Rust index without rescanning sources."""
+        self = cls.__new__(cls)
+        self.sources = tuple(sources)
+        self.current_path = current_path
+        self._by_path = {source.path: source for source in sources
+                         if source.path is not None}
+        self._native = native
+        self._native_paths = {str(source.path): source.path for source in sources
+                              if source.path is not None}
+        data = native.to_dict()
+
+        def items(name: str) -> list[dict]:
+            result = []
+            for item in data.get(name, []):
+                item = dict(item)
+                file = item.get("file")
+                if file is not None:
+                    item["file"] = self._native_paths.get(file, Path(file))
+                result.append(item)
+            return result
+
+        self.definitions = items("definitions")
+        self.references = items("references")
+        self.sections = items("sections")
+        self.custom_declarations = items("custom_declarations")
+        self.citation_occurrences = items("citation_occurrences")
+        self.duplicates = items("duplicates")
+        self.unused = items("unused")
+        self.undefined = items("undefined")
+        self.packages = set(data.get("packages", ()))
+        self.custom_environments = set(data.get("custom_environments", ()))
+        self.custom_commands = list(data.get("custom_commands", ()))
+        self.custom_command_completions = list(
+            data.get("custom_command_completions", ()))
+        self.hypertargets = set(data.get("hypertargets", ()))
+        self.citation_references = set(data.get("citation_references", ()))
+        self.bibtex_keys = set(data.get("bibtex_keys", ()))
+        self.labels = set(data.get("labels", ()))
+        self.label_contexts = [tuple(item) for item in data.get("label_contexts", ())]
+        self._balance_issues = None
+        self._all_words = None
+        self._current_words = None
+
+        for name in (
+                "sources", "definitions", "references", "sections",
+                "custom_declarations", "custom_command_completions",
+                "citation_occurrences", "label_contexts", "duplicates",
+                "unused", "undefined"):
+            setattr(self, name, tuple(getattr(self, name)))
+        for name in (
+                "packages", "custom_environments", "hypertargets",
+                "citation_references", "bibtex_keys", "labels"):
+            setattr(self, name, frozenset(getattr(self, name)))
+        return self
 
     @staticmethod
     def _scan_source(source: IndexedSource) -> SourceScan:
@@ -213,12 +279,17 @@ class LatexIndex:
 
     @property
     def document_words(self) -> tuple[str, ...]:
+        if self._native is not None:
+            return tuple(self._native.document_words())
         if self._all_words is None:
             self._compute_words()
         return self._all_words
 
     @property
     def current_document_words(self) -> tuple[str, ...]:
+        if self._native is not None:
+            current = str(self.current_path) if self.current_path is not None else None
+            return tuple(self._native.current_document_words(current))
         if self._current_words is None:
             self._compute_words()
         return self._current_words
@@ -280,7 +351,22 @@ class LatexIndex:
     @property
     def balance_issues(self) -> tuple[dict, ...]:
         if self._balance_issues is None:
-            self._balance_issues = tuple(self._compute_balance())
+            if self._native is not None:
+                from core.latex_checks import BalanceIssue, format_balance_issue
+
+                issues = []
+                for kind, environment, line, open_environment, open_line, file in (
+                        self._native.balance_issues()):
+                    issue = format_balance_issue(
+                        BalanceIssue(kind, environment, 0,
+                                     open_environment, None),
+                        line, open_line)
+                    if file is not None:
+                        issue["file"] = self._native_paths.get(file, Path(file))
+                    issues.append(issue)
+                self._balance_issues = tuple(issues)
+            else:
+                self._balance_issues = tuple(self._compute_balance())
         return self._balance_issues
 
     def _scan_referenced_bibliographies(self, source: IndexedSource,
@@ -521,7 +607,17 @@ def get_latex_index(text: str, tex_path: Path | None = None,
                 None, text, mask_latex_comments(text), _line_starts(text)
             ))
 
-        index = LatexIndex(sources, current)
+        if _native is not None:
+            try:
+                native = _native.Index(
+                    [(None if source.path is None else str(source.path),
+                      source.text) for source in sources],
+                    None if current is None else str(current))
+                index = LatexIndex._from_native(sources, current, native)
+            except (ValueError, RuntimeError):
+                index = LatexIndex(sources, current)
+        else:
+            index = LatexIndex(sources, current)
         _DEFAULT_ANALYSIS_CACHE.put_index(key, index)
         return index
 

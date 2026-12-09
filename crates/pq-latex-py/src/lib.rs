@@ -259,13 +259,13 @@ fn is_in_math_mode(py: Python<'_>, text: &str, position: usize) -> bool {
     py.detach(|| pq_latex::text::is_in_math_mode(text, position))
 }
 
-
 // ─── Shared analysis index ──────────────────────────────────────────────────
 
 use pq_latex::index::{AnnotationItem, IndexedSource, LatexIndex};
 
 fn path_item(path: &Option<PathBuf>) -> Option<String> {
-    path.as_ref().map(|path| path.to_string_lossy().into_owned())
+    path.as_ref()
+        .map(|path| path.to_string_lossy().into_owned())
 }
 
 fn annotation_dict(py: Python<'_>, item: &AnnotationItem) -> PyResult<Py<PyDict>> {
@@ -276,9 +276,21 @@ fn annotation_dict(py: Python<'_>, item: &AnnotationItem) -> PyResult<Py<PyDict>
     dict.set_item("end", item.end)?;
     dict.set_item("command_start", item.command_start)?;
     dict.set_item("line", item.line)?;
-    dict.set_item("file", path_item(&item.file))?;
+    if let Some(path) = path_item(&item.file) {
+        dict.set_item("file", path)?;
+    }
     Ok(dict.into())
 }
+
+/// `(kind, environment, line, open_environment, open_line, file)`.
+type BalanceRow = (
+    String,
+    String,
+    usize,
+    Option<String>,
+    Option<usize>,
+    Option<String>,
+);
 
 /// Temporary wrapper around the pure Rust index, for the Python oracle tests.
 #[pyclass(name = "Index")]
@@ -290,14 +302,19 @@ struct PyIndex {
 impl PyIndex {
     #[new]
     #[pyo3(signature = (sources, current=None))]
-    fn new(sources: Vec<(Option<String>, String)>, current: Option<String>) -> Self {
-        let sources = sources
-            .into_iter()
-            .map(|(path, text)| IndexedSource::new(path.map(PathBuf::from), text))
-            .collect();
-        Self {
-            inner: LatexIndex::build(sources, current.map(PathBuf::from)),
-        }
+    fn new(
+        py: Python<'_>,
+        sources: Vec<(Option<String>, String)>,
+        current: Option<String>,
+    ) -> Self {
+        let inner = py.detach(|| {
+            let sources = sources
+                .into_iter()
+                .map(|(path, text)| IndexedSource::new(path.map(PathBuf::from), text))
+                .collect();
+            LatexIndex::build(sources, current.map(PathBuf::from))
+        });
+        Self { inner }
     }
 
     fn to_dict(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
@@ -355,7 +372,9 @@ impl PyIndex {
                 dict.set_item("level", section.level)?;
                 dict.set_item("signature", &section.signature)?;
                 dict.set_item("icon", section.icon)?;
-                dict.set_item("file", path_item(&section.file))?;
+                if let Some(path) = path_item(&section.file) {
+                    dict.set_item("file", path)?;
+                }
                 Ok(dict.into())
             })
             .collect::<PyResult<Vec<Py<PyDict>>>>()?;
@@ -370,7 +389,9 @@ impl PyIndex {
                 dict.set_item("name", &declaration.name)?;
                 dict.set_item("kind", declaration.kind)?;
                 dict.set_item("line", declaration.line)?;
-                dict.set_item("file", path_item(&declaration.file))?;
+                if let Some(path) = path_item(&declaration.file) {
+                    dict.set_item("file", path)?;
+                }
                 dict.set_item("signature", &declaration.signature)?;
                 Ok(dict.into())
             })
@@ -386,7 +407,9 @@ impl PyIndex {
                 dict.set_item("key", &occurrence.key)?;
                 dict.set_item("line", occurrence.line)?;
                 dict.set_item("column", occurrence.column)?;
-                dict.set_item("file", path_item(&occurrence.file))?;
+                if let Some(path) = path_item(&occurrence.file) {
+                    dict.set_item("file", path)?;
+                }
                 Ok(dict.into())
             })
             .collect::<PyResult<Vec<Py<PyDict>>>>()?;
@@ -402,15 +425,20 @@ impl PyIndex {
             "custom_command_completions",
             &self.inner.custom_command_completions,
         )?;
-        dict.set_item("hypertargets", self.inner.hypertargets.iter().collect::<Vec<_>>())?;
+        dict.set_item(
+            "hypertargets",
+            self.inner.hypertargets.iter().collect::<Vec<_>>(),
+        )?;
         dict.set_item(
             "citation_references",
             self.inner.citation_references.iter().collect::<Vec<_>>(),
         )?;
-        dict.set_item("bibtex_keys", self.inner.bibtex_keys.iter().collect::<Vec<_>>())?;
+        dict.set_item(
+            "bibtex_keys",
+            self.inner.bibtex_keys.iter().collect::<Vec<_>>(),
+        )?;
         dict.set_item("labels", self.inner.labels.iter().collect::<Vec<_>>())?;
         dict.set_item("label_contexts", &self.inner.label_contexts)?;
-        dict.set_item("document_words", self.inner.document_words())?;
         Ok(dict.into())
     }
 
@@ -418,6 +446,30 @@ impl PyIndex {
     fn current_document_words(&self, current: Option<String>) -> Vec<String> {
         self.inner
             .current_document_words(current.as_deref().map(Path::new))
+    }
+
+    fn document_words(&self) -> Vec<String> {
+        self.inner.document_words()
+    }
+
+    /// `(kind, environment, line, open_environment, open_line, file)`.
+    fn balance_issues(&self) -> Vec<BalanceRow> {
+        let mut rows = Vec::new();
+        for source in &self.inner.sources {
+            for issue in pq_latex::checks::environment_balance(&source.code) {
+                rows.push((
+                    issue.kind.to_string(),
+                    issue.environment,
+                    source.line_for_offset(issue.offset),
+                    issue.open_environment,
+                    issue
+                        .open_offset
+                        .map(|offset| source.line_for_offset(offset)),
+                    path_item(&source.path),
+                ));
+            }
+        }
+        rows
     }
 }
 
