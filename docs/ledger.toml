@@ -17,6 +17,19 @@ tests = ["tests/test_latex_native.py", "tests/test_pq_latex_native.py"]
 divergences = ["DIV-009"]
 notes = "Kernel Rust (crates/pq-latex-lexer + pq-latex-py) integrato nel lexer Python. P5 misurato: 8,5 ms su 3 MB via binding, 7,1 ms core (soglia 15 ms). C++ 5,3 ms."
 
+
+[[feature]]
+id = "editor.syntax-style"
+title = "Stili e classificazione dei token di sintassi"
+area = "editor"
+source = ["editor/pygments_lexer.py"]
+crate = "pq-syntax"
+state = "done"
+requirements = ["P5"]
+tests = ["tests/test_pq_syntax_native.py"]
+divergences = []
+notes = "U1 del piano in docs/analisi/syntax-highlight.md: Style 0-16, nomi, chiavi tema, safe restart e classify Pygments. Il motore delle grammatiche resta todo in editor.syntax-highlight."
+
 [[feature]]
 id = "editor.syntax-highlight"
 title = "Highlighting del codice (Pygments sostituito)"
@@ -27,7 +40,7 @@ state = "todo"
 requirements = ["P2", "P5"]
 tests = ["tests/test_pygments_lexer.py"]
 divergences = []
-notes = "L'acceleratore C++ copre pochi linguaggi; il resto e' Pygments."
+notes = "Piano e U1 (stili) in docs/analisi/syntax-highlight.md. L'acceleratore C++ copre pochi linguaggi; il resto e' Pygments."
 
 [[feature]]
 id = "latex.parser"

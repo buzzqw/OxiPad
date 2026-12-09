@@ -577,6 +577,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pq-syntax"
+version = "0.1.0"
+
+[[package]]
+name = "pq-syntax-py"
+version = "0.1.0"
+dependencies = [
+ "pq-syntax",
+ "pyo3",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"

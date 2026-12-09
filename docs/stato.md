@@ -355,6 +355,22 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Sintassi: stili (`pq-syntax`, U1)
+
+- Primo crate del rimpiazzo Pygments (analisi in
+  `docs/analisi/syntax-highlight.md`): `Style` con gli ID QScintilla 0–16, nomi,
+  chiavi tema e `is_safe_restart`, più `classify` fedele alla gerarchia dei
+  token Pygments (inclusi i percorsi `Token.Comment` e gli alias
+  `Literal.Number`/`Literal.String`).
+- Binding temporaneo `core.pq_syntax_native`.
+- Differenziale `tests/test_pq_syntax_native.py` (3 test): tutti i tipi token
+  standard e dei 12 lexer, le mappe `_STYLE_NAMES`/`_STYLE_TO_TOKEN_KEY`, 1000
+  percorsi casuali. Il motore delle grammatiche resta da fare (U2+).
+- La decisione sul backend (interprete Pygments in Rust vs tree-sitter) è
+  proposta come D-16 e **non** è stata presa.
+
+---
+
 ## Indice condiviso (`pq-latex::index`)
 
 - `crates/pq-latex/src/index.rs`: port di `LatexIndex` in Rust puro. Costruisce
@@ -516,3 +532,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Checkpoint: committati e pushati `pq-search` (matcher+walker), `pq-latex-project`, label e checker tabellare/TikZ. Tutti i differenziali mirati verdi; prossimo passo l'indice condiviso. |
 | 2026-12-09 | Portate `latex_text` in `pq-latex::text` (ambienti aperti, conteggi, math mode), cablate con fallback; 32 differenziali + 16 test mirati verdi. |
 | 2026-12-09 | Portato `LatexIndex` in `pq-latex::index` (Rust puro) e aggiunto il differenziale su 20 seed multi-sorgente + progetto con bibliografia (21 test). Non ancora cablato nella cache Python. |
+| 2026-12-09 | Creato `pq-syntax` (U1): `Style` e `classify` identici a `editor/pygments_lexer.py`, verificati su tutti i tipi token Pygments, le mappe tema e 1000 percorsi casuali. |

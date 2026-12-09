@@ -1,0 +1,8 @@
+[package]
+name = "pq-syntax"
+version = "0.1.0"
+description = "Syntax highlighting styles ported from NotePadPQ's Pygments lexer."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
