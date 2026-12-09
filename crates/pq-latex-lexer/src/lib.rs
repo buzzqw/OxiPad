@@ -136,14 +136,26 @@ fn find_byte(text: &[u8], from: usize, to: usize, needle: u8) -> Option<usize> {
         .map(|p| p + from)
 }
 
-fn next_special(text: &[u8], from: usize, to: usize, set: &[u8]) -> Option<usize> {
+const fn stop_table() -> [bool; 256] {
+    let mut table = [false; 256];
+    let mut index = 0;
+    while index < STOP_BYTES.len() {
+        table[STOP_BYTES[index] as usize] = true;
+        index += 1;
+    }
+    table
+}
+
+static STOP_TABLE: [bool; 256] = stop_table();
+
+fn next_special(text: &[u8], from: usize, to: usize) -> Option<usize> {
     let to = to.min(text.len());
     if from >= to {
         return None;
     }
     text[from..to]
         .iter()
-        .position(|b| set.contains(b))
+        .position(|&b| STOP_TABLE[b as usize])
         .map(|p| p + from)
 }
 
@@ -177,20 +189,19 @@ fn parse_command(text: &[u8], pos: usize) -> Option<(usize, &str)> {
 }
 
 /// Mimic Python's `decode('ascii', 'ignore')`: drop non-ASCII bytes.
-fn ascii_name(raw: &[u8]) -> String {
-    raw.iter()
-        .filter(|b| b.is_ascii())
-        .map(|&b| b as char)
-        .collect()
+
+/// `\begin{name}` / `\end{name}` token, classified once for math/verbatim.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EnvironmentKind {
+    Math,
+    Verbatim,
 }
 
-/// `\begin{name}` / `\end{name}` token, for math or verbatim environments.
-fn environment_token(
+fn environment_token_any(
     text: &[u8],
     pos: usize,
     command: Option<(usize, &str)>,
-    verbatim: bool,
-) -> Option<(usize, bool, String)> {
+) -> Option<(usize, bool, String, EnvironmentKind)> {
     let (cmd_end, cmd_name) = match command {
         Some(c) => c,
         None => parse_command(text, pos)?,
@@ -203,26 +214,27 @@ fn environment_token(
     }
     let limit = (cmd_end + 1 + MAX_ENV_NAME_BYTES).min(text.len());
     let close = find_byte(text, cmd_end + 1, limit, B_RBRACE)?;
-    let mut name = ascii_name(&text[cmd_end + 1..close]);
-    if verbatim {
-        if !CommandTables::get().is_verbatim_env(&name) {
-            return None;
-        }
+    let raw_name = std::str::from_utf8(&text[cmd_end + 1..close]).ok()?;
+    let math_name = raw_name.trim_end_matches('*');
+    let (name, kind) = if CommandTables::get().is_math_env(math_name) {
+        (math_name, EnvironmentKind::Math)
+    } else if CommandTables::get().is_verbatim_env(raw_name) {
+        (raw_name, EnvironmentKind::Verbatim)
     } else {
-        name = name.trim_end_matches('*').to_string();
-        if !CommandTables::get().is_math_env(&name) {
-            return None;
-        }
-    }
-    Some((close + 1, cmd_name == "begin", name))
+        return None;
+    };
+    Some((close + 1, cmd_name == "begin", name.to_string(), kind))
 }
 
+/// Math environment token.
 fn math_environment_token(
     text: &[u8],
     pos: usize,
     command: Option<(usize, &str)>,
 ) -> Option<(usize, bool, String)> {
-    environment_token(text, pos, command, false)
+    environment_token_any(text, pos, command).and_then(|(after, begin, name, kind)| {
+        (kind == EnvironmentKind::Math).then_some((after, begin, name))
+    })
 }
 
 fn verbatim_environment_token(
@@ -230,7 +242,9 @@ fn verbatim_environment_token(
     pos: usize,
     command: Option<(usize, &str)>,
 ) -> Option<(usize, bool, String)> {
-    environment_token(text, pos, command, true)
+    environment_token_any(text, pos, command).and_then(|(after, begin, name, kind)| {
+        (kind == EnvironmentKind::Verbatim).then_some((after, begin, name))
+    })
 }
 
 /// Span of an inline `\verb|...|` (or `\verb*`), starting at the backslash.
@@ -460,7 +474,9 @@ pub fn style(text: &[u8], start: usize, end: usize, mode: Mode, envs: &[String])
     let mut envs: Vec<String> = envs.to_vec();
     let mut mode = mode;
     let mut last_cmd = "";
-    let mut checkpoints: Vec<Checkpoint> = Vec::new();
+    // Roughly one line every 64 bytes on real documents; reserving avoids
+    // repeated reallocations while collecting tens of thousands of lines.
+    let mut checkpoints: Vec<Checkpoint> = Vec::with_capacity((hard_end - safe) / 64 + 16);
     let tlen = length;
     let mut pos = safe;
 
@@ -511,21 +527,20 @@ pub fn style(text: &[u8], start: usize, end: usize, mode: Mode, envs: &[String])
                     continue;
                 }
                 let command = parse_command(text, pos);
-                if let Some((after, is_begin, name)) = math_environment_token(text, pos, command) {
-                    if is_begin {
-                        painter.paint(pos, after, S_MATH);
-                        mode = Mode::Environment;
-                        envs.push(name);
-                        pos = after;
-                        continue;
-                    }
-                }
-                if let Some((after, is_begin, name)) =
-                    verbatim_environment_token(text, pos, command)
+                if let Some((after, is_begin, name, kind)) =
+                    environment_token_any(text, pos, command)
                 {
                     if is_begin {
-                        painter.paint(pos, after, S_STRUCTURE);
-                        mode = Mode::Verbatim;
+                        match kind {
+                            EnvironmentKind::Math => {
+                                painter.paint(pos, after, S_MATH);
+                                mode = Mode::Environment;
+                            }
+                            EnvironmentKind::Verbatim => {
+                                painter.paint(pos, after, S_STRUCTURE);
+                                mode = Mode::Verbatim;
+                            }
+                        }
                         envs.push(name);
                         pos = after;
                         continue;
@@ -608,7 +623,7 @@ pub fn style(text: &[u8], start: usize, end: usize, mode: Mode, envs: &[String])
                 pos += 1;
                 continue;
             }
-            let stop = next_special(text, pos, hard_end, STOP_BYTES).unwrap_or(hard_end);
+            let stop = next_special(text, pos, hard_end).unwrap_or(hard_end);
             if stop > pos {
                 pos = stop;
                 last_cmd = "";
@@ -682,7 +697,7 @@ pub fn style(text: &[u8], start: usize, end: usize, mode: Mode, envs: &[String])
             pos += width;
             continue;
         }
-        let stop = next_special(text, pos, hard_end, STOP_BYTES).unwrap_or(hard_end);
+        let stop = next_special(text, pos, hard_end).unwrap_or(hard_end);
         if stop > pos {
             painter.paint(pos, stop, S_MATH);
             pos = stop;

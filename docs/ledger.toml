@@ -15,7 +15,7 @@ state = "done"
 requirements = ["P5"]
 tests = ["tests/test_latex_native.py", "tests/test_pq_latex_native.py"]
 divergences = ["DIV-009"]
-notes = "Kernel Rust (crates/pq-latex-lexer + pq-latex-py) integrato nel lexer Python. P5 misurato: 8,5 ms su 3 MB via binding, 7,1 ms core (soglia 15 ms). C++ 5,3 ms."
+notes = "Kernel Rust (crates/pq-latex-lexer + pq-latex-py) integrato nel lexer Python. P5 misurato: 8,5 ms su 3 MB via binding, 7,1 ms core; sui file reali OBSSv2 10,8 ms e SADE 13,7 ms (soglia 15 ms). C++ 5,3 ms."
 
 
 

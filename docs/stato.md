@@ -100,7 +100,12 @@ cargo run --release --example bench -p pq-latex-lexer -- MANUAL_IT.md
 | C++ (2.3.0) | 5,3 ms (565 MB/s) |
 | **Rust (port)** | **8,5 ms (354 MB/s)** via binding · **7,1 ms (422 MB/s)** core puro |
 
-Obiettivo `P5` (< 15 ms per 3 MB): **raggiunto**.
+Obiettivo `P5` (< 15 ms per 3 MB): **raggiunto**. Sui file reali del
+maintainer, con il benchmark core (`examples/bench`, chunk 256 KB):
+**OBSSv2.tex 10,8 ms**, **SADE.tex 13,7 ms** (best of 5). Le due
+ottimizzazioni decisive: tabella `[bool; 256]` per i byte speciali (da 15,2 a
+10,8 ms) e classificazione unica math/verbatim di ogni `\begin` senza
+allocazioni per gli ambienti non rilevanti.
 L'ottimizzazione decisiva è stata unire in una sola passata la ricerca del
 "carattere speciale" e del newline (prima erano due scansioni della stessa
 porzione: 35 ms → 7 ms).
@@ -577,3 +582,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Ottimizzazioni: `is_in_math_mode` non usa piu' `byte_at` per iterazione (O(n) invece di O(n^2)); `label_contexts` mappa carattere->byte in una passata per sorgente. |
 | 2026-12-09 | Cablato l'indice Rust in `core/latex_index.py` con `_from_native` e fallback; file come `Path`, document_words/balance nativi, cache Python invariata. 57 test mirati verdi. |
 | 2026-12-09 | Eliminate due quadratiche: `char_at` per comando in `scan_document`/`iter_command_calls` (2.575->17,7 ms su 3 MB) e ricerche lineari nei label. Indice ibrido 247 ms vs 291 ms; build Rust 123 ms. |
+| 2026-12-09 | P5 verificato sui file reali: OBSSv2 10,8 ms e SADE 13,7 ms (soglia 15). Lookup table per i byte speciali e parsing unico degli ambienti; 58 test lexer/differenziali verdi. |
