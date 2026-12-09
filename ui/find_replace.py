@@ -54,7 +54,7 @@ from PyQt6.QtWidgets import (
 
 from core.file_manager import FileManager
 from core.qt_thread import SafeQThread
-from core.text_search import literal_search_source
+from core.text_search import literal_search_source, regex_subn
 
 try:
     # Rust kernel (Fase 0 port).  Falls back to the Python implementation for
@@ -470,7 +470,7 @@ class _ReplaceInFilesWorker(QObject):
                     text, encoding, has_bom, source_digest = _source_file_for_replace(fpath)
                 except Exception:
                     continue
-                new_text, count = self._pattern.subn(self._replace_text, text)
+                new_text, count = regex_subn(self._pattern, self._replace_text, text)
                 if count > 0:
                     # Keep the source text to refuse a stale overwrite after confirmation.
                     files_to_modify.append(
@@ -2986,7 +2986,7 @@ ESEMPI
             return
         try:
             content, encoding, has_bom, source_digest = _source_file_for_replace(fpath)
-            new_content, count = pattern.subn(replace_text, content)
+            new_content, count = regex_subn(pattern, replace_text, content)
             if count == 0:
                 return
             if not self._confirm_file_replacement(count, 1):

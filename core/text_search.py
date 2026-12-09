@@ -118,3 +118,30 @@ def literal_search_pattern(
     if whole_word:
         source = rf"\b(?:{source})\b"
     return re.compile(source, 0 if case_sensitive else re.IGNORECASE)
+
+
+def regex_subn(pattern: re.Pattern[str], replacement: str, text: str) -> tuple[str, int]:
+    """Sostituisce tutte le occorrenze come ``pattern.subn``.
+
+    Preferisce il kernel Rust quando il costrutto è supportato; in caso
+    contrario torna a ``re.subn``.  Il contratto è quello di Python: template
+    di sostituzione (``\\1``, ``\\g<name>``, ``\\\\``) e conteggio dei match
+    non sovrapposti.
+    """
+    if _native is not None:
+        try:
+            # Il motore "fancy" e' piu' lento di ``re`` su pattern comuni come
+            # ``\b\w+\b``: finche' non e' ottimizzato, la sostituzione resta
+            # in Python per quei costrutti.
+            if _native.classify(pattern.pattern)[0] != "linear":
+                return pattern.subn(replacement, text)
+            return _native.sub(
+                pattern.pattern,
+                replacement,
+                text,
+                bool(pattern.flags & re.IGNORECASE),
+                bool(pattern.flags & re.MULTILINE),
+            )
+        except (AttributeError, TypeError, ValueError):
+            pass
+    return pattern.subn(replacement, text)

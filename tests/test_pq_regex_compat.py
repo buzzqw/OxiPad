@@ -119,3 +119,73 @@ def test_unsupported_constructs_are_reported_not_silent():
     for pattern in [r"(?(1)a|b)", r"a*+", r"(?a)x"]:
         with pytest.raises(ValueError):
             rust.classify(pattern)
+
+
+def test_helper_subn_matches_python_on_manual_replacements():
+    from core.text_search import regex_subn
+
+    for example in _examples():
+        if example["kind"] != "find_replace" or example["replacement"] is None:
+            continue
+        pattern = re.compile(example["pattern"])
+        for text in CORPUS:
+            try:
+                expected = pattern.subn(example["replacement"], text)
+            except re.error:
+                continue
+            assert regex_subn(pattern, example["replacement"], text) == expected, (
+                example["pattern"], example["replacement"], text)
+
+
+def test_helper_subn_supports_templates_and_named_groups():
+    from core.text_search import regex_subn
+
+    pattern = re.compile(r"(?P<word>\w+)-(\d+)")
+    assert regex_subn(pattern, r"\g<word>/\2", "abc-12") == ("abc/12", 1)
+    assert regex_subn(pattern, r"[\g<word>]", "abc-12") == ("[abc]", 1)
+    assert regex_subn(re.compile("x"), r"\n", "x") == ("\n", 1)
+
+
+def test_helper_subn_falls_back_for_python_only_construct():
+    from core.text_search import regex_subn
+
+    pattern = re.compile(r"(?a)needle")
+    assert regex_subn(pattern, "done", "needle needle") == ("done done", 2)
+
+
+def test_helper_subn_uses_native_kernel(monkeypatch):
+    from core import text_search
+
+    calls = []
+
+    class Native:
+        @staticmethod
+        def classify(pattern):
+            return ("linear", pattern)
+
+        @staticmethod
+        def sub(pattern, replacement, text, case_insensitive, multiline):
+            calls.append((pattern, replacement, text, case_insensitive, multiline))
+            return "kernel", 1
+
+    monkeypatch.setattr(text_search, "_native", Native())
+    assert text_search.regex_subn(
+        re.compile("needle", re.IGNORECASE | re.MULTILINE), "x", "needle") == ("kernel", 1)
+    assert calls == [("needle", "x", "needle", True, True)]
+
+
+def test_helper_subn_keeps_python_for_fancy_engine(monkeypatch):
+    from core import text_search
+
+    class Native:
+        @staticmethod
+        def classify(pattern):
+            return ("fancy", pattern)
+
+        @staticmethod
+        def sub(*_args):
+            raise AssertionError("fancy patterns must stay on Python re")
+
+    monkeypatch.setattr(text_search, "_native", Native())
+    pattern = re.compile(r"\b\w+\b")
+    assert text_search.regex_subn(pattern, "X", "two words") == ("X X", 2)

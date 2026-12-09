@@ -31,6 +31,7 @@ Ultimo lavoro completato e pushato:
 | Quickfix ChkTeX | `pq-latex::quickfix` | port, differenziale verde |
 | Diagnostiche dai log | `pq-build::diagnostics` | port, differenziale verde |
 | EOL | `pq-encoding` | port, differenziale verde |
+| Replace Find/Replace | `pq-regex::python_compat` | port, UI cablata, fallback |
 | Wheel self-contained | `tools/build_wheel.py` | Linux verificato, CI 3 OS pronta |
 | P2 (proxy) | `tools/bench/bench_typing.py` | p99 9,42 ms su 1 MB |
 
@@ -83,9 +84,8 @@ Lavoro kernel rimasto per la Fase 0:
    dietro `NOTEPADPQ_RUST_SYNTAX=1` e spento: le regole fancy-regex
    riscansiono il testo su finestre grandi. Restano Haskell, Elixir e TOML.
 2. **Offset byte/char/UTF-16 e multicursore** (P4): non iniziato.
-3. **Replace di Find/Replace**: `python_compat.sub` esiste ma la UI usa ancora `re`.
-4. **Encoding probabilistico**: `chardet` resta Python (D-15).
-5. **Progetto/config**: root e inclusi hanno il crate ma la cache è Python;
+3. **Encoding probabilistico**: `chardet` resta Python (D-15).
+4. **Progetto/config**: root e inclusi hanno il crate ma la cache è Python;
    `pq-config` non è cablato (D-01).
 
 Corpus reale: `OBSSv2.tex` indice 91 ms (620 sezioni, 508 label, 0 errori di
@@ -715,3 +715,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Harness P2 `bench_typing.py` su 1 MB: p50 5,86 ms, p99 9,42 ms (proxy evento→restyle, offscreen). |
 | 2026-12-09 | Wheel self-contained Linux: 10 moduli nativi, installato in venv pulito senza deps; workflow 3 OS pronto. |
 | 2026-12-09 | Decisione D-04: desktop-first con gpui-kit/GPUI (Apache-2.0); ADR-0006 accettata, ADR-0003 superato. |
+| 2026-12-09 | Cablato il Replace su file intero a `python_compat.sub` via `core.text_search.regex_subn`: pattern lineari sul kernel (`\d+` 3,8x, `\s+` 1,6x), pattern fancy in Python per non regredire (`\b\w+\b` 3,3x più lento); 57 differenziali + 86 test replace/search verdi. |
