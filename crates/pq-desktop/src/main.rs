@@ -19,7 +19,7 @@ use iced::widget::{
 };
 use iced::{Background, Border, Color, Element, Font, Length, Padding, Task, Theme};
 use pq_editor_view::{EditorView, Message as EditorMsg};
-use pq_ui_model::{Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
+use pq_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use serde::Deserialize;
 
 mod icons;
@@ -97,6 +97,7 @@ enum Msg {
     PaletteRun(String),
     PaletteClose,
     OpenPicked(Vec<PathBuf>),
+    ResolveClose(CloseReply),
     Nothing,
 }
 
@@ -122,6 +123,7 @@ struct State {
     palette_open: bool,
     palette_query: String,
     palette_selection: usize,
+    confirm_close: Option<TabId>,
 }
 
 fn light_icon(bytes: &[u8]) -> Option<image::Handle> {
@@ -155,6 +157,7 @@ impl State {
             palette_open: false,
             palette_query: String::new(),
             palette_selection: 0,
+            confirm_close: None,
             icon_handles: icons::ENTRIES
                 .iter()
                 .filter_map(|(key, index)| {
@@ -206,7 +209,12 @@ impl State {
                     self.documents.remove(&tab);
                     self.doc_stats.remove(&tab);
                 }
-                _ => {}
+                Event::ConfirmClose { tab } => {
+                    self.confirm_close = Some(tab);
+                }
+                Event::CloseFinished { .. } => {
+                    self.confirm_close = None;
+                }
             }
         }
     }
@@ -308,7 +316,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::CloseTab(id) => {
             state.close(Command::CloseTab {
                 tab: id,
-                unsaved: UnsavedPolicy::Discard,
+                unsaved: UnsavedPolicy::Ask,
             });
             state.close_menus();
         }
@@ -415,6 +423,12 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 return view.update(message).map(Msg::EditorView);
             }
         }
+        Msg::ResolveClose(reply) => {
+            if let Some(tab) = state.confirm_close.take() {
+                let events = state.model.apply(Command::ResolveClose { tab, reply });
+                state.handle_events(events);
+            }
+        }
         Msg::OpenPicked(paths) => {
             if !paths.is_empty() {
                 let events = state.model.apply(Command::OpenPaths(paths));
@@ -442,6 +456,9 @@ fn view(state: &State) -> Element<'_, Msg> {
     }
     if state.palette_open {
         root = root.push(palette_overlay(state));
+    }
+    if state.confirm_close.is_some() {
+        root = root.push(confirm_overlay());
     }
     root.into()
 }
@@ -580,7 +597,7 @@ fn run_action(state: &mut State, label: &str) -> Task<Msg> {
             if let Some(tab) = state.active() {
                 state.close(Command::CloseTab {
                     tab,
-                    unsaved: UnsavedPolicy::Discard,
+                    unsaved: UnsavedPolicy::Ask,
                 });
             }
             state.close_menus();
@@ -589,14 +606,14 @@ fn run_action(state: &mut State, label: &str) -> Task<Msg> {
             if let Some(keep) = state.active() {
                 state.close(Command::CloseOthers {
                     keep,
-                    unsaved: UnsavedPolicy::Discard,
+                    unsaved: UnsavedPolicy::Ask,
                 });
             }
             state.close_menus();
         }
         "Close All" => {
             state.close(Command::CloseAll {
-                unsaved: UnsavedPolicy::Discard,
+                unsaved: UnsavedPolicy::Ask,
             });
             state.close_menus();
         }
@@ -620,6 +637,61 @@ async fn open_dialog() -> Vec<PathBuf> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn confirm_overlay() -> Element<'static, Msg> {
+    let discard = mouse_area(
+        container(text("Discard").size(13))
+            .padding(Padding::from([6.0, 16.0]))
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color::from_rgb(0.45, 0.20, 0.20))),
+                border: Border {
+                    color: Color::from_rgb(0.60, 0.28, 0.28),
+                    width: 1.0,
+                    radius: 3.0.into(),
+                },
+                ..Default::default()
+            }),
+    )
+    .on_press(Msg::ResolveClose(CloseReply::Discard));
+    let cancel = mouse_area(
+        container(text("Cancel").size(13))
+            .padding(Padding::from([6.0, 16.0]))
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color::from_rgb(0.18, 0.20, 0.24))),
+                border: Border {
+                    color: Color::from_rgb(0.30, 0.32, 0.36),
+                    width: 1.0,
+                    radius: 3.0.into(),
+                },
+                ..Default::default()
+            }),
+    )
+    .on_press(Msg::ResolveClose(CloseReply::Cancel));
+    let panel = container(
+        column![
+            text("Chiudere il documento senza salvare?").size(15),
+            row![discard, cancel].spacing(8),
+        ]
+        .spacing(14),
+    )
+    .width(Length::Fixed(380.0))
+    .padding(Padding::from(16))
+    .style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgb(0.14, 0.16, 0.20))),
+        border: Border {
+            color: Color::from_rgb(0.30, 0.32, 0.36),
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
 }
 
 fn filtered_actions(state: &State) -> Vec<&ActionItem> {

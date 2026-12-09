@@ -41,6 +41,7 @@ Ultimo lavoro completato e pushato:
 | UI: palette e scorciatoie | `crates/pq-desktop` | Ctrl+Shift+P, Ctrl+N/W/Q/Tab, tab con × |
 | UI: apertura file | `crates/pq-desktop` | dialogo nativo `rfd` + CLI |
 | UI: toolbar | `crates/pq-desktop` | icone reali schiarite per tema scuro |
+| UI: chiusura sicura | `crates/pq-desktop` | modale Discard/Cancel su tab modificato |
 | Benchmark UI | `tools/bench/frameworks/` | iced 60 fps vs GPUI ~20 fps (software) |
 | Fallback Python senza kernel | `PQ_DISABLE_NATIVE=1` | suite completa verde in CI |
 | Baseline anti-regressione | `tools/bench/regression.py` | rapporti nativo/Python, soglia +5% |
@@ -757,3 +758,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Checkpoint UI: guscio iced con menubar 2.3.0 (494 voci, icone reali), palette Ctrl+Shift+P, tab con ×, scorciatoie Ctrl+N/W/Q/Tab, statusbar con righe/byte, viewport mmap fino a 4 GB. Suite 1767 nativo / 991 fallback. |
 | 2026-12-09 | Apertura file da dialogo nativo (`rfd`, xdg-portal) oltre che da CLI; i file aperti passano da `pq-ui-model` e dal viewport/text_editor. |
 | 2026-12-09 | Toolbar con icone reali, schiarite a runtime per il tema scuro; titolo finestra dinamico con `*`; palette con scorciatoie allineate. |
+| 2026-12-09 | Chiusura protetta: `ConfirmClose` di pq-ui-model collegato a una modale Discard/Cancel; nessun tab modificato viene piu` scartato in silenzio. |
