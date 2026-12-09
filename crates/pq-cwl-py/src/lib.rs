@@ -211,20 +211,6 @@ fn model_from_py(value: &Bound<'_, PyAny>) -> PyResult<CwlModel> {
     })
 }
 
-/// Opaque, ready-to-query native model cached by `CWLModel`.
-#[pyclass(module = "pq_cwl_native")]
-struct NativeModel {
-    model: CwlModel,
-}
-
-/// Build the queryable native model once from a Python `CWLModel`.
-#[pyfunction]
-fn build_model(value: &Bound<'_, PyAny>) -> PyResult<NativeModel> {
-    Ok(NativeModel {
-        model: model_from_py(value)?,
-    })
-}
-
 /// Parse one CWL text into the same fields as the Python `CWLPackage`.
 #[pyfunction]
 #[pyo3(signature = (text, package = "", source = None))]
@@ -242,12 +228,12 @@ fn parse_cwl(
 #[pyfunction]
 fn commands_for(
     py: Python<'_>,
-    model: PyRef<'_, NativeModel>,
+    model: &Bound<'_, PyAny>,
     packages: Vec<String>,
 ) -> PyResult<Vec<Py<PyDict>>> {
+    let model = model_from_py(model)?;
     let wanted: Vec<&str> = packages.iter().map(String::as_str).collect();
     model
-        .model
         .commands_for(&wanted)
         .iter()
         .map(|command| Ok(command_to_py(py, command)?.unbind()))
@@ -258,12 +244,12 @@ fn commands_for(
 #[pyfunction]
 fn environments_for(
     py: Python<'_>,
-    model: PyRef<'_, NativeModel>,
+    model: &Bound<'_, PyAny>,
     packages: Vec<String>,
 ) -> PyResult<Vec<Py<PyDict>>> {
+    let model = model_from_py(model)?;
     let wanted: Vec<&str> = packages.iter().map(String::as_str).collect();
     model
-        .model
         .environments_for(&wanted)
         .iter()
         .map(|environment| Ok(environment_to_py(py, environment)?.unbind()))
@@ -273,18 +259,17 @@ fn environments_for(
 /// Optional argument names and `#keyvals` hints for a command.
 #[pyfunction]
 fn option_candidates_for(
-    model: PyRef<'_, NativeModel>,
+    model: &Bound<'_, PyAny>,
     command: &str,
     packages: Vec<String>,
 ) -> PyResult<Vec<String>> {
+    let model = model_from_py(model)?;
     let wanted: Vec<&str> = packages.iter().map(String::as_str).collect();
-    Ok(model.model.option_candidates_for(command, &wanted))
+    Ok(model.option_candidates_for(command, &wanted))
 }
 
 #[pymodule]
 fn pq_cwl_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<NativeModel>()?;
-    m.add_function(wrap_pyfunction!(build_model, m)?)?;
     m.add_function(wrap_pyfunction!(parse_cwl, m)?)?;
     m.add_function(wrap_pyfunction!(commands_for, m)?)?;
     m.add_function(wrap_pyfunction!(environments_for, m)?)?;
