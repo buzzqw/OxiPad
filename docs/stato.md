@@ -1,6 +1,6 @@
 # Stato del progetto
 
-> Aggiornato: **2026-12-09** (sessione 6: UI iced, viewport file grandi, palette, 11 lingue Rust, G0 Linux chiuso).
+> Aggiornato: **2026-12-09** (sessione 7: OxiPad, full Rust, pq-text/pq-editor, encoding/config Rust).
 > Questo file è la memoria tra una sessione e l'altra: all'inizio di ogni
 > sessione si legge, alla fine si aggiorna. Il prossimo agente riparte da qui.
 
@@ -17,7 +17,7 @@ build e la ricerca su disco di Find in Files (`pq-search`, walking e matcher).
 Il rilevamento encoding e' ora in Rust (`encoding_rs` + `chardetng`) con
 `needs_review` sui casi ambigui; `chardet` resta solo come oracolo nei test.
 
-### Checkpoint 2026-12-09 (commit `6bab6be`)
+### Checkpoint 2026-12-09 (commit `3368908`)
 
 Ultimo lavoro completato e pushato:
 
@@ -40,6 +40,9 @@ Ultimo lavoro completato e pushato:
 | UI: guscio U3 | `crates/pq-desktop` | iced 0.14, menubar 2.3.0 (13 menu, 494 voci, icone reali), tab/statusbar |
 | UI: viewport U5 | `pq-editor-view` | mmap, 100k righe/4 GB, sola lettura |
 | Buffer Rust | `pq-text` | piece table, offset, undo, 10k cursori <16 ms |
+| Encoding Rust | `pq-encoding` | BOM/UTF-8/chardetng, encode con BOM |
+| Config TOML | `pq-config` | schema 1 + import QSettings |
+| Sessione | `pq-session` | parser read-only + tab ripristinati |
 | UI: editor OxiPad | `pq-editor` | canvas editabile, encoding preservato, Find in file |
 | UI: palette e scorciatoie | `crates/pq-desktop` | Ctrl+Shift+P, Ctrl+N/W/Q/Tab, tab con × |
 | UI: apertura file | `crates/pq-desktop` | dialogo nativo `rfd` + CLI |
@@ -68,9 +71,9 @@ stili), U3 (guscio iced con menubar reale, icone, tab e statusbar) e U5
 (viewport mmap per file grandi) sono fatti. La palette (U7) c'è con le 193
 azioni e le scorciatoie globali.
 
-Prossimo passo naturale: U6 (editing a cursore singolo e highlight nel
-viewport), U7 (keymap/palette completa) e poi i pannelli. Il gate G0 Linux è
-chiuso; restano le decisioni D-01/D-03/D-15 per config, buffer e encoding.
+OxiPad usa il core Rust per buffer, editor, encoding, config e sessione.
+Prossimi passi: syntax highlighting nell'editor, pannelli/plugin WASM firmati,
+salvataggio sessione/layout, poi rename `pq-* → oxi-*` e rimozione Python.
 
 ### Wheel self-contained
 
@@ -778,3 +781,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | OxiPad apre file non UTF-8 con `pq-encoding` (detection Rust) e li mostra in sola lettura; UTF-8 resta mmap/editabile. |
 | 2026-12-09 | OxiPad salva preservando l'encoding (encode_text in pq-encoding): Latin-1 modificato e riscritto in Latin-1, BOM/UTF-16/32 round-trip testati. Statusbar con cursore reale. |
 | 2026-12-09 | Find in file (Ctrl+F) in OxiPad: 687 occorrenze su OBSSv2, selezione e scroll alla prima; Invio/Shift+Invio, Esc. |
+| 2026-12-09 | Checkpoint OxiPad: core Rust `pq-text`/`pq-editor`/`pq-encoding`/`pq-config`/`pq-session`; editor canvas editabile, file grandi mmap, encoding preservato, Find, menu/toolbar/palette. Rust workspace verde, Python 1767/991, ledger 31 voci. |
