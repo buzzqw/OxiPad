@@ -17,6 +17,12 @@ import re
 import unicodedata
 from functools import lru_cache
 
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python implementation.
+    from core import pq_regex_native as _native
+except (ImportError, OSError):
+    _native = None
+
 # Gruppi di caratteri considerati equivalenti in una ricerca letterale.
 _CHARACTER_GROUPS = (
     "'’‘‛′",                    # apostrofo ASCII e tipografico
@@ -50,6 +56,8 @@ def fold_typography(text: str) -> str:
 
     La sostituzione è uno-a-uno, quindi la lunghezza della stringa non cambia.
     """
+    if _native is not None:
+        return _native.fold_typography(text)
     return text.translate(_FOLD)
 
 
@@ -60,6 +68,8 @@ def literal_search_source(query: str) -> str:
     Il sorgente usa soltanto costrutti supportati sia da :mod:`re` sia dal
     motore C++11 di QScintilla: classi di caratteri e gruppi non catturanti.
     """
+    if _native is not None:
+        return _native.literal_search_source(query)
     normalized = unicodedata.normalize("NFC", query)
     pieces: list[str] = []
     index = 0

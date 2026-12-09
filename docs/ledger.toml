@@ -137,11 +137,11 @@ title = "Ricerca e sostituzione con sintassi Python re"
 area = "editor"
 source = ["core/safe_regex.py", "core/text_search.py", "ui/find_replace.py"]
 crate = "pq-regex"
-state = "todo"
+state = "port"
 requirements = ["P7", "S1"]
-tests = ["tests/test_non_latex_replace_unicode.py", "tests/test_find_in_files_search.py"]
+tests = ["tests/test_non_latex_replace_unicode.py", "tests/test_find_in_files_search.py", "tests/test_pq_regex_native.py"]
 divergences = []
-notes = "Ogni esempio del §18 del manuale va nel corpus."
+notes = "Portati safe_regex e text_search nel kernel pq-regex. Resta la compatibilita' della sintassi re (sostituzioni, lookaround) e il §18 del manuale come corpus."
 
 [[feature]]
 id = "encoding.detect"

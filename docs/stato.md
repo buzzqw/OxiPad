@@ -111,13 +111,20 @@ porzione: 35 ms → 7 ms).
   casuali confrontati con il regex Python. I test comportamentali esistenti
   (`tests/test_non_latex_replace_unicode.py`, 36 test) passano con il kernel.
 
+#### `core/text_search.py` (portato)
+
+- `crates/pq-regex/src/text_search.rs`: `fold_typography` e
+  `literal_search_source` (NFC/NFD con `unicode-normalization`, `re.escape`
+  fedele al Python 3.7+). Esposti da `core.pq_regex_native`.
+- `core/text_search.py` preferisce il kernel; `lru_cache` e fallback invariati.
+- Differenziale: corpus di 40 query + 400 query casuali identiche al Python;
+  `tests/test_toolbar_quick_search.py` (16 test) verde col kernel attivo.
+
 ### Cosa resta di `pq-regex`
 
-`core/text_search.py` (ricerca letterale tollerante alle varianti tipografiche,
-normalizzazione NFC/NFD) e la compatibilità della sintassi `re` per
-ricerca/sostituzione. Richiedono i crate `unicode-normalization` e una tabella
-di traduzione dei costrutti (`\1`, `\g<1>`, `(?P<nome>)`, `\Z`), con il §18 del
-manuale come corpus.
+La compatibilità della sintassi `re` per ricerca/sostituzione (`\1`, `\g<1>`,
+`(?P<nome>)`, `\Z`, lookaround) con il §18 del manuale come corpus, e il
+collegamento alla ricerca su disco.
 
 ---
 
@@ -170,3 +177,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Sbloccata la rete cargo (CA del proxy); creato il workspace Rust; portato il lexer LaTeX con binding PyO3; integrazione nel lexer Python; test differenziali (60) e suite completa (910) verdi; benchmark: Rust 11,5x più veloce del Python, 9x più lento del C++ (ottimizzazione in corso) |
 | 2026-12-09 | Ottimizzato il core (una sola passata per speciali+newline): 35,3 ms → 7,1 ms su 3 MB. P5 raggiunto (8,5 ms via binding, soglia 15 ms). 60 test differenziali verdi. Ledger `latex.lexer` → `done`. Clippy e fmt puliti |
 | 2026-12-09 | Portata la guardia ReDoS (`pq-regex` + `pq-regex-py`), integrata in `core/safe_regex.py` con fallback; differenziale su 2000 pattern casuali e corpus: identico al Python; 36 test UI esistenti verdi |
+| 2026-12-09 | Portato `core/text_search.py` (varianti tipografiche + NFC/NFD) nel kernel `pq-regex`, integrato con fallback; differenziale su corpus e 400 query casuali identico al Python; 16 test della quick search verdi |
