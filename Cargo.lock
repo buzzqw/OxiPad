@@ -2860,6 +2860,7 @@ dependencies = [
  "iced",
  "image",
  "pq-editor-view",
+ "pq-session",
  "pq-ui-model",
  "rfd",
  "serde",

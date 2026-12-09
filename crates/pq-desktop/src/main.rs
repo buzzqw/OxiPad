@@ -129,6 +129,13 @@ struct State {
     redo: HashMap<TabId, Vec<String>>,
 }
 
+fn load_default_session() -> Option<pq_session::Session> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+    pq_session::Session::load(base.join("NotePadPQ").join("session.json")).ok()
+}
+
 fn light_icon(bytes: &[u8]) -> Option<image::Handle> {
     let image = image_crate::load_from_memory(bytes).ok()?.to_rgba8();
     let (width, height) = image.dimensions();
@@ -173,8 +180,28 @@ impl State {
         };
         let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
         if paths.is_empty() {
-            state.model.apply(Command::NewUntitled);
-            state.insert_empty_tab();
+            let session = load_default_session();
+            if let Some(session) = &session {
+                let files: Vec<PathBuf> = session
+                    .tabs
+                    .iter()
+                    .map(|tab| tab.path.clone())
+                    .filter(|path| path.is_file())
+                    .collect();
+                if !files.is_empty() {
+                    let events = state.model.apply(Command::OpenPaths(files));
+                    state.handle_events(events);
+                    let snapshot = state.model.snapshot();
+                    if let Some(tab) = snapshot.tabs.get(session.current_index as usize) {
+                        state.model.apply(Command::ActivateTab(tab.id));
+                    }
+                    state.status = "Sessione 2.3.0 ripristinata".to_string();
+                }
+            }
+            if state.documents.is_empty() {
+                state.model.apply(Command::NewUntitled);
+                state.insert_empty_tab();
+            }
         } else {
             let events = state.model.apply(Command::OpenPaths(paths));
             state.handle_events(events);
