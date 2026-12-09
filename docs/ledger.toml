@@ -103,7 +103,7 @@ state = "port"
 requirements = ["P2", "P5"]
 tests = ["tests/test_pygments_lexer.py", "tests/test_pq_syntax_languages_native.py", "tests/test_pq_syntax_style_native.py", "tests/test_pq_syntax_tables.py"]
 divergences = []
-notes = "Motore Pygments in Rust: U0-U3 completi; 12 lingue token-identiche a Pygments (Go, Rust, PHP, Swift, Kotlin, Scala, Dart, R, Haskell, Elixir, Julia, TOML), inclusi post-filtri Swift/PHP/Elixir, `#pop` nei push, ancore `^`, guardia lineare per le regole fancy e bygroups con lookahead finale. 7 lingue (Go, Swift, Kotlin, Dart, Haskell, Elixir, TOML) usano il kernel di default (<=3,2 ms su 8 KB); Rust/PHP/Scala/R/Julia restano su C++/Pygments finche' le regole con lookbehind iniziale non hanno una guardia."
+notes = "Motore Pygments in Rust: U0-U3 completi; 12 lingue token-identiche a Pygments (Go, Rust, PHP, Swift, Kotlin, Scala, Dart, R, Haskell, Elixir, Julia, TOML), inclusi post-filtri Swift/PHP/Elixir, `#pop` nei push, ancore `^`, guardia lineare/relaxed per le regole fancy e bygroups con lookahead finale. 11 lingue usano il kernel di default (<=3,5 ms su 8 KB); PHP resta su C++/Pygments per `startinline`."
 
 [[feature]]
 id = "latex.parser"

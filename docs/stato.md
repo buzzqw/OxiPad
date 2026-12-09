@@ -99,9 +99,9 @@ misurata come rapporto kernel/Python invece che come soglia assoluta.
 
 Lavoro kernel rimasto per la Fase 0:
 
-1. **Motore sintassi**: 12 lingue token-identiche; 7 usano il kernel Rust di
-   default. Restano su C++/Pygments Rust, PHP, Scala, R e Julia, le cui regole
-   fancy con lookbehind iniziale sono ancora troppo lente.
+1. **Motore sintassi**: 12 lingue token-identiche; 11 usano il kernel Rust di
+   default. Resta PHP su C++/Pygments solo per `startinline`; il resto e'
+   fatto.
 2. **Offset byte/char/UTF-16 e multicursore** (P4): non iniziato; richiede la decisione D-03 sul modello del buffer (irreversibile, non presa).
 3. **Encoding probabilistico**: `chardet` resta Python; D-15 (chardet vs chardetng) e` aperta e richiede un corpus reale.
 4. **Progetto/config**: root e inclusi hanno il crate ma la cache è Python;
@@ -748,3 +748,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Viewport `pq-editor-view` (U5, sola lettura): mmap + indice sparso, solo righe visibili, spacer per la barra; 9 test Rust. Integrato in `pq-desktop` sopra 2 MB, `text_editor` sotto; OBSSv2 si apre senza i ~20 s del caricamento integrale. |
 | 2026-12-09 | Menu con icone: 164 icone reali (97 PNG deduplicati, ISC/Lucide) embeddate in `src/icons.rs`; generatore `gen_menu_icons_rs.py` con `--check`, test di stabilita`. Attribuzione in NOTICE. |
 | 2026-12-09 | Palette comandi (Ctrl+Shift+P) con le 193 azioni reali, filtro, selezione da tastiera e dispatcher condiviso con la menubar; icone della menubar embeddate. |
+| 2026-12-09 | Sintassi: guardia relaxed + lookbehind, tutte le 11 lingue sotto 3,5 ms su 8 KB (Rust 20->3,4; Scala 200->3,4; R 65->1,3; Julia 630->2,7; PHP 341->1,5 ma resta su C++ per startinline). Default Rust esteso a 11 lingue; 82 test verdi. |

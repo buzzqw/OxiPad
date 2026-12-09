@@ -30,6 +30,9 @@ SAMPLES = {
     "haskell": [b"f x = x + 1\n-- comment\n"],
     "elixir": [b"defmodule A do\n  def f(x), do: x + 1\nend\n"],
     "toml": [b"a = 1\n[b]\nc = \"d\"\n"],
+    "php": [b"<?php\nstrlen($x);\nclass A { function f() { return 1; } }\n"],
+    "r": [b"f <- function(x) { print(x) }\n"],
+    "julia": [b"function f(x)\n    x + 1\nend\n"],
 }
 
 
@@ -59,9 +62,8 @@ def test_default_rust_languages_are_the_measured_fast_ones(monkeypatch):
 
     if os.environ.get("NOTEPADPQ_RUST_SYNTAX") == "1":
         pytest.skip("flag globale attivo: tutte le lingue usano il kernel")
-    fast = {"go", "swift", "kotlin", "dart", "haskell", "elixir", "toml"}
-    slow = {"rust", "php", "scala", "r", "julia"}
-    for alias in fast:
+    languages = {"go", "rust", "swift", "kotlin", "scala", "dart", "r",
+                 "haskell", "elixir", "julia", "toml"}
+    for alias in languages:
         assert PygmentsLexer(alias, alias)._rust_enabled, alias
-    for alias in slow:
-        assert not PygmentsLexer(alias, alias)._rust_enabled, alias
+    assert not PygmentsLexer("php", "PHP")._rust_enabled

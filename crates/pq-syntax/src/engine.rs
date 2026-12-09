@@ -61,10 +61,65 @@ struct Rule {
     /// Literal prefix required before the first fancy construct.  Checking it
     /// avoids a full `fancy-regex` scan when the rule cannot match.
     prefix: String,
-    /// Linear regex every match must start with, used to avoid a full
+    /// Linear necessary condition for a match, used to avoid a full
     /// `fancy-regex` scan when a lookaround is present.
-    guard: Option<Regex>,
+    guard: Option<Guard>,
     fancy: bool,
+    /// The pattern starts with a positive lookbehind.  The rule runs on the
+    /// slice `text[pos..]`, where nothing precedes the match start, so it can
+    /// never match (see `leading_lookbehind`).
+    never: bool,
+    /// The untouched pattern compiled as before the optimisations; the
+    /// equivalence test compares every decision against it.
+    #[cfg(test)]
+    reference: Option<CompiledRegex>,
+    #[cfg(test)]
+    source: String,
+}
+
+impl Rule {
+    /// `re.match` of this rule at the start of `slice`: guards first, then
+    /// the regex.  Returns the end of the match.
+    fn match_at_start(&self, slice: &str) -> Option<usize> {
+        if self.never {
+            return None;
+        }
+        let regex = self.regex.as_ref()?;
+        if self.fancy {
+            if !self.prefix.is_empty() && !slice.starts_with(&self.prefix) {
+                return None;
+            }
+            if let Some(guard) = &self.guard
+                && !guard.accepts(slice)
+            {
+                return None;
+            }
+        }
+        match regex.find(slice) {
+            Ok(Some((0, end))) => Some(end),
+            _ => None,
+        }
+    }
+}
+
+/// A linear filter checked before a `fancy-regex` rule.  `fancy-regex` wraps
+/// every pattern in `.*?(...)`, so even with `\A` a failing rule walks the
+/// whole remaining slice; the guard rejects most of those calls in O(match).
+enum Guard {
+    /// The prefix before the first fancy construct (`fancy_guard`).
+    Prefix(Regex),
+    /// The whole pattern with lookarounds relaxed (`relaxed_guard`).
+    Relaxed(CompiledRegex),
+}
+
+impl Guard {
+    fn accepts(&self, slice: &str) -> bool {
+        match self {
+            Guard::Prefix(regex) => regex.is_match(slice),
+            // An engine error must not drop a match: let the rule decide.
+            Guard::Relaxed(regex) => regex.is_match(slice).unwrap_or(true),
+        }
+    }
 }
 
 /// A compiled lexer ready to tokenize.
@@ -258,7 +313,7 @@ fn strip_zero_width(pattern: &str) -> Option<&str> {
     let mut rest = pattern;
     let mut changed = false;
     loop {
-        for prefix in ["(?<=", "(?<!", "(?=", "(?!" ] {
+        for prefix in ["(?<=", "(?<!", "(?=", "(?!"] {
             if rest.starts_with(prefix) {
                 let end = group_end(rest, 0)?;
                 rest = &rest[end + 1..];
@@ -368,6 +423,236 @@ fn fancy_guard_inner(pattern: &str, flags: Flags) -> Option<Regex> {
     Regex::new(&source).ok()
 }
 
+/// Index just past the character class opened at `start`, with Python's
+/// rules: a leading `^` and then a leading `]` are literal members.
+fn class_end(pattern: &[u8], start: usize) -> Option<usize> {
+    let mut index = start + 1;
+    if pattern.get(index) == Some(&b'^') {
+        index += 1;
+    }
+    if pattern.get(index) == Some(&b']') {
+        index += 1;
+    }
+    while index < pattern.len() {
+        match pattern[index] {
+            b'\\' => index += 2,
+            b']' => return Some(index + 1),
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+/// Index of the `)` that closes the group opened at `start`.
+fn closing_paren(pattern: &[u8], start: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut index = start;
+    while index < pattern.len() {
+        match pattern[index] {
+            b'\\' => index += 2,
+            b'[' => index = class_end(pattern, index)?,
+            b'(' => {
+                depth += 1;
+                index += 1;
+            }
+            b')' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(index);
+                }
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+/// Whether `pattern` has a `|` outside every group and class.
+fn has_top_level_alternation(pattern: &[u8]) -> Option<bool> {
+    let mut depth = 0usize;
+    let mut index = 0usize;
+    while index < pattern.len() {
+        match pattern[index] {
+            b'\\' => index += 2,
+            b'[' => index = class_end(pattern, index)?,
+            b'(' => {
+                depth += 1;
+                index += 1;
+            }
+            b')' => {
+                depth = depth.checked_sub(1)?;
+                index += 1;
+            }
+            b'|' if depth == 0 => return Some(true),
+            _ => index += 1,
+        }
+    }
+    Some(false)
+}
+
+/// A lookbehind body that is a fixed sequence of one-character atoms
+/// (literals, `.`, `\d`-style escapes, classes): width >= 1, no groups.
+fn is_simple_lookbehind_body(body: &str) -> bool {
+    let bytes = body.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => {
+                let Some(next) = body[index + 1..].chars().next() else {
+                    return false;
+                };
+                // `\b`, `\A`, backreferences, ... are not one character.
+                if next.is_ascii_alphanumeric() && !"dDwWsSntrfv".contains(next) {
+                    return false;
+                }
+                index += 1 + next.len_utf8();
+            }
+            b'[' => match class_end(bytes, index) {
+                Some(end) => index = end,
+                None => return false,
+            },
+            b'(' | b')' | b'|' | b'*' | b'+' | b'?' | b'{' | b'}' | b'^' | b'$' => return false,
+            _ => index += 1,
+        }
+    }
+    true
+}
+
+/// A leading `(?<=X)` / `(?<!X)` with a simple body, on a pattern without
+/// top-level alternation.  Returns `(positive, rest_after_lookbehind)`.
+///
+/// Rules are matched against `text[pos..]`, so at the match start the
+/// lookbehind sees an empty past: a positive one always fails and a negative
+/// one always succeeds.  This mirrors what `fancy-regex` does on the slice
+/// today; it is **not** Pygments' semantics (`re.match(text, pos)` sees the
+/// text before `pos`), see `docs/stato.md`.
+fn leading_lookbehind(pattern: &str) -> Option<(bool, &str)> {
+    let positive = if pattern.starts_with("(?<=") {
+        true
+    } else if pattern.starts_with("(?<!") {
+        false
+    } else {
+        return None;
+    };
+    let bytes = pattern.as_bytes();
+    if has_top_level_alternation(bytes)? {
+        return None;
+    }
+    let close = closing_paren(bytes, 0)?;
+    if !is_simple_lookbehind_body(&pattern[4..close]) {
+        return None;
+    }
+    Some((positive, &pattern[close + 1..]))
+}
+
+/// Inline flag group (`(?i)`, `(?x:...)`) that turns on verbose mode, where
+/// whitespace and `#` comments change the meaning of the text.
+fn enables_verbose(rest: &str) -> bool {
+    let flags: String = rest[2..]
+        .chars()
+        .take_while(|ch| ch.is_ascii_alphabetic() || *ch == '-')
+        .collect();
+    let on = flags.split('-').next().unwrap_or("");
+    on.contains('x')
+}
+
+/// A linear **superset** of `pattern`: every slice the original matches at
+/// offset 0, the result matches at offset 0 too.
+///
+/// - lookarounds become the empty group (dropping a constraint only widens);
+/// - a positive lookahead at the end of a top-level branch becomes a
+///   consumed group: the lookahead body must match right there anyway, and
+///   the guard only checks for a prefix match;
+/// - backreferences become `(?s:.*)`.
+///
+/// Conditionals, atomic groups, comments and verbose mode give up (`None`).
+fn relax(pattern: &str) -> Option<String> {
+    let bytes = pattern.as_bytes();
+    let mut out = String::with_capacity(pattern.len());
+    let mut copied = 0usize;
+    let mut index = 0usize;
+    let mut depth = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => {
+                let next = *bytes.get(index + 1)?;
+                if (b'1'..=b'9').contains(&next) {
+                    let mut end = index + 2;
+                    if bytes.get(end).is_some_and(u8::is_ascii_digit) {
+                        end += 1;
+                    }
+                    out.push_str(&pattern[copied..index]);
+                    out.push_str("(?s:.*)");
+                    copied = end;
+                    index = end;
+                } else {
+                    index += 2;
+                }
+            }
+            b'[' => index = class_end(bytes, index)?,
+            b'(' => {
+                let rest = &pattern[index..];
+                if rest.starts_with("(?(")
+                    || rest.starts_with("(?>")
+                    || rest.starts_with("(?#")
+                    || (rest.starts_with("(?") && enables_verbose(rest))
+                {
+                    return None;
+                }
+                let lookaround = ["(?=", "(?!", "(?<=", "(?<!"]
+                    .into_iter()
+                    .find(|open| rest.starts_with(open));
+                if let Some(open) = lookaround {
+                    let close = closing_paren(bytes, index)?;
+                    let trailing = depth == 0 && matches!(bytes.get(close + 1), None | Some(b'|'));
+                    out.push_str(&pattern[copied..index]);
+                    if open == "(?=" && trailing {
+                        out.push_str("(?:");
+                        out.push_str(&relax(&pattern[index + open.len()..close])?);
+                        out.push(')');
+                    } else {
+                        out.push_str("(?:)");
+                    }
+                    copied = close + 1;
+                    index = close + 1;
+                } else if rest.starts_with("(?P=") {
+                    let close = closing_paren(bytes, index)?;
+                    out.push_str(&pattern[copied..index]);
+                    out.push_str("(?s:.*)");
+                    copied = close + 1;
+                    index = close + 1;
+                } else {
+                    depth += 1;
+                    index += 1;
+                }
+            }
+            b')' => {
+                depth = depth.checked_sub(1)?;
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    if depth != 0 {
+        return None;
+    }
+    out.push_str(pattern.get(copied..)?);
+    Some(out)
+}
+
+/// Compile [`relax`] with the same translator and flags as the rule; only a
+/// linear result is useful as a guard.
+fn relaxed_guard(pattern: &str, flags: Flags) -> Option<CompiledRegex> {
+    let relaxed = relax(pattern)?;
+    let source = format!(r"\A(?:{})", translate_pattern(&relaxed));
+    let guard = CompiledRegex::new_with(&source, flags, false).ok()?;
+    (guard.classification().engine == Engine::Linear).then_some(guard)
+}
+
 fn compile_rules(
     name: &str,
     states: &HashMap<String, Vec<RuleJson>>,
@@ -397,6 +682,11 @@ fn compile_rules(
                 prefix: String::new(),
                 guard: None,
                 fancy: false,
+                never: false,
+                #[cfg(test)]
+                reference: None,
+                #[cfg(test)]
+                source: String::new(),
             }),
             _ => {
                 let Some(pattern) = &rule.pattern else {
@@ -409,16 +699,34 @@ fn compile_rules(
                 // `^` is line-relative, not slice-relative: strip it and
                 // check the position explicitly.  Wrapping it in `\A` made
                 // it match at every token boundary.
+                #[cfg(test)]
+                let source = pattern.clone();
                 let (pattern, line_start_only) = match pattern.strip_prefix('^') {
                     Some(rest) => (rest, true),
                     None => (pattern.as_str(), false),
+                };
+                #[cfg(test)]
+                let reference = CompiledRegex::new_with(
+                    &format!(r"\A(?:{})", translate_pattern(pattern)),
+                    flags,
+                    false,
+                )
+                .ok();
+                // A leading negative lookbehind always holds at the slice
+                // start and is dropped; a positive one never does.
+                let (pattern, never) = match leading_lookbehind(pattern) {
+                    Some((false, rest)) => (rest, false),
+                    Some((true, _)) => (pattern, true),
+                    None => (pattern, false),
                 };
                 let prefix = literal_prefix(pattern);
                 let anchored = format!(r"\A(?:{})", translate_pattern(pattern));
                 let regex = CompiledRegex::new_with(&anchored, flags, false)?;
                 let fancy = regex.classification().engine == Engine::Fancy;
-                let guard = if fancy {
-                    fancy_guard(pattern, flags)
+                let guard = if fancy && !never {
+                    relaxed_guard(pattern, flags)
+                        .map(Guard::Relaxed)
+                        .or_else(|| fancy_guard(pattern, flags).map(Guard::Prefix))
                 } else {
                     None
                 };
@@ -431,6 +739,11 @@ fn compile_rules(
                     prefix,
                     guard,
                     fancy,
+                    never,
+                    #[cfg(test)]
+                    reference,
+                    #[cfg(test)]
+                    source,
                 });
             }
         }
@@ -494,7 +807,11 @@ fn php_functions(filters_json: &str, alias: &str) -> Option<HashSet<String>> {
         return None;
     }
     let value: serde_json::Value = serde_json::from_str(filters_json).ok()?;
-    let functions = value.get("tables")?.get("php")?.get("functions")?.as_array()?;
+    let functions = value
+        .get("tables")?
+        .get("php")?
+        .get("functions")?
+        .as_array()?;
     Some(
         functions
             .iter()
@@ -600,28 +917,14 @@ impl Lexer {
                     continue;
                 };
                 if rule.line_start_only
-                    && !(pos == 0
-                        || (self.multiline && text.as_bytes()[pos - 1] == b'\n'))
+                    && !(pos == 0 || (self.multiline && text.as_bytes()[pos - 1] == b'\n'))
                 {
                     continue;
                 }
                 let slice = &text[pos..];
-                if rule.fancy {
-                    if !rule.prefix.is_empty() && !slice.starts_with(&rule.prefix) {
-                        continue;
-                    }
-                    if let Some(guard) = &rule.guard
-                        && !guard.is_match(slice)
-                    {
-                        continue;
-                    }
-                }
-                let Ok(Some((start, end))) = regex.find(slice) else {
+                let Some(end) = rule.match_at_start(slice) else {
                     continue;
                 };
-                if start != 0 {
-                    continue;
-                }
                 let captured = if matches!(rule.action, Action::ByGroups(_)) {
                     // The whole remaining slice, not just the consumed span:
                     // a trailing lookahead needs the character after `end`.
@@ -777,6 +1080,186 @@ mod tests {
                 .any(|token| token.token_type == "Token.Name.Builtin.Pseudo"),
             "{tokens:?}"
         );
+    }
+
+    fn flags() -> Flags {
+        Flags {
+            case_insensitive: false,
+            multiline: true,
+            dot_all: false,
+        }
+    }
+
+    #[test]
+    fn class_end_follows_python_literal_bracket_rules() {
+        assert_eq!(class_end(b"[]a]x", 0), Some(4));
+        assert_eq!(class_end(b"[^]a]x", 0), Some(5));
+        assert_eq!(class_end(b"[a\\]b]x", 0), Some(6));
+        assert_eq!(class_end(b"[ab", 0), None);
+    }
+
+    #[test]
+    fn relax_drops_lookarounds_and_backreferences() {
+        assert_eq!(relax(r"a(?!b)c").as_deref(), Some("a(?:)c"));
+        assert_eq!(relax(r"(?<=x)a").as_deref(), Some("(?:)a"));
+        // Trailing positive lookahead: consumed, also per top-level branch.
+        assert_eq!(relax(r"\w+\s*(?=\()").as_deref(), Some(r"\w+\s*(?:\()"));
+        assert_eq!(relax(r"a(?=b)|c").as_deref(), Some("a(?:b)|c"));
+        // Not trailing (followed by an atom or inside a group): dropped.
+        assert_eq!(relax(r"a(?=b)b").as_deref(), Some("a(?:)b"));
+        assert_eq!(relax(r"(a(?=b))").as_deref(), Some("(a(?:))"));
+        assert_eq!(relax(r"(['])x\1").as_deref(), Some("(['])x(?s:.*)"));
+        assert_eq!(
+            relax(r"(?P<q>')x(?P=q)").as_deref(),
+            Some("(?P<q>')x(?s:.*)")
+        );
+        // Parentheses inside classes and escapes are not groups.
+        assert_eq!(relax(r"[(?=]\(?!x").as_deref(), Some(r"[(?=]\(?!x"));
+        assert_eq!(relax(r"[]()](?!a)").as_deref(), Some("[]()](?:)"));
+    }
+
+    #[test]
+    fn relax_gives_up_on_constructs_it_does_not_model() {
+        assert_eq!(relax(r"(?(1)a|b)"), None);
+        assert_eq!(relax(r"(?>ab)"), None);
+        assert_eq!(relax(r"(?#c)a"), None);
+        assert_eq!(relax(r"(?x) a # b"), None);
+        assert_eq!(relax(r"(?ix:a)"), None);
+        assert_eq!(relax(r"(a"), None);
+        assert_eq!(relax(r"a)"), None);
+    }
+
+    #[test]
+    fn relaxed_guard_is_linear_and_filters() {
+        let guard =
+            relaxed_guard(r"(<<<)(['\x22]?)([a-z]\w*)(\2\n.*?\n\s*)(\3)", flags()).expect("guard");
+        assert_eq!(guard.classification().engine, Engine::Linear);
+        assert!(!guard.is_match("x <<<a\n").unwrap());
+        assert!(guard.is_match("<<<a\nb\na").unwrap());
+        // Verbose patterns have no relaxed guard.
+        assert!(relaxed_guard(r"(?x) a", flags()).is_none());
+    }
+
+    #[test]
+    fn leading_lookbehind_only_for_simple_bodies_without_alternation() {
+        assert_eq!(leading_lookbehind(r"(?<=[\n;:])x"), Some((true, "x")));
+        assert_eq!(
+            leading_lookbehind(r"(?<![\]):<>\d.])(:a)"),
+            Some((false, "(:a)"))
+        );
+        assert_eq!(leading_lookbehind(r"(?<=::)(\s*)"), Some((true, r"(\s*)")));
+        assert_eq!(
+            leading_lookbehind(r"(?<!\.)\b(type)"),
+            Some((false, r"\b(type)"))
+        );
+        // Alternation: the lookbehind binds only the first branch.
+        assert_eq!(leading_lookbehind(r"(?<=x)a|b"), None);
+        // Zero-width or non-fixed bodies are left to fancy-regex.
+        assert_eq!(leading_lookbehind(r"(?<!\b)a"), None);
+        assert_eq!(leading_lookbehind(r"(?<=a|bc)d"), None);
+        assert_eq!(leading_lookbehind(r"(?<=a+)d"), None);
+        assert_eq!(leading_lookbehind(r"(?<=\1)d"), None);
+        assert_eq!(leading_lookbehind(r"a(?<=a)"), None);
+    }
+
+    #[test]
+    fn positive_leading_lookbehind_never_matches_on_the_slice() {
+        // Pins today's behaviour (also fancy-regex's on the slice): Julia's
+        // transpose `x'` is an Error, while Pygments reports an Operator.
+        // Passing the whole text to the rules would change this test.
+        let lexer = Lexer::from_tables(TABLES_JSON, "julia").expect("julia lexer");
+        let tokens = lexer.tokenize("y = x'\n");
+        assert_eq!(tokens[5].token_type, "Token.Error", "{tokens:?}");
+    }
+
+    /// Every rule of every lexer, at every char boundary of a mixed corpus:
+    /// the optimised decision (never / guard / stripped lookbehind) equals
+    /// the plain `fancy-regex` match of the original pattern.
+    #[test]
+    fn optimised_rules_decide_like_the_original_pattern() {
+        let samples = [
+            ("go", "package main\n\nfunc main() {}\n"),
+            (
+                "rust",
+                "use std::fmt;\nfn main() { let s = r#\"raw\n\"#; 'a: loop {} }\n",
+            ),
+            (
+                "php",
+                "<?php\n$y = <<<EOT\nfoo $x\nEOT;\nfunction f($x) { return $x + 1; }\n?>\n",
+            ),
+            (
+                "scala",
+                "package a\n@ann case class P(x: Int) extends B with C {\n  given Ord[Int] = ???\n  val c = 'c'; val s = 'sym; val l = xs :+ 1\n  extension (x: Int) def f = x\nend P\n}\n",
+            ),
+            (
+                "r",
+                "f <- function(x) { x + 1 }\n`q w`(2); .a(1); g (3)\n# c\n",
+            ),
+            (
+                "julia",
+                "mutable struct P{T} <: A\n  x::T\nend\ny = x' .+ a::Int; :sym; 1.5e3; 1..2; 0x1f\nf(x) = x'\n",
+            ),
+            ("swift", "import Foundation\nlet s = \"v \\(a + 1)\"\n"),
+            (
+                "kotlin",
+                "@Ann class P(val x: Int) : Base() { val s = \"$x ${x}\" }\n",
+            ),
+            ("dart", "class P { int get(int a) => a; }\n"),
+            ("haskell", "f :: Int -> Int\nf x = x + 1 -- c\n"),
+            ("elixir", "def bar(x) when is_integer(x), do: :atom\n"),
+            ("toml", "a = \"x\"\n[b]\nc = 1979-05-27T07:32:00Z\n"),
+        ];
+        let tail = " é ü 日本 x' a::b :s <<<E\nE;\n\t(\n";
+        for (alias, sample) in samples {
+            let lexer = Lexer::from_tables(TABLES_JSON, alias).expect("lexer");
+            let text = format!("{sample}{tail}");
+            let mut seen = HashSet::new();
+            let mut checked = 0usize;
+            for rule in lexer.states.values().flatten() {
+                let Some(reference) = &rule.reference else {
+                    continue;
+                };
+                if !(rule.fancy || rule.never || rule.source.contains("(?<"))
+                    || !seen.insert(rule.source.clone())
+                {
+                    continue;
+                }
+                for (pos, _) in text.char_indices() {
+                    let slice = &text[pos..];
+                    let expected = match reference.find(slice) {
+                        Ok(Some((0, end))) => Some(end),
+                        _ => None,
+                    };
+                    assert_eq!(
+                        rule.match_at_start(slice),
+                        expected,
+                        "{alias} @{pos}: {}",
+                        rule.source.chars().take(120).collect::<String>()
+                    );
+                }
+                checked += 1;
+            }
+            if matches!(alias, "php" | "scala" | "r" | "julia") {
+                assert!(checked > 0, "{alias}: no fancy rule checked");
+            }
+        }
+    }
+
+    #[test]
+    fn slow_languages_now_have_guards_or_linear_rules() {
+        // Every fancy rule of the four slow lexers has a filter: no rule
+        // should fall back to a bare full-slice fancy-regex scan.
+        for alias in ["php", "scala", "r", "julia"] {
+            let lexer = Lexer::from_tables(TABLES_JSON, alias).expect("lexer");
+            let bare: Vec<_> = lexer
+                .states
+                .values()
+                .flatten()
+                .filter(|rule| rule.fancy && !rule.never && rule.guard.is_none())
+                .map(|rule| rule.source.chars().take(60).collect::<String>())
+                .collect();
+            assert!(bare.is_empty(), "{alias}: {bare:?}");
+        }
     }
 
     #[test]

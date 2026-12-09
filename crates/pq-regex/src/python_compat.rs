@@ -531,6 +531,17 @@ impl CompiledRegex {
         }
     }
 
+    /// Whether the pattern matches anywhere in `text`.  On the linear engine
+    /// this stops at the first match state instead of computing the span.
+    pub fn is_match(&self, text: &str) -> Result<bool, RegexError> {
+        match &self.compiled {
+            Compiled::Linear(re) => Ok(re.is_match(text)),
+            Compiled::Fancy(re) => re
+                .is_match(text)
+                .map_err(|e| RegexError::Invalid(e.to_string())),
+        }
+    }
+
     /// The first match, if any.
     pub fn find(&self, text: &str) -> Result<Option<(usize, usize)>, RegexError> {
         match &self.compiled {

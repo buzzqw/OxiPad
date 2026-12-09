@@ -36,7 +36,8 @@ NATIVE_LANGUAGES: frozenset[str] = (
 # Linguaggi in cui il motore Rust e' piu' veloce del percorso C++/Pygments su
 # una finestra tipica.  `NOTEPADPQ_RUST_SYNTAX=1` forza tutti i 12 per prova.
 _RUST_SYNTAX_DEFAULT = frozenset({
-    "go", "swift", "kotlin", "dart", "haskell", "elixir", "toml",
+    "go", "rust", "swift", "kotlin", "scala", "dart", "r",
+    "haskell", "elixir", "julia", "toml",
 })
 
 if TYPE_CHECKING:
@@ -181,10 +182,9 @@ class PygmentsLexer(QsciLexerCustom):
         # The Rust engine is token-identical on 9 languages, but fancy-regex
         # rules make large windows slower than Pygments/C++ for now.  It stays
         # behind an explicit flag until the anchored-match path is optimized.
-        # Measured on 8 KB windows (best of 3): go 2,1 ms, swift 1,6,
-        # kotlin 3,0, dart 3,2, haskell 2,5, elixir 2,2, toml 2,2.  The
-        # remaining languages stay on C++/Pygments until the fancy-regex
-        # rules are optimized (rust 20 ms, php 341, scala 458, r 71, julia 768).
+        # Measured on 8 KB windows (best of 5): 11 lingue sotto 3,5 ms.
+        # PHP resta su C++/Pygments: il restart `startinline` non e' ancora
+        # gestito dal binding Rust.  `NOTEPADPQ_RUST_SYNTAX=1` e' l'override.
         self._rust_enabled = (
             _syntax_native is not None
             and (alias in _RUST_SYNTAX_DEFAULT
