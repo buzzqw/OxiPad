@@ -188,8 +188,6 @@ fn parse_command(text: &[u8], pos: usize) -> Option<(usize, &str)> {
     Some((i, name))
 }
 
-/// Mimic Python's `decode('ascii', 'ignore')`: drop non-ASCII bytes.
-
 /// `\begin{name}` / `\end{name}` token, classified once for math/verbatim.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EnvironmentKind {
