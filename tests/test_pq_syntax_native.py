@@ -67,3 +67,28 @@ def test_random_token_paths_match():
     for _ in range(1000):
         name = ".".join(rng.choice(parts) for _ in range(rng.randrange(1, 4)))
         assert rust.classify(name) == editor._classify_token(_token(name)), name
+
+
+def test_language_metadata_matches_the_editor():
+    from editor import lexers
+
+    expected = {}
+    for extension, (alias, display) in lexers._PYGMENTS_EXT_MAP.items():
+        entry = expected.setdefault(alias, {"display": display, "extensions": []})
+        entry["extensions"].append(extension)
+
+    actual = {language[0]: language for language in rust.languages()}
+    assert set(actual) == set(expected)
+    for alias, entry in expected.items():
+        language = actual[alias]
+        assert language[1] == entry["display"]
+        assert set(language[2]) == set(entry["extensions"])
+        line, (block_open, block_close) = lexers.get_comment_chars(entry["display"])
+        assert language[3] == line
+        assert (language[4], language[5]) == (block_open, block_close)
+        assert rust.language_by_alias(alias.upper()) == language
+        for extension in entry["extensions"]:
+            assert rust.language_by_extension(extension.upper()) == language
+
+    assert rust.language_by_alias("cobol") is None
+    assert rust.language_by_extension(".txt") is None
