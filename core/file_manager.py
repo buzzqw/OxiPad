@@ -21,6 +21,13 @@ from core.diagnostics import operation
 from core.persistence import atomic_copy_file, atomic_write_text
 from editor.editor_widget import LineEnding
 
+try:
+    # Rust kernel (Fase 0 port): deterministic encoding helpers only.
+    # The probabilistic detector (chardet) stays in Python (D-15).
+    from core import pq_encoding_native as _encoding_native
+except (ImportError, OSError):
+    _encoding_native = None
+
 
 @lru_cache(maxsize=1)
 def _chardet_module():
@@ -208,6 +215,9 @@ class FileManager:
     @staticmethod
     def _detect_bom(raw: bytes) -> tuple[str | None, int]:
         """Rileva BOM all'inizio del file. Restituisce (encoding, bom_len)."""
+        if _encoding_native is not None:
+            detected = _encoding_native.detect_bom(raw)
+            return detected if detected is not None else (None, 0)
         for bom, enc in _BOM_MAP:
             if raw.startswith(bom):
                 return enc, len(bom)
@@ -216,6 +226,8 @@ class FileManager:
     @staticmethod
     def looks_binary(raw: bytes) -> bool:
         """Heuristic for search/replace: skip binary files, keep UTF-16/32 text."""
+        if _encoding_native is not None:
+            return _encoding_native.looks_binary(raw)
         sample = raw[:4096]
         if b"\x00" not in sample:
             return False
@@ -236,6 +248,8 @@ class FileManager:
         non-ASCII bytes keeps the word context its language models need and
         makes detection 5-10x faster with the same results.
         """
+        if _encoding_native is not None:
+            return _encoding_native.encoding_sample(raw, limit)
         if raw.isascii():
             return raw[:limit]
         # Incremental scan: ``raw.split(b"\n")`` materialised one bytes object
@@ -310,6 +324,8 @@ class FileManager:
         regolare e una decodifica prevalentemente testuale per non scambiare
         file binari per UTF-16.
         """
+        if _encoding_native is not None:
+            return _encoding_native.detect_bomless_unicode(raw)
         sample = raw[:8192]
         if len(sample) < 4 or b"\x00" not in sample:
             return None

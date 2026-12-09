@@ -8,11 +8,13 @@
 
 ## Dove siamo in una riga
 
-Il workspace Rust esiste e **tre moduli della Fase 0 sono portati e testati**:
-il lexer LaTeX (`P5` raggiunto: 8,5 ms su 3 MB), la guardia ReDoS e la ricerca
-letterale di `core/text_search.py` (entrambe con binding `core.pq_regex_native`),
-e il parser BibTeX (`core.pq_bibtex_native`). Il prossimo passo è decidere
-`pq-encoding` (vedi sotto) e completare la compatibilità della sintassi `re`.
+Il workspace Rust esiste e **quattro moduli della Fase 0 sono portati e
+testati**: il lexer LaTeX (`P5` raggiunto: 8,5 ms su 3 MB), la guardia ReDoS e
+la ricerca letterale di `core/text_search.py` (`core.pq_regex_native`), il
+parser BibTeX (`core.pq_bibtex_native`) e le parti deterministiche
+dell'encoding di `core/file_manager.py` (`core.pq_encoding_native`). Il
+rilevamento probabilistico (`chardet`) resta in Python: vedi la sezione
+`pq-encoding`.
 
 ---
 
@@ -144,23 +146,33 @@ Python è reso con `to_lowercase()`: differisce solo per nomi di campo non ASCII
 
 ---
 
-## `pq-encoding`: RINVIATO (richiede una decisione)
+## `pq-encoding`: A + C
 
-`core/file_manager.py` usa `chardet` per indovinare l'encoding dei file che non
-sono UTF-8 valido. Il sostituto Rust naturale è `chardetng`, ma **non produce
-gli stessi risultati** di `chardet` (es. latin-1 vs windows-1252): cambiarli
-significa cambiare con quale encoding un file utente viene aperto e, alla prima
-salvata, riscritto. È un rischio di perdita dati (requisito `S7`, `D2`), non un
-dettaglio.
+### Fatto (A): le parti deterministiche
 
-Prima di portarlo serve una decisione:
-- A) portare solo le parti deterministiche (`_detect_bomless_unicode`, BOM, EOL)
-  e lasciare `chardet` per la parte probabilistica;
-- B) passare a `chardetng` e accettare la divergenza `DIV-003` con un test di
-  non-regressione sul corpus di file reali;
-- C) rinviare finché c'è un corpus di 100+ file reali con l'encoding atteso.
+- `crates/pq-encoding`: `detect_bom`, `detect_bomless_unicode`,
+  `encoding_sample`, `looks_binary` (nessuna dipendenza).
+- `crates/pq-encoding-py`: binding `core.pq_encoding_native`.
+- `core/file_manager.py` preferisce il kernel per queste funzioni; il resto
+  (orchestrazione, fallback, `chardet`) è invariato.
+- Differenziale: file reali del repo + encoding generati + 300 input casuali,
+  identico al Python.
 
-Raccomandazione: **A** adesso, **C** per il resto.
+### Rinviato (C): il rilevamento probabilistico
+
+`_chardet_detect` resta in Python. Studio fatto:
+
+- `chardet` (Rust) è **LGPL-3.0**: escluso dall'allowlist.
+- `chardet-rs` (0BSD, "port di chardet 7") produce nomi simili ma **confidenze
+  incomparabili**: sul corpus di prova dà 0,06–0,56 dove Python chardet 6 dà
+  0,61–0,99. Con la soglia 0,7 usata dall'app cambierebbe quale encoding viene
+  scelto → rischio di perdita dati (`S7`, `D2`).
+- `chardetng` è un algoritmo diverso (WHATWG) e `charset-norm` implementa
+  `charset_normalizer`, non `chardet`: stesso problema.
+
+Per sostituirlo serve un corpus di 100+ file reali con l'encoding atteso e una
+decisione (`D-15`): se il nuovo detector sceglie un encoding diverso, il file
+viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
@@ -215,3 +227,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Portata la guardia ReDoS (`pq-regex` + `pq-regex-py`), integrata in `core/safe_regex.py` con fallback; differenziale su 2000 pattern casuali e corpus: identico al Python; 36 test UI esistenti verdi |
 | 2026-12-09 | Portato `core/text_search.py` (varianti tipografiche + NFC/NFD) nel kernel `pq-regex`, integrato con fallback; differenziale su corpus e 400 query casuali identico al Python; 16 test della quick search verdi |
 | 2026-12-09 | Portato `core/bibtex_parser.py` in `pq-bibtex` + binding; integrazione con fallback; differenziale su corpus e 500 input casuali identico al Python; 25 test esistenti verdi. `pq-encoding` rinviato in attesa di decisione (chardet vs chardetng) |
+| 2026-12-09 | Portate le parti deterministiche dell'encoding (`pq-encoding` + binding): BOM, UTF-16/32 senza BOM, campione, binary check; differenziale su file reali, encoding generati e 300 input casuali identico al Python. Studio del detector probabilistico: `chardet-rs` non è compatibile per confidenza, `chardet` Rust è LGPL → `chardet` resta (D-15) |

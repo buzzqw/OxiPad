@@ -149,9 +149,9 @@ title = "Rilevamento encoding ed EOL"
 area = "editor"
 source = ["core/file_manager.py", "core/latex_project.py"]
 crate = "pq-encoding"
-state = "todo"
+state = "port"
 requirements = ["C5", "S1"]
-tests = ["tests/test_latex_encoding.py"]
+tests = ["tests/test_latex_encoding.py", "tests/test_pq_encoding_native.py"]
 divergences = []
 
 [[feature]]

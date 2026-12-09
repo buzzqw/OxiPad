@@ -54,6 +54,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pq-encoding"
+version = "0.1.0"
+
+[[package]]
+name = "pq-encoding-py"
+version = "0.1.0"
+dependencies = [
+ "pq-encoding",
+ "pyo3",
+]
+
+[[package]]
 name = "pq-latex-lexer"
 version = "0.1.0"
 
