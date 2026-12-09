@@ -1,6 +1,6 @@
 # Stato del progetto
 
-> Aggiornato: **2026-12-09** (sessione 3: ricerca su disco, progetto LaTeX e checker).
+> Aggiornato: **2026-12-09** (sessione 4: sintassi, quickfix, diagnostiche, wheel, P2, decisione GPUI).
 > Questo file è la memoria tra una sessione e l'altra: all'inizio di ogni
 > sessione si legge, alla fine si aggiorna. Il prossimo agente riparte da qui.
 
@@ -17,7 +17,7 @@ build e la ricerca su disco di Find in Files (`pq-search`, walking e matcher).
 Il rilevamento probabilistico (`chardet`) resta in Python: vedi la sezione
 `pq-encoding`.
 
-### Checkpoint 2026-12-09 (commit `3f978fd`)
+### Checkpoint 2026-12-09 (commit `508b543`)
 
 Ultimo lavoro completato e pushato:
 
@@ -27,22 +27,25 @@ Ultimo lavoro completato e pushato:
 | Root/inclusi/magic comment LaTeX | `pq-latex-project` | port, differenziale verde |
 | Classificatore label | `pq-latex::labels` | port, differenziale verde |
 | Checker tabellare e TikZ | `pq-latex::tabular`/`tikz` | port, 36 differenziali verdi |
-| Motore sintassi + Go/Rust | `pq-syntax` | U0-U3, Go/Rust cablati nell'editor |
+| Motore sintassi + 9 lingue | `pq-syntax` | U0-U3, token identici a Pygments |
+| Quickfix ChkTeX | `pq-latex::quickfix` | port, differenziale verde |
+| Diagnostiche dai log | `pq-build::diagnostics` | port, differenziale verde |
+| EOL | `pq-encoding` | port, differenziale verde |
+| Wheel self-contained | `tools/build_wheel.py` | Linux verificato, CI 3 OS pronta |
+| P2 (proxy) | `tools/bench/bench_typing.py` | p99 9,42 ms su 1 MB |
 
-### Direzione frontend (proposta del maintainer, 2026-12-09)
+### Direzione frontend (deciso, 2026-12-09)
 
-Il maintainer ha proposto di **saltare la Fase 2 (TUI) e puntare direttamente
-alla Fase 3 (desktop)**. Se confermato:
+Il maintainer ha **saltato la Fase 2 (TUI)** e scelto di partire direttamente
+dalla Fase 3 (desktop). Toolkit: **`gpui-kit` 0.13.0 su GPUI** (`gpui-pre`
+0.3.16), licenza Apache-2.0 verificata. Dettagli e rischi:
+`docs/adr/0006-desktop-gpui-kit.md`; l'ADR-0003 è superato e D-04 è chiusa.
 
-- l'ADR-0003 va marcato come superato e va scritta una nuova ADR;
-- la decisione **D-04 (toolkit desktop)** diventa il prossimo blocco
-  irreversibile: va aperta con i criteri del cancello, non scelta d'ufficio;
-- la TUI resta un frontend opzionale successivo, non un prerequisito.
+La TUI resta un frontend opzionale successivo. Il contratto `pq-ui-model`
+(comandi → snapshot → eventi) resta il confine tra core e desktop.
 
-Finché la decisione non è registrata, il percorso ufficiale resta l'ADR-0003.
-
-Prossimo passo naturale: chiudere i gap del gate G0 elencati sotto; in
-parallelo, se il maintainer conferma, aprire il cancello D-04.
+Prossimo passo naturale: chiudere i gap del gate G0 elencati sotto e avviare
+lo spike desktop con gpui-kit su una schermata reale.
 
 ### Wheel self-contained
 
@@ -76,16 +79,13 @@ nel present, che richiede il frontend desktop.
 
 Lavoro kernel rimasto per la Fase 0:
 
-1. **Motore sintassi** (`pq-syntax` U2-U6): interprete delle grammatiche Pygments
-   e 12 linguaggi. U0/U1 fatti; è il blocco più grande.
-2. **Quickfix LaTeX** (`core/latex_quickfixes.py`, 172 righe): non portato.
-3. **Diagnostiche dai log** (`core/latex_external_tools.py::parse_latex_diagnostics`,
-   non `core/diagnostics.py` come dice il ledger): non portato.
-4. **Offset byte/char/UTF-16 e multicursore** (P4): non iniziato.
-5. **Replace di Find/Replace**: `python_compat.sub` esiste ma la UI usa ancora `re`.
-6. **Encoding/EOL**: `chardet` e l'orchestrazione restano Python (D-15);
-   l'EOL detection non è nel kernel.
-7. **Progetto/config**: root e inclusi hanno il crate ma la cache è Python;
+1. **Motore sintassi**: 9 lingue sono token-identiche, ma il cablaggio editor è
+   dietro `NOTEPADPQ_RUST_SYNTAX=1` e spento: le regole fancy-regex
+   riscansiono il testo su finestre grandi. Restano Haskell, Elixir e TOML.
+2. **Offset byte/char/UTF-16 e multicursore** (P4): non iniziato.
+3. **Replace di Find/Replace**: `python_compat.sub` esiste ma la UI usa ancora `re`.
+4. **Encoding probabilistico**: `chardet` resta Python (D-15).
+5. **Progetto/config**: root e inclusi hanno il crate ma la cache è Python;
    `pq-config` non è cablato (D-01).
 
 Corpus reale: `OBSSv2.tex` indice 91 ms (620 sezioni, 508 label, 0 errori di
@@ -100,9 +100,9 @@ non incidono su lexer, indice o benchmark; incidono solo sulla compilazione.
 |---|---|
 | Codice 2.3.0 (oracolo) | copiato, non modificato |
 | Requisiti / decisioni / percorso / architettura / verifica | scritti (bozze da approvare) |
-| ADR | 5 (0001–0005) |
+| ADR | 6 (0001–0006) |
 | Ledger + validatore | attivi (`python tools/ledger_check.py`) |
-| Workspace Rust | `Cargo.toml` + `crates/pq-latex-lexer` + `crates/pq-latex-py` |
+| Workspace Rust | 17 crate (kernel + binding) |
 | Kernel lexer LaTeX | portato, testato, integrato nel lexer Python |
 | Tabelle comandi | generate da `core/latex_commands.py` da `tools/oracle/gen_command_tables.py` |
 
@@ -709,3 +709,9 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | P5 verificato sui file reali: OBSSv2 10,8 ms e SADE 13,7 ms (soglia 15). Lookup table per i byte speciali e parsing unico degli ambienti; 58 test lexer/differenziali verdi. |
 | 2026-12-09 | U3 sintassi: pipeline `style` con cache, Go/Rust cablati nell'editor (38 ms vs 158 ms); 41 differenziali token + 3 stile + 19 test lexer verdi. Rimosso un trace temporaneo. |
 | 2026-12-09 | Proposta del maintainer: saltare la Fase 2 e passare direttamente alla Fase 3; registrata come proposta, ADR-0003 ancora vigente finché non confermata. |
+| 2026-12-09 | Portati i quickfix ChkTeX in `pq-latex::quickfix`, cablati con fallback; 20 seed × 40 casi + 11 test oracolo verdi. |
+| 2026-12-09 | Portate le diagnostiche dei log in `pq-build::diagnostics`; 21 differenziali + 13 oracolo verdi. Ledger corretto sul sorgente reale. |
+| 2026-12-09 | Portato `LineEnding.detect` in `pq-encoding`; differenziale 20 seed × 200 testi verde. |
+| 2026-12-09 | Harness P2 `bench_typing.py` su 1 MB: p50 5,86 ms, p99 9,42 ms (proxy evento→restyle, offscreen). |
+| 2026-12-09 | Wheel self-contained Linux: 10 moduli nativi, installato in venv pulito senza deps; workflow 3 OS pronto. |
+| 2026-12-09 | Decisione D-04: desktop-first con gpui-kit/GPUI (Apache-2.0); ADR-0006 accettata, ADR-0003 superato. |
