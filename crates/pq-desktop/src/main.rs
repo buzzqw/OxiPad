@@ -112,6 +112,7 @@ struct State {
     status: String,
     model: Model,
     documents: HashMap<TabId, Doc>,
+    doc_stats: HashMap<TabId, (u64, u64)>,
     icon_handles: HashMap<String, image::Handle>,
     actions: Vec<ActionItem>,
     palette_open: bool,
@@ -129,6 +130,7 @@ impl State {
             status: "Ready".to_string(),
             model: Model::new(Options::default()),
             documents: HashMap::new(),
+            doc_stats: HashMap::new(),
             actions: serde_json::from_str::<ActionFile>(ACTIONS)
                 .expect("actions fixture")
                 .actions,
@@ -166,6 +168,9 @@ impl State {
                     if large {
                         match EditorView::open(&path) {
                             Ok(view) => {
+                                let lines = view.file().line_count();
+                                let bytes = view.file().byte_len();
+                                self.doc_stats.insert(tab, (lines, bytes));
                                 self.documents.insert(tab, Doc::Large(Box::new(view)));
                             }
                             Err(error) => {
@@ -176,12 +181,15 @@ impl State {
                         }
                     } else {
                         let text = std::fs::read_to_string(&path).unwrap_or_default();
+                        self.doc_stats
+                            .insert(tab, (text.lines().count() as u64, text.len() as u64));
                         self.documents
                             .insert(tab, Doc::Text(text_editor::Content::with_text(&text)));
                     }
                 }
                 Event::TabClosed { tab } => {
                     self.documents.remove(&tab);
+                    self.doc_stats.remove(&tab);
                 }
                 _ => {}
             }
@@ -276,6 +284,10 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 && let Some(Doc::Text(content)) = state.documents.get_mut(&tab)
             {
                 content.perform(action);
+                let text = content.text();
+                state
+                    .doc_stats
+                    .insert(tab, (text.lines().count() as u64, text.len() as u64));
                 state.model.apply(Command::SetModified {
                     tab,
                     modified: true,
@@ -596,11 +608,16 @@ fn editor_view(state: &State) -> Element<'_, Msg> {
 }
 
 fn status_view(state: &State) -> Element<'_, Msg> {
+    let (lines, bytes) = state
+        .active()
+        .and_then(|tab| state.doc_stats.get(&tab).copied())
+        .unwrap_or((0, 0));
+    let details = format!("{lines} righe  ·  {bytes} byte  ·  UTF-8  ·  LF  ·  Ln 1, Col 1");
     container(
         row![
             text(&state.status).size(12),
             Space::new().width(Length::Fill),
-            text("UTF-8  ·  LF  ·  Ln 1, Col 1").size(12),
+            text(details).size(12),
         ]
         .padding(Padding::from([4.0, 12.0])),
     )
