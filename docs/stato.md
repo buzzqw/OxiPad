@@ -17,7 +17,7 @@ build e la ricerca su disco di Find in Files (`pq-search`, walking e matcher).
 Il rilevamento probabilistico (`chardet`) resta in Python: vedi la sezione
 `pq-encoding`.
 
-### Checkpoint 2026-12-09 (commit `251a3b2`)
+### Checkpoint 2026-12-09 (commit `3f978fd`)
 
 Ultimo lavoro completato e pushato:
 
@@ -27,9 +27,22 @@ Ultimo lavoro completato e pushato:
 | Root/inclusi/magic comment LaTeX | `pq-latex-project` | port, differenziale verde |
 | Classificatore label | `pq-latex::labels` | port, differenziale verde |
 | Checker tabellare e TikZ | `pq-latex::tabular`/`tikz` | port, 36 differenziali verdi |
+| Motore sintassi + Go/Rust | `pq-syntax` | U0-U3, Go/Rust cablati nell'editor |
 
-Prossimo passo naturale: completare il motore di sintassi (U2+) e chiudere i
-gap del gate G0 elencati sotto.
+### Direzione frontend (proposta del maintainer, 2026-12-09)
+
+Il maintainer ha proposto di **saltare la Fase 2 (TUI) e puntare direttamente
+alla Fase 3 (desktop)**. Se confermato:
+
+- l'ADR-0003 va marcato come superato e va scritta una nuova ADR;
+- la decisione **D-04 (toolkit desktop)** diventa il prossimo blocco
+  irreversibile: va aperta con i criteri del cancello, non scelta d'ufficio;
+- la TUI resta un frontend opzionale successivo, non un prerequisito.
+
+Finché la decisione non è registrata, il percorso ufficiale resta l'ADR-0003.
+
+Prossimo passo naturale: chiudere i gap del gate G0 elencati sotto; in
+parallelo, se il maintainer conferma, aprire il cancello D-04.
 
 ### Gap verso G0 (aggiornato 2026-12-09)
 
@@ -632,3 +645,5 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Cablato l'indice Rust in `core/latex_index.py` con `_from_native` e fallback; file come `Path`, document_words/balance nativi, cache Python invariata. 57 test mirati verdi. |
 | 2026-12-09 | Eliminate due quadratiche: `char_at` per comando in `scan_document`/`iter_command_calls` (2.575->17,7 ms su 3 MB) e ricerche lineari nei label. Indice ibrido 247 ms vs 291 ms; build Rust 123 ms. |
 | 2026-12-09 | P5 verificato sui file reali: OBSSv2 10,8 ms e SADE 13,7 ms (soglia 15). Lookup table per i byte speciali e parsing unico degli ambienti; 58 test lexer/differenziali verdi. |
+| 2026-12-09 | U3 sintassi: pipeline `style` con cache, Go/Rust cablati nell'editor (38 ms vs 158 ms); 41 differenziali token + 3 stile + 19 test lexer verdi. Rimosso un trace temporaneo. |
+| 2026-12-09 | Proposta del maintainer: saltare la Fase 2 e passare direttamente alla Fase 3; registrata come proposta, ADR-0003 ancora vigente finché non confermata. |
