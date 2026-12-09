@@ -7,9 +7,13 @@
 //!
 //! Fuori da U3: rendering dell'editor, pannelli, dialoghi e azioni reali.
 
-use iced::widget::{Space, column, container, mouse_area, row, stack, text};
-use iced::{Background, Border, Color, Element, Length, Padding, Theme};
-use pq_ui_model::{Command, Model, Options, TabId, TabTitle};
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::path::PathBuf;
+
+use iced::widget::{Space, column, container, mouse_area, row, stack, text, text_editor};
+use iced::{Background, Border, Color, Element, Font, Length, Padding, Theme};
+use pq_ui_model::{Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use serde::Deserialize;
 
 const TITLE: &str = "NotePadPQ — MIRAGGIO";
@@ -55,9 +59,10 @@ enum Msg {
     HoverTop(usize),
     OpenSub(Vec<usize>),
     HoverItem { path: Vec<usize>, has_sub: bool },
-    Activate,
+    Activate(String),
     CloseMenus,
     Tab(TabId),
+    Editor(text_editor::Action),
     Nothing,
 }
 
@@ -67,21 +72,65 @@ struct State {
     open_path: Vec<usize>,
     status: String,
     model: Model,
+    documents: HashMap<TabId, text_editor::Content>,
 }
 
 impl State {
     fn new() -> Self {
         let menubar: Menubar = serde_json::from_str(MENUBAR).expect("menubar fixture");
-        let mut model = Model::new(Options::default());
-        model.apply(Command::NewUntitled);
-        model.apply(Command::NewUntitled);
-        let status = "Ready".to_string();
-        Self {
+        let mut state = Self {
             menus: menubar.menus,
             open_top: None,
             open_path: Vec::new(),
-            status,
-            model,
+            status: "Ready".to_string(),
+            model: Model::new(Options::default()),
+            documents: HashMap::new(),
+        };
+        let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+        if paths.is_empty() {
+            state.model.apply(Command::NewUntitled);
+            state.insert_empty_tab();
+        } else {
+            let events = state.model.apply(Command::OpenPaths(paths));
+            state.handle_events(events);
+        }
+        state
+    }
+
+    fn handle_events(&mut self, events: Vec<Event>) {
+        for event in events {
+            match event {
+                Event::LoadRequested { tab, path } => {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    self.documents
+                        .insert(tab, text_editor::Content::with_text(&text));
+                }
+                Event::TabClosed { tab } => {
+                    self.documents.remove(&tab);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn insert_empty_tab(&mut self) {
+        if let Some(tab) = self.model.snapshot().tabs.last() {
+            self.documents.insert(tab.id, text_editor::Content::new());
+        }
+    }
+
+    fn active(&self) -> Option<TabId> {
+        self.model.snapshot().active
+    }
+
+    fn close(&mut self, command: Command) {
+        let events = self.model.apply(command);
+        self.handle_events(events);
+        // `keep_empty_tab` crea un tab nuovo quando l'ultimo viene chiuso.
+        if let Some(tab) = self.model.snapshot().tabs.last()
+            && !self.documents.contains_key(&tab.id)
+        {
+            self.documents.insert(tab.id, text_editor::Content::new());
         }
     }
 
@@ -136,11 +185,60 @@ fn update(state: &mut State, msg: Msg) {
                 }
             }
         }
-        Msg::Activate => state.activate(),
+        Msg::Activate(label) => match label.as_str() {
+            "New" => {
+                state.model.apply(Command::NewUntitled);
+                state.insert_empty_tab();
+                state.close_menus();
+                state.status = "Nuovo documento".to_string();
+            }
+            "Open..." => {
+                state.close_menus();
+                state.status =
+                    "Apri: usa `pq-desktop file...` in U3; il dialogo arriva con U4".to_string();
+            }
+            "Close" => {
+                if let Some(tab) = state.active() {
+                    state.close(Command::CloseTab {
+                        tab,
+                        unsaved: UnsavedPolicy::Discard,
+                    });
+                }
+                state.close_menus();
+            }
+            "Close Others" => {
+                if let Some(keep) = state.active() {
+                    state.close(Command::CloseOthers {
+                        keep,
+                        unsaved: UnsavedPolicy::Discard,
+                    });
+                }
+                state.close_menus();
+            }
+            "Close All" => {
+                state.close(Command::CloseAll {
+                    unsaved: UnsavedPolicy::Discard,
+                });
+                state.close_menus();
+            }
+            "Quit" => std::process::exit(0),
+            _ => state.activate(),
+        },
         Msg::CloseMenus => state.close_menus(),
         Msg::Tab(id) => {
             state.model.apply(Command::ActivateTab(id));
             state.close_menus();
+        }
+        Msg::Editor(action) => {
+            if let Some(tab) = state.active()
+                && let Some(content) = state.documents.get_mut(&tab)
+            {
+                content.perform(action);
+                state.model.apply(Command::SetModified {
+                    tab,
+                    modified: true,
+                });
+            }
         }
         Msg::Nothing => {}
     }
@@ -150,7 +248,7 @@ fn view(state: &State) -> Element<'_, Msg> {
     let base = column![
         menubar_view(state),
         tabs_view(state),
-        editor_view(),
+        editor_view(state),
         status_view(state),
     ]
     .height(Length::Fill);
@@ -163,9 +261,14 @@ fn view(state: &State) -> Element<'_, Msg> {
 }
 
 fn menubar_view(state: &State) -> Element<'_, Msg> {
+    let tex = state.model.snapshot().tabs.iter().any(|tab| {
+        tab.path
+            .as_ref()
+            .is_some_and(|path| path.extension() == Some(OsStr::new("tex")))
+    });
     let mut bar = row![].spacing(0).height(Length::Fixed(MENU_TOP));
     for (index, menu) in state.menus.iter().enumerate() {
-        if !menu.visible {
+        if !menu.visible && !(menu.text == "LaTeX" && tex) {
             continue;
         }
         let active = state.open_top == Some(index);
@@ -236,22 +339,26 @@ fn tabs_view(state: &State) -> Element<'_, Msg> {
         .into()
 }
 
-fn editor_view() -> Element<'static, Msg> {
-    container(
-        column![
-            text("MIRAGGIO").size(32),
-            text("Guscio U3 — menubar 2.3.0, tab e statusbar. L'editor arriva con U5.").size(14),
-        ]
-        .spacing(10),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .padding(Padding::from(32))
-    .style(|_| container::Style {
-        background: Some(Background::Color(Color::from_rgb(0.12, 0.14, 0.18))),
-        ..Default::default()
-    })
-    .into()
+fn editor_view(state: &State) -> Element<'_, Msg> {
+    let active = state.active().and_then(|tab| state.documents.get(&tab));
+    let body: Element<'_, Msg> = if let Some(content) = active {
+        text_editor(content)
+            .font(Font::MONOSPACE)
+            .size(14)
+            .padding(Padding::from([12.0, 16.0]))
+            .on_action(Msg::Editor)
+            .into()
+    } else {
+        text("Nessun documento").size(14).into()
+    };
+    container(body)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgb(0.12, 0.14, 0.18))),
+            ..Default::default()
+        })
+        .into()
 }
 
 fn status_view(state: &State) -> Element<'_, Msg> {
@@ -392,7 +499,7 @@ fn menu_column<'a>(nodes: &[Node], prefix: &[usize]) -> Element<'a, Msg> {
             if has_sub {
                 area.on_press(Msg::OpenSub(path))
             } else {
-                area.on_press(Msg::Activate)
+                area.on_press(Msg::Activate(node.text.clone()))
             }
         } else {
             area.on_press(Msg::Nothing)
