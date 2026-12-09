@@ -338,6 +338,28 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Checker tabellare e TikZ (`pq-latex::tabular`, `pq-latex::tikz`)
+
+- `crates/pq-latex/src/tabular.rs`: port di `read_group`,
+  `looks_like_length`, `separator_positions`, `multicolumn_counts`,
+  `count_tabular_cols`, `count_row_cols`, `nth_ampersand_pos`,
+  `extract_col_spec` (incluse le varianti `tabular*`/`tabularx`/`tabulary` e
+  `colspec=` di tabularray), `excess_col_positions` e
+  `tabular_column_issues`. Offset in **caratteri**.
+- `crates/pq-latex/src/tikz.rs`: port di `tikz_semicolon_issues`, con gli
+  stessi confini tra comandi e la ricerca lineare del `;`.
+- Cablati in `core/latex_checks.py` con fallback; i test oracolo esistenti
+  restano verdi.
+- Differenziale `tests/test_pq_latex_checks_native.py` (36 test): 25 seed di
+  tabelle casuali (specifiche con `*{n}`, `p{}`/`>{}`/`@{}`, `X[...]`,
+  `\multicolumn`, righe con `\hline`, commenti, `tblr` con `colspec`), 10
+  seed di TikZ e 400 stringhe casuali sui primitivi. Verdi anche
+  `test_latex_checks.py` (17) e i test di checker/magic comment (22).
+- Nota: il kernel non onora il callback `cancelled` (la scansione è una sola
+  passata veloce); l'output è identico.
+
+---
+
 ## Classificatore label (`pq-latex::labels`)
 
 - `crates/pq-latex/src/labels.rs`: port di `core/latex_labels.py`. Prefisso della
@@ -440,3 +462,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Implementato `pq-search` (matcher di Find in Files) + binding `core.pq_search_native`, integrato in `_search_text` e nella scansione occorrenze con fallback. `python_compat` traduce `\w`, `\s`, `\b`, `\B` sull'insieme esatto di Python e replica i match vuoti di Python 3.7+; boundary ibrido ASCII/esatto. Differenziale 25 test, 34 Find in Files e 36 comportamentali verdi; 29,5 ms vs 120,4 ms su 3 MB; clippy e fmt puliti |
 | 2026-12-09 | Creato `pq-latex-project` (Rust puro) per root, inclusi, magic comment e output LaTeX; binding temporaneo e helper puri cablati con fallback. Differenziale 16 test + 12 oracolo verdi. |
 | 2026-12-09 | Portato `latex_labels` in `pq-latex::labels`, cablato con fallback; differenziale su 300 contesti casuali e test indice verdi. |
+| 2026-12-09 | Portati checker tabellare e TikZ in `pq-latex` (tabella: specifiche, multicolumn, excess; TikZ: punti e virgola), cablati con fallback. Differenziale 36 test + 17 oracolo + 22 checker verdi. |

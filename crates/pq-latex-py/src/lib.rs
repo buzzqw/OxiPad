@@ -12,7 +12,7 @@ use pq_latex_lexer::{Mode, scan_state, style as lex_style};
 use std::path::PathBuf;
 
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyTuple};
+use pyo3::types::{PyBytes, PyDict, PyTuple};
 
 /// One checkpoint: `(byte position, mode name, environment names)`.
 type PyCheckpoint = (usize, String, Py<PyTuple>);
@@ -108,6 +108,133 @@ fn label_contexts(
     pq_latex::labels::label_contexts(&defs, &views)
 }
 
+// ─── Tabular and TikZ checks ────────────────────────────────────────────────
+
+#[pyfunction]
+fn read_group(text: &str, start: usize) -> Option<(String, usize)> {
+    pq_latex::tabular::read_group_text(text, start)
+}
+
+#[pyfunction]
+fn looks_like_length(spec: &str) -> bool {
+    pq_latex::tabular::looks_like_length(spec)
+}
+
+#[pyfunction]
+fn separator_positions(row: &str) -> Vec<usize> {
+    pq_latex::tabular::separator_positions(row)
+}
+
+#[pyfunction]
+fn multicolumn_counts(row: &str) -> Vec<usize> {
+    pq_latex::tabular::multicolumn_counts(row)
+}
+
+#[pyfunction]
+fn count_tabular_cols(col_spec: &str) -> usize {
+    pq_latex::tabular::count_tabular_cols(col_spec)
+}
+
+#[pyfunction]
+fn count_row_cols(row: &str) -> usize {
+    pq_latex::tabular::count_row_cols(row)
+}
+
+#[pyfunction]
+fn nth_ampersand_pos(row: &str, n: usize) -> i64 {
+    pq_latex::tabular::nth_ampersand_pos(row, n)
+}
+
+#[pyfunction]
+#[pyo3(signature = (after_begin, offset, env_name=""))]
+fn extract_col_spec(
+    after_begin: &str,
+    offset: usize,
+    env_name: &str,
+) -> Option<(String, i64, i64)> {
+    let (spec, start, end) = pq_latex::tabular::extract_col_spec(after_begin, offset, env_name);
+    spec.map(|spec| (spec, start, end))
+}
+
+#[pyfunction]
+#[pyo3(signature = (col_spec, line_offset, excess_count=0))]
+fn excess_col_positions(col_spec: &str, line_offset: usize, excess_count: usize) -> Vec<usize> {
+    pq_latex::tabular::excess_col_positions(col_spec, line_offset, excess_count)
+}
+
+#[pyfunction]
+#[pyo3(signature = (text, already_stripped=false))]
+fn tabular_column_issues(
+    py: Python<'_>,
+    text: &str,
+    already_stripped: bool,
+) -> PyResult<Vec<Py<PyDict>>> {
+    let issues = py.detach(|| pq_latex::tabular::tabular_column_issues(text, already_stripped));
+    issues
+        .into_iter()
+        .map(|issue| {
+            let dict = PyDict::new(py);
+            match issue {
+                pq_latex::tabular::TabularIssue::Row {
+                    line,
+                    col_line,
+                    col_start,
+                    col_end,
+                    msg,
+                    highlight_start,
+                    highlight_end,
+                } => {
+                    dict.set_item("line", line)?;
+                    dict.set_item("severity", "warning")?;
+                    dict.set_item("msg", msg)?;
+                    dict.set_item("col_line", col_line)?;
+                    dict.set_item("col_start", col_start)?;
+                    dict.set_item("col_end", col_end)?;
+                    dict.set_item("highlight_start", highlight_start)?;
+                    dict.set_item("highlight_end", highlight_end)?;
+                }
+                pq_latex::tabular::TabularIssue::Spec {
+                    line,
+                    col_line,
+                    col_start,
+                    col_end,
+                    msg,
+                    excess_positions,
+                } => {
+                    dict.set_item("line", line)?;
+                    dict.set_item("severity", "warning")?;
+                    dict.set_item("msg", msg)?;
+                    dict.set_item("col_line", col_line)?;
+                    dict.set_item("col_start", col_start)?;
+                    dict.set_item("col_end", col_end)?;
+                    dict.set_item("excess_positions", excess_positions)?;
+                }
+            }
+            Ok(dict.into())
+        })
+        .collect()
+}
+
+#[pyfunction]
+#[pyo3(signature = (text, already_stripped=false))]
+fn tikz_semicolon_issues(
+    py: Python<'_>,
+    text: &str,
+    already_stripped: bool,
+) -> PyResult<Vec<Py<PyDict>>> {
+    let issues = py.detach(|| pq_latex::tikz::tikz_semicolon_issues(text, already_stripped));
+    issues
+        .into_iter()
+        .map(|issue| {
+            let dict = PyDict::new(py);
+            dict.set_item("line", issue.line)?;
+            dict.set_item("severity", "warning")?;
+            dict.set_item("msg", issue.msg)?;
+            Ok(dict.into())
+        })
+        .collect()
+}
+
 #[pymodule]
 fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add(
@@ -132,6 +259,17 @@ fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(section_shift_edits, m)?)?;
     m.add_function(wrap_pyfunction!(environment_balance, m)?)?;
     m.add_function(wrap_pyfunction!(label_contexts, m)?)?;
+    m.add_function(wrap_pyfunction!(read_group, m)?)?;
+    m.add_function(wrap_pyfunction!(looks_like_length, m)?)?;
+    m.add_function(wrap_pyfunction!(separator_positions, m)?)?;
+    m.add_function(wrap_pyfunction!(multicolumn_counts, m)?)?;
+    m.add_function(wrap_pyfunction!(count_tabular_cols, m)?)?;
+    m.add_function(wrap_pyfunction!(count_row_cols, m)?)?;
+    m.add_function(wrap_pyfunction!(nth_ampersand_pos, m)?)?;
+    m.add_function(wrap_pyfunction!(extract_col_spec, m)?)?;
+    m.add_function(wrap_pyfunction!(excess_col_positions, m)?)?;
+    m.add_function(wrap_pyfunction!(tabular_column_issues, m)?)?;
+    m.add_function(wrap_pyfunction!(tikz_semicolon_issues, m)?)?;
     Ok(())
 }
 

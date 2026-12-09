@@ -12,6 +12,8 @@ pub mod annotations;
 pub mod checks;
 pub mod labels;
 pub mod structure;
+pub mod tabular;
+pub mod tikz;
 pub mod tokenizer;
 
 use pq_latex_commands::CommandTables;

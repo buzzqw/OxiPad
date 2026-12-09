@@ -138,6 +138,8 @@ _MULTICOLUMN_RE = re.compile(r"\\multicolumn\s*\{")
 
 def read_group(text: str, start: int) -> tuple[str, int] | None:
     """Return ``(content, end)`` of the ``{...}`` group at ``start``."""
+    if _native is not None:
+        return _native.read_group(text, start)
     if start >= len(text) or text[start] != "{":
         return None
     depth = 1
@@ -159,6 +161,8 @@ def read_group(text: str, start: int) -> tuple[str, int] | None:
 
 def looks_like_length(spec: str) -> bool:
     """True when ``spec`` is a width argument rather than a column spec."""
+    if _native is not None:
+        return _native.looks_like_length(spec)
     stripped = spec.strip()
     return bool(
         _RE_LENGTH_MACRO.match(stripped)
@@ -173,6 +177,8 @@ def separator_positions(row: str) -> list[int]:
     Scans only the special characters (``\\``, ``{``, ``}``, ``&``) in one C
     regex pass instead of iterating every character in Python.
     """
+    if _native is not None:
+        return _native.separator_positions(row)
     positions: list[int] = []
     depth = 0
     skip_until = -1
@@ -195,6 +201,8 @@ def separator_positions(row: str) -> list[int]:
 
 
 def multicolumn_counts(row: str) -> list[int]:
+    if _native is not None:
+        return _native.multicolumn_counts(row)
     if "\\multicolumn" not in row:
         return []
     counts: list[int] = []
@@ -273,17 +281,23 @@ def _tabular_col_positions(col_spec: str, base_offset: int = 0) -> list[int]:
 
 def count_tabular_cols(col_spec: str) -> int:
     """Count columns in a tabular column spec. ``|l|c|r|`` → 3."""
+    if _native is not None:
+        return _native.count_tabular_cols(col_spec)
     return max(1, len(_tabular_col_positions(col_spec)))
 
 
 def count_row_cols(row: str) -> int:
     """Count effective columns of a table row, honouring ``\\multicolumn``."""
+    if _native is not None:
+        return _native.count_row_cols(row)
     extra_cols = sum(max(0, n - 1) for n in multicolumn_counts(row))
     return max(1, len(separator_positions(row)) + 1 + extra_cols)
 
 
 def nth_ampersand_pos(row: str, n: int) -> int:
     """Offset of the n-th (1-based) ``&`` in ``row``, or ``-1``."""
+    if _native is not None:
+        return _native.nth_ampersand_pos(row, n)
     positions = separator_positions(row)
     return positions[n - 1] if 0 < n <= len(positions) else -1
 
@@ -318,6 +332,9 @@ def extract_col_spec(after_begin: str, offset: int, env_name: str = ""):
     environments use ``colspec={...}`` instead.  Returns
     ``(col_spec, start, end)`` or ``(None, -1, -1)``.
     """
+    if _native is not None:
+        result = _native.extract_col_spec(after_begin, offset, env_name)
+        return result if result is not None else (None, -1, -1)
     if env_name in TBLR_ENVS:
         return _extract_tblr_col_spec(after_begin, offset)
 
@@ -371,6 +388,8 @@ def excess_col_positions(col_spec: str, line_offset: int, excess_count: int = 0)
     With ``excess_count == 0`` returns all positions; otherwise only the last
     ``excess_count`` ones (the excess at the end of the spec).
     """
+    if _native is not None:
+        return _native.excess_col_positions(col_spec, line_offset, excess_count)
     positions = _tabular_col_positions(col_spec, line_offset)
     if excess_count > 0 and len(positions) > excess_count:
         positions = positions[-excess_count:]
@@ -383,6 +402,8 @@ def tabular_column_issues(
     cancelled: Callable[[], bool] | None = None,
 ) -> list[dict]:
     """Warn when table rows disagree with their declared column count."""
+    if _native is not None:
+        return _native.tabular_column_issues(text, already_stripped)
     from core.latex_parser import strip_latex_comments
 
     issues: list[dict] = []
@@ -531,6 +552,8 @@ def tikz_semicolon_issues(
     already_stripped: bool = False,
 ) -> list[dict]:
     """Warn when a TikZ drawing command is not terminated by ``;``."""
+    if _native is not None:
+        return _native.tikz_semicolon_issues(text, already_stripped)
     from core.latex_parser import strip_latex_comments
 
     code = text if already_stripped else strip_latex_comments(text)
