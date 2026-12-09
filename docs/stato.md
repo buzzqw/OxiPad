@@ -41,6 +41,7 @@ Ultimo lavoro completato e pushato:
 | UI: palette e scorciatoie | `crates/pq-desktop` | Ctrl+Shift+P, Ctrl+N/W/Q/Tab, tab con × |
 | UI: apertura file | `crates/pq-desktop` | dialogo nativo `rfd` + CLI |
 | UI: toolbar | `crates/pq-desktop` | icone reali schiarite per tema scuro |
+| Sessione (lettura) | `pq-session` | parser/validator read-only, 5 test |
 | UI: chiusura sicura | `crates/pq-desktop` | modale Discard/Cancel su tab modificato |
 | UI: save/undo | `crates/pq-desktop` | salvataggio atomico UTF-8, Undo/Redo su piccoli |
 | Benchmark UI | `tools/bench/frameworks/` | iced 60 fps vs GPUI ~20 fps (software) |
@@ -762,3 +763,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Chiusura protetta: `ConfirmClose` di pq-ui-model collegato a una modale Discard/Cancel; nessun tab modificato viene piu` scartato in silenzio. |
 | 2026-12-09 | Checkpoint finale: UI iced con menubar 2.3.0 e icone, toolbar, palette, tab, modale di chiusura, apertura file, viewport 4 GB; sintassi 11 lingue Rust. `cargo test --workspace` verde (escluso pq-desktop), Python 1767 nativo / 991 fallback, ledger 28 voci. |
 | 2026-12-09 | Salvataggio atomico UTF-8 (permessi preservati) e Undo/Redo per i documenti piccoli; Ctrl+S/Z/Y/O; apertura non-UTF-8 rifiutata senza scritture pericolose. |
+| 2026-12-09 | `pq-session`: parser/validator read-only di session.json (tab, buffer, spreadsheet, layout tiling) con 5 test; nessuna scrittura finche` D-01 non e` decisa. |

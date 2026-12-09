@@ -307,6 +307,18 @@ divergences = []
 notes = "Compatibilita' byte per byte: fixture prodotte dalla 2.3.0."
 
 [[feature]]
+id = "session.read"
+title = "Lettura e validazione di session.json"
+area = "core"
+source = ["core/session.py"]
+crate = "pq-session"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/pq-session/src/lib.rs"]
+divergences = []
+notes = "Parser read-only del formato 2.3.0: tab, spreadsheet, buffer non salvati, layout di tiling con profondita' e dimensioni validate. Non scrive nulla (D-01 aperta); linee/colonne negative o path vuoti vengono rifiutati invece di essere accettati da Python."
+
+[[feature]]
 id = "session.restore"
 title = "Ripristino sessione e layout di tiling"
 area = "platform"
