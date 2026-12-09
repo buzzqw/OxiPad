@@ -1,13 +1,18 @@
-# pq-desktop (U3 spike)
+# pq-desktop (U3 shell)
 
-Finestra minima con **iced 0.14**, renderer software `tiny-skia`, backend X11.
-Serve a misurare toolchain, tempi di build e dimensione del binario.
+Guscio iced 0.14 con la **menubar reale della 2.3.0**, tab e statusbar.
+
+- `fixtures/ui/menubar.json` è esportato da `QMenuBar` con
+  `tools/oracle/export_menubar.py`: 13 menu, 494 voci, 31 sottomenu,
+  profondità 3, etichette/scorciatoie/separatori identici.
+- LaTeX è nascosto finché non c'è un documento `.tex`, come nell'originale.
+- I comandi del menu sono ancora un guscio: l'azione reale arriva con U4+.
+- Tab e stato passano da `pq-ui-model`.
 
 ```bash
 cargo build --release -p pq-desktop
-cargo run --release -p pq-desktop
+DISPLAY=:0 cargo run --release -p pq-desktop
 ```
 
-Dipendenze Linux: nessuna libreria di sviluppo X11/Wayland (x11rb e
-xkbcommon-dl caricano le librerie a runtime). Con GPU e Wayland si aggiungono
-le feature `wgpu` e `wayland` quando il cancello D-04 le richiede.
+Render: `tiny-skia` + X11 (nessuna GPU richiesta). Dipendenze Linux: X11 e
+fontconfig a runtime; per Wayland/GPU si aggiungono le feature `wayland`/`wgpu`.

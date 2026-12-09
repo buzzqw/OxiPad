@@ -1,37 +1,408 @@
-//! MIRAGGIO desktop, unità U3: spike "hello window" su iced 0.14.
+//! MIRAGGIO desktop, U3: guscio iced con la menubar della 2.3.0.
 //!
-//! Solo finestra, tema e un testo: nessuna logica di editing, nessun legame
-//! con i crate di dominio. Il collegamento a `pq-ui-model` arriva con U4+.
+//! La menubar non è trascritta a mano: `fixtures/ui/menubar.json` è esportato
+//! dalla `QMenuBar` reale da `tools/oracle/export_menubar.py`. Il guscio rende
+//! quel dato (ordine, etichette, scorciatoie, separatori, sottomenu) e collega
+//! un sottoinsieme di comandi a `pq-ui-model`.
+//!
+//! Fuori da U3: rendering dell'editor, pannelli, dialoghi e azioni reali.
 
-use iced::widget::{center, column, text};
-use iced::{Element, Theme};
+use std::path::PathBuf;
+
+use iced::widget::{
+    Space, column, container, mouse_area, row, stack, text,
+};
+use iced::{
+    Background, Border, Color, Element, Length, Padding, Theme,
+};
+use pq_ui_model::{Command, Model, Options, TabId, TabTitle};
+use serde::Deserialize;
 
 const TITLE: &str = "NotePadPQ — MIRAGGIO";
+const MENU_W: f32 = 84.0;
+const MENU_TOP: f32 = 28.0;
+const COL_W: f32 = 340.0;
+const ITEM_H: f32 = 24.0;
+const SEP_H: f32 = 9.0;
+const MENUBAR: &str = include_str!("../../../fixtures/ui/menubar.json");
 
-#[derive(Debug, Clone, Copy, Default)]
-struct Hello;
+#[derive(Debug, Clone, Deserialize)]
+struct Node {
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    shortcut: String,
+    #[serde(default)]
+    separator: bool,
+    #[serde(default)]
+    checkable: bool,
+    #[serde(default)]
+    checked: bool,
+    #[serde(default = "yes")]
+    enabled: bool,
+    #[serde(default = "yes")]
+    visible: bool,
+    #[serde(default)]
+    items: Vec<Node>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize)]
+struct Menubar {
+    menus: Vec<Node>,
+}
+
+#[derive(Debug, Clone)]
+enum Msg {
+    ToggleTop(usize),
+    OpenSub(Vec<usize>),
+    Activate,
+    CloseMenus,
+    Tab(TabId),
+    Nothing,
+}
+
+struct State {
+    menus: Vec<Node>,
+    open_top: Option<usize>,
+    open_path: Vec<usize>,
+    status: String,
+    model: Model,
+}
+
+impl State {
+    fn new() -> Self {
+        let menubar: Menubar = serde_json::from_str(MENUBAR).expect("menubar fixture");
+        let mut model = Model::new(Options::default());
+        model.apply(Command::NewUntitled);
+        model.apply(Command::NewUntitled);
+        let status = "Ready".to_string();
+        Self {
+            menus: menubar.menus,
+            open_top: None,
+            open_path: Vec::new(),
+            status,
+            model,
+        }
+    }
+
+    fn close_menus(&mut self) {
+        self.open_top = None;
+        self.open_path.clear();
+    }
+
+    fn activate(&mut self) {
+        self.close_menus();
+        self.status = "Azione del guscio: il comando reale arriva con U4+".to_string();
+    }
+}
 
 fn main() -> iced::Result {
-    iced::application(|| Hello, update, view)
+    iced::application(State::new, update, view)
         .title(TITLE)
         .theme(theme)
-        .window_size((800.0, 500.0))
+        .window_size((1200.0, 800.0))
         .run()
 }
 
-fn theme(_state: &Hello) -> Theme {
+fn theme(_: &State) -> Theme {
     Theme::Dark
 }
 
-fn update(_state: &mut Hello, _message: ()) {}
+fn update(state: &mut State, msg: Msg) {
+    match msg {
+        Msg::ToggleTop(index) => {
+            if state.open_top == Some(index) {
+                state.close_menus();
+            } else {
+                state.open_top = Some(index);
+                state.open_path.clear();
+            }
+        }
+        Msg::OpenSub(path) => {
+            state.open_path = path;
+        }
+        Msg::Activate => state.activate(),
+        Msg::CloseMenus => state.close_menus(),
+        Msg::Tab(id) => {
+            state.model.apply(Command::ActivateTab(id));
+            state.close_menus();
+        }
+        Msg::Nothing => {}
+    }
+}
 
-fn view(_state: &Hello) -> Element<'_, ()> {
-    center(
+fn view(state: &State) -> Element<'_, Msg> {
+    let base = column![
+        menubar_view(state),
+        tabs_view(state),
+        editor_view(),
+        status_view(state),
+    ]
+    .height(Length::Fill);
+
+    if state.open_top.is_some() {
+        stack![base, menu_overlay(state)].into()
+    } else {
+        base.into()
+    }
+}
+
+fn menubar_view(state: &State) -> Element<'_, Msg> {
+    let mut bar = row![].spacing(0).height(Length::Fixed(MENU_TOP));
+    for (index, menu) in state.menus.iter().enumerate() {
+        if !menu.visible {
+            continue;
+        }
+        let active = state.open_top == Some(index);
+        let background = if active {
+            Background::Color(Color::from_rgb(0.16, 0.20, 0.27))
+        } else {
+            Background::Color(Color::from_rgb(0.10, 0.12, 0.15))
+        };
+        let item = container(text(menu.text.clone()).size(13))
+            .width(Length::Fixed(MENU_W))
+            .padding(Padding::from([4.0, 8.0]))
+            .style(move |_| container::Style {
+                background: Some(background),
+                ..Default::default()
+            });
+        bar = bar.push(
+            mouse_area(item).on_press(Msg::ToggleTop(index)),
+        );
+    }
+    container(bar)
+        .width(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgb(0.10, 0.12, 0.15))),
+            ..Default::default()
+        })
+        .into()
+}
+
+fn tabs_view(state: &State) -> Element<'_, Msg> {
+    let snapshot = state.model.snapshot();
+    let mut tabs = row![].spacing(1).height(Length::Fixed(34.0));
+    for tab in snapshot.tabs.iter() {
+        let title = match &tab.title {
+            TabTitle::Untitled => "Untitled".to_string(),
+            TabTitle::Name(name) => name.clone(),
+        };
+        let active = snapshot.active == Some(tab.id);
+        let label = if tab.modified {
+            format!("* {title}")
+        } else {
+            title
+        };
+        let background = if active {
+            Background::Color(Color::from_rgb(0.16, 0.20, 0.27))
+        } else {
+            Background::Color(Color::from_rgb(0.12, 0.14, 0.18))
+        };
+        let item = container(text(label).size(13))
+            .padding(Padding::from([6.0, 14.0]))
+            .style(move |_| container::Style {
+                background: Some(background),
+                ..Default::default()
+            });
+        tabs = tabs.push(mouse_area(item).on_press(Msg::Tab(tab.id)));
+        if snapshot.active == Some(tab.id) {
+            tabs = tabs.push(text("").width(Length::Fixed(2.0)));
+        }
+    }
+    container(tabs)
+        .width(Length::Fill)
+        .padding(Padding::from([0.0, 0.0]))
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgb(0.10, 0.12, 0.15))),
+            ..Default::default()
+        })
+        .into()
+}
+
+fn editor_view() -> Element<'static, Msg> {
+    container(
         column![
             text("MIRAGGIO").size(32),
-            text("pq-desktop — spike U3 (iced 0.14)"),
+            text("Guscio U3 — menubar 2.3.0, tab e statusbar. L'editor arriva con U5.")
+                .size(14),
         ]
-        .spacing(8),
+        .spacing(10),
     )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .padding(Padding::from(32))
+    .style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgb(0.12, 0.14, 0.18))),
+        ..Default::default()
+    })
     .into()
+}
+
+fn status_view(state: &State) -> Element<'_, Msg> {
+    container(
+        row![
+            text(&state.status).size(12),
+            Space::new().width(Length::Fill),
+            text("UTF-8  ·  LF  ·  Ln 1, Col 1").size(12),
+        ]
+        .padding(Padding::from([4.0, 12.0])),
+    )
+    .width(Length::Fill)
+    .style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgb(0.10, 0.12, 0.15))),
+        ..Default::default()
+    })
+    .into()
+}
+
+fn menu_overlay(state: &State) -> Element<'_, Msg> {
+    let top = state.open_top.unwrap_or(0);
+    let x = top as f32 * MENU_W;
+    let mut layers = stack![];
+
+    if let Some(menu) = state.menus.get(top) {
+        layers = layers.push(positioned(
+            menu_column(&menu.items, &[]),
+            x,
+            MENU_TOP,
+        ));
+        for (depth, &selected) in state.open_path.iter().enumerate() {
+            let nodes = nodes_at(&menu.items, &state.open_path[..depth]);
+            let Some(node) = nodes.get(selected) else { break };
+            let y = MENU_TOP
+                + item_offset(&nodes, selected)
+                + if depth == 0 { 0.0 } else { 0.0 };
+            layers = layers.push(positioned(
+                menu_column(&node.items, &state.open_path[..=depth]),
+                x + COL_W * (depth as f32 + 1.0),
+                y,
+            ));
+        }
+    }
+
+    mouse_area(
+        container(layers)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Left)
+            .align_y(iced::alignment::Vertical::Top),
+    )
+    .on_press(Msg::CloseMenus)
+    .into()
+}
+
+fn nodes_at<'a>(menu: &'a [Node], path: &[usize]) -> &'a [Node] {
+    let mut nodes = menu;
+    for &index in path {
+        match nodes.get(index) {
+            Some(node) => nodes = &node.items,
+            None => return &[],
+        }
+    }
+    nodes
+}
+
+fn item_offset(nodes: &[Node], index: usize) -> f32 {
+    nodes
+        .iter()
+        .take(index)
+        .map(|node| if node.separator { SEP_H } else { ITEM_H })
+        .sum()
+}
+
+fn positioned<'a>(content: Element<'a, Msg>, x: f32, y: f32) -> Element<'a, Msg> {
+    container(content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Left)
+        .align_y(iced::alignment::Vertical::Top)
+        .padding(Padding::default().top(y).left(x))
+        .into()
+}
+
+fn menu_column<'a>(nodes: &[Node], prefix: &[usize]) -> Element<'a, Msg> {
+    let mut col = column![].spacing(0);
+    for (index, node) in nodes.iter().enumerate() {
+        if !node.visible {
+            continue;
+        }
+        if node.separator {
+            let line = container(Space::new().height(Length::Fixed(1.0)))
+                .width(Length::Fill)
+                .style(|_| container::Style {
+                    background: Some(Background::Color(Color::from_rgb(0.30, 0.32, 0.36))),
+                    ..Default::default()
+                });
+            col = col.push(
+                container(line)
+                    .width(Length::Fill)
+                    .padding(Padding::from([4.0, 8.0])),
+            );
+            continue;
+        }
+        let mut path = prefix.to_vec();
+        path.push(index);
+        let has_sub = !node.items.is_empty();
+        let label = if node.checkable && node.checked {
+            format!("✓ {}", node.text)
+        } else if node.checkable {
+            format!("   {}", node.text)
+        } else {
+            node.text.clone()
+        };
+        let mut entries = row![text(label).size(13)]
+            .width(Length::Fill)
+            .align_y(iced::alignment::Vertical::Center);
+        entries = entries.push(Space::new().width(Length::Fill));
+        entries = entries.push(text(node.shortcut.clone()).size(11));
+        if has_sub {
+            entries = entries.push(text("  ▸").size(11));
+        }
+        let color = if node.enabled {
+            Color::from_rgb(0.86, 0.88, 0.92)
+        } else {
+            Color::from_rgb(0.45, 0.47, 0.50)
+        };
+        let item = container(entries)
+            .width(Length::Fill)
+            .padding(Padding::from([4.0, 10.0]))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(Color::from_rgb(0.14, 0.16, 0.20))),
+                text_color: Some(color),
+                border: Border::default(),
+                ..Default::default()
+            });
+        let area = mouse_area(item);
+        let area = if node.enabled {
+            if has_sub {
+                area.on_press(Msg::OpenSub(path))
+            } else {
+                area.on_press(Msg::Activate)
+            }
+        } else {
+            area.on_press(Msg::Nothing)
+        };
+        col = col.push(area);
+    }
+    container(col)
+        .width(Length::Fixed(COL_W))
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgb(0.14, 0.16, 0.20))),
+            border: Border {
+                color: Color::from_rgb(0.30, 0.32, 0.36),
+                width: 1.0,
+                radius: 3.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+#[allow(dead_code)]
+fn _unused_path() -> PathBuf {
+    PathBuf::new()
 }

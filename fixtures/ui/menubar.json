@@ -1,0 +1,4404 @@
+{
+ "source": "ui.main_window._build_menus",
+ "language": "en",
+ "menus": [
+  {
+   "text": "File",
+   "shortcut": "",
+   "checkable": false,
+   "checked": false,
+   "enabled": true,
+   "visible": true,
+   "items": [
+    {
+     "text": "New",
+     "shortcut": "Ctrl+N",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "New from Template",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "Python",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "HTML",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Markdown",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Bash",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "C/C++",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "JavaScript",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "LaTeX",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true,
+       "items": [
+        {
+         "text": "article",
+         "shortcut": "",
+         "checkable": false,
+         "checked": false,
+         "enabled": true,
+         "visible": true
+        },
+        {
+         "text": "beamer",
+         "shortcut": "",
+         "checkable": false,
+         "checked": false,
+         "enabled": true,
+         "visible": true
+        },
+        {
+         "text": "report",
+         "shortcut": "",
+         "checkable": false,
+         "checked": false,
+         "enabled": true,
+         "visible": true
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Open...",
+     "shortcut": "Ctrl+O",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Open Selected File",
+     "shortcut": "Ctrl+Shift+O",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Recent Files",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "No results found for \"\".",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": false,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Save",
+     "shortcut": "Ctrl+S",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Save As...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Save All",
+     "shortcut": "Ctrl+Shift+S",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Reload from Disk",
+     "shortcut": "Ctrl+Shift+R",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Diff with saved file",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Restore As",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "Reload from Disk",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Recent Files",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Properties",
+     "shortcut": "Ctrl+Shift+V",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Page Setup",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Print...",
+     "shortcut": "Ctrl+P",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Print Preview",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Generate PDF",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Export as…",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Close",
+     "shortcut": "Ctrl+W",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Close Others",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Close All",
+     "shortcut": "Ctrl+Shift+W",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Quit",
+     "shortcut": "Ctrl+Q",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    }
+   ]
+  },
+  {
+   "text": "Edit",
+   "shortcut": "",
+   "checkable": false,
+   "checked": false,
+   "enabled": true,
+   "visible": true,
+   "items": [
+    {
+     "text": "Undo",
+     "shortcut": "Ctrl+Z",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Redo",
+     "shortcut": "Ctrl+Y",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Cut",
+     "shortcut": "Ctrl+X",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Copy",
+     "shortcut": "Ctrl+C",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Paste",
+     "shortcut": "Ctrl+V",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Delete",
+     "shortcut": "Del",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Select All",
+     "shortcut": "Ctrl+A",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Copy File Path",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Copy File Name",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "🖊  Multi-cursor",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "Select Next Occurrence",
+       "shortcut": "Ctrl+D",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Select All Occurrences",
+       "shortcut": "Ctrl+Shift+D",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Add Cursor Above",
+       "shortcut": "Ctrl+Alt+Up",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Add Cursor Below",
+       "shortcut": "Ctrl+Alt+Down",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Insert Incremental Numbers",
+       "shortcut": "Ctrl+Alt+Shift+C",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Remove Extra Cursors",
+       "shortcut": "Esc",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Text",
+   "shortcut": "",
+   "checkable": false,
+   "checked": false,
+   "enabled": true,
+   "visible": true,
+   "items": [
+    {
+     "text": "Bold",
+     "shortcut": "Ctrl+B",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Italic",
+     "shortcut": "Ctrl+I",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Strikethrough",
+     "shortcut": "Ctrl+Shift+X",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Wrap in Environment...",
+     "shortcut": "Alt+E",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Toggle Comment",
+     "shortcut": "Ctrl+E",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Comment Line(s)",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Uncomment Line(s)",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Align Table",
+     "shortcut": "Alt+T",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Convert to table",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "Markdown",
+       "shortcut": "Ctrl+Alt+T",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "LaTeX tabularx",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Increase Indent",
+     "shortcut": "Ctrl+Shift+I",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Decrease Indent",
+     "shortcut": "Ctrl+U",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Smart Indent",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Trim Trailing Whitespace",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Convert Tabs to Spaces",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Convert Spaces to Tabs",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Column Editor…",
+     "shortcut": "Alt+C",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Join Lines",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Insert Line Break",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Wrap Lines/Block",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "UPPERCASE",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "lowercase",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Title Case",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "iNVERT cASE",
+     "shortcut": "Ctrl+Alt+U",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Insert Date/Time",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Format Document",
+     "shortcut": "Alt+Shift+F",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    }
+   ]
+  },
+  {
+   "text": "Lines",
+   "shortcut": "",
+   "checkable": false,
+   "checked": false,
+   "enabled": true,
+   "visible": true,
+   "items": [
+    {
+     "text": "Sort Lines...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Sort Lines Ascending",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Sort Lines Descending",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Sort by Length (↑)",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Sort by Length (↓)",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Sort Randomly",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Remove Duplicate Lines (Sorted)",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Remove Duplicate Lines (Ordered)",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Remove Unique Lines",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Keep Unique Lines",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Remove Empty Lines",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Remove Whitespace Lines",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Remove Every Nth Line...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    }
+   ]
+  },
+  {
+   "text": "Search",
+   "shortcut": "",
+   "checkable": false,
+   "checked": false,
+   "enabled": true,
+   "visible": true,
+   "items": [
+    {
+     "text": "Command list...",
+     "shortcut": "Ctrl+Shift+P",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Go to... (file, line, symbol)",
+     "shortcut": "Ctrl+Shift+G",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Quick Search...",
+     "shortcut": "Ctrl+F",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Find...",
+     "shortcut": "Ctrl+Shift+F",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Find Next",
+     "shortcut": "F3",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Find Previous",
+     "shortcut": "Shift+F3",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Replace...",
+     "shortcut": "Ctrl+H",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Find  Replace in Directory...",
+     "shortcut": "Ctrl+Alt+F",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Find  Replace in Open Documents",
+     "shortcut": "Ctrl+Shift+H",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Go to Line...",
+     "shortcut": "Ctrl+G",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Go to Match (bracket/environment)",
+     "shortcut": "Ctrl+]",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Toggle Bookmark",
+     "shortcut": "Ctrl+F2",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Next Bookmark",
+     "shortcut": "F2",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Previous Bookmark",
+     "shortcut": "Shift+F2",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Clear All Bookmarks",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    }
+   ]
+  },
+  {
+   "text": "View",
+   "shortcut": "",
+   "checkable": false,
+   "checked": false,
+   "enabled": true,
+   "visible": true,
+   "items": [
+    {
+     "text": "Toolbar",
+     "shortcut": "",
+     "checkable": true,
+     "checked": true,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Customize Toolbar…",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Quick Search Bar",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Language Toolbar (LaTeX/Markdown)",
+     "shortcut": "Ctrl+Shift+L",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Status Bar",
+     "shortcut": "",
+     "checkable": true,
+     "checked": true,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Line Numbers",
+     "shortcut": "",
+     "checkable": true,
+     "checked": true,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Fold Margin",
+     "shortcut": "",
+     "checkable": true,
+     "checked": true,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Show Whitespace",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Show End of Line",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Minimap",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Minimap: hover preview",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Build  Terminal Panel",
+     "shortcut": "Ctrl+`",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Terminal",
+     "shortcut": "Ctrl+Shift+`",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "File Browser",
+     "shortcut": "Ctrl+Shift+E",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Project Manager",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Character Panel",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Global LaTeX References",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Show/Hide Preview",
+     "shortcut": "F12",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Zoom In",
+     "shortcut": "Ctrl+=",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Zoom Out",
+     "shortcut": "Ctrl+-",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Reset Zoom",
+     "shortcut": "Ctrl+0",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Split View",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "Split View (Left/Right)",
+       "shortcut": "Ctrl+Alt+2",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Split View (Top/Bottom)",
+       "shortcut": "Ctrl+Alt+3",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Rotate Split",
+       "shortcut": "Ctrl+Alt+R",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "Move Tab to Other Panel",
+       "shortcut": "Ctrl+Alt+M",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Sync Cursor Between Panels",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Sync Zoom Between Panels",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "Close Split View",
+       "shortcut": "Ctrl+Alt+1",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Close Panel",
+       "shortcut": "Ctrl+Alt+W",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Focus Mode (Distraction-Free)",
+     "shortcut": "F11",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Typewriter Mode (centered line)",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Plain Text Mode",
+     "shortcut": "Ctrl+Alt+N",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Git Changes in Margin (gutter)",
+     "shortcut": "",
+     "checkable": true,
+     "checked": true,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Git Blame Inline (author per line)",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    }
+   ]
+  },
+  {
+   "text": "Document",
+   "shortcut": "",
+   "checkable": false,
+   "checked": false,
+   "enabled": true,
+   "visible": true,
+   "items": [
+    {
+     "text": "Word Wrap",
+     "shortcut": "Alt+Z",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Auto Indent",
+     "shortcut": "",
+     "checkable": true,
+     "checked": true,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Auto-indent on Paste",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Auto-close Brackets/Quotes",
+     "shortcut": "",
+     "checkable": true,
+     "checked": true,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Spell Check",
+     "shortcut": "F4",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Spelling Review...",
+     "shortcut": "Shift+F4",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Smart typography",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Paragraph focus",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Dictionary Language",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "Italiano",
+       "shortcut": "",
+       "checkable": true,
+       "checked": true,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "English",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Deutsch",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Français",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Español",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Polski",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Indent Type",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "Tab size (Tab)",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Use spaces instead of tabs",
+       "shortcut": "",
+       "checkable": true,
+       "checked": true,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Indent Width",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Read Only",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Write Unicode BOM",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Follow file (tail -f)",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Set File Type",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "Auto",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "Bash/Shell",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "C#",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "C/C++",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "CMake",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "CSS",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Dart",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Diff",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Elixir",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Go",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "HTML",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Haskell",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "INI/Config",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "JSON",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Java",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "JavaScript",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Julia",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Kotlin",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "LaTeX",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Lua",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Makefile",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Markdown",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "PHP",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Python",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "R",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Ruby",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Rust",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "SQL",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Scala",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Swift",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "TOML",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Plain Text",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "TypeScript",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "XML",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "YAML",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "reStructuredText",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Set Encoding",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "UTF-8",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "UTF-8 BOM",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "UTF-16 LE",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "UTF-16 BE",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "ISO-8859-1 (Latin-1)",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "ISO-8859-15",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Windows-1252",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "GB2312",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "GBK",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Big5",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "KOI8-R",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "ASCII",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Set Line Ending",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "LF (Unix)",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "CRLF (Windows)",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "CR (Mac)",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Clone Document",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Fold All",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Unfold All",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Remove Markers",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Remove Error Indicators",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Toggle task",
+     "shortcut": "Ctrl+Alt+L",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Insert/update Markdown table of contents",
+     "shortcut": "Ctrl+Shift+U",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Insert Markdown wikilink",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Show Markdown backlinks",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Word Count",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Word Frequency...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Writing Goal...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    }
+   ]
+  },
+  {
+   "text": "Tools",
+   "shortcut": "",
+   "checkable": false,
+   "checked": false,
+   "enabled": true,
+   "visible": true,
+   "items": [
+    {
+     "text": "Record Macro",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Stop Recording",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Play Macro",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Run Macro N Times...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Save Macro...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Load Macro...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Session Manager...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Compare Files...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Color Picker...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Regular Expression Tester...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Number Converter...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Column Statistics…",
+     "shortcut": "Ctrl+Alt+S",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Insert Placeholder Text (Lorem Ipsum)…",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Convert Text…",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Keyboard Shortcuts Editor...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Reload Configuration",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Preferences...",
+     "shortcut": "Ctrl+Alt+P",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Open Terminal Here",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    }
+   ]
+  },
+  {
+   "text": "Build/Run",
+   "shortcut": "",
+   "checkable": false,
+   "checked": false,
+   "enabled": true,
+   "visible": true,
+   "items": [
+    {
+     "text": "Run",
+     "shortcut": "F5",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Compile",
+     "shortcut": "F6",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Build",
+     "shortcut": "F7",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Build  View",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Stop",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Build Profiles...",
+     "shortcut": "F8",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Next error",
+     "shortcut": "Alt+Down",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Previous error",
+     "shortcut": "Alt+Up",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Clean LaTeX auxiliary files before compiling",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Clean LaTeX auxiliary files after compiling",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Keep the .synctex.gz file",
+     "shortcut": "",
+     "checkable": true,
+     "checked": true,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Clean auxiliary files now",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "⚡ Draft Mode (no PDF)",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Run LaTeX auxiliary tools automatically",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Auto-clean stale LaTeX auxiliary files and retry",
+     "shortcut": "",
+     "checkable": true,
+     "checked": true,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Build on Save",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Build while editing",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Build when project files change",
+     "shortcut": "",
+     "checkable": true,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Unified Errors (LSP + Build)",
+     "shortcut": "",
+     "checkable": true,
+     "checked": true,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Go to Definition",
+     "shortcut": "Ctrl+F12",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Find References",
+     "shortcut": "Shift+F12",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Rename Symbol",
+     "shortcut": "Shift+F6",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Format Document (LSP)",
+     "shortcut": "Ctrl+Alt+Shift+F",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Show Diagnostics",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    }
+   ]
+  },
+  {
+   "text": "Plugins",
+   "shortcut": "",
+   "checkable": false,
+   "checked": false,
+   "enabled": true,
+   "visible": true,
+   "items": [
+    {
+     "text": "Plugin Manager...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    }
+   ]
+  },
+  {
+   "text": "Windows",
+   "shortcut": "",
+   "checkable": false,
+   "checked": false,
+   "enabled": true,
+   "visible": true,
+   "items": []
+  },
+  {
+   "text": "LaTeX",
+   "shortcut": "",
+   "checkable": false,
+   "checked": false,
+   "enabled": false,
+   "visible": false,
+   "items": [
+    {
+     "text": "\\documentclass",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "\\usepackage{}",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "AMS Packages",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "\\begin{document}",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "\\title{}",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "\\author{}",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "\\date{}",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "\\maketitle",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "\\tableofcontents",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Insert Image…",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Tabella rapida…",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Wrap selection",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "itemize",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "enumerate",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "center",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "quote",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "equation",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "align",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "figure",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "table",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "verbatim",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Toggle math delimiters",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Sectioning",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "\\part{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\chapter{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\section{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\subsection{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\subsubsection{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\paragraph{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\subparagraph{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "\\part*{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\chapter*{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\section*{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\subsection*{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\subsubsection*{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "Promote section",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Demote section",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Environments",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "\\begin{abstract}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{center}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{flushleft}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{flushright}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{verbatim}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{verbatim*}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{quote}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{quotation}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{verse}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "\\begin{minipage}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{figure}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{equation}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{align}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{align*}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "List Environments",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "\\begin{itemize}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{enumerate}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{description}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "\\item",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\item[]",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Boxes",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "\\mbox{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\fbox{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\makebox[]{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\framebox[]{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\parbox{}{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\raisebox{}{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\rule{}{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Character Styles",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "\\textbf{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\textit{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\texttt{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\textrm{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\textsf{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\textsc{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\textsl{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\emph{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\underline{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\textnormal{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Font Size",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "\\tiny",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\scriptsize",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\footnotesize",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\small",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\normalsize",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\large",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\Large",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\LARGE",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\huge",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\Huge",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Table Environments",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "\\begin{table}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{tabular}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{tabularx}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{longtable}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{xltabular}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{tblr}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\begin{array}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Horizontal Spacing",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "\\hspace{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\hspace*{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\hfill",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\hrulefill",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\dotfill",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "\\quad",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\qquad",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\enspace",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\,  (spazio sottile)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\:  (spazio medio)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\;  (spazio spesso)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\ (spazio forzato)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "\\noindent",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\indent",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Vertical Spacing",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "\\vspace{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\vspace*{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\vfill",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "\\smallskip",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\medskip",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\bigskip",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "\\\\ (a capo)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\\\[] (a capo con spazio)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\newline",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\newpage",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\clearpage",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\cleardoublepage",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "International Accents",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "\\'{} — acuto (á é)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\`{} — grave (à è)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\^{} — circonflesso (â ê)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\\"{}  — dieresi (ä ë)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\~{} — tilde (ã ñ)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\={} — macron (ā ē)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\.{} — punto (ḃ ċ)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\u{} — breve (ă ĕ)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\v{} — caron (č š)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\c{} — cediglia (ç)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\H{} — doppio acuto (ő)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\d{} — punto sotto (ạ)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\b{} — barra sotto (ḇ)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Insert/Include File",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "\\input{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\include{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\includeonly{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "Insert Image…",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "\\bibliography{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\bibliographystyle{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Review Comments (changes)",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "\\added{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\deleted{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\replaced{}{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\comment{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "\\usepackage[final]{changes}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Cross References",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "\\label{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\ref{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\pageref{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\eqref{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "\\cite{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\cite[]{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Scegli citazione...",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\nocite{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "\\footnote{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "\\endnote{}",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Bibliography",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "@article",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "@book",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "@inproceedings",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "@incollection",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "@misc",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "@phdthesis",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "@techreport",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "@unpublished",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "BibTeX Wizard...",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Importa file BibTeX...",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "Format .bib file",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Sort by key",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Sort by year (descending)",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Check duplicate keys",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Insert Reference to Next Label",
+     "shortcut": "Ctrl+Alt+R",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Insert Reference to Previous Label",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Edit Tables",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "Insert row above",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Insert row below",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Insert column left",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Insert column right",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "Delete row",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Delete column",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Add Magic Comments…",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "% !TEX root =",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "% !TEX program = pdflatex",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "% !TEX program = lualatex",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "% !TEX program = xelatex",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "% !TEX program = tectonic",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "% !TEX encoding = UTF-8",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "% !TEX spellcheck = it_IT",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "% !TEX spellcheck = en_US",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "% !BIB program = bibtex",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "% !BIB program = biber",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "% !arara: pdflatex",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "% !arara: xelatex",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "% !arara: lualatex",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "text": "Strumenti progetto",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true,
+     "items": [
+      {
+       "text": "Assistente tabelle/equazioni/ambienti…",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Palette simboli LaTeX…",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Dashboard progetto…",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Ricette di compilazione…",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Verifica toolchain…",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Riferimenti globali",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "ChkTeX / lacheck / latexindent / tex-fmt…",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "text": "Automatic ChkTeX on save",
+       "shortcut": "",
+       "checkable": true,
+       "checked": false,
+       "enabled": true,
+       "visible": true
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "Indici e glossari",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": true,
+       "visible": true,
+       "items": [
+        {
+         "text": "\\makeindex",
+         "shortcut": "",
+         "checkable": false,
+         "checked": false,
+         "enabled": true,
+         "visible": true
+        },
+        {
+         "text": "\\makeglossaries",
+         "shortcut": "",
+         "checkable": false,
+         "checked": false,
+         "enabled": true,
+         "visible": true
+        },
+        {
+         "text": "\\makenomenclature",
+         "shortcut": "",
+         "checkable": false,
+         "checked": false,
+         "enabled": true,
+         "visible": true
+        },
+        {
+         "separator": true
+        },
+        {
+         "text": "Esegui makeindex",
+         "shortcut": "",
+         "checkable": false,
+         "checked": false,
+         "enabled": true,
+         "visible": true
+        },
+        {
+         "text": "Esegui makeglossaries",
+         "shortcut": "",
+         "checkable": false,
+         "checked": false,
+         "enabled": true,
+         "visible": true
+        },
+        {
+         "text": "Esegui nomencl",
+         "shortcut": "",
+         "checkable": false,
+         "checked": false,
+         "enabled": true,
+         "visible": true
+        }
+       ]
+      },
+      {
+       "separator": true
+      },
+      {
+       "text": "○ Fallback Python LaTeX attivo",
+       "shortcut": "",
+       "checkable": false,
+       "checked": false,
+       "enabled": false,
+       "visible": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Help",
+   "shortcut": "",
+   "checkable": false,
+   "checked": false,
+   "enabled": true,
+   "visible": true,
+   "items": [
+    {
+     "text": "Context Help",
+     "shortcut": "F1",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "Manual",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "About NotePadPQ...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "text": "About Qt...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Check for Updates...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "text": "Support the Project (PayPal)...",
+     "shortcut": "",
+     "checkable": false,
+     "checked": false,
+     "enabled": true,
+     "visible": true
+    }
+   ]
+  }
+ ]
+}
