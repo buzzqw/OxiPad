@@ -42,6 +42,7 @@ Ultimo lavoro completato e pushato:
 | UI: apertura file | `crates/pq-desktop` | dialogo nativo `rfd` + CLI |
 | UI: toolbar | `crates/pq-desktop` | icone reali schiarite per tema scuro |
 | UI: chiusura sicura | `crates/pq-desktop` | modale Discard/Cancel su tab modificato |
+| UI: save/undo | `crates/pq-desktop` | salvataggio atomico UTF-8, Undo/Redo su piccoli |
 | Benchmark UI | `tools/bench/frameworks/` | iced 60 fps vs GPUI ~20 fps (software) |
 | Fallback Python senza kernel | `PQ_DISABLE_NATIVE=1` | suite completa verde in CI |
 | Baseline anti-regressione | `tools/bench/regression.py` | rapporti nativo/Python, soglia +5% |
@@ -760,3 +761,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Toolbar con icone reali, schiarite a runtime per il tema scuro; titolo finestra dinamico con `*`; palette con scorciatoie allineate. |
 | 2026-12-09 | Chiusura protetta: `ConfirmClose` di pq-ui-model collegato a una modale Discard/Cancel; nessun tab modificato viene piu` scartato in silenzio. |
 | 2026-12-09 | Checkpoint finale: UI iced con menubar 2.3.0 e icone, toolbar, palette, tab, modale di chiusura, apertura file, viewport 4 GB; sintassi 11 lingue Rust. `cargo test --workspace` verde (escluso pq-desktop), Python 1767 nativo / 991 fallback, ledger 28 voci. |
+| 2026-12-09 | Salvataggio atomico UTF-8 (permessi preservati) e Undo/Redo per i documenti piccoli; Ctrl+S/Z/Y/O; apertura non-UTF-8 rifiutata senza scritture pericolose. |

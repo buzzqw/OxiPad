@@ -7,7 +7,7 @@
 //!
 //! Fuori da U3: rendering dell'editor, pannelli, dialoghi e azioni reali.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
@@ -124,6 +124,9 @@ struct State {
     palette_query: String,
     palette_selection: usize,
     confirm_close: Option<TabId>,
+    readonly: HashSet<TabId>,
+    undo: HashMap<TabId, Vec<String>>,
+    redo: HashMap<TabId, Vec<String>>,
 }
 
 fn light_icon(bytes: &[u8]) -> Option<image::Handle> {
@@ -158,6 +161,9 @@ impl State {
             palette_query: String::new(),
             palette_selection: 0,
             confirm_close: None,
+            readonly: HashSet::new(),
+            undo: HashMap::new(),
+            redo: HashMap::new(),
             icon_handles: icons::ENTRIES
                 .iter()
                 .filter_map(|(key, index)| {
@@ -198,16 +204,35 @@ impl State {
                             }
                         }
                     } else {
-                        let text = std::fs::read_to_string(&path).unwrap_or_default();
-                        self.doc_stats
-                            .insert(tab, (text.lines().count() as u64, text.len() as u64));
-                        self.documents
-                            .insert(tab, Doc::Text(text_editor::Content::with_text(&text)));
+                        match std::fs::read(&path)
+                            .ok()
+                            .and_then(|bytes| String::from_utf8(bytes).ok())
+                        {
+                            Some(text) => {
+                                self.doc_stats
+                                    .insert(tab, (text.lines().count() as u64, text.len() as u64));
+                                self.documents
+                                    .insert(tab, Doc::Text(text_editor::Content::with_text(&text)));
+                            }
+                            None => {
+                                self.readonly.insert(tab);
+                                self.doc_stats.insert(tab, (0, 0));
+                                self.documents
+                                    .insert(tab, Doc::Text(text_editor::Content::new()));
+                                self.status = format!(
+                                    "{}: solo UTF-8 in U3, apertura rifiutata",
+                                    path.display()
+                                );
+                            }
+                        }
                     }
                 }
                 Event::TabClosed { tab } => {
                     self.documents.remove(&tab);
                     self.doc_stats.remove(&tab);
+                    self.readonly.remove(&tab);
+                    self.undo.remove(&tab);
+                    self.redo.remove(&tab);
                 }
                 Event::ConfirmClose { tab } => {
                     self.confirm_close = Some(tab);
@@ -240,6 +265,80 @@ impl State {
             self.documents
                 .insert(tab.id, Doc::Text(text_editor::Content::new()));
         }
+    }
+
+    fn save_active(&mut self) {
+        let Some(tab) = self.active() else { return };
+        if self.readonly.contains(&tab) {
+            self.status = "File in sola lettura: salvataggio rifiutato".to_string();
+            return;
+        }
+        let snapshot = self.model.snapshot();
+        let Some(path) = snapshot
+            .tabs
+            .iter()
+            .find(|entry| entry.id == tab)
+            .and_then(|entry| entry.path.clone())
+        else {
+            self.close_menus();
+            self.status = "Save As non ancora collegato in U3".to_string();
+            return;
+        };
+        let Some(Doc::Text(content)) = self.documents.get(&tab) else {
+            self.status = "Viewport in sola lettura: salvataggio non disponibile".to_string();
+            return;
+        };
+        let text = content.text();
+        let temp = path.with_extension(format!("pq-save-{}", std::process::id()));
+        let result =
+            std::fs::write(&temp, text.as_bytes()).and_then(|()| std::fs::rename(&temp, &path));
+        if let Err(error) = result {
+            let _ = std::fs::remove_file(&temp);
+            self.status = format!("Errore salvando {}: {error}", path.display());
+            return;
+        }
+        self.model.apply(Command::SetModified {
+            tab,
+            modified: false,
+        });
+        self.status = format!("Salvato {}", path.display());
+        self.close_menus();
+    }
+
+    fn undo_active(&mut self, redo: bool) {
+        let Some(tab) = self.active() else { return };
+        let stack = if redo {
+            self.redo.get_mut(&tab)
+        } else {
+            self.undo.get_mut(&tab)
+        };
+        let Some(previous) = stack.and_then(Vec::pop) else {
+            self.status = if redo {
+                "Niente da ripristinare".to_string()
+            } else {
+                "Niente da annullare".to_string()
+            };
+            return;
+        };
+        let Some(Doc::Text(content)) = self.documents.get(&tab) else {
+            return;
+        };
+        let current = content.text();
+        let other = if redo {
+            self.undo.entry(tab).or_default()
+        } else {
+            self.redo.entry(tab).or_default()
+        };
+        other.push(current);
+        let stats = (previous.lines().count() as u64, previous.len() as u64);
+        self.documents
+            .insert(tab, Doc::Text(text_editor::Content::with_text(&previous)));
+        self.doc_stats.insert(tab, stats);
+        self.model.apply(Command::SetModified {
+            tab,
+            modified: true,
+        });
+        self.close_menus();
     }
 
     fn close_menus(&mut self) {
@@ -324,6 +423,19 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             if let Some(tab) = state.active()
                 && let Some(Doc::Text(content)) = state.documents.get_mut(&tab)
             {
+                if action.is_edit()
+                    && state
+                        .doc_stats
+                        .get(&tab)
+                        .is_some_and(|(_, bytes)| *bytes <= 512_000)
+                {
+                    let stack = state.undo.entry(tab).or_default();
+                    stack.push(content.text());
+                    if stack.len() > 100 {
+                        stack.remove(0);
+                    }
+                    state.redo.remove(&tab);
+                }
                 content.perform(action);
                 let text = content.text();
                 state
@@ -356,6 +468,21 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                         keyboard::Key::Character(c) if c.eq_ignore_ascii_case("q") => {
                             let _ = run_action(state, "Quit");
                             return Task::none();
+                        }
+                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("s") => {
+                            let _ = run_action(state, "Save");
+                            return Task::none();
+                        }
+                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("z") => {
+                            let _ = run_action(state, "Undo");
+                            return Task::none();
+                        }
+                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("y") => {
+                            let _ = run_action(state, "Redo");
+                            return Task::none();
+                        }
+                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("o") => {
+                            return run_action(state, "Open...");
                         }
                         _ => {}
                     }
@@ -593,6 +720,15 @@ fn run_action(state: &mut State, label: &str) -> Task<Msg> {
             state.status = "Scegli i file da aprire...".to_string();
             return Task::perform(open_dialog(), Msg::OpenPicked);
         }
+        "Save" => {
+            state.save_active();
+        }
+        "Undo" => {
+            state.undo_active(false);
+        }
+        "Redo" => {
+            state.undo_active(true);
+        }
         "Close" => {
             if let Some(tab) = state.active() {
                 state.close(Command::CloseTab {
@@ -758,16 +894,24 @@ fn palette_overlay(state: &State) -> Element<'_, Msg> {
 }
 
 fn editor_view(state: &State) -> Element<'_, Msg> {
-    let active = state.active().and_then(|tab| state.documents.get(&tab));
-    let body: Element<'_, Msg> = match active {
-        Some(Doc::Text(content)) => text_editor(content)
-            .font(Font::MONOSPACE)
+    let tab = state.active();
+    let readonly = tab.is_some_and(|tab| state.readonly.contains(&tab));
+    let active = tab.and_then(|tab| state.documents.get(&tab));
+    let body: Element<'_, Msg> = if readonly {
+        text("File non UTF-8: la modifica arriva con D-15")
             .size(14)
-            .padding(Padding::from([12.0, 16.0]))
-            .on_action(Msg::Editor)
-            .into(),
-        Some(Doc::Large(view)) => view.view().map(Msg::EditorView),
-        None => text("Nessun documento").size(14).into(),
+            .into()
+    } else {
+        match active {
+            Some(Doc::Text(content)) => text_editor(content)
+                .font(Font::MONOSPACE)
+                .size(14)
+                .padding(Padding::from([12.0, 16.0]))
+                .on_action(Msg::Editor)
+                .into(),
+            Some(Doc::Large(view)) => view.view().map(Msg::EditorView),
+            None => text("Nessun documento").size(14).into(),
+        }
     };
     container(body)
         .width(Length::Fill)
