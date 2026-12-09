@@ -23,6 +23,7 @@ fn flags(case_insensitive: bool, multiline: bool) -> Flags {
     Flags {
         case_insensitive,
         multiline,
+        dot_all: false,
     }
 }
 
