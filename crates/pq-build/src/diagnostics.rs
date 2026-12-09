@@ -98,6 +98,9 @@ fn from_captures(captures: &regex::Captures<'_>, source: &str) -> Diagnostic {
     }
 }
 
+/// Deduplication key for one diagnostic.
+type DiagnosticKey = (Option<String>, Option<usize>, Option<usize>, String, String);
+
 /// Parse ChkTeX/lacheck/LaTeX `file:line[:column]` diagnostics.
 pub fn parse_latex_diagnostics(
     output: &str,
@@ -105,8 +108,7 @@ pub fn parse_latex_diagnostics(
     default_file: Option<&str>,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
-    let mut seen: HashSet<(Option<String>, Option<usize>, Option<usize>, String, String)> =
-        HashSet::new();
+    let mut seen: HashSet<DiagnosticKey> = HashSet::new();
     for raw_line in output.lines() {
         let captures = chktex()
             .captures(raw_line)
