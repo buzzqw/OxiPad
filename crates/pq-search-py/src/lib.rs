@@ -3,6 +3,7 @@
 //! Drop-in for `_search_text` in `ui/find_replace.py`; the Python loop stays
 //! as the fallback.
 
+use pq_search::{WalkOptions, Walker};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -37,8 +38,50 @@ fn search_text(
     Ok((outcome.count, hits))
 }
 
+/// Lazy directory walker: yields absolute paths of matching regular files.
+#[pyclass(name = "Walker")]
+struct PyWalker {
+    inner: Walker,
+}
+
+#[pymethods]
+impl PyWalker {
+    #[new]
+    #[pyo3(signature = (base, filters, recurse, max_size=None, case_insensitive=false))]
+    fn new(
+        base: &str,
+        filters: Vec<String>,
+        recurse: bool,
+        max_size: Option<u64>,
+        case_insensitive: bool,
+    ) -> Self {
+        Self {
+            inner: Walker::new(
+                base,
+                WalkOptions {
+                    filters,
+                    recurse,
+                    max_size,
+                    case_insensitive,
+                },
+            ),
+        }
+    }
+
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __next__(mut slf: PyRefMut<'_, Self>) -> Option<String> {
+        slf.inner
+            .next_file()
+            .map(|path| path.to_string_lossy().into_owned())
+    }
+}
+
 #[pymodule]
 fn pq_search_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(search_text, m)?)?;
+    m.add_class::<PyWalker>()?;
     Ok(())
 }

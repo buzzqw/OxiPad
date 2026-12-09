@@ -250,6 +250,30 @@ def _line_chunks(text: str, size: int = _SEARCH_CHUNK_CHARS):
         start = end
 
 
+
+def _walk_for_worker(base_dir: str, filters: list[str], recurse: bool):
+    """Yield ``(root, dirs, files)`` like ``os.walk``.
+
+    The Rust walker already applies filters, skipped directories and the size
+    limit, so it yields one file per tuple; the loop below is unchanged.
+    """
+    if _search_native is not None:
+        try:
+            files = _search_native.Walker(
+                str(base_dir), list(filters), recurse,
+                _MAX_FIND_FILE_BYTES, os.name == "nt")
+        except (TypeError, ValueError):
+            pass
+        else:
+            for path in files:
+                item = Path(path)
+                yield str(item.parent), [], [item.name]
+            return
+    walker = os.walk(base_dir) if recurse \
+        else [(base_dir, [], os.listdir(base_dir))]
+    yield from walker
+
+
 def _search_text(text: str, pattern: re.Pattern, prefilter: re.Pattern | None,
                  literal_lines: bool) -> tuple[int, list[tuple[int, str, int, int]]]:
     """Cerca ``pattern`` riga per riga in ``text``.
@@ -349,8 +373,8 @@ class _FindInFilesWorker(QObject):
         prefilter = _whole_text_prefilter(source, re_flags)
         literal_lines = not self._use_re and "\n" not in self._query
 
-        walker = os.walk(self._base_dir) if self._recurse \
-            else [(self._base_dir, [], os.listdir(self._base_dir))]
+        walker = _walk_for_worker(
+            self._base_dir, self._filters, self._recurse)
 
         for root, dirs, files in walker:
             if self._cancelled.is_set():

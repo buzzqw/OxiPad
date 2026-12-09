@@ -186,3 +186,384 @@ mod tests {
         assert!(search_text("x", r"(?a)x", false, 10).is_err());
     }
 }
+
+// ─── Directory walk ─────────────────────────────────────────────────────────
+
+use std::fs;
+use std::path::PathBuf;
+
+/// Directories skipped by Find in Files, same set as `_SKIP_SEARCH_DIRS`.
+pub const SKIP_SEARCH_DIRS: &[&str] = &[
+    ".git",
+    ".hg",
+    ".svn",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".tox",
+    ".mypy_cache",
+    ".ruff_cache",
+];
+
+/// Options for [`Walker`].
+#[derive(Debug, Clone, Default)]
+pub struct WalkOptions {
+    /// `fnmatch` patterns applied to the file name; empty accepts everything.
+    pub filters: Vec<String>,
+    /// Descend into subdirectories.
+    pub recurse: bool,
+    /// Skip files larger than this many bytes.
+    pub max_size: Option<u64>,
+    /// Windows' `fnmatch` lowercases both sides (`os.path.normcase`).
+    pub case_insensitive: bool,
+}
+
+/// Lazy, top-down walker matching the file set of `os.walk` as used by
+/// Find in Files: skipped directories, name filters, regular files only and a
+/// size limit.  Errors on individual entries are ignored, like Python's
+/// `os.walk` with the default `onerror=None`.
+pub struct Walker {
+    options: WalkOptions,
+    stack: Vec<PathBuf>,
+    pending: Vec<PathBuf>,
+}
+
+impl Walker {
+    /// Start at `base`.  `base` itself is always visited; subdirectories only
+    /// when [`WalkOptions::recurse`] is true.
+    pub fn new(base: impl Into<PathBuf>, options: WalkOptions) -> Self {
+        Self {
+            options,
+            stack: vec![base.into()],
+            pending: Vec::new(),
+        }
+    }
+
+    fn fill(&mut self) {
+        while self.pending.is_empty() {
+            let Some(directory) = self.stack.pop() else {
+                return;
+            };
+            let Ok(entries) = fs::read_dir(&directory) else {
+                continue;
+            };
+            let mut files = Vec::new();
+            let mut subdirectories = Vec::new();
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                let path = entry.path();
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() => {
+                        if self.options.recurse && !SKIP_SEARCH_DIRS.contains(&name.as_ref()) {
+                            subdirectories.push(path);
+                        }
+                    }
+                    Ok(_) => {
+                        if !self.options.filters.is_empty()
+                            && !self.options.filters.iter().any(|pattern| {
+                                fnmatch(pattern, &name, self.options.case_insensitive)
+                            })
+                        {
+                            continue;
+                        }
+                        // `metadata` follows symlinks, like Python's `stat()`.
+                        let Ok(metadata) = fs::metadata(&path) else {
+                            continue;
+                        };
+                        if !metadata.is_file() {
+                            continue;
+                        }
+                        if self
+                            .options
+                            .max_size
+                            .is_some_and(|limit| metadata.len() > limit)
+                        {
+                            continue;
+                        }
+                        files.push(path);
+                    }
+                    Err(_) => {}
+                }
+            }
+            self.pending = files;
+            // Depth-first in read order: os.walk visits the first subdirectory
+            // (and its whole subtree) before the second.
+            for directory in subdirectories.into_iter().rev() {
+                self.stack.push(directory);
+            }
+        }
+    }
+
+    /// The next matching file, or `None` when the tree is exhausted.
+    pub fn next_file(&mut self) -> Option<PathBuf> {
+        self.fill();
+        if self.pending.is_empty() {
+            None
+        } else {
+            Some(self.pending.remove(0))
+        }
+    }
+}
+
+impl Iterator for Walker {
+    type Item = PathBuf;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_file()
+    }
+}
+
+/// Python's `fnmatch.fnmatch` for one file name: `*`, `?`, `[seq]`, `[!seq]`.
+///
+/// Backslashes and `{}` are literals (unlike `globset`); matching is anchored
+/// and, on Windows, case-insensitive.  The loop backtracks to the last `*`
+/// only, so it is O(pattern × name) and cannot blow up on `*a*a*a...`.
+pub fn fnmatch(pattern: &str, name: &str, case_insensitive: bool) -> bool {
+    let pattern: Vec<char> = pattern.chars().collect();
+    let name: Vec<char> = name.chars().collect();
+    let (mut pattern_index, mut name_index) = (0usize, 0usize);
+    // (index after the last `*`, name index when that `*` was tried)
+    let mut star: Option<(usize, usize)> = None;
+
+    while name_index < name.len() {
+        if pattern_index < pattern.len() {
+            match pattern[pattern_index] {
+                '*' => {
+                    while pattern.get(pattern_index) == Some(&'*') {
+                        pattern_index += 1;
+                    }
+                    star = Some((pattern_index, name_index));
+                    continue;
+                }
+                '?' => {
+                    pattern_index += 1;
+                    name_index += 1;
+                    continue;
+                }
+                '[' => {
+                    if let Some((class, consumed)) = parse_class(&pattern[pattern_index..]) {
+                        if class_matches(&class, name[name_index], case_insensitive) {
+                            pattern_index += consumed;
+                            name_index += 1;
+                            continue;
+                        }
+                    } else if same('[', name[name_index], case_insensitive) {
+                        pattern_index += 1;
+                        name_index += 1;
+                        continue;
+                    }
+                }
+                literal => {
+                    if same(literal, name[name_index], case_insensitive) {
+                        pattern_index += 1;
+                        name_index += 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        // Mismatch: let the last `*` consume one more character.
+        if let Some((star_pattern, star_name)) = star {
+            if star_name < name.len() {
+                star = Some((star_pattern, star_name + 1));
+                name_index = star_name + 1;
+                pattern_index = star_pattern;
+                continue;
+            }
+        }
+        return false;
+    }
+    while pattern.get(pattern_index) == Some(&'*') {
+        pattern_index += 1;
+    }
+    pattern_index == pattern.len()
+}
+
+fn same(left: char, right: char, case_insensitive: bool) -> bool {
+    if left == right {
+        return true;
+    }
+    case_insensitive && left.to_lowercase().eq(right.to_lowercase())
+}
+
+fn class_matches(class: &[char], candidate: char, case_insensitive: bool) -> bool {
+    let (negated, body) = match class.first() {
+        Some('!') => (true, &class[1..]),
+        _ => (false, class),
+    };
+    let mut matched = false;
+    let mut index = 0;
+    while index < body.len() {
+        if index + 2 < body.len() && body[index + 1] == '-' {
+            let (start, end) = (body[index], body[index + 2]);
+            if (start..=end).contains(&candidate)
+                || (case_insensitive
+                    && candidate
+                        .to_lowercase()
+                        .any(|folded| (start..=end).contains(&folded)))
+            {
+                matched = true;
+            }
+            index += 3;
+        } else {
+            if same(body[index], candidate, case_insensitive) {
+                matched = true;
+            }
+            index += 1;
+        }
+    }
+    matched != negated
+}
+
+/// Parse `[...]` at the start of `pattern`, returning the class body and the
+/// number of characters consumed (including both brackets).
+fn parse_class(pattern: &[char]) -> Option<(Vec<char>, usize)> {
+    let mut index = 1;
+    let mut body = Vec::new();
+    if pattern.get(index) == Some(&'!') {
+        body.push('!');
+        index += 1;
+    }
+    // A `]` immediately after `[` or `[!` is a literal.
+    if pattern.get(index) == Some(&']') {
+        body.push(']');
+        index += 1;
+    }
+    while index < pattern.len() {
+        if pattern[index] == ']' {
+            return Some((body, index + 1));
+        }
+        body.push(pattern[index]);
+        index += 1;
+    }
+    None
+}
+
+#[cfg(test)]
+mod walker_tests {
+    use super::fnmatch;
+
+    #[test]
+    fn fnmatch_covers_python_syntax() {
+        for (pattern, name, expected) in [
+            ("*.tex", "main.tex", true),
+            ("*.tex", "main.txt", false),
+            ("*.tex", ".tex", true),
+            ("a?c", "abc", true),
+            ("a?c", "ac", false),
+            ("[abc].py", "b.py", true),
+            ("[!abc].py", "b.py", false),
+            ("[a-c].py", "b.py", true),
+            ("[]].py", "].py", true),
+            ("[!]a]x", "]x", false),
+            ("file{1}.txt", "file{1}.txt", true),
+            ("file{1}.txt", "file1.txt", false),
+            (r"a\b", r"a\b", true),
+            (r"a\b", "ab", false),
+            ("*a*a*a", "aaaaaaaaaaaaaaaaaaaaaaaaaaaa", true),
+            ("*a*a*b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaa", false),
+        ] {
+            assert_eq!(fnmatch(pattern, name, false), expected, "{pattern} {name}");
+        }
+    }
+
+    #[test]
+    fn fnmatch_is_case_insensitive_on_windows() {
+        assert!(!fnmatch("*.TEX", "main.tex", false));
+        assert!(fnmatch("*.TEX", "main.tex", true));
+    }
+}
+
+#[cfg(test)]
+mod walker_fs_tests {
+    use super::{WalkOptions, Walker};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    struct TempTree(PathBuf);
+
+    impl TempTree {
+        fn new() -> Self {
+            let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("pq-search-walk-{}-{unique}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn write(&self, relative: &str, contents: &str) {
+            let path = self.0.join(relative);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            fs::write(path, contents).unwrap();
+        }
+    }
+
+    impl Drop for TempTree {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn names(base: &Path, options: WalkOptions) -> Vec<String> {
+        let mut found: Vec<String> = Walker::new(base, options)
+            .map(|path| {
+                path.strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn walker_skips_directories_and_filters_names() {
+        let tree = TempTree::new();
+        tree.write("a.tex", "a");
+        tree.write("b.txt", "b");
+        tree.write(".git/ignored.tex", "c");
+        tree.write("node_modules/pkg/x.tex", "d");
+        tree.write("sub/d.tex", "e");
+        tree.write("sub/deep/e.txt", "f");
+        let options = WalkOptions {
+            filters: vec!["*.tex".into()],
+            recurse: true,
+            ..WalkOptions::default()
+        };
+        assert_eq!(names(&tree.0, options), vec!["a.tex", "sub/d.tex"]);
+    }
+
+    #[test]
+    fn walker_honours_depth_and_size() {
+        let tree = TempTree::new();
+        tree.write("a.tex", "12345");
+        tree.write("sub/b.tex", "1");
+        let no_recurse = WalkOptions {
+            filters: vec!["*.tex".into()],
+            recurse: false,
+            ..WalkOptions::default()
+        };
+        assert_eq!(names(&tree.0, no_recurse.clone()), vec!["a.tex"]);
+        let small = WalkOptions {
+            max_size: Some(2),
+            ..no_recurse
+        };
+        assert!(names(&tree.0, small).is_empty());
+        let recurse = WalkOptions {
+            filters: vec!["*.tex".into()],
+            recurse: true,
+            max_size: Some(2),
+            ..WalkOptions::default()
+        };
+        assert_eq!(names(&tree.0, recurse), vec!["sub/b.tex"]);
+    }
+}
