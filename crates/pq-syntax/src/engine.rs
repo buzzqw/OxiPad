@@ -220,7 +220,86 @@ fn literal_prefix(pattern: &str) -> String {
 /// Build a conservative linear guard from the part before the first
 /// lookaround/backreference.  If the prefix has an open group, it is cut at
 /// that group; the remaining text is still a required prefix of any match.
+/// Returns the end index (inclusive) of the group starting at `start`.
+fn group_end(pattern: &str, start: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut in_class = false;
+    let mut chars = pattern[start..].char_indices().peekable();
+    while let Some((offset, ch)) = chars.next() {
+        let index = start + offset;
+        if ch == '\\' {
+            chars.next();
+            continue;
+        }
+        if in_class {
+            if ch == ']' {
+                in_class = false;
+            }
+            continue;
+        }
+        match ch {
+            '[' => in_class = true,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Strip leading zero-width constructs: lookarounds, word boundaries and
+/// anchors.  The rest of the pattern is still a prefix every match needs.
+fn strip_zero_width(pattern: &str) -> Option<&str> {
+    let mut rest = pattern;
+    let mut changed = false;
+    loop {
+        for prefix in ["(?<=", "(?<!", "(?=", "(?!" ] {
+            if rest.starts_with(prefix) {
+                let end = group_end(rest, 0)?;
+                rest = &rest[end + 1..];
+                changed = true;
+                break;
+            }
+        }
+        if changed && rest.len() < pattern.len() && rest.is_empty() {
+            return Some(rest);
+        }
+        if rest.starts_with("\\b") || rest.starts_with("\\B") {
+            rest = &rest[2..];
+            changed = true;
+            continue;
+        }
+        if rest.starts_with('^') || rest.starts_with('$') {
+            rest = &rest[1..];
+            changed = true;
+            continue;
+        }
+        // `\A` / `\z` anchors.
+        if rest.starts_with("\\A") || rest.starts_with("\\z") {
+            rest = &rest[2..];
+            changed = true;
+            continue;
+        }
+        break;
+    }
+    changed.then_some(rest)
+}
+
 fn fancy_guard(pattern: &str, flags: Flags) -> Option<Regex> {
+    if let Some(rest) = strip_zero_width(pattern) {
+        if let Some(guard) = fancy_guard(rest, flags) {
+            return Some(guard);
+        }
+    }
+    fancy_guard_inner(pattern, flags)
+}
+
+fn fancy_guard_inner(pattern: &str, flags: Flags) -> Option<Regex> {
     let mut in_class = false;
     let mut depth = 0usize;
     let mut groups: Vec<(usize, usize)> = Vec::new();

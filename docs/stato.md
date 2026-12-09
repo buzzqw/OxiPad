@@ -457,8 +457,8 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
   3,0, Dart 3,2, Haskell 2,5, Elixir 2,2, TOML 2,2; su 32 KB restano sotto
   13 ms. Queste **7 lingue usano il kernel Rust di default**.
 - Restano sul percorso C++/Pygments Rust (20 ms su 8 KB), PHP (341 ms), Scala
-  (458 ms), R (71 ms) e Julia (768 ms): le loro regole fancy con lookbehind
-  iniziale non hanno ancora una guardia. `NOTEPADPQ_RUST_SYNTAX=1` forza tutti
+  (200 ms), R (65 ms) e Julia (630 ms): la guardia a larghezza zero aiuta ma
+  non basta; restano sul percorso C++/Pygments. `NOTEPADPQ_RUST_SYNTAX=1` forza tutti
   i 12 per prova.
 
 ---
