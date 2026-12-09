@@ -38,6 +38,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python implementation.
+    from core import pq_build_native as _native
+except (ImportError, OSError):
+    _native = None
+
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from core.diagnostics import profile_operation
@@ -110,6 +116,8 @@ def _terminate_process_tree(proc: subprocess.Popen, grace_seconds: float = 1.0) 
 
 def _command_needs_shell(command: str) -> bool:
     """Keep shell execution only for profiles that explicitly use shell syntax."""
+    if _native is not None:
+        return _native.command_needs_shell(command)
     placeholders = re.sub(r"\$\{[A-Z]+\}|\$\([A-Z]+\)", "__VALUE__", command)
     return bool(re.search(r"(?:&&|\|\||[|;<>`\n]|\$(?!\{)|[*?\[])", placeholders))
 
@@ -1996,6 +2004,15 @@ class BuildManager(QObject):
                            output_dir: Path | None = None,
                            root_file: Path | None = None) -> str:
         """Use environment expansion for shell profiles so values are not reparsed."""
+        if _native is not None:
+            return _native.expand_shell_vars(
+                command,
+                str(path) if path else None,
+                *((editor.get_cursor_position_1based()) if editor else (1, 1)),
+                str(output_dir) if output_dir else None,
+                str(root_file) if root_file else None,
+                IS_WINDOWS,
+            )
         env_names = {
             "FILE": "NOTEPADPQ_FILE",
             "DIR": "NOTEPADPQ_DIR",
@@ -2021,6 +2038,18 @@ class BuildManager(QObject):
         if editor:
             line, col = editor.get_cursor_position_1based()
 
+        if _native is not None:
+            return _native.expand_vars(
+                command,
+                str(path) if path else None,
+                line,
+                col,
+                str(output_dir) if output_dir else None,
+                str(root_file) if root_file else None,
+                quote_paths,
+                IS_WINDOWS,
+            )
+
         vals = {
             "FILE":     str(path) if path else "",
             "DIR":      str(path.parent) if path else "",
@@ -2044,6 +2073,8 @@ class BuildManager(QObject):
     @staticmethod
     def _quote_shell_value(value: str) -> str:
         """Quote a path value for the shell-backed LaTeX profiles."""
+        if _native is not None:
+            return _native.quote_shell_value(value, IS_WINDOWS)
         if IS_WINDOWS:
             return '"' + value.replace('"', '\\"') + '"'
         return shlex.quote(value)

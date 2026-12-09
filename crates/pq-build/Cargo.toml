@@ -1,0 +1,10 @@
+[package]
+name = "pq-build"
+version = "0.1.0"
+description = "Build command expansion ported from NotePadPQ's core.build_manager."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
