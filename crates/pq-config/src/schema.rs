@@ -1,0 +1,205 @@
+//! Schema delle impostazioni MIRAGGIO (formato TOML, `schema = 1`).
+//!
+//! L'elenco delle chiavi note, dei tipi e dei default è derivato 1:1 da
+//! `_DEFAULTS` in `config/settings.py` (NotePadPQ 2.3.0). Le chiavi logiche
+//! restano nella forma `sezione/nome`; nel file TOML diventano
+//! `[sezione]` + `nome = valore`.
+
+/// Versione corrente dello schema scritta nel campo `schema` del file.
+pub const SCHEMA_VERSION: i64 = 1;
+
+/// Tipo di una chiave nota.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Bool,
+    Int,
+    Float,
+    /// Stringa; il default può essere assente (`None` in Python).
+    String,
+    StringList,
+    /// Byte opachi (geometria/stato finestra); in TOML come stringa esadecimale.
+    Bytes,
+}
+
+/// Default di una chiave nota. `None` = nessun valore (Python `None`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Default {
+    None,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(&'static str),
+    EmptyList,
+}
+
+/// Descrizione di una chiave nota.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KeySpec {
+    pub key: &'static str,
+    pub kind: Kind,
+    pub default: Default,
+}
+
+const fn b(key: &'static str, v: bool) -> KeySpec {
+    KeySpec {
+        key,
+        kind: Kind::Bool,
+        default: Default::Bool(v),
+    }
+}
+const fn i(key: &'static str, v: i64) -> KeySpec {
+    KeySpec {
+        key,
+        kind: Kind::Int,
+        default: Default::Int(v),
+    }
+}
+const fn s(key: &'static str, v: &'static str) -> KeySpec {
+    KeySpec {
+        key,
+        kind: Kind::String,
+        default: Default::Str(v),
+    }
+}
+const fn s_none(key: &'static str) -> KeySpec {
+    KeySpec {
+        key,
+        kind: Kind::String,
+        default: Default::None,
+    }
+}
+const fn bytes(key: &'static str) -> KeySpec {
+    KeySpec {
+        key,
+        kind: Kind::Bytes,
+        default: Default::None,
+    }
+}
+
+/// Sezioni stabili dello schema 1, nell'ordine in cui vengono scritte.
+pub const SECTIONS: &[&str] = &[
+    "editor",
+    "theme",
+    "file",
+    "file_browser",
+    "search",
+    "autocomplete",
+    "preview",
+    "rest",
+    "build",
+    "i18n",
+    "window",
+    "view",
+    "spellcheck",
+    "languagetool",
+    "latex",
+    "function_list",
+];
+
+/// Chiavi note dello schema 1 (da `_DEFAULTS` di `config/settings.py`).
+#[rustfmt::skip]
+pub const KEYS: &[KeySpec] = &[
+    // editor
+    s_none("editor/font_family"),
+    i("editor/font_size", 11),
+    i("editor/tab_width", 4),
+    b("editor/use_tabs", false),
+    b("editor/auto_indent", true),
+    b("editor/show_line_numbers", true),
+    b("editor/show_fold_margin", true),
+    b("editor/show_whitespace", false),
+    b("editor/show_eol", false),
+    b("editor/word_wrap", false),
+    b("editor/fast_typing", true),
+    b("editor/show_minimap", false),
+    b("editor/vim_mode_enabled", false),
+    // theme
+    s("theme/active", "Dark"),
+    // file
+    s("file/default_encoding", "UTF-8"),
+    s("file/default_line_ending", "LF"),
+    b("file/backup_on_save", false),
+    b("file/autobackup_enabled", false),
+    b("file/autosave_to_backup", false),
+    i("file/autobackup_interval", 5),
+    s("file/autobackup_dir", ""),
+    i("file/autobackup_max_per_file", 20),
+    i("file/autobackup_max_total", 200),
+    b("file/trim_trailing", false),
+    b("file/add_newline_eof", true),
+    b("file/restore_session", true),
+    b("file/restore_unsaved", true),
+    b("file/defer_session_tabs", true),
+    i("file/defer_tabs_threshold_mb", 4),
+    i("file/prefetch_budget_mb", 256),
+    i("file/recent_max", 20),
+    // file_browser, search
+    b("file_browser/follow_active_file", true),
+    b("search/auto_refresh_results", true),
+    // autocomplete
+    b("autocomplete/enabled", true),
+    i("autocomplete/threshold", 2),
+    b("autocomplete/cross_tab", false),
+    b("autocomplete/snippets", true),
+    b("autocomplete/api_dict", true),
+    b("autocomplete/lsp", false),
+    // preview, rest
+    b("preview/enabled", false),
+    i("preview/delay_ms", 500),
+    b("preview/sync_cursor", true),
+    b("preview/sync_highlight", false),
+    s("preview/external_viewer_command", ""),
+    i("rest/max_response_bytes", 50 * 1024 * 1024),
+    // build
+    b("build/save_before", true),
+    b("build/keep_synctex", true),
+    b("build/trigger_on_save", false),
+    b("build/trigger_on_edit", false),
+    b("build/trigger_on_file_change", false),
+    i("build/trigger_on_edit_delay_ms", 900),
+    b("build/latex_auxiliary_auto", false),
+    b("build/respect_magic_program", true),
+    b("build/latex_auto_clean_retry", true),
+    i("build/output_max_lines", 10000),
+    i("build/timeout_seconds", 300),
+    b("build/unified_errors", true),
+    // i18n
+    s_none("i18n/language"),
+    // window
+    bytes("window/geometry"),
+    bytes("window/state"),
+    b("window/fullscreen", false),
+    // view
+    b("view/toolbar", true),
+    b("view/quick_search", false),
+    b("view/statusbar", true),
+    b("view/split_sync_zoom", false),
+    b("view/tiling_enabled", true),
+    KeySpec { key: "view/tiling_edge_ratio", kind: Kind::Float, default: Default::Float(0.25) },
+    b("view/tiling_file_browser_only", false),
+    // spellcheck, languagetool
+    b("spellcheck/enabled", false),
+    s("spellcheck/language", "it"),
+    b("languagetool/enabled", false),
+    s("languagetool/endpoint", "http://127.0.0.1:8081/v2/check"),
+    s("languagetool/command", "languagetool"),
+    b("languagetool/auto_start", true),
+    s("languagetool/language", "it"),
+    i("languagetool/max_chars", 100_000),
+    // latex
+    s("latex/env_usage_counts", "{}"),
+    KeySpec { key: "latex/cwl_directories", kind: Kind::StringList, default: Default::EmptyList },
+    s("latex/completion_usage_counts", "{}"),
+    b("latex/chktex_background", false),
+    // function_list
+    s("function_list/latex_hidden_kinds", ""),
+    s("function_list/disabled_presets", ""),
+    b("function_list/latex_prefer_project_parser", true),
+    s("function_list/hidden_kinds", "{}"),
+];
+
+/// Cerca la descrizione di una chiave nota.
+#[must_use]
+pub fn spec(key: &str) -> Option<&'static KeySpec> {
+    KEYS.iter().find(|k| k.key == key)
+}

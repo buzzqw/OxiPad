@@ -31,6 +31,22 @@
 //! require a full `QDataStream` implementation.
 
 #![forbid(unsafe_code)]
+//!
+//! # Formato MIRAGGIO
+//!
+//! Il nuovo formato TOML versionato vive in [`file`] ([`SettingsFile`]),
+//! lo schema delle chiavi in [`schema`], l'import una tantum dal formato 2.x
+//! in [`import`] ([`import_qsettings_ini`]). Il formato 2.x non viene mai
+//! scritto (ADR-0008, D-01).
+
+pub mod file;
+pub mod import;
+pub mod schema;
+
+pub use file::{LegacyValue, SettingValue, SettingsError, SettingsFile};
+pub use import::{
+    ImportNote, ImportReport, import_qsettings_ini, import_qsettings_ini_with_report,
+};
 
 use std::collections::BTreeMap;
 

@@ -1,10 +1,13 @@
 //! Encoding helpers ported from `core/file_manager.py`.
 //!
-//! Only the **deterministic** parts are here: BOM detection, the NUL-pattern
-//! heuristic for BOM-less UTF-16/UTF-32, the encoding-informative sample and
-//! the binary check.  The probabilistic detector (`chardet`) stays in Python
-//! until there is a corpus proving a Rust replacement chooses the same
-//! encodings (see docs/decisioni.md, D-15).
+//! The deterministic parts (BOM detection, the NUL-pattern heuristic for
+//! BOM-less UTF-16/UTF-32, the encoding-informative sample, the binary check
+//! and line endings) are straight ports.  The full detector, built on
+//! `encoding_rs` + `chardetng` as decided in ADR-0010, lives in [`detect`].
+
+mod detect;
+
+pub use detect::{Bom, Decoded, Detection, Method, decode_bytes, detect_encoding, python_codec};
 
 /// BOM signatures, longest first: `(bom, encoding name)`.
 const BOM_MAP: &[(&[u8], &str)] = &[

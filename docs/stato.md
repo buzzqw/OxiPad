@@ -14,8 +14,8 @@ LaTeX (`P5` raggiunto: 8,5 ms su 3 MB), guardia ReDoS e `text_search`
 risoluzione del progetto (`pq-latex-project`), BibTeX, parti deterministiche
 dell'encoding, crypto AEAD, impostazioni QSettings, CWL, espansione comandi di
 build e la ricerca su disco di Find in Files (`pq-search`, walking e matcher).
-Il rilevamento probabilistico (`chardet`) resta in Python: vedi la sezione
-`pq-encoding`.
+Il rilevamento encoding e' ora in Rust (`encoding_rs` + `chardetng`) con
+`needs_review` sui casi ambigui; `chardet` resta solo come oracolo nei test.
 
 ### Checkpoint 2026-12-09 (commit `6bab6be`)
 
@@ -771,3 +771,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Indice LaTeX incrementale: cache per sorgente/IndexedSource/Path e scelta Python-per-piccoli/nativo-per-grandi; 4 file/600 sezioni: 7,17 -> 4,96 ms per file modificato, cold 10 ms. 19 test verdi. |
 | 2026-12-09 | Verifica finale: Rust workspace verde (escluso pq-desktop), Python 1767/991, ledger 29 voci con 0 errori. `latex.index` chiuso: 4,96 ms per file su 4, cold 10 ms. |
 | 2026-12-09 | `pq-text`: buffer UTF-8 con piece table (mmap/owned), edit batch atomico, undo/redo a transazioni, offset byte/char/UTF-16; 7 test inclusi 10.000 cursori in una transazione <16 ms. |
+| 2026-12-09 | Encoding Rust completo (BOM, UTF-8, chardetng + round-trip, needs_review): 9 test e DIV-014/015/016/017. Config TOML schema 1 + import QSettings in `[legacy]`: 14 test. |
