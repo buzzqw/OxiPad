@@ -417,6 +417,9 @@ fn compile(pattern: &str, flags: Flags) -> Result<(Compiled, Classification), Re
     Ok((compiled, classification))
 }
 
+/// Byte spans for every capture group; `None` when a group did not participate.
+pub type CaptureSpans = Vec<Option<(usize, usize)>>;
+
 /// A compiled Python-compatible pattern, reusable across many texts.
 ///
 /// `find_all` compiles on every call, which is fine for one-shot use; Find in
@@ -503,7 +506,7 @@ impl CompiledRegex {
 
     /// Captures for the first match, with byte spans; `None` for groups that
     /// did not participate.
-    pub fn captures(&self, text: &str) -> Result<Option<Vec<Option<(usize, usize)>>>, RegexError> {
+    pub fn captures(&self, text: &str) -> Result<Option<CaptureSpans>, RegexError> {
         let collect = |caps: &regex::Captures<'_>| {
             (0..caps.len())
                 .map(|index| caps.get(index).map(|found| (found.start(), found.end())))
