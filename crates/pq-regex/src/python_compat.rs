@@ -804,6 +804,7 @@ mod tests {
         let flags = Flags {
             case_insensitive: true,
             multiline: false,
+            dot_all: false,
         };
         assert_eq!(find_all("ALFA", "alfa Alfa", flags).unwrap().len(), 2);
         assert_eq!(

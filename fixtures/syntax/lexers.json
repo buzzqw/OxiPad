@@ -1647,12 +1647,12 @@
       "file": "editor/pygments_lexer.py",
       "functions": {
        "_lexer_for": [
-        304,
-        313
+        332,
+        341
        ],
        "_load_lexer": [
-        186,
-        196
+        203,
+        213
        ]
       }
      }

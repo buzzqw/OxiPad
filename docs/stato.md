@@ -27,7 +27,7 @@ Ultimo lavoro completato e pushato:
 | Root/inclusi/magic comment LaTeX | `pq-latex-project` | port, differenziale verde |
 | Classificatore label | `pq-latex::labels` | port, differenziale verde |
 | Checker tabellare e TikZ | `pq-latex::tabular`/`tikz` | port, 36 differenziali verdi |
-| Motore sintassi + 9 lingue | `pq-syntax` | U0-U3, token identici a Pygments |
+| Motore sintassi + 12 lingue | `pq-syntax` | U0-U5, token identici a Pygments |
 | Quickfix ChkTeX | `pq-latex::quickfix` | port, differenziale verde |
 | Diagnostiche dai log | `pq-build::diagnostics` | port, differenziale verde |
 | EOL | `pq-encoding` | port, differenziale verde |
@@ -80,9 +80,11 @@ nel present, che richiede il frontend desktop.
 
 Lavoro kernel rimasto per la Fase 0:
 
-1. **Motore sintassi**: 9 lingue sono token-identiche, ma il cablaggio editor è
-   dietro `NOTEPADPQ_RUST_SYNTAX=1` e spento: le regole fancy-regex
-   riscansiono il testo su finestre grandi. Restano Haskell, Elixir e TOML.
+1. **Motore sintassi**: 12 lingue sono token-identiche a Pygments (incluse
+   Haskell, Elixir, TOML, post-filtri PHP/Swift/Elixir, `#pop` e ancore `^`).
+   Il cablaggio editor resta dietro `NOTEPADPQ_RUST_SYNTAX=1`: le regole
+   fancy-regex sono quadratiche su finestre grandi e il default resta
+   C++/Pygments.
 2. **Offset byte/char/UTF-16 e multicursore** (P4): non iniziato.
 3. **Encoding probabilistico**: `chardet` resta Python (D-15).
 4. **Progetto/config**: root e inclusi hanno il crate ma la cache è Python;
@@ -716,3 +718,5 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Wheel self-contained Linux: 10 moduli nativi, installato in venv pulito senza deps; workflow 3 OS pronto. |
 | 2026-12-09 | Decisione D-04: desktop-first con gpui-kit/GPUI (Apache-2.0); ADR-0006 accettata, ADR-0003 superato. |
 | 2026-12-09 | Cablato il Replace su file intero a `python_compat.sub` via `core.text_search.regex_subn`: pattern lineari sul kernel (`\d+` 3,8x, `\s+` 1,6x), pattern fancy in Python per non regredire (`\b\w+\b` 3,3x più lento); 57 differenziali + 86 test replace/search verdi. |
+| 2026-12-09 | Sintassi: chiuse le 12 lingue (Haskell, Elixir, TOML inclusi), post-filtri PHP/Swift/Elixir, `#pop` nei push e ancore `^`; 119 test Python + test Rust verdi. Il percorso Rust resta dietro flag per le regole fancy quadratiche. |
+| 2026-12-09 | Avviata la preparazione UI: analisi in `docs/analisi/ui-desktop.md` (contratto `pq-ui-model`, spike `pq-desktop`, 12 unità U0-U11, 7 domande al maintainer). |

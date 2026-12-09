@@ -75,11 +75,11 @@ title = "Highlighting del codice (Pygments sostituito)"
 area = "editor"
 source = ["editor/pygments_lexer.py", "native/code_native.cpp"]
 crate = "pq-syntax"
-state = "todo"
+state = "port"
 requirements = ["P2", "P5"]
-tests = ["tests/test_pygments_lexer.py"]
+tests = ["tests/test_pygments_lexer.py", "tests/test_pq_syntax_languages_native.py", "tests/test_pq_syntax_style_native.py", "tests/test_pq_syntax_tables.py"]
 divergences = []
-notes = "Piano e U1 (stili) in docs/analisi/syntax-highlight.md. L'acceleratore C++ copre pochi linguaggi; il resto e' Pygments."
+notes = "Motore Pygments in Rust: U0-U3 completi; 12 lingue token-identiche a Pygments (Go, Rust, PHP, Swift, Kotlin, Scala, Dart, R, Haskell, Elixir, Julia, TOML), inclusi post-filtri Swift/PHP/Elixir, `#pop` nei push e ancore `^`. Il percorso Rust nell'editor resta dietro `NOTEPADPQ_RUST_SYNTAX=1`: le regole fancy-regex sono quadratiche sui window grandi; il default resta C++/Pygments finche' non si risolve il matching ancorato."
 
 [[feature]]
 id = "latex.parser"

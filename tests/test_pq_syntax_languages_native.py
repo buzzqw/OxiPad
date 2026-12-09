@@ -35,9 +35,27 @@ SAMPLES = {
         "  int get(int a) { var s = \"v $a ${a + 1}\"; return 0x1F; }\n"
         "  final r = r'raw $x';\n  final m = '''\nmulti $s\n''';\n}\n"
     ),
-    "php": "<?php\nfunction f($x) { return $x + 1; }\n?>\n",
+    "php": (
+        "<?php\nstrlen($x);\n$y = array_map('trim', $arr);\n"
+        "function f($x) { return $x + 1; }\n?>\n"
+    ),
     "r": "f <- function(x) { x + 1 }\n# comment\n",
     "julia": "function f(x)\n    x + 1\nend\n",
+    "haskell": (
+        "module Main where\nimport Data.List (sort)\n-- comment\n{- block\n   comment -}\n"
+        "f :: Int -> Int\nf x = x + 1\ndata Maybe a = Nothing | Just a\n"
+        "s = \"a\\n\"\nc = 'x'\n"
+    ),
+    "elixir": (
+        "defmodule Foo do\n  @moduledoc \"\"\"\n  docs\n  \"\"\"\n"
+        "  def bar(x) when is_integer(x) do\n    # comment\n    :atom\n"
+        "    \"str #{x}\"\n    ~r/abc/i\n    x |> IO.inspect()\n  end\nend\n"
+    ),
+    "toml": (
+        "title = \"TOML Example\"\n[owner]\nname = \"Tom\"\n"
+        "dob = 1979-05-27T07:32:00Z\n[database]\nports = [ 8000, 8001, 8002 ]\n"
+        "enabled = true\n# comment\n"
+    ),
 }
 
 

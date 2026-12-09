@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use pq_regex::python_compat::{CompiledRegex, Flags, RegexError};
+use pq_regex::python_compat::{CompiledRegex, Engine, Flags, RegexError};
 use serde::Deserialize;
 
 use crate::Style;
@@ -55,6 +55,12 @@ struct Rule {
     action: Action,
     transition: Option<StateOp>,
     default_transition: bool,
+    /// Pattern started with `^`: only valid at the beginning of a line.
+    line_start_only: bool,
+    /// Literal prefix required before the first fancy construct.  Checking it
+    /// avoids a full `fancy-regex` scan when the rule cannot match.
+    prefix: String,
+    fancy: bool,
 }
 
 /// A compiled lexer ready to tokenize.
@@ -63,6 +69,12 @@ pub struct Lexer {
     initial_stack: Vec<String>,
     /// Swift's `get_tokens_unprocessed` post-filter.
     cocoa: Option<HashSet<String>>,
+    /// Elixir's value-based token relabeling (`KEYWORD`, `BUILTIN`, ...).
+    elixir: Option<HashMap<String, String>>,
+    /// PHP builtin function names.
+    php_functions: Option<HashSet<String>>,
+    /// `re.MULTILINE` from the Pygments lexer flags.
+    multiline: bool,
 }
 
 #[derive(Debug)]
@@ -183,6 +195,24 @@ fn translate_pattern(pattern: &str) -> String {
         .replace(r"[\w\W]", r"(?s:.)")
 }
 
+/// Longest literal prefix that every match must start with.  Stops at the
+/// first metacharacter, group, class or escape that is not a literal.
+fn literal_prefix(pattern: &str) -> String {
+    let mut out = String::new();
+    let mut chars = pattern.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => match chars.next() {
+                Some(next) if !next.is_alphanumeric() => out.push(next),
+                _ => break,
+            },
+            '(' | '[' | '{' | '.' | '*' | '+' | '?' | '|' | '^' | '$' => break,
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 fn compile_rules(
     name: &str,
     states: &HashMap<String, Vec<RuleJson>>,
@@ -208,6 +238,9 @@ fn compile_rules(
                 action: Action::None,
                 transition: transition_from(rule.new_state.as_ref()),
                 default_transition: true,
+                line_start_only: false,
+                prefix: String::new(),
+                fancy: false,
             }),
             _ => {
                 let Some(pattern) = &rule.pattern else {
@@ -217,13 +250,25 @@ fn compile_rules(
                 // corpus Rust's linear boundary is identical.  `\A(?:...)`
                 // anchors the match at the current position like Python's
                 // `re.match`, instead of scanning the rest of the document.
+                // `^` is line-relative, not slice-relative: strip it and
+                // check the position explicitly.  Wrapping it in `\A` made
+                // it match at every token boundary.
+                let (pattern, line_start_only) = match pattern.strip_prefix('^') {
+                    Some(rest) => (rest, true),
+                    None => (pattern.as_str(), false),
+                };
+                let prefix = literal_prefix(pattern);
                 let anchored = format!(r"\A(?:{})", translate_pattern(pattern));
                 let regex = CompiledRegex::new_with(&anchored, flags, false)?;
+                let fancy = regex.classification().engine == Engine::Fancy;
                 out.push(Rule {
                     regex: Some(regex),
                     action: action_from(rule.action.as_ref()),
                     transition: transition_from(rule.new_state.as_ref()),
                     default_transition: false,
+                    line_start_only,
+                    prefix,
+                    fancy,
                 });
             }
         }
@@ -249,6 +294,51 @@ fn cocoa_names(filters_json: &str, alias: &str) -> Option<HashSet<String>> {
         }
     }
     Some(names)
+}
+
+/// Elixir relabels plain `Name` tokens by value.  The order mirrors
+/// `ElixirLexer.get_tokens_unprocessed`; the first matching table wins.
+fn elixir_relabels(filters_json: &str, alias: &str) -> Option<HashMap<String, String>> {
+    if alias != "elixir" {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(filters_json).ok()?;
+    let table = value.get("tables")?.get("elixir")?;
+    let order = [
+        ("KEYWORD", "Token.Keyword"),
+        ("KEYWORD_OPERATOR", "Token.Operator.Word"),
+        ("BUILTIN", "Token.Keyword"),
+        ("BUILTIN_DECLARATION", "Token.Keyword.Declaration"),
+        ("BUILTIN_NAMESPACE", "Token.Keyword.Namespace"),
+        ("CONSTANT", "Token.Name.Constant"),
+        ("PSEUDO_VAR", "Token.Name.Builtin.Pseudo"),
+    ];
+    let mut relabels = HashMap::new();
+    for (key, token_type) in order {
+        let Some(values) = table.get(key).and_then(|value| value.as_array()) else {
+            continue;
+        };
+        for name in values.iter().filter_map(|value| value.as_str()) {
+            relabels
+                .entry(name.to_string())
+                .or_insert_with(|| token_type.to_string());
+        }
+    }
+    Some(relabels)
+}
+
+fn php_functions(filters_json: &str, alias: &str) -> Option<HashSet<String>> {
+    if alias != "php" {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(filters_json).ok()?;
+    let functions = value.get("tables")?.get("php")?.get("functions")?.as_array()?;
+    Some(
+        functions
+            .iter()
+            .filter_map(|value| value.as_str().map(str::to_string))
+            .collect(),
+    )
 }
 
 impl Lexer {
@@ -291,6 +381,9 @@ impl Lexer {
                 lexer.initial_stack
             },
             cocoa: cocoa_names(filters_json, alias),
+            elixir: elixir_relabels(filters_json, alias),
+            php_functions: php_functions(filters_json, alias),
+            multiline: flags.multiline,
         })
     }
 
@@ -303,6 +396,24 @@ impl Lexer {
                     && cocoa.contains(&text[token.start..token.end])
                 {
                     token.token_type = "Token.Name.Builtin.Pseudo".to_string();
+                }
+            }
+        }
+        if let Some(relabels) = &self.elixir {
+            for token in &mut tokens {
+                if token.token_type == "Token.Name"
+                    && let Some(token_type) = relabels.get(&text[token.start..token.end])
+                {
+                    token.token_type = token_type.clone();
+                }
+            }
+        }
+        if let Some(functions) = &self.php_functions {
+            for token in &mut tokens {
+                if token.token_type == "Token.Name.Other"
+                    && functions.contains(&text[token.start..token.end])
+                {
+                    token.token_type = "Token.Name.Builtin".to_string();
                 }
             }
         }
@@ -326,7 +437,16 @@ impl Lexer {
                 let Some(regex) = &rule.regex else {
                     continue;
                 };
+                if rule.line_start_only
+                    && !(pos == 0
+                        || (self.multiline && text.as_bytes()[pos - 1] == b'\n'))
+                {
+                    continue;
+                }
                 let slice = &text[pos..];
+                if rule.fancy && !rule.prefix.is_empty() && !slice.starts_with(&rule.prefix) {
+                    continue;
+                }
                 let Ok(Some((start, end))) = regex.find(slice) else {
                     continue;
                 };
@@ -429,17 +549,37 @@ impl Lexer {
     }
 }
 
+fn pop_state(stack: &mut Vec<String>, count: usize) {
+    for _ in 0..count {
+        if stack.len() > 1 {
+            stack.pop();
+        }
+    }
+}
+
+/// Apply one entry of a Pygments `new_state` list.  Besides regular state
+/// names, Pygments accepts `#pop`, `#pop:n` and `#push` here.
+fn apply_state_name(stack: &mut Vec<String>, current: &str, name: &str) {
+    if name == "#push" {
+        stack.push(current.to_string());
+    } else if let Some(count) = name.strip_prefix("#pop:") {
+        pop_state(stack, count.parse().unwrap_or(1));
+    } else if name == "#pop" {
+        pop_state(stack, 1);
+    } else {
+        stack.push(name.to_string());
+    }
+}
+
 fn apply_transition(stack: &mut Vec<String>, current: &str, transition: &StateOp) {
     match transition {
-        StateOp::Push(states) => stack.extend(states.iter().cloned()),
-        StateOp::PushCurrent => stack.push(current.to_string()),
-        StateOp::Pop(count) => {
-            for _ in 0..*count {
-                if stack.len() > 1 {
-                    stack.pop();
-                }
+        StateOp::Push(states) => {
+            for state in states {
+                apply_state_name(stack, current, state);
             }
         }
+        StateOp::PushCurrent => stack.push(current.to_string()),
+        StateOp::Pop(count) => pop_state(stack, *count),
     }
 }
 
