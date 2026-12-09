@@ -11,11 +11,13 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
-use iced::widget::{Space, column, container, mouse_area, row, stack, text, text_editor};
+use iced::widget::{Space, column, container, image, mouse_area, row, stack, text, text_editor};
 use iced::{Background, Border, Color, Element, Font, Length, Padding, Task, Theme};
 use pq_editor_view::{EditorView, Message as EditorMsg};
 use pq_ui_model::{Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use serde::Deserialize;
+
+mod icons;
 
 const TITLE: &str = "NotePadPQ — MIRAGGIO";
 const MENU_W: f32 = 84.0;
@@ -84,6 +86,7 @@ struct State {
     status: String,
     model: Model,
     documents: HashMap<TabId, Doc>,
+    icon_handles: HashMap<String, image::Handle>,
 }
 
 impl State {
@@ -96,6 +99,15 @@ impl State {
             status: "Ready".to_string(),
             model: Model::new(Options::default()),
             documents: HashMap::new(),
+            icon_handles: icons::ENTRIES
+                .iter()
+                .map(|(key, index)| {
+                    (
+                        (*key).to_string(),
+                        image::Handle::from_bytes(icons::FILES[*index]),
+                    )
+                })
+                .collect(),
         };
         let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
         if paths.is_empty() {
@@ -421,15 +433,37 @@ fn menu_overlay(state: &State) -> Element<'_, Msg> {
     let mut layers = stack![];
 
     if let Some(menu) = state.menus.get(top) {
-        layers = layers.push(positioned(menu_column(&menu.items, &[]), x, MENU_TOP));
+        layers = layers.push(positioned(
+            menu_column(
+                &menu.items,
+                &[],
+                std::slice::from_ref(&menu.text),
+                &state.icon_handles,
+            ),
+            x,
+            MENU_TOP,
+        ));
         for (depth, &selected) in state.open_path.iter().enumerate() {
             let nodes = nodes_at(&menu.items, &state.open_path[..depth]);
             let Some(node) = nodes.get(selected) else {
                 break;
             };
             let y = MENU_TOP + item_offset(nodes, selected);
+            let mut labels = vec![menu.text.clone()];
+            let mut nodes = &menu.items;
+            for &index in &state.open_path[..=depth] {
+                if let Some(child) = nodes.get(index) {
+                    labels.push(child.text.clone());
+                    nodes = &child.items;
+                }
+            }
             layers = layers.push(positioned(
-                menu_column(&node.items, &state.open_path[..=depth]),
+                menu_column(
+                    &node.items,
+                    &state.open_path[..=depth],
+                    &labels,
+                    &state.icon_handles,
+                ),
                 x + COL_W * (depth as f32 + 1.0),
                 y,
             ));
@@ -476,7 +510,12 @@ fn positioned<'a>(content: Element<'a, Msg>, x: f32, y: f32) -> Element<'a, Msg>
         .into()
 }
 
-fn menu_column<'a>(nodes: &[Node], prefix: &[usize]) -> Element<'a, Msg> {
+fn menu_column<'a>(
+    nodes: &[Node],
+    prefix: &[usize],
+    labels: &[String],
+    icons: &HashMap<String, image::Handle>,
+) -> Element<'a, Msg> {
     let mut col = column![].spacing(0);
     for (index, node) in nodes.iter().enumerate() {
         if !node.visible {
@@ -506,9 +545,25 @@ fn menu_column<'a>(nodes: &[Node], prefix: &[usize]) -> Element<'a, Msg> {
         } else {
             node.text.clone()
         };
-        let mut entries = row![text(label).size(13)]
+        let key = if labels.is_empty() {
+            node.text.clone()
+        } else {
+            format!("{}\x1f{}", labels.join("\x1f"), node.text)
+        };
+        let mut entries = row![]
             .width(Length::Fill)
+            .spacing(7)
             .align_y(iced::alignment::Vertical::Center);
+        if let Some(handle) = icons.get(&key) {
+            entries = entries.push(
+                image(handle.clone())
+                    .width(Length::Fixed(16.0))
+                    .height(Length::Fixed(16.0)),
+            );
+        } else {
+            entries = entries.push(Space::new().width(Length::Fixed(16.0)));
+        }
+        entries = entries.push(text(label).size(13));
         entries = entries.push(Space::new().width(Length::Fill));
         entries = entries.push(text(node.shortcut.clone()).size(11));
         if has_sub {

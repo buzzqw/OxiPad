@@ -98,3 +98,12 @@ def test_check_is_stable_and_language_independent():
     proc = subprocess.run([sys.executable, str(TOOL), "--check"], cwd=ROOT,
                           env=env, capture_output=True, text=True, timeout=300)
     assert proc.returncode == 0, proc.stderr[-2000:]
+
+
+def test_rust_embedding_is_stable():
+    script = ROOT / "tools" / "oracle" / "gen_menu_icons_rs.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--check"],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
