@@ -16,6 +16,12 @@ from typing import NamedTuple
 
 from core.latex_parser import strip_latex_comments
 
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python heuristic.
+    from core import pq_latex_native as _native
+except (ImportError, OSError):
+    _native = None
+
 _LABEL_PREFIX_TYPES = {
     "fig": "figura", "figure": "figura",
     "tab": "tabella", "tbl": "tabella", "table": "tabella",
@@ -65,6 +71,17 @@ class SourceText(NamedTuple):
 
 def label_contexts(definitions, sources) -> list[tuple[str, str]]:
     """Return sorted ``(key, kind)`` for the unique label definitions."""
+    if _native is not None:
+        try:
+            return [tuple(item) for item in _native.label_contexts(
+                [(str(item["key"]),
+                  None if item.get("file") is None else str(item["file"]),
+                  int(item.get("command_start", 0)))
+                 for item in definitions],
+                [(None if item.path is None else str(item.path), item.text)
+                 for item in sources])]
+        except (TypeError, ValueError):
+            pass
     seen: set[str] = set()
     result: list[tuple[str, str]] = []
     source_by_path = {source.path: source for source in sources}

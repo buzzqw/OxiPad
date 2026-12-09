@@ -338,6 +338,19 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Classificatore label (`pq-latex::labels`)
+
+- `crates/pq-latex/src/labels.rs`: port di `core/latex_labels.py`. Prefisso della
+  chiave, poi sezione/ambiente più vicino nei 600 caratteri precedenti, con i
+  commenti rimossi.
+- Cablato in `core/latex_labels.py` con fallback; usato dall'indice e dal
+  support adapter.
+- Differenziale `tests/test_pq_latex_labels_native.py`: 300 contesti casuali
+  (sezioni, ambienti, commenti, prefissi) identici al fallback; verdi anche i
+  test dell'indice.
+
+---
+
 ## Progetto LaTeX (`pq-latex-project`)
 
 - Nuovo crate **puro Rust** `crates/pq-latex-project` (nessuna dipendenza da
@@ -426,3 +439,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Portata l'espansione comandi di build in `pq-build` + binding `core.pq_build_native`, integrata in `core/build_manager.py` con fallback; 58 differenziali verdi, 68 test esistenti verdi (il fallimento di `test_latex_profiles` dopo `test_build_manager` esiste anche nel repo originale: isolamento tra test preesistente). Workspace Rust: 126 test verdi |
 | 2026-12-09 | Implementato `pq-search` (matcher di Find in Files) + binding `core.pq_search_native`, integrato in `_search_text` e nella scansione occorrenze con fallback. `python_compat` traduce `\w`, `\s`, `\b`, `\B` sull'insieme esatto di Python e replica i match vuoti di Python 3.7+; boundary ibrido ASCII/esatto. Differenziale 25 test, 34 Find in Files e 36 comportamentali verdi; 29,5 ms vs 120,4 ms su 3 MB; clippy e fmt puliti |
 | 2026-12-09 | Creato `pq-latex-project` (Rust puro) per root, inclusi, magic comment e output LaTeX; binding temporaneo e helper puri cablati con fallback. Differenziale 16 test + 12 oracolo verdi. |
+| 2026-12-09 | Portato `latex_labels` in `pq-latex::labels`, cablato con fallback; differenziale su 300 contesti casuali e test indice verdi. |

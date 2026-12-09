@@ -9,6 +9,8 @@
 //! The heavy work lives in `pq-latex-lexer`; this module only converts.
 
 use pq_latex_lexer::{Mode, scan_state, style as lex_style};
+use std::path::PathBuf;
+
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple};
 
@@ -69,6 +71,42 @@ fn state(
     Ok((mode.as_str().to_string(), envs_tuple(py, &envs)?))
 }
 
+
+/// Classify label definitions: `[(key, file, command_start)]` and
+/// `[(path, text)]` in, sorted `(key, kind)` out.
+#[pyfunction]
+fn label_contexts(
+    definitions: Vec<(String, Option<String>, usize)>,
+    sources: Vec<(Option<String>, String)>,
+) -> Vec<(String, String)> {
+    let files: Vec<Option<PathBuf>> = definitions
+        .iter()
+        .map(|(_, file, _)| file.as_deref().map(PathBuf::from))
+        .collect();
+    let paths: Vec<Option<PathBuf>> = sources
+        .iter()
+        .map(|(path, _)| path.as_deref().map(PathBuf::from))
+        .collect();
+    let defs: Vec<pq_latex::labels::LabelDefinition<'_>> = definitions
+        .iter()
+        .zip(&files)
+        .map(|((key, _, start), file)| pq_latex::labels::LabelDefinition {
+            key,
+            file: file.as_deref(),
+            command_start: *start,
+        })
+        .collect();
+    let views: Vec<pq_latex::labels::LabelSource<'_>> = sources
+        .iter()
+        .zip(&paths)
+        .map(|((_, text), path)| pq_latex::labels::LabelSource {
+            path: path.as_deref(),
+            text,
+        })
+        .collect();
+    pq_latex::labels::label_contexts(&defs, &views)
+}
+
 #[pymodule]
 fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add(
@@ -92,6 +130,7 @@ fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(toggle_math_delimiters, m)?)?;
     m.add_function(wrap_pyfunction!(section_shift_edits, m)?)?;
     m.add_function(wrap_pyfunction!(environment_balance, m)?)?;
+    m.add_function(wrap_pyfunction!(label_contexts, m)?)?;
     Ok(())
 }
 

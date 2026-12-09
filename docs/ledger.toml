@@ -65,6 +65,19 @@ requirements = ["P6"]
 tests = ["tests/test_latex_structure.py"]
 divergences = []
 
+
+[[feature]]
+id = "latex.labels"
+title = "Classificazione del contesto dei label"
+area = "latex"
+source = ["core/latex_labels.py"]
+crate = "pq-latex"
+state = "port"
+requirements = ["P6"]
+tests = ["tests/test_pq_latex_labels_native.py", "tests/test_latex_index.py"]
+divergences = []
+notes = "Kernel Rust puro in pq-latex::labels, cablato con fallback. Prefisso, sezione/ambiente piu' vicino, commenti rimossi."
+
 [[feature]]
 id = "latex.index"
 title = "Indice di progetto incrementale"

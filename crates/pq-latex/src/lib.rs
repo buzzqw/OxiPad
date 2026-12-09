@@ -10,6 +10,7 @@
 
 pub mod annotations;
 pub mod checks;
+pub mod labels;
 pub mod structure;
 pub mod tokenizer;
 

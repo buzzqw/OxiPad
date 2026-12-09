@@ -9,4 +9,5 @@ authors.workspace = true
 
 [dependencies]
 fancy-regex = "0.14"
+regex = "1"
 pq-latex-commands = { path = "../pq-latex-commands" }
