@@ -1,6 +1,6 @@
 # 0003 — La TUI è il primo frontend
 
-- **Stato**: accettato
+- **Stato**: superato da `ADR-0006` (desktop-first con gpui-kit)
 - **Data**: 2026-12-09
 - **Decisori**: maintainer
 - **Requisiti toccati**: `T5`, `P2`, `C1`, `A1`, `A3`

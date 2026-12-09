@@ -16,7 +16,7 @@
 | **D-01** | Formati utente: impostazioni, sessioni, profili, snippet, template | **No** | perdita dati utente | prima del primo rilascio con scrittura | aperta |
 | **D-02** | API dei plugin (WIT, permessi, compatibilità 2.x) | **No** | rottura dell'ecosistema | prima del primo plugin WASM | aperta |
 | **D-03** | Modello del buffer (unità, rope, undo) | **Quasi no** | 30 crate costruiti sopra | prima di `pq-text` | aperta |
-| **D-04** | Toolkit UI desktop | **No** | 6–12 mesi-persona | mese 2 (cancello) | aperta |
+| **D-04** | Toolkit UI desktop | **No** | 6–12 mesi-persona | mese 2 (cancello) | **deciso: gpui-kit** (ADR-0006) |
 | **D-05** | Modello di sicurezza (dove gira il codice non fidato) | **No** | compromesso su tutti i target | prima dei plugin di terzi | aperta |
 | **D-06** | Linguaggio dei kernel nativi | Sì | 2 settimane per 1.500 righe | — | **deciso: Rust** (ADR-0002) |
 | **D-07** | Motore regex | Sì | giorni | — | default: `regex` + `fancy-regex` |
@@ -121,8 +121,9 @@ questi punti, altrimenti si cambia base:
 4. Un componente compilato per `wasm32` (anche solo un pannello).
 5. Build su Windows con MSVC e su macOS senza patch locali.
 
-**Raccomandazione**: partire dalla **TUI** (D-13) riduce il costo di questo
-errore, perché valida il contratto view-model senza Toolkit.
+**Decisione (2026-12-09)**: **gpui-kit 0.13.0 su GPUI** (`gpui-pre` 0.3.16),
+licenza Apache-2.0 verificata. La TUI non è più prerequisito; il desktop è il
+primo frontend. Dettagli, rischi e verifica: `docs/adr/0006-desktop-gpui-kit.md`.
 
 ### D-05 — Modello di sicurezza
 
