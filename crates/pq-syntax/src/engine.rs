@@ -59,7 +59,6 @@ struct Rule {
 pub struct Lexer {
     states: HashMap<String, Vec<Rule>>,
     initial_stack: Vec<String>,
-    flags: Flags,
 }
 
 #[derive(Debug)]
@@ -258,7 +257,6 @@ impl Lexer {
             } else {
                 lexer.initial_stack
             },
-            flags,
         })
     }
 
