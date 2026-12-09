@@ -213,6 +213,7 @@ def test_pygments_edit_restyles_only_the_window_near_the_change(qtbot):
     editor.setUtf8(True)
     lexer = PygmentsLexer("go", "Go", editor)
     lexer._native_enabled = False  # percorso Pygments; quello nativo sotto
+    lexer._rust_enabled = False    # il default Rust per Go non deve interferire
     editor.setLexer(lexer)
     body = "".join(f"func f{i}(a int) int {{ return a * {i} }} // c\n" for i in range(700))
     editor.setText("package main\n" + body)

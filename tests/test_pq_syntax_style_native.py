@@ -24,6 +24,12 @@ SAMPLES = {
         b"let s = \"citt\xc3\xa0\";\n",
         b"use std::fmt;\r\n",
     ],
+    "swift": [b"import Foundation\nlet x = NSString(string: \"x\")\n"],
+    "kotlin": [b"fun main() { val x = 1; println(x) }\n"],
+    "dart": [b"void main() { final x = 1; print(x); }\n"],
+    "haskell": [b"f x = x + 1\n-- comment\n"],
+    "elixir": [b"defmodule A do\n  def f(x), do: x + 1\nend\n"],
+    "toml": [b"a = 1\n[b]\nc = \"d\"\n"],
 }
 
 
@@ -45,3 +51,17 @@ def test_style_bytes_match_the_python_reference(alias):
 def test_unknown_alias_raises_value_error():
     with pytest.raises(ValueError):
         rust.style("cobol", b"x", 1, TABLES)
+
+
+def test_default_rust_languages_are_the_measured_fast_ones(monkeypatch):
+    """Le lingue accese di default sono quelle sotto i 4 ms su 8 KB."""
+    import os
+
+    if os.environ.get("NOTEPADPQ_RUST_SYNTAX") == "1":
+        pytest.skip("flag globale attivo: tutte le lingue usano il kernel")
+    fast = {"go", "swift", "kotlin", "dart", "haskell", "elixir", "toml"}
+    slow = {"rust", "php", "scala", "r", "julia"}
+    for alias in fast:
+        assert PygmentsLexer(alias, alias)._rust_enabled, alias
+    for alias in slow:
+        assert not PygmentsLexer(alias, alias)._rust_enabled, alias

@@ -590,6 +590,7 @@ name = "pq-syntax"
 version = "0.1.0"
 dependencies = [
  "pq-regex",
+ "regex",
  "serde",
  "serde_json",
 ]

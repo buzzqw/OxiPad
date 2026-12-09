@@ -84,11 +84,9 @@ nel present, che richiede il frontend desktop.
 
 Lavoro kernel rimasto per la Fase 0:
 
-1. **Motore sintassi**: 12 lingue sono token-identiche a Pygments (incluse
-   Haskell, Elixir, TOML, post-filtri PHP/Swift/Elixir, `#pop` e ancore `^`).
-   Il cablaggio editor resta dietro `NOTEPADPQ_RUST_SYNTAX=1`: le regole
-   fancy-regex sono quadratiche su finestre grandi e il default resta
-   C++/Pygments.
+1. **Motore sintassi**: 12 lingue token-identiche; 7 usano il kernel Rust di
+   default. Restano su C++/Pygments Rust, PHP, Scala, R e Julia, le cui regole
+   fancy con lookbehind iniziale sono ancora troppo lente.
 2. **Offset byte/char/UTF-16 e multicursore** (P4): non iniziato.
 3. **Encoding probabilistico**: `chardet` resta Python (D-15).
 4. **Progetto/config**: root e inclusi hanno il crate ma la cache è Python;
@@ -440,25 +438,26 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
   con lo stack indicato, transizioni push/pop/push_current e regola `default`
   che riprocessa lo stesso carattere.
 - Offset interni in byte; il binding li converte in caratteri come Pygments.
-- Prove differenziali: **Go** 32 test (12 sorgenti + 20 seed × 20 testi) e
-  **Rust** 9 sorgenti, token identici a `get_tokens_unprocessed`.
-- **Nove lingue token-identiche** a Pygments: Go, Rust, Kotlin, Swift, Scala,
-  Dart, PHP, R, Julia (`tests/test_pq_syntax_languages_native.py`). Swift
-  include il post-filtro Cocoa; `DOTALL`/`IGNORECASE` della fixture sono
-  rispettati. Restano divergenti Haskell, Elixir e TOML.
+- **Dodici lingue token-identiche** a Pygments: Go, Rust, PHP, Swift, Kotlin,
+  Scala, Dart, R, Haskell, Elixir, Julia, TOML
+  (`tests/test_pq_syntax_languages_native.py`). Inclusi i post-filtri Swift
+  (Cocoa), PHP (`Name.Other` → builtin) ed Elixir (keyword/builtin/costanti),
+  `#pop` dentro le liste di push e le ancore `^` di riga.
 - **U3**: `pq-syntax::style` produce i byte di stile (buchi → Default,
   troncamento a `span`, newline finale solo per la tokenizzazione) e il binding
   espone `style()` + `tables_json()` con cache del lexer compilato per alias.
-  Differenziale contro `PygmentsLexer._style_runs` su Go/Rust, UTF-8, CRLF e
-  span arbitrari: 3 test verdi. Sul campione Go da 180 KB: **38 ms contro
-  158 ms** di Pygments (4,1×).
-- **Cablaggio dietro flag**: `editor/pygments_lexer.py` può usare il motore
-  Rust per 8 linguaggi con `NOTEPADPQ_RUST_SYNTAX=1`, ma è **disattivo di
-  default**. Misure: Go 7,8 ms su 10 KB, Swift 45 ms su 30 KB, Rust 4,8 s e
-  Scala 39 s su ~30 KB: le regole `fancy-regex` non ancorate riscansiono il
-  testo e regredirebbero l'editor. Il percorso C++/Pygments resta il default.
-- Restano divergenti Kotlin/Scala/Dart (semantica di stack/include) e Swift
-  (post-filtro Cocoa, U5); gli altri 12 lexer compilano comunque.
+  Differenziale contro `PygmentsLexer._style_runs` su 7 linguaggi, UTF-8, CRLF
+  e span arbitrari: 10 test verdi.
+- **Prestazioni e default**: una guardia lineare sul prefisso obbligatorio
+  evita a `fancy-regex` di scansionare tutta la finestra quando il lookaround
+  non può scattare; il match `bygroups` usa la fetta intera per non perdere i
+  lookahead finali. Misure best-of-3 su 8 KB: Go 2,1 ms, Swift 1,6, Kotlin
+  3,0, Dart 3,2, Haskell 2,5, Elixir 2,2, TOML 2,2; su 32 KB restano sotto
+  13 ms. Queste **7 lingue usano il kernel Rust di default**.
+- Restano sul percorso C++/Pygments Rust (20 ms su 8 KB), PHP (341 ms), Scala
+  (458 ms), R (71 ms) e Julia (768 ms): le loro regole fancy con lookbehind
+  iniziale non hanno ancora una guardia. `NOTEPADPQ_RUST_SYNTAX=1` forza tutti
+  i 12 per prova.
 
 ---
 
@@ -725,3 +724,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Sintassi: chiuse le 12 lingue (Haskell, Elixir, TOML inclusi), post-filtri PHP/Swift/Elixir, `#pop` nei push e ancore `^`; 119 test Python + test Rust verdi. Il percorso Rust resta dietro flag per le regole fancy quadratiche. |
 | 2026-12-09 | Avviata la preparazione UI: analisi in `docs/analisi/ui-desktop.md` (contratto `pq-ui-model`, spike `pq-desktop`, 12 unità U0-U11, 7 domande al maintainer). |
 | 2026-12-09 | Test-oracolo UI U0 (35 test) e modello `pq-ui-model` U1 (17 test Rust): tab, MRU, ConfirmClose, close others/all; `PQ_DISABLE_NATIVE=1` e workflow CI Linux per nativo+fallback. Suite: 1743 nativo / 977 fallback, 0 fail. |
+| 2026-12-09 | Sintassi: guardia lineare per le regole fancy (Haskell 13 s → 26 ms, Elixir 65 → 2,2 ms, Swift 42 → 1,6 ms su 8 KB), `bygroups` con lookahead finale, 7 lingue accese di default; restano Rust/PHP/Scala/R/Julia su C++/Pygments. 10 differenziali di stile e 12 di token verdi. |

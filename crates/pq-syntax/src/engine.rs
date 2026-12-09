@@ -11,6 +11,7 @@
 use std::collections::{HashMap, HashSet};
 
 use pq_regex::python_compat::{CompiledRegex, Engine, Flags, RegexError};
+use regex::Regex;
 use serde::Deserialize;
 
 use crate::Style;
@@ -60,6 +61,9 @@ struct Rule {
     /// Literal prefix required before the first fancy construct.  Checking it
     /// avoids a full `fancy-regex` scan when the rule cannot match.
     prefix: String,
+    /// Linear regex every match must start with, used to avoid a full
+    /// `fancy-regex` scan when a lookaround is present.
+    guard: Option<Regex>,
     fancy: bool,
 }
 
@@ -213,6 +217,78 @@ fn literal_prefix(pattern: &str) -> String {
     out
 }
 
+/// Build a conservative linear guard from the part before the first
+/// lookaround/backreference.  If the prefix has an open group, it is cut at
+/// that group; the remaining text is still a required prefix of any match.
+fn fancy_guard(pattern: &str, flags: Flags) -> Option<Regex> {
+    let mut in_class = false;
+    let mut depth = 0usize;
+    let mut groups: Vec<(usize, usize)> = Vec::new();
+    let mut fancy_at = None;
+    let mut chars = pattern.char_indices().peekable();
+    while let Some((index, ch)) = chars.next() {
+        if ch == '\\' {
+            if let Some((_, next)) = chars.next()
+                && next.is_ascii_digit()
+            {
+                fancy_at = Some(index);
+                break;
+            }
+            continue;
+        }
+        if in_class {
+            if ch == ']' {
+                in_class = false;
+            }
+            continue;
+        }
+        match ch {
+            '[' => in_class = true,
+            '(' => {
+                let rest = &pattern[index..];
+                if rest.starts_with("(?=")
+                    || rest.starts_with("(?!")
+                    || rest.starts_with("(?<=")
+                    || rest.starts_with("(?<!")
+                {
+                    fancy_at = Some(index);
+                    break;
+                }
+                groups.push((index, depth));
+                depth += 1;
+            }
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    let mut prefix = &pattern[..fancy_at?];
+    if depth > 0
+        && let Some((index, _)) = groups.iter().find(|(_, before)| *before == 0)
+    {
+        prefix = &pattern[..*index];
+    }
+    let prefix = prefix.trim_end_matches('|').trim_end();
+    if prefix.is_empty() {
+        return None;
+    }
+    let mut inline = String::new();
+    if flags.case_insensitive {
+        inline.push('i');
+    }
+    if flags.multiline {
+        inline.push('m');
+    }
+    if flags.dot_all {
+        inline.push('s');
+    }
+    let source = if inline.is_empty() {
+        format!(r"\A(?:{})", translate_pattern(prefix))
+    } else {
+        format!(r"(?{inline})\A(?:{})", translate_pattern(prefix))
+    };
+    Regex::new(&source).ok()
+}
+
 fn compile_rules(
     name: &str,
     states: &HashMap<String, Vec<RuleJson>>,
@@ -240,6 +316,7 @@ fn compile_rules(
                 default_transition: true,
                 line_start_only: false,
                 prefix: String::new(),
+                guard: None,
                 fancy: false,
             }),
             _ => {
@@ -261,6 +338,11 @@ fn compile_rules(
                 let anchored = format!(r"\A(?:{})", translate_pattern(pattern));
                 let regex = CompiledRegex::new_with(&anchored, flags, false)?;
                 let fancy = regex.classification().engine == Engine::Fancy;
+                let guard = if fancy {
+                    fancy_guard(pattern, flags)
+                } else {
+                    None
+                };
                 out.push(Rule {
                     regex: Some(regex),
                     action: action_from(rule.action.as_ref()),
@@ -268,6 +350,7 @@ fn compile_rules(
                     default_transition: false,
                     line_start_only,
                     prefix,
+                    guard,
                     fancy,
                 });
             }
@@ -444,8 +527,15 @@ impl Lexer {
                     continue;
                 }
                 let slice = &text[pos..];
-                if rule.fancy && !rule.prefix.is_empty() && !slice.starts_with(&rule.prefix) {
-                    continue;
+                if rule.fancy {
+                    if !rule.prefix.is_empty() && !slice.starts_with(&rule.prefix) {
+                        continue;
+                    }
+                    if let Some(guard) = &rule.guard
+                        && !guard.is_match(slice)
+                    {
+                        continue;
+                    }
                 }
                 let Ok(Some((start, end))) = regex.find(slice) else {
                     continue;
@@ -454,7 +544,9 @@ impl Lexer {
                     continue;
                 }
                 let captured = if matches!(rule.action, Action::ByGroups(_)) {
-                    regex.captures(&text[pos..pos + end]).ok().flatten()
+                    // The whole remaining slice, not just the consumed span:
+                    // a trailing lookahead needs the character after `end`.
+                    regex.captures(slice).ok().flatten()
                 } else {
                     None
                 };
