@@ -7,14 +7,8 @@
 //!
 //! Fuori da U3: rendering dell'editor, pannelli, dialoghi e azioni reali.
 
-use std::path::PathBuf;
-
-use iced::widget::{
-    Space, column, container, mouse_area, row, stack, text,
-};
-use iced::{
-    Background, Border, Color, Element, Length, Padding, Theme,
-};
+use iced::widget::{Space, column, container, mouse_area, row, stack, text};
+use iced::{Background, Border, Color, Element, Length, Padding, Theme};
 use pq_ui_model::{Command, Model, Options, TabId, TabTitle};
 use serde::Deserialize;
 
@@ -246,8 +240,7 @@ fn editor_view() -> Element<'static, Msg> {
     container(
         column![
             text("MIRAGGIO").size(32),
-            text("Guscio U3 — menubar 2.3.0, tab e statusbar. L'editor arriva con U5.")
-                .size(14),
+            text("Guscio U3 — menubar 2.3.0, tab e statusbar. L'editor arriva con U5.").size(14),
         ]
         .spacing(10),
     )
@@ -284,17 +277,13 @@ fn menu_overlay(state: &State) -> Element<'_, Msg> {
     let mut layers = stack![];
 
     if let Some(menu) = state.menus.get(top) {
-        layers = layers.push(positioned(
-            menu_column(&menu.items, &[]),
-            x,
-            MENU_TOP,
-        ));
+        layers = layers.push(positioned(menu_column(&menu.items, &[]), x, MENU_TOP));
         for (depth, &selected) in state.open_path.iter().enumerate() {
             let nodes = nodes_at(&menu.items, &state.open_path[..depth]);
-            let Some(node) = nodes.get(selected) else { break };
-            let y = MENU_TOP
-                + item_offset(&nodes, selected)
-                + if depth == 0 { 0.0 } else { 0.0 };
+            let Some(node) = nodes.get(selected) else {
+                break;
+            };
+            let y = MENU_TOP + item_offset(nodes, selected);
             layers = layers.push(positioned(
                 menu_column(&node.items, &state.open_path[..=depth]),
                 x + COL_W * (depth as f32 + 1.0),
@@ -422,9 +411,4 @@ fn menu_column<'a>(nodes: &[Node], prefix: &[usize]) -> Element<'a, Msg> {
             ..Default::default()
         })
         .into()
-}
-
-#[allow(dead_code)]
-fn _unused_path() -> PathBuf {
-    PathBuf::new()
 }
