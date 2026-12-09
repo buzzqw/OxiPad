@@ -28,10 +28,36 @@ Ultimo lavoro completato e pushato:
 | Classificatore label | `pq-latex::labels` | port, differenziale verde |
 | Checker tabellare e TikZ | `pq-latex::tabular`/`tikz` | port, 36 differenziali verdi |
 
-Prossimo passo naturale: l'indice condiviso (`core/latex_index.py`), che ora ha
-tutte le dipendenze in Rust (parser, tokenizer, progetto, label, bilanciamento).
-Root e inclusi sono ancora Python finché non esiste una cache Rust per
-path+signature (vedi `pq-latex-project`).
+Prossimo passo naturale: completare il motore di sintassi (U2+) e chiudere i
+gap del gate G0 elencati sotto.
+
+### Gap verso G0 (aggiornato 2026-12-09)
+
+| Criterio G0 | Stato | Cosa manca |
+|---|---|---|
+| P5 < 15 ms su OBSSv2 | **fatto** | Core: 10,8 ms OBSSv2, 13,7 ms SADE (chunk 256 KB, best of 5) |
+| Tutti i test verdi, kernel e fallback | **parziale** | 1579 pass, 4 fail ambientali (mancano `fitz` e `spellchecker`, API Qt nei test tiling), 23 skip; manca la corsa con i kernel disattivati in CI |
+| P2 p99 < 16 ms digitando 1 MB | **da fare** | Nessun harness di iniezione tasti/timestamp |
+| Wheel Linux/Windows/macOS | **da fare** | Nessun `maturin`/wheel matrix; packaging attuale resta setuptools/PyInstaller |
+| Nessuna regressione > 5% | **da fare** | Nessuna baseline automatica in CI |
+
+Lavoro kernel rimasto per la Fase 0:
+
+1. **Motore sintassi** (`pq-syntax` U2-U6): interprete delle grammatiche Pygments
+   e 12 linguaggi. U0/U1 fatti; è il blocco più grande.
+2. **Quickfix LaTeX** (`core/latex_quickfixes.py`, 172 righe): non portato.
+3. **Diagnostiche dai log** (`core/latex_external_tools.py::parse_latex_diagnostics`,
+   non `core/diagnostics.py` come dice il ledger): non portato.
+4. **Offset byte/char/UTF-16 e multicursore** (P4): non iniziato.
+5. **Replace di Find/Replace**: `python_compat.sub` esiste ma la UI usa ancora `re`.
+6. **Encoding/EOL**: `chardet` e l'orchestrazione restano Python (D-15);
+   l'EOL detection non è nel kernel.
+7. **Progetto/config**: root e inclusi hanno il crate ma la cache è Python;
+   `pq-config` non è cablato (D-01).
+
+Corpus reale: `OBSSv2.tex` indice 91 ms (620 sezioni, 508 label, 0 errori di
+bilanciamento); `SADE.tex` 59 ms (864 sezioni, 667 label). Le immagini mancanti
+non incidono su lexer, indice o benchmark; incidono solo sulla compilazione.
 
 ---
 
