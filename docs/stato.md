@@ -395,9 +395,17 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 - Offset interni in byte; il binding li converte in caratteri come Pygments.
 - Prove differenziali: **Go** 32 test (12 sorgenti + 20 seed × 20 testi) e
   **Rust** 9 sorgenti, token identici a `get_tokens_unprocessed`.
-- Tutti i 12 lexer compilano; restano divergenti Kotlin/Scala/Dart (semantica
-  di stack/include) e Swift (post-filtro Cocoa, U5). U3 (pipeline `style`) e
-  il cablaggio nell'editor non sono ancora fatti.
+- **U3**: `pq-syntax::style` produce i byte di stile (buchi → Default,
+  troncamento a `span`, newline finale solo per la tokenizzazione) e il binding
+  espone `style()` + `tables_json()` con cache del lexer compilato per alias.
+  Differenziale contro `PygmentsLexer._style_runs` su Go/Rust, UTF-8, CRLF e
+  span arbitrari: 3 test verdi. Sul campione Go da 180 KB: **38 ms contro
+  158 ms** di Pygments (4,1×).
+- **Cablaggio**: `editor/pygments_lexer.py` usa il motore Rust per Go e Rust;
+  gli altri linguaggi restano su `_code_native`/Pygments. `test_pygments_lexer`
+  19 verdi, 13 skip (C++ non compilato).
+- Restano divergenti Kotlin/Scala/Dart (semantica di stack/include) e Swift
+  (post-filtro Cocoa, U5); gli altri 12 lexer compilano comunque.
 
 ---
 

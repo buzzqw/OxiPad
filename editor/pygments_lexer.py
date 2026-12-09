@@ -20,6 +20,13 @@ try:  # acceleratore opzionale, vedi native/code_native.cpp
 except ImportError:  # pragma: no cover - installazioni senza compilatore
     _code_native = None
 
+try:
+    # Fase 0: motore sintassi Rust (Go/Rust per ora); il resto resta su
+    # Pygments/_code_native.
+    from core import pq_syntax_native as _syntax_native
+except (ImportError, OSError):
+    _syntax_native = None
+
 NATIVE_LANGUAGES: frozenset[str] = (
     frozenset(_code_native.languages()) if _code_native is not None else frozenset()
 )
@@ -163,6 +170,8 @@ class PygmentsLexer(QsciLexerCustom):
         # Disattivabile (test, confronto con Pygments): resta comunque
         # necessario Pygments per ``_pygments_lexer``, usato come fallback.
         self._native_enabled = alias in NATIVE_LANGUAGES
+        self._rust_enabled = (
+            _syntax_native is not None and alias in ("go", "rust"))
         self._load_lexer()
 
     # Pygments non è incrementale e ristilare tutto il documento a ogni tasto
@@ -224,6 +233,17 @@ class PygmentsLexer(QsciLexerCustom):
         source_bytes = self._read_range_bytes(editor, restart, read_end)
         if not source_bytes:
             return
+        if self._rust_enabled:
+            try:
+                styles = _syntax_native.style(
+                    self._alias, source_bytes, limit - restart,
+                    _syntax_native.tables_json())
+            except (ValueError, RuntimeError):
+                self._rust_enabled = False
+            else:
+                self.startStyling(restart)
+                editor.SendScintilla(editor.SCI_SETSTYLINGEX, len(styles), styles)
+                return
         if self._native_enabled:
             styles = _code_native.style(self._alias, source_bytes, limit - restart)
             self.startStyling(restart)

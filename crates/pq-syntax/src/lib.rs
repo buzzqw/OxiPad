@@ -9,6 +9,7 @@
 
 pub mod engine;
 pub mod languages;
+pub mod style;
 
 /// QScintilla style IDs, identical to `S_*` in `editor/pygments_lexer.py`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

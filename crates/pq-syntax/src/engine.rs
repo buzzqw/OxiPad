@@ -15,6 +15,9 @@ use serde::Deserialize;
 
 use crate::Style;
 
+/// U0 tables embedded so the wheel does not depend on the repository.
+pub const TABLES_JSON: &str = include_str!("../../../fixtures/syntax/lexers.json");
+
 /// One emitted token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
@@ -208,8 +211,11 @@ fn compile_rules(
                     continue;
                 };
                 // Exact word boundaries force fancy-regex; on the ASCII code
-                // corpus Rust's linear boundary is identical.
-                let regex = CompiledRegex::new_with(&translate_pattern(pattern), flags, false)?;
+                // corpus Rust's linear boundary is identical.  `\A(?:...)`
+                // anchors the match at the current position like Python's
+                // `re.match`, instead of scanning the rest of the document.
+                let anchored = format!(r"\A(?:{})", translate_pattern(pattern));
+                let regex = CompiledRegex::new_with(&anchored, flags, false)?;
                 out.push(Rule {
                     regex: Some(regex),
                     action: action_from(rule.action.as_ref()),

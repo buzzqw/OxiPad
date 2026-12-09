@@ -1,6 +1,29 @@
 //! Temporary PyO3 adapter for `pq-syntax` (style classification only).
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
 use pyo3::prelude::*;
+
+fn lexer_cache() -> &'static Mutex<HashMap<String, Arc<pq_syntax::engine::Lexer>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<pq_syntax::engine::Lexer>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lexer_for(
+    alias: &str,
+    tables: &str,
+) -> Result<Arc<pq_syntax::engine::Lexer>, pq_syntax::engine::EngineError> {
+    let mut cache = lexer_cache()
+        .lock()
+        .map_err(|_| pq_syntax::engine::EngineError("lexer cache poisoned".into()))?;
+    if let Some(lexer) = cache.get(alias) {
+        return Ok(Arc::clone(lexer));
+    }
+    let lexer = Arc::new(pq_syntax::engine::Lexer::from_tables(tables, alias)?);
+    cache.insert(alias.to_string(), Arc::clone(&lexer));
+    Ok(lexer)
+}
 
 #[pyfunction]
 fn classify(token_type: &str) -> u8 {
@@ -67,8 +90,7 @@ fn tokenize(
     text: &str,
     tables: &str,
 ) -> PyResult<Vec<(usize, usize, String)>> {
-    let lexer = py
-        .detach(|| pq_syntax::engine::Lexer::from_tables(tables, alias))
+    let lexer = lexer_for(alias, tables)
         .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
     let tokens = py.detach(|| lexer.tokenize(text));
     // Pygments reports character offsets; the engine works in bytes.
@@ -78,6 +100,21 @@ fn tokenize(
         .into_iter()
         .map(|token| (to_char(token.start), to_char(token.end), token.token_type))
         .collect())
+}
+
+/// Style the first `span` bytes of `text` with the named U0 lexer.
+#[pyfunction]
+fn style(py: Python<'_>, alias: &str, text: &[u8], span: usize, tables: &str) -> PyResult<Vec<u8>> {
+    let lexer = lexer_for(alias, tables)
+        .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
+    let source = String::from_utf8_lossy(text).into_owned();
+    Ok(py.detach(|| pq_syntax::style::style_bytes(&source, span, &lexer)))
+}
+
+/// Embedded U0 fixture (temporary until tables become generated Rust code).
+#[pyfunction]
+fn tables_json() -> &'static str {
+    pq_syntax::engine::TABLES_JSON
 }
 
 #[pymodule]
@@ -90,5 +127,7 @@ fn pq_syntax_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(language_by_alias, m)?)?;
     m.add_function(wrap_pyfunction!(language_by_extension, m)?)?;
     m.add_function(wrap_pyfunction!(tokenize, m)?)?;
+    m.add_function(wrap_pyfunction!(style, m)?)?;
+    m.add_function(wrap_pyfunction!(tables_json, m)?)?;
     Ok(())
 }

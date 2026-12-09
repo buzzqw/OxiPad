@@ -30,7 +30,7 @@ state = "port"
 requirements = ["P5"]
 tests = ["tests/test_pq_syntax_go_native.py", "tests/test_pq_syntax_rust_native.py"]
 divergences = []
-notes = "U2: interprete stati/include/bygroups/using/push-pop. Go e Rust identici a Pygments; Kotlin/Scala/Dart hanno divergenze di stack e Swift attende il post-filtro U5. Manca la pipeline style e il cablaggio."
+notes = "U2/U3: interprete e pipeline style con cache. Go e Rust identici a Pygments e cablati nell'editor (38 ms vs 158 ms); Kotlin/Scala/Dart hanno divergenze di stack e Swift attende il post-filtro U5. Manca la pipeline style e il cablaggio."
 
 [[feature]]
 id = "editor.syntax-tables"
