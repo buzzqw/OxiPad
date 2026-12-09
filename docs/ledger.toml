@@ -162,7 +162,7 @@ source = ["core/bibtex_parser.py", "core/bibtex_format.py"]
 crate = "pq-bibtex"
 state = "done"
 requirements = ["C1", "S1"]
-tests = ["tests/test_bibtex_parser.py", "tests/test_bibtex_format.py", "tests/test_pq_bibtex_native.py"]
+tests = ["tests/test_bibtex_parser.py", "tests/test_bibtex_format.py", "tests/test_pq_bibtex_native.py", "tests/test_pq_bibtex_format_native.py"]
 divergences = []
 
 [[feature]]
@@ -171,9 +171,9 @@ title = "Buste cifrate NPQ1:AGCM, NPQ1:C20P, legacy"
 area = "platform"
 source = ["plugins/encrypt_plugin.py"]
 crate = "pq-crypto"
-state = "todo"
+state = "done"
 requirements = ["S10"]
-tests = ["test_security_hardening.py"]
+tests = ["test_security_hardening.py", "tests/test_pq_crypto_native.py"]
 divergences = []
 notes = "Compatibilita' byte per byte: fixture prodotte dalla 2.3.0."
 

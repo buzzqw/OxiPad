@@ -8,11 +8,12 @@
 
 ## Dove siamo in una riga
 
-Il workspace Rust esiste e **quattro moduli della Fase 0 sono portati e
+Il workspace Rust esiste e **cinque moduli della Fase 0 sono portati e
 testati**: il lexer LaTeX (`P5` raggiunto: 8,5 ms su 3 MB), la guardia ReDoS e
 la ricerca letterale di `core/text_search.py` (`core.pq_regex_native`), il
-parser BibTeX (`core.pq_bibtex_native`) e le parti deterministiche
-dell'encoding di `core/file_manager.py` (`core.pq_encoding_native`). Il
+parser BibTeX (`core.pq_bibtex_native`), le parti deterministiche
+dell'encoding di `core/file_manager.py` (`core.pq_encoding_native`) e le buste
+cifrate AEAD di `plugins/encrypt_plugin.py` (`core.pq_crypto_native`). Il
 rilevamento probabilistico (`chardet`) resta in Python: vedi la sezione
 `pq-encoding`.
 
@@ -176,6 +177,28 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Il kernel crypto (`pq-crypto`)
+
+- `crates/pq-crypto`: PBKDF2-HMAC-SHA256, buste `NPQ1:AGCM` / `NPQ1:C20P`
+  (AES-256-GCM e ChaCha20-Poly1305 con AAD), lettori legacy pre-NPQ1, XOR e
+  Caesar. RustCrypto (`aes-gcm`, `chacha20poly1305`, `pbkdf2`, `sha2`), `base64`,
+  `getrandom`.
+- `crates/pq-crypto-py`: binding `core.pq_crypto_native` con gli stessi nomi
+  delle funzioni Python (`aes_gcm_encrypt`, `aes_gcm_decrypt`,
+  `legacy_*_decrypt`, `xor_decrypt`, `caesar_decrypt`, più
+  `*_encrypt_with(salt, nonce)` deterministiche per i test).
+- `plugins/encrypt_plugin.py` preferisce il kernel; le implementazioni Python
+  restano come fallback.
+- Differenziale (`tests/test_pq_crypto_native.py`): 21 test. Verifica
+  Python cifra → Rust decifra, Rust cifra → Python decifra, **stessa identica
+  busta** a parità di salt/nonce, legacy AEAD, errori e fuzz su XOR/Caesar.
+- Test esistenti `test_security_hardening.py`: 12 verdi.
+- **Resta in Python**: i lettori legacy CBC (AES-CBC, 3DES/DES). Richiedono i
+  crate `cbc`/`des`; non sono urgenti perché servono solo a decifrare formati
+  vecchi.
+
+---
+
 ## Osservazioni sull'oracolo (importanti)
 
 1. **`.so` vecchio, non un bug del sorgente.** All'inizio
@@ -228,3 +251,5 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Portato `core/text_search.py` (varianti tipografiche + NFC/NFD) nel kernel `pq-regex`, integrato con fallback; differenziale su corpus e 400 query casuali identico al Python; 16 test della quick search verdi |
 | 2026-12-09 | Portato `core/bibtex_parser.py` in `pq-bibtex` + binding; integrazione con fallback; differenziale su corpus e 500 input casuali identico al Python; 25 test esistenti verdi. `pq-encoding` rinviato in attesa di decisione (chardet vs chardetng) |
 | 2026-12-09 | Portate le parti deterministiche dell'encoding (`pq-encoding` + binding): BOM, UTF-16/32 senza BOM, campione, binary check; differenziale su file reali, encoding generati e 300 input casuali identico al Python. Studio del detector probabilistico: `chardet-rs` non è compatibile per confidenza, `chardet` Rust è LGPL → `chardet` resta (D-15) |
+| 2026-12-09 | Collegato il kernel `format.rs` alla Python: binding `parse_bib_entries`/`format_bibtex`/`sort_bibtex`/`find_duplicate_keys`, integrazione con fallback in `core/bibtex_format.py`, differenziale su corpus di casi difficili e 300 input casuali identico al Python |
+| 2026-12-09 | Portate le buste cifrate AEAD in `pq-crypto` + binding, integrate nel plugin con fallback; differenziale: 21 test (round-trip incrociato, busta identica a salt/nonce fissi, legacy, errori, fuzz XOR/Caesar), 12 test di sicurezza verdi. Sub-agente in parallelo su `bibtex_format` |
