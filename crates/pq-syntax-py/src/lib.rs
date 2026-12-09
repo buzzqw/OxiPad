@@ -58,6 +58,28 @@ fn language_by_extension(extension: &str) -> Option<PyLanguage> {
     pq_syntax::languages::by_extension(extension).map(language_tuple)
 }
 
+/// Tokenize `text` with the named U0 lexer.  `tables` is the JSON emitted by
+/// `tools/oracle/gen_pygments_tables.py`; temporary adapter for differentials.
+#[pyfunction]
+fn tokenize(
+    py: Python<'_>,
+    alias: &str,
+    text: &str,
+    tables: &str,
+) -> PyResult<Vec<(usize, usize, String)>> {
+    let lexer = py
+        .detach(|| pq_syntax::engine::Lexer::from_tables(tables, alias))
+        .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
+    let tokens = py.detach(|| lexer.tokenize(text));
+    // Pygments reports character offsets; the engine works in bytes.
+    let byte_offsets: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
+    let to_char = |byte: usize| byte_offsets.partition_point(|&start| start < byte);
+    Ok(tokens
+        .into_iter()
+        .map(|token| (to_char(token.start), to_char(token.end), token.token_type))
+        .collect())
+}
+
 #[pymodule]
 fn pq_syntax_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(classify, m)?)?;
@@ -67,5 +89,6 @@ fn pq_syntax_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(languages, m)?)?;
     m.add_function(wrap_pyfunction!(language_by_alias, m)?)?;
     m.add_function(wrap_pyfunction!(language_by_extension, m)?)?;
+    m.add_function(wrap_pyfunction!(tokenize, m)?)?;
     Ok(())
 }

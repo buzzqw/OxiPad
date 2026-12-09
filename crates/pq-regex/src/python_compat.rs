@@ -108,6 +108,7 @@ fn classify_with(pattern: &str, exact_boundaries: bool) -> Result<Classification
                             out.push(next);
                         }
                     }
+                    class_start = false;
                     continue;
                 }
                 match next {
@@ -498,6 +499,29 @@ impl CompiledRegex {
             }
         }
         Ok(())
+    }
+
+    /// Captures for the first match, with byte spans; `None` for groups that
+    /// did not participate.
+    pub fn captures(&self, text: &str) -> Result<Option<Vec<Option<(usize, usize)>>>, RegexError> {
+        let collect = |caps: &regex::Captures<'_>| {
+            (0..caps.len())
+                .map(|index| caps.get(index).map(|found| (found.start(), found.end())))
+                .collect::<Vec<_>>()
+        };
+        match &self.compiled {
+            Compiled::Linear(re) => Ok(re.captures(text).map(|caps| collect(&caps))),
+            Compiled::Fancy(re) => re
+                .captures(text)
+                .map(|found| {
+                    found.map(|caps| {
+                        (0..caps.len())
+                            .map(|index| caps.get(index).map(|found| (found.start(), found.end())))
+                            .collect()
+                    })
+                })
+                .map_err(|e| RegexError::Invalid(e.to_string())),
+        }
     }
 
     /// The first match, if any.

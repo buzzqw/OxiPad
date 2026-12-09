@@ -386,6 +386,21 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Sintassi: motore e primi linguaggi (U2)
+
+- `crates/pq-syntax/src/engine.rs`: interprete delle tabelle U0 — stati in
+  ordine, `include`, azioni `token`/`bygroups`, `using(this)` ri-tokenizzato
+  con lo stack indicato, transizioni push/pop/push_current e regola `default`
+  che riprocessa lo stesso carattere.
+- Offset interni in byte; il binding li converte in caratteri come Pygments.
+- Prove differenziali: **Go** 32 test (12 sorgenti + 20 seed × 20 testi) e
+  **Rust** 9 sorgenti, token identici a `get_tokens_unprocessed`.
+- Tutti i 12 lexer compilano; restano divergenti Kotlin/Scala/Dart (semantica
+  di stack/include) e Swift (post-filtro Cocoa, U5). U3 (pipeline `style`) e
+  il cablaggio nell'editor non sono ancora fatti.
+
+---
+
 ## Sintassi: tabelle Pygments (U0)
 
 - `tools/oracle/gen_pygments_tables.py` esporta per introspezione i 12 lexer

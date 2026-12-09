@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod engine;
 pub mod languages;
 
 /// QScintilla style IDs, identical to `S_*` in `editor/pygments_lexer.py`.

@@ -19,6 +19,19 @@ notes = "Kernel Rust (crates/pq-latex-lexer + pq-latex-py) integrato nel lexer P
 
 
 
+
+[[feature]]
+id = "editor.syntax-engine"
+title = "Interprete delle grammatiche Pygments"
+area = "editor"
+source = ["editor/pygments_lexer.py"]
+crate = "pq-syntax"
+state = "port"
+requirements = ["P5"]
+tests = ["tests/test_pq_syntax_go_native.py", "tests/test_pq_syntax_rust_native.py"]
+divergences = []
+notes = "U2: interprete stati/include/bygroups/using/push-pop. Go e Rust identici a Pygments; Kotlin/Scala/Dart hanno divergenze di stack e Swift attende il post-filtro U5. Manca la pipeline style e il cablaggio."
+
 [[feature]]
 id = "editor.syntax-tables"
 title = "Tabelle Pygments esportate per il motore Rust"
