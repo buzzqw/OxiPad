@@ -2188,9 +2188,19 @@ name = "pq-desktop"
 version = "0.1.0"
 dependencies = [
  "iced",
+ "pq-editor-view",
  "pq-ui-model",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pq-editor-view"
+version = "0.1.0"
+dependencies = [
+ "iced",
+ "memchr",
+ "memmap2",
 ]
 
 [[package]]

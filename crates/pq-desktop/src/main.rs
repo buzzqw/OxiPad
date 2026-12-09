@@ -12,7 +12,8 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use iced::widget::{Space, column, container, mouse_area, row, stack, text, text_editor};
-use iced::{Background, Border, Color, Element, Font, Length, Padding, Theme};
+use iced::{Background, Border, Color, Element, Font, Length, Padding, Task, Theme};
+use pq_editor_view::{EditorView, Message as EditorMsg};
 use pq_ui_model::{Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use serde::Deserialize;
 
@@ -63,7 +64,17 @@ enum Msg {
     CloseMenus,
     Tab(TabId),
     Editor(text_editor::Action),
+    EditorView(EditorMsg),
     Nothing,
+}
+
+/// Sotto questa soglia il testo sta in RAM e si può editare; sopra si usa il
+/// viewport mmap in sola lettura.
+const LARGE_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+enum Doc {
+    Text(text_editor::Content),
+    Large(Box<EditorView>),
 }
 
 struct State {
@@ -72,7 +83,7 @@ struct State {
     open_path: Vec<usize>,
     status: String,
     model: Model,
-    documents: HashMap<TabId, text_editor::Content>,
+    documents: HashMap<TabId, Doc>,
 }
 
 impl State {
@@ -101,9 +112,25 @@ impl State {
         for event in events {
             match event {
                 Event::LoadRequested { tab, path } => {
-                    let text = std::fs::read_to_string(&path).unwrap_or_default();
-                    self.documents
-                        .insert(tab, text_editor::Content::with_text(&text));
+                    let large = std::fs::metadata(&path)
+                        .map(|meta| meta.len() > LARGE_FILE_BYTES)
+                        .unwrap_or(false);
+                    if large {
+                        match EditorView::open(&path) {
+                            Ok(view) => {
+                                self.documents.insert(tab, Doc::Large(Box::new(view)));
+                            }
+                            Err(error) => {
+                                self.status = format!("Errore aprendo {}: {error}", path.display());
+                                self.documents
+                                    .insert(tab, Doc::Text(text_editor::Content::new()));
+                            }
+                        }
+                    } else {
+                        let text = std::fs::read_to_string(&path).unwrap_or_default();
+                        self.documents
+                            .insert(tab, Doc::Text(text_editor::Content::with_text(&text)));
+                    }
                 }
                 Event::TabClosed { tab } => {
                     self.documents.remove(&tab);
@@ -115,7 +142,8 @@ impl State {
 
     fn insert_empty_tab(&mut self) {
         if let Some(tab) = self.model.snapshot().tabs.last() {
-            self.documents.insert(tab.id, text_editor::Content::new());
+            self.documents
+                .insert(tab.id, Doc::Text(text_editor::Content::new()));
         }
     }
 
@@ -130,7 +158,8 @@ impl State {
         if let Some(tab) = self.model.snapshot().tabs.last()
             && !self.documents.contains_key(&tab.id)
         {
-            self.documents.insert(tab.id, text_editor::Content::new());
+            self.documents
+                .insert(tab.id, Doc::Text(text_editor::Content::new()));
         }
     }
 
@@ -157,7 +186,7 @@ fn theme(_: &State) -> Theme {
     Theme::Dark
 }
 
-fn update(state: &mut State, msg: Msg) {
+fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     match msg {
         Msg::ToggleTop(index) => {
             if state.open_top == Some(index) {
@@ -231,7 +260,7 @@ fn update(state: &mut State, msg: Msg) {
         }
         Msg::Editor(action) => {
             if let Some(tab) = state.active()
-                && let Some(content) = state.documents.get_mut(&tab)
+                && let Some(Doc::Text(content)) = state.documents.get_mut(&tab)
             {
                 content.perform(action);
                 state.model.apply(Command::SetModified {
@@ -240,8 +269,16 @@ fn update(state: &mut State, msg: Msg) {
                 });
             }
         }
+        Msg::EditorView(message) => {
+            if let Some(tab) = state.active()
+                && let Some(Doc::Large(view)) = state.documents.get_mut(&tab)
+            {
+                return view.update(message).map(Msg::EditorView);
+            }
+        }
         Msg::Nothing => {}
     }
+    Task::none()
 }
 
 fn view(state: &State) -> Element<'_, Msg> {
@@ -341,15 +378,15 @@ fn tabs_view(state: &State) -> Element<'_, Msg> {
 
 fn editor_view(state: &State) -> Element<'_, Msg> {
     let active = state.active().and_then(|tab| state.documents.get(&tab));
-    let body: Element<'_, Msg> = if let Some(content) = active {
-        text_editor(content)
+    let body: Element<'_, Msg> = match active {
+        Some(Doc::Text(content)) => text_editor(content)
             .font(Font::MONOSPACE)
             .size(14)
             .padding(Padding::from([12.0, 16.0]))
             .on_action(Msg::Editor)
-            .into()
-    } else {
-        text("Nessun documento").size(14).into()
+            .into(),
+        Some(Doc::Large(view)) => view.view().map(Msg::EditorView),
+        None => text("Nessun documento").size(14).into(),
     };
     container(body)
         .width(Length::Fill)

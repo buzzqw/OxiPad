@@ -19,6 +19,18 @@ divergences = []
 notes = "Wheel Linux verificato senza compilatore locale; matrice CI Linux/Windows/macOS pronta ma non ancora eseguita."
 
 [[feature]]
+id = "ui.editor-view"
+title = "Vista a viewport per file di testo grandi"
+area = "ui"
+source = ["docs/analisi/ui-desktop.md", "crates/pq-desktop/src/main.rs"]
+crate = "pq-editor-view"
+state = "port"
+requirements = ["P2", "P3", "P4"]
+tests = ["crates/pq-editor-view/src/tests.rs"]
+divergences = []
+notes = "mmap + indice righe sparso, rendering delle sole righe visibili dentro scrollable con spacer: 100k righe e 4 GB senza caricare il file. Sola lettura, UTF-8 lossy, niente editing/highlight (U5/U6). Sopra 2 MB pq-desktop usa questo componente; sotto resta text_editor."
+
+[[feature]]
 id = "ui.model"
 title = "Modello UI: tab, MRU, chiusura"
 area = "ui"
