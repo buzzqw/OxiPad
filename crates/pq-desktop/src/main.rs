@@ -58,7 +58,9 @@ struct Menubar {
 #[derive(Debug, Clone)]
 enum Msg {
     ToggleTop(usize),
+    HoverTop(usize),
     OpenSub(Vec<usize>),
+    HoverItem { path: Vec<usize>, has_sub: bool },
     Activate,
     CloseMenus,
     Tab(TabId),
@@ -122,8 +124,23 @@ fn update(state: &mut State, msg: Msg) {
                 state.open_path.clear();
             }
         }
+        Msg::HoverTop(index) => {
+            if state.open_top.is_some() && state.open_top != Some(index) {
+                state.open_top = Some(index);
+                state.open_path.clear();
+            }
+        }
         Msg::OpenSub(path) => {
             state.open_path = path;
+        }
+        Msg::HoverItem { path, has_sub } => {
+            if state.open_top.is_some() {
+                if has_sub {
+                    state.open_path = path;
+                } else {
+                    state.open_path.clear();
+                }
+            }
         }
         Msg::Activate => state.activate(),
         Msg::CloseMenus => state.close_menus(),
@@ -171,7 +188,9 @@ fn menubar_view(state: &State) -> Element<'_, Msg> {
                 ..Default::default()
             });
         bar = bar.push(
-            mouse_area(item).on_press(Msg::ToggleTop(index)),
+            mouse_area(item)
+                .on_press(Msg::ToggleTop(index))
+                .on_enter(Msg::HoverTop(index)),
         );
     }
     container(bar)
@@ -376,7 +395,10 @@ fn menu_column<'a>(nodes: &[Node], prefix: &[usize]) -> Element<'a, Msg> {
                 border: Border::default(),
                 ..Default::default()
             });
-        let area = mouse_area(item);
+        let area = mouse_area(item).on_enter(Msg::HoverItem {
+            path: path.clone(),
+            has_sub,
+        });
         let area = if node.enabled {
             if has_sub {
                 area.on_press(Msg::OpenSub(path))
