@@ -44,13 +44,21 @@ Finché la decisione non è registrata, il percorso ufficiale resta l'ADR-0003.
 Prossimo passo naturale: chiudere i gap del gate G0 elencati sotto; in
 parallelo, se il maintainer conferma, aprire il cancello D-04.
 
+### Misura P2 (proxy)
+
+`tools/bench/bench_typing.py` inietta 500 tasti in un LaTeX da 1 MB con
+`QTest.keyClick` e misura evento → restyle Scintilla (offscreen). Risultato su
+questa macchina: **p50 5,86 ms, p99 9,42 ms, max 31,8 ms**. La soglia P2
+(p99 < 16 ms) è rispettata nel proxy; manca la conferma su GPU con timestamp
+nel present, che richiede il frontend desktop.
+
 ### Gap verso G0 (aggiornato 2026-12-09)
 
 | Criterio G0 | Stato | Cosa manca |
 |---|---|---|
 | P5 < 15 ms su OBSSv2 | **fatto** | Core: 10,8 ms OBSSv2, 13,7 ms SADE (chunk 256 KB, best of 5) |
 | Tutti i test verdi, kernel e fallback | **parziale** | 1579 pass, 4 fail ambientali (mancano `fitz` e `spellchecker`, API Qt nei test tiling), 23 skip; manca la corsa con i kernel disattivati in CI |
-| P2 p99 < 16 ms digitando 1 MB | **da fare** | Nessun harness di iniezione tasti/timestamp |
+| P2 p99 < 16 ms digitando 1 MB | **fatto (proxy)** | `tools/bench/bench_typing.py`: p50 5,86 ms, p99 9,42 ms, max 31,8 ms; offscreen, evento→restyle, non pixel su GPU |
 | Wheel Linux/Windows/macOS | **da fare** | Nessun `maturin`/wheel matrix; packaging attuale resta setuptools/PyInstaller |
 | Nessuna regressione > 5% | **da fare** | Nessuna baseline automatica in CI |
 
