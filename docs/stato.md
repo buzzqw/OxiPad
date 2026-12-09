@@ -1,6 +1,6 @@
 # Stato del progetto
 
-> Aggiornato: **2026-12-09** (sessione 5: 12 lingue sintassi, fallback testato, UI U0/U1, baseline P11).
+> Aggiornato: **2026-12-09** (sessione 6: UI iced, viewport file grandi, palette, 11 lingue Rust, G0 Linux chiuso).
 > Questo file è la memoria tra una sessione e l'altra: all'inizio di ogni
 > sessione si legge, alla fine si aggiorna. Il prossimo agente riparte da qui.
 
@@ -17,7 +17,7 @@ build e la ricerca su disco di Find in Files (`pq-search`, walking e matcher).
 Il rilevamento probabilistico (`chardet`) resta in Python: vedi la sezione
 `pq-encoding`.
 
-### Checkpoint 2026-12-09 (commit `5e623c2`)
+### Checkpoint 2026-12-09 (commit `b83517b`)
 
 Ultimo lavoro completato e pushato:
 
@@ -27,7 +27,7 @@ Ultimo lavoro completato e pushato:
 | Root/inclusi/magic comment LaTeX | `pq-latex-project` | port, differenziale verde |
 | Classificatore label | `pq-latex::labels` | port, differenziale verde |
 | Checker tabellare e TikZ | `pq-latex::tabular`/`tikz` | port, 36 differenziali verdi |
-| Motore sintassi + 12 lingue | `pq-syntax` | U0-U5, token identici; 7 lingue Rust di default |
+| Motore sintassi + 12 lingue | `pq-syntax` | U0-U5, token identici; 11 lingue Rust di default |
 | Quickfix ChkTeX | `pq-latex::quickfix` | port, differenziale verde |
 | Diagnostiche dai log | `pq-build::diagnostics` | port, differenziale verde |
 | EOL | `pq-encoding` | port, differenziale verde |
@@ -56,11 +56,13 @@ La TUI resta un frontend opzionale successivo. Il contratto `pq-ui-model`
 (comandi → snapshot → eventi) resta il confine tra core e desktop.
 U0 (35 test-oracolo sulla 2.3.0), U1 (crate `pq-ui-model`: tab, MRU,
 ConfirmClose, close others/all), U2 (fixture: 193 azioni, 17 temi, mappa
-stili) e U3 (guscio iced: menubar reale 2.3.0, tab e statusbar su Rust
-stabile) sono fatti.
+stili), U3 (guscio iced con menubar reale, icone, tab e statusbar) e U5
+(viewport mmap per file grandi) sono fatti. La palette (U7) c'è con le 193
+azioni e le scorciatoie globali.
 
-Prossimo passo naturale: chiudere i gap del gate G0 elencati sotto e avviare
-lo spike desktop con gpui-kit su una schermata reale.
+Prossimo passo naturale: U6 (editing a cursore singolo e highlight nel
+viewport), U7 (keymap/palette completa) e poi i pannelli. Il gate G0 Linux è
+chiuso; restano le decisioni D-01/D-03/D-15 per config, buffer e encoding.
 
 ### Wheel self-contained
 
@@ -87,7 +89,7 @@ nel present, che richiede il frontend desktop.
 | Criterio G0 | Stato | Cosa manca |
 |---|---|---|
 | P5 < 15 ms su OBSSv2 | **fatto** | Core: 10,8 ms OBSSv2, 13,7 ms SADE (chunk 256 KB, best of 5) |
-| Tutti i test verdi, kernel e fallback | **fatto** | nativo: 1750 pass, 0 fail, 22 skip; fallback (`PQ_DISABLE_NATIVE=1`): 977 pass, 0 fail, 19 skip; CI Linux in `.github/workflows/tests.yml` |
+| Tutti i test verdi, kernel e fallback | **fatto** | nativo: 1767 pass, 0 fail, 22 skip; fallback (`PQ_DISABLE_NATIVE=1`): 991 pass, 0 fail, 19 skip; CI Linux in `.github/workflows/tests.yml` |
 | P2 p99 < 16 ms digitando 1 MB | **fatto (proxy)** | `tools/bench/bench_typing.py`: p50 5,86 ms, p99 9,42 ms, max 31,8 ms; offscreen, evento→restyle, non pixel su GPU |
 | Wheel Linux | **fatto** | `tools/build_wheel.py`: wheel cp313 con 10 moduli, installato senza deps. Windows/macOS rinviati su indicazione del maintainer |
 | Nessuna regressione > 5% | **fatto** | `tools/bench/regression.py`: rapporti nativo/Python su LaTeX, Find in Files e sintassi; baseline in `tools/bench/baseline.json`, CI fallisce oltre +5% |
@@ -750,3 +752,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Palette comandi (Ctrl+Shift+P) con le 193 azioni reali, filtro, selezione da tastiera e dispatcher condiviso con la menubar; icone della menubar embeddate. |
 | 2026-12-09 | Sintassi: guardia relaxed + lookbehind, tutte le 11 lingue sotto 3,5 ms su 8 KB (Rust 20->3,4; Scala 200->3,4; R 65->1,3; Julia 630->2,7; PHP 341->1,5 ma resta su C++ per startinline). Default Rust esteso a 11 lingue; 82 test verdi. |
 | 2026-12-09 | Guscio: scorciatoie globali Ctrl+N/W/Q/Tab (MRU), pulsanti di chiusura sui tab, palette che esegue il dispatcher dei menu. Screenshot verificati. |
+| 2026-12-09 | Checkpoint UI: guscio iced con menubar 2.3.0 (494 voci, icone reali), palette Ctrl+Shift+P, tab con ×, scorciatoie Ctrl+N/W/Q/Tab, statusbar con righe/byte, viewport mmap fino a 4 GB. Suite 1767 nativo / 991 fallback. |
