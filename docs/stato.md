@@ -34,6 +34,7 @@ Ultimo lavoro completato e pushato:
 | Replace Find/Replace | `pq-regex::python_compat` | port, UI cablata, fallback |
 | Wheel self-contained | `tools/build_wheel.py` | Linux verificato, CI 3 OS pronta |
 | P2 (proxy) | `tools/bench/bench_typing.py` | p99 9,42 ms su 1 MB |
+| UI: test-oracolo U0 + modello U1 | `pq-ui-model` | 35 test Python + 17 test Rust |
 
 ### Direzione frontend (deciso, 2026-12-09)
 
@@ -44,6 +45,9 @@ dalla Fase 3 (desktop). Toolkit: **`gpui-kit` 0.13.0 su GPUI** (`gpui-pre`
 
 La TUI resta un frontend opzionale successivo. Il contratto `pq-ui-model`
 (comandi → snapshot → eventi) resta il confine tra core e desktop.
+U0 (35 test-oracolo sulla 2.3.0) e U1 (crate `pq-ui-model`: tab, MRU,
+ConfirmClose, close others/all) sono fatti. Prossime unità: U2 (fixture comandi)
+e U3 (prima finestra gpui-kit).
 
 Prossimo passo naturale: chiudere i gap del gate G0 elencati sotto e avviare
 lo spike desktop con gpui-kit su una schermata reale.
@@ -73,7 +77,7 @@ nel present, che richiede il frontend desktop.
 | Criterio G0 | Stato | Cosa manca |
 |---|---|---|
 | P5 < 15 ms su OBSSv2 | **fatto** | Core: 10,8 ms OBSSv2, 13,7 ms SADE (chunk 256 KB, best of 5) |
-| Tutti i test verdi, kernel e fallback | **parziale** | 1579 pass, 4 fail ambientali (mancano `fitz` e `spellchecker`, API Qt nei test tiling), 23 skip; manca la corsa con i kernel disattivati in CI |
+| Tutti i test verdi, kernel e fallback | **fatto** | nativo: 1743 pass, 0 fail, 22 skip; fallback (`PQ_DISABLE_NATIVE=1`): 977 pass, 0 fail, 19 skip; CI Linux in `.github/workflows/tests.yml` |
 | P2 p99 < 16 ms digitando 1 MB | **fatto (proxy)** | `tools/bench/bench_typing.py`: p50 5,86 ms, p99 9,42 ms, max 31,8 ms; offscreen, evento→restyle, non pixel su GPU |
 | Wheel Linux/Windows/macOS | **Linux fatto, CI pronta** | `tools/build_wheel.py`: wheel cp313 con 10 moduli, installato senza deps; matrice `.github/workflows/wheels.yml` da eseguire su Windows/macOS |
 | Nessuna regressione > 5% | **da fare** | Nessuna baseline automatica in CI |
@@ -720,3 +724,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Cablato il Replace su file intero a `python_compat.sub` via `core.text_search.regex_subn`: pattern lineari sul kernel (`\d+` 3,8x, `\s+` 1,6x), pattern fancy in Python per non regredire (`\b\w+\b` 3,3x più lento); 57 differenziali + 86 test replace/search verdi. |
 | 2026-12-09 | Sintassi: chiuse le 12 lingue (Haskell, Elixir, TOML inclusi), post-filtri PHP/Swift/Elixir, `#pop` nei push e ancore `^`; 119 test Python + test Rust verdi. Il percorso Rust resta dietro flag per le regole fancy quadratiche. |
 | 2026-12-09 | Avviata la preparazione UI: analisi in `docs/analisi/ui-desktop.md` (contratto `pq-ui-model`, spike `pq-desktop`, 12 unità U0-U11, 7 domande al maintainer). |
+| 2026-12-09 | Test-oracolo UI U0 (35 test) e modello `pq-ui-model` U1 (17 test Rust): tab, MRU, ConfirmClose, close others/all; `PQ_DISABLE_NATIVE=1` e workflow CI Linux per nativo+fallback. Suite: 1743 nativo / 977 fallback, 0 fail. |

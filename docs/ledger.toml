@@ -19,6 +19,18 @@ divergences = []
 notes = "Wheel Linux verificato senza compilatore locale; matrice CI Linux/Windows/macOS pronta ma non ancora eseguita."
 
 [[feature]]
+id = "ui.model"
+title = "Modello UI: tab, MRU, chiusura"
+area = "ui"
+source = ["ui/tab_manager.py", "ui/main_window.py", "docs/analisi/ui-desktop.md"]
+crate = "pq-ui-model"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/pq-ui-model/src/tests.rs", "tests/test_ui_desktop_oracle.py"]
+divergences = []
+notes = "U0: 35 test-oracolo sulla 2.3.0 (palette, statusbar multibyte, titolo *, MRU, file gia' aperto). U1: crate `pq-ui-model` con Command/Event/Snapshot sincroni, versioni per sezione, tab/MRU/ConfirmClose/close others/all; 17 test Rust."
+
+[[feature]]
 id = "latex.lexer"
 title = "Highlighting LaTeX"
 area = "latex"

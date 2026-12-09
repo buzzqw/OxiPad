@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "fixtures" / "syntax" / "lexers.json"
@@ -37,6 +40,9 @@ def test_fixture_covers_every_alias():
                     assert entry["state"] in lexer["states"]
 
 
+@pytest.mark.skipif(
+    os.environ.get("PQ_DISABLE_NATIVE") == "1",
+    reason="the generator classifies regexes with the native kernel")
 def test_generator_reports_a_stable_fixture():
     result = subprocess.run(
         [sys.executable, str(GENERATOR), "--check"],

@@ -499,3 +499,13 @@ Divergenze candidate da registrare in `docs/divergenze.md` quando si
 implementano: rifiuto dei file non UTF-8 (solo spike, non rilasciabile);
 eventuale cambio del filtro palette (Q4); `ActivateMru(1)` al posto del popup
 `Ctrl+Tab` finché non c'è U9.
+
+---
+
+## Nota del maintainer (2026-12-09)
+
+L'interfaccia del prodotto originale (NotePadPQ 2.3.0) era, a suo giudizio,
+**buona**. Non è un requisito replicarla pixel per pixel: se una scelta
+migliore serve il prodotto, si può cambiare. Le modifiche sostanziali vanno
+però presentate e riviste **insieme al maintainer** dopo il primo spike, non
+decise in autonomia.

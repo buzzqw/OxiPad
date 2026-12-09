@@ -10,7 +10,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QMimeData, QPointF, Qt, QUrl, pyqtSignal
+from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent
 from PyQt6.QtWidgets import QApplication, QMainWindow, QWidget
 
@@ -165,7 +165,7 @@ class TilingViewTest(unittest.TestCase):
         QApplication.instance().processEvents()
         mime = QMimeData()
         mime.setUrls([QUrl.fromLocalFile("/tmp/dropped.txt")])
-        edge = QPointF(tile.rect().width() - 5, tile.rect().height() // 2)
+        edge = QPoint(tile.rect().width() - 5, tile.rect().height() // 2)
         event = QDragEnterEvent(
             edge, Qt.DropAction.CopyAction, mime,
             Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,

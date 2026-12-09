@@ -1,0 +1,10 @@
+[package]
+name = "pq-ui-model"
+version = "0.1.0"
+description = "UI model (tabs, MRU, close flow) for the MIRAGGIO desktop frontend: pure Rust, no toolkit, no I/O."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
