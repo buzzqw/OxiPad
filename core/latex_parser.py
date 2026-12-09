@@ -14,6 +14,12 @@ from typing import TypedDict
 
 from core.latex_commands import VERBATIM_ENVIRONMENTS
 
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python implementation.
+    from core import pq_latex_native as _native
+except (ImportError, OSError):
+    _native = None
+
 
 class LatexToken(TypedDict):
     """Source span produced by one of the LaTeX token scanners."""
@@ -38,7 +44,12 @@ BEGIN_END_RE = re.compile(r"\\(begin|end)\{([^}]+)\}")
 
 
 def is_latex_escaped(text: str, position: int) -> bool:
-    """Return whether the character at ``position`` has an odd slash prefix."""
+    """Return whether the character at ``position`` has an odd slash prefix.
+
+    Not delegated to the kernel yet: the conversion from character index to
+    byte offset is O(prefix), which makes repeated calls quadratic.  See
+    docs/stato.md ("parser LaTeX").
+    """
     slashes = 0
     position -= 1
     while position >= 0 and text[position] == "\\":
@@ -191,11 +202,15 @@ def _transform_comments(text: str, replacement: str | None) -> str:
 
 def mask_latex_comments(text: str) -> str:
     """Mask comments with spaces without changing any character offsets."""
+    if _native is not None:
+        return _native.mask_latex_comments(text)
     return _transform_comments(text, " ")
 
 
 def strip_latex_comments(text: str) -> str:
     """Remove TeX comments while preserving line breaks."""
+    if _native is not None:
+        return _native.strip_latex_comments(text)
     return _transform_comments(text, None)
 
 
@@ -204,7 +219,11 @@ def read_latex_group(
     start: int,
     opening: str = "{",
 ) -> tuple[int, int] | None:
-    """Return the content span of a balanced group starting at ``start``."""
+    """Return the content span of a balanced group starting at ``start``.
+
+    Not delegated to the kernel yet: same O(prefix) index conversion as
+    ``is_latex_escaped``.  See docs/stato.md.
+    """
     closing = "}" if opening == "{" else "]"
     length = len(text)
     if start >= length or text[start] != opening:

@@ -221,6 +221,28 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Parser LaTeX: primi primitivi (`pq-latex`)
+
+- Nuovo crate `pq-latex` con `is_latex_escaped`, `mask_latex_comments`,
+  `strip_latex_comments`, `read_latex_group` (port di `core/latex_parser.py`).
+- Le tabelle dei comandi sono ora in `crates/pq-latex-commands`, condivise da
+  lexer e parser (fonte unica, generata da `tools/oracle/gen_command_tables.py`).
+- Binding in `core.pq_latex_native`; `core/latex_parser.py` delega al kernel
+  **solo** `mask_latex_comments` e `strip_latex_comments`.
+- Differenziale `tests/test_pq_latex_parser_native.py` (27 test): corpus, file
+  reali e 200 input casuali. Ha trovato e fatto correggere due bug reali nel
+  port: conteggio dei byte invece dei caratteri nel mascheramento dei commenti,
+  e indice-carattere letto come indice-byte in `is_latex_escaped`.
+- **Perché `is_latex_escaped` e `read_latex_group` non sono ancora cablati**:
+  ricevono e restituiscono indici in caratteri; convertirli a ogni chiamata è
+  O(prefisso) e rende quadratico `scan_annotations` (i test di performance
+  passavano da 0,2 s a oltre 20 s). Vanno accelerati portando il consumatore
+  (`scan_annotations`/`extract_sections`) in modo che gli offset restino in byte
+  all'interno e si convertano solo ai bordi. Analisi dettagliata:
+  `docs/analisi/latex-parser.md`.
+
+---
+
 ## Osservazioni sull'oracolo (importanti)
 
 1. **`.so` vecchio, non un bug del sorgente.** All'inizio
@@ -277,3 +299,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Portate le buste cifrate AEAD in `pq-crypto` + binding, integrate nel plugin con fallback; differenziale: 21 test (round-trip incrociato, busta identica a salt/nonce fissi, legacy, errori, fuzz XOR/Caesar), 12 test di sicurezza verdi. Sub-agente in parallelo su `bibtex_format` |
 | 2026-12-09 | Il binding crypto ora solleva lo stesso `InvalidTag` del Python (drop-in anche nelle eccezioni), scoperto da `test_spreadsheet_db_workers`: suite completa 1298 test verdi, clippy pulito |
 | 2026-12-09 | Implementato `pq-regex::python_compat` (classificazione, template di sostituzione, find_all/sub con regex e fancy-regex), binding con offset in caratteri; differenziale sui 41 pattern unici del §18: 0 divergenze, 52 test. Sub-agenti: corpus §18 estratto, analisi del parser LaTeX salvata in docs/analisi/latex-parser.md |
+| 2026-12-09 | Creato `pq-latex` (mask/strip commenti, gruppi bilanciati) e `pq-latex-commands` condiviso; binding nel lexer; differenziale 27 test con 2 bug reali corretti. I primitivi a indice non sono cablati: conversione O(prefisso) quadratica, documentato in docs/analisi/latex-parser.md |

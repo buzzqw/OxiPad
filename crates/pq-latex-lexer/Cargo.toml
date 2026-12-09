@@ -8,3 +8,4 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+pq-latex-commands = { path = "../pq-latex-commands" }

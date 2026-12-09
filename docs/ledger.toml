@@ -35,9 +35,9 @@ title = "Parser del documento LaTeX"
 area = "latex"
 source = ["core/latex_parser.py", "core/latex_tokenizer.py"]
 crate = "pq-latex"
-state = "todo"
+state = "port"
 requirements = ["P5", "P6"]
-tests = ["tests/test_latex_parser.py", "tests/test_latex_tokenizer.py"]
+tests = ["tests/test_latex_parser.py", "tests/test_latex_tokenizer.py", "tests/test_pq_latex_parser_native.py"]
 divergences = []
 notes = "scan_annotations: graffe annidate e multiriga, punto piu' delicato."
 

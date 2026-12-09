@@ -1,0 +1,11 @@
+[package]
+name = "pq-latex"
+version = "0.1.0"
+description = "Pure LaTeX scanning primitives ported from NotePadPQ's core.latex_parser."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+pq-latex-commands = { path = "../pq-latex-commands" }

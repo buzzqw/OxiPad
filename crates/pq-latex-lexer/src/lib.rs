@@ -12,9 +12,7 @@
 //! All internal positions are byte offsets in UTF-8. No `unsafe`, no
 //! dependencies.
 
-mod commands;
-
-use commands::CommandTables;
+use pq_latex_commands::CommandTables;
 
 // Style numbers, identical to `S_*` in the Python lexer.
 pub const S_DEFAULT: u8 = 0;

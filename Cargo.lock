@@ -331,13 +331,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "pq-latex"
+version = "0.1.0"
+dependencies = [
+ "pq-latex-commands",
+]
+
+[[package]]
+name = "pq-latex-commands"
+version = "0.1.0"
+
+[[package]]
 name = "pq-latex-lexer"
 version = "0.1.0"
+dependencies = [
+ "pq-latex-commands",
+]
 
 [[package]]
 name = "pq-latex-py"
 version = "0.1.0"
 dependencies = [
+ "pq-latex",
  "pq-latex-lexer",
  "pyo3",
 ]

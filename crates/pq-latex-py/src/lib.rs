@@ -77,5 +77,33 @@ fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     m.add_function(wrap_pyfunction!(style, m)?)?;
     m.add_function(wrap_pyfunction!(state, m)?)?;
+    m.add_function(wrap_pyfunction!(is_latex_escaped, m)?)?;
+    m.add_function(wrap_pyfunction!(mask_latex_comments, m)?)?;
+    m.add_function(wrap_pyfunction!(strip_latex_comments, m)?)?;
+    m.add_function(wrap_pyfunction!(read_latex_group, m)?)?;
     Ok(())
+}
+
+/// Whether the character at `position` has an odd slash prefix.
+#[pyfunction]
+fn is_latex_escaped(text: &str, position: usize) -> bool {
+    pq_latex::is_latex_escaped(text, position)
+}
+
+/// Mask comments with spaces without changing any character offsets.
+#[pyfunction]
+fn mask_latex_comments(text: &str) -> String {
+    pq_latex::mask_latex_comments(text)
+}
+
+/// Remove TeX comments while preserving line breaks.
+#[pyfunction]
+fn strip_latex_comments(text: &str) -> String {
+    pq_latex::strip_latex_comments(text)
+}
+
+/// Content span of a balanced group, as character indices.
+#[pyfunction]
+fn read_latex_group(text: &str, start: usize, opening: char) -> Option<(usize, usize)> {
+    pq_latex::read_latex_group(text, start, opening)
 }

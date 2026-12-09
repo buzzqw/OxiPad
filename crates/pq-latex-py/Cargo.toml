@@ -13,4 +13,5 @@ crate-type = ["cdylib"]
 
 [dependencies]
 pq-latex-lexer = { path = "../pq-latex-lexer" }
+pq-latex = { path = "../pq-latex" }
 pyo3 = { version = "0.30", features = ["extension-module"] }

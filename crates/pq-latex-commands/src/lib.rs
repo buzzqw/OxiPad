@@ -1,4 +1,5 @@
-//! Command/environment classification tables.
+//! Command/environment classification tables, shared by the LaTeX lexer and
+//! parser (single source of truth).
 //!
 //! The data comes from `core/latex_commands.py` (single source of truth) via
 //! `tools/oracle/gen_command_tables.py`.  It is embedded as text and parsed
