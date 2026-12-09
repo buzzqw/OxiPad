@@ -35,6 +35,7 @@ Ultimo lavoro completato e pushato:
 | Wheel self-contained | `tools/build_wheel.py` | Linux verificato, CI 3 OS pronta |
 | P2 (proxy) | `tools/bench/bench_typing.py` | p99 9,42 ms su 1 MB |
 | UI: test-oracolo U0 + modello U1 | `pq-ui-model` | 35 test Python + 17 test Rust |
+| UI: fixture U2 | `fixtures/ui/` | 193 azioni, 17 temi, mappa stili |
 | Fallback Python senza kernel | `PQ_DISABLE_NATIVE=1` | suite completa verde in CI |
 | Baseline anti-regressione | `tools/bench/regression.py` | rapporti nativo/Python, soglia +5% |
 
@@ -47,9 +48,9 @@ dalla Fase 3 (desktop). Toolkit: **`gpui-kit` 0.13.0 su GPUI** (`gpui-pre`
 
 La TUI resta un frontend opzionale successivo. Il contratto `pq-ui-model`
 (comandi → snapshot → eventi) resta il confine tra core e desktop.
-U0 (35 test-oracolo sulla 2.3.0) e U1 (crate `pq-ui-model`: tab, MRU,
-ConfirmClose, close others/all) sono fatti. Prossime unità: U2 (fixture comandi)
-e U3 (prima finestra gpui-kit).
+U0 (35 test-oracolo sulla 2.3.0), U1 (crate `pq-ui-model`: tab, MRU,
+ConfirmClose, close others/all) e U2 (fixture: 193 azioni, 17 temi, mappa
+stili) sono fatti. U3 (prima finestra gpui-kit) è in corso.
 
 Prossimo passo naturale: chiudere i gap del gate G0 elencati sotto e avviare
 lo spike desktop con gpui-kit su una schermata reale.
@@ -83,6 +84,11 @@ nel present, che richiede il frontend desktop.
 | P2 p99 < 16 ms digitando 1 MB | **fatto (proxy)** | `tools/bench/bench_typing.py`: p50 5,86 ms, p99 9,42 ms, max 31,8 ms; offscreen, evento→restyle, non pixel su GPU |
 | Wheel Linux | **fatto** | `tools/build_wheel.py`: wheel cp313 con 10 moduli, installato senza deps. Windows/macOS rinviati su indicazione del maintainer |
 | Nessuna regressione > 5% | **fatto** | `tools/bench/regression.py`: rapporti nativo/Python su LaTeX, Find in Files e sintassi; baseline in `tools/bench/baseline.json`, CI fallisce oltre +5% |
+
+**Gate G0 (Linux)**: chiuso. Le deroghe consapevoli sono P2 misurato come
+proxy evento→restyle (la conferma pixel arriva con U8 desktop), wheel
+Windows/macOS rinviate su indicazione del maintainer, e nessuna regressione
+misurata come rapporto kernel/Python invece che come soglia assoluta.
 
 Lavoro kernel rimasto per la Fase 0:
 
@@ -729,3 +735,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Sintassi: guardia lineare per le regole fancy (Haskell 13 s → 26 ms, Elixir 65 → 2,2 ms, Swift 42 → 1,6 ms su 8 KB), `bygroups` con lookahead finale, 7 lingue accese di default; restano Rust/PHP/Scala/R/Julia su C++/Pygments. 10 differenziali di stile e 12 di token verdi. |
 | 2026-12-09 | Baseline anti-regressione relativa (`tools/bench/regression.py`): LaTeX 0,012, Find in Files 0,136, sintassi 0,206 rispetto al Python; tre corse entro ±2%, soglia +5% in CI. |
 | 2026-12-09 | Checkpoint `5e623c2`: 12 lingue sintassi (7 Rust di default), replace su kernel lineare, fallback `PQ_DISABLE_NATIVE` verde (977 pass), 35 test UI U0 + crate `pq-ui-model` U1, baseline P11 relativa in CI. Suite nativa 1750 pass, 0 fail. |
+| 2026-12-09 | U2 UI: generatore `tools/oracle/gen_ui_tables.py` e fixture (193 azioni ordinate, 17 temi built-in, mappa stili LaTeX/Pygments); 6 test verdi. Gate G0 Linux chiuso con deroghe registrate (P2 proxy, wheel Win/mac rinviate, regressione relativa). |

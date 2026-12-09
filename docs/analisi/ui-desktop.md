@@ -121,7 +121,7 @@ con il componente lista di gpui-kit.
 ### 1.7 Tema
 
 Riferimento: `config/themes.py`. `UI_KEYS` (`:35-53`, 17 chiavi), `BUILTIN_THEMES`
-(`:57`, 16 temi rilevati: Dark, Light, Monokai, Nord, Dracula, Solarized
+(`:57`, 17 temi rilevati: Dark, Light, Monokai, Nord, Dracula, Solarized, SynthWave '84
 Dark/Light, One Dark, Matrix, Catppuccin Mocha, Gruvbox Dark, Tokyo Night,
 GitHub Light, Ayu Dark, Plain Dark/Light — il conteggio esatto lo dà il
 generatore U2), `tokens` per chiave tema, `font` (`family` None = monospace di
