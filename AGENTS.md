@@ -34,6 +34,9 @@ Il codice **NotePadPQ 2.3.0** (Python/PyQt6, 117.890 righe, 850 test) è la
    corretta, meno casi limite, prestazioni) si adotta il comportamento
    migliore, purché il contratto visibile all'utente non peggiori. Ogni
    scostamento va registrato in `docs/divergenze.md`.
+3. **Il bersaglio è Rust puro.** Ogni kernel vive in un crate Rust autonomo,
+   senza dipendenze da PyO3; il binding e il fallback Python sono impalcatura
+   temporanea della Fase 0, destinata a sparire.
 
 ## Comandi
 

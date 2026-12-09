@@ -20,6 +20,13 @@ from typing import TypeAlias
 
 from core.latex_parser import strip_latex_comments
 
+try:
+    # Rust kernel (Fase 0 port).  Root resolution and include collection still
+    # use the Python cache; the pure helpers use the kernel when available.
+    from core import pq_latex_project_native as _project_native
+except (ImportError, OSError):
+    _project_native = None
+
 _TEX_EXTENSIONS = (".tex", ".ltx", ".latex")
 _ROOT_MARKER_RE = re.compile(
     r"^[ \t]*%[ \t]*!TEX[ \t]+root[ \t]*(?:=|:)[ \t]*(?P<path>[^%\r\n]+?)[ \t]*$",
@@ -81,6 +88,8 @@ def resolve_relative_path(base_dir: str | Path, reference: str | Path) -> Path:
     deve necessariamente esistere. ``base_dir`` è sempre una directory, non
     il file che contiene il riferimento.
     """
+    if _project_native is not None:
+        return Path(_project_native.resolve_relative_path(str(base_dir), str(reference)))
     ref = Path(reference).expanduser()
     return _resolved(ref if ref.is_absolute() else Path(base_dir) / ref)
 
@@ -155,6 +164,8 @@ def detect_latex_program(content: str | None) -> str | None:
     come per ``!TEX root`` e ``!TEX encoding``; il primo commento valido vince.
     Il valore è normalizzato in minuscolo, senza estensione ``.exe``.
     """
+    if _project_native is not None:
+        return _project_native.detect_latex_program(content)
     if not content:
         return None
     match = _TEX_PROGRAM_RE.search(content[:4096])
@@ -173,6 +184,8 @@ def detect_bibliography_program(content: str | None) -> str | None:
     ``\\usepackage{biblatex}``; come per gli altri marker si guarda solo
     l'inizio del file e il primo valore valido vince.
     """
+    if _project_native is not None:
+        return _project_native.detect_bibliography_program(content)
     if not content:
         return None
     match = _BIB_PROGRAM_RE.search(content[:4096])
@@ -189,6 +202,8 @@ def detect_spellcheck_language(content: str | None) -> str | None:
     riconoscibile restituisce ``None``, così il chiamante mantiene la lingua
     globale.
     """
+    if _project_native is not None:
+        return _project_native.detect_spellcheck_language(content)
     if not content:
         return None
     match = _SPELLCHECK_RE.search(content[:4096])
@@ -576,6 +591,9 @@ def get_output_directory(root_file: str | Path, output_dir: str | Path | None = 
     Un ``output_dir`` relativo è interpretato rispetto alla directory del file
     radice; uno assoluto viene usato così com'è. La directory non viene creata.
     """
+    if _project_native is not None:
+        return Path(_project_native.get_output_directory(
+            str(root_file), None if output_dir is None else str(output_dir)))
     root = _resolved(root_file)
     if output_dir is None:
         return root.parent
@@ -584,6 +602,9 @@ def get_output_directory(root_file: str | Path, output_dir: str | Path | None = 
 
 def expected_pdf_path(root_file: str | Path, output_dir: str | Path | None = None) -> Path:
     """Calcola il percorso del PDF prodotto dal file radice."""
+    if _project_native is not None:
+        return Path(_project_native.expected_pdf_path(
+            str(root_file), None if output_dir is None else str(output_dir)))
     root = _resolved(root_file)
     return get_output_directory(root, output_dir) / f"{root.stem}.pdf"
 

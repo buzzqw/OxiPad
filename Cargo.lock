@@ -516,6 +516,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pq-latex-project"
+version = "0.1.0"
+dependencies = [
+ "pq-latex",
+ "regex",
+]
+
+[[package]]
+name = "pq-latex-project-py"
+version = "0.1.0"
+dependencies = [
+ "pq-latex-project",
+ "pyo3",
+]
+
+[[package]]
 name = "pq-latex-py"
 version = "0.1.0"
 dependencies = [

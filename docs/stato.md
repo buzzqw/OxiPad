@@ -338,6 +338,28 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
+## Progetto LaTeX (`pq-latex-project`)
+
+- Nuovo crate **puro Rust** `crates/pq-latex-project` (nessuna dipendenza da
+  PyO3): port di `core/latex_project.py` per risoluzione del root (`% !TEX
+  root`, subfiles, `.latexmkrc`, `\documentclass`, `main.tex` antenato,
+  scansione con verifica degli inclusi), raccolta degli inclusi, magic comment
+  (`program`, `TS-program`, `!BIB program`, `spellcheck`) e percorsi di output.
+- `crates/pq-latex-project-py` è solo l'adattatore temporaneo
+  (`core.pq_latex_project_native`).
+- Cablati nel Python **solo gli helper puri** (`resolve_relative_path`,
+  `detect_*`, `get_output_directory`, `expected_pdf_path`); root e inclusi
+  restano Python finché la cache per path+signature non ha un equivalente Rust.
+- Differenziale `tests/test_pq_latex_project_native.py` (16 test): marker,
+  subfiles, latexmkrc, documentclass autonomo, main antenato, documento
+  antenato non correlato, inclusi annidati/import, limiti di profondità,
+  encoding marker, output relativi/assoluti. Verdi anche i 12 test oracolo di
+  `tests/test_latex_project.py`.
+- Decodifica: UTF-8 con replacement; i costrutti cercati sono ASCII. La
+  differenza con `chardet` è registrata in `docs/divergenze.md` (DIV-013).
+
+---
+
 ## Osservazioni sull'oracolo (importanti)
 
 1. **`.so` vecchio, non un bug del sorgente.** All'inizio
@@ -403,3 +425,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Portato `latex_structure` in `pq-latex` (fancy-regex), binding e integrazione con fallback; 38 test verdi tra differenziale e oracolo. Sub-agente in parallelo sull'integrazione CWL |
 | 2026-12-09 | Portata l'espansione comandi di build in `pq-build` + binding `core.pq_build_native`, integrata in `core/build_manager.py` con fallback; 58 differenziali verdi, 68 test esistenti verdi (il fallimento di `test_latex_profiles` dopo `test_build_manager` esiste anche nel repo originale: isolamento tra test preesistente). Workspace Rust: 126 test verdi |
 | 2026-12-09 | Implementato `pq-search` (matcher di Find in Files) + binding `core.pq_search_native`, integrato in `_search_text` e nella scansione occorrenze con fallback. `python_compat` traduce `\w`, `\s`, `\b`, `\B` sull'insieme esatto di Python e replica i match vuoti di Python 3.7+; boundary ibrido ASCII/esatto. Differenziale 25 test, 34 Find in Files e 36 comportamentali verdi; 29,5 ms vs 120,4 ms su 3 MB; clippy e fmt puliti |
+| 2026-12-09 | Creato `pq-latex-project` (Rust puro) per root, inclusi, magic comment e output LaTeX; binding temporaneo e helper puri cablati con fallback. Differenziale 16 test + 12 oracolo verdi. |

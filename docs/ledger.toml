@@ -41,6 +41,19 @@ tests = ["tests/test_latex_parser.py", "tests/test_latex_tokenizer.py", "tests/t
 divergences = []
 notes = "scan_annotations, tokenizer (scan_document) e structure portati in Rust e cablati. Le viste restano in Python dove sono generatori (iter_command_calls)."
 
+
+[[feature]]
+id = "latex.project"
+title = "Risoluzione del progetto LaTeX (root, inclusi, magic comment)"
+area = "latex"
+source = ["core/latex_project.py"]
+crate = "pq-latex-project"
+state = "port"
+requirements = ["P6", "C1"]
+tests = ["tests/test_latex_project.py", "tests/test_pq_latex_project_native.py"]
+divergences = ["DIV-013"]
+notes = "Crate Rust puro per root, inclusi, magic comment e output; binding temporaneo. Root e collect restano Python finche' la cache non ha un equivalente Rust."
+
 [[feature]]
 id = "latex.structure"
 title = "Struttura del documento (sezioni, ambienti)"

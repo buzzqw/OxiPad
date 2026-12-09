@@ -70,6 +70,9 @@ Se non è chiaro in che fase sei, **chiedi**. Un lavoro fatto nella fase sbaglia
     corretta, meno casi limite, prestazioni) adotta il comportamento migliore,
     purché il contratto visibile all'utente non peggiori; registra lo
     scostamento in `docs/divergenze.md`.
+15. **Il bersaglio è Rust puro.** Ogni kernel vive in un crate Rust autonomo,
+    senza dipendenze da PyO3. Il binding e il fallback Python sono impalcatura
+    temporanea della Fase 0: non progettare il crate attorno a Python.
 
 ---
 
