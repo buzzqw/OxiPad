@@ -5,6 +5,8 @@
 //! same meaning as Python string indices (codepoints); delimiters and escapes
 //! are ASCII, but values may contain any Unicode text.
 
+pub mod format;
+
 /// Metadata kept for each entry (the fields used by the citation popup).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -14,11 +16,11 @@ pub struct Entry {
     pub title: String,
 }
 
-fn to_chars(text: &str) -> Vec<char> {
+pub(crate) fn to_chars(text: &str) -> Vec<char> {
     text.chars().collect()
 }
 
-fn collect(chars: &[char]) -> String {
+pub(crate) fn collect(chars: &[char]) -> String {
     chars.iter().collect()
 }
 
@@ -70,14 +72,16 @@ pub fn find_bibtex_entry_end(text: &str, opening_index: usize, opening: char) ->
 }
 
 /// Entry header: `@type` followed by `{` or `(`.
-struct Header {
-    entry_type: Vec<char>,
-    opening: char,
+pub(crate) struct Header {
+    pub(crate) entry_type: Vec<char>,
+    pub(crate) opening: char,
+    /// Char index of the `@` (Python `match.start()`).
+    pub(crate) start: usize,
     /// Char index just after the opening delimiter (Python `match.end()`).
-    end: usize,
+    pub(crate) end: usize,
 }
 
-fn find_header(chars: &[char], from: usize) -> Option<Header> {
+pub(crate) fn find_header(chars: &[char], from: usize) -> Option<Header> {
     let mut i = from;
     while i < chars.len() {
         if chars[i] != '@' {
@@ -104,6 +108,7 @@ fn find_header(chars: &[char], from: usize) -> Option<Header> {
                 return Some(Header {
                     entry_type: chars[i + 1..type_end].to_vec(),
                     opening,
+                    start: i,
                     end: j + 1,
                 });
             }
@@ -113,7 +118,7 @@ fn find_header(chars: &[char], from: usize) -> Option<Header> {
     None
 }
 
-fn find_end(chars: &[char], opening_index: usize, opening: char) -> Option<usize> {
+pub(crate) fn find_end(chars: &[char], opening_index: usize, opening: char) -> Option<usize> {
     let closing = if opening == '{' { '}' } else { ')' };
     let mut depth: i32 = 0;
     let mut brace_depth: i32 = 0;
@@ -148,7 +153,7 @@ fn find_end(chars: &[char], opening_index: usize, opening: char) -> Option<usize
     None
 }
 
-fn split_items(chars: &[char]) -> Vec<String> {
+pub(crate) fn split_items(chars: &[char]) -> Vec<String> {
     let mut items: Vec<String> = Vec::new();
     let mut start = 0usize;
     let mut depth = 0usize;
@@ -176,7 +181,7 @@ fn split_items(chars: &[char]) -> Vec<String> {
     items
 }
 
-fn is_ignored(entry_type: &str) -> bool {
+pub(crate) fn is_ignored(entry_type: &str) -> bool {
     matches!(entry_type, "comment" | "preamble" | "string")
 }
 

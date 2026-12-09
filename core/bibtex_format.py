@@ -12,6 +12,11 @@ from dataclasses import dataclass
 
 from core.bibtex_parser import find_bibtex_entry_end, split_bibtex_items
 
+try:  # Prefer the Rust kernel; the pure-Python code below stays the fallback.
+    from core import pq_bibtex_native as _native
+except ImportError:  # pragma: no cover - depends on the build
+    _native = None
+
 _HEADER_RE = re.compile(r"@([A-Za-z][\w-]*)\s*([{(])")
 _IGNORED_KINDS = frozenset({"comment", "preamble", "string"})
 _YEAR_RE = re.compile(r"\d{4}")
@@ -28,6 +33,17 @@ class BibEntry:
 
 def parse_bib_entries(text: str) -> list[BibEntry]:
     """Return the ordinary entries with their source spans."""
+    if _native is not None:
+        return [
+            BibEntry(
+                kind=kind,
+                key=key,
+                fields=tuple(fields),
+                start=start,
+                end=end,
+            )
+            for kind, key, fields, start, end in _native.parse_bib_entries(text)
+        ]
     entries: list[BibEntry] = []
     position = 0
     while True:
@@ -81,6 +97,8 @@ def format_entry(entry: BibEntry, *, indent: str = "  ",
 def format_bibtex(text: str, *, indent: str = "  ", align: bool = True,
                   trailing_comma: bool = True) -> str:
     """Format all ordinary entries in place, preserving everything else."""
+    if _native is not None:
+        return _native.format_bibtex(text, indent, align, trailing_comma)
     entries = parse_bib_entries(text)
     if not entries:
         return text
@@ -135,6 +153,8 @@ def sort_bibtex(text: str, *, by: str = "key") -> str:
     Non-entry text (comments, ``@string``, ``@preamble``) is kept at the top
     in its original order; entries are separated by a blank line.
     """
+    if _native is not None:
+        return _native.sort_bibtex(text, by)
     entries = parse_bib_entries(text)
     if len(entries) < 2:
         return text
@@ -156,6 +176,8 @@ def sort_bibtex(text: str, *, by: str = "key") -> str:
 
 def find_duplicate_keys(text: str) -> dict[str, int]:
     """Return ``{key: count}`` for keys defined more than once."""
+    if _native is not None:
+        return dict(_native.find_duplicate_keys(text))
     counts: dict[str, int] = {}
     for entry in parse_bib_entries(text):
         counts[entry.key] = counts.get(entry.key, 0) + 1
