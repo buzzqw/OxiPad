@@ -17,7 +17,7 @@ build e la ricerca su disco di Find in Files (`pq-search`, walking e matcher).
 Il rilevamento probabilistico (`chardet`) resta in Python: vedi la sezione
 `pq-encoding`.
 
-### Checkpoint 2026-12-09 (commit `b83517b`)
+### Checkpoint 2026-12-09 (commit `fd536f0`)
 
 Ultimo lavoro completato e pushato:
 
@@ -759,3 +759,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Apertura file da dialogo nativo (`rfd`, xdg-portal) oltre che da CLI; i file aperti passano da `pq-ui-model` e dal viewport/text_editor. |
 | 2026-12-09 | Toolbar con icone reali, schiarite a runtime per il tema scuro; titolo finestra dinamico con `*`; palette con scorciatoie allineate. |
 | 2026-12-09 | Chiusura protetta: `ConfirmClose` di pq-ui-model collegato a una modale Discard/Cancel; nessun tab modificato viene piu` scartato in silenzio. |
+| 2026-12-09 | Checkpoint finale: UI iced con menubar 2.3.0 e icone, toolbar, palette, tab, modale di chiusura, apertura file, viewport 4 GB; sintassi 11 lingue Rust. `cargo test --workspace` verde (escluso pq-desktop), Python 1767 nativo / 991 fallback, ledger 28 voci. |
