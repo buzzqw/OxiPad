@@ -1,6 +1,6 @@
 # Stato del progetto
 
-> Aggiornato: **2026-12-09** (sessione 4: sintassi, quickfix, diagnostiche, wheel, P2, decisione GPUI).
+> Aggiornato: **2026-12-09** (sessione 5: 12 lingue sintassi, fallback testato, UI U0/U1, baseline P11).
 > Questo file è la memoria tra una sessione e l'altra: all'inizio di ogni
 > sessione si legge, alla fine si aggiorna. Il prossimo agente riparte da qui.
 
@@ -17,7 +17,7 @@ build e la ricerca su disco di Find in Files (`pq-search`, walking e matcher).
 Il rilevamento probabilistico (`chardet`) resta in Python: vedi la sezione
 `pq-encoding`.
 
-### Checkpoint 2026-12-09 (commit `508b543`)
+### Checkpoint 2026-12-09 (commit `5e623c2`)
 
 Ultimo lavoro completato e pushato:
 
@@ -27,7 +27,7 @@ Ultimo lavoro completato e pushato:
 | Root/inclusi/magic comment LaTeX | `pq-latex-project` | port, differenziale verde |
 | Classificatore label | `pq-latex::labels` | port, differenziale verde |
 | Checker tabellare e TikZ | `pq-latex::tabular`/`tikz` | port, 36 differenziali verdi |
-| Motore sintassi + 12 lingue | `pq-syntax` | U0-U5, token identici a Pygments |
+| Motore sintassi + 12 lingue | `pq-syntax` | U0-U5, token identici; 7 lingue Rust di default |
 | Quickfix ChkTeX | `pq-latex::quickfix` | port, differenziale verde |
 | Diagnostiche dai log | `pq-build::diagnostics` | port, differenziale verde |
 | EOL | `pq-encoding` | port, differenziale verde |
@@ -35,6 +35,8 @@ Ultimo lavoro completato e pushato:
 | Wheel self-contained | `tools/build_wheel.py` | Linux verificato, CI 3 OS pronta |
 | P2 (proxy) | `tools/bench/bench_typing.py` | p99 9,42 ms su 1 MB |
 | UI: test-oracolo U0 + modello U1 | `pq-ui-model` | 35 test Python + 17 test Rust |
+| Fallback Python senza kernel | `PQ_DISABLE_NATIVE=1` | suite completa verde in CI |
+| Baseline anti-regressione | `tools/bench/regression.py` | rapporti nativo/Python, soglia +5% |
 
 ### Direzione frontend (deciso, 2026-12-09)
 
@@ -77,9 +79,9 @@ nel present, che richiede il frontend desktop.
 | Criterio G0 | Stato | Cosa manca |
 |---|---|---|
 | P5 < 15 ms su OBSSv2 | **fatto** | Core: 10,8 ms OBSSv2, 13,7 ms SADE (chunk 256 KB, best of 5) |
-| Tutti i test verdi, kernel e fallback | **fatto** | nativo: 1743 pass, 0 fail, 22 skip; fallback (`PQ_DISABLE_NATIVE=1`): 977 pass, 0 fail, 19 skip; CI Linux in `.github/workflows/tests.yml` |
+| Tutti i test verdi, kernel e fallback | **fatto** | nativo: 1750 pass, 0 fail, 22 skip; fallback (`PQ_DISABLE_NATIVE=1`): 977 pass, 0 fail, 19 skip; CI Linux in `.github/workflows/tests.yml` |
 | P2 p99 < 16 ms digitando 1 MB | **fatto (proxy)** | `tools/bench/bench_typing.py`: p50 5,86 ms, p99 9,42 ms, max 31,8 ms; offscreen, evento→restyle, non pixel su GPU |
-| Wheel Linux/Windows/macOS | **Linux fatto, CI pronta** | `tools/build_wheel.py`: wheel cp313 con 10 moduli, installato senza deps; matrice `.github/workflows/wheels.yml` da eseguire su Windows/macOS |
+| Wheel Linux | **fatto** | `tools/build_wheel.py`: wheel cp313 con 10 moduli, installato senza deps. Windows/macOS rinviati su indicazione del maintainer |
 | Nessuna regressione > 5% | **fatto** | `tools/bench/regression.py`: rapporti nativo/Python su LaTeX, Find in Files e sintassi; baseline in `tools/bench/baseline.json`, CI fallisce oltre +5% |
 
 Lavoro kernel rimasto per la Fase 0:
@@ -87,10 +89,10 @@ Lavoro kernel rimasto per la Fase 0:
 1. **Motore sintassi**: 12 lingue token-identiche; 7 usano il kernel Rust di
    default. Restano su C++/Pygments Rust, PHP, Scala, R e Julia, le cui regole
    fancy con lookbehind iniziale sono ancora troppo lente.
-2. **Offset byte/char/UTF-16 e multicursore** (P4): non iniziato.
-3. **Encoding probabilistico**: `chardet` resta Python (D-15).
+2. **Offset byte/char/UTF-16 e multicursore** (P4): non iniziato; richiede la decisione D-03 sul modello del buffer (irreversibile, non presa).
+3. **Encoding probabilistico**: `chardet` resta Python; D-15 (chardet vs chardetng) e` aperta e richiede un corpus reale.
 4. **Progetto/config**: root e inclusi hanno il crate ma la cache è Python;
-   `pq-config` non è cablato (D-01).
+   `pq-config` e` un lettore completo ma non e` cablato in attesa di D-01.
 
 Corpus reale: `OBSSv2.tex` indice 91 ms (620 sezioni, 508 label, 0 errori di
 bilanciamento); `SADE.tex` 59 ms (864 sezioni, 667 label). Le immagini mancanti
@@ -726,3 +728,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Test-oracolo UI U0 (35 test) e modello `pq-ui-model` U1 (17 test Rust): tab, MRU, ConfirmClose, close others/all; `PQ_DISABLE_NATIVE=1` e workflow CI Linux per nativo+fallback. Suite: 1743 nativo / 977 fallback, 0 fail. |
 | 2026-12-09 | Sintassi: guardia lineare per le regole fancy (Haskell 13 s → 26 ms, Elixir 65 → 2,2 ms, Swift 42 → 1,6 ms su 8 KB), `bygroups` con lookahead finale, 7 lingue accese di default; restano Rust/PHP/Scala/R/Julia su C++/Pygments. 10 differenziali di stile e 12 di token verdi. |
 | 2026-12-09 | Baseline anti-regressione relativa (`tools/bench/regression.py`): LaTeX 0,012, Find in Files 0,136, sintassi 0,206 rispetto al Python; tre corse entro ±2%, soglia +5% in CI. |
+| 2026-12-09 | Checkpoint `5e623c2`: 12 lingue sintassi (7 Rust di default), replace su kernel lineare, fallback `PQ_DISABLE_NATIVE` verde (977 pass), 35 test UI U0 + crate `pq-ui-model` U1, baseline P11 relativa in CI. Suite nativa 1750 pass, 0 fail. |
