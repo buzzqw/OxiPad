@@ -140,3 +140,6 @@ test_plugin_manager.py
 
 # --- Tool esterni (non parte della build) ---
 .opencode/
+
+# --- Rust ---
+target/

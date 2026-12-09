@@ -29,11 +29,15 @@ import string
 from PyQt6.Qsci import QsciLexerCustom, QsciScintilla
 
 try:
-    # Optional compiled accelerator.  Source checkouts and platforms without a
-    # C++ build tool continue to use the compatible Python implementation.
-    from core import _latex_native
+    # Optional compiled accelerators.  The Rust kernel (Fase 0 port) is
+    # preferred; the legacy C++ one is the fallback; source checkouts and
+    # platforms without a build tool continue with the Python implementation.
+    from core import pq_latex_native as _latex_native
 except (ImportError, OSError):
-    _latex_native = None
+    try:
+        from core import _latex_native
+    except (ImportError, OSError):
+        _latex_native = None
 
 # ── Numeri di stile ───────────────────────────────────────────────────────────
 

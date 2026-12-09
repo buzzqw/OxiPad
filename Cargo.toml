@@ -1,0 +1,14 @@
+[workspace]
+members = ["crates/pq-latex-lexer", "crates/pq-latex-py"]
+resolver = "2"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+authors = ["Andres Zanzani <azanzani@gmail.com>"]
+homepage = "https://github.com/buzzqw/NotePadPQ"
+
+[profile.release]
+lto = true
+codegen-units = 1

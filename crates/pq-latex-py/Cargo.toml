@@ -1,0 +1,16 @@
+[package]
+name = "pq-latex-py"
+version = "0.1.0"
+description = "Python binding for the Rust LaTeX scanner (drop-in for core._latex_native)."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "pq_latex_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pq-latex-lexer = { path = "../pq-latex-lexer" }
+pyo3 = { version = "0.30", features = ["extension-module"] }

@@ -1,0 +1,80 @@
+//! Python binding for the Rust LaTeX scanner.
+//!
+//! Drop-in replacement for `core._latex_native` (the C++ accelerator), with
+//! the same API shape:
+//!
+//! - `style(text, start, end, mode, envs) -> (safe, styles: bytes, checkpoints)`
+//! - `state(text, start, end, mode, envs) -> (mode, envs: tuple)`
+//!
+//! The heavy work lives in `pq-latex-lexer`; this module only converts.
+
+use pq_latex_lexer::{Mode, scan_state, style as lex_style};
+use pyo3::prelude::*;
+use pyo3::types::{PyBytes, PyTuple};
+
+/// One checkpoint: `(byte position, mode name, environment names)`.
+type PyCheckpoint = (usize, String, Py<PyTuple>);
+/// `(safe offset, style bytes, checkpoints)`.
+type PyStyleOutput = (usize, Py<PyBytes>, Vec<PyCheckpoint>);
+
+fn envs_tuple(py: Python<'_>, envs: &[String]) -> PyResult<Py<PyTuple>> {
+    let items = envs.iter().map(String::as_str);
+    Ok(PyTuple::new(py, items)?.unbind())
+}
+
+/// Style one bounded UTF-8 LaTeX chunk.
+#[pyfunction]
+fn style(
+    py: Python<'_>,
+    text: &[u8],
+    start: isize,
+    end: isize,
+    mode: &str,
+    envs: Vec<String>,
+) -> PyResult<PyStyleOutput> {
+    let start = usize::try_from(start).unwrap_or(0);
+    let end = usize::try_from(end).unwrap_or(0);
+    let output = lex_style(text, start, end, Mode::from_name(mode), &envs);
+    let checkpoints = output
+        .checkpoints
+        .iter()
+        .map(|checkpoint| {
+            Ok((
+                checkpoint.position,
+                checkpoint.mode.as_str().to_string(),
+                envs_tuple(py, &checkpoint.envs)?,
+            ))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok((
+        output.safe,
+        PyBytes::new(py, &output.styles).unbind(),
+        checkpoints,
+    ))}
+
+/// Compute the LaTeX state over a byte range.
+#[pyfunction]
+fn state(
+    py: Python<'_>,
+    text: &[u8],
+    start: isize,
+    end: isize,
+    mode: &str,
+    envs: Vec<String>,
+) -> PyResult<(String, Py<PyTuple>)> {
+    let start = usize::try_from(start).unwrap_or(0);
+    let end = usize::try_from(end).unwrap_or(0);
+    let (mode, envs) = scan_state(text, start, end, Mode::from_name(mode), &envs);
+    Ok((mode.as_str().to_string(), envs_tuple(py, &envs)?))
+}
+
+#[pymodule]
+fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add(
+        "NATIVE_MAX_STYLE_BYTES",
+        pq_latex_lexer::NATIVE_MAX_STYLE_BYTES,
+    )?;
+    m.add_function(wrap_pyfunction!(style, m)?)?;
+    m.add_function(wrap_pyfunction!(state, m)?)?;
+    Ok(())
+}

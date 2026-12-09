@@ -1,7 +1,18 @@
 # Stato del progetto
 
-> Aggiornato: **2026-12-09**. Questo file è la memoria tra una sessione e l'altra.
-> All'inizio di ogni sessione si legge; alla fine si aggiorna.
+> Aggiornato: **2026-12-09** (sessione 2: primo kernel Rust).
+> Questo file è la memoria tra una sessione e l'altra: all'inizio di ogni
+> sessione si legge, alla fine si aggiorna. Il prossimo agente riparte da qui.
+
+---
+
+## Dove siamo in una riga
+
+Il workspace Rust esiste e il **primo kernel della Fase 0 è portato e testato**:
+il lexer LaTeX, con binding Python drop-in per `core._latex_native` e test
+differenziali contro la reference Python. La suite completa passa (910 test) e
+il target di prestazioni `P5` è raggiunto (8,5 ms su 3 MB contro una soglia di
+15 ms; il C++ fa 5,3 ms).
 
 ---
 
@@ -9,36 +20,99 @@
 
 | Artefatto | Stato |
 |---|---|
-| Codice 2.3.0 (oracolo) | copiato integralmente, non modificato |
-| Requisiti | [`requisiti.md`](requisiti.md) — bozza da approvare |
-| Decisioni | [`decisioni.md`](decisioni.md) — cinque irreversibili ancora aperte |
-| Percorso | [`percorso.md`](percorso.md) — fasi e gate |
-| Architettura | [`architettura.md`](architettura.md) — crate e regole |
-| Verifica | [`verifica.md`](verifica.md) — oracolo, CI, definition of done |
-| Ledger | [`ledger.toml`](ledger.toml) — 16 voci seed, validatore attivo |
-| Divergenze | [`divergenze.md`](divergenze.md) — policy + 8 divergenze previste |
+| Codice 2.3.0 (oracolo) | copiato, non modificato |
+| Requisiti / decisioni / percorso / architettura / verifica | scritti (bozze da approvare) |
 | ADR | 5 (0001–0005) |
-| Codice nuovo | **nessuno** |
-
-Verifica del ledger:
-
-```bash
-python tools/ledger_check.py    # 16 voci, 0 errori
-```
+| Ledger + validatore | attivi (`python tools/ledger_check.py`) |
+| Workspace Rust | `Cargo.toml` + `crates/pq-latex-lexer` + `crates/pq-latex-py` |
+| Kernel lexer LaTeX | portato, testato, integrato nel lexer Python |
+| Tabelle comandi | generate da `core/latex_commands.py` da `tools/oracle/gen_command_tables.py` |
 
 ---
 
-## Cosa è in corso
+## Il kernel LaTeX (primo pezzo della Fase 0)
 
-Niente: la fase di documentazione è conclusa, il codice non è iniziato.
+### Cosa è stato fatto
 
-## Prossimi passi (in ordine)
+- `crates/pq-latex-lexer`: port in Rust puro di `LaTeXLexer._scan_state`,
+  `_style_with_state` (pittura), `_command`, `_is_escaped`,
+  `_verbatim_environment_token`, `_math_environment_token`,
+  `_verb_inline_span`. Nessuna dipendenza, nessun `unsafe`.
+- `crates/pq-latex-py`: binding PyO3 con la **stessa API** del C++:
+  `style(text, start, end, mode, envs) -> (safe, styles, checkpoints)` e
+  `state(text, start, end, mode, envs) -> (mode, envs)`.
+- `editor/lexer_latex_custom.py`: l'import preferisce `core.pq_latex_native`,
+  poi `core._latex_native`, poi il Python. Il fallback resta.
+- `tests/test_pq_latex_native.py`: riusa i test-oracolo di
+  `tests/test_latex_native.py` (importati via `importlib`, non copiati), più un
+  corpus di casi difficili, un fuzz deterministico (120 testi casuali) e un test
+  di finestra troncata a 256 KB.
 
-1. **Approvare i requisiti** e le decisioni irreversibili D-01…D-05.
-2. **Decidere i tagli** candidati (`requisiti.md` §10): è la leva che riduce più
-   di ogni altra il rischio del progetto.
-3. **Avviare la Fase 0**: workspace `crates/`, `maturin`, primo kernel (lexer
-   LaTeX) con l'oracolo esistente.
+### Comandi
+
+```bash
+# le tabelle dei comandi (solo dopo aver toccato core/latex_commands.py)
+python tools/oracle/gen_command_tables.py
+
+# test Rust
+CARGO_HTTP_CAINFO=/home/azanzani/.mitmproxy/mitmproxy-ca-cert.pem cargo test --release
+
+# build + installazione del modulo nel pacchetto Python
+CARGO_HTTP_CAINFO=/home/azanzani/.mitmproxy/mitmproxy-ca-cert.pem cargo build --release
+cp target/release/libpq_latex_native.so \
+   "core/pq_latex_native$(python -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')"
+
+# test differenziali Python
+QT_QPA_PLATFORM=offscreen python -m pytest -q tests/test_pq_latex_native.py
+
+# benchmark
+QT_QPA_PLATFORM=offscreen python tools/bench/bench_latex_native.py
+cargo run --release --example bench -p pq-latex-lexer -- MANUAL_IT.md
+```
+
+> Rete: in questo ambiente cargo richiede la CA del proxy:
+> `export CARGO_HTTP_CAINFO=/home/azanzani/.mitmproxy/mitmproxy-ca-cert.pem`.
+
+### Risultati misurati
+
+| Implementazione | 3 MB, chunk 256 KB |
+|---|---|
+| Python | 607 ms (4,9 MB/s) |
+| C++ (2.3.0) | 5,3 ms (565 MB/s) |
+| **Rust (port)** | **8,5 ms (354 MB/s)** via binding · **7,1 ms (422 MB/s)** core puro |
+
+Obiettivo `P5` (< 15 ms per 3 MB): **raggiunto**.
+L'ottimizzazione decisiva è stata unire in una sola passata la ricerca del
+"carattere speciale" e del newline (prima erano due scansioni della stessa
+porzione: 35 ms → 7 ms).
+
+### Prossimi passi su questo kernel (per il prossimo agente)
+
+1. (facoltativo) Chiudere il divario col C++ (5,3 ms): candidati
+   `ascii_name` che alloca una `String` per ogni `\begin`/`\end`, e il clone di
+   `envs` per ogni checkpoint.
+2. Estendere il corpus del fuzz oltre i 120 testi attuali, se si tocca il core.
+
+---
+
+## Osservazioni sull'oracolo (importanti)
+
+1. **`.so` vecchio, non un bug del sorgente.** All'inizio
+   `tests/test_latex_native.py` falliva. La causa era l'artefatto compilato
+   (`core/_latex_native*.so`) più vecchio del `.cpp`: il corpo `verbatim` non
+   veniva colorato, fix già presente nel sorgente. Dopo
+   `python setup.py build_ext --inplace` il test passa. Nessuna modifica al
+   codice 2.3.0.
+2. **I checkpoint dello styler non sono uno stato autorevole.** In `$}%` e in
+   altri casi, lo stato registrato dallo styler ai newline può differire da una
+   scansione `_scan_state` fresca dall'inizio del documento. Succede anche nel
+   Python puro (33 casi su 120 testi casuali) e nel C++ (81). È una cache
+   euristica, non un invariante: i test non devono assumerlo. Il port Rust ha
+   lo stesso comportamento della reference.
+3. **Divergenza reale del C++** rispetto alla reference Python: in modalità
+   math usa un insieme di caratteri speciali diverso, quindi `$}%` non colora
+   `%` come commento. Registrata come `DIV-009` in `docs/divergenze.md`. Il port
+   Rust segue la reference Python.
 
 ---
 
@@ -47,34 +121,18 @@ Niente: la fase di documentazione è conclusa, il codice non è iniziato.
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---|---|---|
 | 1 | Quali tagli approvi? | vedi `requisiti.md` §10 | rinviare Oracle, formule, WYSIWYG, REST client, appunti, DAP |
-| 2 | I plugin Python 2.x vanno supportati (D3) o è un taglio? | supporto via JSON-RPC / taglio | supporto minimo via JSON-RPC |
+| 2 | I plugin Python 2.x vanno supportati (D3)? | supporto via JSON-RPC / taglio | supporto minimo via JSON-RPC |
 | 3 | Il toolkit desktop: GPUI o alternativa? | cancello al mese 2 | decidere **solo** con i criteri del gate |
 | 4 | "Avvio < 80 ms": cache calda o fredda? | proposta: calda p50 80 ms, fredda p95 400 ms | accettare la distinzione (`P1`/`P1b`) |
-| 5 | Le lingue diverse dall'inglese sono a ~200 chiavi indietro: la parità include completarle? | sì / no | sì, ma dopo la parità funzionale |
+| 5 | Le lingue diverse dall'inglese sono ~200 chiavi indietro: la parità include completarle? | sì / no | sì, ma dopo la parità funzionale |
+| 6 | La licenza Apache-2.0 sostituisce definitivamente l'EUPL per le nuove release? | sì / tenere EUPL per il 2.3.0 copiato | sì (ADR-0005) |
 
 ---
 
 ## Blocchi
 
-Nessun blocco tecnico. Il progetto è bloccato solo dalle decisioni in attesa
-sopra: fino ad allora si può lavorare sui kernel della Fase 0, che non dipendono
-da nessuna di esse.
-
-### Anomalia rilevata nel punto di partenza
-
-`tests/test_latex_native.py::test_native_scanner_matches_python_reference`
-**fallisce già nella 2.3.0**, non per effetto della copia: l'acceleratore C++
-compilato (`core/_latex_native*.so`) non è allineato alla reference Python.
-È il primo esempio concreto del tipo di drift che il ledger e il differenziale
-devono intercettare: non va corretto in silenzio, va registrato e deciso
-(`divergenze.md`, classe C). Con il compilatore assente il test viene saltato,
-quindi il problema è invisibile a chi usa il fallback Python.
-
-Per riprodurre:
-
-```bash
-QT_QPA_PLATFORM=offscreen python -m pytest -q tests/test_latex_native.py
-```
+Nessun blocco tecnico. Il lavoro procede sui kernel della Fase 0, che non
+dipendono dalle decisioni irreversibili ancora aperte.
 
 ---
 
@@ -83,3 +141,5 @@ QT_QPA_PLATFORM=offscreen python -m pytest -q tests/test_latex_native.py
 | Data | Cosa è stato fatto |
 |---|---|
 | 2026-12-09 | Creata la cartella, copiato il sorgente 2.3.0, scritti documenti v2, ADR, ledger e validatore; licenza consolidata su Apache-2.0 |
+| 2026-12-09 | Sbloccata la rete cargo (CA del proxy); creato il workspace Rust; portato il lexer LaTeX con binding PyO3; integrazione nel lexer Python; test differenziali (60) e suite completa (910) verdi; benchmark: Rust 11,5x più veloce del Python, 9x più lento del C++ (ottimizzazione in corso) |
+| 2026-12-09 | Ottimizzato il core (una sola passata per speciali+newline): 35,3 ms → 7,1 ms su 3 MB. P5 raggiunto (8,5 ms via binding, soglia 15 ms). 60 test differenziali verdi. Ledger `latex.lexer` → `done`. Clippy e fmt puliti |

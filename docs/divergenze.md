@@ -50,6 +50,7 @@ che ogni agente scelga da solo.
 | DIV-006 | pdf | B | Ordine di estrazione del testo | selezione/ricerca su PDF patologici | prevista | — |
 | DIV-007 | spellcheck | B | Suggerimenti e dizionari | correzioni proposte diverse | prevista | — |
 | DIV-008 | spreadsheet | B | Valutazione delle formule | se il motore non c'è, solo valori salvati | prevista | — |
+| DIV-009 | highlight LaTeX | C | Il C++ in modalità math usa `{newline, $, \\}` come set di stop; la reference Python usa l'insieme completo `%\\${}[]` più newline. Esempio: `$}%` → Python colore 4 (commento) su `%`, C++ colore 5 (math) | nessuno se il kernel è Rust o Python; il C++ tenuto in uso non colora il commento dentro la math dopo una graffa | **nota, C++ congelato** | `tests/test_pq_latex_native.py::test_cpp_known_divergence_is_documented` |
 
 Quando una divergenza diventa reale, si aggiungono: input concreto, output
 Python, output Rust, motivazione, approvazione e link al test che la fissa.
