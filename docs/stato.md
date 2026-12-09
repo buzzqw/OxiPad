@@ -17,7 +17,7 @@ build e la ricerca su disco di Find in Files (`pq-search`, walking e matcher).
 Il rilevamento probabilistico (`chardet`) resta in Python: vedi la sezione
 `pq-encoding`.
 
-### Checkpoint 2026-12-09 (commit `fd536f0`)
+### Checkpoint 2026-12-09 (commit `6bab6be`)
 
 Ultimo lavoro completato e pushato:
 
@@ -30,6 +30,7 @@ Ultimo lavoro completato e pushato:
 | Motore sintassi + 12 lingue | `pq-syntax` | U0-U5, token identici; 11 lingue Rust di default |
 | Quickfix ChkTeX | `pq-latex::quickfix` | port, differenziale verde |
 | Diagnostiche dai log | `pq-build::diagnostics` | port, differenziale verde |
+| Indice incrementale | `pq-latex::index` + cache Python | 4,96 ms per file su 4, cold 10 ms |
 | EOL | `pq-encoding` | port, differenziale verde |
 | Replace Find/Replace | `pq-regex::python_compat` | port, UI cablata, fallback |
 | Wheel self-contained | `tools/build_wheel.py` | Linux verificato, CI 3 OS pronta |
@@ -111,8 +112,9 @@ Lavoro kernel rimasto per la Fase 0:
    fatto.
 2. **Offset byte/char/UTF-16 e multicursore** (P4): non iniziato; richiede la decisione D-03 sul modello del buffer (irreversibile, non presa).
 3. **Encoding probabilistico**: `chardet` resta Python; D-15 (chardet vs chardetng) e` aperta e richiede un corpus reale.
-4. **Progetto/config**: root e inclusi hanno il crate ma la cache è Python;
-   `pq-config` e` un lettore completo ma non e` cablato in attesa di D-01.
+4. **Progetto/config**: root e inclusi hanno il crate; l'indice incrementale e'
+   ora sotto i 5 ms. `pq-config` e` un lettore completo ma non e` cablato in
+   attesa di D-01.
 
 Corpus reale: `OBSSv2.tex` indice 91 ms (620 sezioni, 508 label, 0 errori di
 bilanciamento); `SADE.tex` 59 ms (864 sezioni, 667 label). Le immagini mancanti
@@ -766,3 +768,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | `pq-session`: parser/validator read-only di session.json (tab, buffer, spreadsheet, layout tiling) con 5 test; nessuna scrittura finche` D-01 non e` decisa. |
 | 2026-12-09 | `pq-desktop` ripristina i tab da `session.json` all'avvio (read-only, senza scrivere formati); layout e cursori restano fuori. |
 | 2026-12-09 | Indice LaTeX incrementale: cache per sorgente/IndexedSource/Path e scelta Python-per-piccoli/nativo-per-grandi; 4 file/600 sezioni: 7,17 -> 4,96 ms per file modificato, cold 10 ms. 19 test verdi. |
+| 2026-12-09 | Verifica finale: Rust workspace verde (escluso pq-desktop), Python 1767/991, ledger 29 voci con 0 errori. `latex.index` chiuso: 4,96 ms per file su 4, cold 10 ms. |
