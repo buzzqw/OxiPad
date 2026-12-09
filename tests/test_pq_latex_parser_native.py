@@ -161,3 +161,58 @@ def test_scan_annotations_real_files_and_fuzz():
         expected = _annotation_summary(latex_parser.scan_annotations(text))
         actual = rust.scan_annotations(text, True, True)
         assert (actual[0], actual[1]) == expected, text[:80]
+
+
+# ── latex_tokenizer ─────────────────────────────────────────────────────────
+
+def _document_summary(spans):
+    return (
+        [(s.kind, s.name, s.offset) for s in spans.sections],
+        set(spans.packages),
+        [(c.name, c.offset, c.arguments, c.has_default) for c in spans.custom_commands],
+        [(e.name, e.offset) for e in spans.custom_environments],
+        set(spans.hypertargets),
+        list(spans.bibliography_references),
+    )
+
+
+def test_scan_document_matches_python(monkeypatch):
+    from core import latex_tokenizer
+
+    rng = random.Random(99)
+    atoms = [
+        r"\section{", r"\section[", r"\subsection*{", "]", "{", "}", ",", "\\", "%",
+        "\n", " ", "a", "é", r"\usepackage[", r"\usepackage{", r"\documentclass[",
+        r"\newcommand{\foo}", r"\newcommand{\foo}[2][x]", r"\def\bar", r"\let\x",
+        r"\newenvironment{env}", r"\hypertarget{", r"\bibliography{", r"\addbibresource{",
+        r"\begin{document}", r"\cite{", "@article{",
+    ]
+    texts = [
+        (ROOT / "core" / "latex_tokenizer.py").read_text(encoding="utf-8"),
+        (ROOT / "MANUAL_IT.md").read_text(encoding="utf-8"),
+    ]
+    for _ in range(300):
+        texts.append("".join(rng.choice(atoms) for _ in range(rng.randint(0, 60))))
+
+    for text in texts:
+        expected = _document_summary(latex_tokenizer.scan_document(text))
+        actual = _document_summary_rust(rust.scan_document(text))
+        assert actual == expected, text[:80]
+        assert set(rust.scan_used_packages(text)) == latex_tokenizer.scan_used_packages(text)
+        assert {p: set(o) for p, o in rust.scan_package_options(text)} == (
+            latex_tokenizer.scan_package_options(text)
+        )
+        assert set(rust.scan_bib_entries(text)) == latex_tokenizer.scan_bib_entries(text)
+        assert set(rust.scan_citation_keys(text)) == latex_tokenizer.scan_citation_keys(text)
+
+
+def _document_summary_rust(raw):
+    sections, packages, commands, environments, hypertargets, bibliography = raw
+    return (
+        [tuple(s) for s in sections],
+        set(packages),
+        [tuple(c) for c in commands],
+        [tuple(e) for e in environments],
+        set(hypertargets),
+        list(bibliography),
+    )

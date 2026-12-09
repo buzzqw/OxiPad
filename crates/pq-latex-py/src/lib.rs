@@ -83,6 +83,11 @@ fn pq_latex_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(read_latex_group, m)?)?;
     m.add_function(wrap_pyfunction!(command_sets, m)?)?;
     m.add_function(wrap_pyfunction!(scan_annotations, m)?)?;
+    m.add_function(wrap_pyfunction!(scan_document, m)?)?;
+    m.add_function(wrap_pyfunction!(scan_used_packages, m)?)?;
+    m.add_function(wrap_pyfunction!(scan_package_options, m)?)?;
+    m.add_function(wrap_pyfunction!(scan_bib_entries, m)?)?;
+    m.add_function(wrap_pyfunction!(scan_citation_keys, m)?)?;
     Ok(())
 }
 
@@ -140,4 +145,74 @@ fn scan_annotations(text: &str, tokens: bool, citations: bool) -> (Vec<PyToken>,
             .map(|c| (c.key, c.start, c.end, c.command_start, c.line, c.column))
             .collect(),
     )
+}
+
+/// One document pass: `(sections, packages, custom_commands,
+/// custom_environments, hypertargets, bibliography)`.
+type PyDocumentSpans = (
+    Vec<(String, String, usize)>,
+    Vec<String>,
+    Vec<(String, usize, Option<usize>, bool)>,
+    Vec<(String, usize)>,
+    Vec<String>,
+    Vec<String>,
+);
+
+/// Classify sections, packages, custom macros and bibliographies.
+#[pyfunction]
+fn scan_document(code: &str) -> PyDocumentSpans {
+    let spans = pq_latex::tokenizer::scan_document(code);
+    (
+        spans
+            .sections
+            .into_iter()
+            .map(|s| (s.kind, s.name, s.offset))
+            .collect(),
+        spans.packages.into_iter().collect(),
+        spans
+            .custom_commands
+            .into_iter()
+            .map(|c| (c.name, c.offset, c.arguments, c.has_default))
+            .collect(),
+        spans
+            .custom_environments
+            .into_iter()
+            .map(|e| (e.name, e.offset))
+            .collect(),
+        spans.hypertargets.into_iter().collect(),
+        spans.bibliography_references,
+    )
+}
+
+/// Packages loaded with `\usepackage`/`\RequirePackage`.
+#[pyfunction]
+fn scan_used_packages(code: &str) -> Vec<String> {
+    pq_latex::tokenizer::scan_used_packages(code)
+        .into_iter()
+        .collect()
+}
+
+/// `{package: {option}}` for classes and packages.
+#[pyfunction]
+fn scan_package_options(code: &str) -> Vec<(String, Vec<String>)> {
+    pq_latex::tokenizer::scan_package_options(code)
+        .into_iter()
+        .map(|(package, options)| (package, options.into_iter().collect()))
+        .collect()
+}
+
+/// BibTeX entry keys from a `.bib` source.
+#[pyfunction]
+fn scan_bib_entries(code: &str) -> Vec<String> {
+    pq_latex::tokenizer::scan_bib_entries(code)
+        .into_iter()
+        .collect()
+}
+
+/// Citation keys, ignoring the `*` wildcard.
+#[pyfunction]
+fn scan_citation_keys(code: &str) -> Vec<String> {
+    pq_latex::tokenizer::scan_citation_keys(code)
+        .into_iter()
+        .collect()
 }

@@ -234,7 +234,11 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
   lexer e parser (fonte unica, generata da `tools/oracle/gen_command_tables.py`).
 - Binding in `core.pq_latex_native`; `core/latex_parser.py` delega al kernel
   **solo** `mask_latex_comments` e `strip_latex_comments`.
-- Differenziale `tests/test_pq_latex_parser_native.py` (42 test): corpus, file
+- `crates/pq-latex/src/tokenizer.rs`: port di `core/latex_tokenizer.py`
+  (`scan_document` e viste: package, opzioni, comandi custom, ambienti,
+  hypertarget, bibliografia, chiavi BibTeX e citazioni), cablato in
+  `core/latex_tokenizer.py` con fallback.
+- Differenziale `tests/test_pq_latex_parser_native.py` (43 test): corpus, file
   reali e input casuali. Ha trovato e fatto correggere due bug reali nel port:
   conteggio dei byte invece dei caratteri nel mascheramento dei commenti, e
   indice-carattere letto come indice-byte in `is_latex_escaped`.
@@ -328,3 +332,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Creato `pq-latex` (mask/strip commenti, gruppi bilanciati) e `pq-latex-commands` condiviso; binding nel lexer; differenziale 27 test con 2 bug reali corretti. I primitivi a indice non sono cablati: conversione O(prefisso) quadratica, documentato in docs/analisi/latex-parser.md |
 | 2026-12-09 | Portato `scan_annotations` in Rust (offset in byte interni, conversione ai bordi), binding e integrazione in core/latex_parser.py; 42 differenziali verdi, suite completa 1392 test verdi. Sub-agente in parallelo su pq-config |
 | 2026-12-09 | Sub-agente su `pq-config`: parser INI di QSettings portato con oracolo PyQt6 (25 unit test + differenziale verdi). Non cablato in `config/settings.py` perche' le impostazioni sono dati utente (D-01) |
+| 2026-12-09 | Portato `latex_tokenizer` (scan_document + viste) in `pq-latex`, binding e integrazione con fallback; 43 differenziali verdi, suite completa 1393 test verdi, clippy pulito. Sub-agente in parallelo su pq-cwl |

@@ -1,0 +1,519 @@
+//! Group-aware LaTeX scanners, ported from `core/latex_tokenizer.py`.
+//!
+//! `scan_document` classifies the whole command surface in a single pass; the
+//! per-construct helpers are thin views over it.  The input must already be
+//! comment-masked (`mask_latex_comments`), which preserves offsets.
+//!
+//! All offsets are **character** indices, like Python, at the public boundary;
+//! scanning is done on byte offsets internally.
+
+use std::collections::BTreeSet;
+
+use crate::{escaped_at_byte, group_span_bytes};
+
+const SECTION_COMMANDS: &[&str] = &[
+    "part",
+    "chapter",
+    "section",
+    "subsection",
+    "subsubsection",
+    "paragraph",
+    "subparagraph",
+];
+const PACKAGE_COMMANDS: &[&str] = &["usepackage", "RequirePackage", "documentclass"];
+const COMMAND_DEFINITION_COMMANDS: &[&str] = &["newcommand", "renewcommand", "providecommand"];
+const OPERATOR_DEFINITION_COMMANDS: &[&str] = &["DeclareMathOperator", "def", "let"];
+const ENVIRONMENT_DEFINITION_COMMANDS: &[&str] = &["newenvironment", "renewenvironment"];
+const BIBLIOGRAPHY_COMMANDS: &[&str] = &["bibliography", "addbibresource"];
+const HYPERTARGET_COMMANDS: &[&str] = &["hypertarget"];
+
+/// A `(content_start, content_end)` span in bytes.
+type Span = (usize, usize);
+/// One command call: `(name, command_start, optionals, mandatories)`.
+type CommandCall<'a> = (&'a str, usize, Vec<Span>, Vec<Span>);
+
+/// A section heading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionSpan {
+    pub kind: String,
+    pub name: String,
+    pub offset: usize,
+}
+
+/// A custom command definition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomCommandSpan {
+    /// Including the leading backslash, e.g. `\foo`.
+    pub name: String,
+    pub offset: usize,
+    pub arguments: Option<usize>,
+    pub has_default: bool,
+}
+
+/// A custom environment definition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomEnvironmentSpan {
+    pub name: String,
+    pub offset: usize,
+}
+
+/// Everything the analysis layer reads from one document source.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DocumentSpans {
+    pub sections: Vec<SectionSpan>,
+    pub packages: BTreeSet<String>,
+    pub custom_commands: Vec<CustomCommandSpan>,
+    pub custom_environments: Vec<CustomEnvironmentSpan>,
+    pub hypertargets: BTreeSet<String>,
+    pub bibliography_references: Vec<String>,
+}
+
+fn char_at_byte(text: &str, byte: usize) -> Option<(char, usize)> {
+    text[byte..].chars().next().map(|c| (c, c.len_utf8()))
+}
+
+/// Skip whitespace and TeX comments from `index` onwards (byte offsets).
+pub fn skip_space(text: &str, index: usize) -> usize {
+    let bytes = text.as_bytes();
+    let mut index = index;
+    while index < bytes.len() {
+        let Some((c, width)) = char_at_byte(text, index) else {
+            break;
+        };
+        if c.is_whitespace() {
+            index += width;
+        } else if bytes[index] == b'%' && !escaped_at_byte(bytes, index) {
+            index = match text[index..].find('\n') {
+                Some(newline) => index + newline + 1,
+                None => bytes.len(),
+            };
+        } else {
+            break;
+        }
+    }
+    index
+}
+
+/// Content span of a balanced `[...]` group at `start` (byte offsets).
+fn read_bracket_bytes(text: &str, start: usize) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    if start >= bytes.len() || bytes[start] != b'[' {
+        return None;
+    }
+    let mut depth = 1i32;
+    let mut index = start + 1;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' && index + 1 < bytes.len() {
+            index += 2;
+            continue;
+        }
+        if bytes[index] == b'[' {
+            depth += 1;
+        } else if bytes[index] == b']' {
+            depth -= 1;
+            if depth == 0 {
+                return Some((start + 1, index));
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Content span of a balanced `[...]` group at `start` (character indices).
+pub fn read_bracket(text: &str, start: usize) -> Option<(usize, usize)> {
+    let (content_start, content_end) = read_bracket_bytes(text, crate::byte_at(text, start))?;
+    Some((
+        crate::char_at(text, content_start),
+        crate::char_at(text, content_end),
+    ))
+}
+
+/// Read up to `n_optional` `[...]` and `n_mandatory` `{...}` arguments.
+fn read_arguments(
+    text: &str,
+    cursor: usize,
+    n_optional: usize,
+    n_mandatory: usize,
+) -> (Vec<Span>, Vec<Span>) {
+    let mut optionals: Vec<Span> = Vec::new();
+    let mut mandatories: Vec<Span> = Vec::new();
+    let mut cursor = cursor;
+    for _ in 0..n_optional {
+        cursor = skip_space(text, cursor);
+        if cursor >= text.len() || text.as_bytes()[cursor] != b'[' {
+            break;
+        }
+        let Some(bracket) = read_bracket_bytes(text, cursor) else {
+            break;
+        };
+        optionals.push(bracket);
+        cursor = bracket.1 + 1;
+    }
+    for _ in 0..n_mandatory {
+        cursor = skip_space(text, cursor);
+        let Some(group) = group_span_bytes(text, cursor, b'{') else {
+            break;
+        };
+        mandatories.push(group);
+        cursor = group.1 + 1;
+    }
+    (optionals, mandatories)
+}
+
+/// `{\name}` or a bare `\name` definition target (byte offsets).
+fn read_command_name(text: &str, start: usize) -> Option<(String, usize)> {
+    let cursor = skip_space(text, start);
+    if cursor < text.len() && text.as_bytes()[cursor] == b'{' {
+        let (content_start, content_end) = group_span_bytes(text, cursor, b'{')?;
+        let inner = text[content_start..content_end].trim();
+        if inner.starts_with('\\') {
+            return Some((inner.to_string(), content_end + 1));
+        }
+        return None;
+    }
+    let (end, name) = crate::command_name(text, cursor)?;
+    Some((format!("\\{name}"), end))
+}
+
+fn custom_command(
+    text: &str,
+    command_start: usize,
+    command_end: usize,
+) -> Option<CustomCommandSpan> {
+    let (command, mut cursor) = read_command_name(text, command_end)?;
+    let mut arguments: Option<usize> = None;
+    let mut has_default = false;
+    cursor = skip_space(text, cursor);
+    if cursor < text.len() && text.as_bytes()[cursor] == b'[' {
+        if let Some((bracket_start, bracket_end)) = read_bracket_bytes(text, cursor) {
+            let raw = text[bracket_start..bracket_end].trim();
+            if !raw.is_empty() && raw.chars().all(|c| c.is_ascii_digit()) {
+                arguments = raw.parse().ok();
+                cursor = skip_space(text, bracket_end + 1);
+                if cursor < text.len()
+                    && text.as_bytes()[cursor] == b'['
+                    && read_bracket_bytes(text, cursor).is_some()
+                {
+                    has_default = true;
+                }
+            }
+        }
+    }
+    Some(CustomCommandSpan {
+        name: command,
+        offset: command_start,
+        arguments,
+        has_default,
+    })
+}
+
+/// Classify sections, packages, custom macros and bibliographies in one pass.
+pub fn scan_document(code: &str) -> DocumentSpans {
+    let bytes = code.as_bytes();
+    let mut spans = DocumentSpans::default();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let Some(backslash) = code[index..].find('\\').map(|p| p + index) else {
+            break;
+        };
+        let Some((command_end, name)) = crate::command_name(code, backslash) else {
+            index = backslash + 1;
+            continue;
+        };
+        index = command_end;
+        // An escaped backslash ("\\") starts no command.
+        if escaped_at_byte(bytes, backslash) {
+            continue;
+        }
+        // `_COMMAND_RE`'s optional star: only section commands use it as a
+        // suffix of the name; the name itself never contains '*'.
+        let star = usize::from(bytes.get(command_end) == Some(&b'*'));
+        let after = command_end + star;
+
+        if SECTION_COMMANDS.contains(&name) {
+            let (optionals, mandatories) = read_arguments(code, after, 1, 1);
+            let Some(&(content_start, content_end)) = mandatories.first() else {
+                continue;
+            };
+            let title = match optionals.first() {
+                Some(&(short_start, short_end)) => &code[short_start..short_end],
+                None => &code[content_start..content_end],
+            };
+            spans.sections.push(SectionSpan {
+                kind: name.to_string(),
+                name: title.to_string(),
+                offset: crate::char_at(code, backslash),
+            });
+        } else if PACKAGE_COMMANDS.contains(&name) {
+            let (_, mandatories) = read_arguments(code, after, 1, 1);
+            if let Some(&(content_start, content_end)) = mandatories.first() {
+                for package in code[content_start..content_end].split(',') {
+                    let package = package.trim();
+                    if !package.is_empty() {
+                        spans.packages.insert(package.to_string());
+                    }
+                }
+            }
+        } else if COMMAND_DEFINITION_COMMANDS.contains(&name)
+            || OPERATOR_DEFINITION_COMMANDS.contains(&name)
+        {
+            if let Some(definition) = custom_command(code, backslash, after) {
+                spans.custom_commands.push(definition);
+            }
+        } else if ENVIRONMENT_DEFINITION_COMMANDS.contains(&name) {
+            let (_, mandatories) = read_arguments(code, after, 1, 1);
+            if let Some(&(content_start, content_end)) = mandatories.first() {
+                let environment = code[content_start..content_end].trim();
+                if !environment.is_empty() {
+                    spans.custom_environments.push(CustomEnvironmentSpan {
+                        name: environment.to_string(),
+                        offset: crate::char_at(code, backslash),
+                    });
+                }
+            }
+        } else if HYPERTARGET_COMMANDS.contains(&name) {
+            let (_, mandatories) = read_arguments(code, after, 0, 1);
+            if let Some(&(content_start, content_end)) = mandatories.first() {
+                let target = code[content_start..content_end].trim();
+                if !target.is_empty() {
+                    spans.hypertargets.insert(target.to_string());
+                }
+            }
+        } else if BIBLIOGRAPHY_COMMANDS.contains(&name) {
+            let (_, mandatories) = read_arguments(code, after, 1, 1);
+            if let Some(&(content_start, content_end)) = mandatories.first() {
+                for reference in code[content_start..content_end].split(',') {
+                    let reference = reference.trim();
+                    if !reference.is_empty() {
+                        spans.bibliography_references.push(reference.to_string());
+                    }
+                }
+            }
+        }
+    }
+    spans
+}
+
+/// Commands with their read arguments, in document order.
+///
+/// `optionals`/`mandatories` are `(content_start, content_end)` spans in bytes.
+pub fn iter_command_calls<'a>(
+    code: &'a str,
+    names: &[&str],
+    n_optional: usize,
+    n_mandatory: usize,
+) -> Vec<CommandCall<'a>> {
+    let mut out = Vec::new();
+    let bytes = code.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let Some(backslash) = code[index..].find('\\').map(|p| p + index) else {
+            break;
+        };
+        let Some((command_end, name)) = crate::command_name(code, backslash) else {
+            index = backslash + 1;
+            continue;
+        };
+        index = command_end;
+        if escaped_at_byte(bytes, backslash) || !names.contains(&name) {
+            continue;
+        }
+        let star = usize::from(bytes.get(command_end) == Some(&b'*'));
+        let (optionals, mandatories) =
+            read_arguments(code, command_end + star, n_optional, n_mandatory);
+        out.push((name, backslash, optionals, mandatories));
+    }
+    out
+}
+
+/// Packages loaded with `\usepackage`/`\RequirePackage` (not the class).
+pub fn scan_used_packages(code: &str) -> BTreeSet<String> {
+    let mut packages = BTreeSet::new();
+    for (_name, _start, _optionals, mandatories) in
+        iter_command_calls(code, &["usepackage", "RequirePackage"], 1, 1)
+    {
+        if let Some(&(content_start, content_end)) = mandatories.first() {
+            for package in code[content_start..content_end].split(',') {
+                let package = package.trim();
+                if !package.is_empty() {
+                    packages.insert(package.to_string());
+                }
+            }
+        }
+    }
+    packages
+}
+
+/// `{package: {option}}` for classes and packages, TeXstudio-style.
+///
+/// Only the option name (before `=`) is kept.
+pub fn scan_package_options(code: &str) -> Vec<(String, BTreeSet<String>)> {
+    let mut options: Vec<(String, BTreeSet<String>)> = Vec::new();
+    for (_name, _start, optionals, mandatories) in iter_command_calls(
+        code,
+        &["usepackage", "RequirePackage", "documentclass"],
+        1,
+        1,
+    ) {
+        let (Some(&(option_start, option_end)), Some(&(package_start, package_end))) =
+            (optionals.first(), mandatories.first())
+        else {
+            continue;
+        };
+        let raw_options = &code[option_start..option_end];
+        if raw_options.is_empty() {
+            continue;
+        }
+        let option_names: BTreeSet<String> = raw_options
+            .split(',')
+            .filter(|option| !option.trim().is_empty())
+            .map(|option| {
+                option
+                    .trim()
+                    .to_lowercase()
+                    .split('=')
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .collect();
+        for package in code[package_start..package_end].split(',') {
+            let package = package.trim().to_lowercase();
+            if package.is_empty() {
+                continue;
+            }
+            match options.iter_mut().find(|(name, _)| *name == package) {
+                Some((_, set)) => set.extend(option_names.iter().cloned()),
+                None => {
+                    options.push((package, option_names.clone()));
+                }
+            }
+        }
+    }
+    options
+}
+
+/// BibTeX entry keys from a `.bib` source.
+pub fn scan_bib_entries(code: &str) -> BTreeSet<String> {
+    let chars: Vec<char> = code.chars().collect();
+    let mut keys = BTreeSet::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] != '@' {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        if j >= chars.len() || !chars[j].is_ascii_alphabetic() {
+            i += 1;
+            continue;
+        }
+        j += 1;
+        while j < chars.len() && (chars[j].is_alphanumeric() || chars[j] == '_' || chars[j] == '-')
+        {
+            j += 1;
+        }
+        while j < chars.len() && chars[j].is_whitespace() {
+            j += 1;
+        }
+        if j >= chars.len() || (chars[j] != '(' && chars[j] != '{') {
+            i += 1;
+            continue;
+        }
+        j += 1;
+        while j < chars.len() && chars[j].is_whitespace() {
+            j += 1;
+        }
+        let key_start = j;
+        while j < chars.len() && chars[j] != ',' && !chars[j].is_whitespace() {
+            j += 1;
+        }
+        let key_end = j;
+        while j < chars.len() && chars[j].is_whitespace() {
+            j += 1;
+        }
+        if key_end > key_start && j < chars.len() && chars[j] == ',' {
+            keys.insert(chars[key_start..key_end].iter().collect());
+        }
+        i = key_end.max(i + 1);
+    }
+    keys
+}
+
+/// Citation keys from a LaTeX source, ignoring `*` and `nocite` wildcards.
+pub fn scan_citation_keys(code: &str) -> BTreeSet<String> {
+    let spans = crate::annotations::scan_annotations(code, false, true);
+    spans
+        .citations
+        .into_iter()
+        .map(|citation| citation.key)
+        .filter(|key| key != "*")
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sections_are_nested_and_multiline_safe() {
+        let code = "\\section{Intro}\n\\section[Short]{A\nlong title}\n\\\\section{not}\n";
+        let spans = scan_document(code);
+        assert_eq!(spans.sections.len(), 2);
+        assert_eq!(spans.sections[0].name, "Intro");
+        assert_eq!(spans.sections[1].name, "Short");
+        assert_eq!(spans.sections[0].offset, 0);
+    }
+
+    #[test]
+    fn packages_and_options() {
+        let code = "\\documentclass[11pt,a4paper]{article}\n\\usepackage[utf8, x=1]{inputenc}\n";
+        let spans = scan_document(code);
+        assert_eq!(
+            spans.packages,
+            BTreeSet::from(["article".to_string(), "inputenc".to_string()])
+        );
+        let options = scan_package_options(code);
+        let article = options.iter().find(|(name, _)| name == "article").unwrap();
+        assert_eq!(
+            article.1,
+            BTreeSet::from(["11pt".to_string(), "a4paper".to_string()])
+        );
+        let inputenc = options.iter().find(|(name, _)| name == "inputenc").unwrap();
+        assert_eq!(
+            inputenc.1,
+            BTreeSet::from(["utf8".to_string(), "x".to_string()])
+        );
+    }
+
+    #[test]
+    fn custom_definitions() {
+        let code = "\\newcommand{\\foo}[2][x]{...}\n\\def\\bar{y}\n\\newenvironment{env}{}{}\n";
+        let spans = scan_document(code);
+        assert_eq!(spans.custom_commands.len(), 2);
+        assert_eq!(spans.custom_commands[0].name, "\\foo");
+        assert_eq!(spans.custom_commands[0].arguments, Some(2));
+        assert!(spans.custom_commands[0].has_default);
+        assert_eq!(spans.custom_commands[1].name, "\\bar");
+        assert_eq!(spans.custom_environments[0].name, "env");
+    }
+
+    #[test]
+    fn bib_entries() {
+        let code = "@article{key1, title={A, b}}\n@book{ key2 , year=1}\n@string{x=y}";
+        assert_eq!(
+            scan_bib_entries(code),
+            BTreeSet::from(["key1".to_string(), "key2".to_string()])
+        );
+    }
+
+    #[test]
+    fn citation_keys_ignore_wildcards() {
+        let code = "\\cite{a,b} \\citep{c} \\nocite{*}";
+        assert_eq!(
+            scan_citation_keys(code),
+            BTreeSet::from(["a".to_string(), "b".to_string(), "c".to_string()])
+        );
+    }
+}

@@ -20,6 +20,12 @@ from dataclasses import dataclass
 
 from core.latex_parser import is_latex_escaped, read_latex_group
 
+try:
+    # Rust kernel (Fase 0 port).  Falls back to the Python implementation.
+    from core import pq_latex_native as _native
+except (ImportError, OSError):
+    _native = None
+
 _COMMAND_RE = re.compile(r"\\([A-Za-z@]+)(\*?)")
 _COMMAND_NAME_RE = re.compile(r"\\[A-Za-z@]+")
 
@@ -85,6 +91,8 @@ def skip_space(text: str, index: int) -> int:
 
 def read_bracket(text: str, start: int) -> tuple[int, int] | None:
     """Return the content span of a balanced ``[...]`` group at ``start``."""
+    if _native is not None:
+        return _native.read_bracket(text, start)
     length = len(text)
     if start >= length or text[start] != "[":
         return None
@@ -183,6 +191,22 @@ def _custom_command(code: str, match) -> CustomCommandSpan | None:
 
 def scan_document(code: str) -> DocumentSpans:
     """Classify sections, packages, custom macros and bibliographies in one pass."""
+    if _native is not None:
+        (sections, packages, custom_commands, custom_environments,
+         hypertargets, bibliography) = _native.scan_document(code)
+        return DocumentSpans(
+            sections=tuple(SectionSpan(kind, name, offset) for kind, name, offset in sections),
+            packages=frozenset(packages),
+            custom_commands=tuple(
+                CustomCommandSpan(name, offset, arguments, has_default)
+                for name, offset, arguments, has_default in custom_commands
+            ),
+            custom_environments=tuple(
+                CustomEnvironmentSpan(name, offset) for name, offset in custom_environments
+            ),
+            hypertargets=frozenset(hypertargets),
+            bibliography_references=tuple(bibliography),
+        )
     sections: list[SectionSpan] = []
     packages: set[str] = set()
     custom_commands: list[CustomCommandSpan] = []
@@ -300,6 +324,8 @@ def scan_used_packages(code: str) -> set[str]:
     Unlike :func:`scan_packages` this excludes ``\\documentclass`` (the class
     name is not a package).
     """
+    if _native is not None:
+        return set(_native.scan_used_packages(code))
     packages: set[str] = set()
     for _name, _start, _optionals, mandatories in iter_command_calls(
             code, {"usepackage", "RequirePackage"}, n_optional=1, n_mandatory=1):
@@ -319,6 +345,11 @@ def scan_package_options(code: str) -> dict[str, set[str]]:
 
     Only the option name (the part before ``=``) is kept.
     """
+    if _native is not None:
+        return {
+            package: set(option_list)
+            for package, option_list in _native.scan_package_options(code)
+        }
     options: dict[str, set[str]] = {}
     for _name, _start, optionals, mandatories in iter_command_calls(
             code, {"usepackage", "RequirePackage", "documentclass"},
@@ -347,11 +378,15 @@ def scan_package_options(code: str) -> dict[str, set[str]]:
 
 def scan_bib_entries(code: str) -> set[str]:
     """Return BibTeX entry keys from a ``.bib`` source."""
+    if _native is not None:
+        return set(_native.scan_bib_entries(code))
     return set(_BIB_ENTRY_RE.findall(code))
 
 
 def scan_citation_keys(code: str) -> set[str]:
     """Return citation keys, ignoring the ``*`` wildcard and ``nocite``."""
+    if _native is not None:
+        return set(_native.scan_citation_keys(code))
     from core.latex_citations import extract_latex_citation_occurrences
     keys = {occurrence["key"]
             for occurrence in extract_latex_citation_occurrences(code)}
