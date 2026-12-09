@@ -71,7 +71,6 @@ fn state(
     Ok((mode.as_str().to_string(), envs_tuple(py, &envs)?))
 }
 
-
 /// Classify label definitions: `[(key, file, command_start)]` and
 /// `[(path, text)]` in, sorted `(key, kind)` out.
 #[pyfunction]
@@ -90,11 +89,13 @@ fn label_contexts(
     let defs: Vec<pq_latex::labels::LabelDefinition<'_>> = definitions
         .iter()
         .zip(&files)
-        .map(|((key, _, start), file)| pq_latex::labels::LabelDefinition {
-            key,
-            file: file.as_deref(),
-            command_start: *start,
-        })
+        .map(
+            |((key, _, start), file)| pq_latex::labels::LabelDefinition {
+                key,
+                file: file.as_deref(),
+                command_start: *start,
+            },
+        )
         .collect();
     let views: Vec<pq_latex::labels::LabelSource<'_>> = sources
         .iter()
@@ -308,16 +309,10 @@ fn section_shift_edits(
 
 /// One balance issue: `(kind, environment, offset, open_environment,
 /// open_offset)`, with character offsets like the Python dataclass.
+type BalanceIssue = (&'static str, String, usize, Option<String>, Option<usize>);
+
 #[pyfunction]
-fn environment_balance(
-    code: &str,
-) -> Vec<(
-    &'static str,
-    String,
-    usize,
-    Option<String>,
-    Option<usize>,
-)> {
+fn environment_balance(code: &str) -> Vec<BalanceIssue> {
     pq_latex::checks::environment_balance(code)
         .into_iter()
         .map(|issue| {
