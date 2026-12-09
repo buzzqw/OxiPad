@@ -61,11 +61,11 @@ def test_wrong_password_and_malformed_errors_match():
     from cryptography.exceptions import InvalidTag
 
     envelope = encrypt_plugin._aes_gcm_encrypt("secret", "right")
-    # Python leaks cryptography's InvalidTag; the Rust kernel raises
-    # ValueError.  Both are caught by the UI (DIV-010).
+    # The Rust binding raises the same InvalidTag as the Python path when
+    # cryptography is installed (drop-in compatibility).
     with pytest.raises(InvalidTag):
         encrypt_plugin._aes_gcm_decrypt(envelope, "wrong")
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidTag):
         rust.aes_gcm_decrypt(envelope, "wrong")
     for bad in ["not an envelope", "NPQ1:AGCM:!!!", "NPQ1:AGCM:AAAA"]:
         with pytest.raises(ValueError):

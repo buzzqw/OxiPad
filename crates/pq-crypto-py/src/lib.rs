@@ -7,7 +7,18 @@ use pq_crypto::{Algorithm, CryptoError};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-fn to_py_error(error: CryptoError) -> PyErr {
+fn to_py_error(py: Python<'_>, error: CryptoError) -> PyErr {
+    // Drop-in compatibility: the Python implementation lets
+    // cryptography.exceptions.InvalidTag propagate on authentication failure.
+    if error == CryptoError::AuthenticationFailed {
+        if let Ok(module) = py.import("cryptography.exceptions") {
+            if let Ok(class) = module.getattr("InvalidTag") {
+                if let Ok(instance) = class.call1((error.to_string(),)) {
+                    return PyErr::from_value(instance);
+                }
+            }
+        }
+    }
     PyValueError::new_err(error.to_string())
 }
 
@@ -25,8 +36,8 @@ fn aes_gcm_encrypt_with(text: &str, password: &str, salt: &[u8], nonce: &[u8]) -
 
 /// Decrypt only the current AES-GCM envelope format.
 #[pyfunction]
-fn aes_gcm_decrypt(envelope: &str, password: &str) -> PyResult<String> {
-    pq_crypto::decrypt(Algorithm::AesGcm, envelope, password).map_err(to_py_error)
+fn aes_gcm_decrypt(py: Python<'_>, envelope: &str, password: &str) -> PyResult<String> {
+    pq_crypto::decrypt(Algorithm::AesGcm, envelope, password).map_err(|e| to_py_error(py, e))
 }
 
 /// ChaCha20-Poly1305 encrypt.
@@ -43,26 +54,27 @@ fn chacha20_encrypt_with(text: &str, password: &str, salt: &[u8], nonce: &[u8]) 
 
 /// ChaCha20-Poly1305 decrypt.
 #[pyfunction]
-fn chacha20_decrypt(envelope: &str, password: &str) -> PyResult<String> {
-    pq_crypto::decrypt(Algorithm::ChaCha20, envelope, password).map_err(to_py_error)
+fn chacha20_decrypt(py: Python<'_>, envelope: &str, password: &str) -> PyResult<String> {
+    pq_crypto::decrypt(Algorithm::ChaCha20, envelope, password).map_err(|e| to_py_error(py, e))
 }
 
 /// Compatibility reader for the pre-NPQ1 AES-GCM blob format.
 #[pyfunction]
-fn legacy_aes_gcm_decrypt(envelope: &str, password: &str) -> PyResult<String> {
-    pq_crypto::legacy_decrypt(Algorithm::AesGcm, envelope, password).map_err(to_py_error)
+fn legacy_aes_gcm_decrypt(py: Python<'_>, envelope: &str, password: &str) -> PyResult<String> {
+    pq_crypto::legacy_decrypt(Algorithm::AesGcm, envelope, password).map_err(|e| to_py_error(py, e))
 }
 
 /// Compatibility reader for the pre-NPQ1 ChaCha20-Poly1305 blob format.
 #[pyfunction]
-fn legacy_chacha20_decrypt(envelope: &str, password: &str) -> PyResult<String> {
-    pq_crypto::legacy_decrypt(Algorithm::ChaCha20, envelope, password).map_err(to_py_error)
+fn legacy_chacha20_decrypt(py: Python<'_>, envelope: &str, password: &str) -> PyResult<String> {
+    pq_crypto::legacy_decrypt(Algorithm::ChaCha20, envelope, password)
+        .map_err(|e| to_py_error(py, e))
 }
 
 /// XOR decrypt from Base64 (unauthenticated legacy format).
 #[pyfunction]
-fn xor_decrypt(envelope: &str, password: &str) -> PyResult<String> {
-    pq_crypto::xor_decrypt(envelope, password).map_err(to_py_error)
+fn xor_decrypt(py: Python<'_>, envelope: &str, password: &str) -> PyResult<String> {
+    pq_crypto::xor_decrypt(envelope, password).map_err(|e| to_py_error(py, e))
 }
 
 /// Caesar decrypt.

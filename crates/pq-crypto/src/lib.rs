@@ -126,10 +126,7 @@ pub fn encode_envelope(
 }
 
 /// Split an envelope into `(salt, nonce, ciphertext+tag)`.
-pub fn decode_envelope(
-    text: &str,
-    algorithm: Algorithm,
-) -> Result<EnvelopeParts, CryptoError> {
+pub fn decode_envelope(text: &str, algorithm: Algorithm) -> Result<EnvelopeParts, CryptoError> {
     let prefix = format!("{ENVELOPE_PREFIX}:{}:", algorithm.envelope_name());
     let trimmed = text.trim();
     let Some(encoded) = trimmed.strip_prefix(&prefix) else {

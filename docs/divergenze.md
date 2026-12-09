@@ -50,7 +50,7 @@ che ogni agente scelga da solo.
 | DIV-006 | pdf | B | Ordine di estrazione del testo | selezione/ricerca su PDF patologici | prevista | — |
 | DIV-007 | spellcheck | B | Suggerimenti e dizionari | correzioni proposte diverse | prevista | — |
 | DIV-008 | spreadsheet | B | Valutazione delle formule | se il motore non c'è, solo valori salvati | prevista | — |
-| DIV-010 | crypto | B | Con password sbagliata il Python propaga `cryptography.exceptions.InvalidTag`; il kernel Rust solleva `ValueError`. Per XOR: il Python solleva `ZeroDivisionError` con password vuota, il Rust un errore esplicito | nessuno: entrambi sono eccezioni gestite dalla UI | accettata | `tests/test_pq_crypto_native.py` |
+| DIV-010 | crypto | B | Solo per XOR: con password vuota il Python solleva `ZeroDivisionError`, il kernel Rust un errore esplicito. Sulle buste AEAD il binding Rust solleva lo stesso `InvalidTag` del Python (verificato da `tests/test_pq_crypto_native.py` e `test_spreadsheet_db_workers.py`) | nessuno: entrambi sono eccezioni gestite dalla UI | accettata | `tests/test_pq_crypto_native.py` |
 | DIV-009 | highlight LaTeX | C | Il C++ in modalità math usa `{newline, $, \\}` come set di stop; la reference Python usa l'insieme completo `%\\${}[]` più newline. Esempio: `$}%` → Python colore 4 (commento) su `%`, C++ colore 5 (math) | nessuno se il kernel è Rust o Python; il C++ tenuto in uso non colora il commento dentro la math dopo una graffa | **nota, C++ congelato** | `tests/test_pq_latex_native.py::test_cpp_known_divergence_is_documented` |
 
 Quando una divergenza diventa reale, si aggiungono: input concreto, output
