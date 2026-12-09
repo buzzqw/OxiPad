@@ -1,0 +1,1725 @@
+{
+ "source": "ui/main_window.py MainWindow._actions + ui/keybinding.py",
+ "language": "en",
+ "shipped_overrides": {
+  "lsp_format": "Ctrl+Alt+Shift+F",
+  "toggle_checklist": "Ctrl+Alt+L"
+ },
+ "count": 193,
+ "actions": [
+  {
+   "key": "new",
+   "text": "New",
+   "palette_label": "New    [Ctrl+N]",
+   "shortcut": "Ctrl+N",
+   "shortcuts": [
+    "Ctrl+N"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "open",
+   "text": "Open...",
+   "palette_label": "Open...    [Ctrl+O]",
+   "shortcut": "Ctrl+O",
+   "shortcuts": [
+    "Ctrl+O"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "open_selected",
+   "text": "Open Selected File",
+   "palette_label": "Open Selected File    [Ctrl+Shift+O]",
+   "shortcut": "Ctrl+Shift+O",
+   "shortcuts": [
+    "Ctrl+Shift+O"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "save",
+   "text": "Save",
+   "palette_label": "Save    [Ctrl+S]",
+   "shortcut": "Ctrl+S",
+   "shortcuts": [
+    "Ctrl+S"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "save_as",
+   "text": "Save As...",
+   "palette_label": "Save As...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "save_all",
+   "text": "Save All",
+   "palette_label": "Save All    [Ctrl+Shift+S]",
+   "shortcut": "Ctrl+Shift+S",
+   "shortcuts": [
+    "Ctrl+Shift+S"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "reload",
+   "text": "Reload from Disk",
+   "palette_label": "Reload from Disk    [Ctrl+Shift+R]",
+   "shortcut": "Ctrl+Shift+R",
+   "shortcuts": [
+    "Ctrl+Shift+R"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "diff_vs_saved",
+   "text": "Diff with saved file",
+   "palette_label": "Diff with saved file",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "file_properties",
+   "text": "Properties",
+   "palette_label": "Properties    [Ctrl+Shift+V]",
+   "shortcut": "Ctrl+Shift+V",
+   "shortcuts": [
+    "Ctrl+Shift+V"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "page_setup",
+   "text": "Page Setup",
+   "palette_label": "Page Setup",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "print",
+   "text": "Print...",
+   "palette_label": "Print...    [Ctrl+P]",
+   "shortcut": "Ctrl+P",
+   "shortcuts": [
+    "Ctrl+P"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "print_preview",
+   "text": "Print Preview",
+   "palette_label": "Print Preview",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "export_pdf",
+   "text": "Generate PDF",
+   "palette_label": "Generate PDF",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "export_as",
+   "text": "Export as…",
+   "palette_label": "Export as…",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "close",
+   "text": "Close",
+   "palette_label": "Close    [Ctrl+W]",
+   "shortcut": "Ctrl+W",
+   "shortcuts": [
+    "Ctrl+W"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "close_others",
+   "text": "Close Others",
+   "palette_label": "Close Others",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "close_all",
+   "text": "Close All",
+   "palette_label": "Close All    [Ctrl+Shift+W]",
+   "shortcut": "Ctrl+Shift+W",
+   "shortcuts": [
+    "Ctrl+Shift+W"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "quit",
+   "text": "Quit",
+   "palette_label": "Quit    [Ctrl+Q]",
+   "shortcut": "Ctrl+Q",
+   "shortcuts": [
+    "Ctrl+Q"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "undo",
+   "text": "Undo",
+   "palette_label": "Undo    [Ctrl+Z]",
+   "shortcut": "Ctrl+Z",
+   "shortcuts": [
+    "Ctrl+Z"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "redo",
+   "text": "Redo",
+   "palette_label": "Redo    [Ctrl+Y]",
+   "shortcut": "Ctrl+Y",
+   "shortcuts": [
+    "Ctrl+Y"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "cut",
+   "text": "Cut",
+   "palette_label": "Cut    [Ctrl+X]",
+   "shortcut": "Ctrl+X",
+   "shortcuts": [
+    "Ctrl+X"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "copy",
+   "text": "Copy",
+   "palette_label": "Copy    [Ctrl+C]",
+   "shortcut": "Ctrl+C",
+   "shortcuts": [
+    "Ctrl+C"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "paste",
+   "text": "Paste",
+   "palette_label": "Paste    [Ctrl+V]",
+   "shortcut": "Ctrl+V",
+   "shortcuts": [
+    "Ctrl+V"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "delete",
+   "text": "Delete",
+   "palette_label": "Delete    [Del]",
+   "shortcut": "Del",
+   "shortcuts": [
+    "Del"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "select_all",
+   "text": "Select All",
+   "palette_label": "Select All    [Ctrl+A]",
+   "shortcut": "Ctrl+A",
+   "shortcuts": [
+    "Ctrl+A"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "copy_path",
+   "text": "Copy File Path",
+   "palette_label": "Copy File Path",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "copy_filename",
+   "text": "Copy File Name",
+   "palette_label": "Copy File Name",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "mc_next_occ",
+   "text": "Select Next Occurrence",
+   "palette_label": "Select Next Occurrence    [Ctrl+D]",
+   "shortcut": "Ctrl+D",
+   "shortcuts": [
+    "Ctrl+D"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "mc_all_occ",
+   "text": "Select All Occurrences",
+   "palette_label": "Select All Occurrences    [Ctrl+Shift+D]",
+   "shortcut": "Ctrl+Shift+D",
+   "shortcuts": [
+    "Ctrl+Shift+D"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "mc_add_above",
+   "text": "Add Cursor Above",
+   "palette_label": "Add Cursor Above    [Ctrl+Alt+Up]",
+   "shortcut": "Ctrl+Alt+Up",
+   "shortcuts": [
+    "Ctrl+Alt+Up"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "mc_add_below",
+   "text": "Add Cursor Below",
+   "palette_label": "Add Cursor Below    [Ctrl+Alt+Down]",
+   "shortcut": "Ctrl+Alt+Down",
+   "shortcuts": [
+    "Ctrl+Alt+Down"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "mc_numbers",
+   "text": "Insert Incremental Numbers",
+   "palette_label": "Insert Incremental Numbers    [Ctrl+Alt+Shift+C]",
+   "shortcut": "Ctrl+Alt+Shift+C",
+   "shortcuts": [
+    "Ctrl+Alt+Shift+C"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "mc_clear",
+   "text": "Remove Extra Cursors",
+   "palette_label": "Remove Extra Cursors    [Esc]",
+   "shortcut": "Esc",
+   "shortcuts": [
+    "Esc"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "markup_bold",
+   "text": "Bold",
+   "palette_label": "Bold    [Ctrl+B]",
+   "shortcut": "Ctrl+B",
+   "shortcuts": [
+    "Ctrl+B"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "markup_italic",
+   "text": "Italic",
+   "palette_label": "Italic    [Ctrl+I]",
+   "shortcut": "Ctrl+I",
+   "shortcuts": [
+    "Ctrl+I"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "markup_strike",
+   "text": "Strikethrough",
+   "palette_label": "Strikethrough    [Ctrl+Shift+X]",
+   "shortcut": "Ctrl+Shift+X",
+   "shortcuts": [
+    "Ctrl+Shift+X"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "wrap_env",
+   "text": "Wrap in Environment...",
+   "palette_label": "Wrap in Environment...    [Alt+E]",
+   "shortcut": "Alt+E",
+   "shortcuts": [
+    "Alt+E"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "toggle_comment",
+   "text": "Toggle Comment",
+   "palette_label": "Toggle Comment    [Ctrl+E]",
+   "shortcut": "Ctrl+E",
+   "shortcuts": [
+    "Ctrl+E"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "comment_line",
+   "text": "Comment Line(s)",
+   "palette_label": "Comment Line(s)",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "uncomment_line",
+   "text": "Uncomment Line(s)",
+   "palette_label": "Uncomment Line(s)",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "align_table",
+   "text": "Align Table",
+   "palette_label": "Align Table    [Alt+T]",
+   "shortcut": "Alt+T",
+   "shortcuts": [
+    "Alt+T"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "convert_table_md",
+   "text": "Markdown",
+   "palette_label": "Markdown    [Ctrl+Alt+T]",
+   "shortcut": "Ctrl+Alt+T",
+   "shortcuts": [
+    "Ctrl+Alt+T"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "convert_table_tex",
+   "text": "LaTeX tabularx",
+   "palette_label": "LaTeX tabularx",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "indent",
+   "text": "Increase Indent",
+   "palette_label": "Increase Indent    [Ctrl+Shift+I]",
+   "shortcut": "Ctrl+Shift+I",
+   "shortcuts": [
+    "Ctrl+Shift+I"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "unindent",
+   "text": "Decrease Indent",
+   "palette_label": "Decrease Indent    [Ctrl+U]",
+   "shortcut": "Ctrl+U",
+   "shortcuts": [
+    "Ctrl+U"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "indent_smart",
+   "text": "Smart Indent",
+   "palette_label": "Smart Indent",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "trim_trailing",
+   "text": "Trim Trailing Whitespace",
+   "palette_label": "Trim Trailing Whitespace",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "tabs_to_spaces",
+   "text": "Convert Tabs to Spaces",
+   "palette_label": "Convert Tabs to Spaces",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "spaces_to_tabs",
+   "text": "Convert Spaces to Tabs",
+   "palette_label": "Convert Spaces to Tabs",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "column_editor",
+   "text": "Column Editor…",
+   "palette_label": "Column Editor…    [Alt+C]",
+   "shortcut": "Alt+C",
+   "shortcuts": [
+    "Alt+C"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "join_lines",
+   "text": "Join Lines",
+   "palette_label": "Join Lines",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "line_break",
+   "text": "Insert Line Break",
+   "palette_label": "Insert Line Break",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "wrap_lines",
+   "text": "Wrap Lines/Block",
+   "palette_label": "Wrap Lines/Block",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "uppercase",
+   "text": "UPPERCASE",
+   "palette_label": "UPPERCASE",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "lowercase",
+   "text": "lowercase",
+   "palette_label": "lowercase",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "titlecase",
+   "text": "Title Case",
+   "palette_label": "Title Case",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "invert_case",
+   "text": "iNVERT cASE",
+   "palette_label": "iNVERT cASE    [Ctrl+Alt+U]",
+   "shortcut": "Ctrl+Alt+U",
+   "shortcuts": [
+    "Ctrl+Alt+U"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "insert_date",
+   "text": "Insert Date/Time",
+   "palette_label": "Insert Date/Time",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "format_document",
+   "text": "Format Document",
+   "palette_label": "Format Document    [Alt+Shift+F]",
+   "shortcut": "Alt+Shift+F",
+   "shortcuts": [
+    "Alt+Shift+F"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "sort_lines_menu",
+   "text": "Sort Lines...",
+   "palette_label": "Sort Lines...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "sort_asc",
+   "text": "Sort Lines Ascending",
+   "palette_label": "Sort Lines Ascending",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "sort_desc",
+   "text": "Sort Lines Descending",
+   "palette_label": "Sort Lines Descending",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "sort_by_length_asc",
+   "text": "Sort by Length (↑)",
+   "palette_label": "Sort by Length (↑)",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "sort_by_length_desc",
+   "text": "Sort by Length (↓)",
+   "palette_label": "Sort by Length (↓)",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "sort_random",
+   "text": "Sort Randomly",
+   "palette_label": "Sort Randomly",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "remove_dup_sorted",
+   "text": "Remove Duplicate Lines (Sorted)",
+   "palette_label": "Remove Duplicate Lines (Sorted)",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "remove_dup_ordered",
+   "text": "Remove Duplicate Lines (Ordered)",
+   "palette_label": "Remove Duplicate Lines (Ordered)",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "remove_unique",
+   "text": "Remove Unique Lines",
+   "palette_label": "Remove Unique Lines",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "keep_unique",
+   "text": "Keep Unique Lines",
+   "palette_label": "Keep Unique Lines",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "remove_empty",
+   "text": "Remove Empty Lines",
+   "palette_label": "Remove Empty Lines",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "remove_whitespace",
+   "text": "Remove Whitespace Lines",
+   "palette_label": "Remove Whitespace Lines",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "remove_every_nth",
+   "text": "Remove Every Nth Line...",
+   "palette_label": "Remove Every Nth Line...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "command_palette",
+   "text": "Command list...",
+   "palette_label": "Command list...    [Ctrl+Shift+P]",
+   "shortcut": "Ctrl+Shift+P",
+   "shortcuts": [
+    "Ctrl+Shift+P"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "goto_anything",
+   "text": "Go to... (file, line, symbol)",
+   "palette_label": "Go to... (file, line, symbol)    [Ctrl+Shift+G]",
+   "shortcut": "Ctrl+Shift+G",
+   "shortcuts": [
+    "Ctrl+Shift+G"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "quick_search",
+   "text": "Quick Search...",
+   "palette_label": "Quick Search...    [Ctrl+F]",
+   "shortcut": "Ctrl+F",
+   "shortcuts": [
+    "Ctrl+F"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "find",
+   "text": "Find...",
+   "palette_label": "Find...    [Ctrl+Shift+F]",
+   "shortcut": "Ctrl+Shift+F",
+   "shortcuts": [
+    "Ctrl+Shift+F"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "find_next",
+   "text": "Find Next",
+   "palette_label": "Find Next    [F3]",
+   "shortcut": "F3",
+   "shortcuts": [
+    "F3"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "find_prev",
+   "text": "Find Previous",
+   "palette_label": "Find Previous    [Shift+F3]",
+   "shortcut": "Shift+F3",
+   "shortcuts": [
+    "Shift+F3"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "replace",
+   "text": "Replace...",
+   "palette_label": "Replace...    [Ctrl+H]",
+   "shortcut": "Ctrl+H",
+   "shortcuts": [
+    "Ctrl+H"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "find_in_files",
+   "text": "Find && Replace in Directory...",
+   "palette_label": "Find  Replace in Directory...    [Ctrl+Alt+F]",
+   "shortcut": "Ctrl+Alt+F",
+   "shortcuts": [
+    "Ctrl+Alt+F"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "find_in_all_docs",
+   "text": "Find && Replace in Open Documents",
+   "palette_label": "Find  Replace in Open Documents    [Ctrl+Shift+H]",
+   "shortcut": "Ctrl+Shift+H",
+   "shortcuts": [
+    "Ctrl+Shift+H"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "go_to_line",
+   "text": "Go to Line...",
+   "palette_label": "Go to Line...    [Ctrl+G]",
+   "shortcut": "Ctrl+G",
+   "shortcuts": [
+    "Ctrl+G"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "go_to_matching",
+   "text": "Go to Match (bracket/environment)",
+   "palette_label": "Go to Match (bracket/environment)    [Ctrl+]]",
+   "shortcut": "Ctrl+]",
+   "shortcuts": [
+    "Ctrl+]"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "toggle_bookmark",
+   "text": "Toggle Bookmark",
+   "palette_label": "Toggle Bookmark    [Ctrl+F2]",
+   "shortcut": "Ctrl+F2",
+   "shortcuts": [
+    "Ctrl+F2"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "next_bookmark",
+   "text": "Next Bookmark",
+   "palette_label": "Next Bookmark    [F2]",
+   "shortcut": "F2",
+   "shortcuts": [
+    "F2"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "prev_bookmark",
+   "text": "Previous Bookmark",
+   "palette_label": "Previous Bookmark    [Shift+F2]",
+   "shortcut": "Shift+F2",
+   "shortcuts": [
+    "Shift+F2"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "clear_bookmarks",
+   "text": "Clear All Bookmarks",
+   "palette_label": "Clear All Bookmarks",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "view_toolbar",
+   "text": "Toolbar",
+   "palette_label": "Toolbar",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "customize_toolbar",
+   "text": "Customize Toolbar…",
+   "palette_label": "Customize Toolbar…",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "view_quick_search",
+   "text": "Quick Search Bar",
+   "palette_label": "Quick Search Bar",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "view_lang_toolbar",
+   "text": "Language Toolbar (LaTeX/Markdown)",
+   "palette_label": "Language Toolbar (LaTeX/Markdown)    [Ctrl+Shift+L]",
+   "shortcut": "Ctrl+Shift+L",
+   "shortcuts": [
+    "Ctrl+Shift+L"
+   ],
+   "checkable": true
+  },
+  {
+   "key": "view_statusbar",
+   "text": "Status Bar",
+   "palette_label": "Status Bar",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "view_line_numbers",
+   "text": "Line Numbers",
+   "palette_label": "Line Numbers",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "view_fold_margin",
+   "text": "Fold Margin",
+   "palette_label": "Fold Margin",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "view_whitespace",
+   "text": "Show Whitespace",
+   "palette_label": "Show Whitespace",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "view_eol",
+   "text": "Show End of Line",
+   "palette_label": "Show End of Line",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "view_word_wrap",
+   "text": "Word Wrap",
+   "palette_label": "Word Wrap    [Alt+Z]",
+   "shortcut": "Alt+Z",
+   "shortcuts": [
+    "Alt+Z"
+   ],
+   "checkable": true
+  },
+  {
+   "key": "view_minimap",
+   "text": "Minimap",
+   "palette_label": "Minimap",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "view_minimap_hover",
+   "text": "Minimap: hover preview",
+   "palette_label": "Minimap: hover preview",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "view_build_panel",
+   "text": "Build & Terminal Panel",
+   "palette_label": "Build  Terminal Panel    [Ctrl+`]",
+   "shortcut": "Ctrl+`",
+   "shortcuts": [
+    "Ctrl+`"
+   ],
+   "checkable": true
+  },
+  {
+   "key": "view_terminal",
+   "text": "Terminal",
+   "palette_label": "Terminal    [Ctrl+Shift+`]",
+   "shortcut": "Ctrl+Shift+`",
+   "shortcuts": [
+    "Ctrl+Shift+`"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "view_file_browser",
+   "text": "File Browser",
+   "palette_label": "File Browser    [Ctrl+Shift+E]",
+   "shortcut": "Ctrl+Shift+E",
+   "shortcuts": [
+    "Ctrl+Shift+E"
+   ],
+   "checkable": true
+  },
+  {
+   "key": "view_project_manager",
+   "text": "Project Manager",
+   "palette_label": "Project Manager",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "view_character_panel",
+   "text": "Character Panel",
+   "palette_label": "Character Panel",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "preview_toggle",
+   "text": "Show/Hide Preview",
+   "palette_label": "Show/Hide Preview    [F12]",
+   "shortcut": "F12",
+   "shortcuts": [
+    "F12"
+   ],
+   "checkable": true
+  },
+  {
+   "key": "view_zoom_in",
+   "text": "Zoom In",
+   "palette_label": "Zoom In    [Ctrl+=]",
+   "shortcut": "Ctrl+=",
+   "shortcuts": [
+    "Ctrl+="
+   ],
+   "checkable": false
+  },
+  {
+   "key": "view_zoom_out",
+   "text": "Zoom Out",
+   "palette_label": "Zoom Out    [Ctrl+-]",
+   "shortcut": "Ctrl+-",
+   "shortcuts": [
+    "Ctrl+-"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "view_zoom_reset",
+   "text": "Reset Zoom",
+   "palette_label": "Reset Zoom    [Ctrl+0]",
+   "shortcut": "Ctrl+0",
+   "shortcuts": [
+    "Ctrl+0"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "split_vertical",
+   "text": "Split View (Left/Right)",
+   "palette_label": "Split View (Left/Right)    [Ctrl+Alt+2]",
+   "shortcut": "Ctrl+Alt+2",
+   "shortcuts": [
+    "Ctrl+Alt+2"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "split_horizontal",
+   "text": "Split View (Top/Bottom)",
+   "palette_label": "Split View (Top/Bottom)    [Ctrl+Alt+3]",
+   "shortcut": "Ctrl+Alt+3",
+   "shortcuts": [
+    "Ctrl+Alt+3"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "split_rotate",
+   "text": "Rotate Split",
+   "palette_label": "Rotate Split    [Ctrl+Alt+R]",
+   "shortcut": "Ctrl+Alt+R",
+   "shortcuts": [
+    "Ctrl+Alt+R"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "split_move_tab",
+   "text": "Move Tab to Other Panel",
+   "palette_label": "Move Tab to Other Panel    [Ctrl+Alt+M]",
+   "shortcut": "Ctrl+Alt+M",
+   "shortcuts": [
+    "Ctrl+Alt+M"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "split_sync_cursor",
+   "text": "Sync Cursor Between Panels",
+   "palette_label": "Sync Cursor Between Panels",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "split_sync_zoom",
+   "text": "Sync Zoom Between Panels",
+   "palette_label": "Sync Zoom Between Panels",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "unsplit",
+   "text": "Close Split View",
+   "palette_label": "Close Split View    [Ctrl+Alt+1]",
+   "shortcut": "Ctrl+Alt+1",
+   "shortcuts": [
+    "Ctrl+Alt+1"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "close_tile",
+   "text": "Close Panel",
+   "palette_label": "Close Panel    [Ctrl+Alt+W]",
+   "shortcut": "Ctrl+Alt+W",
+   "shortcuts": [
+    "Ctrl+Alt+W"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "distraction_free",
+   "text": "Focus Mode (Distraction-Free)",
+   "palette_label": "Focus Mode (Distraction-Free)    [F11]",
+   "shortcut": "F11",
+   "shortcuts": [
+    "F11",
+    "Ctrl+Shift+F11",
+    "Ctrl+F11"
+   ],
+   "checkable": true
+  },
+  {
+   "key": "view_typewriter",
+   "text": "Typewriter Mode (centered line)",
+   "palette_label": "Typewriter Mode (centered line)",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "view_plain_text_mode",
+   "text": "Plain Text Mode",
+   "palette_label": "Plain Text Mode    [Ctrl+Alt+N]",
+   "shortcut": "Ctrl+Alt+N",
+   "shortcuts": [
+    "Ctrl+Alt+N"
+   ],
+   "checkable": true
+  },
+  {
+   "key": "view_git_gutter",
+   "text": "Git Changes in Margin (gutter)",
+   "palette_label": "Git Changes in Margin (gutter)",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "view_git_blame_inline",
+   "text": "Git Blame Inline (author per line)",
+   "palette_label": "Git Blame Inline (author per line)",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "auto_indent",
+   "text": "Auto Indent",
+   "palette_label": "Auto Indent",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "auto_indent_paste",
+   "text": "Auto-indent on Paste",
+   "palette_label": "Auto-indent on Paste",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "autoclose_toggle",
+   "text": "Auto-close Brackets/Quotes",
+   "palette_label": "Auto-close Brackets/Quotes",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "spell_check",
+   "text": "Spell Check",
+   "palette_label": "Spell Check    [F4]",
+   "shortcut": "F4",
+   "shortcuts": [
+    "F4"
+   ],
+   "checkable": true
+  },
+  {
+   "key": "spell_check_dialog",
+   "text": "Spelling Review...",
+   "palette_label": "Spelling Review...    [Shift+F4]",
+   "shortcut": "Shift+F4",
+   "shortcuts": [
+    "Shift+F4"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "smart_typography",
+   "text": "Smart typography",
+   "palette_label": "Smart typography",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "sentence_focus",
+   "text": "Paragraph focus",
+   "palette_label": "Paragraph focus",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "indent_width",
+   "text": "Indent Width",
+   "palette_label": "Indent Width",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "read_only",
+   "text": "Read Only",
+   "palette_label": "Read Only",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "write_bom",
+   "text": "Write Unicode BOM",
+   "palette_label": "Write Unicode BOM",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "tail_mode_toggle",
+   "text": "Follow file (tail -f)",
+   "palette_label": "Follow file (tail -f)",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "clone_document",
+   "text": "Clone Document",
+   "palette_label": "Clone Document",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "fold_all",
+   "text": "Fold All",
+   "palette_label": "Fold All",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "unfold_all",
+   "text": "Unfold All",
+   "palette_label": "Unfold All",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "remove_markers",
+   "text": "Remove Markers",
+   "palette_label": "Remove Markers",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "remove_error_markers",
+   "text": "Remove Error Indicators",
+   "palette_label": "Remove Error Indicators",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "toggle_checklist",
+   "text": "Toggle task",
+   "palette_label": "Toggle task    [Ctrl+Alt+L]",
+   "shortcut": "Ctrl+Alt+L",
+   "shortcuts": [
+    "Ctrl+Alt+L"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "markdown_toc",
+   "text": "Insert/update Markdown table of contents",
+   "palette_label": "Insert/update Markdown table of contents    [Ctrl+Shift+U]",
+   "shortcut": "Ctrl+Shift+U",
+   "shortcuts": [
+    "Ctrl+Shift+U"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "markdown_wikilink",
+   "text": "Insert Markdown wikilink",
+   "palette_label": "Insert Markdown wikilink",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "markdown_backlinks",
+   "text": "Show Markdown backlinks",
+   "palette_label": "Show Markdown backlinks",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "word_count",
+   "text": "Word Count",
+   "palette_label": "Word Count",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "word_frequency",
+   "text": "Word Frequency...",
+   "palette_label": "Word Frequency...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "writing_goal_set",
+   "text": "Writing Goal...",
+   "palette_label": "Writing Goal...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "record_macro",
+   "text": "Record Macro",
+   "palette_label": "Record Macro",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "stop_macro",
+   "text": "Stop Recording",
+   "palette_label": "Stop Recording",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "play_macro",
+   "text": "Play Macro",
+   "palette_label": "Play Macro",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "play_macro_n",
+   "text": "Run Macro N Times...",
+   "palette_label": "Run Macro N Times...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "save_macro",
+   "text": "Save Macro...",
+   "palette_label": "Save Macro...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "load_macro",
+   "text": "Load Macro...",
+   "palette_label": "Load Macro...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "named_sessions",
+   "text": "Session Manager...",
+   "palette_label": "Session Manager...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "compare_files",
+   "text": "Compare Files...",
+   "palette_label": "Compare Files...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "color_picker",
+   "text": "Color Picker...",
+   "palette_label": "Color Picker...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "regex_tester",
+   "text": "Regular Expression Tester...",
+   "palette_label": "Regular Expression Tester...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "number_converter",
+   "text": "Number Converter...",
+   "palette_label": "Number Converter...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "column_stats",
+   "text": "Column Statistics…",
+   "palette_label": "Column Statistics…    [Ctrl+Alt+S]",
+   "shortcut": "Ctrl+Alt+S",
+   "shortcuts": [
+    "Ctrl+Alt+S"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "lorem_ipsum",
+   "text": "Insert Placeholder Text (Lorem Ipsum)…",
+   "palette_label": "Insert Placeholder Text (Lorem Ipsum)…",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "text_converter",
+   "text": "Convert Text…",
+   "palette_label": "Convert Text…",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "keybinding_editor",
+   "text": "Keyboard Shortcuts Editor...",
+   "palette_label": "Keyboard Shortcuts Editor...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "reload_config",
+   "text": "Reload Configuration",
+   "palette_label": "Reload Configuration",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "preferences",
+   "text": "Preferences...",
+   "palette_label": "Preferences...    [Ctrl+Alt+P]",
+   "shortcut": "Ctrl+Alt+P",
+   "shortcuts": [
+    "Ctrl+Alt+P"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "open_terminal",
+   "text": "Open Terminal Here",
+   "palette_label": "Open Terminal Here",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "run",
+   "text": "Run",
+   "palette_label": "Run    [F5]",
+   "shortcut": "F5",
+   "shortcuts": [
+    "F5"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "compile",
+   "text": "Compile",
+   "palette_label": "Compile    [F6]",
+   "shortcut": "F6",
+   "shortcuts": [
+    "F6"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "build",
+   "text": "Build",
+   "palette_label": "Build    [F7]",
+   "shortcut": "F7",
+   "shortcuts": [
+    "F7"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "build_view",
+   "text": "Build & View",
+   "palette_label": "Build  View",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "stop_build",
+   "text": "Stop",
+   "palette_label": "Stop",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "build_profiles",
+   "text": "Build Profiles...",
+   "palette_label": "Build Profiles...    [F8]",
+   "shortcut": "F8",
+   "shortcuts": [
+    "F8"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "build_next_error",
+   "text": "Next error",
+   "palette_label": "Next error    [Alt+Down]",
+   "shortcut": "Alt+Down",
+   "shortcuts": [
+    "Alt+Down"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "build_prev_error",
+   "text": "Previous error",
+   "palette_label": "Previous error    [Alt+Up]",
+   "shortcut": "Alt+Up",
+   "shortcuts": [
+    "Alt+Up"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "build_clean_aux_before_toggle",
+   "text": "Clean LaTeX auxiliary files before compiling",
+   "palette_label": "Clean LaTeX auxiliary files before compiling",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "build_clean_aux_toggle",
+   "text": "Clean LaTeX auxiliary files after compiling",
+   "palette_label": "Clean LaTeX auxiliary files after compiling",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "build_keep_synctex_toggle",
+   "text": "Keep the .synctex.gz file",
+   "palette_label": "Keep the .synctex.gz file",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "clean_aux_now",
+   "text": "Clean auxiliary files now",
+   "palette_label": "Clean auxiliary files now",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "build_draft_mode_toggle",
+   "text": "⚡ Draft Mode (no PDF)",
+   "palette_label": "⚡ Draft Mode (no PDF)",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "build_latex_auxiliary_auto",
+   "text": "Run LaTeX auxiliary tools automatically",
+   "palette_label": "Run LaTeX auxiliary tools automatically",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "build_latex_auto_clean_retry",
+   "text": "Auto-clean stale LaTeX auxiliary files and retry",
+   "palette_label": "Auto-clean stale LaTeX auxiliary files and retry",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "build_trigger_on_save",
+   "text": "Build on Save",
+   "palette_label": "Build on Save",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "build_trigger_on_edit",
+   "text": "Build while editing",
+   "palette_label": "Build while editing",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "build_trigger_on_file_change",
+   "text": "Build when project files change",
+   "palette_label": "Build when project files change",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "build_unified_errors",
+   "text": "Unified Errors (LSP + Build)",
+   "palette_label": "Unified Errors (LSP + Build)",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": true
+  },
+  {
+   "key": "lsp_goto_def",
+   "text": "Go to Definition",
+   "palette_label": "Go to Definition    [Ctrl+F12]",
+   "shortcut": "Ctrl+F12",
+   "shortcuts": [
+    "Ctrl+F12"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "lsp_refs",
+   "text": "Find References",
+   "palette_label": "Find References    [Shift+F12]",
+   "shortcut": "Shift+F12",
+   "shortcuts": [
+    "Shift+F12"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "lsp_rename",
+   "text": "Rename Symbol",
+   "palette_label": "Rename Symbol    [Shift+F6]",
+   "shortcut": "Shift+F6",
+   "shortcuts": [
+    "Shift+F6"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "lsp_format",
+   "text": "Format Document (LSP)",
+   "palette_label": "Format Document (LSP)    [Ctrl+Alt+Shift+F]",
+   "shortcut": "Ctrl+Alt+Shift+F",
+   "shortcuts": [
+    "Ctrl+Alt+Shift+F"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "lsp_diag",
+   "text": "Show Diagnostics",
+   "palette_label": "Show Diagnostics",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "plugin_manager",
+   "text": "Plugin Manager...",
+   "palette_label": "Plugin Manager...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "context_help",
+   "text": "Context Help",
+   "palette_label": "Context Help    [F1]",
+   "shortcut": "F1",
+   "shortcuts": [
+    "F1"
+   ],
+   "checkable": false
+  },
+  {
+   "key": "manual",
+   "text": "Manual",
+   "palette_label": "Manual",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "about",
+   "text": "About NotePadPQ...",
+   "palette_label": "About NotePadPQ...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "about_qt",
+   "text": "About Qt...",
+   "palette_label": "About Qt...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "check_updates",
+   "text": "Check for Updates...",
+   "palette_label": "Check for Updates...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  },
+  {
+   "key": "donate",
+   "text": "Support the Project (PayPal)...",
+   "palette_label": "Support the Project (PayPal)...",
+   "shortcut": "",
+   "shortcuts": [],
+   "checkable": false
+  }
+ ]
+}

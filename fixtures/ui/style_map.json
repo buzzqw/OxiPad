@@ -1,0 +1,147 @@
+{
+ "source": "editor/lexer_latex_custom.py STYLE_TOKEN, editor/pygments_lexer.py _STYLE_TO_TOKEN_KEY",
+ "latex": [
+  {
+   "style": 0,
+   "name": "Default",
+   "theme_key": "default"
+  },
+  {
+   "style": 1,
+   "name": "Command",
+   "theme_key": "command"
+  },
+  {
+   "style": 2,
+   "name": "Structure",
+   "theme_key": "environment"
+  },
+  {
+   "style": 3,
+   "name": "Reference",
+   "theme_key": "math_command"
+  },
+  {
+   "style": 4,
+   "name": "Comment",
+   "theme_key": "comment"
+  },
+  {
+   "style": 5,
+   "name": "Math",
+   "theme_key": "math"
+  },
+  {
+   "style": 6,
+   "name": "Brace",
+   "theme_key": "operator"
+  },
+  {
+   "style": 7,
+   "name": "Option",
+   "theme_key": "string2"
+  },
+  {
+   "style": 8,
+   "name": "RefArg",
+   "theme_key": "identifier"
+  },
+  {
+   "style": 9,
+   "name": "SpecialChar",
+   "theme_key": "special_char"
+  },
+  {
+   "style": 10,
+   "name": "Verbatim",
+   "theme_key": "string"
+  }
+ ],
+ "pygments": [
+  {
+   "style": 0,
+   "name": "Default",
+   "theme_key": "default"
+  },
+  {
+   "style": 1,
+   "name": "Keyword",
+   "theme_key": "keyword"
+  },
+  {
+   "style": 2,
+   "name": "Type",
+   "theme_key": "keyword2"
+  },
+  {
+   "style": 3,
+   "name": "Builtin",
+   "theme_key": "identifier"
+  },
+  {
+   "style": 4,
+   "name": "Comment",
+   "theme_key": "comment"
+  },
+  {
+   "style": 5,
+   "name": "Docstring",
+   "theme_key": "comment_block"
+  },
+  {
+   "style": 6,
+   "name": "String",
+   "theme_key": "string"
+  },
+  {
+   "style": 7,
+   "name": "Number",
+   "theme_key": "number"
+  },
+  {
+   "style": 8,
+   "name": "Operator",
+   "theme_key": "operator"
+  },
+  {
+   "style": 9,
+   "name": "Function",
+   "theme_key": "function"
+  },
+  {
+   "style": 10,
+   "name": "Class",
+   "theme_key": "class_name"
+  },
+  {
+   "style": 11,
+   "name": "Decorator",
+   "theme_key": "decorator"
+  },
+  {
+   "style": 12,
+   "name": "Namespace",
+   "theme_key": "keyword"
+  },
+  {
+   "style": 13,
+   "name": "Preprocessor",
+   "theme_key": "preprocessor"
+  },
+  {
+   "style": 14,
+   "name": "Escape",
+   "theme_key": "string_raw"
+  },
+  {
+   "style": 15,
+   "name": "Error",
+   "theme_key": "unclosed_string"
+  },
+  {
+   "style": 16,
+   "name": "Line comment",
+   "theme_key": "comment"
+  }
+ ]
+}
