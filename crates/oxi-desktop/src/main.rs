@@ -357,6 +357,7 @@ enum Msg {
     WikilinkPicked(Option<PathBuf>),
     ExportPicked(Option<PathBuf>),
     ExportFinished(String),
+    GeneratePdfPicked(Option<PathBuf>),
     SaveAsPicked(Option<PathBuf>),
     ResolveClose(CloseReply),
     ReloadConfirm,
@@ -4705,6 +4706,27 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::ExportFinished(message) => {
             state.status = message;
+        }
+        Msg::GeneratePdfPicked(picked) => {
+            let Some(mut path) = picked else {
+                state.status = "Generazione PDF annullata".to_string();
+                return Task::none();
+            };
+            let is_pdf = path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"));
+            if !is_pdf {
+                path.set_extension("pdf");
+            }
+            let Some(editor) = state.active_editor() else {
+                state.status = "Nessun documento attivo".to_string();
+                return Task::none();
+            };
+            let bytes = oxi_pdf::text_pdf(editor.text());
+            match fs::write(&path, bytes) {
+                Ok(()) => state.status = format!("PDF generato in {}", path.display()),
+                Err(error) => state.status = format!("Generazione PDF non riuscita: {error}"),
+            }
         }
         Msg::RunPlugin(plugin, command) => {
             let Some(tab) = state.active() else {
@@ -10906,8 +10928,9 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             return request_pdf_preview(state);
         }
         Action::GeneratePdf => {
-            state.panels.right_open = true;
-            return start_build(state);
+            let name = active_name(state);
+            state.status = "Scegli dove generare il PDF...".to_string();
+            return Task::perform(save_as_dialog(name), Msg::GeneratePdfPicked);
         }
         Action::ExportAs => {
             let name = active_name(state);

@@ -517,6 +517,9 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
         Action::ExportAs => {
             SAVE_REPLY.with(|r| *r.borrow_mut() = Some(env.file("esportato.txt")));
         }
+        Action::GeneratePdf => {
+            SAVE_REPLY.with(|r| *r.borrow_mut() = Some(env.file("doc.pdf")));
+        }
         Action::DeleteSelection => {
             set_text(state, "abc");
             select(state, 0, 1);
@@ -1455,7 +1458,17 @@ fn check(
         }
         Action::GeneratePdf => {
             ensure!(!state.build_running, "build ancora in corso");
-            ensure!(env.file("doc.pdf").is_file(), "PDF non generato");
+            let bytes = fs::read(env.file("doc.pdf")).unwrap_or_default();
+            ensure!(oxi_pdf::looks_like_pdf(&bytes), "PDF non generato");
+            ensure!(
+                oxi_pdf::page_count(&bytes).is_ok_and(|pages| pages >= 1),
+                "PDF senza pagine"
+            );
+            ensure!(
+                oxi_pdf::render_page_png(bytes, 0, 0.5)
+                    .is_ok_and(|png| png.starts_with(&[0x89, b'P', b'N', b'G'])),
+                "PDF generato non renderizzabile"
+            );
         }
         Action::PrintPreview => {
             ensure!(state.panels.right_open, "anteprima non aperta");
@@ -2950,7 +2963,6 @@ fn missing_tool(action: &Action) -> Option<&'static str> {
         | Action::Run
         | Action::BuildAndView
         | Action::Preview
-        | Action::GeneratePdf
         | Action::PrintPreview => &["latexmk", "pdflatex"],
         Action::SyncTexForward => &["latexmk", "synctex"],
         Action::LspDiagnostics

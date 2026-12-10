@@ -1040,12 +1040,7 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
     .sep()
     .when(doc, "Anteprima di stampa", Action::PrintPreview, "")
     .when(doc, "Stampa…", Action::Print, "Ctrl+P")
-    .when(
-        doc && ctx.mode == HighlightMode::Latex,
-        "Genera PDF",
-        Action::GeneratePdf,
-        "",
-    )
+    .when(doc, "Genera PDF", Action::GeneratePdf, "")
     .when(doc, "Esporta come…", Action::ExportAs, "")
     .sep()
     .push(

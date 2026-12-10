@@ -90,6 +90,153 @@ pub fn looks_like_pdf(bytes: &[u8]) -> bool {
     bytes.starts_with(b"%PDF-")
 }
 
+/// Dimensioni A4 in punti PDF e impaginazione del testo.
+const PAGE_WIDTH: f32 = 595.0;
+const PAGE_HEIGHT: f32 = 842.0;
+const MARGIN: f32 = 40.0;
+const FONT_SIZE: f32 = 10.0;
+const LINE_HEIGHT: f32 = 14.0;
+
+/// Carica il primo font sans di sistema (per nome famiglia generica)
+/// tramite fontdb; restituisce (dati, indice nella facciata).
+fn load_system_font() -> Option<(std::sync::Arc<Vec<u8>>, u32)> {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let id = db.query(&fontdb::Query {
+        families: &[fontdb::Family::SansSerif],
+        stretch: fontdb::Stretch::Normal,
+        style: fontdb::Style::Normal,
+        weight: fontdb::Weight::NORMAL,
+    })?;
+    let mut face_data: Option<(std::sync::Arc<Vec<u8>>, u32)> = None;
+    db.with_face_data(id, |data, index| {
+        face_data = Some((std::sync::Arc::new(data.to_vec()), index));
+    });
+    face_data
+}
+
+/// Larghezza di una stringa in punti con le metriche reali del font
+/// (`ttf-parser`), usata per l'a-capo ai margini (niente conteggi a
+/// caratteri fissi).
+fn text_width(face: &ttf_parser::Face<'_>, text: &str, size: f32) -> f32 {
+    let scale = size / face.units_per_em() as f32;
+    text.chars()
+        .map(|ch| {
+            face.glyph_index(ch)
+                .and_then(|glyph| face.glyph_hor_advance(glyph))
+                .map_or(size * 0.5, |advance| f32::from(advance) * scale)
+        })
+        .sum()
+}
+
+/// Spezzatura a parole entro `max_width`; parole più lunghe della
+/// riga vengono spezzate per caratteri. Le righe logiche vuote
+/// restano una riga vuota.
+fn wrap_line(line: &str, face: &ttf_parser::Face<'_>, max_width: f32) -> Vec<String> {
+    let width = |s: &str| text_width(face, s, FONT_SIZE);
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in line.split(' ') {
+        if width(word) > max_width {
+            if !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+            }
+            let mut chunk = String::new();
+            for ch in word.chars() {
+                let candidate = format!("{chunk}{ch}");
+                if width(&candidate) > max_width && !chunk.is_empty() {
+                    lines.push(std::mem::take(&mut chunk));
+                    chunk = ch.to_string();
+                } else {
+                    chunk = candidate;
+                }
+            }
+            current = chunk;
+            continue;
+        }
+        let candidate = if current.is_empty() {
+            word.to_string()
+        } else {
+            format!("{current} {word}")
+        };
+        if width(&candidate) <= max_width || current.is_empty() {
+            current = candidate;
+        } else {
+            lines.push(std::mem::take(&mut current));
+            current = word.to_string();
+        }
+    }
+    lines.push(current);
+    lines
+}
+
+/// PDF con una pagina vuota via krilla (fallback senza font di
+/// sistema: documento valido, nessuna riga disegnata).
+fn blank_pdf() -> Vec<u8> {
+    let mut document = krilla::Document::new();
+    let mut page = document
+        .start_page_with(krilla::page::PageSettings::from_wh(PAGE_WIDTH, PAGE_HEIGHT).unwrap());
+    page.surface().finish();
+    page.finish();
+    document.finish().unwrap_or_default()
+}
+
+/// Genera un PDF di testo impaginato con krilla (come la stampa su
+/// PDF di NotePadPQ, `QTextDocument.print` su `QPrinter`): pagine
+/// A4, font sans di sistema incorporato e subsettato da krilla,
+/// shaping Unicode (rustybuzz), a-capo con metriche reali.
+#[must_use]
+pub fn text_pdf(text: &str) -> Vec<u8> {
+    let Some((font_data, face_index)) = load_system_font() else {
+        return blank_pdf();
+    };
+    let Ok(face) = ttf_parser::Face::parse(&font_data, face_index) else {
+        return blank_pdf();
+    };
+    let Some(font) = krilla::text::Font::new(font_data.clone().into(), face_index) else {
+        return blank_pdf();
+    };
+    let max_width = PAGE_WIDTH - 2.0 * MARGIN;
+    let mut lines: Vec<String> = Vec::new();
+    for logical in text.lines() {
+        let expanded = logical.replace('\t', "    ");
+        lines.extend(wrap_line(&expanded, &face, max_width));
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    let per_page = ((PAGE_HEIGHT - 2.0 * MARGIN) / LINE_HEIGHT) as usize;
+
+    let mut document = krilla::Document::new();
+    for page_lines in lines.chunks(per_page.max(1)) {
+        let mut page = document
+            .start_page_with(krilla::page::PageSettings::from_wh(PAGE_WIDTH, PAGE_HEIGHT).unwrap());
+        let mut surface = page.surface();
+        surface.set_fill(Some(krilla::paint::Fill {
+            paint: krilla::color::rgb::Color::new(0, 0, 0).into(),
+            opacity: krilla::num::NormalizedF32::ONE,
+            rule: Default::default(),
+        }));
+        for (index, line) in page_lines.iter().enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            let y = MARGIN + FONT_SIZE + index as f32 * LINE_HEIGHT;
+            surface.draw_text(
+                krilla::geom::Point::from_xy(MARGIN, y),
+                font.clone(),
+                FONT_SIZE,
+                line,
+                false,
+                krilla::text::TextDirection::Auto,
+            );
+        }
+        surface.finish();
+        page.finish();
+    }
+    document.finish().unwrap_or_else(|_| blank_pdf())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +278,25 @@ mod tests {
         let bytes = minimal_pdf();
         assert_eq!(page_count(&bytes).unwrap(), 1);
         assert!(render_page_png(bytes, 1, 1.0).is_err());
+    }
+
+    #[test]
+    fn text_pdf_paginates_and_renders_with_embedded_font() {
+        let text = "citta d'arte\n".repeat(120);
+        let bytes = text_pdf(&text);
+        assert!(looks_like_pdf(&bytes));
+        assert_eq!(page_count(&bytes).unwrap(), 3);
+        // Il PDF generato deve essere rileggibile dal renderer hayro.
+        let png = render_page_png(bytes, 0, 0.5).unwrap();
+        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+
+        let accented = text_pdf("citt\u{e0} funzionale \u{1f600}");
+        assert_eq!(page_count(&accented).unwrap(), 1);
+        let png = render_page_png(accented, 0, 0.5).unwrap();
+        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+
+        let blank = text_pdf("");
+        assert_eq!(page_count(&blank).unwrap(), 1);
     }
 
     #[test]

@@ -6,6 +6,7 @@ Valutazione rapida dei crate indicati, con stato al 2026-12-10.
 |---|---|---|---|---|
 | `text-document` | 1.16.2 | MPL-2.0 | Modello documento ricco, posizioni, frammenti | Solo idee: MPL non allineata all'allowlist Apache-2.0 |
 | `lopdf` | 0.48.0 | MIT | Manipolazione PDF, metadati pagina, estrazione testo | Utile per SyncTeX inverso preciso e ricerca nel PDF; valutare accanto a `oxi-pdf`/`hayro` |
+| `krilla` | 0.8.2 | MIT OR Apache-2.0 | Scrittura PDF professionale (testo/font/shaping, stessa famiglia hayro) | **Adottato** in `oxi-pdf` per Genera PDF (feature `pdf`+`simple-text`, niente raster/svg) |
 | `codebook-tree-sitter-latex` | 0.6.1 | MIT | Grammatica tree-sitter LaTeX, usata da LaTeX LSP | Utile se si adotta tree-sitter per LaTeX (D-16) |
 | `tree-sitter-latex` | 0.1.0 | MIT | Parser resiliente LaTeX | Alternativa/ispirazione, non urgente |
 | `lala` | 0.1.0 | MIT OR Apache-2.0 | Editor Rust GUI/CLI per Markdown/HTML/LaTeX | Solo idee UI (menu, minimap) |
