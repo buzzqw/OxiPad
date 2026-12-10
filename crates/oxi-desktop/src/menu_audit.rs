@@ -1830,13 +1830,24 @@ fn check(
             );
         }
         Action::BibImport => {
+            // Come NotePadPQ: il .bib si apre in un nuovo tab, il
+            // documento precedente non viene modificato.
+            ensure!(
+                active_path(state)
+                    .is_some_and(|path| path.ends_with("imported.bib")),
+                "il .bib non è il documento attivo: {:?}",
+                active_path(state)
+            );
             ensure!(
                 now.contains("@misc{importato,"),
                 "voci importate assenti: {now:?}"
             );
             ensure!(
-                undo_once(state) == before.text,
-                "non annullabile in un passo"
+                state
+                    .documents
+                    .values()
+                    .any(|editor| editor.text() == before.text.as_str()),
+                "il documento precedente è stato modificato"
             );
         }
         Action::Table(op) => {

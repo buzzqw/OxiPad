@@ -8728,78 +8728,19 @@ fn begin_bib_wizard(state: &mut State, kind: &'static str, required: &'static [&
     state.set_editor_keyboard(false);
 }
 
-/// Inserisce un file `.bib` nel documento o lo aggiunge a un `.bib` aperto.
+/// Apre un file `.bib` in un nuovo tab (come NotePadPQ).
 fn import_bibtex(state: &mut State, path: &Path) {
-    let raw = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) => {
-            state.status = format!("{}: {error}", path.display());
-            return;
-        }
-    };
-    let raw = raw.trim();
-    if raw.is_empty() {
-        state.status = format!("{} è vuoto", path.display());
+    // Come NotePadPQ (`_import_bibtex_file`): il file .bib si apre in
+    // un nuovo tab; non viene inserito nel documento attivo.
+    if let Err(error) = fs::read(path) {
+        state.status = format!("Importa BibTeX: {error}");
         return;
     }
-    let target_is_bib = active_path(state)
-        .and_then(|path| path.extension().map(|extension| extension.to_owned()))
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("bib"));
-    let inserted = if target_is_bib {
-        let mut applied = false;
-        state.edit_with(|text, _| {
-            applied = true;
-            let prefix = if text.is_empty() || text.ends_with('\n') {
-                ""
-            } else {
-                "\n"
-            };
-            let body = format!("{prefix}\n{raw}\n");
-            let len = text.len();
-            Some(textops::Edit {
-                start: len,
-                end: len,
-                text: body,
-                selection: (len, len),
-            })
-        });
-        if applied {
-            state.status = format!("Aggiunte voci da {} al file .bib", path.display());
-        }
-        applied
-    } else {
-        let mut applied = false;
-        state.edit_with(|text, sel| {
-            let (start, end) = (sel.0.min(sel.1), sel.0.max(sel.1));
-            let before = if start > 0 && !text[..start].ends_with('\n') {
-                "\n\n"
-            } else {
-                ""
-            };
-            let after = if text[end..].starts_with('\n') {
-                ""
-            } else {
-                "\n"
-            };
-            let body = format!("{before}{raw}{after}");
-            if body.is_empty() {
-                return None;
-            }
-            applied = true;
-            let caret = start + body.len();
-            Some(textops::Edit {
-                start,
-                end,
-                text: body,
-                selection: (caret, caret),
-            })
-        });
-        state.status = format!("Importate voci BibTeX da {}", path.display());
-        applied
-    };
-    if !inserted {
-        state.status = "Importazione BibTeX non applicata".to_string();
-    }
+    let events = state
+        .model
+        .apply(Command::OpenPaths(vec![path.to_path_buf()]));
+    state.handle_events(events);
+    state.status = format!("Aperto {}", path.display());
 }
 
 /// Riquadro «Dashboard progetto».
