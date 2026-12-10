@@ -86,10 +86,13 @@ gh workflow enable tests.yml
 ## 7. Prossimi passi consigliati
 
 1. Verifica P2 reale nel binario (timestamp del frame, non proxy).
-2. Filtri glob/esclusi in Find in Files e sostituzione per file.
+   (Selettore lingua per file senza estensione: fatto con `Ctrl+Alt+L` e statusbar cliccabile.)
+2. ~~Filtri glob/esclusi in Find in Files e sostituzione per file~~ (fatto: campi Filtro/Escludi nel pannello Find).
 3. SyncTeX sorgente↔PDF.
+   (Albero di progetto con inclusi LaTeX evidenziati: fatto nel file browser.)
 4. Word wrap, minimap, profili di build nella UI.
 5. Client LSP persistente (oggi one-shot) e completion/hover più ricchi.
+   (Salvataggio con nome/filtro dal pannello Data: fatto con `Salva come…` CSV/TSV.)
 6. ABI 2 plugin per `fs/net/process` con sandbox; pannelli plugin dichiarativi.
 7. Migrazione dei test-oracolo a fixture Rust, poi rimozione dei crate `*-py`,
    del Python e degli ultimi residui di packaging.

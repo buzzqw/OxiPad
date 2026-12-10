@@ -53,6 +53,8 @@ const FIND_INPUT: &str = "oxi-find-input";
 const TERMINAL_INPUT: &str = "oxi-terminal-input";
 const PASSWORD_INPUT: &str = "oxi-plugin-password";
 const SEARCH_INPUT: &str = "oxi-search-input";
+const SEARCH_FILTER_INPUT: &str = "oxi-search-filter-input";
+const SEARCH_EXCLUDE_INPUT: &str = "oxi-search-exclude-input";
 const SEARCH_REPLACE_INPUT: &str = "oxi-search-replace-input";
 
 #[derive(Debug, Clone, Copy)]
@@ -137,6 +139,7 @@ struct FileEntry {
     name: String,
     is_dir: bool,
     depth: usize,
+    canonical: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -238,6 +241,8 @@ enum Msg {
     SpreadsheetDeleteColumn,
     SpreadsheetDelimiter(char),
     SpreadsheetSave,
+    SpreadsheetSaveAs,
+    SpreadsheetSaveAsPicked(TabId, Option<PathBuf>),
     SpreadsheetImport,
     SpreadsheetImported(Option<PathBuf>),
     SaveSpreadsheetConfirm,
@@ -253,7 +258,10 @@ enum Msg {
     PdfPage(i32),
     PdfZoom(f32),
     SearchInput(String),
+    SearchFilterInput(String),
+    SearchExcludeInput(String),
     SearchToggleCase,
+    CycleHighlight,
     SearchRun,
     SearchDone(Result<Vec<SearchHit>, String>),
     SearchOpen(PathBuf, u64),
@@ -325,6 +333,7 @@ struct State {
     file_browser_entries: Vec<FileEntry>,
     expanded_dirs: HashSet<PathBuf>,
     outline_cache: HashMap<TabId, OutlineCache>,
+    project_includes: HashSet<PathBuf>,
     markdown_cache: HashMap<TabId, MarkdownCache>,
     spreadsheet_cache: HashMap<TabId, (u64, Table)>,
     spreadsheet_imported: HashSet<TabId>,
@@ -337,6 +346,8 @@ struct State {
     pdf_previews: HashMap<TabId, PdfPreview>,
     pdf_views: HashMap<TabId, (usize, f32)>,
     search_query: String,
+    search_filter: String,
+    search_exclude: String,
     search_case: bool,
     search_results: Vec<SearchHit>,
     search_running: bool,
@@ -424,11 +435,17 @@ fn collect_browser_entries(
             if is_dir && BROWSER_SKIP.contains(&name.as_str()) {
                 return None;
             }
+            let canonical = if is_dir {
+                None
+            } else {
+                path.canonicalize().ok()
+            };
             Some(FileEntry {
                 path,
                 name,
                 is_dir,
                 depth,
+                canonical,
             })
         })
         .collect();
@@ -487,6 +504,7 @@ impl State {
             file_browser_entries: Vec::new(),
             expanded_dirs: HashSet::new(),
             outline_cache: HashMap::new(),
+            project_includes: HashSet::new(),
             markdown_cache: HashMap::new(),
             spreadsheet_cache: HashMap::new(),
             spreadsheet_imported: HashSet::new(),
@@ -499,6 +517,8 @@ impl State {
             pdf_previews: HashMap::new(),
             pdf_views: HashMap::new(),
             search_query: String::new(),
+            search_filter: "*.py;*.txt;*.md;*.tex".to_string(),
+            search_exclude: String::new(),
             search_case: false,
             search_results: Vec::new(),
             search_running: false,
@@ -936,27 +956,11 @@ impl State {
             .insert(tab, (editor.revision(), table));
     }
 
-    fn refresh_outline(&mut self) {
-        let Some(tab) = self.active() else { return };
-        let Some(editor) = self.documents.get(&tab) else {
-            return;
-        };
-        if self
-            .outline_cache
-            .get(&tab)
-            .is_some_and(|cache| cache.revision == editor.revision())
-        {
-            return;
-        }
+    fn active_latex_sources(&self) -> Option<(Option<PathBuf>, String, Vec<PathBuf>)> {
+        let tab = self.active()?;
+        let editor = self.documents.get(&tab)?;
         if !matches!(editor.highlight_mode(), HighlightMode::Latex) {
-            self.outline_cache.insert(
-                tab,
-                OutlineCache {
-                    revision: editor.revision(),
-                    items: Vec::new(),
-                },
-            );
-            return;
+            return None;
         }
         let path = self
             .model
@@ -966,35 +970,79 @@ impl State {
             .find(|entry| entry.id == tab)
             .and_then(|entry| entry.path.clone());
         let text = editor.text().to_string();
-        let mut sources = Vec::new();
-        if let Some(path) = &path {
+        let files = if let Some(path) = &path {
             let root = resolve_project_root(path, Some(&text));
             let mut files = collect_included_files(&root, 8);
             if files.is_empty() {
                 files.push(path.clone());
             }
-            let mut seen = HashSet::new();
-            for file in files {
-                let Ok(canonical) = file.canonicalize() else {
-                    continue;
-                };
-                if !seen.insert(canonical) {
-                    continue;
-                }
-                let is_current = file
-                    .canonicalize()
-                    .ok()
-                    .zip(path.canonicalize().ok())
-                    .is_some_and(|(a, b)| a == b);
-                let content = if is_current {
-                    text.clone()
-                } else {
-                    fs::read_to_string(&file).unwrap_or_default()
-                };
-                sources.push(IndexedSource::new(Some(file), content));
-            }
+            files
         } else {
-            sources.push(IndexedSource::new(None, text));
+            Vec::new()
+        };
+        Some((path, text, files))
+    }
+
+    fn refresh_project_includes(&mut self) {
+        self.project_includes.clear();
+        let Some((_, _, files)) = self.active_latex_sources() else {
+            return;
+        };
+        for file in files {
+            if let Ok(canonical) = file.canonicalize() {
+                self.project_includes.insert(canonical);
+            }
+        }
+    }
+
+    fn refresh_outline(&mut self) {
+        let Some(tab) = self.active() else { return };
+        let revision = {
+            let Some(editor) = self.documents.get(&tab) else {
+                return;
+            };
+            editor.revision()
+        };
+        if self
+            .outline_cache
+            .get(&tab)
+            .is_some_and(|cache| cache.revision == revision)
+        {
+            return;
+        }
+        let Some((path, text, files)) = self.active_latex_sources() else {
+            self.project_includes.clear();
+            self.outline_cache.insert(
+                tab,
+                OutlineCache {
+                    revision,
+                    items: Vec::new(),
+                },
+            );
+            return;
+        };
+        self.project_includes.clear();
+        let mut sources = Vec::new();
+        let mut seen = HashSet::new();
+        for file in files {
+            let Ok(canonical) = file.canonicalize() else {
+                continue;
+            };
+            if !seen.insert(canonical.clone()) {
+                continue;
+            }
+            self.project_includes.insert(canonical);
+            let is_current = path
+                .as_ref()
+                .and_then(|path| path.canonicalize().ok())
+                .zip(file.canonicalize().ok())
+                .is_some_and(|(a, b)| a == b);
+            let content = if is_current {
+                text.clone()
+            } else {
+                fs::read_to_string(&file).unwrap_or_default()
+            };
+            sources.push(IndexedSource::new(Some(file), content));
         }
         let index = LatexIndex::build(sources, path.clone());
         let items = index
@@ -1011,13 +1059,8 @@ impl State {
                     .unwrap_or_default(),
             })
             .collect();
-        self.outline_cache.insert(
-            tab,
-            OutlineCache {
-                revision: editor.revision(),
-                items,
-            },
-        );
+        self.outline_cache
+            .insert(tab, OutlineCache { revision, items });
     }
 
     fn restore_cursors(&mut self, workspace: Option<&Workspace>) {
@@ -1512,6 +1555,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(true);
             state.sync_file_browser_root();
             state.refresh_file_browser();
+            state.refresh_project_includes();
             if state.panels.left_tab == 1 {
                 state.refresh_outline();
             }
@@ -1590,6 +1634,13 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.panels.bottom_tab = 2;
                     state.refresh_markdown();
                     return request_pdf_preview(state);
+                }
+                if modifiers.control()
+                    && modifiers.alt()
+                    && matches!(&key, keyboard::Key::Character(c) if c.eq_ignore_ascii_case("l"))
+                {
+                    cycle_highlight(state);
+                    return Task::none();
                 }
                 if modifiers.control()
                     && matches!(&key, keyboard::Key::Character(c) if c.as_str() == "`")
@@ -1974,6 +2025,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.refresh_outline();
             } else if state.panels.left_tab == 0 {
                 state.refresh_file_browser();
+                state.refresh_project_includes();
             }
         }
         Msg::BottomTab(index) => {
@@ -2010,7 +2062,10 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             state.refresh_file_browser();
         }
-        Msg::FileBrowserRefresh => state.refresh_file_browser(),
+        Msg::FileBrowserRefresh => {
+            state.refresh_file_browser();
+            state.refresh_project_includes();
+        }
         Msg::OutlineGoto(path, line) => {
             let target = state
                 .model
@@ -2117,7 +2172,10 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             return request_pdf_preview(state);
         }
         Msg::SearchInput(value) => state.search_query = value,
+        Msg::SearchFilterInput(value) => state.search_filter = value,
+        Msg::SearchExcludeInput(value) => state.search_exclude = value,
         Msg::SearchToggleCase => state.search_case = !state.search_case,
+        Msg::CycleHighlight => cycle_highlight(state),
         Msg::SearchRun => return start_search(state),
         Msg::SearchDone(result) => {
             state.search_running = false;
@@ -2327,6 +2385,61 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.save_active();
             }
         }
+        Msg::SpreadsheetSaveAs => {
+            let Some(tab) = state.active() else {
+                return Task::none();
+            };
+            if state.commit_spreadsheet().is_err() {
+                return Task::none();
+            }
+            let source = state.spreadsheet_sources.get(&tab).cloned();
+            let current = state
+                .model
+                .snapshot()
+                .tabs
+                .iter()
+                .find(|entry| entry.id == tab)
+                .and_then(|entry| entry.path.clone());
+            let stem = source
+                .as_ref()
+                .or(current.as_ref())
+                .and_then(|path| path.file_stem())
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "foglio".to_string());
+            return Task::perform(save_table_dialog(stem), move |path| {
+                Msg::SpreadsheetSaveAsPicked(tab, path)
+            });
+        }
+        Msg::SpreadsheetSaveAsPicked(tab, path) => {
+            let Some(mut path) = path else {
+                state.status = "Salvataggio foglio annullato".to_string();
+                return Task::none();
+            };
+            let extension = path
+                .extension()
+                .and_then(OsStr::to_str)
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_else(|| "csv".to_string());
+            let delimiter = if extension == "tsv" { '\t' } else { ',' };
+            if extension != "csv" && extension != "tsv" {
+                path.set_extension("csv");
+            }
+            state.model.apply(Command::ActivateTab(tab));
+            state.model.apply(Command::SetPath {
+                tab,
+                path: path.clone(),
+            });
+            state.spreadsheet_sources.remove(&tab);
+            if let Some((_, table)) = state.spreadsheet_cache.get_mut(&tab) {
+                table.delimiter = delimiter;
+            }
+            if state.commit_spreadsheet().is_err() {
+                state.status = "Impossibile applicare il delimitatore al foglio".to_string();
+                return Task::none();
+            }
+            state.save_active();
+            state.status = format!("Foglio salvato come {}", path.display());
+        }
         Msg::SpreadsheetImport => {
             return Task::perform(
                 async {
@@ -2532,6 +2645,50 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     Task::none()
 }
 
+fn split_search_filters(input: &str) -> Vec<String> {
+    input
+        .split(';')
+        .map(|part| part.trim().to_string())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+fn cycle_highlight(state: &mut State) {
+    if let Some(tab) = state.active()
+        && let Some(editor) = state.documents.get_mut(&tab)
+    {
+        let next = next_highlight_mode(editor.highlight_mode());
+        editor.set_highlight_mode(next);
+        state.status = format!("Evidenziazione: {}", highlight_mode_label(next));
+    }
+}
+
+fn next_highlight_mode(mode: HighlightMode) -> HighlightMode {
+    let modes = std::iter::once(HighlightMode::Plain)
+        .chain(std::iter::once(HighlightMode::Latex))
+        .chain(std::iter::once(HighlightMode::Markdown))
+        .chain(
+            oxi_editor::languages::LANGUAGES
+                .iter()
+                .map(HighlightMode::Code),
+        )
+        .collect::<Vec<_>>();
+    let position = modes
+        .iter()
+        .position(|candidate| *candidate == mode)
+        .unwrap_or(0);
+    modes[(position + 1) % modes.len()]
+}
+
+fn highlight_mode_label(mode: HighlightMode) -> &'static str {
+    match mode {
+        HighlightMode::Plain => "Plain",
+        HighlightMode::Latex => "LaTeX",
+        HighlightMode::Markdown => "Markdown",
+        HighlightMode::Code(language) => language.display,
+    }
+}
+
 fn start_replace(state: &mut State) -> Task<Msg> {
     let pattern = state.search_query.clone();
     if pattern.trim().is_empty() {
@@ -2540,6 +2697,8 @@ fn start_replace(state: &mut State) -> Task<Msg> {
     }
     let replacement = state.search_replace.clone();
     let case = state.search_case;
+    let filters = split_search_filters(&state.search_filter);
+    let excludes = split_search_filters(&state.search_exclude);
     let root = state.file_browser_root.clone();
     state.search_running = true;
     state.status = "Sostituzione in corso...".to_string();
@@ -2554,6 +2713,8 @@ fn start_replace(state: &mut State) -> Task<Msg> {
     Task::perform(
         async move {
             let options = WalkOptions {
+                filters,
+                exclude_filters: excludes,
                 recurse: true,
                 max_size: Some(4 * 1024 * 1024),
                 ..Default::default()
@@ -2623,9 +2784,13 @@ fn start_search(state: &mut State) -> Task<Msg> {
     state.panels.left_tab = 3;
     let root = state.file_browser_root.clone();
     let case = state.search_case;
+    let filters = split_search_filters(&state.search_filter);
+    let excludes = split_search_filters(&state.search_exclude);
     Task::perform(
         async move {
             let options = WalkOptions {
+                filters,
+                exclude_filters: excludes,
                 recurse: true,
                 max_size: Some(4 * 1024 * 1024),
                 ..Default::default()
@@ -3008,8 +3173,14 @@ fn file_browser_view(state: &State) -> Element<'_, Msg> {
     let mut list = column![].spacing(0);
     for entry in &state.file_browser_entries {
         let expanded = entry.is_dir && state.expanded_dirs.contains(&entry.path);
+        let included = entry
+            .canonical
+            .as_ref()
+            .is_some_and(|path| state.project_includes.contains(path));
         let icon = if entry.is_dir {
             if expanded { "▾" } else { "▸" }
+        } else if included {
+            "◆"
         } else {
             "·"
         };
@@ -3025,7 +3196,15 @@ fn file_browser_view(state: &State) -> Element<'_, Msg> {
                     }),
             )
             .width(Length::Fill)
-            .padding(Padding::from([3.0, indent])),
+            .padding(Padding::from([3.0, indent]))
+            .style(move |_| container::Style {
+                background: if included {
+                    Some(Background::Color(c.panel_alt))
+                } else {
+                    None
+                },
+                ..Default::default()
+            }),
         )
         .on_press(if entry.is_dir {
             Msg::FileBrowserToggle(entry.path.clone())
@@ -3148,20 +3327,35 @@ fn search_view(state: &State) -> Element<'_, Msg> {
         .id(SEARCH_INPUT)
         .on_input(Msg::SearchInput)
         .on_submit(Msg::SearchRun)
+        .width(Length::Fill)
+        .padding(Padding::from([4.0, 8.0]));
+    let filter_input = text_input("Filtro: *.py;*.txt;*.md;*.tex", &state.search_filter)
+        .id(SEARCH_FILTER_INPUT)
+        .on_input(Msg::SearchFilterInput)
+        .width(Length::Fill)
+        .padding(Padding::from([4.0, 8.0]));
+    let exclude_input = text_input("Escludi: *.log;target", &state.search_exclude)
+        .id(SEARCH_EXCLUDE_INPUT)
+        .on_input(Msg::SearchExcludeInput)
+        .width(Length::Fill)
         .padding(Padding::from([4.0, 8.0]));
     let case_label = if state.search_case { "Aa ✓" } else { "Aa" };
-    let controls = row![
+    let controls = column![
         input,
-        setting_button(case_label, Msg::SearchToggleCase),
-        setting_button(
-            if state.search_replace_open {
-                "↔ ✓"
-            } else {
-                "↔"
-            },
-            Msg::SearchReplaceToggle
-        ),
-        setting_button("Cerca", Msg::SearchRun),
+        row![filter_input, exclude_input].spacing(4),
+        row![
+            setting_button(case_label, Msg::SearchToggleCase),
+            setting_button(
+                if state.search_replace_open {
+                    "↔ ✓"
+                } else {
+                    "↔"
+                },
+                Msg::SearchReplaceToggle
+            ),
+            setting_button("Cerca", Msg::SearchRun),
+        ]
+        .spacing(4),
     ]
     .spacing(4)
     .padding(Padding::from([4.0, 4.0]));
@@ -3228,6 +3422,11 @@ fn replace_overlay(state: &State) -> Element<'_, Msg> {
                 state.file_browser_root.display()
             ))
             .size(11),
+            text(format!(
+                "Filtro: {} · Escludi: {}",
+                state.search_filter, state.search_exclude
+            ))
+            .size(10),
             text("I documenti modificati non salvati vengono saltati.").size(10),
             row![
                 Space::new().width(Length::Fill),
@@ -3278,6 +3477,7 @@ fn spreadsheet_view(state: &State) -> Element<'_, Msg> {
         setting_button(";", Msg::SpreadsheetDelimiter(';')),
         setting_button("Tab", Msg::SpreadsheetDelimiter('\t')),
         setting_button("Salva", Msg::SpreadsheetSave),
+        setting_button("Salva come…", Msg::SpreadsheetSaveAs),
         setting_button("Importa", Msg::SpreadsheetImport),
     ]
     .spacing(4)
@@ -3752,6 +3952,16 @@ async fn save_as_dialog(name: String) -> Option<PathBuf> {
 async fn save_markdown_dialog(name: String) -> Option<PathBuf> {
     rfd::AsyncFileDialog::new()
         .add_filter("Markdown", &["md", "markdown"])
+        .set_file_name(name)
+        .save_file()
+        .await
+        .map(|handle| handle.path().to_path_buf())
+}
+
+async fn save_table_dialog(name: String) -> Option<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .add_filter("CSV", &["csv"])
+        .add_filter("TSV", &["tsv"])
         .set_file_name(name)
         .save_file()
         .await
@@ -4450,6 +4660,10 @@ fn status_view(state: &State) -> Element<'_, Msg> {
         .and_then(|tab| state.detections.get(&tab))
         .map(|detection| detection.label)
         .unwrap_or("UTF-8");
+    let language = tab
+        .and_then(|tab| state.documents.get(&tab))
+        .map(|editor| highlight_mode_label(editor.highlight_mode()))
+        .unwrap_or("Plain");
     let details = format!(
         "{lines} righe  ·  {bytes} byte  ·  {encoding}  ·  Ln {}, Col {}",
         line + 1,
@@ -4459,8 +4673,10 @@ fn status_view(state: &State) -> Element<'_, Msg> {
         row![
             text(&state.status).size(12),
             Space::new().width(Length::Fill),
+            setting_button(language, Msg::CycleHighlight),
             text(details).size(12),
         ]
+        .spacing(8)
         .padding(Padding::from([4.0, 12.0])),
     )
     .width(Length::Fill)
@@ -4655,4 +4871,44 @@ fn menu_column<'a>(
             ..Default::default()
         })
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn highlight_cycle_wraps_and_visits_the_languages() {
+        let first = HighlightMode::Plain;
+        let mut current = first;
+        let mut seen = vec![current];
+        for _ in 0..(3 + oxi_editor::languages::LANGUAGES.len()) {
+            current = next_highlight_mode(current);
+            seen.push(current);
+        }
+        assert_eq!(current, first);
+        assert_eq!(seen[1], HighlightMode::Latex);
+        assert_eq!(seen[2], HighlightMode::Markdown);
+        assert_eq!(
+            seen[3],
+            HighlightMode::Code(oxi_editor::languages::by_alias("go").unwrap())
+        );
+        assert_eq!(
+            seen[3 + oxi_editor::languages::LANGUAGES.len() - 1],
+            HighlightMode::Code(oxi_editor::languages::by_alias("toml").unwrap())
+        );
+    }
+
+    #[test]
+    fn highlight_labels_match_the_mode() {
+        assert_eq!(highlight_mode_label(HighlightMode::Plain), "Plain");
+        assert_eq!(highlight_mode_label(HighlightMode::Latex), "LaTeX");
+        assert_eq!(highlight_mode_label(HighlightMode::Markdown), "Markdown");
+        assert_eq!(
+            highlight_mode_label(HighlightMode::Code(
+                oxi_editor::languages::by_alias("rust").unwrap()
+            )),
+            "Rust"
+        );
+    }
 }

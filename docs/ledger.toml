@@ -38,9 +38,9 @@ source = ["editor/pygments_lexer.py", "editor/lexer_latex_custom.py", "crates/ox
 crate = "oxi-editor"
 state = "port"
 requirements = ["P2", "P5"]
-tests = ["crates/oxi-editor/src/highlight.rs", "crates/oxi-editor/examples/highlight_bench.rs"]
+tests = ["crates/oxi-editor/src/highlight.rs", "crates/oxi-editor/examples/highlight_bench.rs", "crates/oxi-desktop/src/main.rs"]
 divergences = ["DIV-018"]
-notes = "Finestra visibile soltanto: LaTeX riusa oxi-latex-lexer con checkpoint di stato (math/ambienti mantenuti anche dopo un salto); il codice riusa oxi-syntax partendo dall'ultima riga vuota entro 400 righe/64 KiB. Colori dal tema Dark 2.3.0. OBSSv2 45.177 righe: p99 0,15 ms/frame, cold 6 ms al salto di posizione."
+notes = "Finestra visibile soltanto: LaTeX riusa oxi-latex-lexer con checkpoint di stato (math/ambienti mantenuti anche dopo un salto); il codice riusa oxi-syntax partendo dall'ultima riga vuota entro 400 righe/64 KiB. Colori dai temi Dark/Light. OBSSv2 45.177 righe: p99 0,15 ms/frame, cold 6 ms al salto di posizione. Selettore/override lingua per file senza estensione: statusbar cliccabile e Ctrl+Alt+L."
 
 [[feature]]
 id = "ui.editor-view"
@@ -471,7 +471,7 @@ state = "port"
 requirements = ["C1", "P2"]
 tests = ["crates/oxi-desktop/src/main.rs"]
 divergences = []
-notes = "Pannello Find (Ctrl+Shift+F): query, case-sensitive, WalkOptions ricorsive con limite 4 MiB, matcher oxi-search, massimo 500 risultati; click su un risultato apre il file alla riga. Verificato su due file .tex."
+notes = "Pannello Find (Ctrl+Shift+F): query, case-sensitive, filtri glob ed esclusioni fnmatch separati da `;` (default `*.py;*.txt;*.md;*.tex`), WalkOptions ricorsive con limite 4 MiB, matcher oxi-search, massimo 500 risultati; click su un risultato apre il file alla riga. Test walker in oxi-search."
 
 [[feature]]
 id = "ui.replace"
@@ -483,7 +483,7 @@ state = "port"
 requirements = ["C1", "S1"]
 tests = ["crates/oxi-desktop/src/main.rs", "crates/oxi-regex/src/python_compat.rs"]
 divergences = []
-notes = "Pattern e replacement Python-compatibili (oxi-regex::sub), conferma modale, scrittura atomica con permessi preservati. I documenti aperti modificati vengono saltati e segnalati; dopo la sostituzione i documenti non modificati si ricaricano. Verificato su due .tex."
+notes = "Pattern e replacement Python-compatibili (oxi-regex::sub), filtri glob ed esclusioni come nella ricerca, conferma modale, scrittura atomica con permessi preservati. I documenti aperti modificati vengono saltati e segnalati; dopo la sostituzione i documenti non modificati si ricaricano. Verificato su due .tex."
 
 [[feature]]
 id = "ui.outline-project"
@@ -603,7 +603,7 @@ state = "port"
 requirements = ["C1"]
 tests = ["crates/oxi-desktop/src/main.rs"]
 divergences = []
-notes = "Albero ricorsivo con espansione/collasso, profondità massima 6, skip di .git/target/node_modules/venv; click su file apre, '..' cambia radice. Verificato espandendo crates/ nel repo."
+notes = "Albero ricorsivo con espansione/collasso, profondità massima 6, skip di .git/target/node_modules/venv; click su file apre, '..' cambia radice. I file inclusi dal progetto LaTeX attivo sono evidenziati con icona piena e sfondo distinto. Verificato espandendo crates/ nel repo e con test desktop."
 
 [[feature]]
 id = "plugin.rest"
@@ -721,7 +721,7 @@ source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-spreadsheet/src/lib.rs"]
 crate = "oxi-desktop"
 state = "port"
 requirements = ["C1"]
-tests = ["crates/oxi-spreadsheet/src/lib.rs"]
+tests = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
 divergences = []
 notes = "Tab Data nel pannello inferiore: griglia con numeri di riga, scroll verticale/orizzontale, cache per revisione; parser CSV/TSV di oxi-spreadsheet."
 
@@ -745,9 +745,9 @@ source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-spreadsheet/src/lib.rs"]
 crate = "oxi-desktop"
 state = "port"
 requirements = ["C1"]
-tests = ["crates/oxi-spreadsheet/src/lib.rs"]
+tests = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
 divergences = []
-notes = "Selezione cella, modifica valore, aggiunta/rimozione righe e colonne, cambio delimitatore, salvataggio nel buffer, import CSV/TSV con filtro. La tabella è sincronizzata col testo tramite commit; verificato a schermo."
+notes = "Selezione cella, modifica valore, aggiunta/rimozione righe e colonne, cambio delimitatore, salvataggio nel buffer, `Salva come…` CSV/TSV con delimitatore automatico, import CSV/TSV con filtro. La tabella è sincronizzata col testo tramite commit; verificato a schermo e con test desktop."
 
 [[feature]]
 id = "spreadsheet.import-xlsx"
@@ -757,7 +757,7 @@ source = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
 crate = "oxi-spreadsheet"
 state = "port"
 requirements = ["C1"]
-tests = ["crates/oxi-spreadsheet/src/lib.rs"]
+tests = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
 divergences = []
 notes = "calamine (Rust puro) legge il primo foglio e importa i valori salvati, non le formule; il foglio diventa un buffer CSV editabile. Fixture XLSX minimale nel repo; filtro Importa esteso a xlsx/xls/ods/xlsb."
 

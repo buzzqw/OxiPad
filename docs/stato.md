@@ -31,7 +31,7 @@ Ultimo lavoro completato e pushato:
 
 | Unità | Crate | Stato |
 |---|---|---|
-| Matcher Find in Files + walking/filtri | `oxi-search` | port, differenziale verde |
+| Matcher Find in Files + walking/filtri/esclusioni | `oxi-search` | port, differenziale verde |
 | Root/inclusi/magic comment LaTeX | `oxi-latex-project` | port, differenziale verde |
 | Classificatore label | `oxi-latex::labels` | port, differenziale verde |
 | Checker tabellare e TikZ | `oxi-latex::tabular`/`tikz` | port, 36 differenziali verdi |
@@ -55,7 +55,10 @@ Ultimo lavoro completato e pushato:
 | Plugin WASM | `oxi-plugin` | Ed25519, capability, fuel, ABI JSON v1, wasmi |
 | Plugin integrati | `oxi-plugin::builtin` | text tools + encrypt AEAD |
 | Preview Markdown/PDF | `oxi-pdf` + iced markdown | Markdown nativo, PDF con hayro |
-| Find in Files | `oxi-search` + desktop | pannello laterale, 500 risultati, click alla riga |
+| Find in Files | `oxi-search` + desktop | pannello laterale, filtri glob/esclusioni, 500 risultati, click alla riga |
+| Selettore lingua | `oxi-desktop` | statusbar cliccabile, `Ctrl+Alt+L`, 15 modalità |
+| File browser progetto | `oxi-desktop` | inclusi LaTeX evidenziati (icona piena + sfondo) |
+| Salvataggio foglio | `oxi-desktop` | `Salva come…` CSV/TSV dal pannello Data |
 | Replace globale | `oxi-regex` + desktop | conferma, scrittura atomica, dirty saltati |
 | Outline progetto | `oxi-latex-project` | sezioni da tutti gli inclusi, click al file |
 | Clipboard | desktop | Ctrl+C/X/V + cronologia nel pannello Clip |
@@ -840,3 +843,7 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | Apertura ODT come Markdown con `oxi-odf` (quick-xml): titoli, paragrafi, liste, tabelle; salvataggio solo `.md` con avviso. ODS continua a essere letto come tabella di valori. |
 | 2026-12-10 | Rimosso il packaging Python legacy (wheel, setup, AppImage/deb/Flatpak, installer Windows, workflow di release) e `tools/build_wheel.py`; aggiunti `pytest.ini` e `tools/install_native.sh` per l'oracolo. La build predefinita è solo Rust. |
 | 2026-12-10 | Aggiunto ODT→Markdown con `oxi-odf` (quick-xml) e ODS→valori; salvataggio vincolato `.md`/`.csv` con avviso. Actions disattivate su richiesta del maintainer. Handoff per altro computer in `docs/handoff.md`. |
+| 2026-12-10 | Find in Files: aggiunti filtri glob ed esclusioni `fnmatch` nel pannello Find (`Filtro`/`Escludi`, separati da `;`), applicati sia alla ricerca sia alla sostituzione globale; default filtro `*.py;*.txt;*.md;*.tex`. Walker `oxi-search` esteso con `exclude_filters` e 2 test, `oxi-search-py` allineato; `cargo check -p oxi-desktop` e clippy dei crate toccati verdi. |
+| 2026-12-10 | Selettore/override lingua nell'editor: indicatore cliccabile in statusbar e scorciatoia `Ctrl+Alt+L` per ciclare Plain/LaTeX/Markdown/12 linguaggi; ri-esportate le `languages` da `oxi-editor`, 2 test desktop e 28 test editor verdi. |
+| 2026-12-10 | File browser: gli inclusi del progetto LaTeX attivo sono evidenziati con icona piena e sfondo distinto; helper `active_latex_sources` condivisa con l'outline, path canonici nel campo `project_includes`. Test desktop verdi, clippy pulito. |
+| 2026-12-10 | Pannello Data: aggiunto `Salva come…` con filtro CSV/TSV; il delimitatore segue l'estensione scelta (TSV = tab, altrimenti virgola), percorso aggiornato e origine import rimossa prima del salvataggio. Test desktop verdi, clippy pulito. |

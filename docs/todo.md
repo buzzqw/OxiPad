@@ -59,7 +59,7 @@
 - [x] Codice: riusare `oxi-syntax` (11 lingue Rust di default).
 - [x] Mappa stile → colore tema; test differenziali contro i kernel già portati.
 - [ ] Verifica P2 reale: digitazione su 1 MB nel binario con timestamp del frame.
-- [ ] Selettore/override lingua per file senza estensione; tema chiaro.
+- [x] Selettore/override lingua per file senza estensione: indicatore cliccabile in statusbar e `Ctrl+Alt+L` (Plain → LaTeX → Markdown → 12 lingue); tema chiaro già presente.
 
 ### 2. Pannelli e flusso di lavoro
 - [x] File browser e apertura/cartella di progetto.
@@ -68,8 +68,8 @@
 - [x] Terminale e preview come pannelli separati.
 - [x] Layout con sidebar e pannello inferiore persistente.
 - [x] Dock/resize col mouse; outline con inclusi.
-- [ ] Albero di progetto con inclusi LaTeX evidenziati.
-- [ ] Filtri di Find in Files (glob, esclusi) e sostituzione per file.
+- [x] Albero di progetto con inclusi LaTeX evidenziati: nel file browser i file del progetto attivo hanno icona piena e sfondo distinto.
+- [x] Filtri di Find in Files (glob, esclusi) e sostituzione per file: campi `Filtro`/`Escludi` nel pannello Find, pattern `fnmatch` separati da `;`, applicati sia alla ricerca sia alla sostituzione globale.
 - [x] Renderer Markdown/PDF nel preview.
 - [ ] SyncTeX (avanti/indietro sorgente↔PDF).
 
@@ -86,7 +86,7 @@
 - [x] Primi plugin integrati Rust dietro la stessa interfaccia.
 - [x] Pannello Plugins con comandi su selezione e prompt password.
 - [x] Git, hex viewer, compare, formatter, text tools, encrypt, REST, websearch.
-- [ ] Salvataggio con nome/filtro dal pannello Data (oggi il Save As normale).
+- [x] Salvataggio con nome/filtro dal pannello Data: `Salva come…` CSV/TSV con delimitatore automatico.
 - [ ] **Riattivare GitHub Actions** dopo il 2026-12-31 (ora `enabled=false`,
       workflow `tests` in `disabled_manually` per minuti CI esauriti).
 - [ ] API ABI 2 per fs/net/process con sandbox dei path e rete off.

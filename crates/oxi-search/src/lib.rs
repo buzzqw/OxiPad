@@ -212,6 +212,8 @@ pub const SKIP_SEARCH_DIRS: &[&str] = &[
 pub struct WalkOptions {
     /// `fnmatch` patterns applied to the file name; empty accepts everything.
     pub filters: Vec<String>,
+    /// `fnmatch` patterns that reject a file even when `filters` accepts it.
+    pub exclude_filters: Vec<String>,
     /// Descend into subdirectories.
     pub recurse: bool,
     /// Skip files larger than this many bytes.
@@ -266,6 +268,14 @@ impl Walker {
                             && !self.options.filters.iter().any(|pattern| {
                                 fnmatch(pattern, &name, self.options.case_insensitive)
                             })
+                        {
+                            continue;
+                        }
+                        if self
+                            .options
+                            .exclude_filters
+                            .iter()
+                            .any(|pattern| fnmatch(pattern, &name, self.options.case_insensitive))
                         {
                             continue;
                         }
@@ -541,6 +551,36 @@ mod walker_fs_tests {
             ..WalkOptions::default()
         };
         assert_eq!(names(&tree.0, options), vec!["a.tex", "sub/d.tex"]);
+    }
+
+    #[test]
+    fn walker_excludes_names_after_the_include_filter() {
+        let tree = TempTree::new();
+        tree.write("main.tex", "a");
+        tree.write("draft.tex", "b");
+        tree.write("main.log", "c");
+        tree.write("sub/draft.tex", "d");
+        let options = WalkOptions {
+            filters: vec!["*.tex".into()],
+            exclude_filters: vec!["draft*".into()],
+            recurse: true,
+            ..WalkOptions::default()
+        };
+        assert_eq!(names(&tree.0, options), vec!["main.tex"]);
+    }
+
+    #[test]
+    fn walker_excludes_work_without_include_filters() {
+        let tree = TempTree::new();
+        tree.write("keep.txt", "a");
+        tree.write("skip.tmp", "b");
+        tree.write("sub/keep.txt", "c");
+        let options = WalkOptions {
+            exclude_filters: vec!["*.tmp".into()],
+            recurse: true,
+            ..WalkOptions::default()
+        };
+        assert_eq!(names(&tree.0, options), vec!["keep.txt", "sub/keep.txt"]);
     }
 
     #[test]

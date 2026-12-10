@@ -37,6 +37,8 @@ pub use editor::{
 };
 #[cfg(feature = "highlight")]
 pub use highlight::{HighlightClass, HighlightMode, HighlightSpan, StyledRun};
+#[cfg(feature = "highlight")]
+pub use oxi_syntax::languages;
 pub use oxi_text::{BufferError, ByteOffset, TextBuffer};
 #[cfg(feature = "view")]
 pub use view::{Palette, key_input};

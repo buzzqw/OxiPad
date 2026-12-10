@@ -60,6 +60,7 @@ impl PyWalker {
                 base,
                 WalkOptions {
                     filters,
+                    exclude_filters: Vec::new(),
                     recurse,
                     max_size,
                     case_insensitive,
