@@ -145,7 +145,7 @@ Il loro lavoro è in `~/Progetti/oxipad-lavoro-parziale/`:
 
 Ogni patch è un diff **rispetto alla base** (working tree attuale =
 `base.patch` + `untracked.tar` sopra il commit in `HEAD`). Le copie di lavoro
-complete restano anche in `.claude/worktrees/agent-*` (stesso contenuto).
+complete restano anche in `.claude/worktrees/agent-* (se la cartella è stata rinominata in ~/Progetti/OxiPad, i worktree vanno ricollegati con `git worktree repair`)` (stesso contenuto).
 Istruzioni date ai subagenti: `BRIEF.md` nella stessa cartella (architettura,
 regole, consegna) — riusabile.
 

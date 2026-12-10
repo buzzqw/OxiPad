@@ -6,8 +6,8 @@
 ## 1. Ottenere il codice
 
 ```bash
-git clone https://github.com/buzzqw/NotePadPQv2.git
-cd NotePadPQv2
+git clone https://github.com/buzzqw/OxiPad.git
+cd OxiPad
 git log -1 --oneline          # deve essere l'ultimo commit su master
 ```
 
@@ -61,13 +61,13 @@ Le Actions sono **disattivate** su richiesta del maintainer fino a fine mese
 
 ```bash
 gh workflow list --all                 # tests -> disabled_manually
-gh api repos/buzzqw/NotePadPQv2/actions/permissions   # enabled=false
+gh api repos/buzzqw/OxiPad/actions/permissions   # enabled=false
 ```
 
 Per riattivare dopo il 2026-12-31:
 
 ```bash
-gh api -X PUT repos/buzzqw/NotePadPQv2/actions/permissions -F enabled=true
+gh api -X PUT repos/buzzqw/OxiPad/actions/permissions -F enabled=true
 gh workflow enable tests.yml
 ```
 
