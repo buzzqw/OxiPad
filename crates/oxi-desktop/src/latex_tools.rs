@@ -1,0 +1,1637 @@
+//! Strumenti LaTeX senza interfaccia: tabelle, citazioni, BibTeX, ricette e
+//! toolchain.
+//!
+//! Le operazioni sulle tabelle lavorano su una singola regione del documento e
+//! restituiscono un [`TableEdit`] (un passo di annullamento), come le
+//! operazioni di `textops`. Il parser riconosce `&`, `\\`, `\hline`,
+//! `\midrule` e `\multicolumn`.
+//!
+//! I comandi esterni (ChkTeX, lacheck, latexindent, tex-fmt) girano su un file
+//! temporaneo e non leggono mai dati utente.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Ambienti tabella riconosciuti (come `editor/table_editor.py`).
+pub const TABULAR_ENVS: &[&str] = &[
+    "tabular",
+    "tabular*",
+    "tabularx",
+    "tabulary",
+    "array",
+    "longtable",
+    "supertabular",
+    "xltabular",
+    "tblr",
+    "longtblr",
+    "talltblr",
+];
+
+const COL_CHARS: &[u8] = b"lcrpmbLCRXJQYS";
+const TBLR_ENVS: &[&str] = &["tblr", "longtblr", "talltblr"];
+
+/// Operazione richiesta dal menu «Modifica tabelle».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableOp {
+    RowAbove,
+    RowBelow,
+    ColumnLeft,
+    ColumnRight,
+    DeleteRow,
+    DeleteColumn,
+}
+
+impl TableOp {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RowAbove => "Inserisci riga sopra",
+            Self::RowBelow => "Inserisci riga sotto",
+            Self::ColumnLeft => "Inserisci colonna sinistra",
+            Self::ColumnRight => "Inserisci colonna destra",
+            Self::DeleteRow => "Elimina riga",
+            Self::DeleteColumn => "Elimina colonna",
+        }
+    }
+}
+
+/// Strumento ausiliario di indici e glossari.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuxTool {
+    MakeIndex,
+    MakeGlossaries,
+    Nomencl,
+}
+
+impl AuxTool {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MakeIndex => "Esegui makeindex",
+            Self::MakeGlossaries => "Esegui makeglossaries",
+            Self::Nomencl => "Esegui nomencl",
+        }
+    }
+
+    #[must_use]
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::MakeIndex => "makeindex",
+            Self::MakeGlossaries => "makeglossaries",
+            Self::Nomencl => "nomencl",
+        }
+    }
+}
+
+/// Tabella riconosciuta attorno al cursore.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableInfo {
+    pub begin_line: usize,
+    pub end_line: usize,
+    pub env: String,
+    pub col_spec: String,
+    /// Offset di byte della specifica dentro la riga `\begin`.
+    pub spec_start: usize,
+    pub spec_end: usize,
+    pub col_count: usize,
+    pub cursor_line: usize,
+    pub cursor_col: usize,
+}
+
+/// Sostituzione di un'intera tabella (un solo passo di annullamento).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableEdit {
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
+    pub selection: (usize, usize),
+}
+
+fn line_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    for (index, byte) in text.bytes().enumerate() {
+        if byte == b'\n' {
+            starts.push(index + 1);
+        }
+    }
+    starts
+}
+
+fn lines_of(text: &str) -> Vec<&str> {
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect()
+}
+
+fn line_of_offset(text: &str, offset: usize) -> usize {
+    let starts = line_starts(text);
+    starts
+        .partition_point(|&start| start <= offset)
+        .saturating_sub(1)
+}
+
+fn group_end(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.get(start) != Some(&b'{') {
+        return None;
+    }
+    let mut depth = 1usize;
+    let mut index = start + 1;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            b'{' => {
+                depth += 1;
+                index += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                index += 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+fn group_at(text: &str, start: usize) -> Option<(String, usize)> {
+    let end = group_end(text, start)?;
+    Some((text[start + 1..end - 1].to_string(), end))
+}
+
+fn environment_name(line: &str, command: &str) -> Option<String> {
+    let found = line.find(command)?;
+    let rest = &line[found + command.len()..];
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix('{')?;
+    let end = rest.find('}')?;
+    Some(rest[..end].to_string())
+}
+
+fn column_token_starts(spec: &str) -> Vec<usize> {
+    let bytes = spec.as_bytes();
+    let mut out = Vec::new();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => {
+                index += 1;
+                while index < bytes.len()
+                    && (bytes[index].is_ascii_alphabetic() || bytes[index] == b'@')
+                {
+                    index += 1;
+                }
+            }
+            b'*' => {
+                let mut cursor = index + 1;
+                while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                    cursor += 1;
+                }
+                let Some((number, after_number)) = group_at(spec, cursor) else {
+                    index += 1;
+                    continue;
+                };
+                let mut next = after_number;
+                while next < bytes.len() && bytes[next].is_ascii_whitespace() {
+                    next += 1;
+                }
+                if let Some((repeated, after_repeated)) = group_at(spec, next) {
+                    let repeat = number.trim().parse::<usize>().unwrap_or(0);
+                    let inner = column_token_starts(&repeated);
+                    for _ in 0..repeat {
+                        for position in &inner {
+                            out.push(index + 1 + position);
+                        }
+                    }
+                    index = after_repeated;
+                } else {
+                    index = after_number;
+                }
+            }
+            byte if COL_CHARS.contains(&byte) => {
+                out.push(index);
+                index += 1;
+                if matches!(byte, b'p' | b'm' | b'b') && bytes.get(index) == Some(&b'{') {
+                    index = group_end(spec, index).unwrap_or(index);
+                } else if bytes.get(index) == Some(&b'[')
+                    && let Some(close) = spec[index..].find(']')
+                {
+                    index += close + 1;
+                }
+            }
+            b'>' | b'<' | b'!' | b'@' if bytes.get(index + 1) == Some(&b'{') => {
+                index = group_end(spec, index + 1).unwrap_or(index + 1);
+            }
+            _ => index += 1,
+        }
+    }
+    out
+}
+
+fn column_token_end(spec: &str, index: usize) -> usize {
+    let bytes = spec.as_bytes();
+    let mut end = index + 1;
+    if matches!(bytes[index], b'p' | b'm' | b'b') && bytes.get(end) == Some(&b'{') {
+        end = group_end(spec, end).unwrap_or(end);
+    }
+    if bytes.get(end) == Some(&b'[')
+        && let Some(close) = spec[end..].find(']')
+    {
+        end += close + 1;
+    }
+    end
+}
+
+fn top_level_ampersands(row: &str) -> Vec<usize> {
+    let bytes = row.as_bytes();
+    let mut positions = Vec::new();
+    let mut depth = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            b'{' => {
+                depth += 1;
+                index += 1;
+            }
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                index += 1;
+            }
+            b'&' if depth == 0 => {
+                positions.push(index);
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    positions
+}
+
+fn split_cells(content: &str) -> Vec<String> {
+    let mut cells = Vec::new();
+    let mut previous = 0usize;
+    for position in top_level_ampersands(content) {
+        cells.push(content[previous..position].to_string());
+        previous = position + 1;
+    }
+    cells.push(content[previous..].to_string());
+    cells
+}
+
+fn row_terminator(row: &str) -> Option<usize> {
+    let bytes = row.as_bytes();
+    let mut depth = 0usize;
+    let mut index = 0usize;
+    while index + 1 < bytes.len() {
+        match bytes[index] {
+            b'\\' => {
+                if bytes[index + 1] == b'\\' && depth == 0 {
+                    return Some(index);
+                }
+                index += 2;
+            }
+            b'{' => {
+                depth += 1;
+                index += 1;
+            }
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+fn split_row(row: &str) -> (&str, &str) {
+    match row_terminator(row) {
+        Some(index) => (&row[..index], &row[index..]),
+        None => (row, ""),
+    }
+}
+
+fn is_rule(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    const RULES: &[&str] = &[
+        "\\hline",
+        "\\toprule",
+        "\\midrule",
+        "\\bottomrule",
+        "\\cline",
+        "\\cmidrule",
+        "\\addlinespace",
+    ];
+    RULES.iter().any(|rule| trimmed.starts_with(rule))
+}
+
+fn is_data_row(line: &str) -> bool {
+    let trimmed = line.trim();
+    !trimmed.is_empty()
+        && !trimmed.starts_with('%')
+        && !is_rule(trimmed)
+        && !trimmed.starts_with("\\begin{")
+        && !trimmed.starts_with("\\end{")
+}
+
+/// Trova la tabular attorno al cursore (offset di byte).
+#[must_use]
+pub fn detect_table(text: &str, cursor: usize) -> Option<TableInfo> {
+    let lines = lines_of(text);
+    if lines.is_empty() {
+        return None;
+    }
+    let starts = line_starts(text);
+    let cursor_line = line_of_offset(text, cursor).min(lines.len() - 1);
+
+    let mut begin = None;
+    for (row, line) in lines.iter().enumerate().take(cursor_line + 1).rev() {
+        if let Some(env) = environment_name(line, "\\begin")
+            && TABULAR_ENVS.contains(&env.as_str())
+        {
+            begin = Some((row, env));
+            break;
+        }
+        if row < cursor_line
+            && environment_name(line, "\\end")
+                .is_some_and(|env| TABULAR_ENVS.contains(&env.as_str()))
+        {
+            return None;
+        }
+    }
+    let (begin_line, env) = begin?;
+
+    let mut end_line = None;
+    for (row, line) in lines.iter().enumerate().skip(cursor_line) {
+        if environment_name(line, "\\end").as_deref() == Some(env.as_str()) {
+            end_line = Some(row);
+            break;
+        }
+    }
+    let end_line = end_line?;
+
+    let (col_spec, spec_start, spec_end) = extract_col_spec(lines[begin_line], &env)?;
+    let col_count = oxi_latex::tabular::count_tabular_cols(&col_spec);
+    let prefix = &lines[cursor_line][..cursor
+        .saturating_sub(starts[cursor_line])
+        .min(lines[cursor_line].len())];
+    let prefix_chars = prefix.chars().count();
+    let separators = oxi_latex::tabular::separator_positions(prefix);
+    let cursor_col = separators
+        .iter()
+        .filter(|&&position| position < prefix_chars)
+        .count()
+        .min(col_count.saturating_sub(1));
+
+    Some(TableInfo {
+        begin_line,
+        end_line,
+        env,
+        col_spec,
+        spec_start,
+        spec_end,
+        col_count,
+        cursor_line,
+        cursor_col,
+    })
+}
+
+fn extract_col_spec(line: &str, env: &str) -> Option<(String, usize, usize)> {
+    if TBLR_ENVS.contains(&env) {
+        let found = line.find("colspec")?;
+        let after = &line[found + "colspec".len()..];
+        let equals = after.find('=')?;
+        let mut start = found + "colspec".len() + equals + 1;
+        let bytes = line.as_bytes();
+        while start < bytes.len() && bytes[start].is_ascii_whitespace() {
+            start += 1;
+        }
+        let end = group_end(line, start)?;
+        return Some((line[start + 1..end - 1].to_string(), start + 1, end - 1));
+    }
+
+    let bytes = line.as_bytes();
+    let mut index = 0usize;
+    let mut candidates = Vec::new();
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            b'{' => {
+                let Some(end) = group_end(line, index) else {
+                    break;
+                };
+                let content = &line[index + 1..end - 1];
+                if content.bytes().any(|byte| COL_CHARS.contains(&byte))
+                    && !oxi_latex::tabular::looks_like_length(content)
+                {
+                    candidates.push((content.to_string(), index + 1, end - 1));
+                }
+                index = end;
+            }
+            _ => index += 1,
+        }
+    }
+    candidates.pop()
+}
+
+fn table_region(text: &str, info: &TableInfo) -> (usize, usize, Vec<String>, String) {
+    let starts = line_starts(text);
+    let lines = lines_of(text);
+    let start = starts[info.begin_line];
+    let end = if info.end_line + 1 < starts.len() {
+        starts[info.end_line + 1]
+    } else {
+        text.len()
+    };
+    let region = &text[start..end];
+    let newline = if region.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let body = lines[info.begin_line..=info.end_line]
+        .iter()
+        .map(|line| (*line).to_string())
+        .collect();
+    (start, end, body, newline.to_string())
+}
+
+/// Applica una modifica alla tabella attorno al cursore.
+///
+/// Restituisce `Err` con il messaggio da mostrare nella statusbar quando il
+/// cursore non è in una tabella o l'operazione non è possibile (riga di
+/// separazione, ultima colonna).
+pub fn table_edit(text: &str, cursor: usize, op: TableOp) -> Result<TableEdit, String> {
+    let info = detect_table(text, cursor)
+        .ok_or_else(|| "Posiziona il cursore all'interno di una tabella".to_string())?;
+    let not_possible = || "Operazione non possibile su questa tabella".to_string();
+    let (start, end, mut body, newline) = table_region(text, &info);
+    let local_cursor = info.cursor_line - info.begin_line;
+
+    match op {
+        TableOp::RowAbove | TableOp::RowBelow => {
+            let target = if is_data_row(&body[local_cursor]) {
+                local_cursor
+            } else {
+                (0..body.len())
+                    .filter(|&row| is_data_row(&body[row]))
+                    .min_by_key(|&row| {
+                        if op == TableOp::RowBelow {
+                            row.saturating_sub(local_cursor)
+                        } else {
+                            local_cursor.saturating_sub(row)
+                        }
+                    })
+                    .ok_or_else(not_possible)?
+            };
+            let indent: String = body[target]
+                .chars()
+                .take_while(|c| c.is_whitespace())
+                .collect();
+            let cells = vec![""; info.col_count].join(" & ");
+            let new_row = format!("{indent}{cells} \\\\");
+            let at = if op == TableOp::RowBelow {
+                target + 1
+            } else {
+                target
+            };
+            body.insert(at, new_row);
+        }
+        TableOp::DeleteRow => {
+            if !is_data_row(&body[local_cursor]) {
+                return Err(not_possible());
+            }
+            body.remove(local_cursor);
+        }
+        TableOp::ColumnLeft | TableOp::ColumnRight | TableOp::DeleteColumn => {
+            let insert_pos = match op {
+                TableOp::ColumnLeft => info.cursor_col,
+                TableOp::ColumnRight => info.cursor_col + 1,
+                _ => info.cursor_col,
+            };
+            if op == TableOp::DeleteColumn && info.col_count <= 1 {
+                return Err("Impossibile eliminare l'unica colonna".to_string());
+            }
+            let begin = &body[0];
+            let new_spec = if op == TableOp::DeleteColumn {
+                remove_column(&info.col_spec, insert_pos)
+            } else {
+                insert_column(&info.col_spec, insert_pos)
+            };
+            body[0] = format!(
+                "{}{}{}",
+                &begin[..info.spec_start],
+                new_spec,
+                &begin[info.spec_end..]
+            );
+            for row in 1..body.len().saturating_sub(1) {
+                if !is_data_row(&body[row]) {
+                    continue;
+                }
+                let (content, suffix) = split_row(&body[row]);
+                let mut cells = split_cells(content);
+                match op {
+                    TableOp::DeleteColumn => delete_cell(&mut cells, insert_pos),
+                    _ => insert_cell(&mut cells, insert_pos),
+                }
+                body[row] = format!("{}{suffix}", cells.join("&"));
+            }
+        }
+    }
+
+    let mut replacement = body.join(&newline);
+    if text[start..end].ends_with('\n') {
+        replacement.push_str(&newline);
+    }
+    Ok(TableEdit {
+        start,
+        end,
+        text: replacement,
+        selection: (start, start),
+    })
+}
+
+fn insert_column(spec: &str, position: usize) -> String {
+    let starts = column_token_starts(spec);
+    let at = starts.get(position).copied().unwrap_or(spec.len());
+    format!("{}c{}", &spec[..at], &spec[at..])
+}
+
+fn remove_column(spec: &str, position: usize) -> String {
+    let starts = column_token_starts(spec);
+    let Some(&at) = starts.get(position) else {
+        return spec.to_string();
+    };
+    let token_end = column_token_end(spec, at);
+    let mut out = format!("{}{}", &spec[..at], &spec[token_end..]);
+    if let Some(byte) = out.as_bytes().get(at) {
+        if *byte == b'|' {
+            out.remove(at);
+        } else if at > 0 && out.as_bytes().get(at - 1) == Some(&b'|') {
+            out.remove(at - 1);
+        }
+    }
+    out
+}
+
+struct Multicolumn {
+    count: usize,
+    start: usize,
+    count_start: usize,
+    count_end: usize,
+    content_start: usize,
+    content_end: usize,
+}
+
+fn multicolumn(cell: &str) -> Option<Multicolumn> {
+    let found = cell.find("\\multicolumn")?;
+    let mut cursor = found + "\\multicolumn".len();
+    let bytes = cell.as_bytes();
+    while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+        cursor += 1;
+    }
+    let (number, after_number) = group_at(cell, cursor)?;
+    let count = number.trim().parse::<usize>().ok()?;
+    let mut next = after_number;
+    while next < bytes.len() && bytes[next].is_ascii_whitespace() {
+        next += 1;
+    }
+    let (_, after_align) = group_at(cell, next)?;
+    let mut content = after_align;
+    while content < bytes.len() && bytes[content].is_ascii_whitespace() {
+        content += 1;
+    }
+    let (_, after_content) = group_at(cell, content)?;
+    Some(Multicolumn {
+        count,
+        start: found,
+        count_start: cursor + 1,
+        count_end: after_number - 1,
+        content_start: content + 1,
+        content_end: after_content - 1,
+    })
+}
+
+fn set_multicolumn_count(cell: &str, column: &Multicolumn, count: usize) -> String {
+    format!(
+        "{}{}{}",
+        &cell[..column.count_start],
+        count,
+        &cell[column.count_end..]
+    )
+}
+
+fn insert_cell(cells: &mut Vec<String>, position: usize) {
+    let mut visual = 0usize;
+    for index in 0..cells.len() {
+        let span = multicolumn(&cells[index]).map_or(1, |column| column.count);
+        if position < visual + span {
+            if span > 1 {
+                let column = multicolumn(&cells[index]).expect("span > 1");
+                cells[index] = set_multicolumn_count(&cells[index], &column, span + 1);
+            } else {
+                cells.insert(index, " ".to_string());
+            }
+            return;
+        }
+        visual += span;
+    }
+    cells.push(" ".to_string());
+}
+
+fn delete_cell(cells: &mut Vec<String>, position: usize) {
+    let mut visual = 0usize;
+    for index in 0..cells.len() {
+        let Some(column) = multicolumn(&cells[index]) else {
+            if position == visual {
+                cells.remove(index);
+                return;
+            }
+            visual += 1;
+            continue;
+        };
+        let span = column.count;
+        if position < visual + span {
+            if span > 1 {
+                if span == 2 {
+                    cells[index] = format!(
+                        "{}{}{}",
+                        &cells[index][..column.start],
+                        &cells[index][column.content_start..column.content_end],
+                        &cells[index][column.content_end + 1..]
+                    );
+                } else {
+                    cells[index] = set_multicolumn_count(&cells[index], &column, span - 1);
+                }
+            } else {
+                cells.remove(index);
+            }
+            return;
+        }
+        visual += span;
+    }
+}
+
+/// Riferimenti `.bib` dichiarati nel documento (`\bibliography`, `\addbibresource`).
+#[must_use]
+pub fn bibliography_references(tex: &str) -> Vec<String> {
+    let mut references = Vec::new();
+    for command in ["\\bibliography", "\\addbibresource"] {
+        let mut from = 0usize;
+        while let Some(found) = tex[from..].find(command) {
+            let start = from + found + command.len();
+            let rest = tex[start..].trim_start();
+            if let Some(inner) = rest.strip_prefix('{').and_then(|tail| tail.split_once('}')) {
+                for name in inner.0.split(',') {
+                    let name = name.trim();
+                    if !name.is_empty() {
+                        references.push(name.to_string());
+                    }
+                }
+            }
+            from = start;
+        }
+    }
+    references
+}
+
+/// File `.bib` esistenti per un progetto, partendo dai suoi sorgenti.
+///
+/// `sources` contiene `(percorso, testo)` di ogni sorgente LaTeX; se non ci
+/// sono riferimenti espliciti si cercano i `.bib` nella cartella del primo
+/// sorgente.
+#[must_use]
+pub fn bib_files_from_sources(
+    sources: &[(PathBuf, String)],
+    fallback_dir: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for (path, text) in sources {
+        let directory = path.parent().unwrap_or_else(|| Path::new("."));
+        for reference in bibliography_references(text) {
+            let candidate = directory.join(&reference);
+            let candidates = [
+                candidate.clone(),
+                if candidate.extension().is_some() {
+                    candidate.clone()
+                } else {
+                    candidate.with_extension("bib")
+                },
+                directory.join(format!("{reference}.bib")),
+            ];
+            if let Some(found) = candidates.into_iter().find(|path| path.is_file()) {
+                let canonical = found.canonicalize().unwrap_or(found);
+                if !files.contains(&canonical) {
+                    files.push(canonical);
+                }
+            }
+        }
+    }
+    if files.is_empty()
+        && let Some(directory) = fallback_dir
+        && let Ok(read) = std::fs::read_dir(directory)
+    {
+        let mut found: Vec<PathBuf> = read
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("bib"))
+            })
+            .collect();
+        found.sort();
+        files.extend(found);
+    }
+    files
+}
+
+/// Voce mostrata dal selettore «Scegli citazione».
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CitationEntry {
+    pub key: String,
+    pub author: String,
+    pub year: String,
+    pub title: String,
+}
+
+impl CitationEntry {
+    #[must_use]
+    pub fn label(&self) -> String {
+        let annotation = [self.author.as_str(), self.year.as_str()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if annotation.is_empty() {
+            self.key.clone()
+        } else {
+            format!("{}  [{annotation}]", self.key)
+        }
+    }
+}
+
+/// Chiavi e metadati di una bibliografia BibTeX.
+#[must_use]
+pub fn citations_from_bib(text: &str) -> Vec<CitationEntry> {
+    let uncommented = oxi_bibtex::strip_bib_comments(text);
+    let mut entries: Vec<CitationEntry> = oxi_bibtex::parse_bibtex_entries(&uncommented)
+        .into_iter()
+        .map(|(key, entry)| CitationEntry {
+            key,
+            author: entry.author,
+            year: entry.year,
+            title: entry.title,
+        })
+        .collect();
+    entries.sort_by_key(|a| a.key.to_lowercase());
+    entries
+}
+
+/// Inserisce `\cite{key}` alla selezione, completando un `\cite{` parziale.
+#[must_use]
+pub fn citation_edit(text: &str, selection: (usize, usize), key: &str) -> TableEdit {
+    let (anchor, head) = (selection.0.min(selection.1), selection.0.max(selection.1));
+    let line_start = text[..anchor].rfind('\n').map_or(0, |index| index + 1);
+    let prefix = &text[line_start..anchor];
+    if let Some(open) = prefix.rfind('{') {
+        let command = prefix[..open].trim_end();
+        let is_cite = command.contains("\\cite")
+            || command.contains("\\parencite")
+            || command.contains("\\textcite")
+            || command.contains("\\footcite")
+            || command.contains("\\autocite")
+            || command.contains("\\supercite");
+        if is_cite && !prefix[open..].contains('}') {
+            let mut end = head;
+            let closing = text[end..].starts_with('}');
+            if closing {
+                end += 1;
+            }
+            let replacement = if closing {
+                key.to_string()
+            } else {
+                format!("{key}}}")
+            };
+            return TableEdit {
+                start: open + 1,
+                end,
+                text: replacement,
+                selection: (open + 1 + key.len(), open + 1 + key.len()),
+            };
+        }
+    }
+    let citation = format!("\\cite{{{key}}}");
+    TableEdit {
+        start: anchor,
+        end: head,
+        text: citation.clone(),
+        selection: (anchor + citation.len(), anchor + citation.len()),
+    }
+}
+
+/// Tipi di voce del BibTeX Wizard (campi obbligatori come NotePadPQ).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BibType {
+    pub kind: &'static str,
+    pub label: &'static str,
+    pub required: &'static [&'static str],
+}
+
+/// Tipi di voce proposti dal wizard.
+pub const BIB_TYPES: &[BibType] = &[
+    BibType {
+        kind: "article",
+        label: "Article — rivista scientifica",
+        required: &["author", "title", "journal", "year"],
+    },
+    BibType {
+        kind: "book",
+        label: "Book — libro",
+        required: &["author", "title", "publisher", "year"],
+    },
+    BibType {
+        kind: "inproceedings",
+        label: "InProceedings — conferenza",
+        required: &["author", "title", "booktitle", "year"],
+    },
+    BibType {
+        kind: "incollection",
+        label: "InCollection — capitolo in libro",
+        required: &["author", "title", "booktitle", "publisher", "year"],
+    },
+    BibType {
+        kind: "inbook",
+        label: "InBook — sezione di libro",
+        required: &["author", "title", "chapter", "publisher", "year"],
+    },
+    BibType {
+        kind: "proceedings",
+        label: "Proceedings — atti",
+        required: &["title", "year"],
+    },
+    BibType {
+        kind: "phdthesis",
+        label: "PhD Thesis — tesi di dottorato",
+        required: &["author", "title", "school", "year"],
+    },
+    BibType {
+        kind: "mastersthesis",
+        label: "Masters Thesis — tesi magistrale",
+        required: &["author", "title", "school", "year"],
+    },
+    BibType {
+        kind: "techreport",
+        label: "Tech Report — rapporto tecnico",
+        required: &["author", "title", "institution", "year"],
+    },
+    BibType {
+        kind: "misc",
+        label: "Misc — generico",
+        required: &[],
+    },
+    BibType {
+        kind: "unpublished",
+        label: "Unpublished — non pubblicato",
+        required: &["author", "title", "note"],
+    },
+    BibType {
+        kind: "manual",
+        label: "Manual — manuale tecnico",
+        required: &["title"],
+    },
+    BibType {
+        kind: "online",
+        label: "Online — risorsa web (biblatex)",
+        required: &["author", "title", "url", "urldate"],
+    },
+];
+
+/// Campi raccolti dal wizard, in ordine di richiesta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BibWizardDraft {
+    pub kind: &'static str,
+    pub fields: Vec<&'static str>,
+    pub values: Vec<String>,
+    pub index: usize,
+}
+
+impl BibWizardDraft {
+    #[must_use]
+    pub fn new(kind: &'static str, required: &'static [&'static str]) -> Self {
+        let mut fields = vec!["key"];
+        fields.extend_from_slice(required);
+        Self {
+            kind,
+            values: vec![String::new(); fields.len()],
+            fields,
+            index: 0,
+        }
+    }
+
+    #[must_use]
+    pub fn current(&self) -> Option<&'static str> {
+        self.fields.get(self.index).copied()
+    }
+
+    pub fn take_value(&mut self, value: String) {
+        if let Some(slot) = self.values.get_mut(self.index) {
+            *slot = value.trim().to_string();
+        }
+        self.index += 1;
+    }
+
+    #[must_use]
+    pub fn done(&self) -> bool {
+        self.index >= self.fields.len()
+    }
+
+    /// Rendering BibTeX, con i campi vuoti omessi.
+    #[must_use]
+    pub fn render(&self) -> String {
+        let key = self
+            .values
+            .first()
+            .filter(|key| !key.is_empty())
+            .cloned()
+            .unwrap_or_else(|| format!("{}Key", self.kind));
+        let mut lines = vec![format!("@{}{{{key},", self.kind)];
+        for (field, value) in self.fields.iter().zip(&self.values).skip(1) {
+            if value.is_empty() {
+                continue;
+            }
+            lines.push(format!(
+                "  {field:<14} = {{{}}},",
+                escape_bib_value(&escape_latex(value))
+            ));
+        }
+        lines.push("}".to_string());
+        lines.join("\n")
+    }
+}
+
+/// Escape minimo dei valori BibTeX: protegge le graffe non bilanciate.
+#[must_use]
+pub fn escape_bib_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut depth = 0i32;
+    for character in value.chars() {
+        match character {
+            '{' => {
+                depth += 1;
+                out.push(character);
+            }
+            '}' if depth > 0 => {
+                depth -= 1;
+                out.push(character);
+            }
+            '}' => out.push_str("\\}"),
+            _ => out.push(character),
+        }
+    }
+    for _ in 0..depth.max(0) {
+        out.push('}');
+    }
+    out
+}
+
+/// Escape dei caratteri speciali LaTeX (per testo proveniente dall'utente).
+#[must_use]
+pub fn escape_latex(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => out.push_str("\\&"),
+            '%' => out.push_str("\\%"),
+            '$' => out.push_str("\\$"),
+            '#' => out.push_str("\\#"),
+            '_' => out.push_str("\\_"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            '~' => out.push_str("\\textasciitilde{}"),
+            '^' => out.push_str("\\textasciicircum{}"),
+            '\\' => out.push_str("\\textbackslash{}"),
+            _ => out.push(character),
+        }
+    }
+    out
+}
+
+/// Snippet dell'assistente tabelle/equazioni/ambienti.
+pub const WIZARD_TEMPLATES: &[(&str, &str, usize)] = &[
+    (
+        "Tabella 3×3 con booktabs",
+        "\\begin{table}[htbp]\n    \\centering\n    \\caption{}\n    \\label{tab:}\n    \\begin{tabular}{lll}\n        \\toprule\n        Intestazione 1 & Intestazione 2 & Intestazione 3 \\\\\n        \\midrule\n         &  &  \\\\\n         &  &  \\\\\n        \\bottomrule\n    \\end{tabular}\n\\end{table}",
+        "\\begin{table}[htbp]\n    \\centering\n    \\caption{".len(),
+    ),
+    (
+        "Equazione numerata con etichetta",
+        "\\begin{equation}\n    \\label{eq:}\n    E = mc^2\n\\end{equation}",
+        "\\begin{equation}\n    \\label{eq:".len(),
+    ),
+    (
+        "Equazione su più righe (align)",
+        "\\begin{align}\n    a &= b + c \\\\\n    d &= e - f\n\\end{align}",
+        "\\begin{align}\n    ".len(),
+    ),
+    (
+        "Figura con didascalia",
+        "\\begin{figure}[htbp]\n    \\centering\n    \\includegraphics[width=0.8\\linewidth]{}\n    \\caption{}\n    \\label{fig:}\n\\end{figure}",
+        "\\begin{figure}[htbp]\n    \\centering\n    \\includegraphics[width=0.8\\linewidth]{"
+            .len(),
+    ),
+    (
+        "Elenco puntato",
+        "\\begin{itemize}\n    \\item \n\\end{itemize}",
+        "\\begin{itemize}\n    \\item ".len(),
+    ),
+    (
+        "Ambiente abstract",
+        "\\begin{abstract}\n    \n\\end{abstract}",
+        "\\begin{abstract}\n    ".len(),
+    ),
+    (
+        "Due colonne (multicols)",
+        "\\begin{multicols}{2}\n    \n\\end{multicols}",
+        "\\begin{multicols}{2}\n    ".len(),
+    ),
+];
+
+/// Simboli della palette (etichetta, comando), come NotePadPQ.
+pub const SYMBOLS: &[(&str, &str)] = &[
+    ("Greek", "\\alpha"),
+    ("Greek", "\\beta"),
+    ("Greek", "\\gamma"),
+    ("Greek", "\\delta"),
+    ("Greek", "\\epsilon"),
+    ("Greek", "\\theta"),
+    ("Greek", "\\lambda"),
+    ("Greek", "\\mu"),
+    ("Greek", "\\pi"),
+    ("Greek", "\\sigma"),
+    ("Greek", "\\phi"),
+    ("Greek", "\\omega"),
+    ("Operators", "\\sum"),
+    ("Operators", "\\prod"),
+    ("Operators", "\\int"),
+    ("Operators", "\\iint"),
+    ("Operators", "\\partial"),
+    ("Operators", "\\nabla"),
+    ("Operators", "\\sqrt{}"),
+    ("Operators", "\\frac{}{}"),
+    ("Operators", "\\lim"),
+    ("Operators", "\\infty"),
+    ("Relations", "\\leq"),
+    ("Relations", "\\geq"),
+    ("Relations", "\\neq"),
+    ("Relations", "\\approx"),
+    ("Relations", "\\equiv"),
+    ("Relations", "\\propto"),
+    ("Relations", "\\subseteq"),
+    ("Relations", "\\in"),
+    ("Arrows", "\\to"),
+    ("Arrows", "\\leftarrow"),
+    ("Arrows", "\\rightarrow"),
+    ("Arrows", "\\leftrightarrow"),
+    ("Arrows", "\\Rightarrow"),
+    ("Arrows", "\\mapsto"),
+    ("Delimiters", "\\left( \\right)"),
+    ("Delimiters", "\\left[ \\right]"),
+    ("Delimiters", "\\left\\{ \\right\\}"),
+    ("Fonts", "\\mathbf{}"),
+    ("Fonts", "\\mathrm{}"),
+    ("Fonts", "\\mathcal{}"),
+    ("Fonts", "\\mathbb{}"),
+    ("Fonts", "\\mathsf{}"),
+    ("Fonts", "\\text{}"),
+];
+
+/// Inserisce un comando lasciando il cursore dentro le prime graffe.
+#[must_use]
+pub fn insert_command_edit(text: &str, selection: (usize, usize), command: &str) -> TableEdit {
+    let limit = text.len();
+    let (anchor, head) = (
+        selection.0.min(selection.1).min(limit),
+        selection.0.max(selection.1).min(limit),
+    );
+    let caret = command.find('{').map_or(command.len(), |brace| brace + 1);
+    TableEdit {
+        start: anchor,
+        end: head,
+        text: command.to_string(),
+        selection: (anchor + caret, anchor + caret),
+    }
+}
+
+/// Ricetta di compilazione mostrata nel gestore.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Recipe {
+    pub name: &'static str,
+    pub engine: &'static str,
+    pub command: &'static str,
+}
+
+/// Ricette predefinite (le stesse della documentazione LaTeX).
+pub const RECIPES: &[Recipe] = &[
+    Recipe {
+        name: "latexmk (PDF)",
+        engine: "latexmk",
+        command: "latexmk -pdf -synctex=1 -interaction=nonstopmode <file>",
+    },
+    Recipe {
+        name: "pdfLaTeX",
+        engine: "pdflatex",
+        command: "pdflatex -synctex=1 -interaction=nonstopmode <file>",
+    },
+    Recipe {
+        name: "XeLaTeX",
+        engine: "xelatex",
+        command: "xelatex -synctex=1 -interaction=nonstopmode <file>",
+    },
+    Recipe {
+        name: "LuaLaTeX",
+        engine: "lualatex",
+        command: "lualatex -synctex=1 -interaction=nonstopmode <file>",
+    },
+    Recipe {
+        name: "Tectonic",
+        engine: "tectonic",
+        command: "tectonic --synctex <file>",
+    },
+];
+
+/// Testo del riquadro «Ricette di compilazione».
+#[must_use]
+pub fn recipes_report(active_engine: &str) -> String {
+    let mut lines = vec![format!("Motore attivo: {active_engine}\n")];
+    for recipe in RECIPES {
+        let marker = if recipe.engine == active_engine {
+            "●"
+        } else {
+            "○"
+        };
+        lines.push(format!(
+            "{marker} {}  [{}]\n    {}",
+            recipe.name, recipe.engine, recipe.command
+        ));
+    }
+    lines.push(
+        "\nLa ricetta si applica dal menu Compila › Motore (latexmk o pdflatex).".to_string(),
+    );
+    lines.join("\n")
+}
+
+/// Strumenti esterni riconosciuti dal menu.
+pub const EXTERNAL_TOOLS: &[(&str, &str)] = &[
+    ("chktex", "ChkTeX — diagnostica"),
+    ("lacheck", "lacheck — diagnostica"),
+    ("latexindent", "latexindent — formattazione"),
+    ("tex-fmt", "tex-fmt — formattazione"),
+];
+
+/// Strumenti della toolchain LaTeX.
+pub const TOOLCHAIN: &[&str] = &[
+    "pdflatex",
+    "xelatex",
+    "lualatex",
+    "latexmk",
+    "tectonic",
+    "arara",
+    "bibtex",
+    "biber",
+    "synctex",
+    "texdoc",
+    "chktex",
+    "lacheck",
+    "latexindent",
+    "tex-fmt",
+    "makeindex",
+    "makeglossaries",
+    "nomencl",
+];
+
+/// Disponibilità di un programma esterno.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolStatus {
+    pub name: String,
+    pub available: bool,
+    pub version: String,
+}
+
+/// Interroga un programma senza shell (`--version`; `makeindex` senza argomenti).
+#[must_use]
+pub fn probe_tool(name: &str) -> ToolStatus {
+    let mut command = Command::new(name);
+    if name != "makeindex" {
+        command.arg("--version");
+    }
+    match command.output() {
+        Ok(output) => {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let version = stdout
+                .lines()
+                .chain(stderr.lines())
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or("")
+                .to_string();
+            ToolStatus {
+                name: name.to_string(),
+                available: true,
+                version,
+            }
+        }
+        Err(_) => ToolStatus {
+            name: name.to_string(),
+            available: false,
+            version: String::new(),
+        },
+    }
+}
+
+/// Riquadro «Verifica toolchain».
+#[must_use]
+pub fn toolchain_report() -> String {
+    let mut lines = vec!["Programma              Stato       Versione".to_string()];
+    for name in TOOLCHAIN {
+        let status = probe_tool(name);
+        lines.push(format!(
+            "{:<22} {:<11} {}",
+            status.name,
+            if status.available {
+                "presente"
+            } else {
+                "assente"
+            },
+            status.version
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Panoramica per la Dashboard progetto.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectOverview {
+    pub root: Option<PathBuf>,
+    pub sources: usize,
+    pub output_dir: Option<PathBuf>,
+    pub pdf: Option<PathBuf>,
+    pub engine: String,
+    pub bibliography: bool,
+    pub index: bool,
+    pub glossary: bool,
+    pub nomenclature: bool,
+}
+
+/// Riquadro «Dashboard progetto».
+#[must_use]
+pub fn dashboard_report(overview: &ProjectOverview) -> String {
+    let path = |path: &Option<PathBuf>| {
+        path.as_ref()
+            .map_or_else(|| "—".to_string(), |path| path.display().to_string())
+    };
+    let yes_no = |value: bool| if value { "sì" } else { "no" };
+    let mut lines = vec![
+        "Progetto LaTeX".to_string(),
+        format!("Cartella:      {}", path(&overview.root)),
+        format!("Sorgenti:      {}", overview.sources),
+        format!("Output:        {}", path(&overview.output_dir)),
+        format!("PDF:           {}", path(&overview.pdf)),
+        format!("Motore:        {}", overview.engine),
+        String::new(),
+        "Strumenti ausiliari richiesti".to_string(),
+        format!("Bibliografia:  {}", yes_no(overview.bibliography)),
+        format!("Indice:        {}", yes_no(overview.index)),
+        format!("Glossario:     {}", yes_no(overview.glossary)),
+        format!("Nomenclatura:  {}", yes_no(overview.nomenclature)),
+        String::new(),
+        "Toolchain".to_string(),
+    ];
+    for name in [
+        "latexmk",
+        "pdflatex",
+        "biber",
+        "bibtex",
+        "chktex",
+        "makeindex",
+        "makeglossaries",
+        "nomencl",
+    ] {
+        let status = probe_tool(name);
+        lines.push(format!(
+            "{:<16} {}",
+            name,
+            if status.available {
+                if status.version.is_empty() {
+                    "presente".to_string()
+                } else {
+                    status.version
+                }
+            } else {
+                "assente".to_string()
+            }
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Esito di uno strumento esterno.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolRun {
+    pub output: String,
+    /// Testo formattato da applicare al documento (solo formattatori).
+    pub formatted: Option<String>,
+}
+
+fn temporary_path(extension: &str) -> PathBuf {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    std::env::temp_dir().join(format!(
+        "oxipad-latex-{}-{unique}.{extension}",
+        std::process::id()
+    ))
+}
+
+fn combined_output(output: &std::process::Output) -> String {
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stderr.trim().is_empty() {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&stderr);
+    }
+    text
+}
+
+/// Esegue ChkTeX/lacheck/latexindent/tex-fmt sul testo dato.
+///
+/// Il file temporaneo viene sempre rimosso. I formattatori restituiscono il
+/// nuovo testo in [`ToolRun::formatted`] solo se il comando è riuscito.
+pub fn run_external_tool(tool: &str, text: &str) -> Result<ToolRun, String> {
+    let source = temporary_path("tex");
+    std::fs::write(&source, text).map_err(|error| format!("File temporaneo: {error}"))?;
+    let result = (|| {
+        let mut command = Command::new(tool);
+        match tool {
+            "chktex" => {
+                command.arg("-q").arg(&source);
+            }
+            "lacheck" => {
+                command.arg(&source);
+            }
+            "latexindent" => {
+                let output = source.with_extension("indent.tex");
+                command.arg("-o").arg(&output).arg(&source);
+                let run = command
+                    .output()
+                    .map_err(|error| format!("{tool}: {error}"))?;
+                if !run.status.success() {
+                    return Err(combined_output(&run));
+                }
+                let formatted =
+                    std::fs::read_to_string(&output).map_err(|error| format!("{tool}: {error}"))?;
+                let _ = std::fs::remove_file(&output);
+                return Ok(ToolRun {
+                    output: combined_output(&run),
+                    formatted: Some(formatted),
+                });
+            }
+            "tex-fmt" => {
+                command.arg(&source);
+                let run = command
+                    .output()
+                    .map_err(|error| format!("{tool}: {error}"))?;
+                if !run.status.success() {
+                    return Err(combined_output(&run));
+                }
+                let formatted =
+                    std::fs::read_to_string(&source).map_err(|error| format!("{tool}: {error}"))?;
+                return Ok(ToolRun {
+                    output: combined_output(&run),
+                    formatted: Some(formatted),
+                });
+            }
+            other => return Err(format!("Strumento sconosciuto: {other}")),
+        }
+        let run = command
+            .output()
+            .map_err(|error| format!("{tool}: {error}"))?;
+        Ok(ToolRun {
+            output: combined_output(&run),
+            formatted: None,
+        })
+    })();
+    let _ = std::fs::remove_file(&source);
+    result
+}
+
+/// True se almeno uno strumento esterno è installato.
+#[must_use]
+pub fn any_external_tool() -> bool {
+    EXTERNAL_TOOLS
+        .iter()
+        .any(|(tool, _)| Command::new(tool).arg("--version").output().is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TABLE: &str = "\\begin{tabular}{|l|c|}\n\\hline\nA & B \\\\\n\\midrule\nC & D \\\\\n\\hline\n\\end{tabular}\n";
+
+    fn cursor_at(text: &str, needle: &str) -> usize {
+        text.find(needle).unwrap()
+    }
+
+    #[test]
+    fn detects_table_and_columns() {
+        let info = detect_table(TABLE, cursor_at(TABLE, "C & D")).unwrap();
+        assert_eq!(info.env, "tabular");
+        assert_eq!(info.col_spec, "|l|c|");
+        assert_eq!(info.col_count, 2);
+        assert_eq!(info.begin_line, 0);
+        assert_eq!(info.end_line, 6);
+        assert_eq!(info.cursor_col, 0);
+        let none = detect_table("testo\n", 0);
+        assert!(none.is_none());
+    }
+
+    #[test]
+    fn counts_columns_with_p_and_x_specs() {
+        let text = "\\begin{tabularx}{\\textwidth}{p{2cm}X[c]}\na & b \\\\\n\\end{tabularx}\n";
+        let info = detect_table(text, cursor_at(text, "a & b")).unwrap();
+        assert_eq!(info.col_count, 2);
+        assert_eq!(info.col_spec, "p{2cm}X[c]");
+    }
+
+    #[test]
+    fn insert_row_above_and_below_preserve_rules() {
+        let cursor = cursor_at(TABLE, "C & D");
+        let above = table_edit(TABLE, cursor, TableOp::RowAbove).unwrap();
+        assert!(above.text.contains("\\midrule\n &  \\\\\nC & D"));
+        let below = table_edit(TABLE, cursor, TableOp::RowBelow).unwrap();
+        assert!(below.text.contains("C & D \\\\\n &  \\\\\n\\hline"));
+    }
+
+    #[test]
+    fn insert_columns_updates_spec_and_rows() {
+        let cursor = cursor_at(TABLE, "C & D");
+        let right = table_edit(TABLE, cursor, TableOp::ColumnRight).unwrap();
+        assert_eq!(
+            detect_table(&right.text, cursor_at(&right.text, "C"))
+                .unwrap()
+                .col_count,
+            3
+        );
+        assert_eq!(right.text.matches('&').count(), 4, "{:?}", right.text);
+        let left = table_edit(TABLE, cursor, TableOp::ColumnLeft).unwrap();
+        assert_eq!(
+            detect_table(&left.text, cursor_at(&left.text, "C"))
+                .unwrap()
+                .col_count,
+            3
+        );
+        assert_eq!(left.text.matches('&').count(), 4, "{:?}", left.text);
+    }
+
+    #[test]
+    fn delete_row_and_column_keep_rules() {
+        let cursor = cursor_at(TABLE, "C & D");
+        let row = table_edit(TABLE, cursor, TableOp::DeleteRow).unwrap();
+        assert!(!row.text.contains("C & D"));
+        assert!(row.text.contains("\\midrule"));
+        assert!(row.text.contains("\\hline"));
+        let column = table_edit(TABLE, cursor, TableOp::DeleteColumn).unwrap();
+        assert!(column.text.contains("\\begin{tabular}{|c|}"));
+        assert!(!column.text.contains("C & D"));
+        assert!(column.text.contains("D \\\\"));
+    }
+
+    #[test]
+    fn ignores_ampersands_and_row_breaks_inside_braces() {
+        let text = "\\begin{tabular}{cc}\n{a & b} & c \\\\\n\\end{tabular}\n";
+        let info = detect_table(text, cursor_at(text, "{a & b}")).unwrap();
+        assert_eq!(info.cursor_col, 0);
+        let edit = table_edit(text, cursor_at(text, "{a & b}"), TableOp::ColumnRight).unwrap();
+        assert!(edit.text.contains("{a & b} & & c"), "{:?}", edit.text);
+    }
+
+    #[test]
+    fn multicolumn_is_counted_and_expanded() {
+        let text = "\\begin{tabular}{ccc}\n\\multicolumn{2}{c}{A} & B \\\\\nC & D & E \\\\\n\\end{tabular}\n";
+        let cursor = cursor_at(text, "\\multicolumn");
+        let edit = table_edit(text, cursor, TableOp::ColumnRight).unwrap();
+        assert!(edit.text.contains("\\multicolumn{3}{c}{A} & B"));
+        let delete = table_edit(text, cursor, TableOp::DeleteColumn).unwrap();
+        assert!(delete.text.contains("A & B"));
+        let row = table_edit(text, cursor, TableOp::DeleteRow).unwrap();
+        assert!(!row.text.contains("multicolumn"));
+    }
+
+    #[test]
+    fn rejects_rules_and_single_column_deletion() {
+        let rule = cursor_at(TABLE, "\\midrule");
+        assert!(table_edit(TABLE, rule, TableOp::DeleteRow).is_err());
+        let one = "\\begin{tabular}{c}\nA \\\\\n\\end{tabular}\n";
+        assert!(table_edit(one, cursor_at(one, "A"), TableOp::DeleteColumn).is_err());
+    }
+
+    #[test]
+    fn parses_bibliography_references() {
+        assert_eq!(
+            bibliography_references("\\bibliography{refs, extra}\n\\addbibresource{lib.bib}"),
+            vec!["refs", "extra", "lib.bib"]
+        );
+    }
+
+    #[test]
+    fn extracts_citation_metadata() {
+        let entries = citations_from_bib(
+            "@book{zeta, author={Rossi, Mario and Bianchi}, title={Z}, year={1990}}\n@article{alfa, author={Verdi, Anna}, title={A}, year={2020}}\n",
+        );
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].key, "alfa");
+        assert_eq!(entries[0].author, "Verdi");
+        assert_eq!(entries[0].year, "2020");
+        assert_eq!(entries[1].key, "zeta");
+        assert_eq!(entries[1].author, "Rossi");
+    }
+
+    #[test]
+    fn completes_partial_citation() {
+        let text = "Vedi \\cite{z}";
+        let edit = citation_edit(text, (11, 11), "rossi2020");
+        assert_eq!(&text[..edit.start], "Vedi \\cite{");
+        assert_eq!(edit.text, "rossi2020}");
+        let plain = citation_edit("testo", (5, 5), "key");
+        assert_eq!(plain.text, "\\cite{key}");
+    }
+
+    #[test]
+    fn bib_wizard_renders_valid_entry() {
+        let mut draft = BibWizardDraft::new("article", &["author", "title", "year"]);
+        for value in ["einstein1905", "Einstein", "Sulla elettrodinamica", "1905"] {
+            draft.take_value(value.to_string());
+        }
+        assert!(draft.done());
+        let rendered = draft.render();
+        assert!(rendered.starts_with("@article{einstein1905,"));
+        assert!(rendered.contains("author         = {Einstein},"));
+        assert!(rendered.contains("title          = {Sulla elettrodinamica},"));
+        assert!(rendered.ends_with('}'));
+    }
+
+    #[test]
+    fn escaping_protects_latex_and_bibtex() {
+        assert_eq!(escape_latex("50% & #1_x"), "50\\% \\& \\#1\\_x");
+        assert_eq!(escape_bib_value("a } b"), "a \\} b");
+        assert_eq!(escape_bib_value("{ok}"), "{ok}");
+    }
+
+    #[test]
+    fn recipes_and_reports_are_real() {
+        let report = recipes_report("latexmk");
+        assert!(report.contains("● latexmk"));
+        assert!(report.contains("xelatex"));
+        let overview = ProjectOverview {
+            root: Some(PathBuf::from("/tmp/progetto")),
+            sources: 3,
+            output_dir: Some(PathBuf::from("/tmp/progetto")),
+            pdf: Some(PathBuf::from("/tmp/progetto/doc.pdf")),
+            engine: "latexmk".to_string(),
+            bibliography: true,
+            index: false,
+            glossary: false,
+            nomenclature: false,
+        };
+        let dashboard = dashboard_report(&overview);
+        assert!(dashboard.contains("Sorgenti:      3"));
+        assert!(dashboard.contains("Bibliografia:  sì"));
+        assert!(dashboard.contains("Toolchain"));
+    }
+
+    #[test]
+    fn missing_tools_are_reported_not_panicking() {
+        let status = probe_tool("oxipad-programma-inesistente");
+        assert!(!status.available);
+        assert!(run_external_tool("oxipad-programma-inesistente", "x").is_err());
+    }
+
+    #[test]
+    fn external_checker_runs_when_installed() {
+        if !any_external_tool() {
+            return;
+        }
+        let text = "\\documentclass{article}\n\\begin{document}\nTesto.\n\\end{document}\n";
+        let result = run_external_tool("chktex", text);
+        if let Ok(run) = result {
+            assert!(run.formatted.is_none());
+        }
+    }
+}

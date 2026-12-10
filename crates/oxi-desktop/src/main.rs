@@ -38,6 +38,7 @@ use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, 
 use settings::AppSettings;
 
 mod icons;
+mod latex_tools;
 mod menu;
 #[cfg(test)]
 mod menu_audit;
@@ -228,6 +229,7 @@ enum Msg {
     /// Ogni 2 s: orologio e consumo di risorse.
     Tick,
     ImagePicked(Option<(PathBuf, Option<PathBuf>)>),
+    BibImportPicked(Option<PathBuf>),
     GotoInput(String),
     GotoSubmit,
     GotoClose,
@@ -435,6 +437,8 @@ enum PromptKind {
     WrapLines,
     /// «Cerca nei documenti aperti…».
     FindOpenDocuments,
+    /// «BibTeX Wizard…»: valore del campo corrente di [`State::bib_wizard`].
+    BibWizardField,
 }
 
 /// Elenco di scelte di uno strumento (es. conversioni di testo).
@@ -449,6 +453,11 @@ struct Chooser {
 enum ChooserKind {
     TextConvert,
     Sessions,
+    Citation,
+    BibWizard,
+    LatexWizard,
+    Symbols,
+    ExternalTools,
 }
 
 /// Tasto registrato in una macro (seriale, per salvataggio su disco).
@@ -563,6 +572,10 @@ struct State {
     prompt: Option<Prompt>,
     /// Elenco di scelte (conversioni di testo, sessioni, ...).
     chooser: Option<Chooser>,
+    /// Chiavi del progetto per «Scegli citazione».
+    citation_keys: Vec<latex_tools::CitationEntry>,
+    /// Voce BibTeX in costruzione (campi richiesti uno alla volta).
+    bib_wizard: Option<latex_tools::BibWizardDraft>,
     /// Macro: registrazione in corso e passi (ultima registrazione caricata).
     macro_recording: bool,
     macro_steps: Vec<MacroStep>,
@@ -792,6 +805,8 @@ impl State {
             sort_choice: SortChoice::default(),
             prompt: None,
             chooser: None,
+            citation_keys: Vec::new(),
+            bib_wizard: None,
             macro_recording: false,
             macro_steps: Vec::new(),
             writing_goal: 0,
@@ -1951,6 +1966,7 @@ impl State {
             encoding,
             use_tabs: self.settings.use_tabs(),
             spell_check: self.settings.spell_check(),
+            chktex_on_save: self.settings.chktex_on_save(),
             dictionary: self.settings.dictionary_language(),
             build_engine: self.settings.build_engine(),
             recent: self.settings.recent_files(),
@@ -2080,6 +2096,7 @@ impl State {
         });
         self.status = format!("Salvato {}", path.display());
         self.settings.push_recent(&path);
+        chktex_after_save(self, &path);
     }
 
     fn undo_active(&mut self, redo: bool) {
@@ -2274,6 +2291,11 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                         selection: (end, end),
                     })
                 });
+            }
+        }
+        Msg::BibImportPicked(picked) => {
+            if let Some(path) = picked {
+                import_bibtex(state, &path);
             }
         }
         Msg::Tick => {
@@ -2531,11 +2553,48 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                         state.status = format!("Cerca nei documenti aperti: {total} occorrenze");
                     }
                 }
+                PromptKind::BibWizardField => {
+                    if let Some(mut draft) = state.bib_wizard.take() {
+                        draft.take_value(prompt.value.clone());
+                        if draft.done() {
+                            let entry = draft.render();
+                            state.edit_with(|_, sel| {
+                                let (start, end) = (sel.0.min(sel.1), sel.0.max(sel.1));
+                                Some(textops::Edit {
+                                    start,
+                                    end,
+                                    text: entry.clone(),
+                                    selection: (start + entry.len(), start + entry.len()),
+                                })
+                            });
+                            state.status = "Voce BibTeX inserita".to_string();
+                        } else {
+                            let hint = draft.current().map_or_else(
+                                || "Chiave BibTeX".to_string(),
+                                |field| {
+                                    format!(
+                                        "Campo {}/{}: {field}",
+                                        draft.index + 1,
+                                        draft.fields.len()
+                                    )
+                                },
+                            );
+                            state.bib_wizard = Some(draft);
+                            state.prompt = Some(Prompt {
+                                title: "BibTeX Wizard".to_string(),
+                                hint,
+                                value: String::new(),
+                                kind: PromptKind::BibWizardField,
+                            });
+                        }
+                    }
+                }
             }
-            state.set_editor_keyboard(true);
+            state.set_editor_keyboard(state.prompt.is_none());
         }
         Msg::PromptClose => {
             state.prompt = None;
+            state.bib_wizard = None;
             state.set_editor_keyboard(true);
         }
         Msg::ChooserPick(index) => {
@@ -2572,8 +2631,87 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                         state.status = "Sessione non trovata".to_string();
                     }
                 }
+                ChooserKind::Citation => {
+                    let Some(entry) = state.citation_keys.get(index).cloned() else {
+                        return Task::none();
+                    };
+                    let mut applied = false;
+                    state.edit_with(|text, sel| {
+                        let edit = latex_tools::citation_edit(text, sel, &entry.key);
+                        applied = true;
+                        Some(textops::Edit {
+                            start: edit.start,
+                            end: edit.end,
+                            text: edit.text,
+                            selection: edit.selection,
+                        })
+                    });
+                    if applied {
+                        state.status = format!("Citazione inserita: {}", entry.key);
+                    }
+                }
+                ChooserKind::BibWizard => {
+                    let Some(entry) = latex_tools::BIB_TYPES.get(index) else {
+                        return Task::none();
+                    };
+                    begin_bib_wizard(state, entry.kind, entry.required);
+                }
+                ChooserKind::LatexWizard => {
+                    let Some((_, snippet, caret)) = latex_tools::WIZARD_TEMPLATES.get(index) else {
+                        return Task::none();
+                    };
+                    let snippet = (*snippet).to_string();
+                    let caret = *caret;
+                    state.edit_with(|_, sel| {
+                        let (start, end) = (sel.0.min(sel.1), sel.0.max(sel.1));
+                        Some(textops::Edit {
+                            start,
+                            end,
+                            text: snippet.clone(),
+                            selection: (start + caret, start + caret),
+                        })
+                    });
+                    state.status = "Snippet LaTeX inserito".to_string();
+                }
+                ChooserKind::Symbols => {
+                    let Some((_, command)) = latex_tools::SYMBOLS.get(index) else {
+                        return Task::none();
+                    };
+                    let command = (*command).to_string();
+                    state.edit_with(|text, sel| {
+                        let edit = latex_tools::insert_command_edit(text, sel, &command);
+                        Some(textops::Edit {
+                            start: edit.start,
+                            end: edit.end,
+                            text: edit.text,
+                            selection: edit.selection,
+                        })
+                    });
+                    state.status = format!("Simbolo inserito: {command}");
+                }
+                ChooserKind::ExternalTools => {
+                    let Some((tool, _)) = latex_tools::EXTERNAL_TOOLS.get(index) else {
+                        return Task::none();
+                    };
+                    let tool = (*tool).to_string();
+                    let available = std::process::Command::new(&tool)
+                        .arg("--version")
+                        .output()
+                        .is_ok();
+                    if available {
+                        run_external_tool_action(state, &tool);
+                    } else {
+                        state.status = format!("{tool} non installato");
+                        state.info = Some((
+                            tool.to_string(),
+                            format!(
+                                "{tool} non è installato.\n\nInstalla TeX Live (o il pacchetto che lo contiene) e riprova."
+                            ),
+                        ));
+                    }
+                }
             }
-            state.set_editor_keyboard(true);
+            state.set_editor_keyboard(state.prompt.is_none());
         }
         Msg::ChooserClose => {
             state.chooser = None;
@@ -5579,6 +5717,326 @@ fn markdown_backlinks(state: &mut State) {
     state.info = Some((format!("Backlink Markdown di {stem}"), body));
 }
 
+type ProjectSources = (Option<PathBuf>, String, Vec<(PathBuf, String)>);
+
+fn source_texts(state: &State) -> Option<ProjectSources> {
+    let (path, text, files) = state.active_latex_sources()?;
+    let current = path.as_ref().and_then(|path| path.canonicalize().ok());
+    let sources = files
+        .iter()
+        .map(|file| {
+            let is_current = current
+                .as_ref()
+                .zip(file.canonicalize().ok())
+                .is_some_and(|(a, b)| a == &b);
+            let content = if is_current {
+                text.clone()
+            } else {
+                fs::read_to_string(file).unwrap_or_default()
+            };
+            (file.clone(), content)
+        })
+        .collect();
+    Some((path, text, sources))
+}
+
+/// «Scegli citazione…»: chiavi dei `.bib` del progetto.
+fn choose_citation(state: &mut State) {
+    let Some((path, _, sources)) = source_texts(state) else {
+        state.status = "Il documento non è LaTeX".to_string();
+        return;
+    };
+    let directory = path
+        .as_ref()
+        .and_then(|path| path.parent().map(Path::to_path_buf));
+    let bibs = latex_tools::bib_files_from_sources(&sources, directory.as_deref());
+    if bibs.is_empty() {
+        state.status = "Nessun file .bib nel progetto".to_string();
+        return;
+    }
+    let mut entries: Vec<latex_tools::CitationEntry> = Vec::new();
+    for bib in &bibs {
+        let text = fs::read_to_string(bib).unwrap_or_default();
+        for entry in latex_tools::citations_from_bib(&text) {
+            if !entries.iter().any(|known| known.key == entry.key) {
+                entries.push(entry);
+            }
+        }
+    }
+    entries.sort_by_key(|a| a.key.to_lowercase());
+    if entries.is_empty() {
+        state.status = format!(
+            "Nessuna chiave nelle bibliografie ({})",
+            bibs.iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        return;
+    }
+    let items = entries
+        .iter()
+        .map(latex_tools::CitationEntry::label)
+        .collect();
+    state.citation_keys = entries;
+    state.chooser = Some(Chooser {
+        title: "Scegli citazione".to_string(),
+        items,
+        kind: ChooserKind::Citation,
+    });
+    state.set_editor_keyboard(false);
+}
+
+/// Apre il wizard BibTeX sul primo campo.
+fn begin_bib_wizard(state: &mut State, kind: &'static str, required: &'static [&'static str]) {
+    let draft = latex_tools::BibWizardDraft::new(kind, required);
+    let hint = draft.current().map_or_else(
+        || "Chiave BibTeX".to_string(),
+        |field| format!("Campo {}/{}: {field}", draft.index + 1, draft.fields.len()),
+    );
+    state.bib_wizard = Some(draft);
+    state.prompt = Some(Prompt {
+        title: format!("BibTeX Wizard @{kind}"),
+        hint,
+        value: String::new(),
+        kind: PromptKind::BibWizardField,
+    });
+    state.set_editor_keyboard(false);
+}
+
+/// Inserisce un file `.bib` nel documento o lo aggiunge a un `.bib` aperto.
+fn import_bibtex(state: &mut State, path: &Path) {
+    let raw = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            state.status = format!("{}: {error}", path.display());
+            return;
+        }
+    };
+    let raw = raw.trim();
+    if raw.is_empty() {
+        state.status = format!("{} è vuoto", path.display());
+        return;
+    }
+    let target_is_bib = active_path(state)
+        .and_then(|path| path.extension().map(|extension| extension.to_owned()))
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("bib"));
+    let inserted = if target_is_bib {
+        let mut applied = false;
+        state.edit_with(|text, _| {
+            applied = true;
+            let prefix = if text.is_empty() || text.ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            };
+            let body = format!("{prefix}\n{raw}\n");
+            let len = text.len();
+            Some(textops::Edit {
+                start: len,
+                end: len,
+                text: body,
+                selection: (len, len),
+            })
+        });
+        if applied {
+            state.status = format!("Aggiunte voci da {} al file .bib", path.display());
+        }
+        applied
+    } else {
+        let mut applied = false;
+        state.edit_with(|text, sel| {
+            let (start, end) = (sel.0.min(sel.1), sel.0.max(sel.1));
+            let before = if start > 0 && !text[..start].ends_with('\n') {
+                "\n\n"
+            } else {
+                ""
+            };
+            let after = if text[end..].starts_with('\n') {
+                ""
+            } else {
+                "\n"
+            };
+            let body = format!("{before}{raw}{after}");
+            if body.is_empty() {
+                return None;
+            }
+            applied = true;
+            let caret = start + body.len();
+            Some(textops::Edit {
+                start,
+                end,
+                text: body,
+                selection: (caret, caret),
+            })
+        });
+        state.status = format!("Importate voci BibTeX da {}", path.display());
+        applied
+    };
+    if !inserted {
+        state.status = "Importazione BibTeX non applicata".to_string();
+    }
+}
+
+/// Riquadro «Dashboard progetto».
+fn project_dashboard(state: &mut State) {
+    let Some((path, text, files)) = state.active_latex_sources() else {
+        state.status = "Il documento non è LaTeX".to_string();
+        return;
+    };
+    let root = path
+        .as_ref()
+        .map(|path| resolve_project_root(path, Some(&text)));
+    let output_dir = root
+        .as_ref()
+        .and_then(|root| root.parent().map(Path::to_path_buf));
+    let pdf = root.as_ref().map(|root| root.with_extension("pdf"));
+    let mut code = text.clone();
+    for file in &files {
+        if path.as_ref().is_some_and(|path| path == file) {
+            continue;
+        }
+        code.push_str(&fs::read_to_string(file).unwrap_or_default());
+    }
+    let overview = latex_tools::ProjectOverview {
+        root: root.clone(),
+        sources: files.len().max(1),
+        output_dir,
+        pdf,
+        engine: state.settings.build_engine(),
+        bibliography: code.contains("\\bibliography") || code.contains("\\addbibresource"),
+        index: code.contains("\\makeindex"),
+        glossary: code.contains("\\makeglossaries"),
+        nomenclature: code.contains("\\makenomenclature"),
+    };
+    state.info = Some((
+        "Dashboard progetto".to_string(),
+        latex_tools::dashboard_report(&overview),
+    ));
+    state.status = format!(
+        "Dashboard: {}",
+        root.map_or_else(
+            || "progetto senza percorso".to_string(),
+            |root| root.display().to_string(),
+        )
+    );
+}
+
+/// Esegue un processore ausiliario nella cartella del documento.
+fn run_auxiliary_tool(state: &mut State, tool: latex_tools::AuxTool) {
+    let Some(path) = active_path(state) else {
+        state.status = "Nessun documento attivo".to_string();
+        return;
+    };
+    let root = resolve_project_root(&path, state.active_editor().map(Editor::text));
+    let directory = root.parent().unwrap_or_else(|| Path::new("."));
+    let stem = root
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "documento".to_string());
+    let mut command = std::process::Command::new(tool.program());
+    match tool {
+        latex_tools::AuxTool::MakeIndex => {
+            command.arg(format!("{stem}.idx"));
+        }
+        latex_tools::AuxTool::MakeGlossaries => {
+            command.arg(&stem);
+        }
+        latex_tools::AuxTool::Nomencl => {
+            command.arg(format!("{stem}.nlo"));
+        }
+    }
+    command.current_dir(directory);
+    let body = match command.output() {
+        Ok(output) => {
+            let mut body = format!("$ {} (in {})\n", tool.program(), directory.display());
+            body.push_str(&String::from_utf8_lossy(&output.stdout));
+            body.push_str(&String::from_utf8_lossy(&output.stderr));
+            if body.lines().count() == 1 {
+                body.push_str("(nessun output)\n");
+            }
+            state.status = format!("{}: eseguito", tool.label());
+            body
+        }
+        Err(error) => {
+            state.status = format!("{}: {error}", tool.label());
+            format!(
+                "Impossibile eseguire {} in {}: {error}",
+                tool.program(),
+                directory.display()
+            )
+        }
+    };
+    state.info = Some((tool.label().to_string(), body));
+}
+
+/// Esegue ChkTeX/lacheck/latexindent/tex-fmt scelto dalla palette.
+fn run_external_tool_action(state: &mut State, tool: &str) {
+    let Some(text) = state
+        .active_editor()
+        .map(|editor| editor.text().to_string())
+    else {
+        state.status = "Nessun documento attivo".to_string();
+        return;
+    };
+    match latex_tools::run_external_tool(tool, &text) {
+        Ok(run) => {
+            if let Some(formatted) = run.formatted {
+                if formatted != text {
+                    state.edit_with(|_, _| {
+                        Some(textops::Edit {
+                            start: 0,
+                            end: text.len(),
+                            text: formatted.clone(),
+                            selection: (0, 0),
+                        })
+                    });
+                    state.status = format!("{tool}: documento formattato");
+                } else {
+                    state.status = format!("{tool}: nessuna modifica");
+                }
+                return;
+            }
+            let body = if run.output.trim().is_empty() {
+                format!("{tool}: nessun avviso")
+            } else {
+                run.output
+            };
+            state.info = Some((tool.to_string(), body));
+            state.status = format!("{tool}: controllo completato");
+        }
+        Err(error) => {
+            state.info = Some((tool.to_string(), error));
+            state.status = format!("{tool}: errore");
+        }
+    }
+}
+
+/// Dopo il salvataggio, esegue ChkTeX se l'utente l'ha attivato.
+fn chktex_after_save(state: &mut State, path: &Path) {
+    if !state.settings.chktex_on_save()
+        || !path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("tex"))
+    {
+        return;
+    }
+    let source = fs::read_to_string(path).unwrap_or_default();
+    let summary = match latex_tools::run_external_tool("chktex", &source) {
+        Ok(run) if run.output.trim().is_empty() => "ChkTeX: nessun avviso".to_string(),
+        Ok(run) => {
+            let count = run
+                .output
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .count();
+            format!("ChkTeX: {count} avvisi")
+        }
+        Err(error) => format!("ChkTeX non disponibile: {error}"),
+    };
+    state.status = format!("Salvato {} — {summary}", path.display());
+}
+
 /// Salta al segnalibro successivo/precedente, con avvolgimento.
 /// Elenco delle definizioni (`\label`) del progetto LaTeX.
 fn latex_global_references(state: &mut State) {
@@ -6403,6 +6861,127 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 ));
             }
         }
+        Action::ChooseCitation => choose_citation(state),
+        Action::BibWizard => {
+            let items = latex_tools::BIB_TYPES
+                .iter()
+                .map(|entry| format!("@{} — {}", entry.kind, entry.label))
+                .collect();
+            state.chooser = Some(Chooser {
+                title: "BibTeX Wizard".to_string(),
+                items,
+                kind: ChooserKind::BibWizard,
+            });
+            state.set_editor_keyboard(false);
+        }
+        Action::BibImport => {
+            state.status = "Scegli il file BibTeX da importare...".to_string();
+            return Task::perform(open_dialog(), |paths| {
+                Msg::BibImportPicked(paths.into_iter().next())
+            });
+        }
+        Action::Table(op) => {
+            let mut error = None;
+            let mut applied = false;
+            state.edit_with(|text, sel| match latex_tools::table_edit(text, sel.1, op) {
+                Ok(edit) => {
+                    applied = true;
+                    Some(textops::Edit {
+                        start: edit.start,
+                        end: edit.end,
+                        text: edit.text,
+                        selection: edit.selection,
+                    })
+                }
+                Err(message) => {
+                    error = Some(message);
+                    None
+                }
+            });
+            state.status = error.unwrap_or_else(|| {
+                if applied {
+                    format!("Tabella: {}", op.label())
+                } else {
+                    "Modifica non applicata".to_string()
+                }
+            });
+        }
+        Action::LatexWizard => {
+            let items = latex_tools::WIZARD_TEMPLATES
+                .iter()
+                .map(|(label, _, _)| (*label).to_string())
+                .collect();
+            state.chooser = Some(Chooser {
+                title: "Assistente LaTeX".to_string(),
+                items,
+                kind: ChooserKind::LatexWizard,
+            });
+            state.set_editor_keyboard(false);
+        }
+        Action::SymbolPalette => {
+            let items = latex_tools::SYMBOLS
+                .iter()
+                .map(|(category, command)| format!("{category:<12} {command}"))
+                .collect();
+            state.chooser = Some(Chooser {
+                title: "Palette simboli LaTeX".to_string(),
+                items,
+                kind: ChooserKind::Symbols,
+            });
+            state.set_editor_keyboard(false);
+        }
+        Action::ProjectDashboard => project_dashboard(state),
+        Action::BuildRecipes => {
+            state.info = Some((
+                "Ricette di compilazione".to_string(),
+                latex_tools::recipes_report(&state.settings.build_engine()),
+            ));
+            state.status = "Ricette di compilazione".to_string();
+        }
+        Action::Toolchain => {
+            state.info = Some((
+                "Verifica toolchain".to_string(),
+                latex_tools::toolchain_report(),
+            ));
+            state.status = "Toolchain LaTeX verificata".to_string();
+        }
+        Action::ExternalTools => {
+            if !latex_tools::any_external_tool() {
+                state.status = "Nessuno strumento LaTeX esterno installato".to_string();
+                state.info = Some((
+                    "Strumenti LaTeX esterni".to_string(),
+                    "Nessuno tra chktex, lacheck, latexindent e tex-fmt è installato.\n\
+                     Installa TeX Live (o il pacchetto che li contiene) e riprova."
+                        .to_string(),
+                ));
+                return Task::none();
+            }
+            let items = latex_tools::EXTERNAL_TOOLS
+                .iter()
+                .map(|(tool, description)| {
+                    let available = std::process::Command::new(tool)
+                        .arg("--version")
+                        .output()
+                        .is_ok();
+                    let state = if available { "installato" } else { "mancante" };
+                    format!("{description}  [{state}]")
+                })
+                .collect();
+            state.chooser = Some(Chooser {
+                title: "Strumenti LaTeX esterni".to_string(),
+                items,
+                kind: ChooserKind::ExternalTools,
+            });
+            state.set_editor_keyboard(false);
+        }
+        Action::ToggleChktexOnSave => {
+            let enabled = state.settings.toggle_chktex_on_save();
+            state.status = format!(
+                "ChkTeX automatico al salvataggio: {}",
+                if enabled { "attivo" } else { "disattivo" }
+            );
+        }
+        Action::RunAux(tool) => run_auxiliary_tool(state, tool),
         Action::CopyPath | Action::CopyName => {
             if let Some(path) = active_path(state) {
                 let value = if action == Action::CopyPath {

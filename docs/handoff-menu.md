@@ -7,6 +7,15 @@
 
 ## Aggiornamento 2026-12-10 (sessione successiva)
 
+- **Parità: 375/464** (8 non applicabili, 81 mancanti). `PARITY_OK_MIN = 375`.
+- Chiusa l'area **LaTeX** richiesta: Scegli citazione (chiavi `.bib` del
+  progetto con metadati), BibTeX Wizard (campi guidati), Importa `.bib`,
+  Modifica tabelle (6 voci, con `\hline`/`\midrule`/`\multicolumn`), Strumenti
+  progetto (assistente snippet, palette simboli, dashboard, ricette, toolchain,
+  riferimenti globali, strumenti esterni ChkTeX/lacheck/latexindent/tex-fmt,
+  ChkTeX automatico al salvataggio, esecuzione makeindex/makeglossaries/nomencl).
+  Logica pura in `crates/oxi-desktop/src/latex_tools.rs` con 16 test.
+
 - **Parità: 355/464** (8 non applicabili, 101 mancanti). `PARITY_OK_MIN = 355`.
 - Fatto in questa sessione: pannello **anteprima a destra** ridimensionabile e
   persistito (`Panels::right_open/right_width`); menu **Righe** completo con
@@ -30,9 +39,9 @@
   focus/typewriter/plain, git gutter/blame); File (stampa/PDF/esporta/page
   setup, ripristina come); Testo (allinea/converti tabella, smart indent,
   editor a colonne, wrap lines, formatta documento); Edit (multicursore);
-  LaTeX (citazione, BibTeX wizard/import, modifica tabelle, strumenti
-  progetto); Strumenti (editor scorciatoie); Aiuto (manuale, aggiornamenti,
-  PayPal).
+  Strumenti (editor scorciatoie); Aiuto (manuale, aggiornamenti,
+  PayPal). L'area LaTeX (citazione, BibTeX wizard/import, modifica tabelle,
+  strumenti progetto) è stata chiusa in questa sessione.
 - **Latenza digitazione** non ancora misurata end-to-end: il benchmark P2
   misura solo `update`. Da strumentare `view()` + rendering.
 
