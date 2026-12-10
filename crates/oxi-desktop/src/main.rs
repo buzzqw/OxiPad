@@ -48,11 +48,11 @@ mod settings;
 use ::image as image_crate;
 
 const TITLE: &str = "OxiPad";
-const MENU_W: f32 = 84.0;
-const MENU_TOP: f32 = 28.0;
-const COL_W: f32 = 340.0;
-const ITEM_H: f32 = 24.0;
-const SEP_H: f32 = 9.0;
+const MENU_W: f32 = 96.0;
+const MENU_TOP: f32 = 34.0;
+const COL_W: f32 = 380.0;
+const ITEM_H: f32 = 30.0;
+const SEP_H: f32 = 11.0;
 const MENUBAR: &str = include_str!("../../../fixtures/ui/menubar.json");
 const ACTIONS: &str = include_str!("../../../fixtures/ui/actions.json");
 const PALETTE_INPUT: &str = "oxi-command-palette";
@@ -4184,7 +4184,7 @@ fn menubar_view(state: &State) -> Element<'_, Msg> {
             .is_some_and(|path| path.extension() == Some(OsStr::new("tex")))
     });
     let c = chrome(state);
-    let mut bar = row![].spacing(0).height(Length::Fixed(MENU_TOP));
+    let mut bar = row![].spacing(2).height(Length::Fixed(MENU_TOP));
     for (index, menu) in state.menus.iter().enumerate() {
         if !menu.visible && !(menu.text == "LaTeX" && tex) {
             continue;
@@ -4198,16 +4198,17 @@ fn menubar_view(state: &State) -> Element<'_, Msg> {
         } else {
             Background::Color(c.bar)
         };
-        let item = container(text(menu.text.clone()).size(13).color(c.text))
+        let item = container(text(menu.text.clone()).size(14).color(c.text))
             .width(Length::Fixed(MENU_W))
-            .padding(Padding::from([4.0, 8.0]))
+            .center_x(Length::Fill)
+            .padding(Padding::from([6.0, 12.0]))
             .style(move |_| container::Style {
                 background: Some(background),
                 border: if active || hovered {
                     Border {
-                        color: c.border,
+                        color: if active { c.border } else { c.panel_alt },
                         width: 1.0,
-                        radius: 4.0.into(),
+                        radius: 5.0.into(),
                     }
                 } else {
                     Border::default()
@@ -4222,8 +4223,15 @@ fn menubar_view(state: &State) -> Element<'_, Msg> {
     }
     container(bar)
         .width(Length::Fill)
+        .height(Length::Fixed(MENU_TOP))
+        .padding(Padding::from([0.0, 4.0]))
         .style(move |_| container::Style {
             background: Some(Background::Color(c.bar)),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
             ..Default::default()
         })
         .into()
@@ -5303,7 +5311,7 @@ fn menu_column<'a>(
             col = col.push(
                 container(line)
                     .width(Length::Fill)
-                    .padding(Padding::from([4.0, 8.0])),
+                    .padding(Padding::from([5.0, 10.0])),
             );
             continue;
         }
@@ -5326,32 +5334,40 @@ fn menu_column<'a>(
         };
         let mut entries = row![]
             .width(Length::Fill)
-            .spacing(7)
+            .spacing(8)
             .align_y(iced::alignment::Vertical::Center);
         if let Some(handle) = icons.get(&key) {
             entries = entries.push(
                 image(handle.clone())
-                    .width(Length::Fixed(16.0))
-                    .height(Length::Fixed(16.0)),
+                    .width(Length::Fixed(18.0))
+                    .height(Length::Fixed(18.0)),
             );
         } else {
-            entries = entries.push(Space::new().width(Length::Fixed(16.0)));
+            entries = entries.push(Space::new().width(Length::Fixed(18.0)));
         }
-        entries = entries.push(text(label).size(13));
+        entries = entries.push(text(label).size(14));
         entries = entries.push(Space::new().width(Length::Fill));
-        entries = entries.push(text(node.shortcut.clone()).size(11));
+        entries = entries.push(text(node.shortcut.clone()).size(12).color(c.text_dim));
         if has_sub {
-            entries = entries.push(text("  ▸").size(11));
+            entries = entries.push(text("▸").size(13).color(c.text_dim));
         }
         let color = if node.enabled { c.text } else { c.text_dim };
         let item_background = if is_hovered { c.tab_active } else { c.panel };
         let item = container(entries)
             .width(Length::Fill)
-            .padding(Padding::from([4.0, 10.0]))
+            .padding(Padding::from([6.0, 12.0]))
             .style(move |_| container::Style {
                 background: Some(Background::Color(item_background)),
                 text_color: Some(color),
-                border: Border::default(),
+                border: if is_hovered {
+                    Border {
+                        color: c.border,
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    }
+                } else {
+                    Border::default()
+                },
                 ..Default::default()
             });
         let area = mouse_area(item).on_enter(Msg::HoverItem {
@@ -5371,13 +5387,13 @@ fn menu_column<'a>(
     }
     container(col)
         .width(Length::Fixed(COL_W))
-        .padding(Padding::from([4.0, 0.0]))
+        .padding(Padding::from([4.0, 4.0]))
         .style(move |_| container::Style {
             background: Some(Background::Color(c.panel)),
             border: Border {
                 color: c.border,
                 width: 1.0,
-                radius: 6.0.into(),
+                radius: 8.0.into(),
             },
             ..Default::default()
         })
