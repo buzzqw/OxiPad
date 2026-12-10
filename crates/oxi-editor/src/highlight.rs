@@ -325,6 +325,33 @@ impl Highlighter {
         }
     }
 
+    /// Il testo è cambiato a partire da `offset`: per il LaTeX conserva gli
+    /// stati e la finestra di stile precedenti all'edit. Digitare in fondo a
+    /// un documento grande non deve rileggere tutto il prefisso.
+    pub fn invalidate_from(&mut self, offset: usize) {
+        if self.mode != HighlightMode::Latex {
+            self.invalidate();
+            return;
+        }
+        let mut drop_window = false;
+        if let Some(window) = &mut self.latex_window {
+            if offset <= window.start {
+                drop_window = true;
+            } else if offset < window.end {
+                let keep = offset - window.start;
+                window.styles.truncate(keep);
+                window.end = offset;
+            }
+        }
+        if drop_window {
+            self.latex_window = None;
+        }
+        self.latex_states.retain(|position, _| *position <= offset);
+        if self.latex_states.is_empty() {
+            self.latex_states.insert(0, LatexState::initial());
+        }
+    }
+
     /// Stili delle righe `first..=last`, uno per riga e relativi alla riga.
     pub fn lines(
         &mut self,
@@ -1190,6 +1217,31 @@ mod tests {
         editor.insert("// ");
         let after = editor.highlight_lines(0, 0);
         assert_eq!(after[0][0].class, HighlightClass::CommentLine);
+    }
+
+    /// Dopo un edit LaTeX gli stili devono coincidere con quelli di un editor
+    /// ricostruito da zero: la finestra parziale vale solo per il prefisso
+    /// immutato.
+    #[test]
+    fn latex_incremental_styles_match_a_fresh_editor() {
+        for offset in [0, 12, usize::MAX] {
+            let mut editor = Editor::from_text("\\section{A}\nTesto $x$ e \\textbf{b}.\n");
+            editor.set_highlight_mode(HighlightMode::Latex);
+            let _ = editor.highlight_lines(0, 1);
+            let at = offset.min(editor.text().len());
+            editor.set_selection(crate::Selection::caret(oxi_text::ByteOffset(at as u64)));
+            editor.insert("\\emph{Z} ");
+            let fresh = {
+                let mut fresh = Editor::from_text(editor.text());
+                fresh.set_highlight_mode(HighlightMode::Latex);
+                fresh
+            };
+            assert_eq!(
+                editor.highlight_lines(0, 1),
+                fresh.highlight_lines(0, 1),
+                "edit a {at}"
+            );
+        }
     }
 
     #[test]

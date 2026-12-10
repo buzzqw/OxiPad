@@ -72,6 +72,8 @@ const SEARCH_INPUT: &str = "oxi-search-input";
 const SEARCH_FILTER_INPUT: &str = "oxi-search-filter-input";
 const SEARCH_EXCLUDE_INPUT: &str = "oxi-search-exclude-input";
 const SEARCH_REPLACE_INPUT: &str = "oxi-search-replace-input";
+/// Attesa dopo l'ultimo tasto prima di ricalcolare outline/anteprima.
+const PANEL_REFRESH_DELAY: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy)]
 struct Chrome {
@@ -347,6 +349,8 @@ enum Msg {
     StartResizeRight,
     WindowResized(iced::Size),
     BenchTick,
+    /// Timer del ricalcolo differito di outline/anteprima.
+    PanelsRefresh(u64),
     Nothing,
 }
 
@@ -643,6 +647,9 @@ struct State {
     window_size: (f32, f32),
     pending_window_close: Option<iced::window::Id>,
     pending_quit: bool,
+    /// Generazione del ricalcolo differito di outline/anteprima: un tasto
+    /// nuovo invalida il timer precedente.
+    panel_refresh_generation: u64,
 }
 
 fn load_default_session() -> Option<oxi_session::Session> {
@@ -866,6 +873,7 @@ impl State {
             window_size: (1200.0, 800.0),
             pending_window_close: None,
             pending_quit: false,
+            panel_refresh_generation: 0,
             icon_handles: icons::ENTRIES
                 .iter()
                 .filter_map(|(key, index)| {
@@ -1252,6 +1260,7 @@ impl State {
         {
             return;
         }
+        oxi_editor::bench::preview_refreshed();
         let extension = self
             .model
             .snapshot()
@@ -1394,6 +1403,26 @@ impl State {
         }
     }
 
+    /// Programma il ricalcolo di outline e anteprima dopo una pausa di
+    /// digitazione. Ogni chiamata invalida il timer precedente tramite la
+    /// generazione; i percorsi non di digitazione continuano a usare i
+    /// `refresh_*` immediati.
+    fn schedule_panel_refresh(&mut self) -> Task<Msg> {
+        let outline = self.panels.left_open && self.panels.left_tab == 1;
+        if !outline && !self.panels.right_open {
+            return Task::none();
+        }
+        self.panel_refresh_generation = self.panel_refresh_generation.wrapping_add(1);
+        let generation = self.panel_refresh_generation;
+        Task::perform(
+            async move {
+                tokio::time::sleep(PANEL_REFRESH_DELAY).await;
+                generation
+            },
+            Msg::PanelsRefresh,
+        )
+    }
+
     fn refresh_outline(&mut self) {
         let Some(tab) = self.active() else { return };
         let revision = {
@@ -1409,6 +1438,7 @@ impl State {
         {
             return;
         }
+        oxi_editor::bench::outline_refreshed();
         let Some((path, text, files)) = self.active_latex_sources() else {
             self.project_includes.clear();
             self.outline_cache.insert(
@@ -1960,7 +1990,10 @@ impl State {
     }
 
     fn menus(&self) -> Vec<menu::Menu> {
-        menu::build(&self.menu_context())
+        let started = oxi_editor::bench::menus_begin();
+        let menus = menu::build(&self.menu_context());
+        oxi_editor::bench::menus_built(started);
+        menus
     }
 
     fn active_editor(&self) -> Option<&Editor> {
@@ -2166,6 +2199,7 @@ fn main() -> iced::Result {
                 iced::window::close_requests().map(Msg::RequestClose),
                 iced::event::listen_raw(|event, _status, _window| match event {
                     iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                        oxi_editor::bench::mouse_event();
                         Some(Msg::Pointer(position))
                     }
                     iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
@@ -2609,6 +2643,10 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             state.close_menus();
         }
         Msg::Editor(action) => {
+            let is_key = matches!(action, EditorMsg::Key(_));
+            if is_key {
+                oxi_editor::bench::key_begin();
+            }
             if state.macro_recording
                 && let EditorMsg::Key(input) = &action
             {
@@ -2617,6 +2655,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             if matches!(action, EditorMsg::Click { .. } | EditorMsg::Drag { .. }) {
                 state.set_editor_keyboard(true);
             }
+            let mut refresh_task = Task::none();
             if let Some(tab) = state.active()
                 && let Some(editor) = state.documents.get_mut(&tab)
             {
@@ -2631,13 +2670,31 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                             tab,
                             modified: true,
                         });
+                        if oxi_editor::bench::panel_debounce_disabled() {
+                            if state.panels.left_open && state.panels.left_tab == 1 {
+                                state.refresh_outline();
+                            }
+                            if state.panels.right_open {
+                                state.refresh_markdown();
+                            }
+                        } else {
+                            refresh_task = state.schedule_panel_refresh();
+                        }
                     }
-                    if state.panels.left_open && state.panels.left_tab == 1 {
-                        state.refresh_outline();
-                    }
-                    if state.panels.right_open {
-                        state.refresh_markdown();
-                    }
+                }
+            }
+            if is_key {
+                oxi_editor::bench::key_update_done();
+            }
+            return refresh_task;
+        }
+        Msg::PanelsRefresh(generation) => {
+            if generation == state.panel_refresh_generation {
+                if state.panels.left_open && state.panels.left_tab == 1 {
+                    state.refresh_outline();
+                }
+                if state.panels.right_open {
+                    state.refresh_markdown();
                 }
             }
         }
@@ -4329,7 +4386,9 @@ fn start_terminal(state: &mut State) -> Task<Msg> {
 }
 
 fn view(state: &State) -> Element<'_, Msg> {
+    let bench = oxi_editor::bench::view_begin();
     let element = view_inner(state);
+    oxi_editor::bench::view_done(bench);
     if let Some(bench) = &state.p2_bench {
         bench.record_frame();
     }
@@ -8266,6 +8325,7 @@ impl canvas::Program<Msg> for MinimapProgram<'_> {
         bounds: Rectangle,
         _cursor: iced::mouse::Cursor,
     ) -> Vec<Geometry> {
+        let bench = oxi_editor::bench::minimap_begin();
         let mut frame = Frame::new(renderer, bounds.size());
         frame.fill_rectangle(Point::ORIGIN, bounds.size(), self.background);
 
@@ -8286,6 +8346,7 @@ impl canvas::Program<Msg> for MinimapProgram<'_> {
             line_index += stride;
             y += row_h;
         }
+        oxi_editor::bench::minimap_done(bench);
         vec![frame.into_geometry()]
     }
 }

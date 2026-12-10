@@ -365,6 +365,7 @@ impl canvas::Program<Message> for Program<'_> {
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
+        let bench = crate::bench::draw_begin();
         let editor = self.editor;
         let palette = &self.palette;
         let metrics = *editor.metrics();
@@ -482,6 +483,7 @@ impl canvas::Program<Message> for Program<'_> {
                     palette.cursor,
                 );
             }
+            crate::bench::draw_done(bench);
             return vec![frame.into_geometry()];
         }
 
@@ -553,6 +555,7 @@ impl canvas::Program<Message> for Program<'_> {
             );
         }
 
+        crate::bench::draw_done(bench);
         vec![frame.into_geometry()]
     }
 
