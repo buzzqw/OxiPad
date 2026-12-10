@@ -1833,8 +1833,7 @@ fn check(
             // Come NotePadPQ: il .bib si apre in un nuovo tab, il
             // documento precedente non viene modificato.
             ensure!(
-                active_path(state)
-                    .is_some_and(|path| path.ends_with("imported.bib")),
+                active_path(state).is_some_and(|path| path.ends_with("imported.bib")),
                 "il .bib non è il documento attivo: {:?}",
                 active_path(state)
             );
@@ -3150,6 +3149,7 @@ fn every_shortcut_reaches_its_item() {
                 "down" => keyboard::Key::Named(Named::ArrowDown),
                 "tab" => keyboard::Key::Named(Named::Tab),
                 "space" => keyboard::Key::Named(Named::Space),
+                "del" | "delete" => keyboard::Key::Named(Named::Delete),
                 f if f.starts_with('f') && f.len() > 1 => keyboard::Key::Named(match f {
                     "f1" => Named::F1,
                     "f2" => Named::F2,
@@ -3708,6 +3708,10 @@ fn insert_datetime_replaces_selection_and_leaves_the_caret_after_it() {
 #[test]
 fn build_saves_unsaved_changes() {
     isolate_network();
+    if let Some(tool) = missing_tool(&Action::Build) {
+        eprintln!("SKIP: strumento assente per la build: {tool}");
+        return;
+    }
     let env = Env::new("build-salva");
     let (mut state, mut rt) = fresh(&env, 1500, Doc::Tex);
     let body = format!("{TEX}% modifica non ancora salvata\n");
@@ -3731,6 +3735,10 @@ fn build_saves_unsaved_changes() {
 #[test]
 fn build_uses_magic_project_root() {
     isolate_network();
+    if let Some(tool) = missing_tool(&Action::Build) {
+        eprintln!("SKIP: strumento assente per la build: {tool}");
+        return;
+    }
     let env = Env::new("build-root");
     let (mut state, mut rt) = fresh(&env, 1501, Doc::Tex);
     fs::write(
@@ -3773,6 +3781,10 @@ fn build_uses_magic_project_root() {
 #[test]
 fn lsp_rename_matches_canonical_path() {
     isolate_network();
+    if let Some(tool) = missing_tool(&Action::LspRename) {
+        eprintln!("SKIP: server LSP assente: {tool}");
+        return;
+    }
     let env = Env::new("lsp-rinomina");
     let (mut state, mut rt) = fresh(&env, 1502, Doc::Tex);
     let body = "\\documentclass{article}\n\\begin{document}\n\\section{Uno}\nvedi \\ref{sec:uno}\n\\label{sec:uno}\n\\end{document}\n";

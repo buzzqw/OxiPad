@@ -268,11 +268,16 @@ pub enum Action {
 }
 
 impl Action {
-    /// Gestite direttamente dal widget editor (Ctrl+Z/Y/A): il dispatcher
-    /// globale non le ripete, altrimenti agirebbero due volte.
+    /// Gestite direttamente dal widget editor (Ctrl+Z/Y/A e Del, che
+    /// come in Qt agisce sul widget con fuoco): il dispatcher globale
+    /// non le ripete, altrimenti agirebbero due volte o ruberebbero la
+    /// digitazione normale.
     #[must_use]
     pub fn editor_native(&self) -> bool {
-        matches!(self, Self::Undo | Self::Redo | Self::SelectAll)
+        matches!(
+            self,
+            Self::Undo | Self::Redo | Self::SelectAll | Self::DeleteSelection
+        )
     }
 
     /// Modificano o leggono il documento: da tastiera valgono solo con il
@@ -2758,7 +2763,12 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
         .when(doc, "Vai a definizione", Action::LspDefinition, "Ctrl+F12")
         .when(doc, "Trova riferimenti", Action::LspReferences, "Shift+F12")
         .when(doc, "Rinomina simbolo", Action::LspRename, "Shift+F6")
-        .when(doc, "Formatta documento (LSP)", Action::LspFormat, "Ctrl+Alt+Shift+F")
+        .when(
+            doc,
+            "Formatta documento (LSP)",
+            Action::LspFormat,
+            "Ctrl+Alt+Shift+F",
+        )
         .sep()
         .check(
             "Terminale",
@@ -2937,11 +2947,20 @@ impl Chord {
         }
         // "Del" (come mostrano i menu Qt) e il nome del tasto premuto
         // ("delete") indicano lo stesso tasto.
-        let canonical = |key: &str| if key == "del" { "delete" } else { key };
+        let self_key = if self.key == "del" {
+            "delete"
+        } else {
+            &self.key
+        };
+        let pressed_key = if pressed.key == "del" {
+            "delete"
+        } else {
+            &pressed.key
+        };
         (self.ctrl == pressed.ctrl
             && self.shift == pressed.shift
             && self.alt == pressed.alt
-            && canonical(&self.key) == canonical(&pressed.key))
+            && self_key == pressed_key)
             || (self.key == "`" && pressed.key == "~" && self.ctrl == pressed.ctrl && self.shift)
     }
 }
