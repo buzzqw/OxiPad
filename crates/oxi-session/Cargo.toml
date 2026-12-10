@@ -1,7 +1,7 @@
 [package]
 name = "oxi-session"
 version = "0.1.0"
-description = "Reader and validator for NotePadPQ 2.3.0 session.json (read-only)."
+description = "Sessione OxiPad versionata (lettura/scrittura atomica) e lettore 2.3.0 per la migrazione."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

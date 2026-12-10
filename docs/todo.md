@@ -1,9 +1,9 @@
 # OxiPad — TODO operativo
 
-> Aggiornato: **2026-12-10** — checkpoint highlight + rename `oxi-*`.
+> Aggiornato: **2026-12-10** — checkpoint pannelli/sessione/plugin.
 > Fonte di verità: `docs/stato.md`, `docs/ledger.toml`, `docs/decisioni.md`.
 > Ultima verifica: Rust workspace verde (escluso binario desktop), Python
-> **1767 nativo / 991 fallback**, ledger **32 voci / 0 errori**.
+> **1767 nativo / 991 fallback**, ledger **37 voci / 0 errori**.
 
 ## Fatto
 
@@ -21,8 +21,14 @@
 - [x] Indice LaTeX incrementale <5 ms su 4 file; cold 10 ms.
 - [x] Highlight in OxiPad: sole righe visibili, LaTeX con stato, 11 lingue di
       codice, colori tema Dark, test differenziali (8), p99 0,15 ms/frame.
-- [x] Rename `oxi-* → oxi-*` e binario `oxipad`; i moduli Python `oxi_*_native`
+- [x] Rename `pq-* → oxi-*` e binario `oxipad`; i moduli Python `pq_*_native`
       restano come ponte temporaneo.
+- [x] Pannelli: file browser, outline LaTeX, build, terminale, preview.
+- [x] Impostazioni TOML collegate alla UI, tema chiaro/scuro, metriche editor.
+- [x] Sessione versionata con tab/cursori/pannelli, backup atomico, modale di
+      chiusura globale.
+- [x] Plugin WASM firmati Ed25519 con capability e fuel; primi plugin Rust
+      (text tools, encrypt) e pannello Plugins.
 
 ## Prossimo — ordine consigliato
 
@@ -35,29 +41,37 @@
 - [ ] Selettore/override lingua per file senza estensione; tema chiaro.
 
 ### 2. Pannelli e flusso di lavoro
-- [ ] File browser e apertura/cartella di progetto.
-- [ ] Function list / outline LaTeX.
-- [ ] Build panel: esecuzione, log, diagnostiche cliccabili.
-- [ ] Terminale e preview (Markdown/PDF) come pannelli separati.
-- [ ] Dock/resize e layout persistente.
+- [x] File browser e apertura/cartella di progetto.
+- [x] Function list / outline LaTeX.
+- [x] Build panel: esecuzione, log (diagnostiche cliccabili da fare).
+- [x] Terminale e preview come pannelli separati.
+- [x] Layout con sidebar e pannello inferiore persistente.
+- [ ] Dock/resize col mouse; albero di progetto con inclusi.
+- [ ] Renderer Markdown/PDF nel preview (oggi preview testo/PDF path).
 
 ### 3. Impostazioni e sessione
-- [ ] Collegare `oxi-config` alla UI (tema, font, tab width, word wrap, minimap).
-- [ ] Scrivere la sessione con `oxi-session` (tab, cursore, layout) in formato nuovo.
-- [ ] Importatore 2.x una tantum con backup e test di non-perdita.
+- [x] Collegare `oxi-config` alla UI (tema, font, tab width, numeri di riga).
+- [x] Scrivere la sessione con `oxi-session` (tab, cursore, layout) in formato nuovo.
+- [x] Importatore 2.x una tantum con backup e test di non-perdita.
+- [ ] Word wrap, minimap e profili build nella UI.
 
 ### 4. Plugin
-- [ ] Runtime WASM con capability (`fs`, `net`, `process`; rete off di default).
-- [ ] Firma obbligatoria dei plugin esterni e test negativi.
-- [ ] Riscrivere i plugin integrati in Rust dietro la stessa interfaccia.
-- [ ] Pannelli plugin dichiarativi.
+- [x] Runtime WASM firmato con capability (`fs`, `net`, `process` dichiarate;
+      nessun import host per rete/processi nell'ABI 1).
+- [x] Firma obbligatoria Ed25519 e test negativi (firma alterata, rete).
+- [x] Primi plugin integrati Rust dietro la stessa interfaccia.
+- [x] Pannello Plugins con comandi su selezione e prompt password.
+- [ ] Portare i restanti plugin 2.3.0: AI, database, FTP, Git, PDF,
+      spreadsheet, hex viewer, compare, formatter, LSP/LanguageTool.
+- [ ] API ABI 2 per fs/net/process con sandbox dei path e rete off.
+- [ ] Pannelli plugin dichiarativi (widget, non pixel).
 
 ### 5. Rinomina e pulizia
-- [x] Rename `oxi-* → oxi-*` (commit meccanico, aggiornare Cargo/CI/wheel).
+- [x] Rename `pq-* → oxi-*` (commit meccanico, aggiornare Cargo/CI/wheel).
 - [x] Binario `oxipad` (pacchetto e install).
-- [ ] Rinominare i moduli Python `oxi_*_native` quando il fallback sparisce.
+- [ ] Rinominare i moduli Python `pq_*_native` quando il fallback sparisce.
 - [ ] Rimuovere il Python quando la parità è chiusa; tenere l'oracolo 2.3.0
-      solo nel repo storico/fixture.
+      solo nel repo storico/fixture. Piano: [`migrazione-python.md`](migrazione-python.md).
 - [ ] Semplificare la struttura cartelle/file.
 
 ### 6. Parità e piattaforme

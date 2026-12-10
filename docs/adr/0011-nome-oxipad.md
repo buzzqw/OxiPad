@@ -14,7 +14,7 @@ porting, non del prodotto desktop.
 
 - Titolo finestra, splash, packaging e manuali della 3.0 usano OxiPad.
 - I crate interni mantengono temporaneamente il prefisso `oxi-` per non
-  interrompere workspace, binding e CI. Un rename `oxi-* → oxi-*` è un commit
+  interrompere workspace, binding e CI. Un rename `pq-* → oxi-*` è un commit
   meccanico separato, da fare quando il core è stabile.
 - Il repository e la licenza restano gli stessi.
 

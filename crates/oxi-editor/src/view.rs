@@ -89,6 +89,40 @@ impl SyntaxPalette {
         Self { colors }
     }
 
+    /// Colori del tema Light 2.3.0.
+    pub fn light() -> Self {
+        let mut colors = [Self::rgb(0x000000); HighlightClass::COUNT];
+        let mut set = |class: HighlightClass, value: u32| {
+            colors[class.index()] = Self::rgb(value);
+        };
+        set(HighlightClass::Default, 0x000000);
+        set(HighlightClass::Command, 0x0000ff);
+        set(HighlightClass::Environment, 0xaf00db);
+        set(HighlightClass::MathCommand, 0x267f99);
+        set(HighlightClass::Comment, 0x008000);
+        set(HighlightClass::Math, 0x795e26);
+        set(HighlightClass::Operator, 0x000000);
+        set(HighlightClass::Option, 0xa31515);
+        set(HighlightClass::RefArg, 0x001080);
+        set(HighlightClass::Special, 0x000000);
+        set(HighlightClass::Verbatim, 0xa31515);
+        set(HighlightClass::Keyword, 0x0000ff);
+        set(HighlightClass::KeywordType, 0xaf00db);
+        set(HighlightClass::Builtin, 0x001080);
+        set(HighlightClass::CommentBlock, 0x008000);
+        set(HighlightClass::String, 0xa31515);
+        set(HighlightClass::Number, 0x098658);
+        set(HighlightClass::Function, 0x795e26);
+        set(HighlightClass::Class, 0x267f99);
+        set(HighlightClass::Decorator, 0xaf00db);
+        set(HighlightClass::Namespace, 0x0000ff);
+        set(HighlightClass::Preprocessor, 0xaf00db);
+        set(HighlightClass::Escape, 0xa31515);
+        set(HighlightClass::Error, 0xa31515);
+        set(HighlightClass::CommentLine, 0x008000);
+        Self { colors }
+    }
+
     pub fn color(&self, class: HighlightClass) -> Color {
         self.colors[class.index()]
     }
@@ -116,6 +150,22 @@ impl Default for Palette {
             cursor: Color::from_rgb(0.95, 0.80, 0.30),
             #[cfg(feature = "highlight")]
             syntax: SyntaxPalette::dark(),
+        }
+    }
+}
+
+impl Palette {
+    /// Tavolozza chiara, dal tema Light 2.3.0.
+    pub fn light() -> Self {
+        Self {
+            background: Color::from_rgb8(0xff, 0xff, 0xff),
+            gutter_background: Color::from_rgb8(0xf0, 0xf0, 0xf0),
+            gutter_text: Color::from_rgb8(0x80, 0x80, 0x80),
+            text: Color::from_rgb8(0x00, 0x00, 0x00),
+            selection: Color::from_rgb8(0x33, 0x99, 0xff),
+            cursor: Color::from_rgb8(0x00, 0x00, 0x00),
+            #[cfg(feature = "highlight")]
+            syntax: SyntaxPalette::light(),
         }
     }
 }
@@ -303,11 +353,13 @@ impl canvas::Program<Message> for Program<'_> {
 
         let mut frame = Frame::new(renderer, bounds.size());
         frame.fill_rectangle(Point::ORIGIN, bounds.size(), palette.background);
-        frame.fill_rectangle(
-            Point::ORIGIN,
-            Size::new(gutter_w, bounds.height),
-            palette.gutter_background,
-        );
+        if gutter_w > 0.0 {
+            frame.fill_rectangle(
+                Point::ORIGIN,
+                Size::new(gutter_w, bounds.height),
+                palette.gutter_background,
+            );
+        }
 
         let top = editor.top_line();
         let left = editor.left_column();
@@ -343,12 +395,14 @@ impl canvas::Program<Message> for Program<'_> {
                     palette.selection,
                 );
             }
-            frame.fill_text(text(
-                format!("{:>digits$}", line + 1),
-                metrics.padding,
-                y,
-                palette.gutter_text,
-            ));
+            if gutter_w > 0.0 {
+                frame.fill_text(text(
+                    format!("{:>digits$}", line + 1),
+                    metrics.padding,
+                    y,
+                    palette.gutter_text,
+                ));
+            }
             #[cfg(feature = "highlight")]
             let drawn = if let Some(spans) = highlighted.get((line - top) as usize)
                 && !spans.is_empty()

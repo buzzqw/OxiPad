@@ -1,0 +1,266 @@
+//! Impostazioni OxiPad: TOML versionato (`oxi-config`), import 2.x una tantum
+//! e applicazione alle metriche dell'editor.
+
+use std::path::{Path, PathBuf};
+
+use oxi_config::{SettingValue, SettingsFile, import_qsettings_ini};
+use oxi_editor::Editor;
+
+use crate::paths;
+
+#[derive(Clone)]
+pub struct AppSettings {
+    file: SettingsFile,
+    path: PathBuf,
+    /// Messaggio da mostrare nella statusbar (import, errore, ...).
+    pub note: Option<String>,
+}
+
+impl AppSettings {
+    /// Carica `settings.toml`; al primo avvio importa il QSettings 2.x.
+    pub fn load() -> Self {
+        Self::load_from(paths::settings_path(), paths::legacy_settings_path())
+    }
+
+    pub fn load_from(path: PathBuf, legacy: Option<PathBuf>) -> Self {
+        if path.is_file() {
+            return match SettingsFile::load(&path) {
+                Ok(file) => Self {
+                    file,
+                    path,
+                    note: None,
+                },
+                Err(error) => Self {
+                    file: SettingsFile::new(),
+                    path,
+                    note: Some(format!("Impostazioni non valide: {error}")),
+                },
+            };
+        }
+
+        let Some(legacy) = legacy.filter(|path| path.is_file()) else {
+            return Self {
+                file: SettingsFile::new(),
+                path,
+                note: None,
+            };
+        };
+        let note = match std::fs::read_to_string(&legacy) {
+            Ok(text) => {
+                let file = import_qsettings_ini(&text);
+                let backup = path.with_extension("toml.bak-2x");
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::copy(&legacy, &backup);
+                match file.save(&path) {
+                    Ok(()) => Some(format!("Impostazioni 2.x importate in {}", path.display())),
+                    Err(error) => Some(format!("Import impostazioni non salvato: {error}")),
+                }
+            }
+            Err(error) => Some(format!("Impostazioni 2.x non leggibili: {error}")),
+        };
+        let file = SettingsFile::load_or_default(&path).unwrap_or_default();
+        Self { file, path, note }
+    }
+
+    pub fn save(&self) -> Result<(), oxi_config::SettingsError> {
+        self.file.save(&self.path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn font_size(&self) -> i64 {
+        self.file
+            .get_int("editor/font_size")
+            .unwrap_or(11)
+            .clamp(8, 48)
+    }
+
+    pub fn tab_width(&self) -> usize {
+        self.file
+            .get_int("editor/tab_width")
+            .unwrap_or(4)
+            .clamp(1, 16) as usize
+    }
+
+    pub fn show_line_numbers(&self) -> bool {
+        self.file
+            .get_bool("editor/show_line_numbers")
+            .unwrap_or(true)
+    }
+
+    pub fn build_timeout(&self) -> u64 {
+        self.file
+            .get_int("build/timeout_seconds")
+            .unwrap_or(300)
+            .clamp(10, 3600) as u64
+    }
+
+    pub fn restore_session(&self) -> bool {
+        self.file.get_bool("file/restore_session").unwrap_or(true)
+    }
+
+    pub fn toolbar(&self) -> bool {
+        self.file.get_bool("view/toolbar").unwrap_or(true)
+    }
+
+    pub fn statusbar(&self) -> bool {
+        self.file.get_bool("view/statusbar").unwrap_or(true)
+    }
+
+    pub fn theme_name(&self) -> String {
+        self.file
+            .get_str("theme/active")
+            .unwrap_or_else(|| "Dark".to_string())
+    }
+
+    pub fn is_dark(&self) -> bool {
+        !matches!(
+            self.theme_name().as_str(),
+            "Light" | "Plain Light" | "Solarized Light" | "GitHub Light"
+        )
+    }
+
+    /// Applica le impostazioni alle metriche del documento.
+    pub fn apply(&self, editor: &mut Editor) {
+        apply_metrics(self, editor);
+    }
+
+    pub fn set_font_size(&mut self, size: i64) -> bool {
+        let size = size.clamp(8, 48);
+        if size == self.font_size() {
+            return false;
+        }
+        self.set("editor/font_size", SettingValue::Int(size))
+    }
+
+    pub fn set_tab_width(&mut self, width: i64) -> bool {
+        let width = width.clamp(1, 16);
+        if width as usize == self.tab_width() {
+            return false;
+        }
+        self.set("editor/tab_width", SettingValue::Int(width))
+    }
+
+    pub fn toggle_line_numbers(&mut self) -> bool {
+        let value = !self.show_line_numbers();
+        self.set("editor/show_line_numbers", SettingValue::Bool(value))
+    }
+
+    pub fn toggle_toolbar(&mut self) -> bool {
+        let value = !self.toolbar();
+        self.set("view/toolbar", SettingValue::Bool(value))
+    }
+
+    pub fn toggle_statusbar(&mut self) -> bool {
+        let value = !self.statusbar();
+        self.set("view/statusbar", SettingValue::Bool(value))
+    }
+
+    pub fn toggle_theme(&mut self) -> bool {
+        let next = if self.is_dark() { "Light" } else { "Dark" };
+        self.set("theme/active", SettingValue::String(next.to_string()))
+    }
+
+    pub fn toggle_restore_session(&mut self) -> bool {
+        let value = !self.restore_session();
+        self.set("file/restore_session", SettingValue::Bool(value))
+    }
+
+    fn set(&mut self, key: &str, value: SettingValue) -> bool {
+        if self.file.set(key, value).is_err() {
+            return false;
+        }
+        if let Err(error) = self.save() {
+            self.note = Some(format!("Impostazioni non salvate: {error}"));
+        }
+        true
+    }
+}
+
+fn apply_metrics(settings: &AppSettings, editor: &mut Editor) {
+    let mut metrics = *editor.metrics();
+    let font_size = settings.font_size() as f32;
+    metrics.font_size = font_size;
+    metrics.row_height = (font_size * 1.3).max(12.0);
+    metrics.char_width = font_size * 0.6;
+    metrics.tab_width = settings.tab_width();
+    editor.set_metrics(metrics);
+    editor.set_show_line_numbers(settings.show_line_numbers());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "oxi-settings-{name}-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn defaults_apply_to_the_editor() {
+        let dir = temp_dir("defaults");
+        let mut settings = AppSettings::load_from(dir.join("settings.toml"), None);
+        let mut editor = Editor::from_text("ciao\n");
+        settings.apply(&mut editor);
+        assert_eq!(editor.metrics().font_size, 11.0);
+        assert_eq!(editor.metrics().tab_width, 4);
+        assert!(editor.show_line_numbers());
+        assert!(settings.set_font_size(16));
+        settings.apply(&mut editor);
+        assert_eq!(editor.metrics().font_size, 16.0);
+        assert!((editor.metrics().row_height - 20.8).abs() < 0.01);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn settings_round_trip_through_toml() {
+        let dir = temp_dir("roundtrip");
+        let path = dir.join("settings.toml");
+        let mut settings = AppSettings::load_from(path.clone(), None);
+        settings.set_font_size(15);
+        settings.set_tab_width(8);
+        settings.toggle_line_numbers();
+        let reloaded = AppSettings::load_from(path, None);
+        assert_eq!(reloaded.font_size(), 15);
+        assert_eq!(reloaded.tab_width(), 8);
+        assert!(!reloaded.show_line_numbers());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_qsettings_are_imported_once() {
+        let dir = temp_dir("legacy");
+        let path = dir.join("settings.toml");
+        let legacy = dir.join("NotePadPQ.conf");
+        fs::write(
+            &legacy,
+            "[editor]\nfont_size=13\ntab_width=2\nshow_line_numbers=false\n",
+        )
+        .unwrap();
+        let first = AppSettings::load_from(path.clone(), Some(legacy.clone()));
+        assert!(path.is_file());
+        assert!(dir.join("settings.toml.bak-2x").is_file());
+        assert_eq!(first.font_size(), 13);
+        assert!(!first.show_line_numbers());
+        assert!(first.note.is_some());
+        fs::write(&path, "schema = 1\n\n[editor]\nfont_size = 14\n").unwrap();
+        let second = AppSettings::load_from(path, Some(legacy));
+        assert_eq!(second.font_size(), 14);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

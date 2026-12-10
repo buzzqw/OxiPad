@@ -150,7 +150,7 @@ Documento), `get_comment_chars` (`:342-379`), il menu in
 | `MANUAL_{IT,EN}.md:610/598` | documentazione | da aggiornare a porting finito |
 
 Nell'ambiente attuale `core/_code_native*.so` **non è compilato** (in `core/`
-ci sono solo i moduli `oxi_*_native`): i test `needs_native` vengono saltati e
+ci sono solo i moduli `pq_*_native`): i test `needs_native` vengono saltati e
 l'oracolo effettivo è Pygments.
 
 ---

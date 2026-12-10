@@ -388,3 +388,63 @@ requirements = ["C1"]
 tests = ["tests/test_cwl.py"]
 divergences = []
 notes = "Kernel Rust cablato in editor/cwl.py tramite oxi-cwl-py (parse e query con fallback Python). Corpus reale: 72 pacchetti, 708 comandi, 0 differenze col fallback. Lettura file, cache e popup Qt restano Python."
+
+[[feature]]
+id = "ui.panels"
+title = "Pannelli desktop: file browser, outline, build, terminale, preview"
+area = "ui"
+source = ["crates/oxi-desktop/src/main.rs"]
+crate = "oxi-desktop"
+state = "port"
+requirements = ["P2", "P3"]
+tests = ["crates/oxi-desktop/src/main.rs"]
+divergences = []
+notes = "Sidebar con file browser e outline LaTeX (oxi-latex::index), pannello inferiore con build (oxi-build::process), terminale e preview. Layout e tab dei pannelli persistiti in oxi-session::workspace. Verificato a schermo: navigazione, outline, comando terminale, preview e plugin."
+
+[[feature]]
+id = "ui.settings"
+title = "Impostazioni TOML collegate alla UI"
+area = "ui"
+source = ["crates/oxi-desktop/src/settings.rs", "crates/oxi-desktop/src/paths.rs"]
+crate = "oxi-desktop"
+state = "port"
+requirements = ["D1", "D2"]
+tests = ["crates/oxi-desktop/src/settings.rs"]
+divergences = []
+notes = "Font, tab width, numeri di riga, tema Dark/Light, toolbar, statusbar, ripristino sessione. Salvataggio TOML atomico e import QSettings 2.x una tantum con backup `.toml.bak-2x`; 3 test desktop."
+
+[[feature]]
+id = "build.process"
+title = "Esecuzione comandi di build con timeout"
+area = "build"
+source = ["crates/oxi-build/src/process.rs"]
+crate = "oxi-build"
+state = "port"
+requirements = ["C1", "S7"]
+tests = ["crates/oxi-build/src/process.rs"]
+divergences = []
+notes = "stdout/stderr catturati da thread dedicati, timeout con kill del gruppo di processi (nix), nessun deadlock sulle pipe. 3 test (uscita, timeout, programma mancante)."
+
+[[feature]]
+id = "plugin.runtime"
+title = "Runtime plugin WASM firmati"
+area = "plugin"
+source = ["crates/oxi-plugin/src/runtime.rs", "crates/oxi-plugin/src/signature.rs", "docs/adr/0012-plugin-abi-json-wasmi.md"]
+crate = "oxi-plugin"
+state = "port"
+requirements = ["S1", "S2", "S10"]
+tests = ["crates/oxi-plugin/src/runtime.rs", "crates/oxi-plugin/src/signature.rs"]
+divergences = []
+notes = "Firma Ed25519 obbligatoria su manifest+wasm, wasmi con memoria 64 MiB e fuel, capability visibili solo se dichiarate, nessun import per rete/processi/filesystem nell'ABI 1. ABI JSON versionata; tool oxipad-plugin-sign. 8 test tra runtime e firma, incluso end-to-end firmato."
+
+[[feature]]
+id = "plugin.builtin"
+title = "Plugin integrati in Rust"
+area = "plugin"
+source = ["crates/oxi-plugin/src/builtin.rs"]
+crate = "oxi-plugin"
+state = "port"
+requirements = ["C1", "S10"]
+tests = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-desktop/src/main.rs"]
+divergences = []
+notes = "Text tools (sort/unique/trim/case/Base64) e Encrypt (buste AEAD oxi-crypto) dietro la stessa interfaccia dei plugin WASM; pannello Plugins con esecuzione su selezione e prompt password. Restano da portare gli altri plugin 2.3.0."

@@ -5,6 +5,7 @@
 //! (editor cursor, signals, process launch) stay in Python.
 
 pub mod diagnostics;
+pub mod process;
 
 use std::path::{Path, PathBuf};
 

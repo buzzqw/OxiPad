@@ -1,0 +1,18 @@
+[package]
+name = "oxi-plugin"
+version = "0.1.0"
+description = "Plugin OxiPad: manifest, firma Ed25519, capability e runtime WASM (wasmi)."
+edition.workspace = true
+rust-version = "1.88"
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+wasmi = "2.0.5"
+ring = "0.17"
+base64 = "0.22"
+oxi-crypto = { path = "../oxi-crypto" }

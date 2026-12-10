@@ -177,6 +177,7 @@ pub struct Editor {
     redo_selections: Vec<(Selection, Selection)>,
     revision: u64,
     read_only: bool,
+    show_line_numbers: bool,
     #[cfg(feature = "highlight")]
     highlighter: RefCell<Highlighter>,
 }
@@ -212,6 +213,7 @@ impl Editor {
             redo_selections: Vec::new(),
             revision: 0,
             read_only: false,
+            show_line_numbers: true,
             #[cfg(feature = "highlight")]
             highlighter: RefCell::new(Highlighter::new(HighlightMode::Plain)),
         };
@@ -285,6 +287,20 @@ impl Editor {
 
     pub fn is_read_only(&self) -> bool {
         self.read_only
+    }
+
+    pub fn set_show_line_numbers(&mut self, show: bool) {
+        self.show_line_numbers = show;
+    }
+
+    pub fn show_line_numbers(&self) -> bool {
+        self.show_line_numbers
+    }
+
+    /// Offset di byte corrispondente a riga e colonna di visualizzazione
+    /// (0-based, tab espansi), riportato su un confine di carattere.
+    pub fn offset_for(&self, line: u64, column: u64) -> ByteOffset {
+        ByteOffset(self.byte_at_column(self.clamp_line(line), column as usize) as u64)
     }
 
     pub fn cursor(&self) -> ByteOffset {
@@ -754,8 +770,11 @@ impl Editor {
 
     // ----- supporto al rendering (puro, testabile) -------------------------
 
-    /// Larghezza del gutter dei numeri di riga.
+    /// Larghezza del gutter dei numeri di riga (0 se nascosto).
     pub fn gutter_width(&self) -> f32 {
+        if !self.show_line_numbers {
+            return 0.0;
+        }
         self.gutter_digits() as f32 * self.metrics.char_width + 2.0 * self.metrics.padding
     }
 

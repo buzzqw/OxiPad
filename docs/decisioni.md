@@ -14,7 +14,7 @@
 | ID | Decisione | Reversibile? | Costo se si cambia | Entro quando | Stato |
 |---|---|---|---|---|---|
 | **D-01** | Formati utente: impostazioni, sessioni, profili, snippet, template | **No** | perdita dati utente | prima del primo rilascio con scrittura | **deciso: TOML versionato + import 2.x una tantum** (ADR-0008) |
-| **D-02** | API dei plugin (WIT, permessi, compatibilità 2.x) | **No** | rottura dell'ecosistema | prima del primo plugin WASM | **deciso: Rust/WASM, niente plugin Python** (ADR-0008) |
+| **D-02** | API dei plugin (permessi, compatibilità 2.x, ABI) | **No** | rottura dell'ecosistema | prima del primo plugin WASM | **deciso: Rust/WASM firmato, niente Python; ABI JSON v1 su wasmi** (ADR-0008, ADR-0012) |
 | **D-03** | Modello del buffer (unità, rope, undo) | **Quasi no** | 30 crate costruiti sopra | prima di `oxi-text` | **deciso: piece table byte UTF-8, undo ad albero** (ADR-0009) |
 | **D-04** | Toolkit UI desktop | **No** | 6–12 mesi-persona | mese 2 (cancello) | **deciso: iced 0.14** (ADR-0007) |
 | **D-05** | Modello di sicurezza (dove gira il codice non fidato) | **No** | compromesso su tutti i target | prima dei plugin di terzi | **deciso: WASM firmato, capability, rete off** (ADR-0008) |
@@ -199,3 +199,4 @@ Esistenti:
 - [ADR-0009](adr/0009-buffer-rust.md) — buffer, offset e multicursore (D-03)
 - [ADR-0010](adr/0010-encoding-rust.md) — encoding in Rust (D-15)
 - [ADR-0011](adr/0011-nome-oxipad.md) — il nuovo editor si chiama OxiPad
+- [ADR-0012](adr/0012-plugin-abi-json-wasmi.md) — ABI plugin JSON su wasmi

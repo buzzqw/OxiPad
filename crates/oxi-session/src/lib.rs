@@ -13,6 +13,10 @@
 
 #![forbid(unsafe_code)]
 
+pub mod workspace;
+
+pub use workspace::{Panels, WORKSPACE_SCHEMA, Workspace, WorkspaceTab};
+
 use std::io;
 use std::path::{Path, PathBuf};
 

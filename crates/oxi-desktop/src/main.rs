@@ -9,19 +9,29 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use iced::keyboard;
 use iced::keyboard::key::Named;
 use iced::widget::{
-    Space, column, container, image, mouse_area, operation, row, stack, text, text_input,
+    Space, column, container, image, mouse_area, operation, row, scrollable, stack, text,
+    text_input,
 };
-use iced::{Background, Border, Color, Element, Length, Padding, Task, Theme};
-use oxi_editor::{Editor, HighlightMode, Message as EditorMsg};
+use iced::{Background, Border, Color, Element, Font, Length, Padding, Task, Theme};
+use oxi_build::process::{self, ProcessOutput};
+use oxi_editor::{Editor, HighlightMode, Message as EditorMsg, Palette, Selection};
+use oxi_latex::index::{IndexedSource, LatexIndex};
+use oxi_plugin::{BuiltinRegistry, PluginBundle, PluginRuntime, Verifier};
+use oxi_session::{Panels, WORKSPACE_SCHEMA, Workspace, WorkspaceTab};
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use serde::Deserialize;
+use settings::AppSettings;
 
 mod icons;
+mod paths;
+mod settings;
 use ::image as image_crate;
 
 const TITLE: &str = "OxiPad";
@@ -34,6 +44,40 @@ const MENUBAR: &str = include_str!("../../../fixtures/ui/menubar.json");
 const ACTIONS: &str = include_str!("../../../fixtures/ui/actions.json");
 const PALETTE_INPUT: &str = "oxi-command-palette";
 const FIND_INPUT: &str = "oxi-find-input";
+const TERMINAL_INPUT: &str = "oxi-terminal-input";
+const PASSWORD_INPUT: &str = "oxi-plugin-password";
+
+#[derive(Debug, Clone, Copy)]
+struct Chrome {
+    bar: Color,
+    panel: Color,
+    panel_alt: Color,
+    tab_active: Color,
+    tab_idle: Color,
+    border: Color,
+}
+
+fn chrome(state: &State) -> Chrome {
+    if state.settings.is_dark() {
+        Chrome {
+            bar: Color::from_rgb(0.10, 0.12, 0.15),
+            panel: Color::from_rgb(0.09, 0.11, 0.14),
+            panel_alt: Color::from_rgb(0.12, 0.14, 0.18),
+            tab_active: Color::from_rgb(0.16, 0.20, 0.27),
+            tab_idle: Color::from_rgb(0.12, 0.14, 0.18),
+            border: Color::from_rgb(0.20, 0.23, 0.28),
+        }
+    } else {
+        Chrome {
+            bar: Color::from_rgb(0.93, 0.94, 0.96),
+            panel: Color::from_rgb(0.96, 0.97, 0.98),
+            panel_alt: Color::from_rgb(0.89, 0.91, 0.94),
+            tab_active: Color::from_rgb(1.0, 1.0, 1.0),
+            tab_idle: Color::from_rgb(0.90, 0.92, 0.95),
+            border: Color::from_rgb(0.75, 0.78, 0.82),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 struct Node {
@@ -80,6 +124,37 @@ struct ActionFile {
 }
 
 #[derive(Debug, Clone)]
+struct FileEntry {
+    path: PathBuf,
+    name: String,
+    is_dir: bool,
+}
+
+#[derive(Debug, Clone)]
+struct OutlineItem {
+    level: u8,
+    name: String,
+    line: u64,
+}
+
+#[derive(Debug, Clone)]
+struct OutlineCache {
+    revision: u64,
+    items: Vec<OutlineItem>,
+}
+
+struct ExternalPlugin {
+    manifest: oxi_plugin::Manifest,
+    runtime: PluginRuntime,
+}
+
+struct PendingPlugin {
+    plugin: String,
+    command: String,
+    text: String,
+}
+
+#[derive(Debug, Clone)]
 enum Msg {
     ToggleTop(usize),
     HoverTop(usize),
@@ -101,7 +176,40 @@ enum Msg {
     OpenPicked(Vec<PathBuf>),
     SaveAsPicked(Option<PathBuf>),
     ResolveClose(CloseReply),
+    SettingsClose,
+    SettingsFont(i64),
+    SettingsTabWidth(i64),
+    SettingToggle(SettingKind),
+    ToggleLeftPanel,
+    ToggleBottomPanel,
+    LeftTab(usize),
+    BottomTab(usize),
+    FileBrowserUp,
+    FileBrowserOpen(PathBuf),
+    FileBrowserRefresh,
+    OutlineGoto(u64),
+    BuildStart,
+    BuildDone(Result<ProcessOutput, String>),
+    TerminalInput(String),
+    TerminalRun,
+    TerminalDone(Result<ProcessOutput, String>),
+    RunPlugin(String, String),
+    PluginPassword(String),
+    PluginPasswordSubmit,
+    PluginPasswordCancel,
+    RequestClose(iced::window::Id),
+    ConfirmWindowClose,
+    CancelWindowClose,
     Nothing,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum SettingKind {
+    Theme,
+    LineNumbers,
+    Toolbar,
+    Statusbar,
+    RestoreSession,
 }
 
 struct State {
@@ -113,6 +221,7 @@ struct State {
     documents: HashMap<TabId, Editor>,
     doc_stats: HashMap<TabId, (u64, u64)>,
     icon_handles: HashMap<String, image::Handle>,
+    icon_handles_plain: HashMap<String, image::Handle>,
     actions: Vec<ActionItem>,
     palette_open: bool,
     palette_query: String,
@@ -124,13 +233,35 @@ struct State {
     find_index: usize,
     readonly: HashSet<TabId>,
     detections: HashMap<TabId, oxi_encoding::Detection>,
+    settings: AppSettings,
+    settings_open: bool,
+    panels: Panels,
+    file_browser_root: PathBuf,
+    file_browser_entries: Vec<FileEntry>,
+    outline_cache: HashMap<TabId, OutlineCache>,
+    build_output: String,
+    build_running: bool,
+    terminal_input: String,
+    terminal_output: String,
+    terminal_running: bool,
+    plugins: BuiltinRegistry,
+    external_plugins: Vec<ExternalPlugin>,
+    plugin_note: String,
+    plugin_output: String,
+    pending_plugin: Option<PendingPlugin>,
+    plugin_password: String,
+    pending_window_close: Option<iced::window::Id>,
+    pending_quit: bool,
 }
 
 fn load_default_session() -> Option<oxi_session::Session> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
-    oxi_session::Session::load(base.join("NotePadPQ").join("session.json")).ok()
+    oxi_session::Session::load(paths::legacy_session_path()?).ok()
+}
+
+fn plain_icon(bytes: &[u8]) -> Option<image::Handle> {
+    let image = image_crate::load_from_memory(bytes).ok()?.to_rgba8();
+    let (width, height) = image.dimensions();
+    Some(image::Handle::from_rgba(width, height, image.into_raw()))
 }
 
 fn light_icon(bytes: &[u8]) -> Option<image::Handle> {
@@ -150,6 +281,16 @@ fn light_icon(bytes: &[u8]) -> Option<image::Handle> {
 impl State {
     fn new() -> Self {
         let menubar: Menubar = serde_json::from_str(MENUBAR).expect("menubar fixture");
+        let settings = AppSettings::load();
+        let initial_note = settings.note.clone();
+        let workspace = if settings.restore_session() {
+            Workspace::load_or_default(paths::session_path()).ok()
+        } else {
+            None
+        };
+        let panels = workspace
+            .as_ref()
+            .map_or_else(Panels::default, |w| w.panels);
         let mut state = Self {
             menus: menubar.menus,
             open_top: None,
@@ -171,18 +312,45 @@ impl State {
             find_index: 0,
             readonly: HashSet::new(),
             detections: HashMap::new(),
+            settings,
+            settings_open: false,
+            panels,
+            file_browser_root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            file_browser_entries: Vec::new(),
+            outline_cache: HashMap::new(),
+            build_output: String::new(),
+            build_running: false,
+            terminal_input: String::new(),
+            terminal_output: String::new(),
+            terminal_running: false,
+            plugins: BuiltinRegistry::new(),
+            external_plugins: Vec::new(),
+            plugin_note: String::new(),
+            plugin_output: String::new(),
+            pending_plugin: None,
+            plugin_password: String::new(),
+            pending_window_close: None,
+            pending_quit: false,
             icon_handles: icons::ENTRIES
                 .iter()
                 .filter_map(|(key, index)| {
                     light_icon(icons::FILES[*index]).map(|handle| ((*key).to_string(), handle))
                 })
                 .collect(),
+            icon_handles_plain: icons::ENTRIES
+                .iter()
+                .filter_map(|(key, index)| {
+                    plain_icon(icons::FILES[*index]).map(|handle| ((*key).to_string(), handle))
+                })
+                .collect(),
         };
         let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
         if paths.is_empty() {
-            let session = load_default_session();
-            if let Some(session) = &session {
-                let files: Vec<PathBuf> = session
+            let mut restored = false;
+            if let Some(workspace) = &workspace
+                && !workspace.tabs.is_empty()
+            {
+                let files: Vec<PathBuf> = workspace
                     .tabs
                     .iter()
                     .map(|tab| tab.path.clone())
@@ -192,10 +360,31 @@ impl State {
                     let events = state.model.apply(Command::OpenPaths(files));
                     state.handle_events(events);
                     let snapshot = state.model.snapshot();
-                    if let Some(tab) = snapshot.tabs.get(session.current_index as usize) {
+                    if let Some(tab) = snapshot.tabs.get(workspace.active) {
                         state.model.apply(Command::ActivateTab(tab.id));
                     }
-                    state.status = "Sessione 2.3.0 ripristinata".to_string();
+                    state.status = "Sessione OxiPad ripristinata".to_string();
+                    restored = true;
+                }
+            }
+            if !restored {
+                let session = load_default_session();
+                if let Some(session) = &session {
+                    let files: Vec<PathBuf> = session
+                        .tabs
+                        .iter()
+                        .map(|tab| tab.path.clone())
+                        .filter(|path| path.is_file())
+                        .collect();
+                    if !files.is_empty() {
+                        let events = state.model.apply(Command::OpenPaths(files));
+                        state.handle_events(events);
+                        let snapshot = state.model.snapshot();
+                        if let Some(tab) = snapshot.tabs.get(session.current_index as usize) {
+                            state.model.apply(Command::ActivateTab(tab.id));
+                        }
+                        state.status = "Sessione 2.3.0 importata".to_string();
+                    }
                 }
             }
             if state.documents.is_empty() {
@@ -206,17 +395,273 @@ impl State {
             let events = state.model.apply(Command::OpenPaths(paths));
             state.handle_events(events);
         }
+        state.restore_cursors(workspace.as_ref());
+        state.sync_file_browser_root();
+        state.refresh_file_browser();
+        state.refresh_outline();
+        state.load_external_plugins();
+        if let Some(note) = initial_note {
+            state.status = note;
+        }
         state
+    }
+
+    fn icon_set(&self) -> &HashMap<String, image::Handle> {
+        if self.settings.is_dark() {
+            &self.icon_handles
+        } else {
+            &self.icon_handles_plain
+        }
+    }
+
+    fn sync_file_browser_root(&mut self) {
+        if let Some(path) = active_path(self) {
+            self.file_browser_root = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
+        }
+    }
+
+    fn refresh_file_browser(&mut self) {
+        let mut entries = Vec::new();
+        match fs::read_dir(&self.file_browser_root) {
+            Ok(read) => {
+                for entry in read.flatten() {
+                    let path = entry.path();
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let is_dir = path.is_dir();
+                    entries.push(FileEntry { path, name, is_dir });
+                }
+            }
+            Err(error) => {
+                self.status = format!(
+                    "File browser: {} ({error})",
+                    self.file_browser_root.display()
+                );
+            }
+        }
+        entries.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        self.file_browser_entries = entries;
+    }
+
+    fn load_external_plugins(&mut self) {
+        let dir = paths::plugins_dir();
+        let Ok(verifier) = Verifier::official() else {
+            self.plugin_note = "Plugin esterni: chiave pubblica non configurata".to_string();
+            return;
+        };
+        let Ok(entries) = fs::read_dir(&dir) else {
+            self.plugin_note = format!("Plugin esterni: {} non accessibile", dir.display());
+            return;
+        };
+        let mut loaded = 0usize;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            match PluginBundle::load(&path, &verifier)
+                .and_then(|bundle| Ok((bundle.manifest.clone(), PluginRuntime::new(&bundle)?)))
+            {
+                Ok((manifest, runtime)) => {
+                    loaded += 1;
+                    self.external_plugins
+                        .push(ExternalPlugin { manifest, runtime });
+                }
+                Err(error) => {
+                    self.plugin_output = format!("{}: {error}", path.display());
+                }
+            }
+        }
+        self.plugin_note = format!("Plugin esterni firmati: {loaded} in {}", dir.display());
+    }
+
+    fn run_plugin(&mut self, plugin: &str, command: &str, text: &str) -> Result<String, String> {
+        let args = serde_json::json!({ "text": text });
+        let value = if let Some(builtin) = self.plugins.find(plugin) {
+            builtin.call(command, &args)
+        } else if let Some(external) = self
+            .external_plugins
+            .iter()
+            .find(|entry| entry.manifest.id == plugin)
+        {
+            external.runtime.call(command, args).map(|call| call.result)
+        } else {
+            return Err(format!("plugin sconosciuto: {plugin}"));
+        };
+        let value = value.map_err(|error| error.to_string())?;
+        value
+            .get("replacement")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "il plugin non ha restituito `replacement`".to_string())
+    }
+
+    fn replace_active_selection(&mut self, replacement: &str) -> Result<(), String> {
+        let Some(tab) = self.active() else {
+            return Err("nessun documento attivo".to_string());
+        };
+        let Some(editor) = self.documents.get_mut(&tab) else {
+            return Err("nessun documento attivo".to_string());
+        };
+        if !editor.insert(replacement) {
+            return Err("sostituzione non applicata".to_string());
+        }
+        self.doc_stats
+            .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+        self.model.apply(Command::SetModified {
+            tab,
+            modified: true,
+        });
+        if self.panels.left_open && self.panels.left_tab == 1 {
+            self.refresh_outline();
+        }
+        Ok(())
+    }
+
+    fn apply_plugin_command(
+        &mut self,
+        plugin: &str,
+        command: &str,
+        text: String,
+    ) -> Result<String, String> {
+        let replacement = self.run_plugin(plugin, command, &text)?;
+        self.replace_active_selection(&replacement)?;
+        Ok(format!("{plugin}: {command} applicato"))
+    }
+
+    fn refresh_outline(&mut self) {
+        let Some(tab) = self.active() else { return };
+        let Some(editor) = self.documents.get(&tab) else {
+            return;
+        };
+        if self
+            .outline_cache
+            .get(&tab)
+            .is_some_and(|cache| cache.revision == editor.revision())
+        {
+            return;
+        }
+        if !matches!(editor.highlight_mode(), HighlightMode::Latex) {
+            self.outline_cache.insert(
+                tab,
+                OutlineCache {
+                    revision: editor.revision(),
+                    items: Vec::new(),
+                },
+            );
+            return;
+        }
+        let path = self
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|entry| entry.id == tab)
+            .and_then(|entry| entry.path.clone());
+        let source = IndexedSource::new(path.clone(), editor.text().to_string());
+        let index = LatexIndex::build(vec![source], path);
+        let items = index
+            .sections
+            .iter()
+            .map(|section| OutlineItem {
+                level: section.level,
+                name: format!("{} {}", section.icon, section.name),
+                line: section.line as u64,
+            })
+            .collect();
+        self.outline_cache.insert(
+            tab,
+            OutlineCache {
+                revision: editor.revision(),
+                items,
+            },
+        );
+    }
+
+    fn restore_cursors(&mut self, workspace: Option<&Workspace>) {
+        let Some(workspace) = workspace else { return };
+        let snapshot = self.model.snapshot();
+        for tab in snapshot.tabs.iter() {
+            let Some(path) = tab.path.as_ref() else {
+                continue;
+            };
+            let Some(entry) = workspace.tabs.iter().find(|entry| entry.path == *path) else {
+                continue;
+            };
+            if let Some(editor) = self.documents.get_mut(&tab.id) {
+                let line = u64::from(entry.line.saturating_sub(1));
+                let column = u64::from(entry.col.saturating_sub(1));
+                editor.set_selection(Selection::caret(editor.offset_for(line, column)));
+            }
+        }
+    }
+
+    fn has_modified_documents(&self) -> bool {
+        self.model
+            .snapshot()
+            .tabs
+            .iter()
+            .any(|tab| tab.modified && self.documents.contains_key(&tab.id))
+    }
+
+    fn save_workspace(&self) {
+        if !self.settings.restore_session() {
+            return;
+        }
+        let snapshot = self.model.snapshot();
+        let mut tabs = Vec::new();
+        let mut active = 0usize;
+        for tab in snapshot.tabs.iter() {
+            let Some(path) = tab.path.clone() else {
+                continue;
+            };
+            if Some(tab.id) == snapshot.active {
+                active = tabs.len();
+            }
+            let (line, column) = self
+                .documents
+                .get(&tab.id)
+                .map_or((0, 0), Editor::cursor_position);
+            tabs.push(WorkspaceTab {
+                path,
+                line: (line + 1) as u32,
+                col: (column + 1) as u32,
+            });
+        }
+        let workspace = Workspace {
+            schema: WORKSPACE_SCHEMA,
+            active,
+            tabs,
+            panels: self.panels,
+        };
+        let _ = workspace.save(paths::session_path());
+    }
+
+    fn apply_settings(&mut self) {
+        let settings = self.settings.clone();
+        for editor in self.documents.values_mut() {
+            settings.apply(editor);
+        }
     }
 
     fn handle_events(&mut self, events: Vec<Event>) {
         for event in events {
             match event {
                 Event::LoadRequested { tab, path } => match Editor::open(&path) {
-                    Ok(editor) => {
+                    Ok(mut editor) => {
+                        self.settings.apply(&mut editor);
                         self.doc_stats
                             .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
                         self.documents.insert(tab, editor);
+                        self.refresh_file_browser();
                     }
                     Err(error) => match std::fs::read(&path) {
                         Ok(bytes) => {
@@ -225,6 +670,7 @@ impl State {
                             let decoded = oxi_encoding::decode_bytes(&bytes);
                             let mut editor = Editor::from_text(&decoded.text);
                             editor.set_highlight_mode(HighlightMode::for_path(&path));
+                            self.settings.apply(&mut editor);
                             let read_only = decoded.detection.read_only();
                             editor.set_read_only(read_only);
                             if read_only {
@@ -253,6 +699,7 @@ impl State {
                     self.doc_stats.remove(&tab);
                     self.readonly.remove(&tab);
                     self.detections.remove(&tab);
+                    self.outline_cache.remove(&tab);
                 }
                 Event::ConfirmClose { tab } => {
                     self.confirm_close = Some(tab);
@@ -266,7 +713,9 @@ impl State {
 
     fn insert_empty_tab(&mut self) {
         if let Some(tab) = self.model.snapshot().tabs.last() {
-            self.documents.insert(tab.id, Editor::from_text(""));
+            let mut editor = Editor::from_text("");
+            self.settings.apply(&mut editor);
+            self.documents.insert(tab.id, editor);
         }
     }
 
@@ -366,12 +815,21 @@ fn main() -> iced::Result {
         .title(window_title)
         .theme(theme)
         .window_size((1200.0, 800.0))
-        .subscription(|_| keyboard::listen().map(Msg::Key))
+        .subscription(|_| {
+            iced::Subscription::batch([
+                keyboard::listen().map(Msg::Key),
+                iced::window::close_requests().map(Msg::RequestClose),
+            ])
+        })
         .run()
 }
 
-fn theme(_: &State) -> Theme {
-    Theme::Dark
+fn theme(state: &State) -> Theme {
+    if state.settings.is_dark() {
+        Theme::Dark
+    } else {
+        Theme::Light
+    }
 }
 
 fn window_title(state: &State) -> String {
@@ -425,6 +883,11 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Tab(id) => {
             state.model.apply(Command::ActivateTab(id));
             state.close_menus();
+            state.sync_file_browser_root();
+            state.refresh_file_browser();
+            if state.panels.left_tab == 1 {
+                state.refresh_outline();
+            }
         }
         Msg::CloseTab(id) => {
             state.close(Command::CloseTab {
@@ -445,12 +908,50 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     tab,
                     modified: true,
                 });
+                if state.panels.left_open && state.panels.left_tab == 1 {
+                    state.refresh_outline();
+                }
             }
         }
         Msg::Key(event) => {
             if let keyboard::Event::KeyPressed { key, modifiers, .. } = event {
                 let is_p =
                     matches!(&key, keyboard::Key::Character(c) if c.eq_ignore_ascii_case("p"));
+                if matches!(&key, keyboard::Key::Named(Named::F6)) {
+                    return start_build(state);
+                }
+                if matches!(&key, keyboard::Key::Named(Named::F7)) {
+                    return start_build(state);
+                }
+                if modifiers.control() && modifiers.alt() && is_p {
+                    state.settings_open = true;
+                    return Task::none();
+                }
+                if modifiers.control()
+                    && modifiers.shift()
+                    && matches!(&key, keyboard::Key::Character(c) if c.eq_ignore_ascii_case("e"))
+                {
+                    state.panels.left_open = true;
+                    state.panels.left_tab = 0;
+                    return Task::none();
+                }
+                if matches!(&key, keyboard::Key::Named(Named::F12)) {
+                    state.panels.bottom_open = true;
+                    state.panels.bottom_tab = 2;
+                    return Task::none();
+                }
+                if modifiers.control()
+                    && matches!(&key, keyboard::Key::Character(c) if c.as_str() == "`")
+                {
+                    if modifiers.shift() {
+                        state.panels.bottom_open = true;
+                        state.panels.bottom_tab = 1;
+                    } else {
+                        state.panels.bottom_open = !state.panels.bottom_open;
+                        state.panels.bottom_tab = 0;
+                    }
+                    return Task::none();
+                }
                 if modifiers.control() && !modifiers.shift() {
                     match &key {
                         keyboard::Key::Named(Named::Tab) => {
@@ -484,6 +985,23 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                         }
                         _ => {}
                     }
+                }
+                if state.settings_open && matches!(key, keyboard::Key::Named(Named::Escape)) {
+                    state.settings_open = false;
+                    return Task::none();
+                }
+                if state.pending_plugin.is_some()
+                    && matches!(key, keyboard::Key::Named(Named::Escape))
+                {
+                    state.pending_plugin = None;
+                    return Task::none();
+                }
+                if (state.pending_quit || state.pending_window_close.is_some())
+                    && matches!(key, keyboard::Key::Named(Named::Escape))
+                {
+                    state.pending_window_close = None;
+                    state.pending_quit = false;
+                    return Task::none();
                 }
                 if state.find_open {
                     match key {
@@ -554,6 +1072,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             if let Some(path) = path
                 && let Some(tab) = state.active()
             {
+                if let Some(editor) = state.documents.get_mut(&tab) {
+                    editor.set_highlight_mode(HighlightMode::for_path(&path));
+                }
                 state.model.apply(Command::SetPath { tab, path });
                 state.save_active();
             }
@@ -576,20 +1097,357 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.handle_events(events);
             }
         }
+        Msg::RunPlugin(plugin, command) => {
+            let Some(tab) = state.active() else {
+                state.status = "Nessun documento attivo".to_string();
+                return Task::none();
+            };
+            let Some(editor) = state.documents.get_mut(&tab) else {
+                state.status = "Nessun documento attivo".to_string();
+                return Task::none();
+            };
+            let selected = editor.selected_text().to_string();
+            let text = if selected.is_empty() {
+                let text = editor.text().to_string();
+                editor.set_selection(Selection {
+                    anchor: oxi_editor::ByteOffset(0),
+                    head: oxi_editor::ByteOffset(text.len() as u64),
+                });
+                text
+            } else {
+                selected
+            };
+            if text.is_empty() {
+                state.status = "Selezione vuota".to_string();
+                return Task::none();
+            }
+            if matches!(command.as_str(), "encrypt" | "decrypt") {
+                state.plugin_password.clear();
+                state.pending_plugin = Some(PendingPlugin {
+                    plugin,
+                    command,
+                    text,
+                });
+                return operation::focus(PASSWORD_INPUT);
+            }
+            match state.apply_plugin_command(&plugin, &command, text) {
+                Ok(message) => {
+                    state.plugin_output = message.clone();
+                    state.status = message;
+                }
+                Err(error) => {
+                    state.plugin_output = error.clone();
+                    state.status = error;
+                }
+            }
+        }
+        Msg::PluginPassword(value) => state.plugin_password = value,
+        Msg::PluginPasswordCancel => {
+            state.pending_plugin = None;
+            state.plugin_password.clear();
+        }
+        Msg::PluginPasswordSubmit => {
+            let Some(pending) = state.pending_plugin.take() else {
+                return Task::none();
+            };
+            let password = std::mem::take(&mut state.plugin_password);
+            let args_text = pending.text;
+            let result = state.plugins.run(
+                &pending.plugin,
+                &pending.command,
+                &serde_json::json!({"text": args_text, "password": password}),
+            );
+            match result {
+                Ok(value) => {
+                    let replacement = value
+                        .get("replacement")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    match state.replace_active_selection(&replacement) {
+                        Ok(()) => {
+                            let message =
+                                format!("{}: {} applicato", pending.plugin, pending.command);
+                            state.plugin_output = message.clone();
+                            state.status = message;
+                        }
+                        Err(error) => {
+                            state.plugin_output = error.clone();
+                            state.status = error;
+                        }
+                    }
+                }
+                Err(error) => {
+                    state.plugin_output = error.to_string();
+                    state.status = error.to_string();
+                }
+            }
+        }
+        Msg::SettingsClose => state.settings_open = false,
+        Msg::SettingsFont(delta) => {
+            let size = state.settings.font_size() + delta;
+            state.settings.set_font_size(size);
+            state.apply_settings();
+        }
+        Msg::SettingsTabWidth(delta) => {
+            let width = state.settings.tab_width() as i64 + delta;
+            state.settings.set_tab_width(width);
+            state.apply_settings();
+        }
+        Msg::SettingToggle(kind) => {
+            match kind {
+                SettingKind::Theme => {
+                    state.settings.toggle_theme();
+                }
+                SettingKind::LineNumbers => {
+                    state.settings.toggle_line_numbers();
+                    state.apply_settings();
+                }
+                SettingKind::Toolbar => {
+                    state.settings.toggle_toolbar();
+                }
+                SettingKind::Statusbar => {
+                    state.settings.toggle_statusbar();
+                }
+                SettingKind::RestoreSession => {
+                    state.settings.toggle_restore_session();
+                }
+            }
+            state.status = format!("Tema: {}", state.settings.theme_name());
+        }
+        Msg::ToggleLeftPanel => {
+            state.panels.left_open = !state.panels.left_open;
+            if state.panels.left_open && state.panels.left_tab == 1 {
+                state.refresh_outline();
+            }
+        }
+        Msg::ToggleBottomPanel => {
+            state.panels.bottom_open = !state.panels.bottom_open;
+        }
+        Msg::LeftTab(index) => {
+            state.panels.left_tab = index.min(2);
+            state.panels.left_open = true;
+            if state.panels.left_tab == 1 {
+                state.refresh_outline();
+            } else if state.panels.left_tab == 0 {
+                state.refresh_file_browser();
+            }
+        }
+        Msg::BottomTab(index) => {
+            state.panels.bottom_tab = index.min(2);
+            state.panels.bottom_open = true;
+        }
+        Msg::FileBrowserUp => {
+            if let Some(parent) = state.file_browser_root.parent() {
+                state.file_browser_root = parent.to_path_buf();
+                state.refresh_file_browser();
+            }
+        }
+        Msg::FileBrowserOpen(path) => {
+            if path.is_dir() {
+                state.file_browser_root = path;
+                state.refresh_file_browser();
+            } else {
+                let events = state.model.apply(Command::OpenPaths(vec![path]));
+                state.handle_events(events);
+            }
+        }
+        Msg::FileBrowserRefresh => state.refresh_file_browser(),
+        Msg::OutlineGoto(line) => {
+            if let Some(tab) = state.active()
+                && let Some(editor) = state.documents.get_mut(&tab)
+            {
+                let at = editor.offset_for(line, 0);
+                editor.set_selection(Selection::caret(at));
+            }
+        }
+        Msg::BuildStart => return start_build(state),
+        Msg::BuildDone(result) => {
+            state.build_running = false;
+            match result {
+                Ok(output) => {
+                    let text = output.combined();
+                    state.build_output.push_str(&text);
+                    if !text.ends_with('\n') && !text.is_empty() {
+                        state.build_output.push('\n');
+                    }
+                    let verdict = if output.timed_out {
+                        "timeout".to_string()
+                    } else {
+                        format!("uscita {:?}", output.status)
+                    };
+                    state.status =
+                        format!("Build {verdict} in {:.1} s", output.duration.as_secs_f64());
+                }
+                Err(error) => {
+                    state.build_output.push_str(&format!("{error}\n"));
+                    state.status = format!("Build non avviata: {error}");
+                }
+            }
+            state.refresh_file_browser();
+        }
+        Msg::TerminalInput(value) => state.terminal_input = value,
+        Msg::TerminalRun => return start_terminal(state),
+        Msg::TerminalDone(result) => {
+            state.terminal_running = false;
+            match result {
+                Ok(output) => {
+                    let text = output.combined();
+                    state.terminal_output.push_str(&text);
+                    if !text.ends_with('\n') && !text.is_empty() {
+                        state.terminal_output.push('\n');
+                    }
+                    state.status = if output.success() {
+                        "Comando completato".to_string()
+                    } else {
+                        format!("Comando terminato: {:?}", output.status)
+                    };
+                }
+                Err(error) => {
+                    state.terminal_output.push_str(&format!("{error}\n"));
+                    state.status = format!("Comando non avviato: {error}");
+                }
+            }
+        }
+        Msg::RequestClose(id) => {
+            if state.has_modified_documents() {
+                state.pending_window_close = Some(id);
+                state.pending_quit = false;
+            } else {
+                state.save_workspace();
+                return iced::window::close(id);
+            }
+        }
+        Msg::ConfirmWindowClose => {
+            let window = state.pending_window_close.take();
+            let quit = std::mem::take(&mut state.pending_quit);
+            state.save_workspace();
+            if let Some(id) = window {
+                return iced::window::close(id);
+            }
+            if quit {
+                std::process::exit(0);
+            }
+        }
+        Msg::CancelWindowClose => {
+            state.pending_window_close = None;
+            state.pending_quit = false;
+        }
         Msg::Nothing => {}
     }
     Task::none()
 }
 
+fn start_build(state: &mut State) -> Task<Msg> {
+    if state.build_running {
+        state.status = "Build già in corso".to_string();
+        return Task::none();
+    }
+    let Some(path) = active_path(state) else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    if path.extension() != Some(OsStr::new("tex")) {
+        state.status = "La build automatica gestisce per ora i file .tex".to_string();
+        return Task::none();
+    }
+    let Some(dir) = path.parent().map(Path::to_path_buf) else {
+        state.status = "Il file non ha una cartella".to_string();
+        return Task::none();
+    };
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let timeout = Duration::from_secs(state.settings.build_timeout());
+    state.panels.bottom_open = true;
+    state.panels.bottom_tab = 0;
+    state.build_running = true;
+    state.build_output = format!("$ latexmk -pdf -interaction=nonstopmode -halt-on-error {name}\n");
+    Task::perform(
+        async move {
+            let args = vec![
+                "-pdf".to_string(),
+                "-interaction=nonstopmode".to_string(),
+                "-halt-on-error".to_string(),
+                name.clone(),
+            ];
+            match process::run("latexmk", &args, Some(&dir), timeout) {
+                Ok(output) => Ok(output),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    let args = vec![
+                        "-interaction=nonstopmode".to_string(),
+                        "-halt-on-error".to_string(),
+                        name,
+                    ];
+                    process::run("pdflatex", &args, Some(&dir), timeout)
+                        .map_err(|error| format!("latexmk/pdflatex: {error}"))
+                }
+                Err(error) => Err(format!("latexmk: {error}")),
+            }
+        },
+        Msg::BuildDone,
+    )
+}
+
+fn start_terminal(state: &mut State) -> Task<Msg> {
+    let command = state.terminal_input.trim().to_string();
+    if command.is_empty() || state.terminal_running {
+        return Task::none();
+    }
+    let dir = active_path(state)
+        .and_then(|path| {
+            path.parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+        })
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+    state.terminal_running = true;
+    state.terminal_output.push_str(&format!("$ {command}\n"));
+    Task::perform(
+        async move {
+            #[cfg(windows)]
+            let (program, args) = ("cmd", vec!["/C".to_string(), command]);
+            #[cfg(not(windows))]
+            let (program, args) = ("sh", vec!["-lc".to_string(), command]);
+            process::run(program, &args, Some(&dir), Duration::from_secs(120))
+                .map_err(|error| error.to_string())
+        },
+        Msg::TerminalDone,
+    )
+}
+
 fn view(state: &State) -> Element<'_, Msg> {
-    let base = column![
-        menubar_view(state),
-        toolbar_view(state),
-        tabs_view(state),
-        editor_view(state),
-        status_view(state),
-    ]
-    .height(Length::Fill);
+    let editor_area: Element<'_, Msg> = column![tabs_view(state), editor_view(state)]
+        .height(Length::Fill)
+        .into();
+    let main: Element<'_, Msg> = if state.panels.left_open {
+        row![
+            left_panel(state),
+            container(editor_area).width(Length::Fill)
+        ]
+        .height(Length::Fill)
+        .into()
+    } else {
+        editor_area
+    };
+    let main: Element<'_, Msg> = if state.panels.bottom_open {
+        column![container(main).height(Length::Fill), bottom_panel(state),]
+            .height(Length::Fill)
+            .into()
+    } else {
+        main
+    };
+
+    let mut base = column![menubar_view(state)].height(Length::Fill);
+    if state.settings.toolbar() {
+        base = base.push(toolbar_view(state));
+    }
+    base = base.push(main);
+    if state.settings.statusbar() {
+        base = base.push(status_view(state));
+    }
 
     let mut root = stack![base];
     if state.open_top.is_some() {
@@ -597,6 +1455,15 @@ fn view(state: &State) -> Element<'_, Msg> {
     }
     if state.palette_open {
         root = root.push(palette_overlay(state));
+    }
+    if state.settings_open {
+        root = root.push(settings_overlay(state));
+    }
+    if state.pending_plugin.is_some() {
+        root = root.push(password_overlay(state));
+    }
+    if state.pending_quit || state.pending_window_close.is_some() {
+        root = root.push(window_close_overlay());
     }
     if state.confirm_close.is_some() {
         root = root.push(confirm_overlay());
@@ -607,12 +1474,326 @@ fn view(state: &State) -> Element<'_, Msg> {
     root.into()
 }
 
+fn panel_tab(label: &'static str, active: bool, message: Msg, c: Chrome) -> Element<'static, Msg> {
+    let background = if active {
+        Background::Color(c.tab_active)
+    } else {
+        Background::Color(c.bar)
+    };
+    mouse_area(
+        container(text(label).size(12))
+            .padding(Padding::from([5.0, 10.0]))
+            .style(move |_| container::Style {
+                background: Some(background),
+                ..Default::default()
+            }),
+    )
+    .on_press(message)
+    .into()
+}
+
+fn left_panel(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let header = row![
+        panel_tab("File", state.panels.left_tab == 0, Msg::LeftTab(0), c),
+        panel_tab("Outline", state.panels.left_tab == 1, Msg::LeftTab(1), c),
+        panel_tab("Plugins", state.panels.left_tab == 2, Msg::LeftTab(2), c),
+        Space::new().width(Length::Fill),
+        panel_tab("×", false, Msg::ToggleLeftPanel, c),
+    ]
+    .spacing(1);
+    let body: Element<'_, Msg> = match state.panels.left_tab {
+        1 => outline_view(state),
+        2 => plugins_view(state),
+        _ => file_browser_view(state),
+    };
+    container(column![header, body].height(Length::Fill))
+        .width(Length::Fixed(f32::from(state.panels.left_width.max(160))))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.panel)),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+fn file_browser_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let mut list = column![].spacing(0);
+    for entry in &state.file_browser_entries {
+        let icon = if entry.is_dir { "▸" } else { "·" };
+        let item = mouse_area(
+            container(
+                text(format!("{icon} {}", entry.name))
+                    .size(12)
+                    .font(if entry.is_dir {
+                        Font::DEFAULT
+                    } else {
+                        Font::MONOSPACE
+                    }),
+            )
+            .width(Length::Fill)
+            .padding(Padding::from([3.0, 8.0])),
+        )
+        .on_press(Msg::FileBrowserOpen(entry.path.clone()));
+        list = list.push(item);
+    }
+    if state.file_browser_entries.is_empty() {
+        list = list
+            .push(container(text("Cartella vuota").size(11)).padding(Padding::from([6.0, 8.0])));
+    }
+    let header = row![
+        panel_tab("..", false, Msg::FileBrowserUp, c),
+        panel_tab("⟳", false, Msg::FileBrowserRefresh, c),
+        text(state.file_browser_root.display().to_string()).size(10),
+    ]
+    .spacing(4)
+    .padding(Padding::from([4.0, 4.0]));
+    column![header, scrollable(list).height(Length::Fill)]
+        .height(Length::Fill)
+        .into()
+}
+
+fn outline_view(state: &State) -> Element<'_, Msg> {
+    let items = state
+        .active()
+        .and_then(|tab| state.outline_cache.get(&tab))
+        .map(|cache| cache.items.as_slice())
+        .unwrap_or(&[]);
+    let mut list = column![].spacing(0);
+    for item in items {
+        let indent = f32::from(item.level.saturating_sub(1)) * 10.0;
+        list = list.push(
+            mouse_area(
+                container(text(item.name.clone()).size(12).width(Length::Fill))
+                    .padding(Padding::from([3.0, 8.0 + indent]))
+                    .width(Length::Fill),
+            )
+            .on_press(Msg::OutlineGoto(item.line)),
+        );
+    }
+    if items.is_empty() {
+        list = list.push(
+            container(text("Nessuna sezione: apri un file LaTeX").size(11))
+                .padding(Padding::from([6.0, 8.0])),
+        );
+    }
+    scrollable(list).height(Length::Fill).into()
+}
+
+fn plugins_view(state: &State) -> Element<'_, Msg> {
+    let mut list = column![].spacing(2);
+    for plugin in state.plugins.plugins() {
+        let manifest = plugin.manifest();
+        list = list.push(
+            container(text(manifest.name.clone()).size(12).font(Font::DEFAULT))
+                .padding(Padding::from([6.0, 8.0]))
+                .width(Length::Fill),
+        );
+        for command in &manifest.commands {
+            list = list.push(
+                mouse_area(
+                    container(
+                        text(format!("  {}", command.title))
+                            .size(12)
+                            .width(Length::Fill),
+                    )
+                    .padding(Padding::from([3.0, 12.0]))
+                    .width(Length::Fill),
+                )
+                .on_press(Msg::RunPlugin(manifest.id.clone(), command.id.clone())),
+            );
+        }
+    }
+    for plugin in &state.external_plugins {
+        list = list.push(
+            container(text(format!("{} (WASM)", plugin.manifest.name)).size(12))
+                .padding(Padding::from([6.0, 8.0]))
+                .width(Length::Fill),
+        );
+        for command in &plugin.manifest.commands {
+            list = list.push(
+                mouse_area(
+                    container(
+                        text(format!("  {}", command.title))
+                            .size(12)
+                            .width(Length::Fill),
+                    )
+                    .padding(Padding::from([3.0, 12.0]))
+                    .width(Length::Fill),
+                )
+                .on_press(Msg::RunPlugin(
+                    plugin.manifest.id.clone(),
+                    command.id.clone(),
+                )),
+            );
+        }
+    }
+    if !state.plugin_note.is_empty() {
+        list = list.push(
+            container(text(state.plugin_note.clone()).size(10)).padding(Padding::from([4.0, 8.0])),
+        );
+    }
+    if !state.plugin_output.is_empty() {
+        list = list.push(
+            container(
+                text(state.plugin_output.clone())
+                    .size(10)
+                    .font(Font::MONOSPACE),
+            )
+            .padding(Padding::from([4.0, 8.0])),
+        );
+    }
+    scrollable(list).height(Length::Fill).into()
+}
+
+fn bottom_panel(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let header = row![
+        panel_tab("Build", state.panels.bottom_tab == 0, Msg::BottomTab(0), c),
+        panel_tab(
+            "Terminal",
+            state.panels.bottom_tab == 1,
+            Msg::BottomTab(1),
+            c
+        ),
+        panel_tab(
+            "Preview",
+            state.panels.bottom_tab == 2,
+            Msg::BottomTab(2),
+            c
+        ),
+        Space::new().width(Length::Fill),
+        panel_tab("×", false, Msg::ToggleBottomPanel, c),
+    ]
+    .spacing(1);
+    let body: Element<'_, Msg> = match state.panels.bottom_tab {
+        1 => terminal_view(state),
+        2 => preview_view(state),
+        _ => build_view(state),
+    };
+    container(column![header, body].height(Length::Fill))
+        .height(Length::Fixed(f32::from(
+            state.panels.bottom_height.max(120),
+        )))
+        .width(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgb(0.09, 0.11, 0.14))),
+            border: Border {
+                color: Color::from_rgb(0.20, 0.23, 0.28),
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+fn build_view(state: &State) -> Element<'_, Msg> {
+    let buttons = row![
+        setting_button("Build (F7)", Msg::BuildStart),
+        text(if state.build_running {
+            "in corso…"
+        } else {
+            ""
+        })
+        .size(11),
+    ]
+    .spacing(8)
+    .padding(Padding::from([6.0, 8.0]));
+    let output = if state.build_output.is_empty() {
+        "Premi Build per compilare il documento LaTeX attivo.".to_string()
+    } else {
+        state.build_output.clone()
+    };
+    column![
+        buttons,
+        scrollable(text(output).size(11).font(Font::MONOSPACE))
+            .height(Length::Fill)
+            .width(Length::Fill),
+    ]
+    .height(Length::Fill)
+    .into()
+}
+
+fn terminal_view(state: &State) -> Element<'_, Msg> {
+    let input = text_input(
+        "Comando nella cartella del documento...",
+        &state.terminal_input,
+    )
+    .id(TERMINAL_INPUT)
+    .on_input(Msg::TerminalInput)
+    .on_submit(Msg::TerminalRun)
+    .padding(Padding::from([4.0, 8.0]));
+    let run = setting_button("Esegui", Msg::TerminalRun);
+    let output: Element<'_, Msg> = if state.terminal_output.is_empty() {
+        text("Nessun comando eseguito").size(11).into()
+    } else {
+        scrollable(
+            text(state.terminal_output.clone())
+                .size(11)
+                .font(Font::MONOSPACE),
+        )
+        .height(Length::Fill)
+        .width(Length::Fill)
+        .into()
+    };
+    column![
+        row![input, run]
+            .spacing(6)
+            .padding(Padding::from([6.0, 8.0])),
+        output,
+    ]
+    .height(Length::Fill)
+    .into()
+}
+
+fn preview_view(state: &State) -> Element<'_, Msg> {
+    let Some(path) = active_path(state) else {
+        return text("Nessun documento attivo").size(12).into();
+    };
+    let pdf = path.with_extension("pdf");
+    if pdf.is_file() {
+        let size = fs::metadata(&pdf).map_or(0, |meta| meta.len());
+        return column![
+            text(format!("PDF: {}", pdf.display())).size(12),
+            text(format!(
+                "{:.1} KB · anteprima grafica con il renderer PDF (D-10)",
+                size as f64 / 1024.0
+            ))
+            .size(11),
+        ]
+        .spacing(6)
+        .padding(Padding::from(10))
+        .into();
+    }
+    let Some(editor) = state.active().and_then(|tab| state.documents.get(&tab)) else {
+        return text("Nessun documento attivo").size(12).into();
+    };
+    let content: String = editor.text().chars().take(8000).collect();
+    column![
+        text("Preview testo (Markdown/PDF renderer in arrivo)").size(11),
+        scrollable(text(content).size(11).font(Font::MONOSPACE))
+            .height(Length::Fill)
+            .width(Length::Fill),
+    ]
+    .spacing(4)
+    .padding(Padding::from(6))
+    .height(Length::Fill)
+    .into()
+}
+
 fn menubar_view(state: &State) -> Element<'_, Msg> {
     let tex = state.model.snapshot().tabs.iter().any(|tab| {
         tab.path
             .as_ref()
             .is_some_and(|path| path.extension() == Some(OsStr::new("tex")))
     });
+    let c = chrome(state);
     let mut bar = row![].spacing(0).height(Length::Fixed(MENU_TOP));
     for (index, menu) in state.menus.iter().enumerate() {
         if !menu.visible && !(menu.text == "LaTeX" && tex) {
@@ -620,9 +1801,9 @@ fn menubar_view(state: &State) -> Element<'_, Msg> {
         }
         let active = state.open_top == Some(index);
         let background = if active {
-            Background::Color(Color::from_rgb(0.16, 0.20, 0.27))
+            Background::Color(c.tab_active)
         } else {
-            Background::Color(Color::from_rgb(0.10, 0.12, 0.15))
+            Background::Color(c.bar)
         };
         let item = container(text(menu.text.clone()).size(13))
             .width(Length::Fixed(MENU_W))
@@ -639,14 +1820,15 @@ fn menubar_view(state: &State) -> Element<'_, Msg> {
     }
     container(bar)
         .width(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgb(0.10, 0.12, 0.15))),
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.bar)),
             ..Default::default()
         })
         .into()
 }
 
 fn toolbar_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
     let mut bar = row![].spacing(2).height(Length::Fixed(38.0));
     for (menu, item, action) in [
         ("File", "New", "New"),
@@ -657,7 +1839,7 @@ fn toolbar_view(state: &State) -> Element<'_, Msg> {
         ("Search", "Find...", "Find..."),
     ] {
         let key = format!("{menu}\x1f{item}");
-        let content: Element<'_, Msg> = if let Some(handle) = state.icon_handles.get(&key) {
+        let content: Element<'_, Msg> = if let Some(handle) = state.icon_set().get(&key) {
             image(handle.clone())
                 .width(Length::Fixed(20.0))
                 .height(Length::Fixed(20.0))
@@ -667,8 +1849,8 @@ fn toolbar_view(state: &State) -> Element<'_, Msg> {
         };
         let button = container(content)
             .padding(Padding::from([6.0, 8.0]))
-            .style(|_| container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.12, 0.14, 0.18))),
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.panel_alt)),
                 ..Default::default()
             });
         bar = bar.push(mouse_area(button).on_press(Msg::Activate(action.to_string())));
@@ -676,14 +1858,15 @@ fn toolbar_view(state: &State) -> Element<'_, Msg> {
     container(bar)
         .width(Length::Fill)
         .padding(Padding::from([2.0, 6.0]))
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgb(0.10, 0.12, 0.15))),
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.bar)),
             ..Default::default()
         })
         .into()
 }
 
 fn tabs_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
     let snapshot = state.model.snapshot();
     let mut tabs = row![].spacing(1).height(Length::Fixed(34.0));
     for tab in snapshot.tabs.iter() {
@@ -698,9 +1881,9 @@ fn tabs_view(state: &State) -> Element<'_, Msg> {
             title
         };
         let background = if active {
-            Background::Color(Color::from_rgb(0.16, 0.20, 0.27))
+            Background::Color(c.tab_active)
         } else {
-            Background::Color(Color::from_rgb(0.12, 0.14, 0.18))
+            Background::Color(c.tab_idle)
         };
         let item = container(text(label).size(13))
             .padding(Padding::from([6.0, 14.0]))
@@ -717,8 +1900,8 @@ fn tabs_view(state: &State) -> Element<'_, Msg> {
     container(tabs)
         .width(Length::Fill)
         .padding(Padding::from([0.0, 0.0]))
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgb(0.10, 0.12, 0.15))),
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.bar)),
             ..Default::default()
         })
         .into()
@@ -807,7 +1990,39 @@ fn run_action(state: &mut State, label: &str) -> Task<Msg> {
             });
             state.close_menus();
         }
-        "Quit" => std::process::exit(0),
+        "Preferences..." => {
+            state.settings_open = true;
+            state.close_menus();
+        }
+        "File Browser" => {
+            state.panels.left_open = true;
+            state.panels.left_tab = 0;
+            state.close_menus();
+        }
+        "Build  Terminal Panel" => {
+            state.panels.bottom_open = !state.panels.bottom_open;
+            state.panels.bottom_tab = 0;
+            state.close_menus();
+        }
+        "Terminal" => {
+            state.panels.bottom_open = true;
+            state.panels.bottom_tab = 1;
+            state.close_menus();
+        }
+        "Show/Hide Preview" => {
+            state.panels.bottom_open = true;
+            state.panels.bottom_tab = 2;
+            state.close_menus();
+        }
+        "Quit" => {
+            if state.has_modified_documents() {
+                state.pending_quit = true;
+                state.pending_window_close = None;
+            } else {
+                state.save_workspace();
+                std::process::exit(0);
+            }
+        }
         _ => {
             state.close_menus();
             state.status = format!("Azione non ancora collegata: {label}");
@@ -915,6 +2130,177 @@ fn find_overlay(state: &State) -> Element<'_, Msg> {
     )
     .on_press(Msg::FindClose)
     .into()
+}
+
+fn window_close_overlay() -> Element<'static, Msg> {
+    let panel = container(
+        column![
+            text("Ci sono documenti modificati non salvati.").size(15),
+            text("Chiudere comunque?").size(13),
+            row![
+                Space::new().width(Length::Fill),
+                setting_button("Annulla", Msg::CancelWindowClose),
+                setting_button("Chiudi senza salvare", Msg::ConfirmWindowClose),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(430.0))
+    .padding(Padding::from(16))
+    .style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgb(0.14, 0.16, 0.20))),
+        border: Border {
+            color: Color::from_rgb(0.45, 0.25, 0.25),
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+fn password_overlay(state: &State) -> Element<'_, Msg> {
+    let input = text_input("Password", &state.plugin_password)
+        .id(PASSWORD_INPUT)
+        .on_input(Msg::PluginPassword)
+        .on_submit(Msg::PluginPasswordSubmit)
+        .padding(Padding::from([5.0, 8.0]));
+    let panel = container(
+        column![
+            text("Password per il plugin").size(14),
+            input,
+            row![
+                Space::new().width(Length::Fill),
+                setting_button("Annulla", Msg::PluginPasswordCancel),
+                setting_button("Esegui", Msg::PluginPasswordSubmit),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(360.0))
+    .padding(Padding::from(16))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(chrome(state).panel_alt)),
+        border: Border {
+            color: chrome(state).border,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+fn setting_button(label: &'static str, message: Msg) -> Element<'static, Msg> {
+    mouse_area(
+        container(text(label).size(12))
+            .padding(Padding::from([4.0, 10.0]))
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color::from_rgb(0.20, 0.23, 0.29))),
+                border: Border {
+                    color: Color::from_rgb(0.32, 0.35, 0.41),
+                    width: 1.0,
+                    radius: 3.0.into(),
+                },
+                ..Default::default()
+            }),
+    )
+    .on_press(message)
+    .into()
+}
+
+fn setting_row(label: &str, value: String, minus: Msg, plus: Msg) -> Element<'static, Msg> {
+    row![
+        text(label.to_string()).size(13).width(Length::Fill),
+        setting_button("−", minus),
+        text(value).size(13).width(Length::Fixed(56.0)),
+        setting_button("+", plus),
+    ]
+    .spacing(8)
+    .align_y(iced::Alignment::Center)
+    .into()
+}
+
+fn settings_overlay(state: &State) -> Element<'_, Msg> {
+    let settings = &state.settings;
+    let toggle = |label: &str, value: bool, kind: SettingKind| {
+        let state_text = if value { "attivo" } else { "disattivo" };
+        row![
+            text(label.to_string()).size(13).width(Length::Fill),
+            setting_button(state_text, Msg::SettingToggle(kind)),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center)
+    };
+    let panel = container(
+        column![
+            text("Impostazioni").size(16),
+            setting_row(
+                "Dimensione carattere",
+                settings.font_size().to_string(),
+                Msg::SettingsFont(-1),
+                Msg::SettingsFont(1),
+            ),
+            setting_row(
+                "Larghezza tab",
+                settings.tab_width().to_string(),
+                Msg::SettingsTabWidth(-1),
+                Msg::SettingsTabWidth(1),
+            ),
+            toggle("Tema chiaro", !settings.is_dark(), SettingKind::Theme),
+            toggle(
+                "Numeri di riga",
+                settings.show_line_numbers(),
+                SettingKind::LineNumbers
+            ),
+            toggle("Toolbar", settings.toolbar(), SettingKind::Toolbar),
+            toggle("Statusbar", settings.statusbar(), SettingKind::Statusbar),
+            toggle(
+                "Ripristina sessione",
+                settings.restore_session(),
+                SettingKind::RestoreSession
+            ),
+            text(format!("File: {}", settings.path().display()))
+                .size(10)
+                .style(|_| text::Style {
+                    color: Some(Color::from_rgb(0.55, 0.60, 0.68)),
+                }),
+            row![
+                Space::new().width(Length::Fill),
+                setting_button("Chiudi", Msg::SettingsClose),
+            ],
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(520.0))
+    .padding(Padding::from(18))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(chrome(state).panel_alt)),
+        border: Border {
+            color: chrome(state).border,
+            width: 1.0,
+            radius: 5.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
 }
 
 fn confirm_overlay() -> Element<'static, Msg> {
@@ -1043,21 +2429,32 @@ fn editor_view(state: &State) -> Element<'_, Msg> {
             .size(14)
             .into();
     }
+    let palette = if state.settings.is_dark() {
+        Palette::default()
+    } else {
+        Palette::light()
+    };
     let body: Element<'_, Msg> = match tab.and_then(|tab| state.documents.get(&tab)) {
-        Some(editor) => editor.view().map(Msg::Editor),
+        Some(editor) => editor.view_with(palette).map(Msg::Editor),
         None => text("Nessun documento").size(14).into(),
+    };
+    let background = if state.settings.is_dark() {
+        Color::from_rgb(0.12, 0.14, 0.18)
+    } else {
+        Color::from_rgb(1.0, 1.0, 1.0)
     };
     container(body)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgb(0.12, 0.14, 0.18))),
+        .style(move |_| container::Style {
+            background: Some(Background::Color(background)),
             ..Default::default()
         })
         .into()
 }
 
 fn status_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
     let (lines, bytes) = state
         .active()
         .and_then(|tab| state.doc_stats.get(&tab).copied())
@@ -1085,8 +2482,8 @@ fn status_view(state: &State) -> Element<'_, Msg> {
         .padding(Padding::from([4.0, 12.0])),
     )
     .width(Length::Fill)
-    .style(|_| container::Style {
-        background: Some(Background::Color(Color::from_rgb(0.10, 0.12, 0.15))),
+    .style(move |_| container::Style {
+        background: Some(Background::Color(c.bar)),
         ..Default::default()
     })
     .into()
@@ -1103,7 +2500,7 @@ fn menu_overlay(state: &State) -> Element<'_, Msg> {
                 &menu.items,
                 &[],
                 std::slice::from_ref(&menu.text),
-                &state.icon_handles,
+                state.icon_set(),
             ),
             x,
             MENU_TOP,
@@ -1127,7 +2524,7 @@ fn menu_overlay(state: &State) -> Element<'_, Msg> {
                     &node.items,
                     &state.open_path[..=depth],
                     &labels,
-                    &state.icon_handles,
+                    state.icon_set(),
                 ),
                 x + COL_W * (depth as f32 + 1.0),
                 y,

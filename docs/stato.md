@@ -1,6 +1,6 @@
 # Stato del progetto
 
-> Aggiornato: **2026-12-10** (sessione 8: highlight visibile in OxiPad, rename `oxi-*`).
+> Aggiornato: **2026-12-10** (sessione 9: pannelli, sessione, impostazioni UI, plugin WASM firmati).
 > Questo file è la memoria tra una sessione e l'altra: all'inizio di ogni
 > sessione si legge, alla fine si aggiorna. Il prossimo agente riparte da qui.
 > Piano operativo: [`todo.md`](todo.md).
@@ -18,9 +18,13 @@ build e la ricerca su disco di Find in Files (`oxi-search`, walking e matcher).
 Il rilevamento encoding e' ora in Rust (`encoding_rs` + `chardetng`) con
 `needs_review` sui casi ambigui; `chardet` resta solo come oracolo nei test.
 L'editor OxiPad evidenzia LaTeX e 11 linguaggi di codice **solo nelle righe
-visibili**: p99 0,15 ms per frame su OBSSv2 (45.177 righe).
+visibili**: p99 0,15 ms per frame su OBSSv2 (45.177 righe). OxiPad ha ora i
+pannelli file browser/outline/build/terminale/preview, impostazioni TOML
+collegate alla UI, sessione versionata con ripristino cursori e pannelli, e un
+runtime plugin WASM firmato (Ed25519, capability, fuel) con i primi plugin
+integrati in Rust (testo e cifratura).
 
-### Checkpoint 2026-12-10 (highlight + rename `oxi-*`)
+### Checkpoint 2026-12-10 (pannelli, sessione, plugin)
 
 Ultimo lavoro completato e pushato:
 
@@ -43,6 +47,12 @@ Ultimo lavoro completato e pushato:
 | UI: guscio U3 | `crates/oxi-desktop` | iced 0.14, menubar 2.3.0 (13 menu, 494 voci, icone reali), tab/statusbar |
 | UI: viewport U5 | `oxi-editor-view` | mmap, 100k righe/4 GB, sola lettura |
 | UI: highlight visibile | `oxi-editor::highlight` | LaTeX con stato + codice, p99 0,15 ms/frame |
+| UI: pannelli | `crates/oxi-desktop` | file browser, outline, build, terminale, preview |
+| UI: impostazioni | `oxi-config` + desktop | font/tab/numeri/tema/toolbar/statusbar, TOML |
+| Sessione OxiPad | `oxi-session::workspace` | schema 1, tab+cursori, pannelli, backup atomico |
+| Build processi | `oxi-build::process` | timeout con kill del gruppo, stdout/stderr |
+| Plugin WASM | `oxi-plugin` | Ed25519, capability, fuel, ABI JSON v1, wasmi |
+| Plugin integrati | `oxi-plugin::builtin` | text tools + encrypt AEAD |
 | Buffer Rust | `oxi-text` | piece table, offset, undo, 10k cursori <16 ms |
 | Encoding Rust | `oxi-encoding` | BOM/UTF-8/chardetng, encode con BOM |
 | Config TOML | `oxi-config` | schema 1 + import QSettings |
@@ -75,10 +85,12 @@ stili), U3 (guscio iced con menubar reale, icone, tab e statusbar) e U5
 (viewport mmap per file grandi) sono fatti. La palette (U7) c'è con le 193
 azioni e le scorciatoie globali.
 
-OxiPad usa il core Rust per buffer, editor, encoding, config, sessione e
-highlight. Il workspace è stato rinominato `oxi-*` (i moduli Python
-`core.oxi_*_native` restano come ponte temporaneo). Prossimi passi: pannelli e
-plugin WASM firmati, salvataggio sessione/layout, rimozione Python.
+OxiPad usa il core Rust per buffer, editor, encoding, config, sessione,
+pannelli, processi e plugin. Il workspace è `oxi-*`; i moduli Python
+`core.pq_*_native` restano solo come oracolo/ponte di test, non sono usati dal
+desktop. Prossimi passi: portare i restanti plugin 2.3.0, resize/dock dei
+pannelli, renderer PDF/Markdown, accessibilità/IME e rimozione finale del ponte
+Python. Il piano di dismissione è in [`migrazione-python.md`](migrazione-python.md).
 
 ### Wheel self-contained
 
@@ -86,7 +98,7 @@ plugin WASM firmati, salvataggio sessione/layout, rimozione Python.
   `core/` con il suffisso dell'interprete e lancia `python -m build`.
 - `pyproject.toml` include i moduli come package-data; il wheel risultante
   (`notepadpq-2.3.0-cp313-cp313-linux_x86_64.whl`, 8,5 MB) è stato installato
-  in un venv pulito con `--no-deps`: i moduli `oxi_*_native` si importano e
+  in un venv pulito con `--no-deps`: i moduli `pq_*_native` si importano e
   funzionano senza compilatore locale.
 - `.github/workflows/wheels.yml` esegue la stessa ricetta su
   ubuntu/windows/macos e carica gli artifact. La matrice non è ancora stata
@@ -781,11 +793,15 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Verifica finale: Rust workspace verde (escluso oxi-desktop), Python 1767/991, ledger 29 voci con 0 errori. `latex.index` chiuso: 4,96 ms per file su 4, cold 10 ms. |
 | 2026-12-09 | `oxi-text`: buffer UTF-8 con piece table (mmap/owned), edit batch atomico, undo/redo a transazioni, offset byte/char/UTF-16; 7 test inclusi 10.000 cursori in una transazione <16 ms. |
 | 2026-12-09 | Encoding Rust completo (BOM, UTF-8, chardetng + round-trip, needs_review): 9 test e DIV-014/015/016/017. Config TOML schema 1 + import QSettings in `[legacy]`: 14 test. |
-| 2026-12-09 | Il nuovo editor si chiama **OxiPad** (ADR-0011); titolo finestra e README aggiornati. I crate restano `oxi-*` fino al rename meccanico. |
+| 2026-12-09 | Il nuovo editor si chiama **OxiPad** (ADR-0011); titolo finestra e README aggiornati. I crate restano `pq-*` fino al rename meccanico. |
 | 2026-12-09 | OxiPad usa `oxi-editor` (canvas + oxi-text) al posto di text_editor/oxi-editor-view: editing reale, cursore/selezione, undo/redo, file grandi in mmap. 14 test; integrazione verificata su piccolo.tex e OBSSv2. |
 | 2026-12-09 | OxiPad apre file non UTF-8 con `oxi-encoding` (detection Rust) e li mostra in sola lettura; UTF-8 resta mmap/editabile. |
 | 2026-12-09 | OxiPad salva preservando l'encoding (encode_text in oxi-encoding): Latin-1 modificato e riscritto in Latin-1, BOM/UTF-16/32 round-trip testati. Statusbar con cursore reale. |
 | 2026-12-09 | Find in file (Ctrl+F) in OxiPad: 687 occorrenze su OBSSv2, selezione e scroll alla prima; Invio/Shift+Invio, Esc. |
 | 2026-12-09 | Checkpoint OxiPad: core Rust `oxi-text`/`oxi-editor`/`oxi-encoding`/`oxi-config`/`oxi-session`; editor canvas editabile, file grandi mmap, encoding preservato, Find, menu/toolbar/palette. Rust workspace verde, Python 1767/991, ledger 31 voci. |
 | 2026-12-10 | Highlight sintattico in OxiPad: `oxi-editor::highlight` calcola solo le righe visibili, riusa `oxi-latex-lexer` (stato math/ambienti con checkpoint) e `oxi-syntax` (finestra dal più vicino separatore vuoto). Colori dal tema Dark 2.3.0. 8 test differenziali; p99 0,15 ms/frame su OBSSv2, cold 6 ms al salto. Screenshot verificato. |
-| 2026-12-10 | Rinomina meccanica del workspace `oxi-* → oxi-*` (crate, cartelle, import Rust, CI, docs); i cdylib Python mantengono il nome `oxi_*_native` come ponte finché esiste il fallback. Binario desktop `oxipad`. |
+| 2026-12-10 | Rinomina meccanica del workspace `pq-* → oxi-*` (crate, cartelle, import Rust, CI, docs); i cdylib Python mantengono il nome `pq_*_native` come ponte finché esiste il fallback. Binario desktop `oxipad`. |
+| 2026-12-10 | Pannelli OxiPad: file browser con navigazione, outline LaTeX dalle sezioni dell'indice, build (latexmk/pdflatex) con log, terminale con comandi nella cartella del documento, preview testo/PDF. Layout persistente con sidebar e pannello inferiore. |
+| 2026-12-10 | Impostazioni collegate alla UI: font, tab width, numeri di riga, tema Dark/Light, toolbar, statusbar, ripristino sessione; salvataggio TOML e import QSettings una tantum con backup. |
+| 2026-12-10 | Sessione OxiPad versionata (`schema=1`) con tab, cursore e pannelli; salvataggio atomico con `.bak` alla chiusura e ripristino all'avvio. Modale di chiusura globale per documenti modificati. |
+| 2026-12-10 | `oxi-plugin`: manifest, firma Ed25519 obbligatoria, runtime wasmi con memoria/fuel limitati, capability solo dichiarate, ABI JSON v1, tool `oxipad-plugin-sign`, test negativi. Plugin integrati Rust: text tools e encrypt AEAD, pannello Plugins nella UI. |

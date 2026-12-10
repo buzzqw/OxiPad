@@ -1,0 +1,264 @@
+//! Sessione di lavoro di OxiPad, formato nuovo e versionato (D-01/ADR-0008).
+//!
+//! Il `session.json` della 2.3.0 resta leggibile da [`crate::Session`] per la
+//! migrazione una tantum. Questo modulo è la fonte di verità per OxiPad:
+//! schema esplicito, tab con cursore, pannelli e dimensioni del layout.
+//!
+//! Il salvataggio è atomico e conserva una copia `.bak` della sessione
+//! precedente: un crash non lascia mai un file troncato.
+
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::SessionError;
+
+/// Versione del formato sessione scritta nel campo `schema`.
+pub const WORKSPACE_SCHEMA: u32 = 1;
+
+fn schema_one() -> u32 {
+    WORKSPACE_SCHEMA
+}
+
+/// Un file aperto con la posizione del cursore.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceTab {
+    pub path: PathBuf,
+    #[serde(default)]
+    pub line: u32,
+    #[serde(default)]
+    pub col: u32,
+}
+
+impl WorkspaceTab {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            line: 0,
+            col: 0,
+        }
+    }
+}
+
+/// Pannelli e loro dimensioni, in pixel logici.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Panels {
+    #[serde(default = "yes")]
+    pub left_open: bool,
+    /// 0 = file, 1 = outline.
+    #[serde(default)]
+    pub left_tab: usize,
+    #[serde(default)]
+    pub bottom_open: bool,
+    /// 0 = build, 1 = terminale, 2 = preview.
+    #[serde(default)]
+    pub bottom_tab: usize,
+    #[serde(default = "left_width")]
+    pub left_width: u16,
+    #[serde(default = "bottom_height")]
+    pub bottom_height: u16,
+}
+
+fn yes() -> bool {
+    true
+}
+fn left_width() -> u16 {
+    240
+}
+fn bottom_height() -> u16 {
+    180
+}
+
+impl Default for Panels {
+    fn default() -> Self {
+        Self {
+            left_open: true,
+            left_tab: 0,
+            bottom_open: false,
+            bottom_tab: 0,
+            left_width: left_width(),
+            bottom_height: bottom_height(),
+        }
+    }
+}
+
+/// Sessione completa di OxiPad.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Workspace {
+    #[serde(default = "schema_one")]
+    pub schema: u32,
+    /// Indice del tab attivo in `tabs` (0 se vuoto).
+    #[serde(default)]
+    pub active: usize,
+    #[serde(default)]
+    pub tabs: Vec<WorkspaceTab>,
+    #[serde(default)]
+    pub panels: Panels,
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        Self {
+            schema: WORKSPACE_SCHEMA,
+            active: 0,
+            tabs: Vec::new(),
+            panels: Panels::default(),
+        }
+    }
+}
+
+impl Workspace {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Legge e valida una sessione; un file assente dà la sessione vuota.
+    pub fn load_or_default(path: impl AsRef<Path>) -> Result<Self, SessionError> {
+        match fs::read(path) {
+            Ok(bytes) => Self::from_json(&bytes),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::new()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn from_json(bytes: &[u8]) -> Result<Self, SessionError> {
+        let workspace: Self = serde_json::from_slice(bytes)?;
+        workspace.validate()?;
+        Ok(workspace)
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("Workspace è serializzabile")
+    }
+
+    /// Salva in modo atomico, con backup `.bak` della versione precedente.
+    pub fn save(&self, path: impl AsRef<Path>) -> Result<(), SessionError> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+        if path.is_file() {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "session".to_string());
+            fs::copy(path, path.with_file_name(format!("{name}.bak")))?;
+        }
+        let temporary = path.with_file_name(format!(
+            ".{}.tmp-{}",
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "session".to_string()),
+            std::process::id()
+        ));
+        let result = (|| -> Result<(), io::Error> {
+            let mut file = File::create(&temporary)?;
+            file.write_all(self.to_json().as_bytes())?;
+            file.sync_all()?;
+            fs::rename(&temporary, path)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        result.map_err(SessionError::Io)
+    }
+
+    fn validate(&self) -> Result<(), SessionError> {
+        if self.schema != WORKSPACE_SCHEMA {
+            return Err(SessionError::Invalid("unsupported workspace schema"));
+        }
+        if !self.tabs.is_empty() && self.active >= self.tabs.len() {
+            return Err(SessionError::Invalid("active tab out of range"));
+        }
+        if self.panels.left_tab > 2 || self.panels.bottom_tab > 2 {
+            return Err(SessionError::Invalid("panel tab out of range"));
+        }
+        for tab in &self.tabs {
+            if tab.path.as_os_str().is_empty() {
+                return Err(SessionError::Invalid("tab without path"));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("oxi-session-{name}-{}-{stamp}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn round_trip_preserves_tabs_and_panels() {
+        let mut workspace = Workspace::new();
+        workspace.tabs.push(WorkspaceTab {
+            path: PathBuf::from("/tmp/a.tex"),
+            line: 12,
+            col: 4,
+        });
+        workspace.active = 0;
+        workspace.panels.bottom_open = true;
+        workspace.panels.bottom_tab = 2;
+        let json = workspace.to_json();
+        assert_eq!(Workspace::from_json(json.as_bytes()).unwrap(), workspace);
+    }
+
+    #[test]
+    fn missing_file_is_an_empty_workspace() {
+        let dir = temp_dir("missing");
+        let workspace = Workspace::load_or_default(dir.join("nope.json")).unwrap();
+        assert!(workspace.tabs.is_empty());
+        assert_eq!(workspace.schema, WORKSPACE_SCHEMA);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn future_schema_is_rejected() {
+        let bad = br#"{"schema": 2, "tabs": []}"#;
+        assert!(Workspace::from_json(bad).is_err());
+    }
+
+    #[test]
+    fn active_index_must_exist() {
+        let bad = br#"{"schema":1,"active":3,"tabs":[{"path":"/tmp/a"}]}"#;
+        assert!(Workspace::from_json(bad).is_err());
+    }
+
+    #[test]
+    fn save_creates_backup_and_is_atomic() {
+        let dir = temp_dir("save");
+        let path = dir.join("session.json");
+        let mut first = Workspace::new();
+        first.tabs.push(WorkspaceTab::new("/tmp/a.tex"));
+        first.save(&path).unwrap();
+        let mut second = first.clone();
+        second.active = 0;
+        second.panels.bottom_open = true;
+        second.save(&path).unwrap();
+
+        assert!(path.with_file_name("session.json.bak").is_file());
+        assert_eq!(Workspace::load_or_default(&path).unwrap(), second);
+        assert!(fs::read_dir(&dir).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".tmp-")
+        }));
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
