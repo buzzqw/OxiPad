@@ -356,6 +356,7 @@ enum Msg {
     ComparePicked(Option<PathBuf>),
     WikilinkPicked(Option<PathBuf>),
     ExportPicked(Option<PathBuf>),
+    ExportFinished(String),
     SaveAsPicked(Option<PathBuf>),
     ResolveClose(CloseReply),
     ReloadConfirm,
@@ -4676,10 +4677,34 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return Task::none();
             };
             let text = editor.text().to_string();
-            match fs::write(&path, text) {
-                Ok(()) => state.status = format!("Esportato in {}", path.display()),
-                Err(error) => state.status = format!("Esportazione non riuscita: {error}"),
-            }
+            let src_ext = active_path(state)
+                .and_then(|path| {
+                    path.extension()
+                        .map(|ext| ext.to_string_lossy().into_owned())
+                })
+                .map(|ext| format!(".{}", ext.to_ascii_lowercase()))
+                .unwrap_or_default();
+            let fmt_in = oxi_build::export::pandoc_input_format(&src_ext);
+            state.status = "Esportazione in corso…".to_string();
+            return Task::perform(
+                async move {
+                    let (sender, receiver) = futures::channel::oneshot::channel();
+                    std::thread::spawn(move || {
+                        let result = match oxi_build::export::export_text_as(&text, fmt_in, &path) {
+                            Ok(()) => format!("Esportato in {}", path.display()),
+                            Err(error) => format!("Esportazione non riuscita: {error}"),
+                        };
+                        let _ = sender.send(result);
+                    });
+                    receiver
+                        .await
+                        .unwrap_or_else(|_| "Esportazione interrotta".to_string())
+                },
+                Msg::ExportFinished,
+            );
+        }
+        Msg::ExportFinished(message) => {
+            state.status = message;
         }
         Msg::RunPlugin(plugin, command) => {
             let Some(tab) = state.active() else {

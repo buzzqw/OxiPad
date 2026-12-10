@@ -6,6 +6,7 @@
 
 pub mod aux;
 pub mod diagnostics;
+pub mod export;
 pub mod process;
 pub mod profiles;
 
