@@ -34,3 +34,5 @@ Valutazione rapida dei crate indicati, con stato al 2026-12-10.
    l'integrazione LSP/LaTeX, ma oggi `oxi-syntax` copre già 12 linguaggi.
 
 5. **UI**: `lala` e `text-document` sono fonti di idee, non dipendenze.
+
+Vedi anche: [`typst-integrazione.md`](typst-integrazione.md) per lo stato e i prossimi passi.
