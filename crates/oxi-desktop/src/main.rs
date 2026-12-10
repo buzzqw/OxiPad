@@ -24,6 +24,7 @@ use oxi_build::process::{self, ProcessOutput};
 use oxi_editor::{Editor, HighlightMode, Message as EditorMsg, Palette, Selection};
 use oxi_latex::index::{IndexedSource, LatexIndex};
 use oxi_plugin::{BuiltinRegistry, PluginBundle, PluginRuntime, Verifier};
+use oxi_search::{WalkOptions, Walker, search_text};
 use oxi_session::{Panels, WORKSPACE_SCHEMA, Workspace, WorkspaceTab};
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use serde::Deserialize;
@@ -46,6 +47,7 @@ const PALETTE_INPUT: &str = "oxi-command-palette";
 const FIND_INPUT: &str = "oxi-find-input";
 const TERMINAL_INPUT: &str = "oxi-terminal-input";
 const PASSWORD_INPUT: &str = "oxi-plugin-password";
+const SEARCH_INPUT: &str = "oxi-search-input";
 
 #[derive(Debug, Clone, Copy)]
 struct Chrome {
@@ -153,6 +155,13 @@ struct PdfPreview {
     handle: image::Handle,
 }
 
+#[derive(Debug, Clone)]
+struct SearchHit {
+    path: PathBuf,
+    line: u64,
+    text: String,
+}
+
 struct ExternalPlugin {
     manifest: oxi_plugin::Manifest,
     runtime: PluginRuntime,
@@ -204,6 +213,11 @@ enum Msg {
     TerminalRun,
     TerminalDone(Result<ProcessOutput, String>),
     PdfRendered(TabId, Result<(image::Handle, (u64, u64, u64)), String>),
+    SearchInput(String),
+    SearchToggleCase,
+    SearchRun,
+    SearchDone(Result<Vec<SearchHit>, String>),
+    SearchOpen(PathBuf, u64),
     RunPlugin(String, String),
     PluginPassword(String),
     PluginPasswordSubmit,
@@ -252,6 +266,11 @@ struct State {
     outline_cache: HashMap<TabId, OutlineCache>,
     markdown_cache: HashMap<TabId, MarkdownCache>,
     pdf_previews: HashMap<TabId, PdfPreview>,
+    search_query: String,
+    search_case: bool,
+    search_results: Vec<SearchHit>,
+    search_running: bool,
+    search_note: String,
     build_output: String,
     build_running: bool,
     terminal_input: String,
@@ -333,6 +352,11 @@ impl State {
             outline_cache: HashMap::new(),
             markdown_cache: HashMap::new(),
             pdf_previews: HashMap::new(),
+            search_query: String::new(),
+            search_case: false,
+            search_results: Vec::new(),
+            search_running: false,
+            search_note: String::new(),
             build_output: String::new(),
             build_running: false,
             terminal_input: String::new(),
@@ -1074,6 +1098,14 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                         _ => {}
                     }
                 }
+                if modifiers.control()
+                    && modifiers.shift()
+                    && matches!(&key, keyboard::Key::Character(c) if c.eq_ignore_ascii_case("f"))
+                {
+                    state.panels.left_open = true;
+                    state.panels.left_tab = 3;
+                    return operation::focus(SEARCH_INPUT);
+                }
                 if modifiers.control() && modifiers.shift() && is_p {
                     state.close_menus();
                     state.palette_open = true;
@@ -1287,7 +1319,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             state.panels.bottom_open = !state.panels.bottom_open;
         }
         Msg::LeftTab(index) => {
-            state.panels.left_tab = index.min(2);
+            state.panels.left_tab = index.min(3);
             state.panels.left_open = true;
             if state.panels.left_tab == 1 {
                 state.refresh_outline();
@@ -1362,6 +1394,55 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             Err(error) => state.status = format!("Anteprima PDF: {error}"),
         },
+        Msg::SearchInput(value) => state.search_query = value,
+        Msg::SearchToggleCase => state.search_case = !state.search_case,
+        Msg::SearchRun => return start_search(state),
+        Msg::SearchDone(result) => {
+            state.search_running = false;
+            match result {
+                Ok(results) => {
+                    state.search_note = format!("{} risultati", results.len());
+                    state.search_results = results;
+                }
+                Err(error) => {
+                    state.search_note = error.clone();
+                    state.search_results.clear();
+                    state.status = error;
+                }
+            }
+        }
+        Msg::SearchOpen(path, line) => {
+            let existing = state
+                .model
+                .snapshot()
+                .tabs
+                .iter()
+                .position(|tab| tab.path.as_ref() == Some(&path));
+            let tab = if let Some(index) = existing {
+                state.model.snapshot().tabs[index].id
+            } else {
+                let events = state.model.apply(Command::OpenPaths(vec![path.clone()]));
+                state.handle_events(events);
+                let Some(tab) = state
+                    .model
+                    .snapshot()
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.path.as_ref() == Some(&path))
+                    .map(|tab| tab.id)
+                else {
+                    state.status = format!("Impossibile aprire {}", path.display());
+                    return Task::none();
+                };
+                tab
+            };
+            state.model.apply(Command::ActivateTab(tab));
+            if let Some(editor) = state.documents.get_mut(&tab) {
+                let at = editor.offset_for(line.saturating_sub(1), 0);
+                editor.set_selection(Selection::caret(at));
+            }
+            state.close_menus();
+        }
         Msg::TerminalInput(value) => state.terminal_input = value,
         Msg::TerminalRun => return start_terminal(state),
         Msg::TerminalDone(result) => {
@@ -1412,6 +1493,52 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Nothing => {}
     }
     Task::none()
+}
+
+fn start_search(state: &mut State) -> Task<Msg> {
+    let query = state.search_query.trim().to_string();
+    if query.is_empty() || state.search_running {
+        return Task::none();
+    }
+    state.search_running = true;
+    state.search_note = "Ricerca in corso...".to_string();
+    state.panels.left_open = true;
+    state.panels.left_tab = 3;
+    let root = state.file_browser_root.clone();
+    let case = state.search_case;
+    Task::perform(
+        async move {
+            let options = WalkOptions {
+                recurse: true,
+                max_size: Some(4 * 1024 * 1024),
+                ..Default::default()
+            };
+            let mut hits = Vec::new();
+            for path in Walker::new(root, options) {
+                if hits.len() >= 500 {
+                    break;
+                }
+                let Ok(bytes) = fs::read(&path) else { continue };
+                let Ok(text) = String::from_utf8(bytes) else {
+                    continue;
+                };
+                let outcome =
+                    search_text(&text, &query, case, 20).map_err(|error| error.to_string())?;
+                for hit in outcome.hits {
+                    hits.push(SearchHit {
+                        path: path.clone(),
+                        line: hit.line_index as u64 + 1,
+                        text: hit.line.trim_end_matches('\r').to_string(),
+                    });
+                    if hits.len() >= 500 {
+                        break;
+                    }
+                }
+            }
+            Ok(hits)
+        },
+        Msg::SearchDone,
+    )
 }
 
 fn pdf_stamp(path: &Path) -> Option<(u64, u64, u64)> {
@@ -1621,6 +1748,7 @@ fn left_panel(state: &State) -> Element<'_, Msg> {
         panel_tab("File", state.panels.left_tab == 0, Msg::LeftTab(0), c),
         panel_tab("Outline", state.panels.left_tab == 1, Msg::LeftTab(1), c),
         panel_tab("Plugins", state.panels.left_tab == 2, Msg::LeftTab(2), c),
+        panel_tab("Find", state.panels.left_tab == 3, Msg::LeftTab(3), c),
         Space::new().width(Length::Fill),
         panel_tab("×", false, Msg::ToggleLeftPanel, c),
     ]
@@ -1628,6 +1756,7 @@ fn left_panel(state: &State) -> Element<'_, Msg> {
     let body: Element<'_, Msg> = match state.panels.left_tab {
         1 => outline_view(state),
         2 => plugins_view(state),
+        3 => search_view(state),
         _ => file_browser_view(state),
     };
     container(column![header, body].height(Length::Fill))
@@ -1772,6 +1901,58 @@ fn plugins_view(state: &State) -> Element<'_, Msg> {
         );
     }
     scrollable(list).height(Length::Fill).into()
+}
+
+fn search_view(state: &State) -> Element<'_, Msg> {
+    let input = text_input("Cerca nella cartella...", &state.search_query)
+        .id(SEARCH_INPUT)
+        .on_input(Msg::SearchInput)
+        .on_submit(Msg::SearchRun)
+        .padding(Padding::from([4.0, 8.0]));
+    let case_label = if state.search_case { "Aa ✓" } else { "Aa" };
+    let controls = row![
+        input,
+        setting_button(case_label, Msg::SearchToggleCase),
+        setting_button("Cerca", Msg::SearchRun),
+    ]
+    .spacing(4)
+    .padding(Padding::from([4.0, 4.0]));
+    let mut list = column![].spacing(0);
+    let mut current: Option<&Path> = None;
+    for hit in &state.search_results {
+        if current != Some(hit.path.as_path()) {
+            current = Some(hit.path.as_path());
+            let name = hit
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| hit.path.display().to_string());
+            list = list.push(
+                container(text(name).size(11).font(Font::DEFAULT))
+                    .padding(Padding::from([5.0, 6.0])),
+            );
+        }
+        let result = mouse_area(
+            container(
+                text(format!("{}: {}", hit.line, hit.text.trim()))
+                    .size(11)
+                    .font(Font::MONOSPACE)
+                    .width(Length::Fill),
+            )
+            .padding(Padding::from([2.0, 14.0]))
+            .width(Length::Fill),
+        )
+        .on_press(Msg::SearchOpen(hit.path.clone(), hit.line));
+        list = list.push(result);
+    }
+    if !state.search_note.is_empty() {
+        list = list.push(
+            container(text(state.search_note.clone()).size(10)).padding(Padding::from([4.0, 6.0])),
+        );
+    }
+    column![controls, scrollable(list).height(Length::Fill)]
+        .height(Length::Fill)
+        .into()
 }
 
 fn bottom_panel(state: &State) -> Element<'_, Msg> {

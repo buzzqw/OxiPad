@@ -460,3 +460,15 @@ requirements = ["P7"]
 tests = ["crates/oxi-pdf/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
 divergences = []
 notes = "Markdown renderizzato col widget nativo iced (pulldown-cmark, nessuna WebView), cache per revisione. PDF: oxi-pdf rasterizza la prima pagina con hayro (puro Rust, CPU), cache per tab e invalidazione su mtime; test con PDF minimale e pagina reale verificata."
+
+[[feature]]
+id = "ui.find-in-files"
+title = "Find in Files nel pannello laterale"
+area = "ui"
+source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-search/src/lib.rs"]
+crate = "oxi-desktop"
+state = "port"
+requirements = ["C1", "P2"]
+tests = ["crates/oxi-desktop/src/main.rs"]
+divergences = []
+notes = "Pannello Find (Ctrl+Shift+F): query, case-sensitive, WalkOptions ricorsive con limite 4 MiB, matcher oxi-search, massimo 500 risultati; click su un risultato apre il file alla riga. Verificato su due file .tex."

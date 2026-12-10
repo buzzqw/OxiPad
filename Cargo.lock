@@ -3016,6 +3016,7 @@ dependencies = [
  "oxi-latex",
  "oxi-pdf",
  "oxi-plugin",
+ "oxi-search",
  "oxi-session",
  "oxi-ui-model",
  "rfd",

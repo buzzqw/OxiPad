@@ -174,7 +174,7 @@ impl Workspace {
         if !self.tabs.is_empty() && self.active >= self.tabs.len() {
             return Err(SessionError::Invalid("active tab out of range"));
         }
-        if self.panels.left_tab > 2 || self.panels.bottom_tab > 2 {
+        if self.panels.left_tab > 3 || self.panels.bottom_tab > 2 {
             return Err(SessionError::Invalid("panel tab out of range"));
         }
         for tab in &self.tabs {

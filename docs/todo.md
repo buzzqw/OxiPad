@@ -3,7 +3,7 @@
 > Aggiornato: **2026-12-10** — checkpoint pannelli/sessione/plugin.
 > Fonte di verità: `docs/stato.md`, `docs/ledger.toml`, `docs/decisioni.md`.
 > Ultima verifica: Rust workspace verde (escluso binario desktop), Python
-> **1767 nativo / 991 fallback**, ledger **38 voci / 0 errori**.
+> **1767 nativo / 991 fallback**, ledger **39 voci / 0 errori**.
 
 ## Fatto
 
@@ -25,6 +25,7 @@
       restano come ponte temporaneo.
 - [x] Pannelli: file browser, outline LaTeX, build, terminale, preview.
 - [x] Preview Markdown nativo e PDF con `oxi-pdf` (hayro, puro Rust).
+- [x] Find in Files nel pannello laterale, con apertura alla riga.
 - [x] Impostazioni TOML collegate alla UI, tema chiaro/scuro, metriche editor.
 - [x] Sessione versionata con tab/cursori/pannelli, backup atomico, modale di
       chiusura globale.
@@ -48,6 +49,7 @@
 - [x] Terminale e preview come pannelli separati.
 - [x] Layout con sidebar e pannello inferiore persistente.
 - [ ] Dock/resize col mouse; albero di progetto con inclusi.
+- [ ] Sostituzione globale e filtri di Find in Files (oggi solo ricerca).
 - [x] Renderer Markdown/PDF nel preview.
 - [ ] Zoom e navigazione pagine nel preview PDF; SyncTeX.
 
