@@ -92,7 +92,6 @@ const SEARCH_FILTER_INPUT: &str = "oxi-search-filter-input";
 const SEARCH_EXCLUDE_INPUT: &str = "oxi-search-exclude-input";
 const SEARCH_REPLACE_INPUT: &str = "oxi-search-replace-input";
 /// Attesa dopo l'ultimo tasto prima di ricalcolare outline/anteprima.
-const PANEL_REFRESH_DELAY: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy)]
 struct Chrome {
@@ -920,6 +919,9 @@ struct State {
     lsp_completions: Vec<CompletionItem>,
     completion_open: bool,
     terminal_input: String,
+    /// Cartella fissata da «Apri terminale qui»: i comandi girano lì
+    /// anche cambiando tab (come il widget terminale di NotePadPQ).
+    terminal_dir: Option<PathBuf>,
     terminal_output: String,
     terminal_running: bool,
     plugins: BuiltinRegistry,
@@ -1755,6 +1757,7 @@ impl State {
             lsp_completions: Vec::new(),
             completion_open: false,
             terminal_input: String::new(),
+            terminal_dir: None,
             terminal_output: String::new(),
             terminal_running: false,
             plugins: BuiltinRegistry::new(),
@@ -2330,9 +2333,10 @@ impl State {
         }
         self.panel_refresh_generation = self.panel_refresh_generation.wrapping_add(1);
         let generation = self.panel_refresh_generation;
+        let delay = Duration::from_millis(self.settings.preview_delay_ms());
         Task::perform(
             async move {
-                tokio::time::sleep(PANEL_REFRESH_DELAY).await;
+                tokio::time::sleep(delay).await;
                 generation
             },
             Msg::PanelsRefresh,
@@ -3477,6 +3481,39 @@ impl State {
         let Some(editor) = self.documents.get(&tab) else {
             return;
         };
+        // Formattazione al salvataggio (come `apply_save_formatting`
+        // upstream): trim degli spazi finali e newline a fine file,
+        // applicate al buffer così disco e documento restano coerenti.
+        let formatted = {
+            let mut formatted = editor.text().to_string();
+            if self.settings.trim_trailing_on_save() {
+                let trimmed: Vec<&str> = formatted
+                    .split('\n')
+                    .map(|line| line.trim_end_matches([' ', '\t']))
+                    .collect();
+                formatted = trimmed.join("\n");
+            }
+            if self.settings.add_newline_eof()
+                && !formatted.is_empty()
+                && !formatted.ends_with('\n')
+            {
+                formatted.push('\n');
+            }
+            formatted
+        };
+        if formatted != editor.text() {
+            let (line, column) = editor.cursor_position();
+            let mode = editor.highlight_mode();
+            let mut replacement = Editor::from_text(&formatted);
+            replacement.set_highlight_mode(mode);
+            self.settings.apply(&mut replacement);
+            replacement.set_keyboard_enabled(self.editor_keyboard);
+            replacement.set_selection(Selection::caret(replacement.offset_for(line, column)));
+            self.documents.insert(tab, replacement);
+        }
+        let Some(editor) = self.documents.get(&tab) else {
+            return;
+        };
         let text = editor.text();
         let bytes = if let Some(choice) = self.encodings.get(&tab) {
             match choice.encode(text) {
@@ -3497,6 +3534,15 @@ impl State {
         } else {
             text.as_bytes().to_vec()
         };
+        if self.settings.backup_on_save() && path.exists() {
+            let mut backup_os = path.clone().into_os_string();
+            backup_os.push(".bak");
+            let backup_path = PathBuf::from(backup_os);
+            if let Err(error) = fs::copy(&path, &backup_path) {
+                self.status = format!("Backup non riuscito {}: {error}", backup_path.display());
+                return;
+            }
+        }
         let permissions = std::fs::metadata(&path)
             .ok()
             .map(|metadata| metadata.permissions());
@@ -6946,11 +6992,16 @@ fn start_terminal(state: &mut State) -> Task<Msg> {
     if command.is_empty() || state.terminal_running {
         return Task::none();
     }
-    let dir = active_path(state)
-        .and_then(|path| {
-            path.parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .map(Path::to_path_buf)
+    let dir = state
+        .terminal_dir
+        .clone()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .or_else(|| {
+            active_path(state).and_then(|path| {
+                path.parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                    .map(Path::to_path_buf)
+            })
         })
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
@@ -10267,6 +10318,8 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             );
         }
         Action::ToolsOpenTerminal => {
+            state.terminal_dir =
+                active_path(state).and_then(|path| path.parent().map(std::path::Path::to_path_buf));
             state.panels.bottom_open = true;
             state.panels.bottom_tab = 1;
             state.set_editor_keyboard(true);
@@ -11093,6 +11146,11 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
         }
         Action::Preview => {
+            if state.panels.right_open {
+                state.panels.right_open = false;
+                state.status = "Anteprima chiusa".to_string();
+                return Task::none();
+            }
             state.panels.right_open = true;
             state.refresh_markdown();
             return request_pdf_preview(state);

@@ -373,6 +373,25 @@ impl AppSettings {
         self.toggle_build_flag("build/respect_magic_program", true)
     }
 
+    pub fn backup_on_save(&self) -> bool {
+        self.file.get_bool("file/backup_on_save").unwrap_or(false)
+    }
+
+    pub fn trim_trailing_on_save(&self) -> bool {
+        self.file.get_bool("file/trim_trailing").unwrap_or(false)
+    }
+
+    pub fn add_newline_eof(&self) -> bool {
+        self.file.get_bool("file/add_newline_eof").unwrap_or(true)
+    }
+
+    pub fn preview_delay_ms(&self) -> u64 {
+        self.file
+            .get_int("preview/delay_ms")
+            .unwrap_or(500)
+            .clamp(100, 5_000) as u64
+    }
+
     pub fn toolbar(&self) -> bool {
         self.file.get_bool("view/toolbar").unwrap_or(true)
     }
@@ -768,6 +787,18 @@ mod tests {
         );
         settings.set("build/timeout_seconds", SettingValue::Int(999_999));
         assert_eq!(settings.build_timeout(), 86_400);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_and_preview_defaults_match_notepadpq() {
+        let dir = temp_dir("save-defaults");
+        let path = dir.join("settings.toml");
+        let settings = AppSettings::load_from(path, None);
+        assert!(!settings.backup_on_save());
+        assert!(!settings.trim_trailing_on_save());
+        assert!(settings.add_newline_eof());
+        assert_eq!(settings.preview_delay_ms(), 500);
         fs::remove_dir_all(dir).unwrap();
     }
 

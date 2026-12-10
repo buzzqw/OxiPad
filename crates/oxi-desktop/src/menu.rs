@@ -2744,7 +2744,12 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
             ),
             engines.build(),
         )
-        .when(doc, "Anteprima (PDF/Markdown)", Action::Preview, "F12")
+        .check(
+            "Anteprima (PDF/Markdown)",
+            Action::Preview,
+            "F12",
+            ctx.right_open,
+        )
         .when(
             doc && latex,
             "SyncTeX: mostra nel PDF",
