@@ -517,6 +517,9 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
         Action::ExportAs => {
             SAVE_REPLY.with(|r| *r.borrow_mut() = Some(env.file("esportato.txt")));
         }
+        Action::ProjectTasks => {
+            fs::write(env.file("Makefile"), "saluta:\n\techo ciao-task\n").unwrap();
+        }
         Action::GeneratePdf => {
             SAVE_REPLY.with(|r| *r.borrow_mut() = Some(env.file("doc.pdf")));
         }
@@ -1530,6 +1533,24 @@ fn check(
         Action::ExportAs => {
             let exported = fs::read_to_string(env.file("esportato.txt")).unwrap_or_default();
             ensure!(exported == TEX, "contenuto esportato diverso");
+        }
+        Action::ProjectTasks => {
+            ensure!(state.chooser.is_some(), "elenco attività non aperto");
+            let position = state
+                .chooser
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .position(|item| item == "make saluta")
+                .ok_or("attività make saluta assente dall'elenco")?;
+            let task = update(state, Msg::ChooserPick(position));
+            drive(state, task, rt);
+            ensure!(
+                state.build_output.contains("ciao-task"),
+                "output attività assente: {}",
+                state.build_output
+            );
         }
         Action::FileProperties => {
             let (title, body) = state.info.clone().ok_or("nessuna proprietà")?;
@@ -3011,6 +3032,7 @@ fn missing_tool(action: &Action) -> Option<&'static str> {
         Action::RunAux(latex_tools::AuxTool::MakeGlossaries) => &["makeglossaries"],
         Action::RunAux(latex_tools::AuxTool::Nomencl) => &["makeindex"],
         Action::Print => &["lpr"],
+        Action::ProjectTasks => &["make"],
         Action::SupportProject => &["xdg-open"],
         Action::Plugin(plugin, command) => match (plugin.as_str(), command.as_str()) {
             ("oxipad.git", _) => &["git"],
@@ -3852,6 +3874,32 @@ fn lsp_rename_matches_canonical_path() {
         state.status
     );
     assert!(!now.contains("sec:uno"), "{now:?}");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Il dialogo LanguageTool persiste endpoint/lingua/limite nelle
+/// impostazioni e si chiude al salvataggio.
+#[test]
+fn languagetool_dialog_persists_settings() {
+    isolate_network();
+    let env = Env::new("lt-dialog");
+    let (mut state, _rt) = fresh(&env, 1503, Doc::Tex);
+    let _ = update(&mut state, Msg::LtOpen);
+    assert!(state.lt_open, "dialogo LanguageTool non aperto");
+    let _ = update(
+        &mut state,
+        Msg::LtInput(0, "http://127.0.0.1:9999/v2/check".to_string()),
+    );
+    let _ = update(&mut state, Msg::LtInput(2, "en".to_string()));
+    let _ = update(&mut state, Msg::LtInput(3, "5000".to_string()));
+    let _ = update(&mut state, Msg::LtSave);
+    assert!(!state.lt_open, "dialogo non chiuso dopo il salvataggio");
+    assert_eq!(
+        state.settings.languagetool_endpoint(),
+        "http://127.0.0.1:9999/v2/check"
+    );
+    assert_eq!(state.settings.languagetool_language(), "en");
+    assert_eq!(state.settings.languagetool_max_chars(), 5000);
     let _ = fs::remove_dir_all(&env.root);
 }
 

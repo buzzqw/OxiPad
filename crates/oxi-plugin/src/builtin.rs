@@ -753,11 +753,33 @@ impl BuiltinPlugin for LanguageToolPlugin {
                 "comando sconosciuto: {command}"
             )));
         }
-        let text = text_arg(args)?;
-        let endpoint = std::env::var("OXIPAD_LANGUAGETOOL_URL")
-            .unwrap_or_else(|_| "http://127.0.0.1:8081/v2/check".to_string());
-        let language =
-            std::env::var("OXIPAD_LANGUAGETOOL_LANG").unwrap_or_else(|_| "it".to_string());
+        let text_arg = text_arg(args)?;
+        let truncated: String;
+        let text = if let Some(max_chars) = args
+            .get("languagetool_max_chars")
+            .and_then(serde_json::Value::as_u64)
+            && max_chars > 0
+            && text_arg.chars().count() > max_chars as usize
+        {
+            truncated = text_arg.chars().take(max_chars as usize).collect();
+            &truncated
+        } else {
+            text_arg
+        };
+        let endpoint = args
+            .get("languagetool_endpoint")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| std::env::var("OXIPAD_LANGUAGETOOL_URL").ok())
+            .unwrap_or_else(|| "http://127.0.0.1:8081/v2/check".to_string());
+        let language = args
+            .get("languagetool_language")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| std::env::var("OXIPAD_LANGUAGETOOL_LANG").ok())
+            .unwrap_or_else(|| "it".to_string());
         let response = oxi_http::post_form(
             &endpoint,
             &[("text", text), ("language", &language)],

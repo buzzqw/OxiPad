@@ -9,6 +9,7 @@ pub mod diagnostics;
 pub mod export;
 pub mod process;
 pub mod profiles;
+pub mod tasks;
 
 /// Profili di compilazione LaTeX selezionabili («Build Profiles…»).
 pub const LATEX_PROFILES: &[&str] = &["latexmk", "pdflatex", "lualatex", "xelatex", "tectonic"];

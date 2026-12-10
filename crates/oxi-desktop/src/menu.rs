@@ -212,6 +212,7 @@ pub enum Action {
     BuildAndView,
     StopBuild,
     BuildProfiles,
+    ProjectTasks,
     BuildProfile(String),
     BuildProfileAuto,
     NextError,
@@ -2690,6 +2691,7 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
         .when(doc, "Compila e mostra", Action::BuildAndView, "")
         .when(ctx.build_running, "Interrompi build", Action::StopBuild, "")
         .when(doc, "Profili di compilazione…", Action::BuildProfiles, "F8")
+        .when(doc, "Attività progetto…", Action::ProjectTasks, "")
         .sep()
         .when(
             doc && ctx.build_diagnostics > 0,

@@ -25,7 +25,8 @@ use iced::{
 use oxi_build::BuildCommand;
 use oxi_build::aux;
 use oxi_build::diagnostics::{
-    Diagnostic, merge_diagnostics, parse_latex_diagnostics, parse_profile_diagnostics,
+    Diagnostic, merge_diagnostics, parse_latex_diagnostics, parse_latex_log,
+    parse_profile_diagnostics,
 };
 use oxi_build::process::{self, ProcessOutput};
 use oxi_build::profiles::{
@@ -369,6 +370,11 @@ enum Msg {
     ColorClose,
     RegexTesterInput(String),
     RegexTesterClose,
+    LtOpen,
+    LtClose,
+    LtSave,
+    LtInput(u8, String),
+    TaskDone(String),
     SaveAsPicked(Option<PathBuf>),
     ResolveClose(CloseReply),
     ReloadConfirm,
@@ -660,6 +666,7 @@ enum ChooserKind {
     Recents,
     Shortcuts,
     Recipe,
+    ProjectTask,
 }
 
 /// Stato del gestore «Profili di compilazione…».
@@ -793,6 +800,8 @@ enum SettingKind {
     RestoreUnsaved,
     SaveBeforeBuild,
     RespectMagicProgram,
+    LanguageToolEnabled,
+    LanguageToolAutoStart,
     WordWrap,
     Minimap,
 }
@@ -957,6 +966,12 @@ struct State {
     terminal_dir: Option<PathBuf>,
     color_picker: Option<ColorPickerState>,
     regex_tester: Option<RegexTesterState>,
+    /// Dialogo impostazioni LanguageTool (campi bozza).
+    lt_open: bool,
+    lt_endpoint: String,
+    lt_command: String,
+    lt_language: String,
+    lt_max_chars: String,
     terminal_output: String,
     terminal_running: bool,
     plugins: BuiltinRegistry,
@@ -1819,6 +1834,11 @@ impl State {
             terminal_dir: None,
             color_picker: None,
             regex_tester: None,
+            lt_open: false,
+            lt_endpoint: String::new(),
+            lt_command: String::new(),
+            lt_language: String::new(),
+            lt_max_chars: String::new(),
             terminal_output: String::new(),
             terminal_running: false,
             plugins: BuiltinRegistry::new(),
@@ -2102,7 +2122,23 @@ impl State {
         command: &str,
         text: &str,
     ) -> Result<PluginResult, String> {
-        let args = self.plugin_args(text);
+        let mut args = self.plugin_args(text);
+        if plugin == "oxipad.languagetool"
+            && let Some(object) = args.as_object_mut()
+        {
+            object.insert(
+                "languagetool_endpoint".to_string(),
+                serde_json::Value::String(self.settings.languagetool_endpoint()),
+            );
+            object.insert(
+                "languagetool_language".to_string(),
+                serde_json::Value::String(self.settings.languagetool_language()),
+            );
+            object.insert(
+                "languagetool_max_chars".to_string(),
+                serde_json::json!(self.settings.languagetool_max_chars()),
+            );
+        }
         let value = if let Some(builtin) = self.plugins.find(plugin) {
             builtin.call(command, &args)
         } else if let Some(external) = self
@@ -4299,6 +4335,66 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     };
                     return update(state, Msg::Activate(Action::BuildProfile(name)));
                 }
+                ChooserKind::ProjectTask => {
+                    let Some(command) = chooser.data.get(index).cloned() else {
+                        return Task::none();
+                    };
+                    let Some(name) = chooser.items.get(index).cloned() else {
+                        return Task::none();
+                    };
+                    let dir = active_path(state)
+                        .and_then(|path| path.parent().map(Path::to_path_buf))
+                        .unwrap_or_else(|| state.file_browser_root.clone());
+                    let timeout = match state.settings.build_timeout() {
+                        0 => Duration::MAX,
+                        seconds => Duration::from_secs(seconds),
+                    };
+                    state.panels.bottom_open = true;
+                    state.panels.bottom_tab = 0;
+                    state.build_output.push_str(&format!("$ {command}\n"));
+                    return Task::perform(
+                        async move {
+                            let context = oxi_build::BuildContext {
+                                path: None,
+                                line: 1,
+                                column: 1,
+                                output_dir: None,
+                                root_file: None,
+                                quote_paths: false,
+                                windows: cfg!(windows),
+                            };
+                            let launch = oxi_build::profiles::launch_command(
+                                &command,
+                                &context,
+                                false,
+                                cfg!(windows),
+                            );
+                            let result = std::thread::spawn(move || {
+                                process::run(&launch.program, &launch.args, Some(&dir), timeout)
+                            })
+                            .join()
+                            .unwrap_or_else(|_| {
+                                Err(std::io::Error::new(
+                                    std::io::ErrorKind::Other,
+                                    "thread attività interrotta",
+                                ))
+                            });
+                            match result {
+                                Ok(output) => format!(
+                                    "{}{}",
+                                    output.combined(),
+                                    if output.success() {
+                                        format!("✓ {name}\n")
+                                    } else {
+                                        format!("✗ {name} uscita {:?}\n", output.status)
+                                    }
+                                ),
+                                Err(error) => format!("{name}: {error}\n"),
+                            }
+                        },
+                        Msg::TaskDone,
+                    );
+                }
                 ChooserKind::Citation => {
                     let Some(entry) = state.citation_keys.get(index).cloned() else {
                         return Task::none();
@@ -5071,6 +5167,47 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.regex_tester = None;
             state.set_editor_keyboard(true);
         }
+        Msg::LtOpen => {
+            state.lt_endpoint = state.settings.languagetool_endpoint();
+            state.lt_command = state.settings.languagetool_command();
+            state.lt_language = state.settings.languagetool_language();
+            state.lt_max_chars = state.settings.languagetool_max_chars().to_string();
+            state.lt_open = true;
+            state.set_editor_keyboard(false);
+        }
+        Msg::LtClose => {
+            state.lt_open = false;
+            state.set_editor_keyboard(true);
+        }
+        Msg::LtInput(field, value) => match field {
+            0 => state.lt_endpoint = value,
+            1 => state.lt_command = value,
+            2 => state.lt_language = value,
+            _ => state.lt_max_chars = value,
+        },
+        Msg::LtSave => {
+            let max_chars: i64 = state
+                .lt_max_chars
+                .trim()
+                .parse()
+                .unwrap_or_else(|_| state.settings.languagetool_max_chars());
+            state.settings.set_languagetool(
+                state.lt_endpoint.trim(),
+                state.lt_command.trim(),
+                state.lt_language.trim(),
+                max_chars,
+            );
+            state.lt_open = false;
+            state.set_editor_keyboard(true);
+            state.status = "Impostazioni LanguageTool salvate".to_string();
+        }
+        Msg::TaskDone(message) => {
+            state.build_output.push_str(&message);
+            if !message.ends_with('\n') {
+                state.build_output.push('\n');
+            }
+            state.status = "Attività di progetto completata".to_string();
+        }
         Msg::ToolbarToggleItem(key) => {
             let mut items = state.settings.toolbar_items();
             if let Some(index) = items.iter().position(|item| *item == key) {
@@ -5142,6 +5279,12 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::RespectMagicProgram => {
                     state.settings.toggle_respect_magic_program();
                 }
+                SettingKind::LanguageToolEnabled => {
+                    state.settings.toggle_languagetool_enabled();
+                }
+                SettingKind::LanguageToolAutoStart => {
+                    state.settings.toggle_languagetool_auto_start();
+                }
                 SettingKind::WordWrap => {
                     state.settings.toggle_word_wrap();
                 }
@@ -5171,6 +5314,14 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::RespectMagicProgram => on_off(
                     "Rispetta % !TEX program",
                     state.settings.respect_magic_program(),
+                ),
+                SettingKind::LanguageToolEnabled => on_off(
+                    "Controllo grammaticale (LanguageTool)",
+                    state.settings.languagetool_enabled(),
+                ),
+                SettingKind::LanguageToolAutoStart => on_off(
+                    "Avvio automatico LanguageTool",
+                    state.settings.languagetool_auto_start(),
                 ),
                 SettingKind::WordWrap => on_off("A capo automatico", state.settings.word_wrap()),
                 SettingKind::Minimap => on_off("Minimappa", state.settings.show_minimap()),
@@ -5306,7 +5457,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     });
                     state.build_diagnostics = match &state.build_profile_used {
                         Some(profile) if profile.error_parser.eq_ignore_ascii_case("latex") => {
-                            parse_latex_diagnostics(&text, "latex", default_file.as_deref())
+                            latex_log_diagnostics(state, profile, &text, default_file.as_deref())
                         }
                         Some(profile) if !profile.error_regex.is_empty() => {
                             parse_profile_diagnostics(
@@ -7302,6 +7453,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
     if state.regex_tester.is_some() {
         root = root.push(regex_tester_overlay(state));
+    }
+    if state.lt_open {
+        root = root.push(languagetool_overlay(state));
     }
     if state.profiles_ui.is_some() {
         root = root.push(profiles_overlay(state));
@@ -11184,6 +11338,23 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             profiles_open(state);
             state.status = "Profili di compilazione".to_string();
         }
+        Action::ProjectTasks => {
+            let dir = active_path(state)
+                .and_then(|path| path.parent().map(Path::to_path_buf))
+                .unwrap_or_else(|| state.file_browser_root.clone());
+            let tasks = oxi_build::tasks::discover_tasks(&dir);
+            if tasks.is_empty() {
+                state.status = format!("Nessuna attività di progetto in {}", dir.display());
+                return Task::none();
+            }
+            state.chooser = Some(Chooser {
+                title: format!("Attività di progetto — {}", dir.display()),
+                items: tasks.iter().map(|task| task.name.clone()).collect(),
+                kind: ChooserKind::ProjectTask,
+                data: tasks.iter().map(|task| task.cmd.clone()).collect(),
+            });
+            state.set_editor_keyboard(false);
+        }
         Action::NextError => return goto_diagnostic(state, true),
         Action::PreviousError => return goto_diagnostic(state, false),
         Action::CleanAuxNow => {
@@ -11502,6 +11673,56 @@ fn find_matches_for_state(state: &State, editor: &Editor) -> Result<Vec<(u64, u6
         state.find_whole_word,
         find_range(state, editor),
     )
+}
+
+/// Diagnostiche LaTeX di una build: se esiste il `.log` nella
+/// directory output (o accanto al root), lo parsa per intero
+/// (`parse_latex_log`) e lo unisce alle diagnostiche riga-per-riga
+/// dell'output; senza log resta il parser di output.
+fn latex_log_diagnostics(
+    state: &State,
+    profile: &BuildProfile,
+    output: &str,
+    default_file: Option<&str>,
+) -> Vec<Diagnostic> {
+    let output_diags = parse_latex_diagnostics(output, "latex", default_file);
+    let Some(path) = active_path(state) else {
+        return output_diags;
+    };
+    let root = resolve_project_root(&path, None);
+    let mut candidates = Vec::new();
+    if !profile.output_directory.trim().is_empty() {
+        let parent = root.parent().map(Path::to_path_buf).unwrap_or_default();
+        let context = oxi_build::BuildContext {
+            path: Some(root.clone()),
+            line: 1,
+            column: 1,
+            output_dir: Some(parent.clone()),
+            root_file: Some(root.clone()),
+            quote_paths: false,
+            windows: cfg!(windows),
+        };
+        let expanded = oxi_build::expand_vars(&profile.output_directory, &context);
+        let out = PathBuf::from(expanded);
+        let out = if out.is_absolute() {
+            out
+        } else {
+            parent.join(out)
+        };
+        if let Some(stem) = root.file_stem() {
+            candidates.push(out.join(stem).with_extension("log"));
+        }
+    }
+    candidates.push(root.with_extension("log"));
+    for candidate in candidates {
+        if let Ok(content) = fs::read_to_string(&candidate)
+            && !content.trim().is_empty()
+        {
+            let log_diags = parse_latex_log(&content, Some(&root));
+            return merge_diagnostics(&log_diags, &output_diags);
+        }
+    }
+    output_diags
 }
 
 fn refresh_find(state: &mut State) {
@@ -12472,6 +12693,77 @@ fn regex_tester_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+/// Overlay «Impostazioni LanguageTool» (come il dialogo plugin
+/// upstream): endpoint HTTP, comando del server locale, lingua e
+/// limite caratteri; persistiti in `languagetool/*`.
+fn languagetool_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let field = |label: &'static str, value: &str, index: u8| {
+        row![
+            text(label)
+                .size(13)
+                .color(c.text)
+                .width(Length::Fixed(150.0)),
+            text_input("", value)
+                .on_input(move |input| Msg::LtInput(index, input))
+                .padding(Padding::from([6.0, 10.0]))
+                .width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center)
+    };
+    let panel = container(
+        column![
+            row![
+                text("Impostazioni LanguageTool").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::LtClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            settings_toggle_row(
+                c,
+                "Controllo grammaticale attivo",
+                state.settings.languagetool_enabled(),
+                SettingKind::LanguageToolEnabled
+            ),
+            settings_toggle_row(
+                c,
+                "Avvio automatico server locale",
+                state.settings.languagetool_auto_start(),
+                SettingKind::LanguageToolAutoStart
+            ),
+            field("Endpoint", &state.lt_endpoint, 0),
+            field("Comando server", &state.lt_command, 1),
+            field("Lingua", &state.lt_language, 2),
+            field("Max caratteri", &state.lt_max_chars, 3),
+            text("Auto-avvio del server locale: impostazione memorizzata; il client HTTP usa endpoint e lingua qui sopra.")
+                .size(11)
+                .color(c.text_dim),
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "Salva", Msg::LtSave),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(560.0))
+    .padding(Padding::from(24))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(Msg::LtClose)
+    .into()
+}
+
 fn settings_overlay(state: &State) -> Element<'_, Msg> {
     let settings = &state.settings;
     let c = chrome(state);
@@ -12565,6 +12857,20 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 Msg::SettingsPreviewDelay(-100),
                 Msg::SettingsPreviewDelay(100),
             ),
+            settings_divider(c),
+            text("LanguageTool").size(12).color(c.text_dim),
+            settings_toggle_row(
+                c,
+                "Controllo grammaticale",
+                settings.languagetool_enabled(),
+                SettingKind::LanguageToolEnabled
+            ),
+            row![
+                settings_button(c, "Impostazioni LanguageTool…", Msg::LtOpen),
+                Space::new().width(Length::Fill),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
             text(format!("File: {}", settings.path().display()))
                 .size(11)
                 .color(c.text_dim),

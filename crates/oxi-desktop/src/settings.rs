@@ -445,6 +445,84 @@ impl AppSettings {
         self.save().is_ok()
     }
 
+    pub fn languagetool_enabled(&self) -> bool {
+        self.file.get_bool("languagetool/enabled").unwrap_or(false)
+    }
+
+    pub fn toggle_languagetool_enabled(&mut self) -> bool {
+        let value = !self.languagetool_enabled();
+        self.set("languagetool/enabled", SettingValue::Bool(value))
+    }
+
+    pub fn languagetool_endpoint(&self) -> String {
+        self.file
+            .get_str("languagetool/endpoint")
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "http://127.0.0.1:8081/v2/check".to_string())
+    }
+
+    pub fn languagetool_command(&self) -> String {
+        self.file
+            .get_str("languagetool/command")
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "languagetool".to_string())
+    }
+
+    pub fn languagetool_language(&self) -> String {
+        self.file
+            .get_str("languagetool/language")
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "it".to_string())
+    }
+
+    pub fn languagetool_max_chars(&self) -> i64 {
+        let value = self
+            .file
+            .get_int("languagetool/max_chars")
+            .unwrap_or(100_000);
+        if value <= 0 {
+            100_000
+        } else {
+            value.min(1_000_000)
+        }
+    }
+
+    pub fn languagetool_auto_start(&self) -> bool {
+        self.file
+            .get_bool("languagetool/auto_start")
+            .unwrap_or(true)
+    }
+
+    pub fn toggle_languagetool_auto_start(&mut self) -> bool {
+        let value = !self.languagetool_auto_start();
+        self.set("languagetool/auto_start", SettingValue::Bool(value))
+    }
+
+    pub fn set_languagetool(
+        &mut self,
+        endpoint: &str,
+        command: &str,
+        language: &str,
+        max_chars: i64,
+    ) {
+        self.set(
+            "languagetool/endpoint",
+            SettingValue::String(endpoint.to_string()),
+        );
+        self.set(
+            "languagetool/command",
+            SettingValue::String(command.to_string()),
+        );
+        self.set(
+            "languagetool/language",
+            SettingValue::String(language.to_string()),
+        );
+        self.set(
+            "languagetool/max_chars",
+            SettingValue::Int(max_chars.clamp(1, 1_000_000)),
+        );
+    }
+
     pub fn preview_delay_ms(&self) -> u64 {
         self.file
             .get_int("preview/delay_ms")

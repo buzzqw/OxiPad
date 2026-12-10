@@ -2,6 +2,7 @@
 //! `core/latex_external_tools.py::parse_latex_diagnostics`.
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -131,6 +132,208 @@ pub fn parse_latex_diagnostics(
         if seen.insert(key) {
             diagnostics.push(diagnostic);
         }
+    }
+    diagnostics
+}
+
+fn latex_file_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\(([^\s()]+\.(?:tex|ltx|latex|sty|cls|def|cfg|fd|clo))\b")
+            .expect("constant regex is valid")
+    })
+}
+
+fn latex_modern_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"((?:[A-Za-z]:)?[^\s:]+\.(?:tex|ltx|latex|sty|cls|aux)):(\d+):\s*(.+)")
+            .expect("constant regex is valid")
+    })
+}
+
+fn latex_warn_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?:LaTeX|Package|Class)[\w\s]*Warning:\s*(.+)")
+            .expect("constant regex is valid")
+    })
+}
+
+fn latex_box_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?:Overfull|Underfull)\s+\\[hv]box.*").expect("constant regex is valid")
+    })
+}
+
+fn latex_lref_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"l\.(\d+)").expect("constant regex is valid"))
+}
+
+fn latex_lnum_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^l\.(\d+)").expect("constant regex is valid"))
+}
+
+fn has_tex_ext(file: &str) -> bool {
+    let lower = file.to_lowercase();
+    lower.ends_with(".tex") || lower.ends_with(".ltx") || lower.ends_with(".latex")
+}
+
+fn strip_dot_slash(file: &str) -> &str {
+    file.strip_prefix("./").unwrap_or(file)
+}
+
+/// Parser completo del `.log` LaTeX (port di `_parse_latex_log`
+/// upstream): mantiene lo stack dei file aperti tra parentesi,
+/// attribuisce errori `!` (con `l.N` nelle 15 righe seguenti o
+/// formato moderno `file:line:`) e warning/bad-box al file e alla
+/// riga del punto esatto del log, con dedup.
+#[must_use]
+pub fn parse_latex_log(output: &str, source_file: Option<&Path>) -> Vec<Diagnostic> {
+    let fallback_file = source_file
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let line_refs: Vec<(usize, usize)> = latex_lref_re()
+        .captures_iter(output)
+        .filter_map(|captures| {
+            Some((
+                captures.get(0)?.start(),
+                captures.get(1)?.as_str().parse().ok()?,
+            ))
+        })
+        .collect();
+    let line_at = |offset: usize| -> usize {
+        let index = line_refs.partition_point(|(start, _)| *start <= offset);
+        if index == 0 {
+            0
+        } else {
+            line_refs[index - 1].1
+        }
+    };
+
+    let mut diagnostics = Vec::new();
+    let mut seen: HashSet<(String, usize, String)> = HashSet::new();
+    let mut push = |file: &str, line: usize, message: &str, severity: &str| {
+        let key = (file.to_string(), line, message.to_string());
+        if seen.insert(key) {
+            diagnostics.push(Diagnostic {
+                file: (!file.is_empty()).then(|| file.to_string()),
+                line: (line > 0).then_some(line),
+                column: None,
+                message: message.to_string(),
+                severity: severity.to_string(),
+                source: "latex".to_string(),
+                code: None,
+            });
+        }
+    };
+
+    let mut file_stack: Vec<String> = Vec::new();
+    let mut current_file = String::new();
+    let mut main_file = String::new();
+    let lines: Vec<&str> = output.lines().collect();
+    let mut offset = 0usize;
+    for (index, raw) in lines.iter().enumerate() {
+        for captures in latex_file_re().captures_iter(raw) {
+            let file = strip_dot_slash(&captures[1]).to_string();
+            current_file = file.clone();
+            file_stack.push(file.clone());
+            if main_file.is_empty() && has_tex_ext(&file) {
+                main_file = file;
+            }
+        }
+        let net_close = raw
+            .matches(')')
+            .count()
+            .saturating_sub(raw.matches('(').count());
+        for _ in 0..net_close.min(file_stack.len()) {
+            file_stack.pop();
+        }
+        if net_close > 0 {
+            current_file = file_stack.last().cloned().unwrap_or_default();
+        }
+
+        let bang = raw.find('!').and_then(|at| {
+            let msg = raw[at + 1..].trim_start();
+            (!msg.is_empty()).then_some(msg.to_string())
+        });
+        let modern = latex_modern_re().captures(raw);
+        if let Some(message) = bang {
+            let mut message = message.trim().to_string();
+            let mut line_num = 0usize;
+            if let Some(captures) = &modern {
+                current_file = strip_dot_slash(&captures[1]).to_string();
+                line_num = captures[2].parse().unwrap_or(0);
+                message = captures[3].trim().to_string();
+            } else {
+                for next in lines.iter().skip(index + 1).take(14) {
+                    if let Some(captures) = latex_lnum_re().captures(next) {
+                        line_num = captures[1].parse().unwrap_or(0);
+                        break;
+                    }
+                }
+            }
+            let effective = if current_file.is_empty() {
+                if main_file.is_empty() {
+                    fallback_file.clone()
+                } else {
+                    main_file.clone()
+                }
+            } else {
+                current_file.clone()
+            };
+            push(&effective, line_num, &message, "error");
+        } else if let Some(captures) = &modern {
+            let file = strip_dot_slash(&captures[1]).to_string();
+            let line_num: usize = captures[2].parse().unwrap_or(0);
+            let message = captures[3].trim();
+            if has_tex_ext(&file) {
+                current_file = file.clone();
+            }
+            let effective = if file.is_empty() {
+                current_file.clone()
+            } else {
+                file.clone()
+            };
+            push(&effective, line_num, message, "error");
+        }
+
+        let effective = if current_file.is_empty() {
+            if main_file.is_empty() {
+                fallback_file.clone()
+            } else {
+                main_file.clone()
+            }
+        } else {
+            current_file.clone()
+        };
+        for captures in latex_warn_re().captures_iter(raw) {
+            let message = captures[1].trim();
+            let truncated: String = message.chars().take(120).collect();
+            let line_num = line_at(offset + captures.get(0).map_or(0, |m| m.start()));
+            push(
+                &effective,
+                line_num,
+                &format!("Warning: {truncated}"),
+                "warning",
+            );
+        }
+        for captures in latex_box_re().captures_iter(raw) {
+            let message = captures[0].trim();
+            let truncated: String = message.chars().take(120).collect();
+            let line_num = line_at(offset + captures.get(0).map_or(0, |m| m.start()));
+            push(
+                &effective,
+                line_num,
+                &format!("Warning: {truncated}"),
+                "warning",
+            );
+        }
+        offset += raw.len() + 1;
     }
     diagnostics
 }
@@ -266,6 +469,34 @@ pub fn detect_latex_auxiliary_tools(text: &str) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn latex_log_tracks_file_stack_and_line_refs() {
+        let log = "\
+This is pdfTeX, Version 3.14 (TeX Live 2025)
+(main.tex
+LaTeX Warning: Reference `sec:x' on page 1 undefined on input line 12.
+(chapter.tex
+! Undefined control sequence.
+l.7 \\foo
+Overfull \\hbox (10.0pt too wide) in paragraph at lines 3--5
+)
+)
+";
+        let diagnostics = parse_latex_log(log, Some(Path::new("main.tex")));
+        assert_eq!(diagnostics.len(), 3, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].file.as_deref(), Some("main.tex"));
+        assert_eq!(diagnostics[0].line, Some(12));
+        assert_eq!(diagnostics[0].severity, "warning");
+        assert!(diagnostics[0].message.starts_with("Warning: Reference"));
+        assert_eq!(diagnostics[1].file.as_deref(), Some("chapter.tex"));
+        assert_eq!(diagnostics[1].line, Some(7));
+        assert_eq!(diagnostics[1].severity, "error");
+        assert_eq!(diagnostics[1].message, "Undefined control sequence.");
+        assert_eq!(diagnostics[2].file.as_deref(), Some("chapter.tex"));
+        assert_eq!(diagnostics[2].line, Some(7));
+        assert!(diagnostics[2].message.starts_with("Warning: Overfull"));
+    }
 
     #[test]
     fn chktex_quoted_and_file_line_forms_are_parsed() {
