@@ -59,6 +59,7 @@ Ultimo lavoro completato e pushato:
 | Selettore lingua | `oxi-desktop` | statusbar cliccabile, `Ctrl+Alt+L`, 15 modalità |
 | File browser progetto | `oxi-desktop` | inclusi LaTeX evidenziati (icona piena + sfondo) |
 | Salvataggio foglio | `oxi-desktop` | `Salva come…` CSV/TSV dal pannello Data |
+| Profili build | `oxi-config` + `oxi-desktop` | `build/engine` latexmk/pdflatex persistito |
 | Replace globale | `oxi-regex` + desktop | conferma, scrittura atomica, dirty saltati |
 | Outline progetto | `oxi-latex-project` | sezioni da tutti gli inclusi, click al file |
 | Clipboard | desktop | Ctrl+C/X/V + cronologia nel pannello Clip |
@@ -847,3 +848,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | Selettore/override lingua nell'editor: indicatore cliccabile in statusbar e scorciatoia `Ctrl+Alt+L` per ciclare Plain/LaTeX/Markdown/12 linguaggi; ri-esportate le `languages` da `oxi-editor`, 2 test desktop e 28 test editor verdi. |
 | 2026-12-10 | File browser: gli inclusi del progetto LaTeX attivo sono evidenziati con icona piena e sfondo distinto; helper `active_latex_sources` condivisa con l'outline, path canonici nel campo `project_includes`. Test desktop verdi, clippy pulito. |
 | 2026-12-10 | Pannello Data: aggiunto `Salva come…` con filtro CSV/TSV; il delimitatore segue l'estensione scelta (TSV = tab, altrimenti virgola), percorso aggiornato e origine import rimossa prima del salvataggio. Test desktop verdi, clippy pulito. |
+| 2026-12-10 | Profili build: chiave `build/engine` (latexmk/pdflatex) nello schema `oxi-config`, pulsanti nel pannello Build e comando eseguito di conseguenza; latexmk mantiene il fallback a pdflatex. Test config/desktop verdi, clippy pulito. |

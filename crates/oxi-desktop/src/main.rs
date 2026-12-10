@@ -225,6 +225,7 @@ enum Msg {
     FileBrowserRefresh,
     OutlineGoto(PathBuf, u64),
     BuildStart,
+    BuildEngine(String),
     BuildDone(Result<ProcessOutput, String>),
     LspStart,
     LspDone(Result<Vec<LspDiagnostic>, String>),
@@ -2098,6 +2099,11 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::BuildStart => return start_build(state),
+        Msg::BuildEngine(engine) => {
+            if state.settings.set_build_engine(&engine) {
+                state.status = format!("Motore build: {}", state.settings.build_engine());
+            }
+        }
         Msg::BuildDone(result) => {
             state.build_running = false;
             match result {
@@ -2967,28 +2973,34 @@ fn start_build(state: &mut State) -> Task<Msg> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let engine = state.settings.build_engine();
+    let use_pdflatex = engine == "pdflatex";
     let timeout = Duration::from_secs(state.settings.build_timeout());
     state.panels.bottom_open = true;
     state.panels.bottom_tab = 0;
     state.build_running = true;
-    state.build_output = format!("$ latexmk -pdf -interaction=nonstopmode -halt-on-error {name}\n");
+    state.build_output = format!("$ {engine} -interaction=nonstopmode -halt-on-error {name}\n");
     Task::perform(
         async move {
-            let args = vec![
-                "-pdf".to_string(),
+            let pdflatex_args = vec![
                 "-interaction=nonstopmode".to_string(),
                 "-halt-on-error".to_string(),
                 name.clone(),
             ];
-            match process::run("latexmk", &args, Some(&dir), timeout) {
+            if use_pdflatex {
+                return process::run("pdflatex", &pdflatex_args, Some(&dir), timeout)
+                    .map_err(|error| format!("pdflatex: {error}"));
+            }
+            let latexmk_args = vec![
+                "-pdf".to_string(),
+                "-interaction=nonstopmode".to_string(),
+                "-halt-on-error".to_string(),
+                name,
+            ];
+            match process::run("latexmk", &latexmk_args, Some(&dir), timeout) {
                 Ok(output) => Ok(output),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    let args = vec![
-                        "-interaction=nonstopmode".to_string(),
-                        "-halt-on-error".to_string(),
-                        name,
-                    ];
-                    process::run("pdflatex", &args, Some(&dir), timeout)
+                    process::run("pdflatex", &pdflatex_args, Some(&dir), timeout)
                         .map_err(|error| format!("latexmk/pdflatex: {error}"))
                 }
                 Err(error) => Err(format!("latexmk: {error}")),
@@ -3616,6 +3628,9 @@ fn build_view(state: &State) -> Element<'_, Msg> {
     let buttons = row![
         setting_button("Build (F7)", Msg::BuildStart),
         setting_button("LSP", Msg::LspStart),
+        setting_button("latexmk", Msg::BuildEngine("latexmk".to_string())),
+        setting_button("pdflatex", Msg::BuildEngine("pdflatex".to_string())),
+        text(format!("motore: {}", state.settings.build_engine())).size(11),
         text(if state.build_running || state.lsp_running {
             "in corso…"
         } else {

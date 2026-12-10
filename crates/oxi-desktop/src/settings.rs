@@ -99,6 +99,24 @@ impl AppSettings {
             .clamp(10, 3600) as u64
     }
 
+    pub fn build_engine(&self) -> String {
+        self.file
+            .get_str("build/engine")
+            .unwrap_or_else(|| "latexmk".to_string())
+    }
+
+    pub fn set_build_engine(&mut self, engine: &str) -> bool {
+        let engine = if engine == "pdflatex" {
+            "pdflatex"
+        } else {
+            "latexmk"
+        };
+        if engine == self.build_engine() {
+            return false;
+        }
+        self.set("build/engine", SettingValue::String(engine.to_string()))
+    }
+
     pub fn restore_session(&self) -> bool {
         self.file.get_bool("file/restore_session").unwrap_or(true)
     }
@@ -235,10 +253,12 @@ mod tests {
         settings.set_font_size(15);
         settings.set_tab_width(8);
         settings.toggle_line_numbers();
+        settings.set_build_engine("pdflatex");
         let reloaded = AppSettings::load_from(path, None);
         assert_eq!(reloaded.font_size(), 15);
         assert_eq!(reloaded.tab_width(), 8);
         assert!(!reloaded.show_line_numbers());
+        assert_eq!(reloaded.build_engine(), "pdflatex");
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -77,7 +77,8 @@
 - [x] Collegare `oxi-config` alla UI (tema, font, tab width, numeri di riga).
 - [x] Scrivere la sessione con `oxi-session` (tab, cursore, layout) in formato nuovo.
 - [x] Importatore 2.x una tantum con backup e test di non-perdita.
-- [ ] Word wrap, minimap e profili build nella UI.
+- [ ] Word wrap e minimap nella UI.
+- [x] Profili build: selezione `latexmk`/`pdflatex` persistita in TOML (`build/engine`) e usata dal pannello Build.
 
 ### 4. Plugin
 - [x] Runtime WASM firmato con capability (`fs`, `net`, `process` dichiarate;

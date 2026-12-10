@@ -162,6 +162,7 @@ pub const KEYS: &[KeySpec] = &[
     b("build/latex_auto_clean_retry", true),
     i("build/output_max_lines", 10000),
     i("build/timeout_seconds", 300),
+    s("build/engine", "latexmk"),
     b("build/unified_errors", true),
     // i18n
     s_none("i18n/language"),
