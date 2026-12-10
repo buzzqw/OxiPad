@@ -1221,6 +1221,19 @@ pub struct ToolStatus {
     pub name: String,
     pub available: bool,
     pub version: String,
+    /// Percorso risolto nel `PATH`, se presente.
+    pub path: Option<PathBuf>,
+}
+
+/// Cerca un eseguibile nelle directory del `PATH`.
+#[must_use]
+pub fn resolve_in_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths).find_map(|dir| {
+            let candidate = dir.join(name);
+            candidate.is_file().then_some(candidate)
+        })
+    })
 }
 
 /// Interroga un programma senza shell (`--version`; `makeindex` senza argomenti).
@@ -1245,12 +1258,14 @@ pub fn probe_tool(name: &str) -> ToolStatus {
                 name: name.to_string(),
                 available: true,
                 version,
+                path: resolve_in_path(name),
             }
         }
         Err(_) => ToolStatus {
             name: name.to_string(),
             available: false,
             version: String::new(),
+            path: None,
         },
     }
 }
@@ -1258,9 +1273,26 @@ pub fn probe_tool(name: &str) -> ToolStatus {
 /// Riquadro «Verifica toolchain».
 #[must_use]
 pub fn toolchain_report() -> String {
-    let mut lines = vec!["Programma              Stato       Versione".to_string()];
-    for name in TOOLCHAIN {
-        let status = probe_tool(name);
+    // Probe in parallelo: ogni strumento risponde da solo e una
+    // versione lenta non deve ritardare le altre righe.
+    let statuses: Vec<ToolStatus> = std::thread::scope(|scope| {
+        let handles: Vec<_> = TOOLCHAIN
+            .iter()
+            .map(|name| scope.spawn(move || probe_tool(name)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap_or_else(|_| probe_tool("")))
+            .collect()
+    });
+    let mut lines = vec!["Programma              Stato       Versione · Percorso".to_string()];
+    for status in &statuses {
+        let detail = match (&status.version.is_empty(), &status.path) {
+            (false, Some(path)) => format!("{} · {}", status.version, path.display()),
+            (false, None) => status.version.clone(),
+            (true, Some(path)) => path.display().to_string(),
+            (true, None) => String::new(),
+        };
         lines.push(format!(
             "{:<22} {:<11} {}",
             status.name,
@@ -1269,7 +1301,7 @@ pub fn toolchain_report() -> String {
             } else {
                 "assente"
             },
-            status.version
+            detail
         ));
     }
     lines.join("\n")

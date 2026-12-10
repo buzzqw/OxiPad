@@ -1294,24 +1294,29 @@ fn check(
             ensure!(undo_once(state) == LINES, "non annullabile in un passo");
         }
         Action::ToolsColorPicker => {
-            ensure!(state.prompt.is_some(), "richiesta colore non aperta");
-            let _ = update(state, Msg::PromptInput("#abc".to_string()));
-            let _ = update(state, Msg::PromptSubmit);
-            ensure!(state.prompt.is_none(), "richiesta non chiusa");
+            ensure!(state.color_picker.is_some(), "selettore colore non aperto");
+            let _ = update(state, Msg::ColorInput("#abc".to_string()));
+            let _ = update(state, Msg::ColorInsert("#AABBCC".to_string()));
             ensure!(
                 text(state).contains("#AABBCC"),
                 "colore non inserito: {:?}",
                 text(state)
             );
             ensure!(undo_once(state) == TEX, "non annullabile in un passo");
+            let _ = update(state, Msg::ColorClose);
+            ensure!(state.color_picker.is_none(), "selettore non chiuso");
         }
         Action::ToolsRegexTester => {
-            ensure!(state.prompt.is_some(), "tester non aperto");
-            let _ = update(state, Msg::PromptInput(r"\bfoo\b".to_string()));
-            let _ = update(state, Msg::PromptSubmit);
-            let (title, body) = state.info.clone().ok_or("nessun risultato")?;
-            ensure!(title.contains("espressioni regolari"), "{title}");
-            ensure!(body.contains("2 corrispondenze"), "{body}");
+            ensure!(state.regex_tester.is_some(), "tester non aperto");
+            let _ = update(state, Msg::RegexTesterInput(r"\bfoo\b".to_string()));
+            let report = state
+                .regex_tester
+                .as_ref()
+                .map(|tester| tester.report.clone())
+                .ok_or("tester sparito")?;
+            ensure!(report.contains("2 corrispondenze"), "{report}");
+            let _ = update(state, Msg::RegexTesterClose);
+            ensure!(state.regex_tester.is_none(), "tester non chiuso");
         }
         Action::ToolsNumberConverter => {
             ensure!(state.prompt.is_some(), "convertitore non aperto");

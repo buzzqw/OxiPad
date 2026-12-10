@@ -45,6 +45,7 @@ use oxi_synctex::{PdfToTex, SyncTex, TexToPdf};
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use settings::AppSettings;
 
+mod css_colors;
 mod gitview;
 mod icons;
 mod latex_tools;
@@ -357,6 +358,12 @@ enum Msg {
     ExportPicked(Option<PathBuf>),
     ExportFinished(String),
     GeneratePdfPicked(Option<PathBuf>),
+    ColorInput(String),
+    ColorInsert(String),
+    ColorCopy(String),
+    ColorClose,
+    RegexTesterInput(String),
+    RegexTesterClose,
     SaveAsPicked(Option<PathBuf>),
     ResolveClose(CloseReply),
     ReloadConfirm,
@@ -593,12 +600,8 @@ struct Prompt {
 enum PromptKind {
     /// «Rimuovi ogni N-esima riga…» (N 2–100 come NotePadPQ).
     RemoveEveryNth,
-    /// «Selettore colore…»: `#RRGGBB`, inserito nel documento.
-    ColorPicker,
     /// «Convertitore numerico…»: report in un riquadro.
     NumberConverter,
-    /// «Tester espressioni regolari…»: pattern, campione = selezione/documento.
-    RegexTester,
     /// «Genera testo segnaposto…»: numero di paragrafi.
     LoremIpsum,
     /// «Esegui macro N volte…».
@@ -666,6 +669,17 @@ struct ProfilesUi {
     extension: String,
     project_config: Option<PathBuf>,
     message: String,
+}
+
+/// Stato del selettore colore (traduttore upstream).
+struct ColorPickerState {
+    input: String,
+}
+
+/// Stato del tester regex con anteprima live.
+struct RegexTesterState {
+    pattern: String,
+    report: String,
 }
 
 /// Build preparata da un profilo: comandi già espansi ed environment.
@@ -928,6 +942,8 @@ struct State {
     /// Cartella fissata da «Apri terminale qui»: i comandi girano lì
     /// anche cambiando tab (come il widget terminale di NotePadPQ).
     terminal_dir: Option<PathBuf>,
+    color_picker: Option<ColorPickerState>,
+    regex_tester: Option<RegexTesterState>,
     terminal_output: String,
     terminal_running: bool,
     plugins: BuiltinRegistry,
@@ -1782,6 +1798,8 @@ impl State {
             completion_open: false,
             terminal_input: String::new(),
             terminal_dir: None,
+            color_picker: None,
+            regex_tester: None,
             terminal_output: String::new(),
             terminal_running: false,
             plugins: BuiltinRegistry::new(),
@@ -3970,40 +3988,14 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     }
                     _ => state.status = "N deve essere un intero tra 2 e 100".to_string(),
                 },
-                PromptKind::ColorPicker => {
-                    let hex = prompt.value.trim().trim_start_matches('#');
-                    let valid =
-                        matches!(hex.len(), 3 | 6) && hex.chars().all(|c| c.is_ascii_hexdigit());
-                    if valid {
-                        let color = if hex.len() == 3 {
-                            hex.chars().flat_map(|c| [c, c]).collect::<String>()
-                        } else {
-                            hex.to_string()
-                        };
-                        let text = format!("#{}", color.to_uppercase());
-                        state.edit_with(|source, sel| {
-                            Some(textops::insert(source, sel, &text, None))
-                        });
-                        state.status = format!("Colore inserito: {text}");
-                    } else {
-                        state.status = "Colore non valido: usa #RGB o #RRGGBB".to_string();
-                    }
-                }
+
                 PromptKind::NumberConverter => match tools::number_report(&prompt.value) {
                     Some(report) => {
                         state.info = Some(("Convertitore numerico".to_string(), report));
                     }
                     None => state.status = "Numero non valido".to_string(),
                 },
-                PromptKind::RegexTester => {
-                    let (sample, _) = current_text_or_selection(state);
-                    match tools::regex_report(&prompt.value, &sample) {
-                        Ok(report) => {
-                            state.info = Some(("Tester espressioni regolari".to_string(), report));
-                        }
-                        Err(error) => state.status = format!("Espressione non valida: {error}"),
-                    }
-                }
+
                 PromptKind::LoremIpsum => {
                     let paragraphs = prompt
                         .value
@@ -5007,6 +4999,33 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 value: state.settings.font_family().unwrap_or_default(),
                 kind: PromptKind::FontFamily,
             });
+        }
+        Msg::ColorInput(value) => {
+            if let Some(picker) = state.color_picker.as_mut() {
+                picker.input = value;
+            }
+        }
+        Msg::ColorInsert(text) => {
+            state.edit_with(|source, sel| Some(textops::insert(source, sel, &text, None)));
+            state.status = format!("Inserito: {text}");
+        }
+        Msg::ColorCopy(text) => {
+            return iced::clipboard::write(text);
+        }
+        Msg::ColorClose => {
+            state.color_picker = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::RegexTesterInput(pattern) => {
+            let report = regex_tester_report(state, &pattern);
+            if let Some(tester) = state.regex_tester.as_mut() {
+                tester.pattern = pattern;
+                tester.report = report;
+            }
+        }
+        Msg::RegexTesterClose => {
+            state.regex_tester = None;
+            state.set_editor_keyboard(true);
         }
         Msg::ToolbarToggleItem(key) => {
             let mut items = state.settings.toolbar_items();
@@ -7233,6 +7252,12 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
     if state.settings_open {
         root = root.push(settings_overlay(state));
+    }
+    if state.color_picker.is_some() {
+        root = root.push(color_picker_overlay(state));
+    }
+    if state.regex_tester.is_some() {
+        root = root.push(regex_tester_overlay(state));
     }
     if state.profiles_ui.is_some() {
         root = root.push(profiles_overlay(state));
@@ -10318,27 +10343,15 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             });
         }
         Action::ToolsColorPicker => {
-            state.prompt = Some(Prompt {
-                title: "Selettore colore".to_string(),
-                hint: "Colore (#RGB o #RRGGBB), inserito nel documento".to_string(),
-                value: "#308CC6".to_string(),
-                kind: PromptKind::ColorPicker,
+            state.color_picker = Some(ColorPickerState {
+                input: "#308CC6".to_string(),
             });
             state.set_editor_keyboard(false);
         }
         Action::ToolsRegexTester => {
-            let sample = current_text_or_selection(state).0;
-            let initial = state.find_query.clone();
-            state.prompt = Some(Prompt {
-                title: "Tester espressioni regolari".to_string(),
-                hint: if sample.is_empty() {
-                    "Espressione regolare".to_string()
-                } else {
-                    format!("Espressione regolare (campione: {} byte)", sample.len())
-                },
-                value: initial,
-                kind: PromptKind::RegexTester,
-            });
+            let pattern = state.find_query.clone();
+            let report = regex_tester_report(state, &pattern);
+            state.regex_tester = Some(RegexTesterState { pattern, report });
             state.set_editor_keyboard(false);
         }
         Action::ToolsNumberConverter => {
@@ -12119,6 +12132,179 @@ fn profiles_overlay(state: &State) -> Element<'_, Msg> {
             .center_y(Length::Fill),
     )
     .on_press(Msg::ProfilesClose)
+    .into()
+}
+
+/// Report live del tester regex: campione = selezione o documento,
+/// limitato a 1.000.000 caratteri per non bloccare la UI a ogni tasto.
+fn regex_tester_report(state: &State, pattern: &str) -> String {
+    let (sample, _) = current_text_or_selection(state);
+    let truncated = sample.chars().count() > 1_000_000;
+    let sample: String = if truncated {
+        sample.chars().take(1_000_000).collect()
+    } else {
+        sample
+    };
+    let prefix = if truncated {
+        "(campione limitato a 1.000.000 caratteri)\n"
+    } else {
+        ""
+    };
+    match tools::regex_report(pattern, &sample) {
+        Ok(report) => format!("{prefix}{report}"),
+        Err(error) => format!("{prefix}Espressione non valida: {error}"),
+    }
+}
+
+/// Overlay «Selettore colore» (traduttore upstream): input con
+/// anteprima e rappresentazioni CSS/RGB/HSL inseribili o copiabili.
+fn color_picker_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(picker) = &state.color_picker else {
+        return Space::new().into();
+    };
+    let parsed = tools::parse_color_input(&picker.input);
+    let representations: Vec<(&str, Option<String>)> = match parsed {
+        Some((r, g, b)) => vec![
+            (
+                "Nome CSS",
+                css_colors::name_for_rgb(r, g, b).map(str::to_string),
+            ),
+            ("HEX maiuscolo", Some(format!("#{r:02X}{g:02X}{b:02X}"))),
+            ("HEX minuscolo", Some(format!("#{r:02x}{g:02x}{b:02x}"))),
+            ("RGB", Some(format!("rgb({r}, {g}, {b})"))),
+            ("RGB %", Some(tools::rgb_percent_string(r, g, b))),
+            ("HSL", Some(tools::hsl_string(r, g, b))),
+        ],
+        None => vec![
+            ("Nome CSS", None),
+            ("HEX maiuscolo", None),
+            ("HEX minuscolo", None),
+            ("RGB", None),
+            ("RGB %", None),
+            ("HSL", None),
+        ],
+    };
+    let mut rows = column![].spacing(6);
+    for (label, value) in &representations {
+        let mut row = row![
+            text(label.to_string())
+                .size(12)
+                .color(c.text_dim)
+                .width(Length::Fixed(110.0)),
+            text(value.clone().unwrap_or_else(|| "—".to_string()))
+                .size(13)
+                .color(c.text)
+                .width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+        if let Some(value) = value {
+            row = row.push(settings_button(
+                c,
+                "Inserisci",
+                Msg::ColorInsert(value.clone()),
+            ));
+            row = row.push(settings_button(c, "Copia", Msg::ColorCopy(value.clone())));
+        }
+        rows = rows.push(row);
+    }
+    let swatch_color = parsed.map(|(r, g, b)| Color::from_rgb8(r, g, b));
+    let panel = container(
+        column![
+            row![
+                text("Selettore colore").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::ColorClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            row![
+                text_input("Colore (#RGB, nome CSS, rgb(…))", &picker.input)
+                    .on_input(Msg::ColorInput)
+                    .padding(Padding::from([6.0, 10.0]))
+                    .width(Length::Fill),
+                container(
+                    Space::new()
+                        .width(Length::Fixed(28.0))
+                        .height(Length::Fixed(28.0))
+                )
+                .style(move |_| container::Style {
+                    background: swatch_color.map(Background::Color),
+                    border: Border {
+                        color: c.border,
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                    ..Default::default()
+                }),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            if parsed.is_none() {
+                text("Colore non valido").size(12).color(c.text_dim)
+            } else {
+                text("Rappresentazioni:").size(12).color(c.text_dim)
+            },
+            rows,
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(520.0))
+    .padding(Padding::from(24))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(Msg::ColorClose)
+    .into()
+}
+
+/// Overlay «Tester espressioni regolari» con risultati live.
+fn regex_tester_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(tester) = &state.regex_tester else {
+        return Space::new().into();
+    };
+    let panel = container(
+        column![
+            row![
+                text("Tester espressioni regolari").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::RegexTesterClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            text("Campione: selezione o documento corrente")
+                .size(12)
+                .color(c.text_dim),
+            text_input("Espressione regolare", &tester.pattern)
+                .on_input(Msg::RegexTesterInput)
+                .padding(Padding::from([6.0, 10.0])),
+            scrollable(text(tester.report.clone()).size(12).color(c.text))
+                .height(Length::Fixed(220.0)),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(560.0))
+    .padding(Padding::from(24))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(Msg::RegexTesterClose)
     .into()
 }
 

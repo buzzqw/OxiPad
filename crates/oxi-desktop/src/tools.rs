@@ -316,6 +316,95 @@ pub fn column_stats(text: &str) -> String {
 }
 
 /// Tester regex: prime 50 corrispondenze con riga e colonna (1-based).
+/// Analizza un colore come `#RGB`, `#RRGGBB`, nome CSS o
+/// `rgb(r, g, b)` (percentuali incluse), come `QColor` upstream.
+#[must_use]
+pub fn parse_color_input(input: &str) -> Option<(u8, u8, u8)> {
+    let text = input.trim();
+    if let Some(hex) = text.strip_prefix('#') {
+        let channels = |pair: &str| u8::from_str_radix(pair, 16).ok();
+        return match hex.len() {
+            3 => {
+                let mut parts = [0u8; 3];
+                for (index, ch) in hex.chars().enumerate() {
+                    parts[index] = channels(&ch.to_string().repeat(2))?;
+                }
+                Some((parts[0], parts[1], parts[2]))
+            }
+            6 => {
+                let red = channels(&hex[0..2])?;
+                let green = channels(&hex[2..4])?;
+                let blue = channels(&hex[4..6])?;
+                Some((red, green, blue))
+            }
+            _ => None,
+        };
+    }
+    if let Some(inner) = text
+        .strip_prefix("rgb(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let parts: Vec<&str> = inner.split(',').collect();
+        if parts.len() != 3 {
+            return None;
+        }
+        let mut rgb = [0u8; 3];
+        for (index, part) in parts.iter().enumerate() {
+            let part = part.trim();
+            rgb[index] = if let Some(percent) = part.strip_suffix('%') {
+                let value: f32 = percent.trim().parse().ok()?;
+                (value.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8
+            } else {
+                part.parse::<u8>().ok()?
+            };
+        }
+        return Some((rgb[0], rgb[1], rgb[2]));
+    }
+    crate::css_colors::hex_for_name(text).map(|rgb| (rgb[0], rgb[1], rgb[2]))
+}
+
+/// `hsl(h, s%, l%)` per un colore sRGB (arrotondamenti come Qt).
+#[must_use]
+pub fn hsl_string(r: u8, g: u8, b: u8) -> String {
+    let (r, g, b) = (
+        f32::from(r) / 255.0,
+        f32::from(g) / 255.0,
+        f32::from(b) / 255.0,
+    );
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let chroma = max - min;
+    let lightness = (max + min) / 2.0;
+    let saturation = if chroma == 0.0 {
+        0.0
+    } else {
+        chroma / (1.0 - (2.0 * lightness - 1.0).abs())
+    };
+    let hue = if chroma == 0.0 {
+        0.0
+    } else if max == r {
+        60.0 * (((g - b) / chroma) % 6.0)
+    } else if max == g {
+        60.0 * (((b - r) / chroma) + 2.0)
+    } else {
+        60.0 * (((r - g) / chroma) + 4.0)
+    };
+    let hue = if hue < 0.0 { hue + 360.0 } else { hue };
+    format!(
+        "hsl({}, {}%, {}%)",
+        hue.round() as u32,
+        (saturation * 100.0).round() as u32,
+        (lightness * 100.0).round() as u32
+    )
+}
+
+/// `rgb(r%, g%, b%)` per un colore sRGB.
+#[must_use]
+pub fn rgb_percent_string(r: u8, g: u8, b: u8) -> String {
+    let percent = |channel: u8| (f32::from(channel) / 255.0 * 100.0).round() as u32;
+    format!("rgb({}%, {}%, {}%)", percent(r), percent(g), percent(b))
+}
+
 pub fn regex_report(pattern: &str, text: &str) -> Result<String, String> {
     if pattern.is_empty() {
         return Err("espressione vuota".to_string());
