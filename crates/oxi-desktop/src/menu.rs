@@ -103,6 +103,7 @@ pub enum Action {
     Replace,
     FindInFiles,
     ReplaceInFiles,
+    GotoAnything,
     GotoLine,
     ToggleBookmark,
     NextBookmark,
@@ -1327,6 +1328,14 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
         "",
     )
     .sep()
+    .push(
+        "Vai a… (file, riga, simbolo)",
+        Action::GotoAnything,
+        "Ctrl+Shift+G",
+        None,
+        true,
+        Some("Search\x1fGo to..."),
+    )
     .push(
         "Vai alla riga…",
         Action::GotoLine,
