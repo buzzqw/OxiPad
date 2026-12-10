@@ -150,12 +150,33 @@ pub enum Action {
     RemoveErrors,
     // Compila
     Build,
+    Run,
+    BuildAndView,
+    StopBuild,
+    BuildProfiles,
+    NextError,
+    PreviousError,
+    CleanAuxNow,
+    ToggleCleanAuxBefore,
+    ToggleCleanAuxAfter,
+    ToggleKeepSynctex,
+    ToggleDraftMode,
+    ToggleAuxiliaryAuto,
+    ToggleAutoCleanRetry,
+    ToggleBuildOnSave,
+    ToggleBuildOnEdit,
+    ToggleBuildOnFileChange,
+    ToggleUnifiedErrors,
     BuildEngine(&'static str),
     Preview,
     SyncTexForward,
     LspDiagnostics,
     LspComplete,
     LspHover,
+    LspDefinition,
+    LspReferences,
+    LspRename,
+    LspFormat,
     // Plugin
     Plugin(String, String),
     // Strumenti
@@ -568,6 +589,18 @@ pub struct Context {
     pub spell_check: bool,
     pub dictionary: String,
     pub build_engine: String,
+    pub build_running: bool,
+    pub build_diagnostics: usize,
+    pub clean_aux_before: bool,
+    pub clean_aux_after: bool,
+    pub keep_synctex: bool,
+    pub draft_mode: bool,
+    pub auxiliary_auto: bool,
+    pub auto_clean_retry: bool,
+    pub build_on_save: bool,
+    pub build_on_edit: bool,
+    pub build_on_file_change: bool,
+    pub unified_errors: bool,
     pub recent: Vec<PathBuf>,
     /// `(id, titolo, attivo, modificato)`.
     pub tabs: Vec<(TabId, String, bool, bool)>,
@@ -2181,23 +2214,104 @@ fn markdown_menu() -> Vec<Entry> {
 fn build_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
     let mut engines = Builder::new();
-    for engine in ["latexmk", "pdflatex"] {
+    for engine in oxi_build::LATEX_PROFILES {
         engines.radio(
             engine,
             Action::BuildEngine(engine),
             "",
-            ctx.build_engine == engine,
+            ctx.build_engine == *engine,
             true,
         );
     }
     let latex = ctx.mode == HighlightMode::Latex;
     let mut b = Builder::new();
-    b.when(doc, "Compila", Action::Build, "F7")
+    b.when(doc, "Esegui", Action::Run, "F5")
+        .when(doc, "Compila", Action::Build, "F7")
+        .when(doc, "Compila e mostra", Action::BuildAndView, "")
+        .when(ctx.build_running, "Interrompi build", Action::StopBuild, "")
+        .when(doc, "Profili di compilazione…", Action::BuildProfiles, "F8")
+        .sep()
+        .when(
+            doc && ctx.build_diagnostics > 0,
+            "Errore successivo",
+            Action::NextError,
+            "",
+        )
+        .when(
+            doc && ctx.build_diagnostics > 0,
+            "Errore precedente",
+            Action::PreviousError,
+            "",
+        )
+        .sep()
+        .check(
+            "Pulisci ausiliari prima di compilare",
+            Action::ToggleCleanAuxBefore,
+            "",
+            ctx.clean_aux_before,
+        )
+        .check(
+            "Pulisci ausiliari dopo la compilazione",
+            Action::ToggleCleanAuxAfter,
+            "",
+            ctx.clean_aux_after,
+        )
+        .check(
+            "Conserva .synctex.gz",
+            Action::ToggleKeepSynctex,
+            "",
+            ctx.keep_synctex,
+        )
+        .when(doc, "Pulisci ausiliari ora", Action::CleanAuxNow, "")
+        .sep()
+        .check(
+            "Modalità bozza (senza PDF)",
+            Action::ToggleDraftMode,
+            "",
+            ctx.draft_mode,
+        )
+        .check(
+            "Esegui strumenti ausiliari automaticamente",
+            Action::ToggleAuxiliaryAuto,
+            "",
+            ctx.auxiliary_auto,
+        )
+        .check(
+            "Auto-pulisci ausiliari obsoleti e riprova",
+            Action::ToggleAutoCleanRetry,
+            "",
+            ctx.auto_clean_retry,
+        )
+        .sep()
+        .check(
+            "Compila al salvataggio",
+            Action::ToggleBuildOnSave,
+            "",
+            ctx.build_on_save,
+        )
+        .check(
+            "Compila durante la modifica",
+            Action::ToggleBuildOnEdit,
+            "",
+            ctx.build_on_edit,
+        )
+        .check(
+            "Compila al cambio dei file di progetto",
+            Action::ToggleBuildOnFileChange,
+            "",
+            ctx.build_on_file_change,
+        )
+        .check(
+            "Errori unificati (LSP + Build)",
+            Action::ToggleUnifiedErrors,
+            "",
+            ctx.unified_errors,
+        )
+        .sep()
         .sub(
             &format!("Motore LaTeX: {}", ctx.build_engine),
             engines.build(),
         )
-        .sep()
         .when(doc, "Anteprima (PDF/Markdown)", Action::Preview, "F12")
         .when(
             doc && latex,
@@ -2209,6 +2323,10 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
         .when(doc, "Diagnostica LSP", Action::LspDiagnostics, "")
         .when(doc, "Completamento LSP", Action::LspComplete, "Ctrl+Space")
         .when(doc, "Informazioni al cursore (LSP)", Action::LspHover, "F1")
+        .when(doc, "Vai a definizione", Action::LspDefinition, "")
+        .when(doc, "Trova riferimenti", Action::LspReferences, "")
+        .when(doc, "Rinomina simbolo", Action::LspRename, "")
+        .when(doc, "Formatta documento (LSP)", Action::LspFormat, "")
         .sep()
         .check(
             "Terminale",
@@ -2438,6 +2556,18 @@ mod tests {
             spell_check: false,
             dictionary: "it".to_string(),
             build_engine: "latexmk".to_string(),
+            build_running: false,
+            build_diagnostics: 0,
+            clean_aux_before: false,
+            clean_aux_after: false,
+            keep_synctex: true,
+            draft_mode: false,
+            auxiliary_auto: false,
+            auto_clean_retry: true,
+            build_on_save: false,
+            build_on_edit: false,
+            build_on_file_change: false,
+            unified_errors: true,
             recent: vec![PathBuf::from("/tmp/a.tex")],
             tabs: Vec::new(),
             plugins: vec![PluginMenu {

@@ -118,6 +118,142 @@ pub struct CompletionItem {
     pub insert_text: String,
 }
 
+/// Posizione in un file (riga e colonna 1-based, come il resto di OxiPad).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LspLocation {
+    pub file: PathBuf,
+    pub line: u64,
+    pub column: u64,
+}
+
+/// Modifica testuale restituita da `textDocument/formatting` o `rename`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextEdit {
+    pub start_line: u64,
+    pub start_column: u64,
+    pub end_line: u64,
+    pub end_column: u64,
+    pub new_text: String,
+}
+
+/// Applica le modifiche dal fondo, così gli offset precedenti restano validi.
+#[must_use]
+pub fn apply_text_edits(text: &str, edits: &[TextEdit]) -> String {
+    let mut edits = edits.to_vec();
+    edits.sort_by(|a, b| {
+        (b.start_line, b.start_column)
+            .cmp(&(a.start_line, a.start_column))
+            .then((b.end_line, b.end_column).cmp(&(a.end_line, a.end_column)))
+    });
+    let mut text = text.to_string();
+    for edit in edits {
+        let start = offset_for(text.as_str(), edit.start_line, edit.start_column);
+        let end = offset_for(text.as_str(), edit.end_line, edit.end_column);
+        if start <= end && end <= text.len() {
+            text.replace_range(start..end, &edit.new_text);
+        }
+    }
+    text
+}
+
+/// Offset in byte da riga/colonna 1-based (colonna in unità UTF-16, come LSP).
+fn offset_for(text: &str, line: u64, column: u64) -> usize {
+    let mut offset = 0usize;
+    let mut current_line = 1u64;
+    while current_line < line {
+        match text[offset..].find('\n') {
+            Some(index) => offset += index + 1,
+            None => return text.len(),
+        }
+        current_line += 1;
+    }
+    let mut utf16 = 1u64;
+    for character in text[offset..].chars() {
+        if utf16 >= column || character == '\n' {
+            break;
+        }
+        offset += character.len_utf8();
+        utf16 += character.len_utf16() as u64;
+    }
+    offset
+}
+
+fn location_of(item: &Value) -> Option<LspLocation> {
+    let (uri, range) = if let Some(uri) = item.get("uri") {
+        (uri.as_str()?, item.get("range")?)
+    } else {
+        (
+            item.get("targetUri")?.as_str()?,
+            item.get("targetSelectionRange")
+                .or_else(|| item.get("targetRange"))?,
+        )
+    };
+    let file = uri_to_path(uri)?;
+    let start = range.get("start")?;
+    Some(LspLocation {
+        file,
+        line: start.get("line")?.as_u64()? + 1,
+        column: start.get("character")?.as_u64()? + 1,
+    })
+}
+
+fn parse_locations(result: &Value) -> Vec<LspLocation> {
+    match result {
+        Value::Array(items) => items.iter().filter_map(location_of).collect(),
+        Value::Object(_) => location_of(result).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn text_edits_of(value: &Value) -> Vec<TextEdit> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let range = item.get("range")?;
+            let start = range.get("start")?;
+            let end = range.get("end")?;
+            Some(TextEdit {
+                start_line: start.get("line")?.as_u64()? + 1,
+                start_column: start.get("character")?.as_u64()? + 1,
+                end_line: end.get("line")?.as_u64()? + 1,
+                end_column: end.get("character")?.as_u64()? + 1,
+                new_text: item.get("newText")?.as_str()?.to_string(),
+            })
+        })
+        .collect()
+}
+
+fn parse_workspace_edit(result: &Value) -> Vec<(PathBuf, Vec<TextEdit>)> {
+    let mut files: Vec<(PathBuf, Vec<TextEdit>)> = Vec::new();
+    if let Some(changes) = result.get("changes").and_then(Value::as_object) {
+        for (uri, edits) in changes {
+            if let Some(path) = uri_to_path(uri) {
+                files.push((path, text_edits_of(edits)));
+            }
+        }
+    }
+    if let Some(changes) = result.get("documentChanges").and_then(Value::as_array) {
+        for change in changes {
+            let Some(uri) = change
+                .get("textDocument")
+                .and_then(|document| document.get("uri"))
+                .and_then(Value::as_str)
+            else {
+                continue;
+            };
+            let Some(path) = uri_to_path(uri) else {
+                continue;
+            };
+            let edits = text_edits_of(change.get("edits").unwrap_or(&Value::Null));
+            files.push((path, edits));
+        }
+    }
+    files
+}
+
 /// Esegue una sessione one-shot e restituisce il risultato di una richiesta
 /// dopo `didOpen` (completion, hover, ...).
 fn request(
@@ -167,7 +303,11 @@ fn request(
                     "capabilities": {
                         "textDocument": {
                             "completion": {"completionItem": {"snippetSupport": false}},
-                            "hover": {"contentFormat": ["plaintext", "markdown"]}
+                            "hover": {"contentFormat": ["plaintext", "markdown"]},
+                            "definition": {"linkSupport": true},
+                            "references": {},
+                            "rename": {"prepareSupport": false},
+                            "formatting": {}
                         }
                     }
                 }
@@ -303,6 +443,116 @@ fn hover_text(contents: &Value) -> String {
             .join("\n");
     }
     String::new()
+}
+
+/// Vai a definizione (`textDocument/definition`).
+pub fn definition(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    line: u64,
+    column: u64,
+    timeout: Duration,
+) -> Result<Vec<LspLocation>, LspError> {
+    let uri = path_to_uri(path);
+    let response = request(
+        server,
+        path,
+        text,
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": column}
+        }),
+        timeout,
+    )?;
+    Ok(parse_locations(
+        response.get("result").unwrap_or(&Value::Null),
+    ))
+}
+
+/// Trova riferimenti (`textDocument/references`, inclusa la dichiarazione).
+pub fn references(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    line: u64,
+    column: u64,
+    timeout: Duration,
+) -> Result<Vec<LspLocation>, LspError> {
+    let uri = path_to_uri(path);
+    let response = request(
+        server,
+        path,
+        text,
+        "textDocument/references",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": column},
+            "context": {"includeDeclaration": true}
+        }),
+        timeout,
+    )?;
+    Ok(parse_locations(
+        response.get("result").unwrap_or(&Value::Null),
+    ))
+}
+
+/// Rinomina un simbolo (`textDocument/rename`).
+///
+/// Restituisce le modifiche per file; il chiamante le applica ai documenti
+/// aperti e a quelli su disco.
+pub fn rename(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    line: u64,
+    column: u64,
+    new_name: &str,
+    timeout: Duration,
+) -> Result<Vec<(PathBuf, Vec<TextEdit>)>, LspError> {
+    let uri = path_to_uri(path);
+    let response = request(
+        server,
+        path,
+        text,
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": column},
+            "newName": new_name
+        }),
+        timeout,
+    )?;
+    Ok(parse_workspace_edit(
+        response.get("result").unwrap_or(&Value::Null),
+    ))
+}
+
+/// Formattazione dell'intero documento (`textDocument/formatting`).
+pub fn formatting(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    tab_size: u64,
+    insert_spaces: bool,
+    timeout: Duration,
+) -> Result<Vec<TextEdit>, LspError> {
+    let uri = path_to_uri(path);
+    let response = request(
+        server,
+        path,
+        text,
+        "textDocument/formatting",
+        json!({
+            "textDocument": {"uri": uri},
+            "options": {"tabSize": tab_size, "insertSpaces": insert_spaces}
+        }),
+        timeout,
+    )?;
+    Ok(text_edits_of(
+        response.get("result").unwrap_or(&Value::Null),
+    ))
 }
 
 /// Esegue una sessione LSP e restituisce le diagnostiche del documento.
@@ -596,6 +846,51 @@ mod tests {
         assert_eq!(diagnostics[0].line, 5);
         assert_eq!(diagnostics[0].column, 3);
         assert_eq!(diagnostics[0].severity, "warning");
+    }
+
+    #[test]
+    fn parses_locations_and_workspace_edits() {
+        let locations = parse_locations(&json!([
+            {"uri": "file:///tmp/doc.tex", "range": {"start": {"line": 2, "character": 4}}},
+            {"targetUri": "file:///tmp/other.tex", "targetSelectionRange": {"start": {"line": 0, "character": 0}}}
+        ]));
+        assert_eq!(locations.len(), 2);
+        assert_eq!(locations[0].line, 3);
+        assert_eq!(locations[0].column, 5);
+        assert_eq!(locations[1].file, PathBuf::from("/tmp/other.tex"));
+
+        let workspace = parse_workspace_edit(&json!({
+            "changes": {
+                "file:///tmp/doc.tex": [
+                    {"range": {"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 3}}, "newText": "X"}
+                ]
+            }
+        }));
+        assert_eq!(workspace.len(), 1);
+        assert_eq!(workspace[0].1[0].start_line, 1);
+        assert_eq!(workspace[0].1[0].new_text, "X");
+    }
+
+    #[test]
+    fn applies_edits_back_to_front() {
+        let text = "uno due tre\n";
+        let edits = vec![
+            TextEdit {
+                start_line: 1,
+                start_column: 1,
+                end_line: 1,
+                end_column: 4,
+                new_text: "UNO".into(),
+            },
+            TextEdit {
+                start_line: 1,
+                start_column: 5,
+                end_line: 1,
+                end_column: 8,
+                new_text: "DUE".into(),
+            },
+        ];
+        assert_eq!(apply_text_edits(text, &edits), "UNO DUE tre\n");
     }
 
     #[test]

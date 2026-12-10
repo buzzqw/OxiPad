@@ -135,6 +135,27 @@ pub fn parse_latex_diagnostics(
     diagnostics
 }
 
+/// Unisce diagnostiche di build e LSP senza duplicati (stesso file, riga e
+/// messaggio). Le voci di build restano per prime, come in NotePadPQ.
+#[must_use]
+pub fn merge_diagnostics(build: &[Diagnostic], lsp: &[Diagnostic]) -> Vec<Diagnostic> {
+    let mut seen: HashSet<DiagnosticKey> = HashSet::new();
+    let mut merged = Vec::with_capacity(build.len() + lsp.len());
+    for diagnostic in build.iter().chain(lsp) {
+        let key = (
+            diagnostic.file.clone(),
+            diagnostic.line,
+            diagnostic.column,
+            diagnostic.message.clone(),
+            diagnostic.source.clone(),
+        );
+        if seen.insert(key) {
+            merged.push(diagnostic.clone());
+        }
+    }
+    merged
+}
+
 fn auxiliary_patterns() -> [(&'static str, Regex); 3] {
     [
         (
@@ -192,6 +213,29 @@ mod tests {
         assert_eq!(diagnostics[1].file.as_deref(), Some("chapters/a.tex"));
         assert_eq!(diagnostics[2].column, Some(3));
         assert_eq!(diagnostics[2].severity, "error");
+    }
+
+    #[test]
+    fn merge_keeps_build_first_and_deduplicates() {
+        let build = vec![Diagnostic {
+            file: Some("doc.tex".into()),
+            line: Some(3),
+            column: None,
+            message: "Undefined control sequence".into(),
+            severity: "error".into(),
+            source: "latex".into(),
+            code: None,
+        }];
+        let lsp = vec![
+            build[0].clone(),
+            Diagnostic {
+                source: "texlab".into(),
+                ..build[0].clone()
+            },
+        ];
+        let merged = merge_diagnostics(&build, &lsp);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].source, "latex");
     }
 
     #[test]

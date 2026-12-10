@@ -4,8 +4,180 @@
 //! quoting and the "does this command need a shell?" decision.  The Qt parts
 //! (editor cursor, signals, process launch) stay in Python.
 
+pub mod aux;
 pub mod diagnostics;
 pub mod process;
+
+/// Profili di compilazione LaTeX selezionabili («Build Profiles…»).
+pub const LATEX_PROFILES: &[&str] = &["latexmk", "pdflatex", "lualatex", "xelatex", "tectonic"];
+
+/// Comando da eseguire per una build LaTeX.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildCommand {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+impl BuildCommand {
+    /// Riga mostrata nel pannello build.
+    #[must_use]
+    pub fn display(&self) -> String {
+        let mut line = self.program.clone();
+        for arg in &self.args {
+            line.push(' ');
+            line.push_str(arg);
+        }
+        line
+    }
+}
+
+/// Profilo normalizzato: un motore sconosciuto ricade su `latexmk`.
+#[must_use]
+pub fn normalize_profile(engine: &str) -> &'static str {
+    LATEX_PROFILES
+        .iter()
+        .copied()
+        .find(|profile| *profile == engine)
+        .unwrap_or("latexmk")
+}
+
+fn direct_engine(profile: &str, draft: bool) -> Option<BuildCommand> {
+    let (program, draft_flag) = match profile {
+        "pdflatex" => ("pdflatex", true),
+        "lualatex" => ("lualatex", true),
+        "xelatex" => ("xelatex", true),
+        _ => return None,
+    };
+    let mut args = vec![
+        "-synctex=1".to_string(),
+        "-interaction=nonstopmode".to_string(),
+        "-halt-on-error".to_string(),
+    ];
+    if draft && draft_flag {
+        args.insert(0, "-draftmode".to_string());
+    }
+    Some(BuildCommand {
+        program: program.to_string(),
+        args,
+    })
+}
+
+/// Comando per «Compila» (`build`) o «Esegui» (`run`).
+///
+/// `file` è il nome del sorgente nella cartella di lavoro. In modalità bozza
+/// i motori che lo supportano ricevono `-draftmode` (niente PDF); `latexmk`
+/// viene sostituito da `pdflatex -draftmode`, perché non ha un equivalente.
+#[must_use]
+pub fn latex_build_command(engine: &str, file: &str, draft: bool, run: bool) -> BuildCommand {
+    let profile = normalize_profile(engine);
+    if draft {
+        let mut command = direct_engine("pdflatex", true).expect("pdflatex diretto");
+        command.args.push(file.to_string());
+        return command;
+    }
+    let direct = if run && profile == "latexmk" {
+        Some("pdflatex")
+    } else if profile == "pdflatex" || run {
+        Some(profile)
+    } else {
+        None
+    };
+    if let Some(profile) = direct
+        && let Some(mut command) = direct_engine(profile, false)
+    {
+        command.args.push(file.to_string());
+        return command;
+    }
+    if profile == "tectonic" {
+        return BuildCommand {
+            program: "tectonic".to_string(),
+            args: vec![
+                "--synctex".to_string(),
+                "--keep-logs".to_string(),
+                file.to_string(),
+            ],
+        };
+    }
+    let mut args = vec!["-pdf".to_string()];
+    if profile != "latexmk" {
+        args.push(format!("-{profile}"));
+    }
+    args.extend([
+        "-synctex=1".to_string(),
+        "-interaction=nonstopmode".to_string(),
+        "-halt-on-error".to_string(),
+        file.to_string(),
+    ]);
+    BuildCommand {
+        program: "latexmk".to_string(),
+        args,
+    }
+}
+
+/// Argomenti di un tool ausiliario richiesto dal sorgente.
+#[must_use]
+pub fn auxiliary_command(kind: &str, base: &Path) -> Option<BuildCommand> {
+    match kind {
+        "makeindex" => Some(BuildCommand {
+            program: "makeindex".to_string(),
+            args: vec![base.with_extension("idx").display().to_string()],
+        }),
+        "makeglossaries" => Some(BuildCommand {
+            program: "makeglossaries".to_string(),
+            args: vec![base.display().to_string()],
+        }),
+        "nomencl" => Some(BuildCommand {
+            program: "makeindex".to_string(),
+            args: vec![
+                "-s".to_string(),
+                "nomencl.ist".to_string(),
+                base.with_extension("nlo").display().to_string(),
+                "-o".to_string(),
+                base.with_extension("nls").display().to_string(),
+            ],
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod build_command_tests {
+    use super::*;
+
+    #[test]
+    fn profiles_produce_real_commands() {
+        let build = latex_build_command("latexmk", "doc.tex", false, false);
+        assert_eq!(build.program, "latexmk");
+        assert!(build.args.contains(&"-pdf".to_string()));
+        assert_eq!(build.args.last().unwrap(), "doc.tex");
+
+        let run = latex_build_command("pdflatex", "doc.tex", false, true);
+        assert_eq!(run.program, "pdflatex");
+
+        let xetex = latex_build_command("xelatex", "doc.tex", false, false);
+        assert_eq!(xetex.program, "latexmk");
+        assert!(xetex.args.contains(&"-xelatex".to_string()));
+
+        let tectonic = latex_build_command("tectonic", "doc.tex", false, false);
+        assert_eq!(tectonic.program, "tectonic");
+    }
+
+    #[test]
+    fn draft_mode_never_produces_a_pdf() {
+        let draft = latex_build_command("latexmk", "doc.tex", true, false);
+        assert_eq!(draft.program, "pdflatex");
+        assert!(draft.args.contains(&"-draftmode".to_string()));
+    }
+
+    #[test]
+    fn unknown_profile_falls_back_to_latexmk() {
+        assert_eq!(normalize_profile("boh"), "latexmk");
+        assert_eq!(
+            latex_build_command("boh", "doc.tex", false, false).program,
+            "latexmk"
+        );
+    }
+}
 
 use std::path::{Path, PathBuf};
 

@@ -235,29 +235,29 @@ Tools › Keyboard Shortcuts Editor...	manca
 Tools › Reload Configuration	ok	Strumenti › Ricarica configurazione
 Tools › Preferences...	ok	Strumenti › Preferenze…
 Tools › Open Terminal Here	ok	Strumenti › Apri terminale qui
-Build/Run › Run	manca	
+Build/Run › Run	ok	Compila › Esegui
 Build/Run › Compile	ok	Compila › Compila
 Build/Run › Build	ok	Compila › Compila
-Build/Run › Build  View	manca	
-Build/Run › Stop	manca	
-Build/Run › Build Profiles...	manca	
-Build/Run › Next error	manca	
-Build/Run › Previous error	manca	
-Build/Run › Clean LaTeX auxiliary files before compiling	manca	
-Build/Run › Clean LaTeX auxiliary files after compiling	manca	
-Build/Run › Keep the .synctex.gz file	manca	
-Build/Run › Clean auxiliary files now	manca	
-Build/Run › ⚡ Draft Mode (no PDF)	manca	
-Build/Run › Run LaTeX auxiliary tools automatically	manca	
-Build/Run › Auto-clean stale LaTeX auxiliary files and retry	manca	
-Build/Run › Build on Save	manca	
-Build/Run › Build while editing	manca	
-Build/Run › Build when project files change	manca	
-Build/Run › Unified Errors (LSP + Build)	manca	
-Build/Run › Go to Definition	manca	
-Build/Run › Find References	manca	
-Build/Run › Rename Symbol	manca	
-Build/Run › Format Document (LSP)	manca	
+Build/Run › Build  View	ok	Compila › Compila e mostra
+Build/Run › Stop	ok	Compila › Interrompi build
+Build/Run › Build Profiles...	ok	Compila › Profili di compilazione…
+Build/Run › Next error	ok	Compila › Errore successivo
+Build/Run › Previous error	ok	Compila › Errore precedente
+Build/Run › Clean LaTeX auxiliary files before compiling	ok	Compila › Pulisci ausiliari prima di compilare
+Build/Run › Clean LaTeX auxiliary files after compiling	ok	Compila › Pulisci ausiliari dopo la compilazione
+Build/Run › Keep the .synctex.gz file	ok	Compila › Conserva .synctex.gz
+Build/Run › Clean auxiliary files now	ok	Compila › Pulisci ausiliari ora
+Build/Run › ⚡ Draft Mode (no PDF)	ok	Compila › Modalità bozza (senza PDF)
+Build/Run › Run LaTeX auxiliary tools automatically	ok	Compila › Esegui strumenti ausiliari automaticamente
+Build/Run › Auto-clean stale LaTeX auxiliary files and retry	ok	Compila › Auto-pulisci ausiliari obsoleti e riprova
+Build/Run › Build on Save	ok	Compila › Compila al salvataggio
+Build/Run › Build while editing	ok	Compila › Compila durante la modifica
+Build/Run › Build when project files change	ok	Compila › Compila al cambio dei file di progetto
+Build/Run › Unified Errors (LSP + Build)	ok	Compila › Errori unificati (LSP + Build)
+Build/Run › Go to Definition	ok	Compila › Vai a definizione
+Build/Run › Find References	ok	Compila › Trova riferimenti
+Build/Run › Rename Symbol	ok	Compila › Rinomina simbolo
+Build/Run › Format Document (LSP)	ok	Compila › Formatta documento (LSP)
 Build/Run › Show Diagnostics	ok	Compila › Diagnostica LSP
 Plugins › Plugin Manager...	ok	Plugin › Pannello plugin
 Windows	non-applicabile	menu vuoto in NotePadPQ; in OxiPad «Finestre» elenca i documenti

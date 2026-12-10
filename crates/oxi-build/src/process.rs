@@ -6,11 +6,47 @@
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
+
+/// Maniglia condivisa per annullare il processo in corso.
+///
+/// Il figlio è capo di un gruppo di processi: [`CancelHandle::cancel`] uccide
+/// l'intero gruppo, quindi anche la shell e i comandi che ha lanciato.
+#[derive(Debug, Clone, Default)]
+pub struct CancelHandle {
+    child: Arc<Mutex<Option<std::process::Child>>>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl CancelHandle {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Uccide il processo (e il suo gruppo) se ancora in corso.
+    /// Restituisce `true` la prima volta che viene chiamata.
+    pub fn cancel(&self) -> bool {
+        let first = !self.cancelled.swap(true, Ordering::SeqCst);
+        if let Ok(mut guard) = self.child.lock()
+            && let Some(child) = guard.as_mut()
+        {
+            kill_tree(child);
+        }
+        first
+    }
+
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
 
 /// Esito di un processo.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +57,7 @@ pub struct ProcessOutput {
     pub stdout: String,
     pub stderr: String,
     pub timed_out: bool,
+    pub cancelled: bool,
     pub duration: Duration,
 }
 
@@ -93,6 +130,91 @@ pub fn run(
         stdout,
         stderr,
         timed_out,
+        cancelled: false,
+        duration: started.elapsed(),
+    })
+}
+
+/// Come [`run`], ma il figlio resta raggiungibile da [`CancelHandle`].
+///
+/// Questa funzione è bloccante: il chiamante la esegue in un thread dedicato
+/// (o in un task `spawn_blocking`) e resta in ascolto del risultato. Il thread
+/// UI non viene mai bloccato.
+pub fn run_cancellable(
+    program: &str,
+    args: &[String],
+    dir: Option<&Path>,
+    timeout: Duration,
+    handle: &CancelHandle,
+) -> io::Result<ProcessOutput> {
+    let started = Instant::now();
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command.spawn()?;
+    let stdout = child.stdout.take().expect("stdout piped");
+    let stderr = child.stderr.take().expect("stderr piped");
+    let stdout_reader = thread::spawn(move || read_all(stdout));
+    let stderr_reader = thread::spawn(move || read_all(stderr));
+
+    let mut timed_out = false;
+    let mut cancelled = false;
+    if let Ok(mut slot) = handle.child.lock() {
+        *slot = Some(child);
+    }
+    let status = loop {
+        let mut slot = handle.child.lock().expect("maniglia build");
+        let Some(child) = slot.as_mut() else {
+            break None;
+        };
+        if handle.is_cancelled() {
+            cancelled = true;
+            kill_tree(child);
+            break child.wait().ok();
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(error) => {
+                kill_tree(child);
+                let _ = child.wait();
+                drop(slot);
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                let _ = handle.child.lock().map(|mut slot| slot.take());
+                return Err(error);
+            }
+        }
+        if started.elapsed() >= timeout {
+            timed_out = true;
+            kill_tree(child);
+            break child.wait().ok();
+        }
+        drop(slot);
+        thread::sleep(Duration::from_millis(20));
+    };
+    if let Ok(mut slot) = handle.child.lock() {
+        *slot = None;
+    }
+
+    let stdout = stdout_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
+    let stderr = stderr_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
+    Ok(ProcessOutput {
+        program: program.to_string(),
+        args: args.to_vec(),
+        status: status.and_then(|status| status.code()),
+        stdout,
+        stderr,
+        timed_out,
+        cancelled,
         duration: started.elapsed(),
     })
 }
@@ -152,6 +274,29 @@ mod tests {
         .unwrap();
         assert!(output.timed_out);
         assert!(output.duration < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn cancel_kills_the_running_process() {
+        let handle = CancelHandle::new();
+        let worker = {
+            let handle = handle.clone();
+            thread::spawn(move || {
+                run_cancellable(
+                    "sh",
+                    &["-c".into(), "sleep 5; echo tardi".into()],
+                    None,
+                    Duration::from_secs(10),
+                    &handle,
+                )
+            })
+        };
+        thread::sleep(Duration::from_millis(120));
+        assert!(handle.cancel());
+        let output = worker.join().unwrap().unwrap();
+        assert!(output.cancelled);
+        assert!(!output.timed_out);
+        assert!(output.duration < Duration::from_secs(3));
     }
 
     #[test]

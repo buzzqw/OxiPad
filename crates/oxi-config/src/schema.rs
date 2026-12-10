@@ -156,6 +156,9 @@ pub const KEYS: &[KeySpec] = &[
     // build
     b("build/save_before", true),
     b("build/keep_synctex", true),
+    b("build/clean_aux_before_compile", false),
+    b("build/clean_aux_after_compile", false),
+    b("build/draft_mode", false),
     b("build/trigger_on_save", false),
     b("build/trigger_on_edit", false),
     b("build/trigger_on_file_change", false),

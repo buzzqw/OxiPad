@@ -47,6 +47,7 @@ similar = "2.7"
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = { version = "=0.18.0", default-features = false, features = ["xdg-portal"] }
 tokio = { version = "1", features = ["time"] }
+futures = { version = "0.3", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 iced_runtime = "=0.14.0"

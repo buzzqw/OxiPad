@@ -114,15 +114,100 @@ impl AppSettings {
     }
 
     pub fn set_build_engine(&mut self, engine: &str) -> bool {
-        let engine = if engine == "pdflatex" {
-            "pdflatex"
-        } else {
-            "latexmk"
-        };
+        let engine = oxi_build::normalize_profile(engine);
         if engine == self.build_engine() {
             return false;
         }
         self.set("build/engine", SettingValue::String(engine.to_string()))
+    }
+
+    fn build_flag(&self, key: &str, default: bool) -> bool {
+        self.file.get_bool(key).unwrap_or(default)
+    }
+
+    fn toggle_build_flag(&mut self, key: &str, default: bool) -> bool {
+        let value = !self.build_flag(key, default);
+        self.set(key, SettingValue::Bool(value))
+    }
+
+    pub fn clean_aux_before(&self) -> bool {
+        self.build_flag("build/clean_aux_before_compile", false)
+    }
+
+    pub fn toggle_clean_aux_before(&mut self) -> bool {
+        self.toggle_build_flag("build/clean_aux_before_compile", false)
+    }
+
+    pub fn clean_aux_after(&self) -> bool {
+        self.build_flag("build/clean_aux_after_compile", false)
+    }
+
+    pub fn toggle_clean_aux_after(&mut self) -> bool {
+        self.toggle_build_flag("build/clean_aux_after_compile", false)
+    }
+
+    pub fn keep_synctex(&self) -> bool {
+        self.build_flag("build/keep_synctex", true)
+    }
+
+    pub fn toggle_keep_synctex(&mut self) -> bool {
+        self.toggle_build_flag("build/keep_synctex", true)
+    }
+
+    pub fn draft_mode(&self) -> bool {
+        self.build_flag("build/draft_mode", false)
+    }
+
+    pub fn toggle_draft_mode(&mut self) -> bool {
+        self.toggle_build_flag("build/draft_mode", false)
+    }
+
+    pub fn latex_auxiliary_auto(&self) -> bool {
+        self.build_flag("build/latex_auxiliary_auto", false)
+    }
+
+    pub fn toggle_latex_auxiliary_auto(&mut self) -> bool {
+        self.toggle_build_flag("build/latex_auxiliary_auto", false)
+    }
+
+    pub fn latex_auto_clean_retry(&self) -> bool {
+        self.build_flag("build/latex_auto_clean_retry", true)
+    }
+
+    pub fn toggle_latex_auto_clean_retry(&mut self) -> bool {
+        self.toggle_build_flag("build/latex_auto_clean_retry", true)
+    }
+
+    pub fn trigger_on_save(&self) -> bool {
+        self.build_flag("build/trigger_on_save", false)
+    }
+
+    pub fn toggle_trigger_on_save(&mut self) -> bool {
+        self.toggle_build_flag("build/trigger_on_save", false)
+    }
+
+    pub fn trigger_on_edit(&self) -> bool {
+        self.build_flag("build/trigger_on_edit", false)
+    }
+
+    pub fn toggle_trigger_on_edit(&mut self) -> bool {
+        self.toggle_build_flag("build/trigger_on_edit", false)
+    }
+
+    pub fn trigger_on_file_change(&self) -> bool {
+        self.build_flag("build/trigger_on_file_change", false)
+    }
+
+    pub fn toggle_trigger_on_file_change(&mut self) -> bool {
+        self.toggle_build_flag("build/trigger_on_file_change", false)
+    }
+
+    pub fn unified_errors(&self) -> bool {
+        self.build_flag("build/unified_errors", true)
+    }
+
+    pub fn toggle_unified_errors(&mut self) -> bool {
+        self.toggle_build_flag("build/unified_errors", true)
     }
 
     pub fn restore_session(&self) -> bool {
