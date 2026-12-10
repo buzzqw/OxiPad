@@ -47,7 +47,7 @@ impl WorkspaceTab {
 pub struct Panels {
     #[serde(default = "yes")]
     pub left_open: bool,
-    /// 0 = file, 1 = outline.
+    /// 0 = file, 1 = outline, 2 = plugin, 3 = ricerca, 4 = progetto.
     #[serde(default)]
     pub left_tab: usize,
     #[serde(default)]
@@ -206,7 +206,7 @@ impl Workspace {
         if !self.tabs.is_empty() && self.active >= self.tabs.len() {
             return Err(SessionError::Invalid("active tab out of range"));
         }
-        if self.panels.left_tab > 3 || self.panels.bottom_tab > 4 {
+        if self.panels.left_tab > 4 || self.panels.bottom_tab > 4 {
             return Err(SessionError::Invalid("panel tab out of range"));
         }
         for tab in &self.tabs {
@@ -291,6 +291,15 @@ mod tests {
     #[test]
     fn active_index_must_exist() {
         let bad = br#"{"schema":1,"active":3,"tabs":[{"path":"/tmp/a"}]}"#;
+        assert!(Workspace::from_json(bad).is_err());
+    }
+
+    #[test]
+    fn project_panel_tab_is_valid() {
+        let good = br#"{"schema":1,"tabs":[],"panels":{"left_tab":4}}"#;
+        let workspace = Workspace::from_json(good).unwrap();
+        assert_eq!(workspace.panels.left_tab, 4);
+        let bad = br#"{"schema":1,"tabs":[],"panels":{"left_tab":5}}"#;
         assert!(Workspace::from_json(bad).is_err());
     }
 

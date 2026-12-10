@@ -19,8 +19,8 @@ use iced::widget::{
     text_input,
 };
 use iced::{
-    Background, Border, Color, Element, Font, Length, Padding, Point, Rectangle, Renderer, Size,
-    Task, Theme,
+    Background, Border, Color, Element, Font, Length, Padding, Pixels, Point, Rectangle, Renderer,
+    Size, Task, Theme,
 };
 use oxi_build::diagnostics::{Diagnostic, parse_latex_diagnostics};
 use oxi_build::process::{self, ProcessOutput};
@@ -37,6 +37,7 @@ use oxi_synctex::{PdfToTex, SyncTex, TexToPdf};
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use settings::AppSettings;
 
+mod gitview;
 mod icons;
 mod menu;
 #[cfg(test)]
@@ -274,6 +275,7 @@ enum Msg {
     FileBrowserOpen(PathBuf),
     FileBrowserToggle(PathBuf),
     FileBrowserRefresh,
+    ProjectOpen(PathBuf),
     OutlineGoto(PathBuf, u64),
     BuildStart,
     BuildEngine(String),
@@ -539,6 +541,14 @@ enum SettingKind {
     Minimap,
 }
 
+/// Ultimo esito git per documento (invalidato dalla revisione dell'editor).
+#[derive(Debug, Clone)]
+struct GitCache {
+    revision: u64,
+    with_blame: bool,
+    snapshot: gitview::GitSnapshot,
+}
+
 struct State {
     /// Indice del menu aperto nella barra.
     open_top: Option<usize>,
@@ -593,6 +603,11 @@ struct State {
     bookmarks: HashMap<TabId, BTreeSet<u64>>,
     settings: AppSettings,
     settings_open: bool,
+    /// Modalità senza distrazioni: nasconde barre e pannelli senza toccare
+    /// le impostazioni di visibilità (così l'uscita li ripristina).
+    focus_mode: bool,
+    git_cache: HashMap<TabId, GitCache>,
+    git_last_run: Option<Instant>,
     panels: Panels,
     file_browser_root: PathBuf,
     file_browser_entries: Vec<FileEntry>,
@@ -768,6 +783,7 @@ impl State {
         external_plugins: bool,
     ) -> (Self, Task<Msg>) {
         let initial_note = settings.note.clone();
+        let focus_mode = settings.focus_mode();
         let mut panels = workspace
             .as_ref()
             .map_or_else(Panels::default, |w| w.panels);
@@ -816,6 +832,9 @@ impl State {
             bookmarks: HashMap::new(),
             settings,
             settings_open: false,
+            focus_mode,
+            git_cache: HashMap::new(),
+            git_last_run: None,
             panels,
             file_browser_root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             file_browser_entries: Vec::new(),
@@ -1666,6 +1685,96 @@ impl State {
         }
     }
 
+    /// Aggiorna marcatori git e blame del documento attivo, riusando
+    /// l'ultimo esito finché la revisione dell'editor non cambia.
+    fn ensure_git(&mut self) {
+        let gutter = self.settings.git_gutter();
+        let blame = self.settings.git_blame_inline();
+        let Some(tab) = self.active() else { return };
+        if !gutter && !blame {
+            if let Some(editor) = self.documents.get_mut(&tab) {
+                editor.set_git_marks(oxi_editor::GitMarks::default());
+                editor.set_git_blame(std::collections::BTreeMap::new());
+            }
+            return;
+        }
+        let Some(path) = active_path(self) else {
+            if let Some(editor) = self.documents.get_mut(&tab) {
+                editor.set_git_marks(oxi_editor::GitMarks::default());
+                editor.set_git_blame(std::collections::BTreeMap::new());
+            }
+            return;
+        };
+        let revision = self
+            .documents
+            .get(&tab)
+            .map_or(0, oxi_editor::Editor::revision);
+        let cached = self
+            .git_cache
+            .get(&tab)
+            .is_some_and(|cache| cache.revision == revision && cache.with_blame == blame);
+        if !cached {
+            // Git non deve partire a ogni tasto: al massimo ogni 700 ms,
+            // ma sempre quando manca del tutto un risultato per il tab.
+            let throttled = self.git_cache.contains_key(&tab)
+                && self
+                    .git_last_run
+                    .is_some_and(|last| last.elapsed() < Duration::from_millis(700));
+            if !throttled {
+                let snapshot = gitview::inspect(&path, blame);
+                self.git_last_run = Some(Instant::now());
+                self.git_cache.insert(
+                    tab,
+                    GitCache {
+                        revision,
+                        with_blame: blame,
+                        snapshot,
+                    },
+                );
+            }
+        }
+        let Some(cache) = self.git_cache.get(&tab).cloned() else {
+            return;
+        };
+        if let Some(editor) = self.documents.get_mut(&tab) {
+            editor.set_git_marks(cache.snapshot.marks);
+            editor.set_git_blame(if blame {
+                cache.snapshot.blame
+            } else {
+                std::collections::BTreeMap::new()
+            });
+        }
+    }
+
+    /// File del progetto: sorgenti LaTeX inclusi (dalla cache
+    /// `project_includes`) o, per gli altri documenti, i file del browser.
+    fn project_files(&self) -> Vec<PathBuf> {
+        if self
+            .active_editor()
+            .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Latex)
+            && !self.project_includes.is_empty()
+        {
+            let mut files: Vec<PathBuf> = self.project_includes.iter().cloned().collect();
+            files.sort();
+            return files;
+        }
+        self.file_browser_entries
+            .iter()
+            .filter(|entry| !entry.is_dir)
+            .map(|entry| entry.path.clone())
+            .collect()
+    }
+
+    /// Apre il file scelto nel Project Manager.
+    fn open_project_file(&mut self, path: PathBuf) {
+        if !path.is_file() {
+            self.status = format!("{}: file non trovato", path.display());
+            return;
+        }
+        let events = self.model.apply(Command::OpenPaths(vec![path]));
+        self.handle_events(events);
+    }
+
     fn set_editor_keyboard(&mut self, enabled: bool) {
         self.editor_keyboard = enabled;
         for editor in self.documents.values_mut() {
@@ -1937,12 +2046,19 @@ impl State {
             line_numbers: self.settings.show_line_numbers(),
             word_wrap: self.settings.word_wrap(),
             minimap: self.settings.show_minimap(),
+            minimap_hover: self.settings.minimap_hover_preview(),
+            show_whitespace: self.settings.show_whitespace(),
+            show_eol: self.settings.show_eol(),
+            focus_mode: self.focus_mode,
+            typewriter_mode: self.settings.typewriter_mode(),
+            git_gutter: self.settings.git_gutter(),
+            git_blame: self.settings.git_blame_inline(),
             dark: self.settings.is_dark(),
-            left_open: self.panels.left_open,
+            left_open: self.panels.left_open && !self.focus_mode,
             left_tab: self.panels.left_tab,
-            bottom_open: self.panels.bottom_open,
+            bottom_open: self.panels.bottom_open && !self.focus_mode,
             bottom_tab: self.panels.bottom_tab,
-            right_open: self.panels.right_open,
+            right_open: self.panels.right_open && !self.focus_mode,
             auto_indent: self.settings.auto_indent(),
             auto_indent_paste: self.settings.auto_indent_paste(),
             auto_close: self.settings.auto_close(),
@@ -2600,6 +2716,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             if state.panels.bottom_open && state.panels.bottom_tab == 4 {
                 state.refresh_spreadsheet();
             }
+            state.ensure_git();
         }
         Msg::CloseTab(id) => {
             state.close(Command::CloseTab {
@@ -2640,6 +2757,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     }
                 }
             }
+            state.ensure_git();
         }
         Msg::Key(event) => {
             if let keyboard::Event::KeyPressed { key, modifiers, .. } = event {
@@ -2753,6 +2871,13 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                         }
                         _ => {}
                     }
+                }
+                if state.focus_mode
+                    && matches!(key, keyboard::Key::Named(Named::Escape))
+                    && !state.find_open
+                    && !state.palette_open
+                {
+                    return run_action(state, Action::ToggleFocusMode);
                 }
             }
         }
@@ -3044,7 +3169,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::LeftTab(index) => {
-            state.panels.left_tab = index.min(3);
+            state.panels.left_tab = index.min(4);
             state.panels.left_open = true;
             state.set_editor_keyboard(true);
             if state.panels.left_tab == 1 {
@@ -3087,6 +3212,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::FileBrowserRefresh => {
             state.refresh_file_browser();
             state.refresh_project_includes();
+        }
+        Msg::ProjectOpen(path) => {
+            state.open_project_file(path);
         }
         Msg::OutlineGoto(path, line) => {
             let target = state
@@ -4370,7 +4498,7 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     )
     .on_press(Msg::StartResizeRight)
     .into();
-    let main: Element<'_, Msg> = if state.panels.right_open {
+    let main: Element<'_, Msg> = if state.panels.right_open && !state.focus_mode {
         row![
             container(editor_area).width(Length::Fill),
             splitter_right,
@@ -4381,7 +4509,7 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     } else {
         editor_area
     };
-    let main: Element<'_, Msg> = if state.panels.left_open {
+    let main: Element<'_, Msg> = if state.panels.left_open && !state.focus_mode {
         row![
             left_panel(state),
             splitter_left,
@@ -4392,7 +4520,7 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     } else {
         main
     };
-    let main: Element<'_, Msg> = if state.panels.bottom_open {
+    let main: Element<'_, Msg> = if state.panels.bottom_open && !state.focus_mode {
         column![
             container(main).height(Length::Fill),
             splitter_bottom,
@@ -4406,16 +4534,18 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
 
     let c = chrome(state);
     let mut base = column![menubar_view(state), toolbars::hairline(c)].height(Length::Fill);
-    if state.settings.toolbar() {
+    if state.settings.toolbar() && !state.focus_mode {
         base = base.push(toolbar_view(state));
         base = base.push(toolbars::hairline(c));
     }
-    if let Some(bar) = lang_toolbar_view(state) {
+    if !state.focus_mode
+        && let Some(bar) = lang_toolbar_view(state)
+    {
         base = base.push(bar);
         base = base.push(toolbars::hairline(c));
     }
     base = base.push(main);
-    if state.settings.statusbar() {
+    if state.settings.statusbar() && !state.focus_mode {
         base = base.push(status_view(state));
     }
 
@@ -4496,6 +4626,7 @@ fn left_panel(state: &State) -> Element<'_, Msg> {
         panel_tab("Outline", state.panels.left_tab == 1, Msg::LeftTab(1), c),
         panel_tab("Plugins", state.panels.left_tab == 2, Msg::LeftTab(2), c),
         panel_tab("Find", state.panels.left_tab == 3, Msg::LeftTab(3), c),
+        panel_tab("Progetto", state.panels.left_tab == 4, Msg::LeftTab(4), c),
         Space::new().width(Length::Fill),
         panel_tab("×", false, Msg::ToggleLeftPanel, c),
     ]
@@ -4504,6 +4635,7 @@ fn left_panel(state: &State) -> Element<'_, Msg> {
         1 => outline_view(state),
         2 => plugins_view(state),
         3 => search_view(state),
+        4 => project_view(state),
         _ => file_browser_view(state),
     };
     container(column![header, body].height(Length::Fill))
@@ -4576,6 +4708,61 @@ fn file_browser_view(state: &State) -> Element<'_, Msg> {
     ]
     .spacing(4)
     .padding(Padding::from([4.0, 4.0]));
+    column![header, scrollable(list).height(Length::Fill)]
+        .height(Length::Fill)
+        .into()
+}
+
+fn project_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let files = state.project_files();
+    let mut list = column![].spacing(0);
+    for path in &files {
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let directory = path
+            .parent()
+            .map(|parent| parent.display().to_string())
+            .unwrap_or_default();
+        list = list.push(
+            mouse_area(
+                container(
+                    column![
+                        text(name).size(12).font(Font::MONOSPACE),
+                        text(directory).size(9),
+                    ]
+                    .spacing(0),
+                )
+                .width(Length::Fill)
+                .padding(Padding::from([3.0, 8.0]))
+                .style(move |_| container::Style {
+                    background: None,
+                    ..Default::default()
+                }),
+            )
+            .on_press(Msg::ProjectOpen(path.clone())),
+        );
+    }
+    if files.is_empty() {
+        list = list.push(
+            container(text("Nessun file di progetto").size(11)).padding(Padding::from([6.0, 8.0])),
+        );
+    }
+    let header = container(
+        row![
+            text("File del progetto").size(11),
+            Space::new().width(Length::Fill),
+            text(format!("{}", files.len())).size(10),
+        ]
+        .padding(Padding::from([4.0, 6.0])),
+    )
+    .width(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(c.panel_alt)),
+        ..Default::default()
+    });
     column![header, scrollable(list).height(Length::Fill)]
         .height(Length::Fill)
         .into()
@@ -6635,6 +6822,53 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::ToggleWordWrap => return update(state, Msg::SettingToggle(SettingKind::WordWrap)),
         Action::ToggleMinimap => return update(state, Msg::SettingToggle(SettingKind::Minimap)),
+        Action::ToggleMinimapHover => {
+            state.settings.toggle_minimap_hover_preview();
+            state.status = on_off(
+                "Anteprima minimappa",
+                state.settings.minimap_hover_preview(),
+            );
+        }
+        Action::ToggleShowWhitespace => {
+            state.settings.toggle_show_whitespace();
+            state.apply_settings();
+            state.status = on_off(
+                "Spazi e tabulazioni visibili",
+                state.settings.show_whitespace(),
+            );
+        }
+        Action::ToggleShowEol => {
+            state.settings.toggle_show_eol();
+            state.apply_settings();
+            state.status = on_off("Fine riga visibile", state.settings.show_eol());
+        }
+        Action::ToggleTypewriterMode => {
+            state.settings.toggle_typewriter_mode();
+            state.apply_settings();
+            state.status = on_off(
+                "Modalità macchina da scrivere",
+                state.settings.typewriter_mode(),
+            );
+        }
+        Action::ToggleFocusMode => {
+            state.focus_mode = !state.focus_mode;
+            state.settings.set_focus_mode(state.focus_mode);
+            state.status = on_off("Modalità senza distrazioni", state.focus_mode);
+        }
+        Action::ToggleGitGutter => {
+            state.settings.toggle_git_gutter();
+            state.apply_settings();
+            state.git_cache.clear();
+            state.ensure_git();
+            state.status = on_off("Variazioni Git nel margine", state.settings.git_gutter());
+        }
+        Action::ToggleGitBlame => {
+            state.settings.toggle_git_blame_inline();
+            state.apply_settings();
+            state.git_cache.clear();
+            state.ensure_git();
+            state.status = on_off("Git Blame per riga", state.settings.git_blame_inline());
+        }
         Action::ToggleTheme => return update(state, Msg::SettingToggle(SettingKind::Theme)),
         Action::ZoomIn | Action::ZoomOut | Action::ZoomReset => {
             let size = state.settings.font_size();
@@ -6651,6 +6885,18 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::ToggleBottomPanel => return update(state, Msg::ToggleBottomPanel),
         Action::BottomPanel(index) => return update(state, Msg::BottomTab(index)),
         Action::ToggleRightPanel => return update(state, Msg::ToggleRightPanel),
+        Action::ToggleProjectManager => {
+            if state.panels.left_open && state.panels.left_tab == 4 {
+                state.panels.left_open = false;
+                state.status = "Project Manager nascosto".to_string();
+            } else {
+                state.focus_mode = false;
+                state.settings.set_focus_mode(false);
+                state.panels.left_open = true;
+                state.panels.left_tab = 4;
+                state.status = format!("Project Manager: {} file", state.project_files().len());
+            }
+        }
         Action::FindOpenDocuments => {
             state.prompt = Some(Prompt {
                 title: "Cerca nei documenti aperti".to_string(),
@@ -8192,11 +8438,12 @@ fn scrollbar_view(editor: &Editor, dark: bool) -> Element<'_, Msg> {
     .into()
 }
 
-fn minimap_view(editor: &Editor, background: Color, line: Color) -> Element<'_, Msg> {
+fn minimap_view(editor: &Editor, background: Color, line: Color, hover: bool) -> Element<'_, Msg> {
     Canvas::new(MinimapProgram {
         editor,
         background,
         line,
+        hover,
     })
     .width(Length::Fixed(120.0))
     .height(Length::Fill)
@@ -8253,14 +8500,44 @@ struct MinimapProgram<'a> {
     editor: &'a Editor,
     background: Color,
     line: Color,
+    hover: bool,
+}
+
+/// Posizione del mouse sulla minimappa, per l'anteprima della riga.
+#[derive(Debug, Default)]
+struct MinimapState {
+    hover: Option<Point>,
 }
 
 impl canvas::Program<Msg> for MinimapProgram<'_> {
-    type State = ();
+    type State = MinimapState;
+
+    fn update(
+        &self,
+        state: &mut Self::State,
+        event: &iced::Event,
+        bounds: Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Option<canvas::Action<Msg>> {
+        match event {
+            iced::Event::Mouse(iced::mouse::Event::CursorMoved { .. }) if self.hover => {
+                state.hover = cursor.position_in(bounds);
+                Some(canvas::Action::request_redraw())
+            }
+            iced::Event::Mouse(iced::mouse::Event::CursorLeft) => {
+                if state.hover.take().is_some() {
+                    Some(canvas::Action::request_redraw())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
 
     fn draw(
         &self,
-        _state: &Self::State,
+        state: &Self::State,
         renderer: &Renderer,
         _theme: &Theme,
         bounds: Rectangle,
@@ -8286,7 +8563,55 @@ impl canvas::Program<Msg> for MinimapProgram<'_> {
             line_index += stride;
             y += row_h;
         }
+        if self.hover
+            && let Some(position) = state.hover
+        {
+            let line = minimap_line_at(position.y, bounds.height, line_count);
+            let excerpt = minimap_excerpt(self.editor.line_text(line), 26);
+            let box_h = 30.0_f32;
+            let box_y = (position.y + 6.0).min(bounds.height - box_h).max(0.0);
+            frame.fill_rectangle(
+                Point::new(0.0, box_y),
+                Size::new(bounds.width, box_h),
+                Color::from_rgba(0.10, 0.12, 0.15, 0.94),
+            );
+            frame.fill_rectangle(Point::new(0.0, box_y), Size::new(2.0, box_h), self.line);
+            frame.fill_text(iced::widget::canvas::Text {
+                content: format!("Ln {}", line + 1),
+                position: Point::new(5.0, box_y + 2.0),
+                color: Color::from_rgb(0.70, 0.76, 0.84),
+                size: Pixels(9.0),
+                ..Default::default()
+            });
+            frame.fill_text(iced::widget::canvas::Text {
+                content: excerpt,
+                position: Point::new(5.0, box_y + 14.0),
+                color: Color::from_rgb(0.86, 0.88, 0.92),
+                size: Pixels(9.0),
+                font: Font::MONOSPACE,
+                ..Default::default()
+            });
+        }
         vec![frame.into_geometry()]
+    }
+}
+
+/// Riga della minimappa sotto `y` (0-based, limitata al documento).
+fn minimap_line_at(y: f32, height: f32, line_count: u64) -> u64 {
+    let total = line_count.max(1);
+    let ratio = (y / height.max(1.0)).clamp(0.0, 1.0);
+    ((ratio * total as f32).floor() as u64).min(total - 1)
+}
+
+/// Riga della minimappa troncata per l'anteprima.
+fn minimap_excerpt(line: &str, max: usize) -> String {
+    let line = line.trim_end_matches(['\r', '\n']);
+    if line.chars().count() > max {
+        let mut text: String = line.chars().take(max).collect();
+        text.push('…');
+        text
+    } else {
+        line.to_string()
     }
 }
 
@@ -8324,7 +8649,12 @@ fn editor_view(state: &State) -> Element<'_, Msg> {
             ]
             .height(Length::Fill);
             if state.settings.show_minimap() {
-                body = body.push(minimap_view(editor, background, line_color));
+                body = body.push(minimap_view(
+                    editor,
+                    background,
+                    line_color,
+                    state.settings.minimap_hover_preview(),
+                ));
             }
             body.into()
         }
@@ -8451,6 +8781,19 @@ mod tests {
             )),
             "Rust"
         );
+    }
+
+    #[test]
+    fn minimap_maps_the_mouse_to_a_line() {
+        assert_eq!(minimap_line_at(0.0, 100.0, 50), 0);
+        assert_eq!(minimap_line_at(50.0, 100.0, 50), 25);
+        assert_eq!(minimap_line_at(100.0, 100.0, 50), 49);
+        assert_eq!(minimap_line_at(-5.0, 100.0, 50), 0);
+        assert_eq!(
+            minimap_excerpt("una riga molto lunga davvero", 6),
+            "una ri…"
+        );
+        assert_eq!(minimap_excerpt("breve\n", 20), "breve");
     }
 
     #[test]

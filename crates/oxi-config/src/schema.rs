@@ -114,6 +114,10 @@ pub const KEYS: &[KeySpec] = &[
     b("editor/word_wrap", false),
     b("editor/fast_typing", true),
     b("editor/show_minimap", false),
+    b("editor/minimap_hover_preview", false),
+    b("editor/typewriter_mode", false),
+    b("editor/git_gutter", true),
+    b("editor/git_blame_inline", false),
     b("editor/vim_mode_enabled", false),
     // theme
     s("theme/active", "Dark"),
@@ -178,6 +182,7 @@ pub const KEYS: &[KeySpec] = &[
     b("view/lang_toolbar", true),
     b("view/quick_search", false),
     b("view/statusbar", true),
+    b("view/focus_mode", false),
     b("view/split_sync_zoom", false),
     b("view/tiling_enabled", true),
     KeySpec { key: "view/tiling_edge_ratio", kind: Kind::Float, default: Default::Float(0.25) },

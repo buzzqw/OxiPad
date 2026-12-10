@@ -107,14 +107,14 @@ View › Language Toolbar (LaTeX/Markdown)	ok	Visualizza › Barra LaTeX/Markdow
 View › Status Bar	ok	Visualizza › Barra di stato
 View › Line Numbers	ok	Visualizza › Numeri di riga
 View › Fold Margin	manca	
-View › Show Whitespace	manca	
-View › Show End of Line	manca	
+View › Show Whitespace	ok	Visualizza › Mostra spazi e tabulazioni
+View › Show End of Line	ok	Visualizza › Mostra fine riga
 View › Minimap	ok	Visualizza › Minimappa
-View › Minimap: hover preview	manca	
+View › Minimap: hover preview	ok	Visualizza › Anteprima minimappa al passaggio del mouse
 View › Build  Terminal Panel	ok	Visualizza › Pannello inferiore › Mostra pannello inferiore
 View › Terminal	ok	Visualizza › Pannello inferiore › Terminale
 View › File Browser	ok	Visualizza › Pannello laterale › File
-View › Project Manager	manca	
+View › Project Manager	ok	Visualizza › Project Manager
 View › Character Panel	ok	Visualizza › Pannello caratteri
 View › Global LaTeX References	ok	Visualizza › Riferimenti LaTeX globali
 View › Show/Hide Preview	ok	Compila › Anteprima (PDF/Markdown)
@@ -129,11 +129,11 @@ View › Split View › Sync Cursor Between Panels	manca
 View › Split View › Sync Zoom Between Panels	manca	
 View › Split View › Close Split View	manca	
 View › Split View › Close Panel	manca	
-View › Focus Mode (Distraction-Free)	manca	
-View › Typewriter Mode (centered line)	manca	
+View › Focus Mode (Distraction-Free)	ok	Visualizza › Modalità senza distrazioni
+View › Typewriter Mode (centered line)	ok	Visualizza › Modalità macchina da scrivere
 View › Plain Text Mode	ok	Visualizza › Testo semplice (senza sintassi)
-View › Git Changes in Margin (gutter)	manca	
-View › Git Blame Inline (author per line)	manca	
+View › Git Changes in Margin (gutter)	ok	Visualizza › Variazioni Git nel margine
+View › Git Blame Inline (author per line)	ok	Visualizza › Git Blame per riga
 Document › Word Wrap	ok	Visualizza › A capo automatico
 Document › Auto Indent	ok	Documento › Rientro automatico
 Document › Auto-indent on Paste	ok	Documento › Auto-indenta su incolla

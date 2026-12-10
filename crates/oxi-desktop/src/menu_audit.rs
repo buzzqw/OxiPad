@@ -102,6 +102,32 @@ impl Env {
     }
 }
 
+/// Registra lo stato attuale dei documenti di prova in git, come base del
+/// diff per le voci del gutter e del blame.
+fn commit_docs(env: &Env) {
+    for args in [
+        vec!["add", "-A"],
+        vec![
+            "-c",
+            "user.name=audit",
+            "-c",
+            "user.email=audit@localhost",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "base",
+        ],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(&args)
+            .current_dir(env.docs())
+            .status()
+            .expect("git");
+        assert!(status.success(), "git {args:?}");
+    }
+}
+
 /// Home condivisa dai test (sessione scritta da Esci, database del plugin
 /// db); la rimuove `every_menu_item_works`, l'unico test che la usa.
 fn audit_home() -> PathBuf {
@@ -298,6 +324,13 @@ struct Before {
     line_numbers: bool,
     word_wrap: bool,
     minimap: bool,
+    minimap_hover: bool,
+    show_whitespace: bool,
+    show_eol: bool,
+    focus_mode: bool,
+    typewriter_mode: bool,
+    git_gutter: bool,
+    git_blame: bool,
     dark: bool,
     left_open: bool,
     bottom_open: bool,
@@ -324,6 +357,13 @@ impl Before {
             line_numbers: state.settings.show_line_numbers(),
             word_wrap: state.settings.word_wrap(),
             minimap: state.settings.show_minimap(),
+            minimap_hover: state.settings.minimap_hover_preview(),
+            show_whitespace: state.settings.show_whitespace(),
+            show_eol: state.settings.show_eol(),
+            focus_mode: state.focus_mode,
+            typewriter_mode: state.settings.typewriter_mode(),
+            git_gutter: state.settings.git_gutter(),
+            git_blame: state.settings.git_blame_inline(),
             dark: state.settings.is_dark(),
             left_open: state.panels.left_open,
             bottom_open: state.panels.bottom_open,
@@ -633,6 +673,22 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
         }
         Action::BibFormat | Action::BibSort(_) | Action::BibDuplicates => {
             set_text(state, BIB);
+        }
+        Action::ToggleGitGutter => {
+            // Parte da spento: la voce lo accende e deve leggere il diff.
+            if state.settings.git_gutter() {
+                state.settings.toggle_git_gutter();
+            }
+            commit_docs(env);
+            set_text(state, &format!("{TEX}riga nuova\n"));
+            state.save_active();
+            state.git_cache.clear();
+        }
+        Action::ToggleGitBlame => {
+            commit_docs(env);
+            set_text(state, &format!("{TEX}riga nuova\n"));
+            state.save_active();
+            state.git_cache.clear();
         }
         _ => {}
     }
@@ -1520,6 +1576,75 @@ fn check(
         Action::ToggleMinimap => {
             ensure!(state.settings.show_minimap() != before.minimap, "invariato")
         }
+        Action::ToggleMinimapHover => ensure!(
+            state.settings.minimap_hover_preview() != before.minimap_hover,
+            "invariato"
+        ),
+        Action::ToggleShowWhitespace => {
+            ensure!(
+                state.settings.show_whitespace() != before.show_whitespace,
+                "invariato"
+            );
+            ensure!(
+                state.active_editor().unwrap().show_whitespace()
+                    == state.settings.show_whitespace(),
+                "editor non aggiornato"
+            );
+        }
+        Action::ToggleShowEol => {
+            ensure!(state.settings.show_eol() != before.show_eol, "invariato");
+            ensure!(
+                state.active_editor().unwrap().show_eol() == state.settings.show_eol(),
+                "editor non aggiornato"
+            );
+        }
+        Action::ToggleFocusMode => {
+            ensure!(state.focus_mode != before.focus_mode, "invariato");
+            ensure!(
+                state.settings.focus_mode() == state.focus_mode,
+                "stato non persistito"
+            );
+        }
+        Action::ToggleTypewriterMode => {
+            ensure!(
+                state.settings.typewriter_mode() != before.typewriter_mode,
+                "invariato"
+            );
+            ensure!(
+                state.active_editor().unwrap().typewriter_mode()
+                    == state.settings.typewriter_mode(),
+                "editor non aggiornato"
+            );
+        }
+        Action::ToggleGitGutter => {
+            ensure!(
+                state.settings.git_gutter() != before.git_gutter,
+                "invariato"
+            );
+            let editor = state.active_editor().unwrap();
+            ensure!(editor.show_git_gutter(), "editor non aggiornato");
+            ensure!(!editor.git_marks().is_empty(), "nessun marcatore git");
+        }
+        Action::ToggleGitBlame => {
+            ensure!(
+                state.settings.git_blame_inline() != before.git_blame,
+                "invariato"
+            );
+            let editor = state.active_editor().unwrap();
+            ensure!(editor.show_git_blame(), "editor non aggiornato");
+            ensure!(
+                editor.blame_author(0) == Some("audit"),
+                "blame riga 1: {:?}",
+                editor.blame_author(0)
+            );
+        }
+        Action::ToggleProjectManager => {
+            ensure!(
+                state.panels.left_open && state.panels.left_tab == 4,
+                "Project Manager non aperto"
+            );
+            ensure!(!state.project_files().is_empty(), "elenco file vuoto");
+        }
         Action::ToggleTheme => ensure!(state.settings.is_dark() != before.dark, "invariato"),
         Action::ZoomIn => ensure!(
             state.settings.font_size() == before.font + 1,
@@ -2200,7 +2325,7 @@ fn dropped_files_open() {
 
 /// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
 /// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
-const PARITY_OK_MIN: usize = 355;
+const PARITY_OK_MIN: usize = 363;
 
 fn notepadpq_leaves() -> Vec<String> {
     fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {

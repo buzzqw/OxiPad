@@ -471,3 +471,54 @@ fn tab_usa_spazi_o_tabulazione_secondo_impostazione() {
     key(&mut e, Key::Tab);
     assert_eq!(e.text(), "    \t");
 }
+
+#[test]
+fn spazi_e_tab_visibili_come_marcatori() {
+    let mut editor = Editor::from_text("a b\tc\n");
+    assert_eq!(editor.visible_segment(0, 0, 12), "a b c");
+    editor.set_show_whitespace(true);
+    assert_eq!(editor.visible_segment(0, 0, 12), "a·b→c");
+    // Parzialmente visibile: la tab mantiene la larghezza delle colonne.
+    assert_eq!(editor.visible_segment(0, 2, 6), "b→c");
+    editor.set_show_whitespace(false);
+    assert_eq!(editor.visible_segment(0, 0, 12), "a b c");
+}
+
+#[test]
+fn eol_e_git_flags_sono_indipendenti() {
+    let mut editor = Editor::from_text("uno\ndue\n");
+    assert!(!editor.show_eol());
+    editor.set_show_eol(true);
+    assert!(editor.show_eol());
+    let mut marks = crate::GitMarks::default();
+    marks.added.insert(0);
+    marks.modified.insert(1);
+    editor.set_git_marks(marks);
+    assert_eq!(editor.git_marks().kind(0), Some(crate::GitMarkKind::Added));
+    assert_eq!(
+        editor.git_marks().kind(1),
+        Some(crate::GitMarkKind::Modified)
+    );
+    assert_eq!(editor.git_marks().kind(2), None);
+    let mut blame = std::collections::BTreeMap::new();
+    blame.insert(1, "Ada".to_string());
+    editor.set_git_blame(blame);
+    assert_eq!(editor.blame_author(1), Some("Ada"));
+    assert_eq!(editor.blame_author(0), None);
+}
+
+#[test]
+fn typewriter_mantiene_la_riga_al_centro() {
+    let text: String = (0..100).map(|i| format!("riga {i}\n")).collect();
+    let mut editor = Editor::from_text(&text);
+    editor.set_viewport(10, 80);
+    editor.set_selection(Selection::caret(at(text.find("riga 60").unwrap() as u64)));
+    editor.set_typewriter_mode(true);
+    // 10 righe visibili: la riga 60 deve stare intorno alla quinta.
+    let top = editor.top_line();
+    assert!((55..=60).contains(&top), "top={top}");
+    // Muovendosi in fondo il centro resta valido senza superare il massimo.
+    editor.set_selection(Selection::caret(at((text.len() - 1) as u64)));
+    editor.ensure_cursor_visible();
+    assert_eq!(editor.top_line(), editor.line_count() - 10);
+}
