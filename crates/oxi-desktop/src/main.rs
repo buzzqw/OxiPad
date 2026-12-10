@@ -22,6 +22,7 @@ use iced::{
     Background, Border, Color, Element, Font, Length, Padding, Pixels, Point, Rectangle, Renderer,
     Size, Task, Theme,
 };
+use oxi_build::BuildCommand;
 use oxi_build::aux;
 use oxi_build::diagnostics::{
     Diagnostic, merge_diagnostics, parse_latex_diagnostics, parse_profile_diagnostics,
@@ -31,7 +32,6 @@ use oxi_build::profiles::{
     BuildAction, BuildProfile, LaunchCommand, ProfileSource, ProfileStore, build_env,
     launch_command, project_profiles,
 };
-use oxi_build::BuildCommand;
 use oxi_editor::{ByteOffset, Editor, HighlightMode, Message as EditorMsg, Palette, Selection};
 use oxi_latex::index::{IndexedSource, LatexIndex};
 use oxi_latex_project::{collect_included_files, resolve_project_root};
@@ -63,8 +63,8 @@ mod usage;
 use ::image as image_crate;
 use menu::{Action, Entry};
 use menu_view::{menu_overlay, menubar_view};
-use toolbars::{lang_toolbar_view, toolbar_view};
 use profiles_panel::{ProfileDraft, ProfileField};
+use toolbars::{lang_toolbar_view, toolbar_view};
 
 const TITLE: &str = "OxiPad";
 // Misure della menubar in stile Qt Fusion (NotePadPQ).
@@ -957,7 +957,11 @@ fn migrate_build_engine(store: &mut ProfileStore, settings: &AppSettings) {
 fn document_text(state: &State, path: &Path) -> String {
     active_path(state)
         .filter(|active| active == path)
-        .and_then(|_| state.active_editor().map(|editor| editor.text().to_string()))
+        .and_then(|_| {
+            state
+                .active_editor()
+                .map(|editor| editor.text().to_string())
+        })
         .or_else(|| fs::read_to_string(path).ok())
         .unwrap_or_default()
 }
@@ -973,7 +977,8 @@ fn resolve_document_profile(
     let project = project_profiles(path);
     let mut name = store.profile_for_file(path, &project)?;
     let extension = profile_extension(path);
-    if matches!(extension.as_str(), ".tex" | ".ltx" | ".latex") && settings.respect_magic_program() {
+    if matches!(extension.as_str(), ".tex" | ".ltx" | ".latex") && settings.respect_magic_program()
+    {
         let root = resolve_project_root(path, Some(text));
         let mut program = oxi_latex_project::detect_latex_program(Some(text));
         if program.is_none() && root != path {
@@ -1010,13 +1015,9 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
     } else {
         path.to_path_buf()
     };
-    let (profile_name, mut profile) = resolve_document_profile(
-        &state.profile_store,
-        &state.settings,
-        path,
-        &text,
-    )
-    .ok_or_else(|| format!("Nessun profilo per {extension}"))?;
+    let (profile_name, mut profile) =
+        resolve_document_profile(&state.profile_store, &state.settings, path, &text)
+            .ok_or_else(|| format!("Nessun profilo per {extension}"))?;
     if !profile.has_action(action) {
         return Err(format!(
             "Il profilo «{profile_name}» non ha il comando {}",
@@ -1026,12 +1027,10 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
     let Some(dir) = root.parent().map(Path::to_path_buf) else {
         return Err("Il file non ha una cartella".to_string());
     };
-    let (line, column) = state
-        .active_editor()
-        .map_or((1, 1), |editor| {
-            let (line, column) = editor.source_position();
-            (line as usize, column as usize)
-        });
+    let (line, column) = state.active_editor().map_or((1, 1), |editor| {
+        let (line, column) = editor.source_position();
+        (line as usize, column as usize)
+    });
     let base_context = oxi_build::BuildContext {
         path: Some(root.clone()),
         line,
@@ -1046,7 +1045,11 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
     } else {
         let expanded = oxi_build::expand_vars(&profile.output_directory, &base_context);
         let path = PathBuf::from(expanded);
-        Some(if path.is_absolute() { path } else { dir.join(path) })
+        Some(if path.is_absolute() {
+            path
+        } else {
+            dir.join(path)
+        })
     };
     let context = oxi_build::BuildContext {
         output_dir: output_dir.clone(),
@@ -1071,9 +1074,8 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
     };
     let plan = launch_command(&command, &context, latex, cfg!(windows));
     let hook = |text: &str| {
-        (!text.trim().is_empty()).then(|| {
-            launch_command(text.trim(), &context, latex, cfg!(windows))
-        })
+        (!text.trim().is_empty())
+            .then(|| launch_command(text.trim(), &context, latex, cfg!(windows)))
     };
     let mut env = build_env(&profile, &context);
     if let Some(backend) = bib_backend {
@@ -1081,11 +1083,12 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
         env.push(("NOTEPADPQ_BIB_BACKEND".to_string(), backend));
     }
     let aux_base = aux::auxiliary_base(&root);
-    let aux_tools = if latex && action == BuildAction::Build && state.settings.latex_auxiliary_auto() {
-        oxi_build::diagnostics::detect_latex_auxiliary_tools(&text)
-    } else {
-        Vec::new()
-    };
+    let aux_tools =
+        if latex && action == BuildAction::Build && state.settings.latex_auxiliary_auto() {
+            oxi_build::diagnostics::detect_latex_auxiliary_tools(&text)
+        } else {
+            Vec::new()
+        };
     Ok(PreparedBuild {
         pre_hook: hook(&profile.pre_hook),
         post_hook: hook(&profile.post_hook),
@@ -1116,9 +1119,10 @@ fn profiles_open(state: &mut State) {
         message: String::new(),
     });
     profiles_reload(state, None);
-    let selected = state.profiles_ui.as_ref().and_then(|ui| {
-        (!ui.entries.is_empty()).then_some(ui.selected)
-    });
+    let selected = state
+        .profiles_ui
+        .as_ref()
+        .and_then(|ui| (!ui.entries.is_empty()).then_some(ui.selected));
     if let Some(selected) = selected {
         profiles_select(state, selected);
     }
@@ -1145,11 +1149,7 @@ fn profiles_reload(state: &mut State, select: Option<&str>) {
         .or_else(|| ui.original.clone())
         .or_else(|| (!active.is_empty()).then_some(active));
     let selected = desired
-        .and_then(|name| {
-            entries
-                .iter()
-                .position(|entry| entry.profile.name == name)
-        })
+        .and_then(|name| entries.iter().position(|entry| entry.profile.name == name))
         .unwrap_or(0);
     ui.entries = entries;
     ui.project_config = config;
@@ -1317,9 +1317,9 @@ fn profiles_delete(state: &mut State) {
                 oxi_build::profiles::remove_project_profile(&config, &name)
                     .map_err(|error| error.to_string())
             }),
-        ProfileSource::Default => Err(
-            "I profili predefiniti non si eliminano: usa Ripristina".to_string(),
-        ),
+        ProfileSource::Default => {
+            Err("I profili predefiniti non si eliminano: usa Ripristina".to_string())
+        }
         ProfileSource::User => state
             .profile_store
             .remove(&name)
@@ -1353,9 +1353,9 @@ fn profiles_reset(state: &mut State) {
         (entry.profile.name.clone(), ui.source)
     };
     let result = match source {
-        ProfileSource::Project => Err(
-            "Per un profilo di progetto usa Elimina (o salva un nuovo profilo)".to_string(),
-        ),
+        ProfileSource::Project => {
+            Err("Per un profilo di progetto usa Elimina (o salva un nuovo profilo)".to_string())
+        }
         _ => state
             .profile_store
             .reset(&name)
@@ -1401,9 +1401,7 @@ fn profiles_set_active(state: &mut State, set: bool) {
         return;
     }
     let result = if set {
-        state
-            .profile_store
-            .set_profile_override(&extension, &name)
+        state.profile_store.set_profile_override(&extension, &name)
     } else {
         state.profile_store.clear_profile_override(&extension)
     };
@@ -2951,10 +2949,11 @@ impl State {
             dictionary: self.settings.dictionary_language(),
             build_profiles: self
                 .profile_store
-                .entries(&active_path(self).map_or_else(
-                    std::collections::BTreeMap::new,
-                    |path| project_profiles(&path),
-                ))
+                .entries(
+                    &active_path(self).map_or_else(std::collections::BTreeMap::new, |path| {
+                        project_profiles(&path)
+                    }),
+                )
                 .into_iter()
                 .map(|entry| entry.profile.name)
                 .collect(),
@@ -3715,9 +3714,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 } else {
                     path[..path.len().saturating_sub(1)].to_vec()
                 };
-                state
-                    .menu_scroll
-                    .retain(|depth, _| *depth <= column_depth);
+                state.menu_scroll.retain(|depth, _| *depth <= column_depth);
             }
             state.menu_hover = Some(path);
         }
@@ -4970,9 +4967,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                             .map(|name| name.to_string_lossy().into_owned())
                     });
                     state.build_diagnostics = match &state.build_profile_used {
-                        Some(profile)
-                            if profile.error_parser.eq_ignore_ascii_case("latex") =>
-                        {
+                        Some(profile) if profile.error_parser.eq_ignore_ascii_case("latex") => {
                             parse_latex_diagnostics(&text, "latex", default_file.as_deref())
                         }
                         Some(profile) if !profile.error_regex.is_empty() => {
@@ -6525,9 +6520,14 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                     return Ok(output);
                 }
             }
-            let main_output =
-                run_launch(plan.clone(), dir.clone(), timeout, cancel.clone(), env.clone())
-                    .await?;
+            let main_output = run_launch(
+                plan.clone(),
+                dir.clone(),
+                timeout,
+                cancel.clone(),
+                env.clone(),
+            )
+            .await?;
             let main_ok = main_output.success();
             append_output(&mut output, main_output);
             for kind in &aux_tools {
@@ -6549,15 +6549,17 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                 }
             }
             if !aux_tools.is_empty() {
-                let second =
-                    run_launch(plan.clone(), dir.clone(), timeout, cancel.clone(), env.clone())
-                        .await?;
+                let second = run_launch(
+                    plan.clone(),
+                    dir.clone(),
+                    timeout,
+                    cancel.clone(),
+                    env.clone(),
+                )
+                .await?;
                 append_output(&mut output, second);
             }
-            if retry
-                && !main_ok
-                && oxi_build::aux::is_stale_aux_error(&output.combined())
-            {
+            if retry && !main_ok && oxi_build::aux::is_stale_aux_error(&output.combined()) {
                 let removed = oxi_build::aux::clean_stale_aux_files(&base);
                 if !removed.is_empty() {
                     let retried =
@@ -6571,8 +6573,7 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                 }
             }
             if let Some(hook) = post_hook
-                && let Ok(hook_output) =
-                    run_launch(hook, dir, timeout, cancel, env).await
+                && let Ok(hook_output) = run_launch(hook, dir, timeout, cancel, env).await
             {
                 append_output(&mut output, hook_output);
             }
@@ -11498,12 +11499,7 @@ fn settings_toggle_row(
     .into()
 }
 
-fn profile_input<'a>(
-    c: Chrome,
-    label: &str,
-    value: &str,
-    field: ProfileField,
-) -> Element<'a, Msg> {
+fn profile_input<'a>(c: Chrome, label: &str, value: &str, field: ProfileField) -> Element<'a, Msg> {
     column![
         text(label.to_string()).size(11).color(c.text_dim),
         text_input("", value)
@@ -11640,7 +11636,9 @@ fn profiles_overlay(state: &State) -> Element<'_, Msg> {
     let source = ui.source.label();
     let mut details = column![
         row![
-            text(format!("Dettaglio profilo · {source}")).size(14).color(c.text),
+            text(format!("Dettaglio profilo · {source}"))
+                .size(14)
+                .color(c.text),
             Space::new().width(Length::Fill),
             dynamic_button(c, "Salva profilo", Msg::ProfilesSave),
             dynamic_button(c, "Ripristina", Msg::ProfilesReset),
@@ -11671,25 +11669,55 @@ fn profiles_overlay(state: &State) -> Element<'_, Msg> {
             ProfileField::OutputDirectory
         ),
         row![
-            container(profile_input(c, "Error parser (latex o vuoto)", &d.error_parser, ProfileField::ErrorParser))
-                .width(Length::FillPortion(1)),
-            container(profile_input(c, "Error regex", &d.error_regex, ProfileField::ErrorRegex))
-                .width(Length::FillPortion(2)),
+            container(profile_input(
+                c,
+                "Error parser (latex o vuoto)",
+                &d.error_parser,
+                ProfileField::ErrorParser
+            ))
+            .width(Length::FillPortion(1)),
+            container(profile_input(
+                c,
+                "Error regex",
+                &d.error_regex,
+                ProfileField::ErrorRegex
+            ))
+            .width(Length::FillPortion(2)),
         ]
         .spacing(8),
         groups,
         row![
-            container(profile_input(c, "Backend bibliografico (auto/bibtex/biber/none)", &d.bib_backend, ProfileField::BibBackend))
-                .width(Length::FillPortion(1)),
-            container(profile_input(c, "Env (NOME=valore; NOME2=valore2)", &d.env, ProfileField::Env))
-                .width(Length::FillPortion(2)),
+            container(profile_input(
+                c,
+                "Backend bibliografico (auto/bibtex/biber/none)",
+                &d.bib_backend,
+                ProfileField::BibBackend
+            ))
+            .width(Length::FillPortion(1)),
+            container(profile_input(
+                c,
+                "Env (NOME=valore; NOME2=valore2)",
+                &d.env,
+                ProfileField::Env
+            ))
+            .width(Length::FillPortion(2)),
         ]
         .spacing(8),
         row![
-            container(profile_input(c, "Hook pre-build", &d.pre_hook, ProfileField::PreHook))
-                .width(Length::FillPortion(1)),
-            container(profile_input(c, "Hook post-build", &d.post_hook, ProfileField::PostHook))
-                .width(Length::FillPortion(1)),
+            container(profile_input(
+                c,
+                "Hook pre-build",
+                &d.pre_hook,
+                ProfileField::PreHook
+            ))
+            .width(Length::FillPortion(1)),
+            container(profile_input(
+                c,
+                "Hook post-build",
+                &d.post_hook,
+                ProfileField::PostHook
+            ))
+            .width(Length::FillPortion(1)),
         ]
         .spacing(8),
         profile_input(
@@ -11714,12 +11742,12 @@ fn profiles_overlay(state: &State) -> Element<'_, Msg> {
 
     let body = row![
         left,
-        container(Space::new().width(Length::Fixed(1.0))).height(Length::Fill).style(
-            move |_| container::Style {
+        container(Space::new().width(Length::Fixed(1.0)))
+            .height(Length::Fill)
+            .style(move |_| container::Style {
                 background: Some(Background::Color(c.border)),
                 ..Default::default()
-            }
-        ),
+            }),
         right,
     ]
     .spacing(14)

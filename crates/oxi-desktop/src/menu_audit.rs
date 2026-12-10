@@ -3008,7 +3008,11 @@ fn profile_actions_change_overrides() {
             Msg::Activate(Action::BuildProfile(name.to_string())),
         );
         assert_eq!(
-            state.profile_store.overrides().get(".tex").map(String::as_str),
+            state
+                .profile_store
+                .overrides()
+                .get(".tex")
+                .map(String::as_str),
             Some(name),
             "{name}"
         );
@@ -3886,7 +3890,10 @@ fn quick_search_takes_the_keyboard_from_the_editor() {
             extend: false,
         }),
     );
-    assert!(state.editor_keyboard, "il clic nell'editor non riattiva i tasti");
+    assert!(
+        state.editor_keyboard,
+        "il clic nell'editor non riattiva i tasti"
+    );
     let _ = update(&mut state, Msg::QuickSearchFocus);
     assert!(
         !state.editor_keyboard,

@@ -332,7 +332,10 @@ pub fn default_profiles() -> Vec<BuildProfile> {
 /// I nomi dei profili predefiniti (per capire se un nome è di sistema).
 #[must_use]
 pub fn default_profile_names() -> Vec<String> {
-    default_profiles().into_iter().map(|profile| profile.name).collect()
+    default_profiles()
+        .into_iter()
+        .map(|profile| profile.name)
+        .collect()
 }
 
 #[must_use]
@@ -433,7 +436,8 @@ impl ProfileStore {
         if let Some(Value::Object(map)) = overrides {
             for (ext, name) in map {
                 if let Some(name) = name.as_str() {
-                    self.overrides.insert(normalize_extension(&ext), name.to_string());
+                    self.overrides
+                        .insert(normalize_extension(&ext), name.to_string());
                 }
             }
         }
@@ -503,8 +507,8 @@ impl ProfileStore {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let text = serde_json::to_string_pretty(&Value::Object(object))
-            .map_err(std::io::Error::other)?;
+        let text =
+            serde_json::to_string_pretty(&Value::Object(object)).map_err(std::io::Error::other)?;
         let temporary = self.path.with_extension("json.tmp");
         std::fs::write(&temporary, text)?;
         std::fs::rename(temporary, &self.path)
@@ -691,10 +695,7 @@ impl ProfileStore {
         if self.get(&canonical).is_some() || project.contains_key(&canonical) {
             return Some(canonical);
         }
-        let candidates = self
-            .profiles
-            .iter()
-            .chain(project.values());
+        let candidates = self.profiles.iter().chain(project.values());
         for profile in candidates {
             for action in [BuildAction::Compile, BuildAction::Run, BuildAction::Build] {
                 let command = profile.command(action);
@@ -733,7 +734,10 @@ fn command_is_engine(command: &str, program: &str) -> bool {
         .unwrap_or_default();
     let engine = engine.strip_suffix(".exe").unwrap_or(&engine);
     engine == program
-        || (engine == "latexmk" && command.split_whitespace().any(|arg| arg == format!("-{program}")))
+        || (engine == "latexmk"
+            && command
+                .split_whitespace()
+                .any(|arg| arg == format!("-{program}")))
 }
 
 fn extension_of(path: &Path) -> String {
@@ -878,10 +882,7 @@ impl BuildProfile {
             );
         }
         if !self.pre_hook.is_empty() {
-            object.insert(
-                "pre_hook".to_string(),
-                Value::String(self.pre_hook.clone()),
-            );
+            object.insert("pre_hook".to_string(), Value::String(self.pre_hook.clone()));
         }
         if !self.post_hook.is_empty() {
             object.insert(
@@ -899,8 +900,7 @@ impl BuildProfile {
                             let mut step_object = Map::new();
                             step_object
                                 .insert("name".to_string(), Value::String(step.name.clone()));
-                            step_object
-                                .insert("cmd".to_string(), Value::String(step.cmd.clone()));
+                            step_object.insert("cmd".to_string(), Value::String(step.cmd.clone()));
                             step_object.insert(
                                 "stop_on_error".to_string(),
                                 Value::Bool(step.stop_on_error),
@@ -1055,10 +1055,7 @@ pub fn project_profiles(file_path: &Path) -> BTreeMap<String, BuildProfile> {
 
 /// Scrive/aggiorna un profilo nel file di progetto, preservando le altre
 /// chiavi (`tasks`, ecc.).
-pub fn save_project_profile(
-    config_path: &Path,
-    profile: &BuildProfile,
-) -> std::io::Result<()> {
+pub fn save_project_profile(config_path: &Path, profile: &BuildProfile) -> std::io::Result<()> {
     let mut root = read_project_object(config_path)?;
     let profiles = root
         .entry("profiles".to_string())
@@ -1211,10 +1208,13 @@ pub fn launch_command(
     windows: bool,
 ) -> LaunchCommand {
     if latex {
-        let expanded = expand_vars(command, &BuildContext {
-            quote_paths: true,
-            ..context.clone()
-        });
+        let expanded = expand_vars(
+            command,
+            &BuildContext {
+                quote_paths: true,
+                ..context.clone()
+            },
+        );
         return shell_command(expanded, windows);
     }
     if crate::command_needs_shell(command) {
@@ -1244,10 +1244,7 @@ pub fn launch_command(
 
 fn shell_command(expanded: String, windows: bool) -> LaunchCommand {
     let (program, args) = if windows {
-        (
-            "cmd".to_string(),
-            vec!["/C".to_string(), expanded.clone()],
-        )
+        ("cmd".to_string(), vec!["/C".to_string(), expanded.clone()])
     } else {
         ("sh".to_string(), vec!["-c".to_string(), expanded.clone()])
     };
@@ -1306,10 +1303,7 @@ pub fn split_tokens(command: &str) -> Option<Vec<String>> {
 
 /// Variabili d'ambiente standard + env del profilo.
 #[must_use]
-pub fn build_env(
-    profile: &BuildProfile,
-    context: &BuildContext,
-) -> Vec<(String, String)> {
+pub fn build_env(profile: &BuildProfile, context: &BuildContext) -> Vec<(String, String)> {
     let path = context.path.as_deref();
     let file = path.map(|p| p.display().to_string()).unwrap_or_default();
     let dir = path
@@ -1390,10 +1384,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "oxipad-profiles-{tag}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("oxipad-profiles-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -1439,16 +1431,11 @@ mod tests {
         custom.run = "python3 -u ${FILE}".to_string();
         custom.env.insert("VIRTUAL_ENV".into(), "/tmp/venv".into());
         store.upsert(custom).unwrap();
-        store
-            .set_profile_override(".py", "Python (uv)")
-            .unwrap();
+        store.set_profile_override(".py", "Python (uv)").unwrap();
         store.move_profile("Go", -1).unwrap();
 
         let reloaded = ProfileStore::load(&path);
-        assert_eq!(
-            reloaded.get("Python").unwrap().run,
-            "python3 -u ${FILE}"
-        );
+        assert_eq!(reloaded.get("Python").unwrap().run, "python3 -u ${FILE}");
         assert_eq!(
             reloaded.overrides().get(".py").map(String::as_str),
             Some("Python (uv)")
@@ -1505,7 +1492,9 @@ mod tests {
         std::fs::write(&file, "").unwrap();
 
         let mut store = store;
-        store.set_profile_override(".tex", "LaTeX (xelatex)").unwrap();
+        store
+            .set_profile_override(".tex", "LaTeX (xelatex)")
+            .unwrap();
         assert_eq!(
             store.profile_for_file(&file, &project).as_deref(),
             Some("LaTeX (xelatex)")
@@ -1553,8 +1542,7 @@ mod tests {
         save_project_profile(&path, &profile).unwrap();
         let project = project_profiles(&dir.join("a.py"));
         assert_eq!(project["Custom"].run, "python3 ${FILE}");
-        let json: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let json: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(json.get("tasks").is_some());
         remove_project_profile(&path, "Custom").unwrap();
         assert!(project_profiles(&dir.join("a.py")).is_empty());
@@ -1608,7 +1596,10 @@ mod tests {
         assert_eq!(launch.program, "sh");
         assert!(launch.shell);
         let script = &launch.args[1];
-        assert!(script.contains("'/home/u/la mia tesi/main.tex'"), "{script}");
+        assert!(
+            script.contains("'/home/u/la mia tesi/main.tex'"),
+            "{script}"
+        );
         assert!(script.contains("-output-directory='/home/u/la mia tesi'"));
     }
 
