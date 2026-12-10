@@ -1030,7 +1030,7 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
         "",
     )
     .sep()
-    .when(doc, "Proprietà", Action::FileProperties, "")
+    .when(doc, "Proprietà", Action::FileProperties, "Ctrl+Shift+V")
     .when(doc, "Imposta pagina…", Action::PageSetup, "")
     .sep()
     .when(doc, "Anteprima di stampa", Action::PrintPreview, "")
@@ -1168,7 +1168,7 @@ fn edit_menu(ctx: &Context) -> Vec<Entry> {
         doc,
         Some("Edit\x1fSelect All"),
     )
-    .when(writable, "Elimina", Action::DeleteSelection, "")
+    .when(writable, "Elimina", Action::DeleteSelection, "Del")
     .sub("Multicursore", multicursor.build())
     .sep()
     .when(
@@ -1383,7 +1383,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
         Entry::Item {
             label: "Formatta documento".to_string(),
             action: Action::FormatDocument,
-            shortcut: "".into(),
+            shortcut: "Alt+Shift+F".into(),
             check: None,
             enabled: writable,
             icon: None,
@@ -2755,10 +2755,10 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
         .when(doc, "Diagnostica LSP", Action::LspDiagnostics, "")
         .when(doc, "Completamento LSP", Action::LspComplete, "Ctrl+Space")
         .when(doc, "Informazioni al cursore (LSP)", Action::LspHover, "F1")
-        .when(doc, "Vai a definizione", Action::LspDefinition, "")
-        .when(doc, "Trova riferimenti", Action::LspReferences, "")
-        .when(doc, "Rinomina simbolo", Action::LspRename, "")
-        .when(doc, "Formatta documento (LSP)", Action::LspFormat, "")
+        .when(doc, "Vai a definizione", Action::LspDefinition, "Ctrl+F12")
+        .when(doc, "Trova riferimenti", Action::LspReferences, "Shift+F12")
+        .when(doc, "Rinomina simbolo", Action::LspRename, "Shift+F6")
+        .when(doc, "Formatta documento (LSP)", Action::LspFormat, "Ctrl+Alt+Shift+F")
         .sep()
         .check(
             "Terminale",
@@ -2935,7 +2935,13 @@ impl Chord {
                 && self.alt == pressed.alt
                 && (pressed.key == "+" || pressed.key == "=");
         }
-        self == pressed
+        // "Del" (come mostrano i menu Qt) e il nome del tasto premuto
+        // ("delete") indicano lo stesso tasto.
+        let canonical = |key: &str| if key == "del" { "delete" } else { key };
+        (self.ctrl == pressed.ctrl
+            && self.shift == pressed.shift
+            && self.alt == pressed.alt
+            && canonical(&self.key) == canonical(&pressed.key))
             || (self.key == "`" && pressed.key == "~" && self.ctrl == pressed.ctrl && self.shift)
     }
 }
