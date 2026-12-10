@@ -230,11 +230,15 @@ impl AppSettings {
         self.set("editor/git_blame_inline", SettingValue::Bool(value))
     }
 
+    /// Timeout di build in secondi; `0` = nessun timeout, come
+    /// NotePadPQ (`build/timeout_seconds`, spin 0–86400). Il vecchio
+    /// clamp 10–3600 uccideva le build lunghe con valore importato 0.
     pub fn build_timeout(&self) -> u64 {
-        self.file
-            .get_int("build/timeout_seconds")
-            .unwrap_or(300)
-            .clamp(10, 3600) as u64
+        match self.file.get_int("build/timeout_seconds") {
+            None => 300,
+            Some(value) if value <= 0 => 0,
+            Some(value) => value.clamp(1, 86_400) as u64,
+        }
     }
 
     pub fn build_engine(&self) -> String {
@@ -730,6 +734,23 @@ mod tests {
         settings.apply(&mut editor);
         assert_eq!(editor.metrics().font_size, 16.0);
         assert!((editor.metrics().row_height - 20.8).abs() < 0.01);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn build_timeout_zero_disables_instead_of_clamping() {
+        let dir = temp_dir("timeout");
+        let path = dir.join("settings.toml");
+        let mut settings = AppSettings::load_from(path.clone(), None);
+        assert_eq!(settings.build_timeout(), 300);
+        settings.set("build/timeout_seconds", SettingValue::Int(0));
+        assert_eq!(
+            settings.build_timeout(),
+            0,
+            "0 = nessun timeout (NotePadPQ)"
+        );
+        settings.set("build/timeout_seconds", SettingValue::Int(999_999));
+        assert_eq!(settings.build_timeout(), 86_400);
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -336,6 +336,7 @@ fn positioned<'a>(content: Element<'a, Msg>, x: f32, y: f32) -> Element<'a, Msg>
         .into()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn menu_column<'a>(
     items: &[Entry],
     prefix: &[usize],

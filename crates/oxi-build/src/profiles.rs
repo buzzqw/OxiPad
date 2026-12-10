@@ -177,9 +177,7 @@ impl BuildProfile {
 
 /// Profili predefiniti, nell'ordine di NotePadPQ.
 pub fn default_profiles() -> Vec<BuildProfile> {
-    let mut profiles = Vec::new();
-
-    profiles.push(BuildProfile {
+    let mut profiles = vec![BuildProfile {
         name: "Python".to_string(),
         extensions: vec![".py".to_string()],
         run: "python3 ${FILE}".to_string(),
@@ -187,7 +185,7 @@ pub fn default_profiles() -> Vec<BuildProfile> {
         error_file_group: 1,
         error_line_group: 2,
         ..BuildProfile::default()
-    });
+    }];
     profiles.push(BuildProfile {
         name: "Python (uv)".to_string(),
         extensions: vec![".py".to_string()],
@@ -430,7 +428,7 @@ impl ProfileStore {
                     reordered.push(self.profiles.remove(index));
                 }
             }
-            reordered.extend(self.profiles.drain(..));
+            reordered.append(&mut self.profiles);
             self.profiles = reordered;
         }
         if let Some(Value::Object(map)) = overrides {
@@ -1176,6 +1174,49 @@ pub fn configure_bibliography(command: &str, backend: &str) -> String {
     }
 }
 
+/// Aggiunge `-draftmode` dopo il motore diretto, come NotePadPQ
+/// (`BuildManager._add_draftmode_flag`): solo `pdflatex`/`xelatex`/
+/// `lualatex`, mai `latexmk` (il flag non è suo).
+#[must_use]
+pub fn add_draftmode_flag(command: &str) -> String {
+    let parts: Vec<&str> = command.split_whitespace().collect();
+    for index in 0..parts.len() {
+        if matches!(parts[index], "pdflatex" | "xelatex" | "lualatex") {
+            if parts.contains(&"-draftmode") {
+                return command.to_string();
+            }
+            let mut parts = parts;
+            parts.insert(index + 1, "-draftmode");
+            return parts.join(" ");
+        }
+    }
+    command.to_string()
+}
+
+/// Directory di build su tmpfs per `root` (sola lettura di
+/// `XDG_RUNTIME_DIR`), come NotePadPQ `_ramdisk_build_dir`: il tmpfs
+/// rispecchia il percorso assoluto della cartella di progetto sotto
+/// `$XDG_RUNTIME_DIR/notepadpq-latex`. `None` se non disponibile.
+#[must_use]
+pub fn ramdisk_build_dir(root: &Path) -> Option<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir());
+    ramdisk_build_dir_in(root, runtime)
+}
+
+/// Come [`ramdisk_build_dir`] con runtime dir esplicita (per i test).
+#[must_use]
+pub fn ramdisk_build_dir_in(root: &Path, runtime: Option<PathBuf>) -> Option<PathBuf> {
+    let runtime = runtime?;
+    if runtime.as_os_str().is_empty() {
+        return None;
+    }
+    let parent = root.parent()?;
+    let mirrored = parent.strip_prefix("/").unwrap_or(parent);
+    Some(runtime.join("notepadpq-latex").join(mirrored))
+}
+
 fn insert_after_first(command: &str, needle: &str, addition: &str) -> String {
     let lower = command.to_lowercase();
     let Some(index) = lower.find(needle) else {
@@ -1389,6 +1430,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn draftmode_flag_matches_notepadpq() {
+        assert_eq!(
+            add_draftmode_flag("pdflatex -interaction=nonstopmode ${FILE}"),
+            "pdflatex -draftmode -interaction=nonstopmode ${FILE}"
+        );
+        assert_eq!(
+            add_draftmode_flag("xelatex -draftmode ${FILE}"),
+            "xelatex -draftmode ${FILE}"
+        );
+        // latexmk non riceve il flag, come in NotePadPQ.
+        assert_eq!(
+            add_draftmode_flag("latexmk -pdf ${FILE}"),
+            "latexmk -pdf ${FILE}"
+        );
+    }
+
+    #[test]
+    fn ramdisk_dir_mirrors_project_under_runtime() {
+        let root = Path::new("/home/andres/proj/main.tex");
+        assert_eq!(
+            ramdisk_build_dir_in(root, Some(PathBuf::from("/run/user/1000"))),
+            Some(PathBuf::from(
+                "/run/user/1000/notepadpq-latex/home/andres/proj"
+            ))
+        );
+        assert_eq!(ramdisk_build_dir_in(root, None), None);
     }
 
     #[test]

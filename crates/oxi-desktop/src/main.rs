@@ -668,6 +668,11 @@ struct PreparedBuild {
     dir: PathBuf,
     base: PathBuf,
     plan: LaunchCommand,
+    /// Passi di pipeline già espansi `(comando, stop_on_error)`; vuota
+    /// per i profili a comando singolo. Se presente, sostituisce `plan`.
+    pipeline: Vec<(LaunchCommand, bool)>,
+    /// `(directory tmpfs, directory finale, stem)` per i profili ramdisk.
+    ramdisk_copy: Option<(PathBuf, PathBuf, String)>,
     pre_hook: Option<LaunchCommand>,
     post_hook: Option<LaunchCommand>,
     env: Vec<(String, String)>,
@@ -1051,8 +1056,36 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
             dir.join(path)
         })
     };
+    // Ramdisk (come NotePadPQ): i comandi scrivono su tmpfs via
+    // ${OUTDIR}; il PDF viene ricopiato nella directory finale a build
+    // riuscita. Senza XDG_RUNTIME_DIR si compila nella directory normale.
+    let mut ramdisk_copy: Option<(PathBuf, PathBuf, String)> = None;
+    let effective_output_dir = if latex && profile.ramdisk {
+        match oxi_build::profiles::ramdisk_build_dir(&root) {
+            Some(tmpfs_dir) => {
+                let final_dir = output_dir.clone().unwrap_or_else(|| dir.clone());
+                let stem = root
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                ramdisk_copy = Some((tmpfs_dir.clone(), final_dir, stem));
+                Some(tmpfs_dir)
+            }
+            None => output_dir.clone(),
+        }
+    } else {
+        output_dir.clone()
+    };
+    if let Some(out_dir) = &effective_output_dir {
+        fs::create_dir_all(out_dir).map_err(|error| {
+            format!(
+                "Directory output non creabile {}: {error}",
+                out_dir.display()
+            )
+        })?;
+    }
     let context = oxi_build::BuildContext {
-        output_dir: output_dir.clone(),
+        output_dir: effective_output_dir.clone(),
         ..base_context
     };
     let mut command = profile.command(action).to_string();
@@ -1068,11 +1101,31 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
             profile.bib_backend = backend.clone();
         }
         command = oxi_build::profiles::configure_bibliography(&command, &backend);
+        if state.settings.draft_mode() {
+            command = oxi_build::profiles::add_draftmode_flag(&command);
+        }
         Some(backend)
     } else {
         None
     };
-    let plan = launch_command(&command, &context, latex, cfg!(windows));
+    // Pipeline (come NotePadPQ): sostituisce il comando singolo e viene
+    // eseguita passo per passo nel runner; `stop_on_error` interrompe.
+    let pipeline: Vec<(LaunchCommand, bool)> = profile
+        .pipeline
+        .iter()
+        .filter(|step| !step.cmd.trim().is_empty())
+        .map(|step| {
+            (
+                launch_command(step.cmd.trim(), &context, latex, cfg!(windows)),
+                step.stop_on_error,
+            )
+        })
+        .collect();
+    let plan = if pipeline.is_empty() {
+        launch_command(&command, &context, latex, cfg!(windows))
+    } else {
+        pipeline[0].0.clone()
+    };
     let hook = |text: &str| {
         (!text.trim().is_empty())
             .then(|| launch_command(text.trim(), &context, latex, cfg!(windows)))
@@ -1082,7 +1135,13 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
         env.push(("OXIPAD_BIB_BACKEND".to_string(), backend.clone()));
         env.push(("NOTEPADPQ_BIB_BACKEND".to_string(), backend));
     }
-    let aux_base = aux::auxiliary_base(&root);
+    let aux_base = match &effective_output_dir {
+        Some(out_dir) => match root.file_stem() {
+            Some(stem) => out_dir.join(stem),
+            None => out_dir.clone(),
+        },
+        None => aux::auxiliary_base(&root),
+    };
     let aux_tools =
         if latex && action == BuildAction::Build && state.settings.latex_auxiliary_auto() {
             oxi_build::diagnostics::detect_latex_auxiliary_tools(&text)
@@ -1097,6 +1156,8 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
         dir,
         base: aux_base,
         plan,
+        pipeline,
+        ramdisk_copy,
         env,
         aux_tools,
     })
@@ -1253,7 +1314,7 @@ fn profiles_save(state: &mut State) {
             if let Some(old) = original.as_ref().filter(|old| **old != profile.name) {
                 let _ = oxi_build::profiles::remove_project_profile(&config, old);
             }
-            oxi_build::profiles::save_project_profile(&config, &profile).map(|()| ())
+            oxi_build::profiles::save_project_profile(&config, &profile)
         }
         _ => {
             if let Some(old) = original.as_ref()
@@ -6411,7 +6472,10 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
             return Task::none();
         }
     }
-    let timeout = Duration::from_secs(state.settings.build_timeout());
+    let timeout = match state.settings.build_timeout() {
+        0 => Duration::MAX,
+        seconds => Duration::from_secs(seconds),
+    };
     let keep_synctex = state.settings.keep_synctex();
     let clean_before = state.settings.clean_aux_before();
     let clean_after = state.settings.clean_aux_after();
@@ -6475,12 +6539,25 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
     state.build_profile_used = Some(prepared.profile.clone());
     let cancel = process::CancelHandle::new();
     state.build_cancel = cancel.clone();
-    let mut header = format!(
-        "$ {}  [{}: {}]\n",
-        prepared.plan.display,
-        prepared.profile_name,
-        action.label()
-    );
+    let mut header = if prepared.pipeline.is_empty() {
+        format!(
+            "$ {}  [{}: {}]\n",
+            prepared.plan.display,
+            prepared.profile_name,
+            action.label()
+        )
+    } else {
+        let mut header = format!(
+            "$ pipeline ({} passi)  [{}: {}]\n",
+            prepared.pipeline.len(),
+            prepared.profile_name,
+            action.label()
+        );
+        for (index, (step, _)) in prepared.pipeline.iter().enumerate() {
+            header.push_str(&format!("  {}. {}\n", index + 1, step.display));
+        }
+        header
+    };
     if let Some(hook) = &prepared.pre_hook {
         header.push_str(&format!("pre-hook: {}\n", hook.display));
     }
@@ -6493,6 +6570,8 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
         async move {
             let PreparedBuild {
                 plan,
+                pipeline,
+                ramdisk_copy,
                 pre_hook,
                 post_hook,
                 dir,
@@ -6520,16 +6599,40 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                     return Ok(output);
                 }
             }
-            let main_output = run_launch(
-                plan.clone(),
-                dir.clone(),
-                timeout,
-                cancel.clone(),
-                env.clone(),
-            )
-            .await?;
-            let main_ok = main_output.success();
-            append_output(&mut output, main_output);
+            let main_ok = if pipeline.is_empty() {
+                let main_output = run_launch(
+                    plan.clone(),
+                    dir.clone(),
+                    timeout,
+                    cancel.clone(),
+                    env.clone(),
+                )
+                .await?;
+                let ok = main_output.success();
+                append_output(&mut output, main_output);
+                ok
+            } else {
+                let mut ok = true;
+                for (step, stop_on_error) in &pipeline {
+                    let step_output = run_launch(
+                        step.clone(),
+                        dir.clone(),
+                        timeout,
+                        cancel.clone(),
+                        env.clone(),
+                    )
+                    .await?;
+                    let step_ok = step_output.success();
+                    append_output(&mut output, step_output);
+                    if !step_ok {
+                        ok = false;
+                        if *stop_on_error {
+                            break;
+                        }
+                    }
+                }
+                ok
+            };
             for kind in &aux_tools {
                 let Some(tool) = oxi_build::auxiliary_command(kind, &base) else {
                     continue;
@@ -6548,7 +6651,7 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                     append_output(&mut output, tool_output);
                 }
             }
-            if !aux_tools.is_empty() {
+            if pipeline.is_empty() && !aux_tools.is_empty() {
                 let second = run_launch(
                     plan.clone(),
                     dir.clone(),
@@ -6559,7 +6662,11 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                 .await?;
                 append_output(&mut output, second);
             }
-            if retry && !main_ok && oxi_build::aux::is_stale_aux_error(&output.combined()) {
+            if pipeline.is_empty()
+                && retry
+                && !main_ok
+                && oxi_build::aux::is_stale_aux_error(&output.combined())
+            {
                 let removed = oxi_build::aux::clean_stale_aux_files(&base);
                 if !removed.is_empty() {
                     let retried =
@@ -6572,7 +6679,15 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                     output.stdout = format!("{note}{}", output.stdout);
                 }
             }
+            if let Some((tmpfs_dir, final_dir, stem)) = &ramdisk_copy
+                && output.success()
+            {
+                finalize_ramdisk(&mut output, tmpfs_dir, final_dir, stem);
+            }
+            // Come NotePadPQ: il post-hook gira solo se la build è
+            // riuscita, così un hook non può mascherare un fallimento.
             if let Some(hook) = post_hook
+                && output.success()
                 && let Ok(hook_output) = run_launch(hook, dir, timeout, cancel, env).await
             {
                 append_output(&mut output, hook_output);
@@ -6587,6 +6702,12 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
 }
 
 fn append_output(total: &mut ProcessOutput, other: ProcessOutput) {
+    // Lo stato si aggiorna anche per comandi silenziosi: un passo che
+    // fallisce senza output non deve perdere il proprio exit status.
+    total.status = other.status;
+    total.timed_out |= other.timed_out;
+    total.cancelled |= other.cancelled;
+    total.duration += other.duration;
     if other.stdout.is_empty() && other.stderr.is_empty() {
         return;
     }
@@ -6594,10 +6715,42 @@ fn append_output(total: &mut ProcessOutput, other: ProcessOutput) {
         total.stdout.push('\n');
     }
     total.stdout.push_str(&other.combined());
-    total.status = other.status;
-    total.timed_out |= other.timed_out;
-    total.cancelled |= other.cancelled;
-    total.duration += other.duration;
+}
+
+/// Copia PDF e SyncTeX dal tmpfs ramdisk alla directory finale
+/// (come NotePadPQ `_finalize_ramdisk_output`); un PDF assente segna
+/// la build come fallita invece di fingere successo.
+fn finalize_ramdisk(output: &mut ProcessOutput, tmpfs_dir: &Path, final_dir: &Path, stem: &str) {
+    let src_pdf = tmpfs_dir.join(format!("{stem}.pdf"));
+    if !src_pdf.exists() {
+        output.stdout.push_str(&format!(
+            "RAM disk: PDF non trovato in {}\n",
+            src_pdf.display()
+        ));
+        output.status = Some(1);
+        return;
+    }
+    let result = (|| -> std::io::Result<()> {
+        fs::create_dir_all(final_dir)?;
+        fs::copy(&src_pdf, final_dir.join(format!("{stem}.pdf")))?;
+        let src_sync = tmpfs_dir.join(format!("{stem}.synctex.gz"));
+        if src_sync.exists() {
+            fs::copy(&src_sync, final_dir.join(format!("{stem}.synctex.gz")))?;
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => output.stdout.push_str(&format!(
+            "RAM disk: output copiato in {}\n",
+            final_dir.display()
+        )),
+        Err(error) => {
+            output
+                .stdout
+                .push_str(&format!("RAM disk: copia fallita: {error}\n"));
+            output.status = Some(1);
+        }
+    }
 }
 
 async fn run_launch(
@@ -11668,6 +11821,22 @@ fn profiles_overlay(state: &State) -> Element<'_, Msg> {
             &d.output_directory,
             ProfileField::OutputDirectory
         ),
+        row![
+            text("Build su RAM disk (tmpfs, $XDG_RUNTIME_DIR)")
+                .size(13)
+                .color(c.text)
+                .width(Length::Fill),
+            text(if d.ramdisk { "On" } else { "Off" })
+                .size(12)
+                .color(c.text_dim),
+            settings_button(
+                c,
+                if d.ramdisk { "Disattiva" } else { "Attiva" },
+                Msg::ProfilesField(ProfileField::Ramdisk, (!d.ramdisk).to_string()),
+            ),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center),
         row![
             container(profile_input(
                 c,
