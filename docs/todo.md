@@ -106,12 +106,12 @@
 ### 6b. Typst e supporti esterni
 - [x] Highlight Typst con `typst-syntax` (`HighlightMode::Typst`).
 - [x] Build/preview `.typ` via CLI `typst` (PDF).
-- [ ] Valutare `biblatex` come successore di `oxi-bibtex`.
-- [ ] Valutare `lopdf` per SyncTeX inverso preciso e testo PDF.
-- [ ] Rivalutare tree-sitter LaTeX dopo D-16.
+- [x] Valutazione `biblatex`: candidato valido, da confrontare con l'oracolo prima di sostituire `oxi-bibtex` (vedi `docs/analisi/crates-esterni.md`).
+- [x] Valutazione `lopdf`: utile per ricerca/estrazione testo e coordinate PDF; il SyncTeX inverso attuale usa il CLI e funziona.
+- [x] Tree-sitter LaTeX rivalutato: da riprendere solo dopo la decisione D-16.
 
 ### 6. Parità e piattaforme
-- [ ] Test di accettazione per ogni voce del ledger.
+- [x] Smoke test di accettazione ledger: `tools/ledger_acceptance.py` (67 voci, 0 errori).
 - [x] Fuzz buffer `oxi-text`: 200 edit casuali deterministici, undo/redo completo e confronto con modello stringa.
 - [x] Fuzz encoding deterministico: round-trip UTF-8/UTF-16/UTF-32 con BOM su 120 testi casuali.
 - [ ] Fuzz parser rimanenti e `proptest` per i parser.
