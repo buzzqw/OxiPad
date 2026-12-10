@@ -6,22 +6,22 @@ File › New from Template › Python	ok	File › Nuovo da modello › Python
 File › New from Template › HTML	ok	File › Nuovo da modello › HTML
 File › New from Template › Markdown	ok	File › Nuovo da modello › Markdown
 File › New from Template › Bash	ok	File › Nuovo da modello › Bash
-File › New from Template › C/C++	manca	
-File › New from Template › JavaScript	manca	
+File › New from Template › C/C++	ok	File › Nuovo da modello › C/C++
+File › New from Template › JavaScript	ok	File › Nuovo da modello › JavaScript
 File › New from Template › LaTeX › article	ok	File › Nuovo da modello › LaTeX (article)
 File › New from Template › LaTeX › beamer	ok	File › Nuovo da modello › LaTeX (beamer)
-File › New from Template › LaTeX › report	manca	
+File › New from Template › LaTeX › report	ok	File › Nuovo da modello › LaTeX (report)
 File › Open...	ok	File › Apri…
-File › Open Selected File	manca	
+File › Open Selected File	ok	File › Apri file selezionato
 File › Recent Files › No results found for "".	non-applicabile	segnaposto dell'export Qt (elenco vuoto): in OxiPad «File › File recenti» è dinamico
 File › Save	ok	File › Salva
 File › Save As...	ok	File › Salva con nome…
 File › Save All	ok	File › Salva tutto
 File › Reload from Disk	ok	File › Ricarica dal disco
-File › Diff with saved file	manca	
+File › Diff with saved file	ok	File › Confronta con il file salvato
 File › Restore As › Reload from Disk	ok	File › Ricarica dal disco
 File › Restore As › Recent Files	manca	
-File › Properties	manca	
+File › Properties	ok	File › Proprietà
 File › Page Setup	manca	
 File › Print...	manca	
 File › Print Preview	manca	
@@ -36,7 +36,7 @@ Edit › Redo	ok	Modifica › Ripeti
 Edit › Cut	ok	Modifica › Taglia
 Edit › Copy	ok	Modifica › Copia
 Edit › Paste	ok	Modifica › Incolla
-Edit › Delete	manca	
+Edit › Delete	ok	Modifica › Elimina
 Edit › Select All	ok	Modifica › Seleziona tutto
 Edit › Copy File Path	ok	Modifica › Copia percorso del file
 Edit › Copy File Name	ok	Modifica › Copia nome del file
@@ -46,10 +46,10 @@ Edit › 🖊  Multi-cursor › Add Cursor Above	manca
 Edit › 🖊  Multi-cursor › Add Cursor Below	manca	
 Edit › 🖊  Multi-cursor › Insert Incremental Numbers	manca	
 Edit › 🖊  Multi-cursor › Remove Extra Cursors	manca	
-Text › Bold	manca	
-Text › Italic	manca	
-Text › Strikethrough	manca	
-Text › Wrap in Environment...	manca	
+Text › Bold	ok	Testo › Grassetto
+Text › Italic	ok	Testo › Corsivo
+Text › Strikethrough	ok	Testo › Barrato
+Text › Wrap in Environment...	ok	Testo › Avvolgi in ambiente…
 Text › Toggle Comment	ok	Modifica › Commenta/decommenta
 Text › Comment Line(s)	manca	
 Text › Uncomment Line(s)	manca	
@@ -64,7 +64,7 @@ Text › Convert Tabs to Spaces	ok	Testo › Tabulazioni → spazi
 Text › Convert Spaces to Tabs	ok	Testo › Spazi → tabulazioni (rientro)
 Text › Column Editor…	manca	
 Text › Join Lines	ok	Modifica › Unisci righe
-Text › Insert Line Break	manca	
+Text › Insert Line Break	ok	Testo › Inserisci a capo
 Text › Wrap Lines/Block	manca	
 Text › UPPERCASE	ok	Testo › MAIUSCOLO
 Text › lowercase	ok	Testo › minuscolo
@@ -72,19 +72,19 @@ Text › Title Case	ok	Testo › Iniziali Maiuscole
 Text › iNVERT cASE	ok	Testo › iNVERTI mAIUSCOLE
 Text › Insert Date/Time	ok	Modifica › Inserisci data/ora
 Text › Format Document	manca	
-Lines › Sort Lines...	manca	
-Lines › Sort Lines Ascending	ok	Testo › Ordina righe › Crescente (A→Z)
-Lines › Sort Lines Descending	ok	Testo › Ordina righe › Decrescente (Z→A)
-Lines › Sort by Length (↑)	ok	Testo › Ordina righe › Per lunghezza ↑
-Lines › Sort by Length (↓)	ok	Testo › Ordina righe › Per lunghezza ↓
-Lines › Sort Randomly	manca	
-Lines › Remove Duplicate Lines (Sorted)	manca	
-Lines › Remove Duplicate Lines (Ordered)	ok	Testo › Rimuovi righe duplicate
-Lines › Remove Unique Lines	manca	
-Lines › Keep Unique Lines	manca	
-Lines › Remove Empty Lines	ok	Testo › Rimuovi righe vuote
-Lines › Remove Whitespace Lines	ok	Testo › Rimuovi righe vuote o di soli spazi
-Lines › Remove Every Nth Line...	manca	
+Lines › Sort Lines...	ok	Righe › Ordina righe…
+Lines › Sort Lines Ascending	ok	Righe › Ordina righe crescente
+Lines › Sort Lines Descending	ok	Righe › Ordina righe decrescente
+Lines › Sort by Length (↑)	ok	Righe › Ordina per lunghezza (↑)
+Lines › Sort by Length (↓)	ok	Righe › Ordina per lunghezza (↓)
+Lines › Sort Randomly	ok	Righe › Ordina casualmente
+Lines › Remove Duplicate Lines (Sorted)	ok	Righe › Rimuovi righe duplicate (ordinate)
+Lines › Remove Duplicate Lines (Ordered)	ok	Righe › Rimuovi righe duplicate (in ordine)
+Lines › Remove Unique Lines	ok	Righe › Rimuovi righe uniche
+Lines › Keep Unique Lines	ok	Righe › Mantieni righe uniche
+Lines › Remove Empty Lines	ok	Righe › Rimuovi righe vuote
+Lines › Remove Whitespace Lines	ok	Righe › Rimuovi righe solo spazi
+Lines › Remove Every Nth Line...	ok	Righe › Rimuovi ogni N-esima riga…
 Search › Command list...	ok	Cerca › Palette comandi…
 Search › Go to... (file, line, symbol)	manca	
 Search › Quick Search...	ok	Cerca › Trova…
@@ -96,10 +96,10 @@ Search › Find  Replace in Directory...	ok	Cerca › Sostituisci nei file…
 Search › Find  Replace in Open Documents	manca	
 Search › Go to Line...	ok	Cerca › Vai alla riga…
 Search › Go to Match (bracket/environment)	manca	
-Search › Toggle Bookmark	manca	
-Search › Next Bookmark	manca	
-Search › Previous Bookmark	manca	
-Search › Clear All Bookmarks	manca	
+Search › Toggle Bookmark	ok	Cerca › Attiva/disattiva segnalibro
+Search › Next Bookmark	ok	Cerca › Segnalibro successivo
+Search › Previous Bookmark	ok	Cerca › Segnalibro precedente
+Search › Clear All Bookmarks	ok	Cerca › Rimuovi tutti i segnalibri
 View › Toolbar	ok	Visualizza › Barra degli strumenti
 View › Customize Toolbar…	manca	
 View › Quick Search Bar	manca	
@@ -115,8 +115,8 @@ View › Build  Terminal Panel	ok	Visualizza › Pannello inferiore › Mostra p
 View › Terminal	ok	Visualizza › Pannello inferiore › Terminale
 View › File Browser	ok	Visualizza › Pannello laterale › File
 View › Project Manager	manca	
-View › Character Panel	manca	
-View › Global LaTeX References	manca	
+View › Character Panel	ok	Visualizza › Pannello caratteri
+View › Global LaTeX References	ok	Visualizza › Riferimenti LaTeX globali
 View › Show/Hide Preview	ok	Compila › Anteprima (PDF/Markdown)
 View › Zoom In	ok	Visualizza › Aumenta zoom
 View › Zoom Out	ok	Visualizza › Riduci zoom
@@ -135,9 +135,9 @@ View › Plain Text Mode	manca
 View › Git Changes in Margin (gutter)	manca	
 View › Git Blame Inline (author per line)	manca	
 Document › Word Wrap	ok	Visualizza › A capo automatico
-Document › Auto Indent	manca	
-Document › Auto-indent on Paste	manca	
-Document › Auto-close Brackets/Quotes	manca	
+Document › Auto Indent	ok	Documento › Rientro automatico
+Document › Auto-indent on Paste	ok	Documento › Auto-indenta su incolla
+Document › Auto-close Brackets/Quotes	ok	Documento › Chiusura automatica parentesi/virgolette
 Document › Spell Check	manca	
 Document › Spelling Review...	manca	
 Document › Smart typography	manca	
@@ -148,11 +148,11 @@ Document › Dictionary Language › Deutsch	manca
 Document › Dictionary Language › Français	manca	
 Document › Dictionary Language › Español	manca	
 Document › Dictionary Language › Polski	manca	
-Document › Indent Type › Tab size (Tab)	manca	
-Document › Indent Type › Use spaces instead of tabs	manca	
-Document › Indent Width	manca	
+Document › Indent Type › Tab size (Tab)	ok	Documento › Tipo di rientro › Tab size (Tab)
+Document › Indent Type › Use spaces instead of tabs	ok	Documento › Tipo di rientro › Usa spazi invece di tab
+Document › Indent Width	ok	Documento › Tipo di rientro › Larghezza rientro…
 Document › Read Only	ok	Documento › Sola lettura
-Document › Write Unicode BOM	manca	
+Document › Write Unicode BOM	ok	Documento › Scrivi BOM Unicode
 Document › Follow file (tail -f)	manca	
 Document › Set File Type › Auto	ok	Documento › Linguaggio: LaTeX › Successivo
 Document › Set File Type › Bash/Shell	manca	
@@ -190,51 +190,51 @@ Document › Set File Type › TypeScript	manca
 Document › Set File Type › XML	manca	
 Document › Set File Type › YAML	manca	
 Document › Set File Type › reStructuredText	manca	
-Document › Set Encoding › UTF-8	manca	
-Document › Set Encoding › UTF-8 BOM	manca	
-Document › Set Encoding › UTF-16 LE	manca	
-Document › Set Encoding › UTF-16 BE	manca	
-Document › Set Encoding › ISO-8859-1 (Latin-1)	manca	
-Document › Set Encoding › ISO-8859-15	manca	
-Document › Set Encoding › Windows-1252	manca	
-Document › Set Encoding › GB2312	manca	
-Document › Set Encoding › GBK	manca	
-Document › Set Encoding › Big5	manca	
-Document › Set Encoding › KOI8-R	manca	
-Document › Set Encoding › ASCII	manca	
-Document › Set Line Ending › LF (Unix)	manca	
-Document › Set Line Ending › CRLF (Windows)	manca	
-Document › Set Line Ending › CR (Mac)	manca	
-Document › Clone Document	manca	
+Document › Set Encoding › UTF-8	ok	Documento › Codifica › UTF-8
+Document › Set Encoding › UTF-8 BOM	ok	Documento › Codifica › UTF-8 BOM
+Document › Set Encoding › UTF-16 LE	ok	Documento › Codifica › UTF-16 LE
+Document › Set Encoding › UTF-16 BE	ok	Documento › Codifica › UTF-16 BE
+Document › Set Encoding › ISO-8859-1 (Latin-1)	ok	Documento › Codifica › ISO-8859-1 (Latin-1)
+Document › Set Encoding › ISO-8859-15	ok	Documento › Codifica › ISO-8859-15
+Document › Set Encoding › Windows-1252	ok	Documento › Codifica › Windows-1252
+Document › Set Encoding › GB2312	ok	Documento › Codifica › GB2312
+Document › Set Encoding › GBK	ok	Documento › Codifica › GBK
+Document › Set Encoding › Big5	ok	Documento › Codifica › Big5
+Document › Set Encoding › KOI8-R	ok	Documento › Codifica › KOI8-R
+Document › Set Encoding › ASCII	ok	Documento › Codifica › ASCII
+Document › Set Line Ending › LF (Unix)	ok	Documento › Fine riga › LF (Unix)
+Document › Set Line Ending › CRLF (Windows)	ok	Documento › Fine riga › CRLF (Windows)
+Document › Set Line Ending › CR (Mac)	ok	Documento › Fine riga › CR (Mac)
+Document › Clone Document	ok	Documento › Clona documento
 Document › Fold All	manca	
 Document › Unfold All	manca	
-Document › Remove Markers	manca	
-Document › Remove Error Indicators	manca	
-Document › Toggle task	manca	
-Document › Insert/update Markdown table of contents	manca	
-Document › Insert Markdown wikilink	manca	
-Document › Show Markdown backlinks	manca	
+Document › Remove Markers	ok	Documento › Rimuovi marcatori
+Document › Remove Error Indicators	ok	Documento › Rimuovi indicatori di errore
+Document › Toggle task	ok	Documento › Attività (Markdown)
+Document › Insert/update Markdown table of contents	ok	Documento › Inserisci/aggiorna indice Markdown
+Document › Insert Markdown wikilink	ok	Documento › Inserisci wikilink Markdown…
+Document › Show Markdown backlinks	ok	Documento › Mostra backlink Markdown
 Document › Word Count	ok	Documento › Conteggio parole
-Document › Word Frequency...	manca	
-Document › Writing Goal...	manca	
-Tools › Record Macro	manca	
-Tools › Stop Recording	manca	
-Tools › Play Macro	manca	
-Tools › Run Macro N Times...	manca	
-Tools › Save Macro...	manca	
-Tools › Load Macro...	manca	
-Tools › Session Manager...	manca	
-Tools › Compare Files...	manca	
-Tools › Color Picker...	manca	
-Tools › Regular Expression Tester...	manca	
-Tools › Number Converter...	manca	
-Tools › Column Statistics…	manca	
-Tools › Insert Placeholder Text (Lorem Ipsum)…	manca	
-Tools › Convert Text…	manca	
+Document › Word Frequency...	ok	Documento › Frequenza parole…
+Document › Writing Goal...	ok	Documento › Obiettivo di scrittura…
+Tools › Record Macro	ok	Strumenti › Inizia registrazione macro
+Tools › Stop Recording	ok	Strumenti › Ferma registrazione macro
+Tools › Play Macro	ok	Strumenti › Esegui macro
+Tools › Run Macro N Times...	ok	Strumenti › Esegui macro N volte…
+Tools › Save Macro...	ok	Strumenti › Salva macro…
+Tools › Load Macro...	ok	Strumenti › Carica macro…
+Tools › Session Manager...	ok	Strumenti › Sessioni nominate…
+Tools › Compare Files...	ok	Strumenti › Confronta file…
+Tools › Color Picker...	ok	Strumenti › Selettore colore…
+Tools › Regular Expression Tester...	ok	Strumenti › Tester espressioni regolari…
+Tools › Number Converter...	ok	Strumenti › Convertitore numerico…
+Tools › Column Statistics…	ok	Strumenti › Statistiche colonna
+Tools › Insert Placeholder Text (Lorem Ipsum)…	ok	Strumenti › Genera testo segnaposto (Lorem Ipsum)…
+Tools › Convert Text…	ok	Strumenti › Converti testo…
 Tools › Keyboard Shortcuts Editor...	manca	
-Tools › Reload Configuration	manca	
-Tools › Preferences...	ok	Modifica › Preferenze…
-Tools › Open Terminal Here	ok	Compila › Terminale
+Tools › Reload Configuration	ok	Strumenti › Ricarica configurazione
+Tools › Preferences...	ok	Strumenti › Preferenze…
+Tools › Open Terminal Here	ok	Strumenti › Apri terminale qui
 Build/Run › Run	manca	
 Build/Run › Compile	ok	Compila › Compila
 Build/Run › Build	ok	Compila › Compila

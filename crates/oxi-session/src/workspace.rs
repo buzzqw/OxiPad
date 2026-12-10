@@ -59,6 +59,11 @@ pub struct Panels {
     pub left_width: u16,
     #[serde(default = "bottom_height")]
     pub bottom_height: u16,
+    /// Pannello dell'anteprima PDF/Markdown, a destra dell'editor.
+    #[serde(default)]
+    pub right_open: bool,
+    #[serde(default = "right_width")]
+    pub right_width: u16,
 }
 
 fn yes() -> bool {
@@ -70,6 +75,9 @@ fn left_width() -> u16 {
 fn bottom_height() -> u16 {
     180
 }
+fn right_width() -> u16 {
+    420
+}
 
 impl Default for Panels {
     fn default() -> Self {
@@ -80,6 +88,8 @@ impl Default for Panels {
             bottom_tab: 0,
             left_width: left_width(),
             bottom_height: bottom_height(),
+            right_open: false,
+            right_width: right_width(),
         }
     }
 }

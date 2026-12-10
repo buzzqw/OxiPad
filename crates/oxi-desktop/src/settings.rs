@@ -186,6 +186,46 @@ impl AppSettings {
         self.set("editor/show_line_numbers", SettingValue::Bool(value))
     }
 
+    pub fn auto_indent(&self) -> bool {
+        self.file.get_bool("editor/auto_indent").unwrap_or(true)
+    }
+
+    pub fn toggle_auto_indent(&mut self) -> bool {
+        let value = !self.auto_indent();
+        self.set("editor/auto_indent", SettingValue::Bool(value))
+    }
+
+    pub fn use_tabs(&self) -> bool {
+        self.file.get_bool("editor/use_tabs").unwrap_or(false)
+    }
+
+    pub fn set_use_tabs(&mut self, use_tabs: bool) -> bool {
+        if use_tabs == self.use_tabs() {
+            return false;
+        }
+        self.set("editor/use_tabs", SettingValue::Bool(use_tabs))
+    }
+
+    pub fn auto_indent_paste(&self) -> bool {
+        self.file
+            .get_bool("editor/auto_indent_paste")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_auto_indent_paste(&mut self) -> bool {
+        let value = !self.auto_indent_paste();
+        self.set("editor/auto_indent_paste", SettingValue::Bool(value))
+    }
+
+    pub fn auto_close(&self) -> bool {
+        self.file.get_bool("editor/auto_close").unwrap_or(true)
+    }
+
+    pub fn toggle_auto_close(&mut self) -> bool {
+        let value = !self.auto_close();
+        self.set("editor/auto_close", SettingValue::Bool(value))
+    }
+
     /// Barra di formattazione LaTeX/Markdown (`view/lang_toolbar` della 2.x).
     pub fn lang_toolbar(&self) -> bool {
         self.file.get_bool("view/lang_toolbar").unwrap_or(true)
@@ -282,6 +322,9 @@ fn apply_metrics(settings: &AppSettings, editor: &mut Editor) {
     editor.set_metrics(metrics);
     editor.set_show_line_numbers(settings.show_line_numbers());
     editor.set_word_wrap(settings.word_wrap());
+    editor.set_auto_indent(settings.auto_indent());
+    editor.set_auto_close(settings.auto_close());
+    editor.set_use_tabs(settings.use_tabs());
 }
 
 #[cfg(test)]

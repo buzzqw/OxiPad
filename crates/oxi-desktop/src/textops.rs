@@ -26,17 +26,28 @@ pub enum Case {
     Invert,
 }
 
+/// Operazioni sulle righe del menu Righe, come `core/line_operations.py`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineOp {
+    /// `sort_lines_asc`: alfabetico senza distinzione di maiuscole, stabile.
     SortAsc,
     SortDesc,
-    SortCaseInsensitive,
     SortLengthAsc,
     SortLengthDesc,
-    Reverse,
+    /// `sort_lines_random`.
+    SortRandom,
+    /// `remove_duplicate_*`: prima occorrenza, confronto senza spazi ai lati.
     Dedup,
+    /// `remove_unique_lines`: tiene solo le righe ripetute.
+    RemoveUnique,
+    /// `keep_unique_lines`: tiene solo le righe che compaiono una volta.
+    KeepUnique,
+    /// `remove_empty_lines`: righe vuote o di soli spazi.
     RemoveEmpty,
-    RemoveBlank,
+    /// `remove_whitespace_lines`: solo le righe di soli spazi/tab; le vuote restano.
+    RemoveWhitespace,
+    /// `remove_every_nth`: toglie la N-esima, 2N-esima, ... riga.
+    RemoveEveryNth(usize),
     TrimTrailing,
     TabsToSpaces,
     SpacesToTabs,
@@ -56,13 +67,15 @@ impl LineOp {
             self,
             Self::SortAsc
                 | Self::SortDesc
-                | Self::SortCaseInsensitive
                 | Self::SortLengthAsc
                 | Self::SortLengthDesc
-                | Self::Reverse
+                | Self::SortRandom
                 | Self::Dedup
+                | Self::RemoveUnique
+                | Self::KeepUnique
                 | Self::RemoveEmpty
-                | Self::RemoveBlank
+                | Self::RemoveWhitespace
+                | Self::RemoveEveryNth(_)
         )
     }
 }
@@ -134,23 +147,45 @@ fn expand_tabs(line: &str, tab: usize) -> String {
     out
 }
 
+/// Chiave di `str.casefold` (minuscolo Unicode, come l'ordinamento Python).
+fn casefold(line: &str) -> String {
+    line.to_lowercase()
+}
+
+/// Fisher-Yates con un generatore xorshift: come `random.shuffle`, non
+/// riproducibile.
+fn shuffle<T>(items: &mut [T]) {
+    let mut seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0x9e37_79b9_7f4a_7c15, |d| d.as_nanos() as u64)
+        | 1;
+    for i in (1..items.len()).rev() {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let j = (seed % (i as u64 + 1)) as usize;
+        items.swap(i, j);
+    }
+}
+
 fn transform_lines(lines: Vec<&str>, op: LineOp, tab: usize) -> Vec<String> {
     let tab = tab.max(1);
     let owned = || lines.iter().map(|l| (*l).to_string()).collect::<Vec<_>>();
     match op {
         LineOp::SortAsc => {
             let mut v = owned();
-            v.sort();
+            v.sort_by_key(|line| casefold(line));
             v
         }
         LineOp::SortDesc => {
+            // `sorted(reverse=True)` resta stabile: a parità l'ordine originale.
             let mut v = owned();
-            v.sort_by(|a, b| b.cmp(a));
+            v.sort_by_key(|line| std::cmp::Reverse(casefold(line)));
             v
         }
-        LineOp::SortCaseInsensitive => {
+        LineOp::SortRandom => {
             let mut v = owned();
-            v.sort_by_key(|line| line.to_lowercase());
+            shuffle(&mut v);
             v
         }
         LineOp::SortLengthAsc => {
@@ -163,29 +198,45 @@ fn transform_lines(lines: Vec<&str>, op: LineOp, tab: usize) -> Vec<String> {
             v.sort_by_key(|line| std::cmp::Reverse(line.chars().count()));
             v
         }
-        LineOp::Reverse => {
-            let mut v = owned();
-            v.reverse();
-            v
-        }
         LineOp::Dedup => {
             let mut seen = std::collections::HashSet::new();
             lines
                 .into_iter()
-                .filter(|line| seen.insert(*line))
+                .filter(|line| seen.insert(line.trim()))
+                .map(str::to_string)
+                .collect()
+        }
+        LineOp::RemoveUnique | LineOp::KeepUnique => {
+            let mut counts = std::collections::HashMap::new();
+            for line in &lines {
+                *counts.entry(line.trim()).or_insert(0usize) += 1;
+            }
+            let keep_repeated = op == LineOp::RemoveUnique;
+            lines
+                .into_iter()
+                .filter(|line| (counts[line.trim()] > 1) == keep_repeated)
                 .map(str::to_string)
                 .collect()
         }
         LineOp::RemoveEmpty => lines
             .into_iter()
-            .filter(|line| !line.is_empty())
-            .map(str::to_string)
-            .collect(),
-        LineOp::RemoveBlank => lines
-            .into_iter()
             .filter(|line| !line.trim().is_empty())
             .map(str::to_string)
             .collect(),
+        LineOp::RemoveWhitespace => lines
+            .into_iter()
+            .filter(|line| line.is_empty() || !line.trim().is_empty())
+            .map(str::to_string)
+            .collect(),
+        LineOp::RemoveEveryNth(n) => {
+            let n = n.max(1);
+            lines
+                .into_iter()
+                .enumerate()
+                .filter(|(index, _)| (index + 1) % n != 0)
+                .map(|(_, line)| line.to_string())
+                .collect()
+        }
         LineOp::TrimTrailing => lines
             .into_iter()
             .map(|line| line.trim_end().to_string())
@@ -595,6 +646,65 @@ pub fn insert_env(text: &str, sel: (usize, usize), env: &str, options: &str) -> 
     }
 }
 
+/// Cancella la selezione; senza selezione cancella il carattere dopo il
+/// cursore (tasto Delete). `None` a fine documento.
+#[must_use]
+pub fn delete_forward(text: &str, sel: (usize, usize)) -> Option<Edit> {
+    let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
+    let end = if a != b {
+        b
+    } else {
+        a + text[a..].chars().next()?.len_utf8()
+    };
+    Some(Edit {
+        start: a,
+        end,
+        text: String::new(),
+        selection: (a, a),
+    })
+}
+
+/// Alterna `- [ ]` ↔ `- [x]` sulla riga del cursore (o sulle righe selezionate).
+#[must_use]
+pub fn toggle_checklist(text: &str, sel: (usize, usize)) -> Option<Edit> {
+    let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
+    let (start, end) = line_block(text, a, b);
+    let block = &text[start..end];
+    let mut changed = false;
+    let replaced = split_lines(block)
+        .into_iter()
+        .map(|line| {
+            let trimmed = line.trim_start();
+            let indent = &line[..line.len() - trimmed.len()];
+            for (open, marked) in [("- [ ]", "- [x]"), ("* [ ]", "* [x]"), ("+ [ ]", "+ [x]")] {
+                if let Some(rest) = trimmed.strip_prefix(open) {
+                    changed = true;
+                    return format!("{indent}{marked}{rest}");
+                }
+                if let Some(rest) = trimmed.strip_prefix(marked) {
+                    changed = true;
+                    return format!("{indent}{open}{rest}");
+                }
+            }
+            line.to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(eol_of(text));
+    changed.then(|| {
+        let caret = if a != b {
+            start
+        } else {
+            start + (sel.0 - start).min(replaced.len())
+        };
+        Edit {
+            start,
+            end,
+            text: replaced,
+            selection: (caret, caret),
+        }
+    })
+}
+
 /// `_insert_magic_comment`: riga in cima al file (con a capo), cursore
 /// spostato di conseguenza.
 #[must_use]
@@ -750,6 +860,10 @@ mod tests {
         let text = "b\na\nb\nc\na";
         let edit = line_op(text, (0, 0), LineOp::Dedup, 4).unwrap();
         assert_eq!(apply(text, &edit), "b\na\nc");
+        // NotePadPQ confronta le righe senza spazi iniziali/finali.
+        let text = "a\n  a \nb";
+        let edit = line_op(text, (0, 0), LineOp::Dedup, 4).unwrap();
+        assert_eq!(apply(text, &edit), "a\nb");
     }
 
     #[test]
@@ -762,10 +876,53 @@ mod tests {
     #[test]
     fn remove_blank_and_empty() {
         let text = "a\n\n  \nb";
+        // NotePadPQ: «Rimuovi righe vuote» toglie anche quelle di soli spazi,
+        // «Rimuovi righe solo spazi» lascia quelle vuote.
         let e = line_op(text, (0, 0), LineOp::RemoveEmpty, 4).unwrap();
-        assert_eq!(apply(text, &e), "a\n  \nb");
-        let e = line_op(text, (0, 0), LineOp::RemoveBlank, 4).unwrap();
         assert_eq!(apply(text, &e), "a\nb");
+        let e = line_op(text, (0, 0), LineOp::RemoveWhitespace, 4).unwrap();
+        assert_eq!(apply(text, &e), "a\n\nb");
+    }
+
+    #[test]
+    fn notepadpq_sorts_ignore_case_and_are_stable() {
+        let text = "b\nB\na\nA\n";
+        let asc = line_op(text, (0, 0), LineOp::SortAsc, 4).unwrap();
+        assert_eq!(apply(text, &asc), "a\nA\nb\nB\n");
+        let text = "a\nb\nA\nB\n";
+        let desc = line_op(text, (0, 0), LineOp::SortDesc, 4).unwrap();
+        assert_eq!(apply(text, &desc), "b\nB\na\nA\n");
+        let text = "ccc\na\nbb\nd";
+        let len = line_op(text, (0, 0), LineOp::SortLengthDesc, 4).unwrap();
+        assert_eq!(apply(text, &len), "ccc\nbb\na\nd");
+    }
+
+    #[test]
+    fn notepadpq_unique_lines() {
+        let text = "x\ny\n x\nz";
+        let e = line_op(text, (0, 0), LineOp::RemoveUnique, 4).unwrap();
+        assert_eq!(apply(text, &e), "x\n x");
+        let e = line_op(text, (0, 0), LineOp::KeepUnique, 4).unwrap();
+        assert_eq!(apply(text, &e), "y\nz");
+    }
+
+    #[test]
+    fn notepadpq_remove_every_nth() {
+        let text = "1\n2\n3\n4\n5\n";
+        let e = line_op(text, (0, 0), LineOp::RemoveEveryNth(2), 4).unwrap();
+        assert_eq!(apply(text, &e), "1\n3\n5\n");
+    }
+
+    #[test]
+    fn random_sort_is_a_permutation() {
+        let text = "1\n2\n3\n4\n5\n6\n7\n8";
+        let shuffled = match line_op(text, (0, 0), LineOp::SortRandom, 4) {
+            Some(edit) => apply(text, &edit),
+            None => text.to_string(),
+        };
+        let mut lines: Vec<&str> = shuffled.split('\n').collect();
+        lines.sort_unstable();
+        assert_eq!(lines.join("\n"), text);
     }
 
     #[test]

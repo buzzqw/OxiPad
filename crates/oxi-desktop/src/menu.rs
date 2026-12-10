@@ -21,12 +21,16 @@ pub enum Action {
     New,
     NewFromTemplate(Template),
     Open,
+    OpenSelectedFile,
     OpenRecent(PathBuf),
     ClearRecent,
     Save,
     SaveAs,
     SaveAll,
     Reload,
+    DiffSaved,
+    FileProperties,
+    CloneDocument,
     Close,
     CloseOthers,
     CloseAll,
@@ -38,7 +42,12 @@ pub enum Action {
     Copy,
     Paste,
     SelectAll,
+    DeleteSelection,
     Lines(LineOp),
+    /// `_build_menu_line` › «Ordina righe…»: dialogo con il criterio.
+    SortLinesDialog,
+    /// `_build_menu_line` › «Rimuovi ogni N-esima riga…».
+    RemoveEveryNthDialog,
     Case(Case),
     ToggleComment,
     InsertDateTime,
@@ -47,6 +56,9 @@ pub enum Action {
     ClipboardHistory,
     Preferences,
     // Inserimenti LaTeX/Markdown
+    Markup(Markup),
+    WrapEnvironment,
+    InsertLineBreak,
     Wrap(&'static str, &'static str),
     /// `_insert` di NotePadPQ: sostituisce la selezione, cursore in fondo.
     Insert(&'static str),
@@ -75,6 +87,10 @@ pub enum Action {
     FindInFiles,
     ReplaceInFiles,
     GotoLine,
+    ToggleBookmark,
+    NextBookmark,
+    PreviousBookmark,
+    ClearBookmarks,
     Palette,
     // Visualizza
     ToggleToolbar,
@@ -91,11 +107,31 @@ pub enum Action {
     LeftPanel(usize),
     ToggleBottomPanel,
     BottomPanel(usize),
+    /// Anteprima PDF/Markdown nel pannello a destra.
+    ToggleRightPanel,
+    CharacterPanel,
+    GlobalLatexReferences,
     // Documento
     SetLanguage(HighlightMode),
     NextLanguage,
     ToggleReadOnly,
+    ToggleAutoIndent,
+    ToggleAutoIndentPaste,
+    ToggleAutoClose,
+    SetLineEnding(LineEndingChoice),
+    SetEncoding(EncodingChoice),
+    SetIndentTabs(bool),
+    IndentWidth,
+    ToggleBom,
     WordCount,
+    WordFrequency,
+    WritingGoal,
+    ToggleTask,
+    MarkdownToc,
+    MarkdownWikilink,
+    MarkdownBacklinks,
+    RemoveMarkers,
+    RemoveErrors,
     // Compila
     Build,
     BuildEngine(&'static str),
@@ -106,6 +142,23 @@ pub enum Action {
     LspHover,
     // Plugin
     Plugin(String, String),
+    // Strumenti
+    ToolsMacroRecord,
+    ToolsMacroStop,
+    ToolsMacroPlay,
+    ToolsMacroPlayN,
+    ToolsMacroSave,
+    ToolsMacroLoad,
+    ToolsSessionManager,
+    ToolsCompareFiles,
+    ToolsColorPicker,
+    ToolsRegexTester,
+    ToolsNumberConverter,
+    ToolsColumnStats,
+    ToolsLoremIpsum,
+    ToolsTextConverter,
+    ToolsReloadConfig,
+    ToolsOpenTerminal,
     // Finestre
     ActivateTab(TabId),
     NextTab,
@@ -131,8 +184,13 @@ impl Action {
             Self::Cut
                 | Self::Copy
                 | Self::Paste
+                | Self::DeleteSelection
                 | Self::Lines(_)
                 | Self::Case(_)
+                | Self::Markup(_)
+                | Self::InsertLineBreak
+                | Self::ToggleTask
+                | Self::MarkdownToc
                 | Self::ToggleComment
                 | Self::InsertDateTime
                 | Self::Wrap(..)
@@ -149,16 +207,213 @@ impl Action {
     }
 }
 
+/// Fine riga selezionabile dal menu Documento.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineEndingChoice {
+    Lf,
+    Crlf,
+    Cr,
+}
+
+impl LineEndingChoice {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Lf => "LF (Unix)",
+            Self::Crlf => "CRLF (Windows)",
+            Self::Cr => "CR (Mac)",
+        }
+    }
+
+    #[must_use]
+    pub fn sequence(self) -> &'static str {
+        match self {
+            Self::Lf => "\n",
+            Self::Crlf => "\r\n",
+            Self::Cr => "\r",
+        }
+    }
+}
+
+/// Codifica di salvataggio selezionabile dal menu Documento.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EncodingChoice {
+    Utf8,
+    Utf8Bom,
+    Utf16Le,
+    Utf16Be,
+    Latin1,
+    Latin15,
+    Windows1252,
+    Gb2312,
+    Gbk,
+    Big5,
+    Koi8R,
+    Ascii,
+}
+
+impl EncodingChoice {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Utf8 => "UTF-8",
+            Self::Utf8Bom => "UTF-8 BOM",
+            Self::Utf16Le => "UTF-16 LE",
+            Self::Utf16Be => "UTF-16 BE",
+            Self::Latin1 => "ISO-8859-1 (Latin-1)",
+            Self::Latin15 => "ISO-8859-15",
+            Self::Windows1252 => "Windows-1252",
+            Self::Gb2312 => "GB2312",
+            Self::Gbk => "GBK",
+            Self::Big5 => "Big5",
+            Self::Koi8R => "KOI8-R",
+            Self::Ascii => "ASCII",
+        }
+    }
+
+    /// Codifica il testo, rifiutando i caratteri non rappresentabili.
+    pub fn encode(self, text: &str) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Utf8 => Ok(text.as_bytes().to_vec()),
+            Self::Utf8Bom => {
+                let mut out = vec![0xEF, 0xBB, 0xBF];
+                out.extend_from_slice(text.as_bytes());
+                Ok(out)
+            }
+            Self::Utf16Le | Self::Utf16Be => {
+                let big = self == Self::Utf16Be;
+                let mut out = if big {
+                    vec![0xFE, 0xFF]
+                } else {
+                    vec![0xFF, 0xFE]
+                };
+                for unit in text.encode_utf16() {
+                    let bytes = if big {
+                        unit.to_be_bytes()
+                    } else {
+                        unit.to_le_bytes()
+                    };
+                    out.extend_from_slice(&bytes);
+                }
+                Ok(out)
+            }
+            Self::Ascii => text
+                .chars()
+                .map(|c| {
+                    u8::try_from(c)
+                        .ok()
+                        .filter(|byte| byte.is_ascii())
+                        .ok_or_else(|| format!("carattere non ASCII: {c:?}"))
+                })
+                .collect(),
+            Self::Latin1 => text
+                .chars()
+                .map(|c| {
+                    u8::try_from(u32::from(c)).map_err(|_| format!("carattere non Latin-1: {c:?}"))
+                })
+                .collect(),
+            Self::Latin15 => text
+                .chars()
+                .map(|c| latin15_byte(c).ok_or_else(|| format!("carattere non ISO-8859-15: {c:?}")))
+                .collect(),
+            other => {
+                let label = other.detection_label();
+                let detection = oxi_encoding::Detection {
+                    label,
+                    bom: None,
+                    confidence: Some(1.0),
+                    method: oxi_encoding::Method::Guess,
+                    needs_review: false,
+                    line_ending: oxi_encoding::LineEnding::Lf,
+                };
+                oxi_encoding::encode_text(text, &detection).map_err(|error| error.to_string())
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn detection_label(self) -> &'static str {
+        match self {
+            Self::Windows1252 => "windows-1252",
+            Self::Gb2312 | Self::Gbk => "GBK",
+            Self::Big5 => "Big5",
+            Self::Koi8R => "KOI8-R",
+            other => other.label(),
+        }
+    }
+
+    /// Deduce la codifica da un rilevamento (per le radio del menu).
+    #[must_use]
+    pub fn from_detection(label: &str, bom: bool) -> Self {
+        match label {
+            "UTF-8" => {
+                if bom {
+                    Self::Utf8Bom
+                } else {
+                    Self::Utf8
+                }
+            }
+            "UTF-16LE" => Self::Utf16Le,
+            "UTF-16BE" => Self::Utf16Be,
+            "windows-1252" => Self::Windows1252,
+            "GBK" | "gb18030" => Self::Gbk,
+            "Big5" => Self::Big5,
+            "KOI8-R" => Self::Koi8R,
+            "x-mac-cyrillic" | "ASCII" => Self::Ascii,
+            _ => Self::Utf8,
+        }
+    }
+}
+
+fn latin15_byte(c: char) -> Option<u8> {
+    Some(match c {
+        '€' => 0xA4,
+        'Š' => 0xA6,
+        'š' => 0xA8,
+        'Ž' => 0xB4,
+        'ž' => 0xB8,
+        'Œ' => 0xBC,
+        'œ' => 0xBD,
+        'Ÿ' => 0xBE,
+        _ => u8::try_from(u32::from(c)).ok()?,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Markup {
+    Bold,
+    Italic,
+    Strike,
+}
+impl Markup {
+    /// Delimitatori per il linguaggio corrente (NotePadPQ `_apply_markup`).
+    #[must_use]
+    pub fn delimiters(self, mode: HighlightMode) -> Option<(&'static str, &'static str)> {
+        match (self, mode) {
+            (Self::Bold, HighlightMode::Markdown) => Some(("**", "**")),
+            (Self::Italic, HighlightMode::Markdown) => Some(("*", "*")),
+            (Self::Strike, HighlightMode::Markdown) => Some(("~~", "~~")),
+            (Self::Bold, HighlightMode::Latex) => Some(("\\textbf{", "}")),
+            (Self::Italic, HighlightMode::Latex) => Some(("\\textit{", "}")),
+            (Self::Strike, HighlightMode::Latex) => Some(("\\sout{", "}")),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Template {
     LatexArticle,
     LatexBeamer,
+    LatexReport,
     Markdown,
     Typst,
     Html,
     Python,
     Rust,
     Bash,
+    Cpp,
+    JavaScript,
 }
 
 impl Template {
@@ -170,6 +425,9 @@ impl Template {
             }
             Self::LatexBeamer => {
                 "\\documentclass{beamer}\n\\usetheme{Madrid}\n\\usepackage[italian]{babel}\n\n\\title{Titolo}\n\\author{Autore}\n\\date{\\today}\n\n\\begin{document}\n\n\\frame{\\titlepage}\n\n\\begin{frame}{Prima slide}\n  \\begin{itemize}\n    \\item \n  \\end{itemize}\n\\end{frame}\n\n\\end{document}\n"
+            }
+            Self::LatexReport => {
+                "\\documentclass[a4paper,11pt]{report}\n\\usepackage[utf8]{inputenc}\n\\usepackage[T1]{fontenc}\n\\usepackage[italian]{babel}\n\\usepackage{graphicx}\n\\usepackage{hyperref}\n\n\\title{Titolo}\n\\author{Autore}\n\\date{\\today}\n\n\\begin{document}\n\\maketitle\n\\tableofcontents\n\n\\chapter{Introduzione}\n\n\\section{Contesto}\n\n\n\\end{document}\n"
             }
             Self::Markdown => "# Titolo\n\n## Sezione\n\nTesto.\n\n- punto\n- punto\n",
             Self::Typst => {
@@ -183,6 +441,12 @@ impl Template {
             }
             Self::Rust => "fn main() {\n    println!(\"Ciao, mondo!\");\n}\n",
             Self::Bash => "#!/usr/bin/env bash\nset -euo pipefail\n\n",
+            Self::Cpp => {
+                "#include <iostream>\n\nint main() {\n    std::cout << \"Ciao, mondo!\" << std::endl;\n    return 0;\n}\n"
+            }
+            Self::JavaScript => {
+                "#!/usr/bin/env node\n\"use strict\";\n\nfunction main() {\n  console.log(\"Ciao, mondo!\");\n}\n\nmain();\n"
+            }
         }
     }
 
@@ -190,13 +454,15 @@ impl Template {
     #[must_use]
     pub fn extension(self) -> &'static str {
         match self {
-            Self::LatexArticle | Self::LatexBeamer => "tex",
+            Self::LatexArticle | Self::LatexBeamer | Self::LatexReport => "tex",
             Self::Markdown => "md",
             Self::Typst => "typ",
             Self::Html => "html",
             Self::Python => "py",
             Self::Rust => "rs",
             Self::Bash => "sh",
+            Self::Cpp => "cpp",
+            Self::JavaScript => "js",
         }
     }
 }
@@ -275,6 +541,14 @@ pub struct Context {
     pub left_tab: usize,
     pub bottom_open: bool,
     pub bottom_tab: usize,
+    pub right_open: bool,
+    pub auto_indent: bool,
+    pub auto_indent_paste: bool,
+    pub auto_close: bool,
+    pub eol: &'static str,
+    pub bom: bool,
+    pub encoding: &'static str,
+    pub use_tabs: bool,
     pub build_engine: String,
     pub recent: Vec<PathBuf>,
     /// `(id, titolo, attivo, modificato)`.
@@ -402,6 +676,10 @@ pub fn build(ctx: &Context) -> Vec<Menu> {
             items: text_menu(ctx),
         },
         Menu {
+            title: "Righe",
+            items: line_menu(ctx),
+        },
+        Menu {
             title: "Cerca",
             items: search_menu(ctx),
         },
@@ -412,6 +690,10 @@ pub fn build(ctx: &Context) -> Vec<Menu> {
         Menu {
             title: "Documento",
             items: document_menu(ctx),
+        },
+        Menu {
+            title: "Strumenti",
+            items: tools_menu(ctx),
         },
     ];
     match ctx.mode {
@@ -458,13 +740,24 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
             Action::NewFromTemplate(Template::LatexBeamer),
             "",
         )
+        .item(
+            "LaTeX (report)",
+            Action::NewFromTemplate(Template::LatexReport),
+            "",
+        )
         .item("Markdown", Action::NewFromTemplate(Template::Markdown), "")
         .item("Typst", Action::NewFromTemplate(Template::Typst), "")
         .sep()
         .item("HTML", Action::NewFromTemplate(Template::Html), "")
         .item("Python", Action::NewFromTemplate(Template::Python), "")
         .item("Rust", Action::NewFromTemplate(Template::Rust), "")
-        .item("Bash", Action::NewFromTemplate(Template::Bash), "");
+        .item("Bash", Action::NewFromTemplate(Template::Bash), "")
+        .item("C/C++", Action::NewFromTemplate(Template::Cpp), "")
+        .item(
+            "JavaScript",
+            Action::NewFromTemplate(Template::JavaScript),
+            "",
+        );
 
     let mut recent = Builder::new();
     if ctx.recent.is_empty() {
@@ -493,6 +786,11 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
         .sub("Nuovo da modello", templates.build())
         .sep()
         .icon("Apri…", Action::Open, "Ctrl+O", "File\x1fOpen...")
+        .item(
+            "Apri file selezionato",
+            Action::OpenSelectedFile,
+            "Shift+Ctrl+O",
+        )
         .sub("File recenti", recent.build())
         .sep();
     b.push(
@@ -506,7 +804,7 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
     .push(
         "Salva con nome…",
         Action::SaveAs,
-        "Ctrl+Alt+S",
+        "",
         None,
         doc,
         Some("File\x1fSave As..."),
@@ -527,6 +825,14 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
         ctx.has_path,
         Some("File\x1fReload from Disk"),
     )
+    .when(
+        ctx.has_path,
+        "Confronta con il file salvato",
+        Action::DiffSaved,
+        "",
+    )
+    .sep()
+    .when(doc, "Proprietà", Action::FileProperties, "")
     .sep()
     .push(
         "Chiudi",
@@ -613,6 +919,7 @@ fn edit_menu(ctx: &Context) -> Vec<Entry> {
         doc,
         Some("Edit\x1fSelect All"),
     )
+    .when(writable, "Elimina", Action::DeleteSelection, "")
     .sep()
     .when(
         writable,
@@ -693,9 +1000,7 @@ fn edit_menu(ctx: &Context) -> Vec<Entry> {
         None,
         ctx.has_path,
         Some("Edit\x1fCopy File Name"),
-    )
-    .sep()
-    .item("Preferenze…", Action::Preferences, "Ctrl+Alt+P");
+    );
     b.build()
 }
 
@@ -719,10 +1024,14 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
         icon: None,
         radio: false,
     };
-    let scope = if ctx.has_selection {
-        "Selezione"
-    } else {
-        "Senza selezione: tutto il documento"
+    let markup = |label: &str, style: Markup, shortcut: &'static str| Entry::Item {
+        label: label.to_string(),
+        action: Action::Markup(style),
+        shortcut,
+        check: None,
+        enabled: writable && markup_available(ctx.mode, style),
+        icon: None,
+        radio: false,
     };
     let line_scope = if ctx.has_selection {
         "Selezione"
@@ -730,6 +1039,29 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
         "Senza selezione: riga corrente"
     };
     vec![
+        markup("Grassetto", Markup::Bold, "Ctrl+B"),
+        markup("Corsivo", Markup::Italic, "Ctrl+I"),
+        markup("Barrato", Markup::Strike, "Ctrl+Shift+X"),
+        Entry::Sep,
+        Entry::Item {
+            label: "Avvolgi in ambiente…".to_string(),
+            action: Action::WrapEnvironment,
+            shortcut: "Alt+E",
+            check: None,
+            enabled: writable,
+            icon: None,
+            radio: false,
+        },
+        Entry::Item {
+            label: "Inserisci a capo".to_string(),
+            action: Action::InsertLineBreak,
+            shortcut: "",
+            check: None,
+            enabled: writable,
+            icon: None,
+            radio: false,
+        },
+        Entry::Sep,
         Entry::Note(line_scope.to_string()),
         case("MAIUSCOLO", Case::Upper, "Ctrl+Shift+U"),
         case("minuscolo", Case::Lower, "Ctrl+Alt+Shift+U"),
@@ -739,24 +1071,55 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
         line("Rimuovi spazi finali", LineOp::TrimTrailing),
         line("Tabulazioni → spazi", LineOp::TabsToSpaces),
         line("Spazi → tabulazioni (rientro)", LineOp::SpacesToTabs),
-        Entry::Sep,
-        Entry::Note(scope.to_string()),
-        Entry::Sub {
-            label: "Ordina righe".to_string(),
-            items: vec![
-                line("Crescente (A→Z)", LineOp::SortAsc),
-                line("Decrescente (Z→A)", LineOp::SortDesc),
-                line("Crescente, ignora maiuscole", LineOp::SortCaseInsensitive),
-                Entry::Sep,
-                line("Per lunghezza ↑", LineOp::SortLengthAsc),
-                line("Per lunghezza ↓", LineOp::SortLengthDesc),
-                Entry::Sep,
-                line("Inverti ordine", LineOp::Reverse),
-            ],
+    ]
+}
+
+/// Menu Righe: stessa sequenza di `_build_menu_line` di NotePadPQ.
+fn line_menu(ctx: &Context) -> Vec<Entry> {
+    let writable = ctx.has_doc && !ctx.read_only;
+    let line = |label: &str, op: LineOp| Entry::Item {
+        label: label.to_string(),
+        action: Action::Lines(op),
+        shortcut: "",
+        check: None,
+        enabled: writable,
+        icon: None,
+        radio: false,
+    };
+    vec![
+        Entry::Item {
+            label: "Ordina righe…".to_string(),
+            action: Action::SortLinesDialog,
+            shortcut: "",
+            check: None,
+            enabled: writable,
+            icon: None,
+            radio: false,
         },
-        line("Rimuovi righe duplicate", LineOp::Dedup),
+        Entry::Sep,
+        line("Ordina righe crescente", LineOp::SortAsc),
+        line("Ordina righe decrescente", LineOp::SortDesc),
+        line("Ordina per lunghezza (↑)", LineOp::SortLengthAsc),
+        line("Ordina per lunghezza (↓)", LineOp::SortLengthDesc),
+        line("Ordina casualmente", LineOp::SortRandom),
+        Entry::Sep,
+        line("Rimuovi righe duplicate (ordinate)", LineOp::Dedup),
+        line("Rimuovi righe duplicate (in ordine)", LineOp::Dedup),
+        line("Rimuovi righe uniche", LineOp::RemoveUnique),
+        line("Mantieni righe uniche", LineOp::KeepUnique),
+        Entry::Sep,
         line("Rimuovi righe vuote", LineOp::RemoveEmpty),
-        line("Rimuovi righe vuote o di soli spazi", LineOp::RemoveBlank),
+        line("Rimuovi righe solo spazi", LineOp::RemoveWhitespace),
+        Entry::Sep,
+        Entry::Item {
+            label: "Rimuovi ogni N-esima riga…".to_string(),
+            action: Action::RemoveEveryNthDialog,
+            shortcut: "",
+            check: None,
+            enabled: writable,
+            icon: None,
+            radio: false,
+        },
     ]
 }
 
@@ -817,6 +1180,26 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
         Some("Search\x1fGo to Line..."),
     )
     .sep()
+    .when(
+        doc,
+        "Attiva/disattiva segnalibro",
+        Action::ToggleBookmark,
+        "Ctrl+F2",
+    )
+    .when(doc, "Segnalibro successivo", Action::NextBookmark, "F2")
+    .when(
+        doc,
+        "Segnalibro precedente",
+        Action::PreviousBookmark,
+        "Shift+F2",
+    )
+    .when(
+        doc,
+        "Rimuovi tutti i segnalibri",
+        Action::ClearBookmarks,
+        "",
+    )
+    .sep()
     .icon(
         "Palette comandi…",
         Action::Palette,
@@ -827,7 +1210,14 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
 }
 
 const LEFT_TABS: [&str; 4] = ["File", "Struttura", "Plugin", "Cerca nei file"];
-const BOTTOM_TABS: [&str; 5] = ["Build", "Terminale", "Anteprima", "Appunti", "Dati (CSV)"];
+/// Scheda inferiore: `(indice, nome)`. L'indice 2 resta libero (era Anteprima,
+/// ora nel pannello a destra) per non rinumerare le schede salvate.
+const BOTTOM_TABS: [(usize, &str); 4] = [
+    (0, "Build"),
+    (1, "Terminale"),
+    (3, "Appunti"),
+    (4, "Dati (CSV)"),
+];
 
 fn view_menu(ctx: &Context) -> Vec<Entry> {
     let mut left = Builder::new();
@@ -857,7 +1247,7 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
             ctx.bottom_open,
         )
         .sep();
-    for (index, name) in BOTTOM_TABS.iter().enumerate() {
+    for (index, name) in BOTTOM_TABS {
         let shortcut = match index {
             1 => "Ctrl+Shift+`",
             _ => "",
@@ -903,6 +1293,25 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
     .sep()
     .sub("Pannello laterale", left.build())
     .sub("Pannello inferiore", bottom.build())
+    .check(
+        "Pannello anteprima (a destra)",
+        Action::ToggleRightPanel,
+        "",
+        ctx.right_open,
+    )
+    .sep()
+    .when(
+        ctx.has_doc,
+        "Pannello caratteri",
+        Action::CharacterPanel,
+        "",
+    )
+    .when(
+        ctx.has_doc && ctx.mode == HighlightMode::Latex,
+        "Riferimenti LaTeX globali",
+        Action::GlobalLatexReferences,
+        "",
+    )
     .sep()
     .item("Aumenta zoom", Action::ZoomIn, "Ctrl++")
     .item("Riduci zoom", Action::ZoomOut, "Ctrl+-")
@@ -938,6 +1347,10 @@ pub fn language_label(mode: HighlightMode) -> &'static str {
     }
 }
 
+fn markup_available(mode: HighlightMode, style: Markup) -> bool {
+    style.delimiters(mode).is_some()
+}
+
 /// Prefisso di commento di riga per la modalità; `None` se non esiste.
 #[must_use]
 pub fn comment_prefix(mode: HighlightMode) -> Option<&'static str> {
@@ -970,20 +1383,202 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
         );
     }
     let mut b = Builder::new();
-    b.sub(
-        &format!("Linguaggio: {}", language_label(ctx.mode)),
-        languages_menu.build(),
-    )
-    .push(
-        "Sola lettura",
-        Action::ToggleReadOnly,
+    b.check(
+        "Rientro automatico",
+        Action::ToggleAutoIndent,
         "",
-        Some(ctx.read_only),
-        doc,
-        None,
+        ctx.auto_indent,
     )
+    .check(
+        "Auto-indenta su incolla",
+        Action::ToggleAutoIndentPaste,
+        "",
+        ctx.auto_indent_paste,
+    )
+    .check(
+        "Chiusura automatica parentesi/virgolette",
+        Action::ToggleAutoClose,
+        "",
+        ctx.auto_close,
+    )
+    .sep();
+    let mut endings = Builder::new();
+    for choice in [
+        LineEndingChoice::Lf,
+        LineEndingChoice::Crlf,
+        LineEndingChoice::Cr,
+    ] {
+        let selected = match choice {
+            LineEndingChoice::Lf => ctx.eol == "LF",
+            LineEndingChoice::Crlf => ctx.eol == "CRLF",
+            LineEndingChoice::Cr => ctx.eol == "CR",
+        };
+        endings.radio(
+            choice.label(),
+            Action::SetLineEnding(choice),
+            "",
+            selected,
+            true,
+        );
+    }
+    b.sub("Fine riga", endings.build())
+        .check("Scrivi BOM Unicode", Action::ToggleBom, "", ctx.bom)
+        .sep();
+    let mut encodings = Builder::new();
+    for (index, choice) in [
+        EncodingChoice::Utf8,
+        EncodingChoice::Utf8Bom,
+        EncodingChoice::Utf16Le,
+        EncodingChoice::Utf16Be,
+        EncodingChoice::Latin1,
+        EncodingChoice::Latin15,
+        EncodingChoice::Windows1252,
+        EncodingChoice::Gb2312,
+        EncodingChoice::Gbk,
+        EncodingChoice::Big5,
+        EncodingChoice::Koi8R,
+        EncodingChoice::Ascii,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if matches!(index, 4 | 8 | 11) {
+            encodings.sep();
+        }
+        encodings.radio(
+            choice.label(),
+            Action::SetEncoding(choice),
+            "",
+            ctx.encoding == choice.label(),
+            true,
+        );
+    }
+    b.sub("Codifica", encodings.build()).sep();
+    let mut indent = Builder::new();
+    indent
+        .radio(
+            "Tab size (Tab)",
+            Action::SetIndentTabs(true),
+            "",
+            ctx.use_tabs,
+            true,
+        )
+        .radio(
+            "Usa spazi invece di tab",
+            Action::SetIndentTabs(false),
+            "",
+            !ctx.use_tabs,
+            true,
+        )
+        .sep()
+        .item("Larghezza rientro…", Action::IndentWidth, "");
+    b.sub("Tipo di rientro", indent.build())
+        .sep()
+        .sub(
+            &format!("Linguaggio: {}", language_label(ctx.mode)),
+            languages_menu.build(),
+        )
+        .push(
+            "Sola lettura",
+            Action::ToggleReadOnly,
+            "",
+            Some(ctx.read_only),
+            doc,
+            None,
+        )
+        .sep()
+        .when(doc, "Conteggio parole", Action::WordCount, "")
+        .when(doc, "Frequenza parole…", Action::WordFrequency, "")
+        .when(doc, "Obiettivo di scrittura…", Action::WritingGoal, "")
+        .sep()
+        .when(doc, "Clona documento", Action::CloneDocument, "")
+        .when(doc, "Attività (Markdown)", Action::ToggleTask, "")
+        .sep()
+        .when(
+            doc,
+            "Inserisci/aggiorna indice Markdown",
+            Action::MarkdownToc,
+            "",
+        )
+        .when(
+            doc,
+            "Inserisci wikilink Markdown…",
+            Action::MarkdownWikilink,
+            "",
+        )
+        .when(
+            doc,
+            "Mostra backlink Markdown",
+            Action::MarkdownBacklinks,
+            "",
+        )
+        .sep()
+        .when(doc, "Rimuovi marcatori", Action::RemoveMarkers, "")
+        .when(
+            doc,
+            "Rimuovi indicatori di errore",
+            Action::RemoveErrors,
+            "",
+        );
+    b.build()
+}
+
+/// Menu Strumenti: utilità di NotePadPQ (`_build_menu_tools`).
+fn tools_menu(ctx: &Context) -> Vec<Entry> {
+    let doc = ctx.has_doc;
+    let writable = doc && !ctx.read_only;
+    let mut b = Builder::new();
+    b.when(
+        writable,
+        "Inizia registrazione macro",
+        Action::ToolsMacroRecord,
+        "",
+    )
+    .when(
+        writable,
+        "Ferma registrazione macro",
+        Action::ToolsMacroStop,
+        "",
+    )
+    .when(doc, "Esegui macro", Action::ToolsMacroPlay, "")
+    .when(doc, "Esegui macro N volte…", Action::ToolsMacroPlayN, "")
+    .when(doc, "Salva macro…", Action::ToolsMacroSave, "")
+    .when(doc, "Carica macro…", Action::ToolsMacroLoad, "")
     .sep()
-    .when(doc, "Conteggio parole", Action::WordCount, "");
+    .when(doc, "Sessioni nominate…", Action::ToolsSessionManager, "")
+    .when(doc, "Confronta file…", Action::ToolsCompareFiles, "")
+    .when(writable, "Selettore colore…", Action::ToolsColorPicker, "")
+    .when(
+        doc,
+        "Tester espressioni regolari…",
+        Action::ToolsRegexTester,
+        "",
+    )
+    .when(
+        doc,
+        "Convertitore numerico…",
+        Action::ToolsNumberConverter,
+        "",
+    )
+    .when(
+        writable,
+        "Statistiche colonna",
+        Action::ToolsColumnStats,
+        "Ctrl+Alt+S",
+    )
+    .when(
+        writable,
+        "Genera testo segnaposto (Lorem Ipsum)…",
+        Action::ToolsLoremIpsum,
+        "",
+    )
+    .when(writable, "Converti testo…", Action::ToolsTextConverter, "")
+    .sep()
+    .item("Ricarica configurazione", Action::ToolsReloadConfig, "")
+    .sep()
+    .item("Preferenze…", Action::Preferences, "Ctrl+Alt+P")
+    .sep()
+    .when(doc, "Apri terminale qui", Action::ToolsOpenTerminal, "");
     b.build()
 }
 
@@ -1692,6 +2287,14 @@ mod tests {
             left_tab: 0,
             bottom_open: false,
             bottom_tab: 0,
+            right_open: false,
+            auto_indent: true,
+            auto_indent_paste: false,
+            auto_close: true,
+            eol: "LF",
+            bom: false,
+            encoding: "UTF-8",
+            use_tabs: false,
             build_engine: "latexmk".to_string(),
             recent: vec![PathBuf::from("/tmp/a.tex")],
             tabs: Vec::new(),

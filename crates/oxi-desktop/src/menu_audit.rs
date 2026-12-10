@@ -301,6 +301,10 @@ struct Before {
     dark: bool,
     left_open: bool,
     bottom_open: bool,
+    right_open: bool,
+    auto_indent: bool,
+    auto_indent_paste: bool,
+    auto_close: bool,
     read_only: bool,
 }
 
@@ -322,6 +326,10 @@ impl Before {
             dark: state.settings.is_dark(),
             left_open: state.panels.left_open,
             bottom_open: state.panels.bottom_open,
+            right_open: state.panels.right_open,
+            auto_indent: state.settings.auto_indent(),
+            auto_indent_paste: state.settings.auto_indent_paste(),
+            auto_close: state.settings.auto_close(),
             read_only: state.active_editor().is_some_and(Editor::is_read_only),
         }
     }
@@ -396,6 +404,124 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             } else {
                 select_all(state);
             }
+        }
+        Action::SortLinesDialog | Action::RemoveEveryNthDialog => {
+            set_text(state, LINES);
+            select_all(state);
+        }
+        Action::ToolsColumnStats => {
+            set_text(state, "1\n2\n3\n");
+            select_all(state);
+        }
+        Action::ToolsTextConverter => {
+            set_text(state, "hello");
+            select_all(state);
+        }
+        Action::ToolsMacroPlay | Action::ToolsMacroPlayN => {
+            set_text(state, "");
+            select(state, 0, 0);
+            state.macro_steps = vec![MacroStep {
+                key: "text:x".to_string(),
+                shift: false,
+                ctrl: false,
+            }];
+        }
+        Action::ToolsMacroStop => state.macro_recording = true,
+        Action::ToolsMacroSave => {
+            state.macro_steps = vec![MacroStep {
+                key: "text:x".to_string(),
+                shift: false,
+                ctrl: false,
+            }];
+        }
+        Action::ToolsMacroLoad => {
+            let path = macro_path();
+            if let Some(parent) = path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::write(&path, r#"[{"key":"text:y","shift":false,"ctrl":false}]"#);
+        }
+        Action::ToolsCompareFiles => {
+            OPEN_REPLY.with(|r| *r.borrow_mut() = vec![env.file("extra.txt")]);
+        }
+        Action::OpenSelectedFile => {
+            set_text(state, "extra.txt");
+            select(state, 0, 9);
+        }
+        Action::DiffSaved => {
+            set_text(state, "% modifica\n");
+        }
+        Action::DeleteSelection => {
+            set_text(state, "abc");
+            select(state, 0, 1);
+        }
+        Action::Markup(_) => {
+            set_text(state, "ciao");
+            select_all(state);
+        }
+        Action::WrapEnvironment => {
+            set_text(state, "ciao");
+            select_all(state);
+        }
+        Action::InsertLineBreak => {
+            set_text(state, "ab");
+            select(state, 1, 1);
+        }
+        Action::ToggleTask => {
+            set_text(state, "- [ ] fare");
+            select(state, 4, 4);
+        }
+        Action::WordFrequency => {
+            set_text(state, "uno due uno");
+            select_all(state);
+        }
+        Action::MarkdownToc => {
+            set_text(state, "# Uno\n## Due\n\ntesto\n");
+            select(state, 0, 0);
+        }
+        Action::MarkdownWikilink => {
+            OPEN_REPLY.with(|r| *r.borrow_mut() = vec![env.file("note.md")]);
+            set_text(state, "");
+            select(state, 0, 0);
+        }
+        Action::MarkdownBacklinks => {
+            let _ = fs::write(env.file("link.md"), "Vedi [[doc]]\n");
+        }
+        Action::RemoveMarkers => {
+            state.find_matches = vec![(0, 3)];
+            state.find_index = 0;
+        }
+        Action::RemoveErrors => {
+            state.build_output = "errore\n".to_string();
+        }
+        Action::SetEncoding(choice) => {
+            let sample = match choice {
+                menu::EncodingChoice::Latin1 => "Ciao è",
+                menu::EncodingChoice::Latin15 | menu::EncodingChoice::Windows1252 => "Ciao €",
+                menu::EncodingChoice::Gb2312
+                | menu::EncodingChoice::Gbk
+                | menu::EncodingChoice::Big5 => "Ciao 中",
+                menu::EncodingChoice::Koi8R => "Ciao Ж",
+                _ => "Ciao",
+            };
+            set_text(state, sample);
+            select_all(state);
+        }
+        Action::ToggleBookmark => {
+            set_text(state, TEX);
+            select(state, 0, 0);
+        }
+        Action::NextBookmark | Action::PreviousBookmark | Action::ClearBookmarks => {
+            set_text(state, TEX);
+            let tab = state.active().unwrap();
+            state.bookmarks.insert(tab, BTreeSet::from([2, 4]));
+            let line = if matches!(action, Action::NextBookmark) {
+                0
+            } else {
+                5
+            };
+            let at = textops::offset_of_line(TEX, line + 1, 1);
+            select(state, at, at);
         }
         Action::Case(_) => {
             set_text(state, "ciao MONDO bello");
@@ -739,6 +865,21 @@ fn check(
             } else {
                 (0, LINES.len())
             };
+            if *op == LineOp::SortRandom {
+                // `random.shuffle` può lasciare l'ordine invariato: nessun
+                // edit, ma il documento deve restare intatto. Non ricalcolare
+                // l'edit: sarebbe un secondo shuffle diverso da quello applicato.
+                if now == LINES {
+                    return Ok("sort casuale: ordine invariato".into());
+                }
+                let mut original: Vec<&str> = LINES.split('\n').collect();
+                let mut shuffled: Vec<&str> = now.split('\n').collect();
+                original.sort_unstable();
+                shuffled.sort_unstable();
+                ensure!(original == shuffled, "non è una permutazione");
+                ensure!(undo_once(state) == LINES, "non annullabile in un passo");
+                return Ok("sort casuale: permutazione".into());
+            }
             let edit = textops::line_op(LINES, sel, *op, state.settings.tab_width()).unwrap();
             let expected = format!(
                 "{}{}{}",
@@ -749,6 +890,298 @@ fn check(
             ensure!(now == expected, "atteso {expected:?}, ottenuto {now:?}");
             ensure!(now != LINES, "nessun cambiamento");
             ensure!(undo_once(state) == LINES, "non annullabile in un passo");
+        }
+        Action::SortLinesDialog => {
+            ensure!(state.sort_dialog, "dialogo non aperto");
+            for choice in SORT_CHOICES {
+                set_text(state, LINES);
+                select_all(state);
+                let _ = update(state, Msg::SortPick(choice));
+                let _ = update(state, Msg::SortSubmit);
+                ensure!(!state.sort_dialog, "dialogo non chiuso");
+                let now = text(state);
+                ensure!(
+                    now != LINES,
+                    "criterio {}: nessun cambiamento",
+                    choice.label()
+                );
+                if choice != SortChoice::Random {
+                    let edit = textops::line_op(
+                        LINES,
+                        (0, LINES.len()),
+                        choice.op(),
+                        state.settings.tab_width(),
+                    )
+                    .unwrap();
+                    let expected = format!(
+                        "{}{}{}",
+                        &LINES[..edit.start],
+                        edit.text,
+                        &LINES[edit.end..]
+                    );
+                    ensure!(
+                        now == expected,
+                        "criterio {}: atteso {expected:?}",
+                        choice.label()
+                    );
+                }
+            }
+        }
+        Action::RemoveEveryNthDialog => {
+            ensure!(state.prompt.is_some(), "richiesta non aperta");
+            let n = 2;
+            let _ = update(state, Msg::PromptInput(n.to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            ensure!(state.prompt.is_none(), "richiesta non chiusa");
+            let edit = textops::line_op(
+                LINES,
+                (0, LINES.len()),
+                LineOp::RemoveEveryNth(n),
+                state.settings.tab_width(),
+            )
+            .unwrap();
+            let expected = format!(
+                "{}{}{}",
+                &LINES[..edit.start],
+                edit.text,
+                &LINES[edit.end..]
+            );
+            ensure!(text(state) == expected, "ogni N-esima non applicata");
+            ensure!(undo_once(state) == LINES, "non annullabile in un passo");
+        }
+        Action::ToolsColorPicker => {
+            ensure!(state.prompt.is_some(), "richiesta colore non aperta");
+            let _ = update(state, Msg::PromptInput("#abc".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            ensure!(state.prompt.is_none(), "richiesta non chiusa");
+            ensure!(
+                text(state).contains("#AABBCC"),
+                "colore non inserito: {:?}",
+                text(state)
+            );
+            ensure!(undo_once(state) == TEX, "non annullabile in un passo");
+        }
+        Action::ToolsRegexTester => {
+            ensure!(state.prompt.is_some(), "tester non aperto");
+            let _ = update(state, Msg::PromptInput(r"\bfoo\b".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            let (title, body) = state.info.clone().ok_or("nessun risultato")?;
+            ensure!(title.contains("espressioni regolari"), "{title}");
+            ensure!(body.contains("2 corrispondenze"), "{body}");
+        }
+        Action::ToolsNumberConverter => {
+            ensure!(state.prompt.is_some(), "convertitore non aperto");
+            let _ = update(state, Msg::PromptInput("255".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            let (_, body) = state.info.clone().ok_or("nessun risultato")?;
+            ensure!(
+                body.contains("0xff") && body.contains("0b11111111"),
+                "{body}"
+            );
+        }
+        Action::ToolsColumnStats => {
+            let (_, body) = state.info.clone().ok_or("nessun risultato")?;
+            ensure!(body.contains("Numeri: 3"), "{body}");
+            ensure!(body.contains("Media: 2.000000"), "{body}");
+            ensure!(body.contains("Mediana: 2.000000"), "{body}");
+        }
+        Action::ToolsLoremIpsum => {
+            ensure!(state.prompt.is_some(), "generatore non aperto");
+            let _ = update(state, Msg::PromptInput("2".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            let now = text(state);
+            ensure!(
+                now.matches("Lorem ipsum").count() >= 2,
+                "testo non generato: {now:?}"
+            );
+            ensure!(undo_once(state) == TEX, "non annullabile in un passo");
+        }
+        Action::ToolsTextConverter => {
+            ensure!(state.chooser.is_some(), "elenco conversioni non aperto");
+            let _ = update(state, Msg::ChooserPick(0));
+            ensure!(state.chooser.is_none(), "elenco non chiuso");
+            ensure!(text(state) == "uryyb", "ROT13 errato: {:?}", text(state));
+            ensure!(undo_once(state) == "hello", "non annullabile in un passo");
+        }
+        Action::ToolsReloadConfig => {
+            ensure!(
+                state.status.contains("Configurazione ricaricata"),
+                "{:?}",
+                state.status
+            );
+        }
+        Action::ToolsOpenTerminal => {
+            ensure!(
+                state.panels.bottom_open && state.panels.bottom_tab == 1,
+                "terminale non aperto"
+            );
+        }
+        Action::ToolsMacroRecord => {
+            ensure!(state.macro_recording, "registrazione non avviata");
+        }
+        Action::ToolsMacroStop => {
+            ensure!(!state.macro_recording, "registrazione non fermata");
+            ensure!(
+                state.status.contains("Registrazione fermata"),
+                "{:?}",
+                state.status
+            );
+        }
+        Action::ToolsMacroPlay => {
+            ensure!(text(state) == "x", "macro non eseguita: {:?}", text(state));
+        }
+        Action::ToolsMacroPlayN => {
+            ensure!(state.prompt.is_some(), "richiesta N non aperta");
+            let _ = update(state, Msg::PromptInput("3".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            ensure!(text(state) == "xxx", "macro N volte: {:?}", text(state));
+        }
+        Action::ToolsMacroSave => {
+            let path = macro_path();
+            let saved = fs::read_to_string(&path).unwrap_or_default();
+            ensure!(
+                saved.contains("text:x"),
+                "macro non salvata in {}",
+                path.display()
+            );
+        }
+        Action::ToolsMacroLoad => {
+            ensure!(
+                state.macro_steps.len() == 1 && state.macro_steps[0].key == "text:y",
+                "macro non caricata: {:?}",
+                state.macro_steps
+            );
+        }
+        Action::ToolsCompareFiles => {
+            let (title, body) = state.info.clone().ok_or("nessun confronto")?;
+            ensure!(title.contains("Confronto"), "{title}");
+            ensure!(body.contains("extra"), "diff vuoto: {body}");
+        }
+        Action::ToolsSessionManager => {
+            ensure!(state.chooser.is_some(), "elenco sessioni non aperto");
+            let _ = update(state, Msg::ChooserPick(0));
+            ensure!(state.prompt.is_some(), "richiesta nome non aperta");
+            let _ = update(state, Msg::PromptInput("audit".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            let path = sessions_dir().join("audit.json");
+            ensure!(path.is_file(), "sessione non salvata in {}", path.display());
+            let task = run_action(state, Action::ToolsSessionManager);
+            drive(state, task, rt);
+            let _ = update(state, Msg::ChooserPick(1));
+            ensure!(
+                state.status.contains("Sessione caricata"),
+                "sessione non caricata: {:?}",
+                state.status
+            );
+            ensure!(tab_count(state) >= 1, "nessun tab dopo il caricamento");
+        }
+        Action::OpenSelectedFile => {
+            ensure!(
+                state.active() == tab_of(state, &env.file("extra.txt")),
+                "file selezionato non aperto"
+            );
+        }
+        Action::DiffSaved => {
+            let (title, body) = state.info.clone().ok_or("nessun confronto")?;
+            ensure!(title.contains("Confronto"), "{title}");
+            ensure!(body.contains("modifica"), "diff vuoto: {body}");
+        }
+        Action::FileProperties => {
+            let (title, body) = state.info.clone().ok_or("nessuna proprietà")?;
+            ensure!(title.contains("Proprietà"), "{title}");
+            ensure!(body.contains("Codifica: UTF-8"), "{body}");
+            ensure!(body.contains("Fine riga: LF"), "{body}");
+        }
+        Action::CloneDocument => {
+            ensure!(tab_count(state) == before.tabs + 1, "nessun tab nuovo");
+            ensure!(text(state) == before.text, "contenuto diverso");
+            ensure!(
+                modified(state, state.active().unwrap()),
+                "copia non modificata"
+            );
+        }
+        Action::DeleteSelection => {
+            ensure!(
+                text(state) == "bc",
+                "selezione non cancellata: {:?}",
+                text(state)
+            );
+            ensure!(undo_once(state) == "abc", "non annullabile in un passo");
+        }
+        Action::Markup(style) => {
+            let expected = match style {
+                menu::Markup::Bold => "\\textbf{ciao}",
+                menu::Markup::Italic => "\\textit{ciao}",
+                menu::Markup::Strike => "\\sout{ciao}",
+            };
+            ensure!(text(state) == expected, "ottenuto {:?}", text(state));
+            ensure!(undo_once(state) == "ciao", "non annullabile in un passo");
+        }
+        Action::WrapEnvironment => {
+            ensure!(state.prompt.is_some(), "richiesta ambiente non aperta");
+            let _ = update(state, Msg::PromptInput("center".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            let now = text(state);
+            ensure!(
+                now.contains("\\begin{center}")
+                    && now.contains("\\end{center}")
+                    && now.contains("ciao"),
+                "ambiente non inserito: {now:?}"
+            );
+        }
+        Action::InsertLineBreak => {
+            ensure!(text(state) == "a\nb", "a capo errato: {:?}", text(state));
+            ensure!(undo_once(state) == "ab", "non annullabile in un passo");
+        }
+        Action::ToggleTask => {
+            ensure!(
+                text(state) == "- [x] fare",
+                "attività non toggled: {:?}",
+                text(state)
+            );
+            ensure!(
+                undo_once(state) == "- [ ] fare",
+                "non annullabile in un passo"
+            );
+        }
+        Action::WordFrequency => {
+            let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
+            ensure!(
+                body.contains("uno") && body.contains("Parole totali: 3"),
+                "{body}"
+            );
+        }
+        Action::WritingGoal => {
+            ensure!(state.prompt.is_some(), "richiesta obiettivo non aperta");
+            let _ = update(state, Msg::PromptInput("100".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            ensure!(state.writing_goal == 100, "obiettivo non impostato");
+            ensure!(state.status.contains("/100"), "{:?}", state.status);
+        }
+        Action::MarkdownToc => {
+            let now = text(state);
+            ensure!(now.contains("<!-- TOC -->"), "TOC non inserito: {now:?}");
+            ensure!(now.contains("- [Uno](#uno)"), "titolo mancante: {now:?}");
+        }
+        Action::MarkdownWikilink => {
+            ensure!(
+                text(state).contains("[[note]]"),
+                "wikilink non inserito: {:?}",
+                text(state)
+            );
+        }
+        Action::MarkdownBacklinks => {
+            let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
+            ensure!(body.contains("link.md"), "backlink non trovati: {body}");
+        }
+        Action::RemoveMarkers => {
+            ensure!(state.find_matches.is_empty(), "marcatori non rimossi");
+        }
+        Action::RemoveErrors => {
+            ensure!(
+                state.build_diagnostics.is_empty() && state.build_output.is_empty(),
+                "indicatori non rimossi"
+            );
         }
         Action::Case(case) => {
             let expected = match case {
@@ -1014,6 +1447,9 @@ fn check(
                 "scheda non attiva"
             );
         }
+        Action::ToggleRightPanel => {
+            ensure!(state.panels.right_open != before.right_open, "invariato")
+        }
         Action::SetLanguage(mode) => {
             ensure!(
                 state.active_editor().unwrap().highlight_mode() == *mode,
@@ -1035,6 +1471,115 @@ fn check(
             editor.handle(EditorMsg::Key(oxi_editor::KeyInput::text("z")));
             ensure!(text(state) == before.text, "si scrive in sola lettura");
         }
+        Action::ToggleAutoIndent => {
+            ensure!(
+                state.settings.auto_indent() != before.auto_indent,
+                "rientro automatico invariato"
+            );
+        }
+        Action::ToggleAutoIndentPaste => {
+            ensure!(
+                state.settings.auto_indent_paste() != before.auto_indent_paste,
+                "auto-indent su incolla invariato"
+            );
+        }
+        Action::ToggleAutoClose => {
+            ensure!(
+                state.settings.auto_close() != before.auto_close,
+                "chiusura automatica invariata"
+            );
+        }
+        Action::SetLineEnding(choice) => {
+            let now = text(state);
+            let ok = match choice {
+                menu::LineEndingChoice::Lf => !now.contains('\r'),
+                menu::LineEndingChoice::Crlf => {
+                    now.contains("\r\n") && !now.replace("\r\n", "").contains('\r')
+                }
+                menu::LineEndingChoice::Cr => now.contains('\r') && !now.contains("\r\n"),
+            };
+            ensure!(ok, "fine riga {:?} non applicato", choice);
+            ensure!(undo_once(state) == TEX, "non annullabile in un passo");
+        }
+        Action::ToggleBom => {
+            let tab = state.active().ok_or("nessun documento")?;
+            let detection = state.detections.get(&tab).ok_or("nessun rilevamento")?;
+            ensure!(detection.bom.is_some(), "BOM non attivato");
+        }
+        Action::SetEncoding(choice) => {
+            let tab = state.active().ok_or("nessun documento")?;
+            ensure!(
+                state.encodings.get(&tab) == Some(choice),
+                "codifica non impostata"
+            );
+            let task = run_action(state, Action::Save);
+            drive(state, task, rt);
+            let bytes = fs::read(env.file("doc.tex")).map_err(|error| error.to_string())?;
+            let ok = match choice {
+                menu::EncodingChoice::Utf8 => bytes == "Ciao".as_bytes(),
+                menu::EncodingChoice::Utf8Bom => {
+                    bytes.starts_with(&[0xEF, 0xBB, 0xBF]) && &bytes[3..] == b"Ciao"
+                }
+                menu::EncodingChoice::Utf16Le => bytes.starts_with(&[0xFF, 0xFE]),
+                menu::EncodingChoice::Utf16Be => bytes.starts_with(&[0xFE, 0xFF]),
+                menu::EncodingChoice::Latin1 => bytes.ends_with(&[0xE8]),
+                menu::EncodingChoice::Latin15 => bytes.ends_with(&[0xA4]),
+                menu::EncodingChoice::Windows1252 => bytes.ends_with(&[0x80]),
+                menu::EncodingChoice::Gb2312 | menu::EncodingChoice::Gbk => {
+                    bytes.ends_with(&[0xD6, 0xD0])
+                }
+                menu::EncodingChoice::Big5 => bytes.ends_with(&[0xA4, 0xA4]),
+                menu::EncodingChoice::Koi8R => bytes.ends_with(&[0xF6]),
+                menu::EncodingChoice::Ascii => bytes == "Ciao".as_bytes(),
+            };
+            ensure!(ok, "salvataggio {:?}: {:02x?}", choice, bytes);
+        }
+        Action::SetIndentTabs(use_tabs) => {
+            ensure!(
+                state.settings.use_tabs() == *use_tabs,
+                "tipo di rientro non impostato"
+            );
+        }
+        Action::IndentWidth => {
+            ensure!(state.prompt.is_some(), "richiesta larghezza non aperta");
+            let _ = update(state, Msg::PromptInput("8".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            ensure!(state.settings.tab_width() == 8, "larghezza non impostata");
+        }
+        Action::ToggleBookmark => {
+            let tab = state.active().ok_or("nessun documento")?;
+            ensure!(
+                state
+                    .bookmarks
+                    .get(&tab)
+                    .is_some_and(|marks| marks.contains(&0)),
+                "segnalibro non aggiunto"
+            );
+        }
+        Action::NextBookmark => {
+            let line = state.active_editor().unwrap().cursor_position().0;
+            ensure!(line == 2, "segnalibro successivo: riga {line}");
+        }
+        Action::PreviousBookmark => {
+            let line = state.active_editor().unwrap().cursor_position().0;
+            ensure!(line == 4, "segnalibro precedente: riga {line}");
+        }
+        Action::ClearBookmarks => {
+            let tab = state.active().ok_or("nessun documento")?;
+            ensure!(
+                state.bookmarks.get(&tab).is_none_or(BTreeSet::is_empty),
+                "segnalibri non rimossi"
+            );
+        }
+        Action::CharacterPanel => {
+            let (title, body) = state.info.clone().ok_or("nessun riquadro")?;
+            ensure!(title.contains("caratteri"), "{title}");
+            ensure!(body.contains("Code point: U+"), "{body}");
+        }
+        Action::GlobalLatexReferences => {
+            let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
+            ensure!(body.contains("sec:uno"), "{body}");
+        }
         Action::WordCount => {
             let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
             let words = before.text.split_whitespace().count();
@@ -1050,10 +1595,7 @@ fn check(
             ensure!(state.settings.build_engine() == *engine, "motore invariato")
         }
         Action::Preview => {
-            ensure!(
-                state.panels.bottom_open && state.panels.bottom_tab == 2,
-                "pannello non aperto"
-            );
+            ensure!(state.panels.right_open, "pannello anteprima non aperto");
             let tab = state.active().unwrap();
             let shown =
                 state.pdf_previews.contains_key(&tab) || state.markdown_cache.contains_key(&tab);
@@ -1286,8 +1828,15 @@ fn every_shortcut_reaches_its_item() {
                 "space" => keyboard::Key::Named(Named::Space),
                 f if f.starts_with('f') && f.len() > 1 => keyboard::Key::Named(match f {
                     "f1" => Named::F1,
+                    "f2" => Named::F2,
                     "f3" => Named::F3,
+                    "f4" => Named::F4,
+                    "f5" => Named::F5,
+                    "f6" => Named::F6,
                     "f7" => Named::F7,
+                    "f8" => Named::F8,
+                    "f9" => Named::F9,
+                    "f11" => Named::F11,
                     "f12" => Named::F12,
                     other => panic!("tasto funzione non mappato nel test: {other}"),
                 }),
@@ -1505,7 +2054,7 @@ fn dropped_files_open() {
 
 /// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
 /// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
-const PARITY_OK_MIN: usize = 268;
+const PARITY_OK_MIN: usize = 338;
 
 fn notepadpq_leaves() -> Vec<String> {
     fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {

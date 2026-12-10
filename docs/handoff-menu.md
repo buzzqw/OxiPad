@@ -5,6 +5,37 @@
 > poi questo file, poi `docs/adr/0013-menu-nativo-oxipad.md` e
 > `docs/analisi/menu.md`.
 
+## Aggiornamento 2026-12-10 (sessione successiva)
+
+- **Parità: 338/464** (4 non applicabili, 122 mancanti). `PARITY_OK_MIN = 338`.
+- Fatto in questa sessione: pannello **anteprima a destra** ridimensionabile e
+  persistito (`Panels::right_open/right_width`); menu **Righe** completo con
+  dialoghi; menu **Strumenti** (macro, sessioni nominate, confronto file,
+  colore, regex, numeri, statistiche colonna, Lorem, converti testo, ricarica
+  configurazione, terminale); Documento (auto-rientro, auto-chiusura,
+  auto-indent su incolla, 12 codifiche verificate byte per byte, EOL, BOM,
+  clone, task Markdown, TOC, wikilink, backlink, frequenza parole, obiettivo,
+  tipo e larghezza del rientro, rimozione marcatori/errori); File (modelli
+  C/C++/JS/report, apri file selezionato, diff col salvato, proprietà); Testo
+  (grassetto/corsivo/barrato, avvolgi in ambiente, inserisci a capo); Cerca
+  (segnalibri); Visualizza (pannello caratteri, riferimenti LaTeX globali).
+- Il working tree è stato committato; il vecchio lavoro parziale in
+  `~/Progetti/oxipad-lavoro-parziale/` resta una base storica: le patch delle
+  aree già chiuse non servono più.
+- **Ancora aperte**: Compila/Run (Stop, profili, errori, pulizia aux, draft,
+  trigger, LSP definizione/riferimenti/riforma, strumenti progetto LaTeX);
+  Documento (spell check, tipografia, focus paragrafo, tipi di file non
+  supportati dal motore sintassi, tail -f, indent type/width); Visualizza
+  (spazi/EOL visibili, folding, minimappa hover, project manager, split view,
+  focus/typewriter/plain, git gutter/blame); File (stampa/PDF/esporta/page
+  setup, ripristina come); Testo (allinea/converti tabella, smart indent,
+  editor a colonne, wrap lines, formatta documento); Edit (multicursore);
+  LaTeX (citazione, BibTeX wizard/import, modifica tabelle, strumenti
+  progetto); Strumenti (editor scorciatoie); Aiuto (manuale, aggiornamenti,
+  PayPal).
+- **Latenza digitazione** non ancora misurata end-to-end: il benchmark P2
+  misura solo `update`. Da strumentare `view()` + rendering.
+
 ## 1. Obiettivo (richiesta esplicita del maintainer)
 
 OxiPad deve avere **tutte le 464 voci di menu di NotePadPQ 2.3.0**, ognuna

@@ -103,6 +103,19 @@ impl KeyInput {
     }
 }
 
+/// Coppia di chiusura per l'auto-chiusura (`None` se il carattere non apre).
+fn closing_for(open: char) -> Option<&'static str> {
+    match open {
+        '(' => Some(")"),
+        '[' => Some("]"),
+        '{' => Some("}"),
+        '"' => Some("\""),
+        '\'' => Some("'"),
+        '`' => Some("`"),
+        _ => None,
+    }
+}
+
 /// Messaggi del componente. L'applicazione li inoltra a
 /// [`Editor::update`] (o a [`Editor::handle`] senza iced).
 #[derive(Debug, Clone, PartialEq)]
@@ -181,6 +194,12 @@ pub struct Editor {
     read_only: bool,
     show_line_numbers: bool,
     keyboard_enabled: bool,
+    /// Invio mantiene il rientro della riga corrente.
+    auto_indent: bool,
+    /// Coppie `()[]{}""''` automatiche.
+    auto_close: bool,
+    /// Tab con tabulazione (true) o con spazi (false).
+    use_tabs: bool,
     #[cfg(feature = "highlight")]
     highlighter: RefCell<Highlighter>,
 }
@@ -223,6 +242,9 @@ impl Editor {
             read_only: false,
             show_line_numbers: true,
             keyboard_enabled: true,
+            auto_indent: true,
+            auto_close: true,
+            use_tabs: false,
             #[cfg(feature = "highlight")]
             highlighter: RefCell::new(Highlighter::new(HighlightMode::Plain)),
         };
@@ -306,6 +328,30 @@ impl Editor {
 
     pub fn keyboard_enabled(&self) -> bool {
         self.keyboard_enabled
+    }
+
+    pub fn set_auto_indent(&mut self, enabled: bool) {
+        self.auto_indent = enabled;
+    }
+
+    pub fn auto_indent(&self) -> bool {
+        self.auto_indent
+    }
+
+    pub fn set_auto_close(&mut self, enabled: bool) {
+        self.auto_close = enabled;
+    }
+
+    pub fn auto_close(&self) -> bool {
+        self.auto_close
+    }
+
+    pub fn set_use_tabs(&mut self, use_tabs: bool) {
+        self.use_tabs = use_tabs;
+    }
+
+    pub fn use_tabs(&self) -> bool {
+        self.use_tabs
     }
 
     pub fn set_show_line_numbers(&mut self, show: bool) {
@@ -736,13 +782,68 @@ impl Editor {
             },
             Key::Text(text) => {
                 let text: String = text.chars().filter(|c| !c.is_control()).collect();
-                !text.is_empty() && self.insert(&text)
+                if text.is_empty() {
+                    return false;
+                }
+                if self.auto_close && text.chars().count() == 1 {
+                    let open = text.chars().next().unwrap_or_default();
+                    if matches!(open, ')' | ']' | '}') {
+                        let head = self.selection.head.0 as usize;
+                        if self.text[head..].starts_with(open) {
+                            let next = head + open.len_utf8();
+                            self.set_selection(Selection::caret(ByteOffset(next as u64)));
+                            return true;
+                        }
+                    }
+                    if let Some(close) = closing_for(open) {
+                        let (start, end) = self.selected_range();
+                        if start != end {
+                            let selected = self.text[start..end].to_string();
+                            return self.replace(start, end, &format!("{open}{selected}{close}"));
+                        }
+                        let head = self.selection.head.0 as usize;
+                        if self.text[head..].starts_with(close) {
+                            let next = head + close.len();
+                            self.set_selection(Selection::caret(ByteOffset(next as u64)));
+                            return true;
+                        }
+                        let previous = self.text[..head].chars().next_back();
+                        let quote = matches!(open, '"' | '\'' | '`');
+                        if quote && previous.is_some_and(char::is_alphanumeric) {
+                            return self.insert(&text);
+                        }
+                        if self.insert(&format!("{open}{close}")) {
+                            let caret = self.selection.head.0 as usize - close.len();
+                            self.set_selection(Selection::caret(ByteOffset(caret as u64)));
+                            return true;
+                        }
+                        return false;
+                    }
+                }
+                self.insert(&text)
             }
             Key::Enter => {
                 let eol = self.line_ending();
-                self.insert(eol)
+                if self.auto_indent {
+                    let head = self.selection.head.0 as usize;
+                    let line = self.line_of(head);
+                    let start = self.line_starts[line];
+                    let indent: String = self.text[start..head]
+                        .chars()
+                        .take_while(|c| *c == ' ' || *c == '\t')
+                        .collect();
+                    self.insert(&format!("{eol}{indent}"))
+                } else {
+                    self.insert(eol)
+                }
             }
-            Key::Tab => self.insert("\t"),
+            Key::Tab => {
+                if self.use_tabs {
+                    self.insert("\t")
+                } else {
+                    self.insert(&" ".repeat(self.metrics.tab_width.max(1)))
+                }
+            }
             Key::Backspace => {
                 let (start, end) = self.selected_range();
                 if start != end {

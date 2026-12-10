@@ -3662,6 +3662,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "similar",
  "tokio",
 ]
 

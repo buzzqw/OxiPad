@@ -414,3 +414,60 @@ fn word_wrap_breaks_on_spaces_instead_of_inside_words() {
     assert_eq!(editor.visible_segment_for_row(0, 0, 0, 6), "aaa");
     assert_eq!(editor.visual_row_content_end(0, 0), 3);
 }
+
+#[test]
+fn auto_chiusura_parentesi_e_virgolette() {
+    let mut e = Editor::from_text("");
+    typed(&mut e, "(");
+    assert_eq!(e.text(), "()");
+    assert_eq!(e.cursor(), at(1));
+    typed(&mut e, "x");
+    assert_eq!(e.text(), "(x)");
+    typed(&mut e, ")");
+    assert_eq!(e.text(), "(x)");
+    assert_eq!(e.cursor(), at(3));
+
+    let mut e = Editor::from_text("");
+    typed(&mut e, "\"");
+    assert_eq!(e.text(), "\"\"");
+    // Il secondo apice chiude, non ne apre un altro.
+    typed(&mut e, "\"");
+    assert_eq!(e.text(), "\"\"");
+
+    let mut e = Editor::from_text("");
+    e.set_auto_close(false);
+    typed(&mut e, "(");
+    assert_eq!(e.text(), "(");
+}
+
+#[test]
+fn auto_chiusura_avvolge_la_selezione() {
+    let mut e = Editor::from_text("ciao");
+    e.set_selection(Selection {
+        anchor: at(0),
+        head: at(4),
+    });
+    typed(&mut e, "[");
+    assert_eq!(e.text(), "[ciao]");
+}
+
+#[test]
+fn auto_rientro_su_invio() {
+    let mut e = Editor::from_text("    ciao");
+    key(&mut e, Key::End);
+    key(&mut e, Key::Enter);
+    assert_eq!(e.text(), "    ciao\n    ");
+    e.set_auto_indent(false);
+    key(&mut e, Key::Enter);
+    assert_eq!(e.text(), "    ciao\n    \n");
+}
+
+#[test]
+fn tab_usa_spazi_o_tabulazione_secondo_impostazione() {
+    let mut e = Editor::from_text("");
+    key(&mut e, Key::Tab);
+    assert_eq!(e.text(), "    ");
+    e.set_use_tabs(true);
+    key(&mut e, Key::Tab);
+    assert_eq!(e.text(), "    \t");
+}

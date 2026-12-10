@@ -105,6 +105,8 @@ pub const KEYS: &[KeySpec] = &[
     i("editor/tab_width", 4),
     b("editor/use_tabs", false),
     b("editor/auto_indent", true),
+    b("editor/auto_indent_paste", false),
+    b("editor/auto_close", true),
     b("editor/show_line_numbers", true),
     b("editor/show_fold_margin", true),
     b("editor/show_whitespace", false),
