@@ -568,6 +568,8 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
         }
         Action::MarkdownBacklinks => {
             let _ = fs::write(env.file("link.md"), "Vedi [[doc]]\n");
+            let _ = fs::write(env.file("falso.md"), "Vedi [[documento]]\n");
+            let _ = fs::write(env.file("altro.markdown"), "Vedi [[doc#sezione]]\n");
         }
         Action::RemoveMarkers => {
             state.find_matches = vec![(0, 3)];
@@ -1579,6 +1581,14 @@ fn check(
         Action::MarkdownBacklinks => {
             let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
             ensure!(body.contains("link.md"), "backlink non trovati: {body}");
+            ensure!(
+                body.contains("altro.markdown"),
+                "backlink in .markdown non trovato: {body}"
+            );
+            ensure!(
+                !body.contains("falso.md"),
+                "falso backlink [[documento]] per doc: {body}"
+            );
         }
         Action::RemoveMarkers => {
             ensure!(state.find_matches.is_empty(), "marcatori non rimossi");
@@ -2386,6 +2396,19 @@ fn check(
             ensure!(
                 state.active_editor().unwrap().highlight_mode() == *mode,
                 "linguaggio invariato"
+            );
+        }
+        Action::SetLanguageAuto => {
+            let expected = active_path(state)
+                .map_or(HighlightMode::Plain, |path| HighlightMode::for_path(&path));
+            ensure!(
+                state.active_editor().unwrap().highlight_mode() == expected,
+                "estensione non rilevata di nuovo"
+            );
+            ensure!(
+                state.status.contains("automatico"),
+                "esito non mostrato: {:?}",
+                state.status
             );
         }
         Action::NextLanguage => {
@@ -3782,5 +3805,226 @@ fn save_preserves_file_permissions() {
         .mode()
         & 0o777;
     assert_eq!(mode, 0o600, "permessi cambiati dal salvataggio");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// «Segui file» non deve sovrascrivere un buffer con modifiche non salvate
+/// (in NotePadPQ la ricarica avviene solo se l'editor non è modificato).
+#[test]
+fn follow_file_keeps_unsaved_changes() {
+    isolate_network();
+    let env = Env::new("segui-modificato");
+    let (mut state, mut rt) = fresh(&env, 1510, Doc::Tex);
+    let task = run_action(&mut state, Action::ToggleFollowFile);
+    drive(&mut state, task, &mut rt);
+    assert!(state.settings.follow_file(), "segui file non attivo");
+
+    set_text(&mut state, "modifica locale\n");
+    fs::write(env.file("doc.tex"), "versione remota\n").unwrap();
+    let _ = update(&mut state, Msg::Tick);
+    assert_eq!(
+        text(&state),
+        "modifica locale\n",
+        "le modifiche non salvate sono state sovrascritte"
+    );
+    assert!(
+        state.status.contains("modifiche non salvate"),
+        "esito non mostrato: {:?}",
+        state.status
+    );
+
+    // Dopo il salvataggio la ricarica riprende.
+    let task = run_action(&mut state, Action::Save);
+    drive(&mut state, task, &mut rt);
+    fs::write(env.file("doc.tex"), "versione remota dopo il salvataggio\n").unwrap();
+    let _ = update(&mut state, Msg::Tick);
+    assert_eq!(text(&state), "versione remota dopo il salvataggio\n");
+
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Dopo il salvataggio il diff Git deve essere ricalcolato: prima la cache
+/// della revisione restava ferma al contenuto precedente su disco.
+#[test]
+fn git_marks_refresh_after_save() {
+    isolate_network();
+    let env = Env::new("git-dopo-salvataggio");
+    let (mut state, mut rt) = fresh(&env, 1511, Doc::Tex);
+    if !state.settings.git_gutter() {
+        state.settings.toggle_git_gutter();
+    }
+    commit_docs(&env);
+    set_text(&mut state, &format!("{TEX}riga nuova\n"));
+    // Popola la cache mentre il disco contiene ancora la versione committata.
+    state.ensure_git();
+    assert!(
+        state.active_editor().unwrap().git_marks().is_empty(),
+        "diff già presente prima del salvataggio"
+    );
+
+    let task = run_action(&mut state, Action::Save);
+    drive(&mut state, task, &mut rt);
+    state.ensure_git();
+    assert!(
+        !state.active_editor().unwrap().git_marks().is_empty(),
+        "marcatori Git non aggiornati dopo il salvataggio"
+    );
+
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Lo zoom sincronizzato è una preferenza persistita (`view/split_sync_zoom`)
+/// e viene ripristinato quando si riapre la vista divisa.
+#[test]
+fn split_sync_zoom_survives_reopening() {
+    isolate_network();
+    let env = Env::new("split-zoom-persistito");
+    let (mut state, _) = fresh(&env, 1512, Doc::Tex);
+    let _ = run_action(&mut state, Action::SplitSideBySide);
+    let _ = run_action(&mut state, Action::ToggleSyncZoom);
+    assert!(state.split.as_ref().unwrap().sync_zoom);
+    assert!(state.settings.split_sync_zoom(), "preferenza non salvata");
+
+    let _ = run_action(&mut state, Action::CloseSplitView);
+    let _ = run_action(&mut state, Action::SplitSideBySide);
+    assert!(
+        state.split.as_ref().unwrap().sync_zoom,
+        "zoom sincronizzato perso riaprendo la vista"
+    );
+
+    let _ = run_action(&mut state, Action::ToggleSyncZoom);
+    assert!(
+        !state.settings.split_sync_zoom(),
+        "preferenza non aggiornata"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// «Automatico» deve ripristinare il tipo dedotto dall'estensione, come
+/// l'azione Auto di NotePadPQ (non un semplice ciclo di linguaggi).
+#[test]
+fn language_auto_restores_detection() {
+    isolate_network();
+    let env = Env::new("linguaggio-automatico");
+    let (mut state, _) = fresh(&env, 1515, Doc::Tex);
+    if let Some(editor) = state.active_editor_mut() {
+        editor.set_highlight_mode(HighlightMode::Markdown);
+    }
+    let _ = run_action(&mut state, Action::SetLanguageAuto);
+    assert_eq!(
+        state.active_editor().unwrap().highlight_mode(),
+        HighlightMode::Latex
+    );
+    assert!(state.status.contains("automatico"), "{:?}", state.status);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// F3 non deve riusare le occorrenze calcolate su un altro documento.
+#[test]
+fn find_next_ignores_matches_from_another_tab() {
+    isolate_network();
+    let env = Env::new("f3-altro-tab");
+    let (mut state, mut rt) = fresh(&env, 1513, Doc::Tex);
+    let at = text(&state).find("foo").expect("foo in doc.tex");
+    select(&mut state, at, at + 3);
+    let task = run_action(&mut state, Action::Find);
+    drive(&mut state, task, &mut rt);
+    assert_eq!(state.find_matches.len(), 2, "occorrenze di prova");
+
+    let other = tab_of(&state, &env.file("altro.txt")).expect("altro.txt");
+    let _ = update(&mut state, Msg::Tab(other));
+    assert_eq!(text(&state), TXT);
+
+    let task = run_action(&mut state, Action::FindNext);
+    drive(&mut state, task, &mut rt);
+    assert!(
+        state.find_matches.is_empty(),
+        "occorrenze del documento precedente ancora attive"
+    );
+    assert_eq!(selection(&state), (0, 0), "selezione spostata a caso");
+    assert!(
+        state.status.contains("non trovato"),
+        "esito non mostrato: {:?}",
+        state.status
+    );
+
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Scegliere «UTF-8 BOM» e poi togliere «Scrivi BOM Unicode» deve produrre
+/// un file senza BOM, e le proprietà non devono dire «UTF-8 BOM con BOM».
+#[test]
+fn bom_toggle_after_encoding_choice_updates_save() {
+    isolate_network();
+    let env = Env::new("bom-codifica");
+    let (mut state, mut rt) = fresh(&env, 1514, Doc::Tex);
+    let task = run_action(
+        &mut state,
+        Action::SetEncoding(menu::EncodingChoice::Utf8Bom),
+    );
+    drive(&mut state, task, &mut rt);
+    let task = run_action(&mut state, Action::FileProperties);
+    drive(&mut state, task, &mut rt);
+    let (_, body) = state.info.clone().expect("proprietà");
+    assert!(
+        body.contains("Codifica: UTF-8 con BOM"),
+        "proprietà: {body}"
+    );
+
+    let task = run_action(&mut state, Action::Save);
+    drive(&mut state, task, &mut rt);
+    let bytes = fs::read(env.file("doc.tex")).unwrap();
+    assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "BOM non scritto");
+
+    let task = run_action(&mut state, Action::ToggleBom);
+    drive(&mut state, task, &mut rt);
+    assert!(
+        state
+            .detections
+            .get(&state.active().unwrap())
+            .is_some_and(|detection| detection.bom.is_none()),
+        "BOM ancora attivo"
+    );
+    let task = run_action(&mut state, Action::Save);
+    drive(&mut state, task, &mut rt);
+    let bytes = fs::read(env.file("doc.tex")).unwrap();
+    assert!(
+        !bytes.starts_with(&[0xEF, 0xBB, 0xBF]),
+        "BOM ancora scritto dopo averlo disattivato"
+    );
+    assert_eq!(bytes, TEX.as_bytes());
+
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Gutter e blame devono caricarsi all'avvio e aprendo un file dal browser,
+/// non solo dopo un cambio di tab.
+#[test]
+fn git_blame_loads_at_startup_and_from_file_browser() {
+    isolate_network();
+    let env = Env::new("git-avvio");
+    env.reset_files();
+    commit_docs(&env);
+    let config = env.root.join("cfg-git-avvio");
+    let mut settings = AppSettings::load_from(config.join("settings.toml"), None);
+    settings.toggle_git_blame_inline();
+    let files = vec![env.file("doc.tex")];
+    let (mut state, task) = State::create(settings, None, files, false);
+    let mut rt = Runtime::default();
+    drive(&mut state, task, &mut rt);
+    assert_eq!(
+        state.active_editor().unwrap().blame_author(0),
+        Some("audit"),
+        "blame non caricato all'avvio"
+    );
+
+    let task = update(&mut state, Msg::FileBrowserOpen(env.file("note.md")));
+    drive(&mut state, task, &mut rt);
+    assert_eq!(
+        state.active_editor().unwrap().blame_author(0),
+        Some("audit"),
+        "blame non caricato dal file browser"
+    );
+
     let _ = fs::remove_dir_all(&env.root);
 }

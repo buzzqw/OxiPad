@@ -197,6 +197,19 @@ impl AppSettings {
         self.set("view/focus_mode", SettingValue::Bool(enabled))
     }
 
+    /// Sincronizzazione dello zoom tra i pannelli della vista divisa
+    /// (`view/split_sync_zoom`, come NotePadPQ).
+    pub fn split_sync_zoom(&self) -> bool {
+        self.file.get_bool("view/split_sync_zoom").unwrap_or(false)
+    }
+
+    pub fn set_split_sync_zoom(&mut self, enabled: bool) -> bool {
+        if enabled == self.split_sync_zoom() {
+            return false;
+        }
+        self.set("view/split_sync_zoom", SettingValue::Bool(enabled))
+    }
+
     pub fn git_gutter(&self) -> bool {
         self.file.get_bool("editor/git_gutter").unwrap_or(true)
     }

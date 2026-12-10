@@ -2192,6 +2192,10 @@ impl State {
         }
         self.refresh_outline();
         self.refresh_markdown();
+        // Anche apertura da riga di comando, file browser e recenti passano
+        // da qui: senza questo, gutter e blame restavano vuoti fino al primo
+        // cambio di tab.
+        self.ensure_git();
     }
 
     fn insert_empty_tab(&mut self) {
@@ -2455,6 +2459,7 @@ impl State {
         self.panel_of.insert(new_tab, 1);
         let mut split = SplitView::new(orientation, source_tab, new_tab, font);
         split.ratio = self.panels.split_ratio.clamp(20, 80);
+        split.sync_zoom = self.settings.split_sync_zoom();
         self.split = Some(split);
         self.panels.split_open = true;
         self.panels.split_top_bottom = orientation.top_bottom();
@@ -2598,6 +2603,7 @@ impl State {
         };
         split.sync_zoom = !split.sync_zoom;
         let enabled = split.sync_zoom;
+        self.settings.set_split_sync_zoom(enabled);
         if enabled {
             let panel = split.active_panel;
             let zoom = split.zoom[panel];
@@ -2822,6 +2828,12 @@ impl State {
             tab,
             modified: false,
         });
+        // Il diff Git legge il file su disco: dopo il salvataggio la cache
+        // della revisione non è più valida.
+        self.git_cache.remove(&tab);
+        if self.active() == Some(tab) {
+            self.ensure_git();
+        }
         self.status = format!("Salvato {}", path.display());
         self.settings.push_recent(&path);
         chktex_after_save(self, &path);
@@ -5606,6 +5618,10 @@ fn spell_task(state: &mut State) -> Task<Msg> {
     };
     let dictionary = match state.settings.dictionary_language().as_str() {
         "en" => "en_US",
+        "de" => "de_DE",
+        "fr" => "fr_FR",
+        "es" => "es_ES",
+        "pl" => "pl_PL",
         _ => "it_IT",
     };
     let stamp = std::time::SystemTime::now()
@@ -7137,6 +7153,22 @@ fn follow_file_tick(state: &mut State) {
         }
         Some(_) => {}
     }
+    // Come NotePadPQ: non sovrascrivere un buffer con modifiche non salvate.
+    // Il file verrà ricaricato al prossimo cambiamento dopo il salvataggio.
+    let modified = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .any(|entry| entry.id == tab && entry.modified);
+    if modified {
+        state.follow_mtimes.insert(tab, stamp);
+        state.status = format!(
+            "Segui file: {} ha modifiche non salvate, ricarica rimandata",
+            path.display()
+        );
+        return;
+    }
     let selection = state.documents.get(&tab).map(Editor::selection);
     match Editor::open(&path) {
         Ok(mut editor) => {
@@ -7515,23 +7547,9 @@ fn insert_wikilink(state: &mut State, path: &Path) {
     let base = active_path(state)
         .and_then(|active| active.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."));
-    let relative = path
-        .strip_prefix(&base)
-        .map_or_else(|_| path.to_path_buf(), Path::to_path_buf);
-    let mut target = relative
-        .with_extension("")
-        .to_string_lossy()
-        .replace('\\', "/");
-    if target.is_empty() {
-        target = path.display().to_string();
-    }
     let (selected, had_selection) = current_text_or_selection(state);
-    let label = selected.trim().to_string();
-    let snippet = if had_selection && !label.is_empty() {
-        format!("[[{target}|{label}]]")
-    } else {
-        format!("[[{target}]]")
-    };
+    let chosen = if had_selection { selected.as_str() } else { "" };
+    let snippet = tools::wikilink_snippet(path, &base, chosen);
     state.edit_with(|text, sel| Some(textops::insert(text, sel, &snippet, None)));
     state.status = format!("Wikilink inserito: {snippet}");
 }
@@ -7549,7 +7567,6 @@ fn markdown_backlinks(state: &mut State) {
         return;
     };
     let root = active.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let needle = format!("[[{stem}");
     let mut found = Vec::new();
     let mut stack = vec![(root.clone(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
@@ -7568,11 +7585,18 @@ fn markdown_backlinks(state: &mut State) {
                 }
                 continue;
             }
-            if path == active || path.extension().is_none_or(|ext| ext != "md") {
+            let markdown = path
+                .extension()
+                .and_then(OsStr::to_str)
+                .is_some_and(|extension| {
+                    extension.eq_ignore_ascii_case("md")
+                        || extension.eq_ignore_ascii_case("markdown")
+                });
+            if path == active || !markdown {
                 continue;
             }
             if let Ok(text) = fs::read_to_string(&path)
-                && text.contains(&needle)
+                && tools::wikilinks_to(&text, &stem)
             {
                 found.push(path);
             }
@@ -9230,7 +9254,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             if state.find_query.is_empty() {
                 return run_action(state, Action::Find);
             }
-            if state.find_matches.is_empty() {
+            if state.find_matches.is_empty() || !find_matches_are_current(state) {
                 refresh_find_from_cursor(state, action == Action::FindNext);
             }
             if state.find_matches.is_empty() {
@@ -9507,6 +9531,15 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 state.refresh_outline();
             }
         }
+        Action::SetLanguageAuto => {
+            let mode = active_path(state)
+                .map_or(HighlightMode::Plain, |path| HighlightMode::for_path(&path));
+            if let Some(editor) = state.active_editor_mut() {
+                editor.set_highlight_mode(mode);
+                state.status = format!("Linguaggio: {} (automatico)", menu::language_label(mode));
+                state.refresh_outline();
+            }
+        }
         Action::NextLanguage => cycle_highlight(state),
         Action::ToggleReadOnly => {
             if let Some(editor) = state.active_editor_mut() {
@@ -9692,7 +9725,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 Some(oxi_encoding::Bom::Utf8)
             };
             let enabled = detection.bom.is_some();
-            if matches!(detection.label, "UTF-8" | "UTF-8-SIG") {
+            if matches!(detection.label, "UTF-8" | "UTF-8-SIG" | "UTF-8 BOM") {
                 state.encodings.insert(
                     tab,
                     if enabled {
@@ -10097,6 +10130,17 @@ fn refresh_find(state: &mut State) {
             head: oxi_editor::ByteOffset(end),
         });
     }
+}
+
+fn find_matches_are_current(state: &State) -> bool {
+    let Some(editor) = state.active_editor() else {
+        return false;
+    };
+    let text = editor.text();
+    !state.find_matches.is_empty()
+        && state.find_matches.iter().all(|(start, end)| {
+            text.get(*start as usize..*end as usize) == Some(state.find_query.as_str())
+        })
 }
 
 fn find_step(state: &mut State, forward: bool) {
