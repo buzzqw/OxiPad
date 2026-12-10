@@ -62,6 +62,7 @@ const SEP_H: f32 = 7.0;
 const NOTE_H: f32 = 21.0;
 const MENU_PAD: f32 = 3.0;
 const GOTO_INPUT: &str = "oxi-goto-input";
+const GOTO_ANYTHING_INPUT: &str = "oxi-goto-anything";
 const PROMPT_INPUT: &str = "oxi-prompt-input";
 const REPLACE_INPUT: &str = "oxi-replace-input";
 const PALETTE_INPUT: &str = "oxi-command-palette";
@@ -137,6 +138,70 @@ struct OutlineCache {
 struct MarkdownCache {
     revision: u64,
     items: Vec<markdown::Item>,
+}
+
+/// Una voce dell'overlay «Vai a…»: file, riga del documento attivo o simbolo.
+#[derive(Debug, Clone)]
+struct GotoTarget {
+    label: String,
+    haystack: String,
+    kind: GotoKind,
+}
+
+#[derive(Debug, Clone)]
+enum GotoKind {
+    File(PathBuf),
+    Line { line: u64, column: u64 },
+    Symbol { path: Option<PathBuf>, line: u64 },
+}
+
+impl GotoTarget {
+    fn file(path: PathBuf) -> Self {
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let label = format!("{name}    {}", path.display());
+        Self {
+            haystack: label.to_lowercase(),
+            label,
+            kind: GotoKind::File(path),
+        }
+    }
+
+    fn line(line: u64, column: u64) -> Self {
+        let label = if column > 1 {
+            format!("Vai alla riga {line}:{column}")
+        } else {
+            format!("Vai alla riga {line}")
+        };
+        Self {
+            haystack: format!("{line}:{column}"),
+            label,
+            kind: GotoKind::Line { line, column },
+        }
+    }
+
+    fn symbol(label: String, path: Option<PathBuf>, line: u64) -> Self {
+        let file = path.as_ref().and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        });
+        let haystack = match file {
+            Some(file) => format!("{} {}", label.to_lowercase(), file.to_lowercase()),
+            None => label.to_lowercase(),
+        };
+        Self {
+            haystack,
+            label,
+            kind: GotoKind::Symbol { path, line },
+        }
+    }
+
+    /// Nome (file o simbolo) senza il percorso, per dare priorità a chi
+    /// corrisponde nel nome invece che in una cartella del percorso.
+    fn primary(&self) -> &str {
+        self.label.split("    ").next().unwrap_or_default()
+    }
 }
 
 type PdfRender = Result<(image::Handle, (u64, u64, u64), usize, usize, f32), String>;
@@ -231,6 +296,10 @@ enum Msg {
     GotoInput(String),
     GotoSubmit,
     GotoClose,
+    GotoAnythingInput(String),
+    GotoAnythingSubmit,
+    GotoAnythingRun(usize),
+    GotoAnythingClose,
     SortPick(SortChoice),
     SortSubmit,
     SortClose,
@@ -556,6 +625,11 @@ struct State {
     cpu_sample: Option<usage::CpuSample>,
     goto_open: bool,
     goto_query: String,
+    /// Overlay «Vai a…»: file, righe e simboli del progetto.
+    goto_anything_open: bool,
+    goto_anything_query: String,
+    goto_anything_selection: usize,
+    goto_anything_all: Vec<GotoTarget>,
     /// Dialogo «Ordina righe…» e criterio scelto.
     sort_dialog: bool,
     sort_choice: SortChoice,
@@ -788,6 +862,10 @@ impl State {
             cpu_sample: None,
             goto_open: false,
             goto_query: String::new(),
+            goto_anything_open: false,
+            goto_anything_query: String::new(),
+            goto_anything_selection: 0,
+            goto_anything_all: Vec::new(),
             sort_dialog: false,
             sort_choice: SortChoice::default(),
             prompt: None,
@@ -2332,6 +2410,33 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             state.goto_open = false;
             state.set_editor_keyboard(true);
         }
+        Msg::GotoAnythingInput(value) => {
+            state.goto_anything_query = value;
+            state.goto_anything_selection = 0;
+        }
+        Msg::GotoAnythingSubmit => {
+            if !state.goto_anything_open {
+                return Task::none();
+            }
+            let target = goto_anything_matches(state)
+                .get(state.goto_anything_selection)
+                .cloned();
+            if let Some(target) = target {
+                run_goto_target(state, target);
+            }
+        }
+        Msg::GotoAnythingRun(index) => {
+            if state.goto_anything_open {
+                let target = goto_anything_matches(state).get(index).cloned();
+                if let Some(target) = target {
+                    run_goto_target(state, target);
+                }
+            }
+        }
+        Msg::GotoAnythingClose => {
+            state.goto_anything_open = false;
+            state.set_editor_keyboard(true);
+        }
         Msg::SortPick(choice) => state.sort_choice = choice,
         Msg::SortSubmit => {
             state.sort_dialog = false;
@@ -2666,6 +2771,39 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 if state.info.is_some() && matches!(key, keyboard::Key::Named(Named::Escape)) {
                     state.info = None;
                     return Task::none();
+                }
+                if state.goto_anything_open {
+                    match &key {
+                        keyboard::Key::Named(Named::Escape) => {
+                            state.goto_anything_open = false;
+                            state.set_editor_keyboard(true);
+                            return Task::none();
+                        }
+                        keyboard::Key::Named(Named::Enter) => {
+                            let target = goto_anything_matches(state)
+                                .get(state.goto_anything_selection)
+                                .cloned();
+                            if let Some(target) = target {
+                                run_goto_target(state, target);
+                            }
+                            return Task::none();
+                        }
+                        keyboard::Key::Named(Named::ArrowDown) => {
+                            let count = goto_anything_matches(state).len();
+                            if count > 0 {
+                                state.goto_anything_selection =
+                                    (state.goto_anything_selection + 1) % count;
+                            }
+                        }
+                        keyboard::Key::Named(Named::ArrowUp) => {
+                            let count = goto_anything_matches(state).len();
+                            if count > 0 {
+                                state.goto_anything_selection =
+                                    (state.goto_anything_selection + count - 1) % count;
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 if state.goto_open && matches!(key, keyboard::Key::Named(Named::Escape)) {
                     state.goto_open = false;
@@ -4422,6 +4560,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     let mut root = stack![base];
     if state.palette_open {
         root = root.push(palette_overlay(state));
+    }
+    if state.goto_anything_open {
+        root = root.push(goto_anything_overlay(state));
     }
     if state.goto_open {
         root = root.push(goto_overlay(state));
@@ -6576,6 +6717,15 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.set_editor_keyboard(false);
             return operation::focus(SEARCH_INPUT);
         }
+        Action::GotoAnything => {
+            state.goto_anything_open = true;
+            state.goto_anything_query.clear();
+            state.goto_anything_selection = 0;
+            let targets = goto_targets(state);
+            state.goto_anything_all = targets;
+            state.set_editor_keyboard(false);
+            return operation::focus(GOTO_ANYTHING_INPUT);
+        }
         Action::GotoLine => {
             state.goto_open = true;
             state.goto_query.clear();
@@ -7682,6 +7832,372 @@ fn palette_overlay(state: &State) -> Element<'_, Msg> {
             .padding(Padding::from([60.0, 0.0])),
     )
     .on_press(Msg::PaletteClose)
+    .into()
+}
+
+/// Interpreta `riga` o `riga:colonna` (1-based) per l'overlay «Vai a…».
+fn parse_goto_anything_line(query: &str) -> Option<(u64, u64)> {
+    let (line, column) = match query.split_once(':') {
+        Some((line, column)) => (line, Some(column)),
+        None => (query, None),
+    };
+    let line = line.parse::<u64>().ok().filter(|line| *line > 0)?;
+    let column = match column {
+        Some(column) => column.parse::<u64>().ok().filter(|column| *column > 0)?,
+        None => 1,
+    };
+    Some((line, column))
+}
+
+/// I file di testo/sorgente valgono più degli artefatti di build (.aux,
+/// .log, .pdf...) quando il filtro corrisponde a entrambi.
+fn goto_file_rank(path: &Path) -> u8 {
+    let extension = path
+        .extension()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(
+        extension.as_str(),
+        "tex"
+            | "md"
+            | "markdown"
+            | "txt"
+            | "rs"
+            | "py"
+            | "c"
+            | "h"
+            | "cpp"
+            | "hpp"
+            | "js"
+            | "ts"
+            | "json"
+            | "toml"
+            | "yaml"
+            | "yml"
+            | "html"
+            | "css"
+            | "bib"
+            | "typ"
+            | "sh"
+    ) {
+        0
+    } else {
+        1
+    }
+}
+
+/// Voci visibili: riga esplicita, poi file e simboli che contengono tutte le
+/// parole cercate (come la palette comandi).
+fn goto_anything_matches(state: &State) -> Vec<GotoTarget> {
+    let query = state.goto_anything_query.trim().to_lowercase();
+    let mut out = Vec::new();
+    if let Some((line, column)) = parse_goto_anything_line(&query) {
+        out.push(GotoTarget::line(line, column));
+    }
+    if query.is_empty() {
+        out.extend(state.goto_anything_all.iter().cloned());
+    } else {
+        let words: Vec<&str> = query.split_whitespace().collect();
+        out.extend(
+            state
+                .goto_anything_all
+                .iter()
+                .filter(|target| words.iter().all(|word| target.haystack.contains(word)))
+                .cloned(),
+        );
+        // Chi corrisponde nel nome viene prima di chi corrisponde solo nel
+        // percorso (es. «doc» non deve scegliere un file dentro `docs/`) e i
+        // file sorgente prima degli artefatti di build (`doc.tex` vs `doc.aux`).
+        out.sort_by_key(|target| {
+            let source_rank = match &target.kind {
+                GotoKind::File(path) => goto_file_rank(path),
+                GotoKind::Line { .. } | GotoKind::Symbol { .. } => 0,
+            };
+            (
+                !target.primary().to_lowercase().contains(&query),
+                source_rank,
+            )
+        });
+    }
+    out.truncate(200);
+    out
+}
+
+/// Tutte le voci dell'overlay per lo stato corrente. Calcolate all'apertura:
+/// i file e i simboli non cambiano mentre si digita il filtro.
+fn goto_targets(state: &State) -> Vec<GotoTarget> {
+    let mut targets: Vec<GotoTarget> = goto_project_files(state)
+        .into_iter()
+        .map(GotoTarget::file)
+        .collect();
+    let path = active_path(state);
+    if let Some((latex_path, text, files)) = state.active_latex_sources() {
+        push_latex_symbols(&mut targets, latex_path.as_ref(), &text, files);
+    } else if state
+        .active_editor()
+        .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Markdown)
+    {
+        push_markdown_symbols(state, &mut targets, path);
+    }
+    targets
+}
+
+fn push_goto_file(files: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>, path: PathBuf) {
+    if !path.is_file() {
+        return;
+    }
+    let key = path.canonicalize().unwrap_or_else(|_| path.clone());
+    if seen.insert(key) {
+        files.push(path);
+    }
+}
+
+fn collect_goto_files(
+    directory: &Path,
+    depth: usize,
+    files: &mut Vec<PathBuf>,
+    seen: &mut HashSet<PathBuf>,
+) {
+    if depth > 4 || files.len() >= 600 {
+        return;
+    }
+    let Ok(read) = fs::read_dir(directory) else {
+        return;
+    };
+    let mut entries: Vec<_> = read.flatten().collect();
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            if BROWSER_SKIP.contains(&name.as_ref()) {
+                continue;
+            }
+            collect_goto_files(&path, depth + 1, files, seen);
+        } else {
+            push_goto_file(files, seen, path);
+        }
+    }
+}
+
+fn goto_project_files(state: &State) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut seen = HashSet::new();
+    for tab in state.model.snapshot().tabs.iter() {
+        if let Some(path) = &tab.path {
+            push_goto_file(&mut files, &mut seen, path.clone());
+        }
+    }
+    if let Some((_, _, latex_files)) = state.active_latex_sources() {
+        for file in latex_files {
+            push_goto_file(&mut files, &mut seen, file);
+        }
+    }
+    let start = active_path(state)
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| state.file_browser_root.clone());
+    collect_goto_files(&start, 0, &mut files, &mut seen);
+    files.sort_by(|a, b| {
+        let name = |path: &PathBuf| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().to_lowercase())
+                .unwrap_or_default()
+        };
+        name(a)
+            .cmp(&name(b))
+            .then_with(|| a.to_string_lossy().cmp(&b.to_string_lossy()))
+    });
+    files.truncate(600);
+    files
+}
+
+fn push_latex_symbols(
+    targets: &mut Vec<GotoTarget>,
+    path: Option<&PathBuf>,
+    text: &str,
+    files: Vec<PathBuf>,
+) {
+    let mut sources = Vec::new();
+    let mut seen = HashSet::new();
+    let current = path.and_then(|path| path.canonicalize().ok());
+    if files.is_empty() {
+        sources.push(IndexedSource::new(path.cloned(), text.to_string()));
+    }
+    for file in files {
+        let canonical = file.canonicalize().unwrap_or_else(|_| file.clone());
+        if !seen.insert(canonical.clone()) {
+            continue;
+        }
+        let content = if current.as_ref() == Some(&canonical) {
+            text.to_string()
+        } else {
+            fs::read_to_string(&file).unwrap_or_default()
+        };
+        sources.push(IndexedSource::new(Some(file), content));
+    }
+    let index = LatexIndex::build(sources, path.cloned());
+    for section in &index.sections {
+        targets.push(GotoTarget::symbol(
+            format!("§ {} {}", section.icon, section.name),
+            section.file.clone().or_else(|| path.cloned()),
+            section.line as u64,
+        ));
+    }
+    for definition in &index.definitions {
+        if definition.kind == "label" {
+            targets.push(GotoTarget::symbol(
+                format!("\\label{{{}}}", definition.key),
+                definition.file.clone().or_else(|| path.cloned()),
+                definition.line as u64,
+            ));
+        }
+    }
+}
+
+fn push_markdown_symbols(state: &State, targets: &mut Vec<GotoTarget>, path: Option<PathBuf>) {
+    let Some(editor) = state.active_editor() else {
+        return;
+    };
+    for (index, line) in editor.text().lines().enumerate() {
+        let trimmed = line.trim_start();
+        let level = trimmed.chars().take_while(|c| *c == '#').count();
+        if level == 0 || level > 6 {
+            continue;
+        }
+        let name = trimmed[level..].trim();
+        if name.is_empty() {
+            continue;
+        }
+        targets.push(GotoTarget::symbol(
+            format!("{} {name}", "#".repeat(level)),
+            path.clone(),
+            index as u64,
+        ));
+    }
+}
+
+fn run_goto_target(state: &mut State, target: GotoTarget) {
+    use GotoKind::{File, Line, Symbol};
+    state.goto_anything_open = false;
+    state.set_editor_keyboard(true);
+    match target.kind {
+        File(path) => {
+            let label = path.display().to_string();
+            if state.open_path_at(path, 1, 1) {
+                state.status = format!("Aperto {label}");
+            } else {
+                state.status = format!("Impossibile aprire {label}");
+            }
+        }
+        Line { line, column } => {
+            let Some(editor) = state.active_editor_mut() else {
+                return;
+            };
+            let at = textops::offset_of_line(editor.text(), line as usize, column as usize);
+            editor.set_selection(Selection::caret(ByteOffset(at as u64)));
+            editor.ensure_cursor_visible();
+            state.status = format!("Riga {line}:{column}");
+        }
+        Symbol { path, line } => {
+            let moved = if let Some(path) = path {
+                state.open_path_at(path, line + 1, 1)
+            } else if let Some(editor) = state.active_editor_mut() {
+                let at = editor.offset_for(line, 0);
+                editor.set_selection(Selection::caret(at));
+                editor.ensure_cursor_visible();
+                true
+            } else {
+                false
+            };
+            if moved {
+                state.status = format!("Riga {}", line + 1);
+            } else {
+                state.status = "Simbolo non raggiungibile".to_string();
+            }
+        }
+    }
+}
+
+fn goto_anything_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let entries = goto_anything_matches(state);
+    let mut list = column![].spacing(1);
+    for (index, target) in entries.iter().take(14).enumerate() {
+        let selected = index == state.goto_anything_selection;
+        let background = if selected {
+            if dark {
+                Color::from_rgb(0.20, 0.42, 0.78)
+            } else {
+                Color::from_rgb(0.80, 0.87, 0.98)
+            }
+        } else {
+            Color::TRANSPARENT
+        };
+        let fg = if selected && dark {
+            Color::WHITE
+        } else {
+            c.text
+        };
+        let item = container(text(target.label.clone()).size(13).color(fg))
+            .width(Length::Fill)
+            .padding(Padding::from([5.0, 10.0]))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(background)),
+                border: Border {
+                    radius: 4.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        list = list.push(mouse_area(item).on_press(Msg::GotoAnythingRun(index)));
+    }
+    if entries.is_empty() {
+        list = list.push(
+            container(
+                text("Nessun file, riga o simbolo")
+                    .size(12)
+                    .color(c.text_dim),
+            )
+            .padding(Padding::from([5.0, 10.0])),
+        );
+    }
+    let input = text_input(
+        "File, riga[:colonna] o simbolo… (es. «doc», «12:5», «Introduzione»)",
+        &state.goto_anything_query,
+    )
+    .id(GOTO_ANYTHING_INPUT)
+    .on_input(Msg::GotoAnythingInput)
+    .on_submit(Msg::GotoAnythingSubmit)
+    .padding(Padding::from([6.0, 10.0]));
+    let panel = container(
+        column![
+            text("Vai a…").size(13).color(c.text),
+            input,
+            list,
+            text("Invio: apri  ·  ↑↓: scegli  ·  Esc: chiudi")
+                .size(11)
+                .color(c.text_dim),
+        ]
+        .spacing(6),
+    )
+    .width(Length::Fixed(720.0))
+    .padding(Padding::from(8))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Top)
+            .padding(Padding::from([60.0, 0.0])),
+    )
+    .on_press(Msg::GotoAnythingClose)
     .into()
 }
 

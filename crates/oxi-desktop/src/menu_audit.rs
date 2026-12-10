@@ -1473,6 +1473,40 @@ fn check(
             ensure!(!state.search_results.is_empty(), "ricerca senza risultati");
             return Ok(format!("{} risultati su disco", state.search_results.len()));
         }
+        Action::GotoAnything => {
+            ensure!(state.goto_anything_open, "overlay non aperto");
+            let other = tab_of(state, &env.file("altro.txt")).ok_or("documento di partenza")?;
+            let _ = update(state, Msg::Tab(other));
+            let _ = update(state, Msg::GotoAnythingInput("doc".into()));
+            let file = goto_anything_matches(state)
+                .first()
+                .cloned()
+                .ok_or("nessun file per «doc»")?;
+            ensure!(
+                file.label.contains("doc.tex"),
+                "file scelto: {}",
+                file.label
+            );
+            let _ = update(state, Msg::GotoAnythingSubmit);
+            ensure!(!state.goto_anything_open, "overlay non chiuso");
+            let expected = tab_of(state, &env.file("doc.tex")).ok_or("doc.tex non aperto")?;
+            ensure!(state.active() == Some(expected), "file atteso non attivo");
+            let task = run_action(state, Action::GotoAnything);
+            drive(state, task, rt);
+            let _ = update(state, Msg::GotoAnythingInput("Uno".into()));
+            let symbol = goto_anything_matches(state)
+                .first()
+                .cloned()
+                .ok_or("nessun simbolo per «Uno»")?;
+            ensure!(
+                symbol.label.contains("Uno"),
+                "simbolo scelto: {}",
+                symbol.label
+            );
+            let _ = update(state, Msg::GotoAnythingSubmit);
+            let pos = state.active_editor().unwrap().cursor_position();
+            ensure!(pos == (2, 0), "simbolo fuori riga: {pos:?}");
+        }
         Action::GotoLine => {
             ensure!(state.goto_open, "riquadro non aperto");
             let _ = update(state, Msg::GotoInput("4:5".into()));
@@ -2200,7 +2234,7 @@ fn dropped_files_open() {
 
 /// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
 /// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
-const PARITY_OK_MIN: usize = 355;
+const PARITY_OK_MIN: usize = 356;
 
 fn notepadpq_leaves() -> Vec<String> {
     fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {
