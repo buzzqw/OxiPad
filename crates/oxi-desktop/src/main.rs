@@ -134,6 +134,7 @@ struct FileEntry {
     path: PathBuf,
     name: String,
     is_dir: bool,
+    depth: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -215,6 +216,7 @@ enum Msg {
     BottomTab(usize),
     FileBrowserUp,
     FileBrowserOpen(PathBuf),
+    FileBrowserToggle(PathBuf),
     FileBrowserRefresh,
     OutlineGoto(PathBuf, u64),
     BuildStart,
@@ -296,6 +298,7 @@ struct State {
     panels: Panels,
     file_browser_root: PathBuf,
     file_browser_entries: Vec<FileEntry>,
+    expanded_dirs: HashSet<PathBuf>,
     outline_cache: HashMap<TabId, OutlineCache>,
     markdown_cache: HashMap<TabId, MarkdownCache>,
     pdf_previews: HashMap<TabId, PdfPreview>,
@@ -353,6 +356,60 @@ fn light_icon(bytes: &[u8]) -> Option<image::Handle> {
     Some(image::Handle::from_rgba(width, height, pixels))
 }
 
+const BROWSER_SKIP: &[&str] = &[
+    ".git",
+    ".hg",
+    ".svn",
+    "target",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+];
+
+fn collect_browser_entries(
+    directory: &Path,
+    depth: usize,
+    expanded: &HashSet<PathBuf>,
+    out: &mut Vec<FileEntry>,
+) {
+    if depth > 6 {
+        return;
+    }
+    let Ok(read) = fs::read_dir(directory) else {
+        return;
+    };
+    let mut entries: Vec<FileEntry> = read
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_dir = path.is_dir();
+            if is_dir && BROWSER_SKIP.contains(&name.as_str()) {
+                return None;
+            }
+            Some(FileEntry {
+                path,
+                name,
+                is_dir,
+                depth,
+            })
+        })
+        .collect();
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    for entry in entries {
+        let expand = entry.is_dir && expanded.contains(&entry.path);
+        out.push(entry.clone());
+        if expand {
+            collect_browser_entries(&entry.path, depth + 1, expanded, out);
+        }
+    }
+}
+
 impl State {
     fn new() -> Self {
         let menubar: Menubar = serde_json::from_str(MENUBAR).expect("menubar fixture");
@@ -392,6 +449,7 @@ impl State {
             panels,
             file_browser_root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             file_browser_entries: Vec::new(),
+            expanded_dirs: HashSet::new(),
             outline_cache: HashMap::new(),
             markdown_cache: HashMap::new(),
             pdf_previews: HashMap::new(),
@@ -560,27 +618,12 @@ impl State {
 
     fn refresh_file_browser(&mut self) {
         let mut entries = Vec::new();
-        match fs::read_dir(&self.file_browser_root) {
-            Ok(read) => {
-                for entry in read.flatten() {
-                    let path = entry.path();
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    let is_dir = path.is_dir();
-                    entries.push(FileEntry { path, name, is_dir });
-                }
-            }
-            Err(error) => {
-                self.status = format!(
-                    "File browser: {} ({error})",
-                    self.file_browser_root.display()
-                );
-            }
-        }
-        entries.sort_by(|a, b| {
-            b.is_dir
-                .cmp(&a.is_dir)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
+        collect_browser_entries(
+            &self.file_browser_root,
+            0,
+            &self.expanded_dirs,
+            &mut entries,
+        );
         self.file_browser_entries = entries;
     }
 
@@ -1702,11 +1745,18 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::FileBrowserOpen(path) => {
             if path.is_dir() {
                 state.file_browser_root = path;
+                state.expanded_dirs.clear();
                 state.refresh_file_browser();
             } else {
                 let events = state.model.apply(Command::OpenPaths(vec![path]));
                 state.handle_events(events);
             }
+        }
+        Msg::FileBrowserToggle(path) => {
+            if !state.expanded_dirs.remove(&path) {
+                state.expanded_dirs.insert(path);
+            }
+            state.refresh_file_browser();
         }
         Msg::FileBrowserRefresh => state.refresh_file_browser(),
         Msg::OutlineGoto(path, line) => {
@@ -2341,7 +2391,13 @@ fn file_browser_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let mut list = column![].spacing(0);
     for entry in &state.file_browser_entries {
-        let icon = if entry.is_dir { "▸" } else { "·" };
+        let expanded = entry.is_dir && state.expanded_dirs.contains(&entry.path);
+        let icon = if entry.is_dir {
+            if expanded { "▾" } else { "▸" }
+        } else {
+            "·"
+        };
+        let indent = 8.0 + entry.depth as f32 * 12.0;
         let item = mouse_area(
             container(
                 text(format!("{icon} {}", entry.name))
@@ -2353,9 +2409,13 @@ fn file_browser_view(state: &State) -> Element<'_, Msg> {
                     }),
             )
             .width(Length::Fill)
-            .padding(Padding::from([3.0, 8.0])),
+            .padding(Padding::from([3.0, indent])),
         )
-        .on_press(Msg::FileBrowserOpen(entry.path.clone()));
+        .on_press(if entry.is_dir {
+            Msg::FileBrowserToggle(entry.path.clone())
+        } else {
+            Msg::FileBrowserOpen(entry.path.clone())
+        });
         list = list.push(item);
     }
     if state.file_browser_entries.is_empty() {

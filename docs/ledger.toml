@@ -592,3 +592,15 @@ requirements = ["P2"]
 tests = ["crates/oxi-desktop/src/main.rs"]
 divergences = []
 notes = "Splitter da 5 px con eventi globali del puntatore; larghezza/altezza con limiti, persistite nella sessione. Verificato con drag reale in Xvfb."
+
+[[feature]]
+id = "ui.file-tree"
+title = "File browser ad albero espandibile"
+area = "ui"
+source = ["crates/oxi-desktop/src/main.rs"]
+crate = "oxi-desktop"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/oxi-desktop/src/main.rs"]
+divergences = []
+notes = "Albero ricorsivo con espansione/collasso, profondità massima 6, skip di .git/target/node_modules/venv; click su file apre, '..' cambia radice. Verificato espandendo crates/ nel repo."
