@@ -42,3 +42,46 @@
   aperti: Trova/Sostituisci solo letterale, segnalibri senza indicatore
   nel margine, plugin sincroni sulla UI (`run_plugin`), più gli altri in
   tabella. Suite completa da eseguire alla fine, come da istruzione.
+
+## Audit menu completa (2026-12-10, verifica indipendente)
+
+Confronto ricorsivo NotePadPQ 2.3.0 (`menubar.json`, `ui/main_window.py`,
+`ui/latex_menu.py`) ↔ OxiPad e dialogo per dialogo (profili, Preferenze).
+La parità etichette resta 455/464, ma `notepadpq_parity` non confronta
+ordine/separatori/scorciatoie/spunte e `every_menu_item_works` accetta
+errori gracefully/rete: le riduzioni sotto non sono coperte dai test.
+
+- **Profili (master)**: solo chooser di 5 motori LaTeX. Nell'integrazione
+  il modello è completo; corretti con `1c59412` pipeline eseguita,
+  ramdisk (tmpfs + copia PDF/SyncTeX + checkbox UI), draftmode effettivo,
+  creazione `output_directory`, post-hook solo a build riuscita.
+  Restano: diagnostica LaTeX ridotta vs parser log NotePadPQ, regex
+  Python non traducibili (Rust `regex`), bib backend solo dal root,
+  niente PTY/stdin streaming, niente task discovery, shell `$SHELL`
+  non letta, ordine profili di progetto alfabetico, timeout kill secco.
+- **Preferenze**: il pannello OxiPad espone 9 controlli; delle ~110
+  chiavi schema la maggioranza è solo persistita senza UI/effetto
+  (famiglia font, tema completo+editor, encoding/EOL di default,
+  backup/trim/newline-EOF, autobackup, differimento tab, tutta la tab
+  Autocompletamento/CWL, Function List, lingua interfaccia, terminale
+  esterno; dialoghi plugin LanguageTool/Formatter/AI ridotti a env).
+  Corretto con `1c59412`: `build/timeout_seconds=0` disabilita (era
+  clampato a 10 s). Ancora aperti: gate `file/restore_unsaved` ignorato,
+  nessun reset ai default, import QSettings non ritentato se il TOML
+  esiste già, range font/recenti divergenti. Nell'integrazione
+  `save_before` e `respect_magic_program` sono rispettati ma non esposti.
+- **Struttura/scorciatoie**: ordine top-level diverso (LaTeX prima di
+  Compila; Markdown extra), scorciatoie perse (proprietà, LSP
+  `Ctrl+F12/Shift+F12/Shift+F6`, formato documento, errori build
+  `Alt+Up/Down`, `F6`) o riassegnate (`Ctrl+Shift+F/H/U`, `F1`, `Alt+Up/Down`),
+  semantica ridotta a prompt/chooser/info in più handler (ExportAs,
+  Generate PDF, BibImport, Find conflata QuickSearch/Find in una sola
+  voce letterale, dashboard/ricette/toolchain LaTeX, pannelli
+  caratteri/riferimenti). Funzioni fuori menubar assenti: MultiMark,
+  menu contestuali editor/tab, pin recenti.
+- **Verifiche eseguite sul branch di integrazione**: `oxi-build`
+  profili 17 test verdi, `notepadpq_parity` 455/464,
+  `profile_actions_change_overrides` e timeout verdi,
+  `every_menu_item_works` verde (147 s), clippy dei crate toccati
+  verde, fmt verde. Suite workspace completa ancora da eseguire
+  prima del merge su master.
