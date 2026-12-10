@@ -189,7 +189,7 @@ Document › Set File Type › Plain Text	ok	Documento › Linguaggio: LaTeX ›
 Document › Set File Type › TypeScript	ok	Documento › Linguaggio: LaTeX › TypeScript
 Document › Set File Type › XML	ok	Documento › Linguaggio: LaTeX › XML
 Document › Set File Type › YAML	manca	
-Document › Set File Type › reStructuredText	manca	
+Document › Set File Type › reStructuredText	ok	Documento › Linguaggio: LaTeX › reStructuredText
 Document › Set Encoding › UTF-8	ok	Documento › Codifica › UTF-8
 Document › Set Encoding › UTF-8 BOM	ok	Documento › Codifica › UTF-8 BOM
 Document › Set Encoding › UTF-16 LE	ok	Documento › Codifica › UTF-16 LE

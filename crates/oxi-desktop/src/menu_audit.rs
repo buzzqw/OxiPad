@@ -3350,7 +3350,7 @@ fn dropped_files_open() {
 
 /// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
 /// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
-const PARITY_OK_MIN: usize = 453;
+const PARITY_OK_MIN: usize = 454;
 
 fn notepadpq_leaves() -> Vec<String> {
     fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {
@@ -3760,6 +3760,37 @@ fn plugin_arguments_include_document_path() {
         args.get("directory").and_then(serde_json::Value::as_str),
         Some(env.docs().to_string_lossy().as_ref()),
         "{args}"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// La ricerca rapida prende il fuoco: l'editor non deve ricevere gli stessi
+/// tasti e inserirli nel documento. Un clic nell'editor riattiva la tastiera.
+#[test]
+fn quick_search_takes_the_keyboard_from_the_editor() {
+    isolate_network();
+    let env = Env::new("ricerca-rapida-fuoco");
+    let (mut state, _) = fresh(&env, 1507, Doc::Tex);
+    assert!(state.editor_keyboard, "l'editor non parte con la tastiera");
+    let _ = update(&mut state, Msg::Activate(Action::ToggleQuickSearch));
+    assert!(state.settings.quick_search(), "barra non attivata");
+    assert!(
+        !state.editor_keyboard,
+        "l'editor riceve ancora i tasti della ricerca rapida"
+    );
+    let _ = update(
+        &mut state,
+        Msg::Editor(EditorMsg::Click {
+            line: 0,
+            column: 0,
+            extend: false,
+        }),
+    );
+    assert!(state.editor_keyboard, "il clic nell'editor non riattiva i tasti");
+    let _ = update(&mut state, Msg::QuickSearchFocus);
+    assert!(
+        !state.editor_keyboard,
+        "il clic nel campo di ricerca non toglie i tasti all'editor"
     );
     let _ = fs::remove_dir_all(&env.root);
 }

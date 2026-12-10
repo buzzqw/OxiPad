@@ -263,6 +263,13 @@ pub(crate) fn menu_overlay(state: &State) -> Element<'_, Msg> {
         }
         let cols = columns(items);
         let height = column_height(items).min(max_h);
+        // Se la colonna è scorsa, il sottomenu va ancorato alla riga
+        // visibile, non alla posizione che avrebbe senza scorrimento.
+        let scroll = if column_height(items) > max_h {
+            state.menu_scroll.get(&depth).copied().unwrap_or(0.0)
+        } else {
+            0.0
+        };
         if depth > 0 {
             // Attaccato al bordo destro della tendina madre (bordi sovrapposti).
             let right = x + parent_w - 1.0;
@@ -294,14 +301,25 @@ pub(crate) fn menu_overlay(state: &State) -> Element<'_, Msg> {
             y + 3.0,
         ));
         layers = layers.push(positioned(
-            menu_column(items, &path, &cols, icons, p, hovered, height),
+            menu_column(
+                items,
+                &path,
+                &cols,
+                icons,
+                p,
+                hovered,
+                height,
+                state.menu_generation,
+            ),
             x,
             y,
         ));
         let Some(&next) = state.open_path.get(depth) else {
             break;
         };
-        y += item_offset(items, next);
+        // `MENU_PAD` è lo spazio sopra la prima riga della tendina; lo
+        // scorrimento sposta le righe verso l'alto.
+        y += MENU_PAD + item_offset(items, next) - scroll;
         parent_w = cols.width;
         path.push(next);
     }
@@ -326,6 +344,7 @@ fn menu_column<'a>(
     p: Palette,
     hovered: Option<&[usize]>,
     height: f32,
+    generation: u64,
 ) -> Element<'a, Msg> {
     let mut col = column![].spacing(0);
     for (index, entry) in items.iter().enumerate() {
@@ -361,9 +380,15 @@ fn menu_column<'a>(
         }
     }
     let total = column_height(items);
+    let depth = prefix.len();
     let body: Element<'a, Msg> = if total > height {
         scrollable(col)
+            .id(menu_scroll_id(generation, prefix))
             .height(Length::Fixed(height - 2.0 * MENU_PAD - 2.0))
+            .on_scroll(move |viewport| Msg::MenuScroll {
+                depth,
+                y: viewport.absolute_offset().y,
+            })
             .into()
     } else {
         col.into()
@@ -514,6 +539,71 @@ fn menu_row<'a>(
     area.into()
 }
 
+/// Id dello scrollable di una tendina: la generazione cambia a ogni
+/// apertura, il percorso distingue i sottomenu alla stessa profondità.
+fn menu_scroll_id(generation: u64, path: &[usize]) -> iced::widget::Id {
+    let path = path
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join("-");
+    iced::widget::Id::from(format!("oxipad-menu-{generation}-{path}"))
+}
+
+/// Nuovo offset di scorrimento perché la voce `index` resti visibile: si
+/// muove solo se serve (sopra la finestra o sotto il bordo inferiore).
+fn scroll_target(items: &[Entry], index: usize, viewport: f32, current: f32) -> f32 {
+    if index >= items.len() {
+        return current;
+    }
+    let content = items.iter().map(entry_height).sum::<f32>();
+    let max_offset = (content - viewport).max(0.0);
+    let top = item_offset(items, index);
+    let bottom = top + entry_height(&items[index]);
+    if top < current {
+        top
+    } else if bottom > current + viewport {
+        (bottom - viewport).min(max_offset)
+    } else {
+        current
+    }
+}
+
+/// Scorre la tendina quanto basta per mostrare la voce `index` (e non di
+/// più: Qt non centra la riga a ogni freccia). Aggiorna subito l'offset
+/// noto allo stato, così il sottomenu successivo viene ancorato bene anche
+/// prima che arrivi il messaggio `on_scroll`.
+fn menu_scroll_task(
+    state: &mut State,
+    items: &[Entry],
+    index: usize,
+    level: &[usize],
+) -> Task<Msg> {
+    if index >= items.len() {
+        return Task::none();
+    }
+    let depth = level.len();
+    let max_h = (state.window_size.1 - MENU_TOP - 8.0).max(120.0);
+    let content = items.iter().map(entry_height).sum::<f32>();
+    if content + 2.0 * MENU_PAD + 2.0 <= max_h {
+        return Task::none();
+    }
+    let viewport = (max_h - 2.0 * MENU_PAD - 2.0).max(1.0);
+    let current = state.menu_scroll.get(&depth).copied().unwrap_or(0.0);
+    let target = scroll_target(items, index, viewport, current);
+    if (target - current).abs() < 0.5 {
+        return Task::none();
+    }
+    state.menu_scroll.insert(depth, target);
+    operation::scroll_to(
+        menu_scroll_id(state.menu_generation, level),
+        iced::widget::scrollable::AbsoluteOffset {
+            x: Some(0.0),
+            y: Some(target),
+        },
+    )
+}
+
 /// Navigazione a menu aperto. `None` se il tasto non riguarda il menu.
 pub(crate) fn menu_key(state: &mut State, key: &keyboard::Key) -> Option<Task<Msg>> {
     let menus = state.menus();
@@ -581,8 +671,9 @@ pub(crate) fn menu_key(state: &mut State, key: &keyboard::Key) -> Option<Task<Ms
             if let Some(index) = step(current, forward) {
                 let mut path = level.clone();
                 path.push(index);
-                state.open_path = level;
+                state.open_path = level.clone();
                 state.menu_hover = Some(path);
+                return Some(menu_scroll_task(state, items, index, &level));
             }
         }
         keyboard::Key::Named(Named::ArrowRight) => match current.and_then(|i| items.get(i)) {
@@ -641,5 +732,30 @@ mod tests {
         assert_eq!(columns(&short).width, 180.0);
         let long = vec![Entry::Note("x".repeat(500))];
         assert_eq!(columns(&long).width, 520.0);
+    }
+
+    fn item() -> Entry {
+        Entry::Item {
+            label: "voce".into(),
+            action: menu::Action::Undo,
+            shortcut: "".into(),
+            check: None,
+            enabled: true,
+            icon: None,
+            radio: false,
+        }
+    }
+
+    #[test]
+    fn keyboard_navigation_scrolls_tall_menus() {
+        let items = vec![item(); 40];
+        // 40 righe da 25 px, finestra di 500 px.
+        assert_eq!(scroll_target(&items, 2, 500.0, 0.0), 0.0);
+        assert_eq!(scroll_target(&items, 25, 500.0, 0.0), 150.0);
+        // Tornando in alto la tendina risale.
+        assert_eq!(scroll_target(&items, 5, 500.0, 400.0), 125.0);
+        // Oltre il fondo non si scende.
+        assert_eq!(scroll_target(&items, 39, 500.0, 0.0), 500.0);
+        assert_eq!(scroll_target(&items, 99, 500.0, 125.0), 125.0);
     }
 }

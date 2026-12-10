@@ -5,7 +5,7 @@
 //! verticali, pulsanti "split" (azione + freccia ▾ con menu a tendina). La
 //! barra di formattazione compare solo per documenti LaTeX e Markdown.
 
-use iced::widget::{row, text_input, tooltip};
+use iced::widget::{mouse_area, row, text_input, tooltip};
 
 use super::*;
 use crate::menu::wrap_item;
@@ -564,6 +564,7 @@ fn quick_search_bar<'a>(state: &'a State, id: u16) -> Element<'a, Msg> {
         .size(12)
         .padding(3)
         .width(Length::Fixed(210.0));
+    let input = mouse_area(input).on_press(Msg::QuickSearchFocus);
     let input = container(input)
         .height(Length::Fixed(TOOLBAR_H - 6.0))
         .center_y(Length::Fixed(TOOLBAR_H - 6.0));
