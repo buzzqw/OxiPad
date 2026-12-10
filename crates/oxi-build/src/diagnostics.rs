@@ -135,6 +135,71 @@ pub fn parse_latex_diagnostics(
     diagnostics
 }
 
+/// Parse compiler output with a profile-provided regex. Group numbers are
+/// 1-based; `0` disables the optional column. When the regex does not match,
+/// no diagnostics are produced (the LaTeX parser is used only for
+/// `error_parser = latex`).
+#[must_use]
+pub fn parse_profile_diagnostics(
+    output: &str,
+    source: &str,
+    default_file: Option<&str>,
+    pattern: &str,
+    file_group: usize,
+    line_group: usize,
+    column_group: usize,
+) -> Vec<Diagnostic> {
+    let Ok(regex) = Regex::new(pattern) else {
+        return Vec::new();
+    };
+    let mut diagnostics = Vec::new();
+    let mut seen: HashSet<DiagnosticKey> = HashSet::new();
+    for raw_line in output.lines() {
+        let Some(captures) = regex.captures(raw_line) else {
+            continue;
+        };
+        let group = |index: usize| {
+            (index > 0)
+                .then(|| captures.get(index))
+                .flatten()
+                .map(|found| found.as_str().trim().to_string())
+                .filter(|value| !value.is_empty())
+        };
+        let file = group(file_group).or_else(|| default_file.map(str::to_string));
+        let line = group(line_group).and_then(|value| value.parse().ok());
+        let column = group(column_group).and_then(|value| value.parse().ok());
+        let message = captures
+            .get(0)
+            .map(|found| found.as_str().trim().to_string())
+            .unwrap_or_default();
+        let severity = severity_re()
+            .captures(&message)
+            .and_then(|found| found.get(1))
+            .map(|found| found.as_str().to_lowercase())
+            .unwrap_or_else(|| "error".to_string());
+        let diagnostic = Diagnostic {
+            file,
+            line,
+            column,
+            message,
+            severity,
+            source: source.to_string(),
+            code: None,
+        };
+        let key = (
+            diagnostic.file.clone(),
+            diagnostic.line,
+            diagnostic.column,
+            diagnostic.message.clone(),
+            diagnostic.source.clone(),
+        );
+        if seen.insert(key) {
+            diagnostics.push(diagnostic);
+        }
+    }
+    diagnostics
+}
+
 /// Unisce diagnostiche di build e LSP senza duplicati (stesso file, riga e
 /// messaggio). Le voci di build restano per prime, come in NotePadPQ.
 #[must_use]
@@ -213,6 +278,30 @@ mod tests {
         assert_eq!(diagnostics[1].file.as_deref(), Some("chapters/a.tex"));
         assert_eq!(diagnostics[2].column, Some(3));
         assert_eq!(diagnostics[2].severity, "error");
+    }
+
+    #[test]
+    fn profile_regex_groups_are_honoured() {
+        let output = "src/app.rs:100:5: error: expected token\nFile \"main.py\", line 15\n";
+        let diagnostics = parse_profile_diagnostics(
+            output,
+            "rust",
+            None,
+            r"([^:]+):(\d+):(\d+): .*error",
+            1,
+            2,
+            3,
+        );
+        assert_eq!(diagnostics.len(), 1);
+        let diagnostic = &diagnostics[0];
+        assert_eq!(diagnostic.file.as_deref(), Some("src/app.rs"));
+        assert_eq!(diagnostic.line, Some(100));
+        assert_eq!(diagnostic.column, Some(5));
+        assert_eq!(diagnostic.severity, "error");
+        assert!(
+            parse_profile_diagnostics(output, "x", None, "([", 1, 2, 0).is_empty(),
+            "una regex non valida non deve produrre diagnosi"
+        );
     }
 
     #[test]

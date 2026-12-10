@@ -291,6 +291,14 @@ impl AppSettings {
         self.build_flag("build/latex_auto_clean_retry", true)
     }
 
+    pub fn respect_magic_program(&self) -> bool {
+        self.build_flag("build/respect_magic_program", true)
+    }
+
+    pub fn save_before_build(&self) -> bool {
+        self.build_flag("build/save_before", true)
+    }
+
     pub fn toggle_latex_auto_clean_retry(&mut self) -> bool {
         self.toggle_build_flag("build/latex_auto_clean_retry", true)
     }

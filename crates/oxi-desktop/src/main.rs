@@ -23,9 +23,15 @@ use iced::{
     Size, Task, Theme,
 };
 use oxi_build::aux;
-use oxi_build::diagnostics::{Diagnostic, merge_diagnostics, parse_latex_diagnostics};
+use oxi_build::diagnostics::{
+    Diagnostic, merge_diagnostics, parse_latex_diagnostics, parse_profile_diagnostics,
+};
 use oxi_build::process::{self, ProcessOutput};
-use oxi_build::{BuildCommand, latex_build_command};
+use oxi_build::profiles::{
+    BuildAction, BuildProfile, LaunchCommand, ProfileSource, ProfileStore, build_env,
+    launch_command, project_profiles,
+};
+use oxi_build::BuildCommand;
 use oxi_editor::{ByteOffset, Editor, HighlightMode, Message as EditorMsg, Palette, Selection};
 use oxi_latex::index::{IndexedSource, LatexIndex};
 use oxi_latex_project::{collect_included_files, resolve_project_root};
@@ -47,6 +53,7 @@ mod menu;
 mod menu_audit;
 mod menu_view;
 mod paths;
+mod profiles_panel;
 mod settings;
 mod textops;
 mod tools;
@@ -57,6 +64,7 @@ use ::image as image_crate;
 use menu::{Action, Entry};
 use menu_view::{menu_overlay, menubar_view};
 use toolbars::{lang_toolbar_view, toolbar_view};
+use profiles_panel::{ProfileDraft, ProfileField};
 
 const TITLE: &str = "OxiPad";
 // Misure della menubar in stile Qt Fusion (NotePadPQ).
@@ -365,8 +373,19 @@ enum Msg {
     ProjectOpen(PathBuf),
     OutlineGoto(PathBuf, u64),
     BuildStart,
-    BuildEngine(String),
     BuildDone(Result<ProcessOutput, String>),
+    // Gestore «Profili di compilazione…».
+    ProfilesClose,
+    ProfilesSelect(usize),
+    ProfilesField(ProfileField, String),
+    ProfilesSave,
+    ProfilesNew,
+    ProfilesDuplicate,
+    ProfilesDelete,
+    ProfilesReset,
+    ProfilesSetActive,
+    ProfilesClearActive,
+    ProfilesMove(isize),
     /// Scadenza del debounce «Compila durante la modifica».
     BuildEditDebounce(u64),
     LspStart,
@@ -610,9 +629,36 @@ enum ChooserKind {
     LatexWizard,
     Symbols,
     ExternalTools,
-    BuildProfile,
     Recents,
     Shortcuts,
+}
+
+/// Stato del gestore «Profili di compilazione…».
+struct ProfilesUi {
+    entries: Vec<oxi_build::profiles::ProfileEntry>,
+    selected: usize,
+    draft: ProfileDraft,
+    /// Nome originale quando si modifica una voce esistente.
+    original: Option<String>,
+    source: ProfileSource,
+    is_new: bool,
+    /// Estensione del documento corrente (per l'override).
+    extension: String,
+    project_config: Option<PathBuf>,
+    message: String,
+}
+
+/// Build preparata da un profilo: comandi già espansi ed environment.
+struct PreparedBuild {
+    profile: BuildProfile,
+    profile_name: String,
+    dir: PathBuf,
+    base: PathBuf,
+    plan: LaunchCommand,
+    pre_hook: Option<LaunchCommand>,
+    post_hook: Option<LaunchCommand>,
+    env: Vec<(String, String)>,
+    aux_tools: Vec<&'static str>,
 }
 
 /// Tasto registrato in una macro (seriale, per salvataggio su disco).
@@ -825,6 +871,12 @@ struct State {
     build_output: String,
     build_diagnostics: Vec<Diagnostic>,
     build_running: bool,
+    /// Profilo usato dall'ultima build (per il parser degli errori).
+    build_profile_used: Option<BuildProfile>,
+    /// Profili di compilazione (default, utente e progetto).
+    profile_store: ProfileStore,
+    /// Gestore profili aperto.
+    profiles_ui: Option<ProfilesUi>,
     /// Processo di build in corso, annullabile da «Interrompi build».
     build_cancel: process::CancelHandle,
     /// Generazione del debounce «Compila durante la modifica».
@@ -852,6 +904,530 @@ struct State {
     /// Generazione del ricalcolo differito di outline/anteprima: un tasto
     /// nuovo invalida il timer precedente.
     panel_refresh_generation: u64,
+}
+
+fn profile_extension(path: &Path) -> String {
+    path.extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy().to_lowercase()))
+        .unwrap_or_default()
+}
+
+/// Migra il vecchio `build/engine` in un override `.tex` una sola volta.
+fn migrate_build_engine(store: &mut ProfileStore, settings: &AppSettings) {
+    if !store.overrides().is_empty() {
+        return;
+    }
+    let engine = settings.build_engine();
+    let profile = match engine.as_str() {
+        "pdflatex" | "latexmk" => "LaTeX (pdflatex)",
+        "xelatex" => "LaTeX (xelatex)",
+        "lualatex" => "LaTeX (lualatex)",
+        "tectonic" => "LaTeX (tectonic)",
+        _ => return,
+    };
+    if engine != "latexmk" && store.get(profile).is_some() {
+        let _ = store.set_profile_override(".tex", profile);
+    }
+}
+
+/// Testo del documento attivo (o del file su disco se non è aperto).
+fn document_text(state: &State, path: &Path) -> String {
+    active_path(state)
+        .filter(|active| active == path)
+        .and_then(|_| state.active_editor().map(|editor| editor.text().to_string()))
+        .or_else(|| fs::read_to_string(path).ok())
+        .unwrap_or_default()
+}
+
+/// Profilo che compilerebbe `path`, considerando override, progetto e
+/// `% !TeX program` sul root LaTeX.
+fn resolve_document_profile(
+    store: &ProfileStore,
+    settings: &AppSettings,
+    path: &Path,
+    text: &str,
+) -> Option<(String, BuildProfile)> {
+    let project = project_profiles(path);
+    let mut name = store.profile_for_file(path, &project)?;
+    let extension = profile_extension(path);
+    if matches!(extension.as_str(), ".tex" | ".ltx" | ".latex") && settings.respect_magic_program() {
+        let root = resolve_project_root(path, Some(text));
+        let mut program = oxi_latex_project::detect_latex_program(Some(text));
+        if program.is_none() && root != path {
+            program = fs::read_to_string(&root)
+                .ok()
+                .and_then(|source| oxi_latex_project::detect_latex_program(Some(&source)));
+        }
+        if let Some(program) = program
+            && let Some(magic) = store.profile_for_program(&program, &project)
+        {
+            name = magic;
+        }
+    }
+    let profile = store.resolve_profile(&name, &project)?.clone();
+    Some((name, profile))
+}
+
+/// Nome del profilo attivo per il documento corrente (usato da menu e
+/// pannello Build).
+fn active_profile_name(state: &State) -> Option<String> {
+    let path = active_path(state)?;
+    let text = document_text(state, &path);
+    resolve_document_profile(&state.profile_store, &state.settings, &path, &text)
+        .map(|(name, _)| name)
+}
+
+/// Comandi, environment e directory di una build già pronta.
+fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<PreparedBuild, String> {
+    let text = document_text(state, path);
+    let extension = profile_extension(path);
+    let latex = matches!(extension.as_str(), ".tex" | ".ltx" | ".latex");
+    let root = if latex {
+        resolve_project_root(path, Some(&text))
+    } else {
+        path.to_path_buf()
+    };
+    let (profile_name, mut profile) = resolve_document_profile(
+        &state.profile_store,
+        &state.settings,
+        path,
+        &text,
+    )
+    .ok_or_else(|| format!("Nessun profilo per {extension}"))?;
+    if !profile.has_action(action) {
+        return Err(format!(
+            "Il profilo «{profile_name}» non ha il comando {}",
+            action.label()
+        ));
+    }
+    let Some(dir) = root.parent().map(Path::to_path_buf) else {
+        return Err("Il file non ha una cartella".to_string());
+    };
+    let (line, column) = state
+        .active_editor()
+        .map_or((1, 1), |editor| {
+            let (line, column) = editor.source_position();
+            (line as usize, column as usize)
+        });
+    let base_context = oxi_build::BuildContext {
+        path: Some(root.clone()),
+        line,
+        column,
+        output_dir: None,
+        root_file: latex.then_some(root.clone()),
+        quote_paths: false,
+        windows: cfg!(windows),
+    };
+    let output_dir = if profile.output_directory.trim().is_empty() {
+        None
+    } else {
+        let expanded = oxi_build::expand_vars(&profile.output_directory, &base_context);
+        let path = PathBuf::from(expanded);
+        Some(if path.is_absolute() { path } else { dir.join(path) })
+    };
+    let context = oxi_build::BuildContext {
+        output_dir: output_dir.clone(),
+        ..base_context
+    };
+    let mut command = profile.command(action).to_string();
+    let bib_backend = if latex {
+        let backend = profile.bib_backend.to_lowercase();
+        let backend = if backend == "auto" || backend.is_empty() {
+            let root_text = fs::read_to_string(&root).unwrap_or_else(|_| text.clone());
+            oxi_build::profiles::detect_bib_backend(&root_text)
+        } else {
+            backend
+        };
+        if !profile.pipeline.is_empty() {
+            profile.bib_backend = backend.clone();
+        }
+        command = oxi_build::profiles::configure_bibliography(&command, &backend);
+        Some(backend)
+    } else {
+        None
+    };
+    let plan = launch_command(&command, &context, latex, cfg!(windows));
+    let hook = |text: &str| {
+        (!text.trim().is_empty()).then(|| {
+            launch_command(text.trim(), &context, latex, cfg!(windows))
+        })
+    };
+    let mut env = build_env(&profile, &context);
+    if let Some(backend) = bib_backend {
+        env.push(("OXIPAD_BIB_BACKEND".to_string(), backend.clone()));
+        env.push(("NOTEPADPQ_BIB_BACKEND".to_string(), backend));
+    }
+    let aux_base = aux::auxiliary_base(&root);
+    let aux_tools = if latex && action == BuildAction::Build && state.settings.latex_auxiliary_auto() {
+        oxi_build::diagnostics::detect_latex_auxiliary_tools(&text)
+    } else {
+        Vec::new()
+    };
+    Ok(PreparedBuild {
+        pre_hook: hook(&profile.pre_hook),
+        post_hook: hook(&profile.post_hook),
+        profile,
+        profile_name,
+        dir,
+        base: aux_base,
+        plan,
+        env,
+        aux_tools,
+    })
+}
+
+fn profiles_open(state: &mut State) {
+    let path = active_path(state);
+    let extension = path.as_deref().map(profile_extension).unwrap_or_default();
+    state.profiles_ui = Some(ProfilesUi {
+        entries: Vec::new(),
+        selected: 0,
+        draft: ProfileDraft::empty("Nuovo profilo"),
+        original: None,
+        source: ProfileSource::User,
+        is_new: false,
+        extension,
+        project_config: path
+            .as_deref()
+            .and_then(oxi_build::profiles::find_project_config),
+        message: String::new(),
+    });
+    profiles_reload(state, None);
+    let selected = state.profiles_ui.as_ref().and_then(|ui| {
+        (!ui.entries.is_empty()).then_some(ui.selected)
+    });
+    if let Some(selected) = selected {
+        profiles_select(state, selected);
+    }
+    state.set_editor_keyboard(false);
+}
+
+fn profiles_reload(state: &mut State, select: Option<&str>) {
+    let path = active_path(state);
+    let project = path
+        .as_deref()
+        .map(oxi_build::profiles::project_profiles)
+        .unwrap_or_default();
+    let config = path
+        .as_deref()
+        .and_then(oxi_build::profiles::find_project_config);
+    let extension = path.as_deref().map(profile_extension).unwrap_or_default();
+    let entries = state.profile_store.entries(&project);
+    let active = active_profile_name(state).unwrap_or_default();
+    let Some(ui) = state.profiles_ui.as_mut() else {
+        return;
+    };
+    let desired = select
+        .map(str::to_string)
+        .or_else(|| ui.original.clone())
+        .or_else(|| (!active.is_empty()).then_some(active));
+    let selected = desired
+        .and_then(|name| {
+            entries
+                .iter()
+                .position(|entry| entry.profile.name == name)
+        })
+        .unwrap_or(0);
+    ui.entries = entries;
+    ui.project_config = config;
+    ui.extension = extension;
+    ui.selected = selected.min(ui.entries.len().saturating_sub(1));
+}
+
+fn profiles_select(state: &mut State, index: usize) {
+    let Some(ui) = state.profiles_ui.as_mut() else {
+        return;
+    };
+    let Some(entry) = ui.entries.get(index) else {
+        return;
+    };
+    ui.selected = index;
+    ui.draft = ProfileDraft::from_profile(&entry.profile);
+    ui.original = Some(entry.profile.name.clone());
+    ui.source = entry.source;
+    ui.is_new = false;
+    ui.message.clear();
+}
+
+fn profiles_new(state: &mut State) {
+    let Some(ui) = state.profiles_ui.as_mut() else {
+        return;
+    };
+    let name = BuildProfile::unique_name(
+        "Nuovo profilo",
+        ui.entries.iter().map(|entry| entry.profile.name.clone()),
+    );
+    ui.selected = ui.entries.len();
+    ui.draft = ProfileDraft::empty(name.clone());
+    ui.original = None;
+    ui.source = ProfileSource::User;
+    ui.is_new = true;
+    ui.message = format!("Nuovo profilo «{name}»: compila i campi e premi Salva");
+}
+
+fn profiles_duplicate(state: &mut State) {
+    let Some(ui) = state.profiles_ui.as_mut() else {
+        return;
+    };
+    let Some(entry) = ui.entries.get(ui.selected) else {
+        ui.message = "Seleziona un profilo da duplicare".to_string();
+        return;
+    };
+    let mut copy = entry.profile.clone();
+    copy.name = BuildProfile::unique_name(
+        &format!("{} (copia)", entry.profile.name),
+        ui.entries.iter().map(|entry| entry.profile.name.clone()),
+    );
+    ui.draft = ProfileDraft::from_profile(&copy);
+    ui.original = None;
+    ui.source = ProfileSource::User;
+    ui.is_new = true;
+    ui.message = format!("Copia «{}»: premi Salva per crearla", copy.name);
+}
+
+fn profiles_save(state: &mut State) {
+    let (profile, original, source, project_config) = {
+        let Some(ui) = state.profiles_ui.as_ref() else {
+            return;
+        };
+        let profile = match ui.draft.to_profile() {
+            Ok(profile) => profile,
+            Err(error) => {
+                if let Some(ui) = state.profiles_ui.as_mut() {
+                    ui.message = error;
+                }
+                return;
+            }
+        };
+        (
+            profile,
+            ui.original.clone(),
+            ui.source,
+            ui.project_config.clone(),
+        )
+    };
+    let conflict = state.profiles_ui.as_ref().is_some_and(|ui| {
+        ui.entries.iter().any(|entry| {
+            entry.profile.name == profile.name
+                && original.as_deref() != Some(entry.profile.name.as_str())
+        })
+    });
+    if conflict {
+        if let Some(ui) = state.profiles_ui.as_mut() {
+            ui.message = format!("Esiste già un profilo chiamato «{}»", profile.name);
+        }
+        return;
+    }
+    let result = match source {
+        ProfileSource::Project => {
+            let Some(config) = project_config else {
+                if let Some(ui) = state.profiles_ui.as_mut() {
+                    ui.message =
+                        "Nessun .notepadpq-build.json nel progetto: crealo prima".to_string();
+                }
+                return;
+            };
+            if let Some(old) = original.as_ref().filter(|old| **old != profile.name) {
+                let _ = oxi_build::profiles::remove_project_profile(&config, old);
+            }
+            oxi_build::profiles::save_project_profile(&config, &profile).map(|()| ())
+        }
+        _ => {
+            if let Some(old) = original.as_ref()
+                && **old != profile.name
+                && !oxi_build::profiles::is_default_name(old)
+            {
+                let _ = state.profile_store.remove(old);
+            }
+            state.profile_store.upsert(profile.clone())
+        }
+    };
+    match result {
+        Ok(()) => {
+            if let Some(ui) = state.profiles_ui.as_mut() {
+                ui.is_new = false;
+                ui.original = Some(profile.name.clone());
+                ui.source = if source == ProfileSource::Project {
+                    ProfileSource::Project
+                } else {
+                    ProfileSource::User
+                };
+                ui.message = format!("Profilo «{}» salvato", profile.name);
+            }
+            profiles_reload(state, Some(&profile.name));
+            state.status = format!("Profilo di compilazione salvato: {}", profile.name);
+        }
+        Err(error) => {
+            if let Some(ui) = state.profiles_ui.as_mut() {
+                ui.message = format!("Salvataggio non riuscito: {error}");
+            }
+        }
+    }
+}
+
+fn profiles_delete(state: &mut State) {
+    let (name, source, is_new, project_config) = {
+        let Some(ui) = state.profiles_ui.as_ref() else {
+            return;
+        };
+        let Some(entry) = ui.entries.get(ui.selected) else {
+            return;
+        };
+        (
+            entry.profile.name.clone(),
+            ui.source,
+            ui.is_new,
+            ui.project_config.clone(),
+        )
+    };
+    if is_new {
+        profiles_reload(state, None);
+        if let Some(ui) = state.profiles_ui.as_mut() {
+            ui.message = "Bozza annullata".to_string();
+        }
+        return;
+    }
+    let result = match source {
+        ProfileSource::Project => project_config
+            .ok_or_else(|| "File di progetto non trovato".to_string())
+            .and_then(|config| {
+                oxi_build::profiles::remove_project_profile(&config, &name)
+                    .map_err(|error| error.to_string())
+            }),
+        ProfileSource::Default => Err(
+            "I profili predefiniti non si eliminano: usa Ripristina".to_string(),
+        ),
+        ProfileSource::User => state
+            .profile_store
+            .remove(&name)
+            .map(|_| ())
+            .map_err(|error| error.to_string()),
+    };
+    match result {
+        Ok(()) => {
+            profiles_reload(state, None);
+            if let Some(ui) = state.profiles_ui.as_mut() {
+                ui.message = format!("Profilo «{name}» eliminato");
+            }
+            state.status = format!("Profilo eliminato: {name}");
+        }
+        Err(error) => {
+            if let Some(ui) = state.profiles_ui.as_mut() {
+                ui.message = error;
+            }
+        }
+    }
+}
+
+fn profiles_reset(state: &mut State) {
+    let (name, source) = {
+        let Some(ui) = state.profiles_ui.as_ref() else {
+            return;
+        };
+        let Some(entry) = ui.entries.get(ui.selected) else {
+            return;
+        };
+        (entry.profile.name.clone(), ui.source)
+    };
+    let result = match source {
+        ProfileSource::Project => Err(
+            "Per un profilo di progetto usa Elimina (o salva un nuovo profilo)".to_string(),
+        ),
+        _ => state
+            .profile_store
+            .reset(&name)
+            .map(|_| ())
+            .map_err(|error| error.to_string()),
+    };
+    match result {
+        Ok(()) => {
+            profiles_reload(state, Some(&name));
+            if let Some(ui) = state.profiles_ui.as_mut() {
+                ui.message = format!("«{name}» ripristinato al predefinito");
+            }
+        }
+        Err(error) => {
+            if let Some(ui) = state.profiles_ui.as_mut() {
+                ui.message = error;
+            }
+        }
+    }
+}
+
+fn profiles_set_active(state: &mut State, set: bool) {
+    let (name, extension, is_new) = {
+        let Some(ui) = state.profiles_ui.as_ref() else {
+            return;
+        };
+        (
+            ui.original.clone().unwrap_or_default(),
+            ui.extension.clone(),
+            ui.is_new,
+        )
+    };
+    if extension.is_empty() {
+        if let Some(ui) = state.profiles_ui.as_mut() {
+            ui.message = "Nessun documento con estensione: apri un file".to_string();
+        }
+        return;
+    }
+    if set && (is_new || name.is_empty()) {
+        if let Some(ui) = state.profiles_ui.as_mut() {
+            ui.message = "Salva il profilo prima di renderlo attivo".to_string();
+        }
+        return;
+    }
+    let result = if set {
+        state
+            .profile_store
+            .set_profile_override(&extension, &name)
+    } else {
+        state.profile_store.clear_profile_override(&extension)
+    };
+    match result {
+        Ok(()) => {
+            state.status = if set {
+                format!("Profilo per {extension}: {name}")
+            } else {
+                format!("Profilo per {extension}: automatico")
+            };
+            if let Some(ui) = state.profiles_ui.as_mut() {
+                ui.message = state.status.clone();
+            }
+        }
+        Err(error) => {
+            if let Some(ui) = state.profiles_ui.as_mut() {
+                ui.message = format!("Salvataggio non riuscito: {error}");
+            }
+        }
+    }
+}
+
+fn profiles_move(state: &mut State, delta: isize) {
+    let (name, source) = {
+        let Some(ui) = state.profiles_ui.as_ref() else {
+            return;
+        };
+        let Some(entry) = ui.entries.get(ui.selected) else {
+            return;
+        };
+        (entry.profile.name.clone(), ui.source)
+    };
+    if source == ProfileSource::Project {
+        if let Some(ui) = state.profiles_ui.as_mut() {
+            ui.message = "L'ordine dei profili di progetto segue il file JSON".to_string();
+        }
+        return;
+    }
+    match state.profile_store.move_profile(&name, delta) {
+        Ok(true) => profiles_reload(state, Some(&name)),
+        Ok(false) => {}
+        Err(error) => {
+            if let Some(ui) = state.profiles_ui.as_mut() {
+                ui.message = format!("Salvataggio non riuscito: {error}");
+            }
+        }
+    }
 }
 
 fn load_default_session() -> Option<oxi_session::Session> {
@@ -978,6 +1554,10 @@ impl State {
     ) -> (Self, Task<Msg>) {
         let initial_note = settings.note.clone();
         let focus_mode = settings.focus_mode();
+        // Migrazione una tantum del vecchio `build/engine` verso un override
+        // del profilo LaTeX: chi aveva scelto un motore continua a usarlo.
+        let mut profile_store = ProfileStore::load(paths::config_dir().join("build_profiles.json"));
+        migrate_build_engine(&mut profile_store, &settings);
         let mut panels = workspace
             .as_ref()
             .map_or_else(Panels::default, |w| w.panels);
@@ -1075,6 +1655,9 @@ impl State {
             build_output: String::new(),
             build_diagnostics: Vec::new(),
             build_running: false,
+            build_profile_used: None,
+            profile_store,
+            profiles_ui: None,
             build_cancel: process::CancelHandle::new(),
             build_edit_generation: 0,
             project_watch: HashMap::new(),
@@ -2336,7 +2919,16 @@ impl State {
             spell_check: self.settings.spell_check(),
             chktex_on_save: self.settings.chktex_on_save(),
             dictionary: self.settings.dictionary_language(),
-            build_engine: self.settings.build_engine(),
+            build_profiles: self
+                .profile_store
+                .entries(&active_path(self).map_or_else(
+                    std::collections::BTreeMap::new,
+                    |path| project_profiles(&path),
+                ))
+                .into_iter()
+                .map(|entry| entry.profile.name)
+                .collect(),
+            active_profile: active_profile_name(self).unwrap_or_default(),
             build_running: self.build_running,
             build_diagnostics: self.build_diagnostics.len(),
             clean_aux_before: self.settings.clean_aux_before(),
@@ -3421,14 +4013,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         Err(error) => state.status = format!("{label}: {error}"),
                     }
                 }
-                ChooserKind::BuildProfile => {
-                    if let Some(profile) = oxi_build::LATEX_PROFILES.get(index) {
-                        state.settings.set_build_engine(profile);
-                        state.status = format!("Profilo di compilazione: {profile}");
-                    } else {
-                        state.status = "Profilo non valido".to_string();
-                    }
-                }
                 ChooserKind::Sessions => {
                     if index == 0 {
                         state.prompt = Some(Prompt {
@@ -4272,11 +4856,25 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::BuildStart => return start_build(state),
-        Msg::BuildEngine(engine) => {
-            if state.settings.set_build_engine(&engine) {
-                state.status = format!("Motore build: {}", state.settings.build_engine());
+        Msg::ProfilesClose => {
+            state.profiles_ui = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::ProfilesSelect(index) => profiles_select(state, index),
+        Msg::ProfilesField(field, value) => {
+            if let Some(ui) = state.profiles_ui.as_mut() {
+                ui.draft.set(field, &value);
+                ui.message.clear();
             }
         }
+        Msg::ProfilesSave => profiles_save(state),
+        Msg::ProfilesNew => profiles_new(state),
+        Msg::ProfilesDuplicate => profiles_duplicate(state),
+        Msg::ProfilesDelete => profiles_delete(state),
+        Msg::ProfilesReset => profiles_reset(state),
+        Msg::ProfilesSetActive => profiles_set_active(state, true),
+        Msg::ProfilesClearActive => profiles_set_active(state, false),
+        Msg::ProfilesMove(delta) => profiles_move(state, delta),
         Msg::BuildDone(result) => {
             state.build_running = false;
             match result {
@@ -4290,8 +4888,25 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         path.file_name()
                             .map(|name| name.to_string_lossy().into_owned())
                     });
-                    state.build_diagnostics =
-                        parse_latex_diagnostics(&text, "latex", default_file.as_deref());
+                    state.build_diagnostics = match &state.build_profile_used {
+                        Some(profile)
+                            if profile.error_parser.eq_ignore_ascii_case("latex") =>
+                        {
+                            parse_latex_diagnostics(&text, "latex", default_file.as_deref())
+                        }
+                        Some(profile) if !profile.error_regex.is_empty() => {
+                            parse_profile_diagnostics(
+                                &text,
+                                &profile.name,
+                                default_file.as_deref(),
+                                &profile.error_regex,
+                                profile.error_file_group,
+                                profile.error_line_group,
+                                profile.error_column_group,
+                            )
+                        }
+                        _ => Vec::new(),
+                    };
                     let verdict = if output.cancelled {
                         "annullata".to_string()
                     } else if output.timed_out {
@@ -5664,16 +6279,17 @@ fn start_lsp(state: &mut State) -> Task<Msg> {
     )
 }
 
-/// «Esegui» o «Compila»: il primo usa il motore diretto, il secondo latexmk
-/// (salvo profilo esplicito).
+/// «Esegui», «Compila» e «Build&View» usano rispettivamente `run`, `compile`
+/// e `build` del profilo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BuildMode {
     Run,
+    Compile,
     Build,
 }
 
 fn start_build(state: &mut State) -> Task<Msg> {
-    start_build_mode(state, BuildMode::Build)
+    start_build_mode(state, BuildMode::Compile)
 }
 
 fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
@@ -5690,10 +6306,6 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
         .and_then(OsStr::to_str)
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if !matches!(extension.as_str(), "tex" | "ltx" | "latex" | "typ") {
-        state.status = "La build automatica gestisce i file .tex, .ltx, .latex e .typ".to_string();
-        return Task::none();
-    }
     // Come NotePadPQ (`build/save_before`): una build manuale compila ciò che
     // si vede nell'editor, non una versione obsoleta rimasta su disco.
     let dirty = state.active().is_some_and(|tab| {
@@ -5704,7 +6316,7 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
             .iter()
             .any(|entry| entry.id == tab && entry.modified)
     });
-    if dirty {
+    if dirty && state.settings.save_before_build() {
         state.save_active();
         let still_dirty = state.active().is_some_and(|tab| {
             state
@@ -5719,43 +6331,18 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
             return Task::none();
         }
     }
-    let text = state
-        .active_editor()
-        .map(|editor| editor.text().to_string())
-        .unwrap_or_default();
-    // Risolve `% !TEX root`, `.latexmkrc`, `subfiles` e il `main.tex` vicino:
-    // compilare un capitolo incluso deve produrre il PDF del progetto.
-    let root = if extension == "typ" {
-        path.clone()
-    } else {
-        resolve_project_root(&path, Some(&text))
-    };
-    let Some(dir) = root.parent().map(Path::to_path_buf) else {
-        state.status = "Il file non ha una cartella".to_string();
-        return Task::none();
-    };
-    let name = root
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
     let timeout = Duration::from_secs(state.settings.build_timeout());
     let keep_synctex = state.settings.keep_synctex();
     let clean_before = state.settings.clean_aux_before();
     let clean_after = state.settings.clean_aux_after();
-    let draft = state.settings.draft_mode();
     let retry = state.settings.latex_auto_clean_retry();
-    let auxiliary_auto = state.settings.latex_auxiliary_auto();
-    let base = aux::auxiliary_base(&root);
-    if clean_before {
-        aux::clean_aux_files(&base, keep_synctex);
-    }
-    state.panels.bottom_open = true;
-    state.panels.bottom_tab = 0;
-    state.build_running = true;
-    let cancel = process::CancelHandle::new();
-    state.build_cancel = cancel.clone();
 
     if extension == "typ" {
+        let text = document_text(state, &path);
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let output = path.with_extension("pdf");
         let output_name = output
             .file_name()
@@ -5765,6 +6352,17 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
             program: "typst".to_string(),
             args: vec!["compile".to_string(), name, output_name],
         };
+        let Some(dir) = path.parent().map(Path::to_path_buf) else {
+            state.status = "Il file non ha una cartella".to_string();
+            return Task::none();
+        };
+        let _ = text;
+        state.panels.bottom_open = true;
+        state.panels.bottom_tab = 0;
+        state.build_running = true;
+        state.build_profile_used = None;
+        let cancel = process::CancelHandle::new();
+        state.build_cancel = cancel.clone();
         state.build_output = format!("$ {}\n", plan.display());
         return Task::perform(
             async move {
@@ -5776,50 +6374,122 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
         );
     }
 
-    let engine = state.settings.build_engine();
-    let mut plan = latex_build_command(&engine, &name, draft, mode == BuildMode::Run);
-    if plan.program == "latexmk"
-        && std::process::Command::new("latexmk")
-            .arg("--version")
-            .output()
-            .is_err()
-    {
-        plan = latex_build_command("pdflatex", &name, draft, mode == BuildMode::Run);
-        state.status = "latexmk non installato: uso pdflatex".to_string();
-    }
-    let tools = if auxiliary_auto && mode == BuildMode::Build {
-        oxi_build::diagnostics::detect_latex_auxiliary_tools(&text)
-    } else {
-        Vec::new()
+    let action = match mode {
+        BuildMode::Run => BuildAction::Run,
+        BuildMode::Compile => BuildAction::Compile,
+        BuildMode::Build => BuildAction::Build,
     };
-    state.build_output = format!("$ {}\n", plan.display());
+    let prepared = match prepare_build(state, &path, action) {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            state.status = error;
+            return Task::none();
+        }
+    };
+    if clean_before {
+        aux::clean_aux_files(&prepared.base, keep_synctex);
+    }
+    state.panels.bottom_open = true;
+    state.panels.bottom_tab = 0;
+    state.build_running = true;
+    state.build_profile_used = Some(prepared.profile.clone());
+    let cancel = process::CancelHandle::new();
+    state.build_cancel = cancel.clone();
+    let mut header = format!(
+        "$ {}  [{}: {}]\n",
+        prepared.plan.display,
+        prepared.profile_name,
+        action.label()
+    );
+    if let Some(hook) = &prepared.pre_hook {
+        header.push_str(&format!("pre-hook: {}\n", hook.display));
+    }
+    if let Some(hook) = &prepared.post_hook {
+        header.push_str(&format!("post-hook: {}\n", hook.display));
+    }
+    state.build_output = header;
+
     Task::perform(
         async move {
-            let mut output =
-                run_build_command(plan.clone(), dir.clone(), timeout, cancel.clone()).await?;
-            for kind in &tools {
+            let PreparedBuild {
+                plan,
+                pre_hook,
+                post_hook,
+                dir,
+                env,
+                base,
+                aux_tools,
+                ..
+            } = prepared;
+            let mut output = ProcessOutput {
+                program: plan.program.clone(),
+                args: plan.args.clone(),
+                status: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+                timed_out: false,
+                cancelled: false,
+                duration: Duration::ZERO,
+            };
+            if let Some(hook) = pre_hook {
+                let hook_output =
+                    run_launch(hook, dir.clone(), timeout, cancel.clone(), env.clone()).await?;
+                let ok = hook_output.success();
+                append_output(&mut output, hook_output);
+                if !ok {
+                    return Ok(output);
+                }
+            }
+            let main_output =
+                run_launch(plan.clone(), dir.clone(), timeout, cancel.clone(), env.clone())
+                    .await?;
+            let main_ok = main_output.success();
+            append_output(&mut output, main_output);
+            for kind in &aux_tools {
                 let Some(tool) = oxi_build::auxiliary_command(kind, &base) else {
                     continue;
                 };
+                let tool = LaunchCommand {
+                    program: tool.program,
+                    args: tool.args,
+                    shell: false,
+                    display: String::new(),
+                };
                 // Un tool assente non deve interrompere la build: la seconda
                 // passata del motore riporta comunque lo stato reale.
-                let _ = run_build_command(tool, dir.clone(), timeout, cancel.clone()).await;
+                if let Ok(tool_output) =
+                    run_launch(tool, dir.clone(), timeout, cancel.clone(), env.clone()).await
+                {
+                    append_output(&mut output, tool_output);
+                }
             }
-            if !tools.is_empty() {
-                output =
-                    run_build_command(plan.clone(), dir.clone(), timeout, cancel.clone()).await?;
+            if !aux_tools.is_empty() {
+                let second =
+                    run_launch(plan.clone(), dir.clone(), timeout, cancel.clone(), env.clone())
+                        .await?;
+                append_output(&mut output, second);
             }
-            if retry && !output.success() && oxi_build::aux::is_stale_aux_error(&output.combined())
+            if retry
+                && !main_ok
+                && oxi_build::aux::is_stale_aux_error(&output.combined())
             {
                 let removed = oxi_build::aux::clean_stale_aux_files(&base);
                 if !removed.is_empty() {
-                    output = run_build_command(plan, dir.clone(), timeout, cancel.clone()).await?;
+                    let retried =
+                        run_launch(plan, dir.clone(), timeout, cancel.clone(), env.clone()).await?;
                     let note = format!(
                         "Ausiliari obsoleti rimossi e build ritentata: {}\n",
                         removed.join(", ")
                     );
+                    append_output(&mut output, retried);
                     output.stdout = format!("{note}{}", output.stdout);
                 }
+            }
+            if let Some(hook) = post_hook
+                && let Ok(hook_output) =
+                    run_launch(hook, dir, timeout, cancel, env).await
+            {
+                append_output(&mut output, hook_output);
             }
             if clean_after {
                 oxi_build::aux::clean_aux_files(&base, keep_synctex);
@@ -5828,6 +6498,47 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
         },
         Msg::BuildDone,
     )
+}
+
+fn append_output(total: &mut ProcessOutput, other: ProcessOutput) {
+    if other.stdout.is_empty() && other.stderr.is_empty() {
+        return;
+    }
+    if !total.stdout.is_empty() && !total.stdout.ends_with('\n') {
+        total.stdout.push('\n');
+    }
+    total.stdout.push_str(&other.combined());
+    total.status = other.status;
+    total.timed_out |= other.timed_out;
+    total.cancelled |= other.cancelled;
+    total.duration += other.duration;
+}
+
+async fn run_launch(
+    command: LaunchCommand,
+    dir: PathBuf,
+    timeout: Duration,
+    cancel: process::CancelHandle,
+    env: Vec<(String, String)>,
+) -> Result<ProcessOutput, String> {
+    let program = command.program.clone();
+    let (sender, receiver) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let result = process::run_cancellable_with_env(
+            &command.program,
+            &command.args,
+            Some(&dir),
+            timeout,
+            &cancel,
+            &env,
+        );
+        let _ = sender.send(result);
+    });
+    match receiver.await {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(error)) => Err(format!("{program}: {error}")),
+        Err(_) => Err("build interrotta".to_string()),
+    }
 }
 
 async fn run_build_command(
@@ -6064,6 +6775,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
     if state.settings_open {
         root = root.push(settings_overlay(state));
+    }
+    if state.profiles_ui.is_some() {
+        root = root.push(profiles_overlay(state));
     }
     if state.customize_toolbar_open {
         root = root.push(toolbar_customize_overlay(state));
@@ -6668,14 +7382,44 @@ fn right_panel(state: &State) -> Element<'_, Msg> {
 }
 
 fn build_view(state: &State) -> Element<'_, Msg> {
+    let path = active_path(state);
+    let document = path
+        .as_deref()
+        .map(|path| document_text(state, path))
+        .unwrap_or_default();
+    let resolved = path.as_deref().and_then(|path| {
+        resolve_document_profile(&state.profile_store, &state.settings, path, &document)
+    });
+    let profile_name = resolved
+        .as_ref()
+        .map(|(name, _)| name.clone())
+        .unwrap_or_else(|| "nessuno".to_string());
+    let action_button = |action: BuildAction, label: &str, msg: Msg| -> Element<'_, Msg> {
+        let enabled = resolved
+            .as_ref()
+            .is_some_and(|(_, profile)| profile.has_action(action));
+        if enabled {
+            dynamic_button(chrome(state), label, msg)
+        } else {
+            text(format!("{label} (assente)"))
+                .size(12)
+                .color(chrome(state).text_dim)
+                .into()
+        }
+    };
     let buttons = row![
-        setting_button("Esegui (F5)", Msg::Activate(Action::Run)),
-        setting_button("Build (F7)", Msg::BuildStart),
+        action_button(BuildAction::Run, "Esegui (F5)", Msg::Activate(Action::Run)),
+        action_button(BuildAction::Compile, "Compila (F7)", Msg::BuildStart),
+        action_button(
+            BuildAction::Build,
+            "Build & View",
+            Msg::Activate(Action::BuildAndView)
+        ),
         setting_button("Interrompi", Msg::Activate(Action::StopBuild)),
-        setting_button("Profili", Msg::Activate(Action::BuildProfiles)),
+        setting_button("Profili…", Msg::Activate(Action::BuildProfiles)),
         setting_button("Pulisci ausiliari", Msg::Activate(Action::CleanAuxNow)),
         setting_button("LSP", Msg::LspStart),
-        text(format!("profilo: {}", state.settings.build_engine())).size(11),
+        text(format!("profilo: {profile_name}")).size(11),
         text(if state.build_running || state.lsp_running {
             "in corso…"
         } else {
@@ -9850,7 +10594,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::Run => return start_build_mode(state, BuildMode::Run),
         Action::BuildAndView => {
             state.panels.right_open = true;
-            return start_build(state);
+            return start_build_mode(state, BuildMode::Build);
         }
         Action::StopBuild => {
             if state.build_running {
@@ -9861,23 +10605,8 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
         }
         Action::BuildProfiles => {
-            let mut items = Vec::new();
-            for profile in oxi_build::LATEX_PROFILES {
-                let marker = if *profile == state.settings.build_engine() {
-                    "●"
-                } else {
-                    "○"
-                };
-                items.push(format!("{marker} {profile}"));
-            }
-            state.chooser = Some(Chooser {
-                title: "Profili di compilazione".to_string(),
-                items,
-                kind: ChooserKind::BuildProfile,
-                data: Vec::new(),
-            });
-            state.set_editor_keyboard(false);
-            state.status = "Scegli un profilo di compilazione".to_string();
+            profiles_open(state);
+            state.status = "Profili di compilazione".to_string();
         }
         Action::NextError => return goto_diagnostic(state, true),
         Action::PreviousError => return goto_diagnostic(state, false),
@@ -9959,8 +10688,62 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 state.settings.unified_errors(),
             );
         }
-        Action::BuildEngine(engine) => {
-            return update(state, Msg::BuildEngine(engine.to_string()));
+        Action::BuildProfile(profile) => {
+            let Some(path) = active_path(state) else {
+                state.status = "Nessun documento attivo".to_string();
+                return Task::none();
+            };
+            let extension = profile_extension(&path);
+            let project = project_profiles(&path);
+            if state.profile_store.get(&profile).is_none() && !project.contains_key(&profile) {
+                state.status = format!("Profilo sconosciuto: {profile}");
+                return Task::none();
+            }
+            match state
+                .profile_store
+                .set_profile_override(&extension, &profile)
+            {
+                Ok(()) => {
+                    if let Some(selected) = state.profile_store.get(&profile) {
+                        let lower = profile.to_lowercase();
+                        let engine = if lower.contains("xelatex") {
+                            Some("xelatex")
+                        } else if lower.contains("lualatex") {
+                            Some("lualatex")
+                        } else if lower.contains("tectonic") {
+                            Some("tectonic")
+                        } else if lower.contains("pdflatex") {
+                            Some("pdflatex")
+                        } else {
+                            None
+                        };
+                        if let Some(engine) = engine
+                            && selected
+                                .normalized_extensions()
+                                .iter()
+                                .any(|ext| matches!(ext.as_str(), ".tex" | ".ltx" | ".latex"))
+                        {
+                            state.settings.set_build_engine(engine);
+                        }
+                    }
+                    state.status = format!("Profilo {extension}: {profile}");
+                }
+                Err(error) => state.status = format!("Profili non salvati: {error}"),
+            }
+        }
+        Action::BuildProfileAuto => {
+            let Some(path) = active_path(state) else {
+                state.status = "Nessun documento attivo".to_string();
+                return Task::none();
+            };
+            let extension = profile_extension(&path);
+            match state.profile_store.clear_profile_override(&extension) {
+                Ok(()) => {
+                    let active = active_profile_name(state).unwrap_or_else(|| "nessuno".into());
+                    state.status = format!("Profilo {extension}: automatico ({active})");
+                }
+                Err(error) => state.status = format!("Profili non salvati: {error}"),
+            }
         }
         Action::Preview => {
             state.panels.right_open = true;
@@ -10455,6 +11238,24 @@ fn settings_button(c: Chrome, label: &'static str, message: Msg) -> Element<'sta
     .into()
 }
 
+fn dynamic_button<'a>(c: Chrome, label: &str, message: Msg) -> Element<'a, Msg> {
+    mouse_area(
+        container(text(label.to_string()).size(12).color(c.text))
+            .padding(Padding::from([5.0, 10.0]))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.panel)),
+                border: Border {
+                    color: c.border,
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..Default::default()
+            }),
+    )
+    .on_press(message)
+    .into()
+}
+
 fn settings_divider(c: Chrome) -> Element<'static, Msg> {
     container(Space::new().height(Length::Fixed(1.0)))
         .width(Length::Fill)
@@ -10510,6 +11311,262 @@ fn settings_toggle_row(
     ]
     .spacing(8)
     .align_y(iced::Alignment::Center)
+    .into()
+}
+
+fn profile_input<'a>(
+    c: Chrome,
+    label: &str,
+    value: &str,
+    field: ProfileField,
+) -> Element<'a, Msg> {
+    column![
+        text(label.to_string()).size(11).color(c.text_dim),
+        text_input("", value)
+            .on_input(move |value| Msg::ProfilesField(field, value))
+            .size(12)
+            .padding(Padding::from([4.0, 6.0])),
+    ]
+    .spacing(2)
+    .into()
+}
+
+fn profiles_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(ui) = &state.profiles_ui else {
+        return Space::new().into();
+    };
+    let active = active_profile_name(state).unwrap_or_default();
+
+    let mut list = column![].spacing(2);
+    for (index, entry) in ui.entries.iter().enumerate() {
+        let selected = index == ui.selected && !ui.is_new;
+        let marker = if entry.profile.name == active {
+            "▶"
+        } else {
+            " "
+        };
+        let label = format!(
+            "{marker} {}  · {}",
+            entry.profile.name,
+            entry.source.label()
+        );
+        let background = if selected {
+            Some(Background::Color(c.tab_active))
+        } else {
+            None
+        };
+        list = list.push(
+            mouse_area(
+                container(text(label).size(12).color(c.text))
+                    .padding(Padding::from([4.0, 6.0]))
+                    .width(Length::Fill)
+                    .style(move |_| container::Style {
+                        background,
+                        ..Default::default()
+                    }),
+            )
+            .on_press(Msg::ProfilesSelect(index)),
+        );
+    }
+    if ui.is_new {
+        list = list.push(
+            container(
+                text(format!("✎ {} (non salvato)", ui.draft.name))
+                    .size(12)
+                    .color(c.text),
+            )
+            .padding(Padding::from([4.0, 6.0])),
+        );
+    }
+
+    let left = column![
+        text("Profili disponibili").size(13).color(c.text),
+        text(format!(
+            "Estensione documento: {}",
+            if ui.extension.is_empty() {
+                "nessuna"
+            } else {
+                &ui.extension
+            }
+        ))
+        .size(11)
+        .color(c.text_dim),
+        scrollable(list).height(Length::Fill),
+        row![
+            dynamic_button(c, "Nuovo", Msg::ProfilesNew),
+            dynamic_button(c, "Duplica", Msg::ProfilesDuplicate),
+            dynamic_button(c, "▲", Msg::ProfilesMove(-1)),
+            dynamic_button(c, "▼", Msg::ProfilesMove(1)),
+        ]
+        .spacing(6),
+        row![
+            dynamic_button(
+                c,
+                &format!(
+                    "Imposta per {}",
+                    if ui.extension.is_empty() {
+                        "l'estensione"
+                    } else {
+                        &ui.extension
+                    }
+                ),
+                Msg::ProfilesSetActive,
+            ),
+            dynamic_button(c, "Automatico", Msg::ProfilesClearActive),
+        ]
+        .spacing(6),
+    ]
+    .spacing(8)
+    .width(Length::Fixed(300.0));
+
+    let d = &ui.draft;
+    let groups = row![
+        column![
+            text("Gruppo file").size(11).color(c.text_dim),
+            text_input("1", &d.error_file_group)
+                .on_input(|value| Msg::ProfilesField(ProfileField::ErrorFileGroup, value))
+                .size(12)
+                .padding(Padding::from([4.0, 6.0])),
+        ]
+        .spacing(2)
+        .width(Length::FillPortion(1)),
+        column![
+            text("Gruppo riga").size(11).color(c.text_dim),
+            text_input("2", &d.error_line_group)
+                .on_input(|value| Msg::ProfilesField(ProfileField::ErrorLineGroup, value))
+                .size(12)
+                .padding(Padding::from([4.0, 6.0])),
+        ]
+        .spacing(2)
+        .width(Length::FillPortion(1)),
+        column![
+            text("Gruppo colonna").size(11).color(c.text_dim),
+            text_input("0", &d.error_column_group)
+                .on_input(|value| Msg::ProfilesField(ProfileField::ErrorColumnGroup, value))
+                .size(12)
+                .padding(Padding::from([4.0, 6.0])),
+        ]
+        .spacing(2)
+        .width(Length::FillPortion(1)),
+    ]
+    .spacing(8);
+
+    let source = ui.source.label();
+    let mut details = column![
+        row![
+            text(format!("Dettaglio profilo · {source}")).size(14).color(c.text),
+            Space::new().width(Length::Fill),
+            dynamic_button(c, "Salva profilo", Msg::ProfilesSave),
+            dynamic_button(c, "Ripristina", Msg::ProfilesReset),
+            dynamic_button(c, "Elimina", Msg::ProfilesDelete),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center),
+        text(
+            "Variabili: ${FILE}, ${DIR}, ${FILENAME}, ${BASENAME}, ${BASEFILE}, ${EXT}, \
+             ${LINE}, ${COL}, ${OUTDIR}, ${ROOT}"
+        )
+        .size(10)
+        .color(c.text_dim),
+        profile_input(c, "Nome", &d.name, ProfileField::Name),
+        profile_input(
+            c,
+            "Estensioni (separate da spazio o virgola)",
+            &d.extensions,
+            ProfileField::Extensions
+        ),
+        profile_input(c, "Compila →", &d.compile, ProfileField::Compile),
+        profile_input(c, "Esegui →", &d.run, ProfileField::Run),
+        profile_input(c, "Build →", &d.build, ProfileField::Build),
+        profile_input(
+            c,
+            "Directory output (vuota = cartella del progetto)",
+            &d.output_directory,
+            ProfileField::OutputDirectory
+        ),
+        row![
+            container(profile_input(c, "Error parser (latex o vuoto)", &d.error_parser, ProfileField::ErrorParser))
+                .width(Length::FillPortion(1)),
+            container(profile_input(c, "Error regex", &d.error_regex, ProfileField::ErrorRegex))
+                .width(Length::FillPortion(2)),
+        ]
+        .spacing(8),
+        groups,
+        row![
+            container(profile_input(c, "Backend bibliografico (auto/bibtex/biber/none)", &d.bib_backend, ProfileField::BibBackend))
+                .width(Length::FillPortion(1)),
+            container(profile_input(c, "Env (NOME=valore; NOME2=valore2)", &d.env, ProfileField::Env))
+                .width(Length::FillPortion(2)),
+        ]
+        .spacing(8),
+        row![
+            container(profile_input(c, "Hook pre-build", &d.pre_hook, ProfileField::PreHook))
+                .width(Length::FillPortion(1)),
+            container(profile_input(c, "Hook post-build", &d.post_hook, ProfileField::PostHook))
+                .width(Length::FillPortion(1)),
+        ]
+        .spacing(8),
+        profile_input(
+            c,
+            "Pipeline (nome | comando | stop_on_error; passo2 | ...)",
+            &d.pipeline,
+            ProfileField::Pipeline
+        ),
+    ]
+    .spacing(8);
+    let project = ui
+        .project_config
+        .as_ref()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "nessun .notepadpq-build.json nel progetto".to_string());
+    details = details.push(text(project).size(10).color(c.text_dim));
+    if !ui.message.is_empty() {
+        details = details.push(text(ui.message.clone()).size(11).color(c.text));
+    }
+
+    let right = scrollable(details).height(Length::Fill);
+
+    let body = row![
+        left,
+        container(Space::new().width(Length::Fixed(1.0))).height(Length::Fill).style(
+            move |_| container::Style {
+                background: Some(Background::Color(c.border)),
+                ..Default::default()
+            }
+        ),
+        right,
+    ]
+    .spacing(14)
+    .height(Length::Fill);
+
+    let panel = container(
+        column![
+            row![
+                text("Profili di compilazione").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::ProfilesClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            body,
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(980.0))
+    .max_height(state.window_size.1 - 80.0)
+    .padding(Padding::from(20))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(Msg::ProfilesClose)
     .into()
 }
 

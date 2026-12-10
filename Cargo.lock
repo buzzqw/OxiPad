@@ -3583,6 +3583,7 @@ version = "0.1.0"
 dependencies = [
  "nix 0.29.0",
  "regex",
+ "serde_json",
 ]
 
 [[package]]
@@ -3659,6 +3660,7 @@ dependencies = [
  "oxi-spreadsheet",
  "oxi-synctex",
  "oxi-ui-model",
+ "regex",
  "rfd",
  "serde",
  "serde_json",
