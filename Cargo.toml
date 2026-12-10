@@ -22,6 +22,7 @@ members = [
   "crates/oxi-latex-project-py",
   "crates/oxi-latex-py",
   "crates/oxi-lsp",
+  "crates/oxi-odf",
   "crates/oxi-pdf",
   "crates/oxi-plugin",
   "crates/oxi-regex",
@@ -31,13 +32,13 @@ members = [
   "crates/oxi-session",
   "crates/oxi-spreadsheet",
   "crates/oxi-syntax",
-  "crates/oxi-syntect",
   "crates/oxi-syntax-py",
+  "crates/oxi-syntect",
   "crates/oxi-text",
   "crates/oxi-ui-model",
 ]
 # oxi-desktop (iced) e oxi-editor-view restano fuori dalla build di default:
-# la CI dei kernel e tools/build_wheel.py non pagano iced. Si compilano con
+# la CI dei kernel e la build normale non pagano iced. Si compilano con
 # `-p oxi-desktop` / `-p oxi-editor-view`.
 default-members = [
   "crates/oxi-bibtex",
@@ -53,6 +54,7 @@ default-members = [
   "crates/oxi-latex-lexer",
   "crates/oxi-latex-project",
   "crates/oxi-lsp",
+  "crates/oxi-odf",
   "crates/oxi-pdf",
   "crates/oxi-plugin",
   "crates/oxi-regex",

@@ -348,7 +348,7 @@ dall'oracolo, non un formato utente.
   crate di dominio (`ADR-0006` §Decisione 3).
 - `oxi-desktop` resta **fuori dal workspace di default** (`default-members`) o in
   un workspace separato, finché la build della matrice non è verde: la CI dei
-  kernel e `tools/build_wheel.py` non devono pagare GPUI.
+  kernel e la build normale non devono pagare iced/GPUI.
 
 ### 3.2 Dipendenze di sistema
 

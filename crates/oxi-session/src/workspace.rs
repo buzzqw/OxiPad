@@ -90,6 +90,12 @@ pub struct UnsavedContent {
     pub content: String,
     #[serde(default)]
     pub path: Option<PathBuf>,
+    /// File XLS/XLSX/ODS da cui è stato importato il foglio, se presente.
+    #[serde(default)]
+    pub spreadsheet_source: Option<PathBuf>,
+    /// File ODT da cui è stato estratto il testo Markdown, se presente.
+    #[serde(default)]
+    pub odt_source: Option<PathBuf>,
     #[serde(default)]
     pub line: u32,
     #[serde(default)]
@@ -248,6 +254,8 @@ mod tests {
         workspace.unsaved.push(UnsavedContent {
             content: "non salvato\n".to_string(),
             path: None,
+            spreadsheet_source: None,
+            odt_source: None,
             line: 1,
             col: 0,
         });

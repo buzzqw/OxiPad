@@ -17,6 +17,7 @@ La cartella contiene ancora lo snapshot completo di NotePadPQ 2.3.0, che resta l
   parità 2.3.0. Resta un'estensione futura per grammatiche VS Code.
 - Il piano per eliminare del tutto il ponte `*-py` e il packaging Python è in
   [`docs/migrazione-python.md`](docs/migrazione-python.md).
+- Per riprendere da un altro computer: [`docs/handoff.md`](docs/handoff.md).
 
 Verifica rapida:
 

@@ -33,6 +33,7 @@ oxi-lsp = { path = "../oxi-lsp" }
 oxi-plugin = { path = "../oxi-plugin" }
 oxi-spreadsheet = { path = "../oxi-spreadsheet" }
 oxi-pdf = { path = "../oxi-pdf" }
+oxi-odf = { path = "../oxi-odf" }
 oxi-search = { path = "../oxi-search" }
 oxi-regex = { path = "../oxi-regex" }
 serde = { version = "1", features = ["derive"] }

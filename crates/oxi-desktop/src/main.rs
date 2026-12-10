@@ -240,6 +240,12 @@ enum Msg {
     SpreadsheetSave,
     SpreadsheetImport,
     SpreadsheetImported(Option<PathBuf>),
+    SaveSpreadsheetConfirm,
+    SaveSpreadsheetCancel,
+    SaveSpreadsheetPicked(TabId, Option<PathBuf>),
+    SaveOdtConfirm,
+    SaveOdtCancel,
+    SaveOdtPicked(TabId, Option<PathBuf>),
     TerminalInput(String),
     TerminalRun,
     TerminalDone(Result<ProcessOutput, String>),
@@ -321,6 +327,11 @@ struct State {
     outline_cache: HashMap<TabId, OutlineCache>,
     markdown_cache: HashMap<TabId, MarkdownCache>,
     spreadsheet_cache: HashMap<TabId, (u64, Table)>,
+    spreadsheet_imported: HashSet<TabId>,
+    spreadsheet_sources: HashMap<TabId, PathBuf>,
+    odt_sources: HashMap<TabId, PathBuf>,
+    pending_odt_save: Option<TabId>,
+    pending_spreadsheet_save: Option<TabId>,
     spreadsheet_selection: Option<(usize, usize)>,
     spreadsheet_cell: String,
     pdf_previews: HashMap<TabId, PdfPreview>,
@@ -478,6 +489,11 @@ impl State {
             outline_cache: HashMap::new(),
             markdown_cache: HashMap::new(),
             spreadsheet_cache: HashMap::new(),
+            spreadsheet_imported: HashSet::new(),
+            spreadsheet_sources: HashMap::new(),
+            odt_sources: HashMap::new(),
+            pending_odt_save: None,
+            pending_spreadsheet_save: None,
             spreadsheet_selection: None,
             spreadsheet_cell: String::new(),
             pdf_previews: HashMap::new(),
@@ -630,6 +646,13 @@ impl State {
             self.doc_stats
                 .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
             self.documents.insert(tab, editor);
+            if let Some(source) = &buffer.spreadsheet_source {
+                self.spreadsheet_sources.insert(tab, source.clone());
+                self.spreadsheet_imported.insert(tab);
+            }
+            if let Some(source) = &buffer.odt_source {
+                self.odt_sources.insert(tab, source.clone());
+            }
             self.model.apply(Command::SetModified {
                 tab,
                 modified: true,
@@ -897,7 +920,8 @@ impl State {
             .and_then(OsStr::to_str)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let table = if matches!(extension.as_str(), "csv" | "tsv") {
+        let imported = self.spreadsheet_imported.contains(&tab);
+        let table = if imported || matches!(extension.as_str(), "csv" | "tsv") {
             oxi_spreadsheet::parse(editor.text()).unwrap_or(Table {
                 delimiter: ',',
                 rows: Vec::new(),
@@ -1118,6 +1142,8 @@ impl State {
             unsaved.push(UnsavedContent {
                 content: editor.text().to_string(),
                 path: tab.path.clone(),
+                spreadsheet_source: self.spreadsheet_sources.get(&tab.id).cloned(),
+                odt_source: self.odt_sources.get(&tab.id).cloned(),
                 line: (line + 1) as u32,
                 col: (column + 1) as u32,
             });
@@ -1149,47 +1175,118 @@ impl State {
     fn handle_events(&mut self, events: Vec<Event>) {
         for event in events {
             match event {
-                Event::LoadRequested { tab, path } => match Editor::open(&path) {
-                    Ok(mut editor) => {
-                        self.settings.apply(&mut editor);
-                        editor.set_keyboard_enabled(self.editor_keyboard);
-                        self.doc_stats
-                            .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
-                        self.documents.insert(tab, editor);
-                        self.refresh_file_browser();
+                Event::LoadRequested { tab, path } => {
+                    let extension = path
+                        .extension()
+                        .and_then(OsStr::to_str)
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    if extension == "odt" {
+                        match oxi_odf::read_odt(&path) {
+                            Ok(text) => {
+                                let mut editor = Editor::from_text(&text);
+                                editor.set_highlight_mode(HighlightMode::Markdown);
+                                self.settings.apply(&mut editor);
+                                editor.set_keyboard_enabled(self.editor_keyboard);
+                                self.doc_stats.insert(
+                                    tab,
+                                    (editor.line_count(), editor.buffer().len_bytes()),
+                                );
+                                self.documents.insert(tab, editor);
+                                self.odt_sources.insert(tab, path.clone());
+                                self.model.apply(Command::SetModified {
+                                    tab,
+                                    modified: true,
+                                });
+                                self.status = format!(
+                                    "{}: ODT importato come Markdown; salvataggio solo .md",
+                                    path.display()
+                                );
+                            }
+                            Err(error) => {
+                                self.doc_stats.insert(tab, (0, 0));
+                                self.documents.insert(tab, Editor::from_text(""));
+                                self.status = format!("{}: {error}", path.display());
+                            }
+                        }
+                        continue;
                     }
-                    Err(error) => match std::fs::read(&path) {
-                        Ok(bytes) => {
-                            // UTF-8 mmap failed: detect/decode in Rust and keep
-                            // read-only until encoding-preserving save exists.
-                            let decoded = oxi_encoding::decode_bytes(&bytes);
-                            let mut editor = Editor::from_text(&decoded.text);
-                            editor.set_highlight_mode(HighlightMode::for_path(&path));
+                    if matches!(extension.as_str(), "xlsx" | "xls" | "ods" | "xlsb") {
+                        match oxi_spreadsheet::parse_workbook(&path) {
+                            Ok(table) => {
+                                let text = table.to_delimited();
+                                let mut editor = Editor::from_text(&text);
+                                self.settings.apply(&mut editor);
+                                editor.set_keyboard_enabled(self.editor_keyboard);
+                                self.doc_stats.insert(
+                                    tab,
+                                    (editor.line_count(), editor.buffer().len_bytes()),
+                                );
+                                self.documents.insert(tab, editor);
+                                self.spreadsheet_imported.insert(tab);
+                                self.spreadsheet_sources.insert(tab, path.clone());
+                                self.spreadsheet_cache.insert(tab, (0, table));
+                                self.model.apply(Command::SetModified {
+                                    tab,
+                                    modified: true,
+                                });
+                                self.status = format!(
+                                    "{}: valori importati; salvataggio solo CSV",
+                                    path.display()
+                                );
+                            }
+                            Err(error) => {
+                                self.doc_stats.insert(tab, (0, 0));
+                                self.documents.insert(tab, Editor::from_text(""));
+                                self.status = format!("{}: {error}", path.display());
+                            }
+                        }
+                        continue;
+                    }
+                    match Editor::open(&path) {
+                        Ok(mut editor) => {
                             self.settings.apply(&mut editor);
                             editor.set_keyboard_enabled(self.editor_keyboard);
-                            let read_only = decoded.detection.read_only();
-                            editor.set_read_only(read_only);
-                            if read_only {
-                                self.readonly.insert(tab);
-                            }
-                            self.detections.insert(tab, decoded.detection.clone());
                             self.doc_stats
                                 .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
                             self.documents.insert(tab, editor);
-                            self.status = format!(
-                                "{}: {} (encoding non UTF-8)",
-                                path.display(),
-                                decoded.detection.label
-                            );
+                            self.refresh_file_browser();
                         }
-                        Err(_) => {
-                            self.readonly.insert(tab);
-                            self.doc_stats.insert(tab, (0, 0));
-                            self.documents.insert(tab, Editor::from_text(""));
-                            self.status = format!("{}: {error}", path.display());
-                        }
-                    },
-                },
+                        Err(error) => match std::fs::read(&path) {
+                            Ok(bytes) => {
+                                // UTF-8 mmap failed: detect/decode in Rust and keep
+                                // read-only until encoding-preserving save exists.
+                                let decoded = oxi_encoding::decode_bytes(&bytes);
+                                let mut editor = Editor::from_text(&decoded.text);
+                                editor.set_highlight_mode(HighlightMode::for_path(&path));
+                                self.settings.apply(&mut editor);
+                                editor.set_keyboard_enabled(self.editor_keyboard);
+                                let read_only = decoded.detection.read_only();
+                                editor.set_read_only(read_only);
+                                if read_only {
+                                    self.readonly.insert(tab);
+                                }
+                                self.detections.insert(tab, decoded.detection.clone());
+                                self.doc_stats.insert(
+                                    tab,
+                                    (editor.line_count(), editor.buffer().len_bytes()),
+                                );
+                                self.documents.insert(tab, editor);
+                                self.status = format!(
+                                    "{}: {} (encoding non UTF-8)",
+                                    path.display(),
+                                    decoded.detection.label
+                                );
+                            }
+                            Err(_) => {
+                                self.readonly.insert(tab);
+                                self.doc_stats.insert(tab, (0, 0));
+                                self.documents.insert(tab, Editor::from_text(""));
+                                self.status = format!("{}: {error}", path.display());
+                            }
+                        },
+                    }
+                }
                 Event::TabClosed { tab } => {
                     self.documents.remove(&tab);
                     self.doc_stats.remove(&tab);
@@ -1198,6 +1295,9 @@ impl State {
                     self.outline_cache.remove(&tab);
                     self.markdown_cache.remove(&tab);
                     self.spreadsheet_cache.remove(&tab);
+                    self.spreadsheet_imported.remove(&tab);
+                    self.spreadsheet_sources.remove(&tab);
+                    self.odt_sources.remove(&tab);
                     self.pdf_previews.remove(&tab);
                     self.pdf_views.remove(&tab);
                 }
@@ -1241,6 +1341,19 @@ impl State {
         let Some(tab) = self.active() else { return };
         if self.readonly.contains(&tab) {
             self.status = "File in sola lettura: salvataggio rifiutato".to_string();
+            return;
+        }
+        if let Some(source) = self.odt_sources.get(&tab) {
+            self.pending_odt_save = Some(tab);
+            self.status = format!(
+                "{}: salvataggio consentito solo in Markdown",
+                source.display()
+            );
+            return;
+        }
+        if let Some(source) = self.spreadsheet_sources.get(&tab) {
+            self.pending_spreadsheet_save = Some(tab);
+            self.status = format!("{}: salvataggio consentito solo in CSV", source.display());
             return;
         }
         let snapshot = self.model.snapshot();
@@ -1542,6 +1655,18 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     && matches!(key, keyboard::Key::Named(Named::Escape))
                 {
                     state.pending_plugin = None;
+                    return Task::none();
+                }
+                if state.pending_odt_save.is_some()
+                    && matches!(key, keyboard::Key::Named(Named::Escape))
+                {
+                    state.pending_odt_save = None;
+                    return Task::none();
+                }
+                if state.pending_spreadsheet_save.is_some()
+                    && matches!(key, keyboard::Key::Named(Named::Escape))
+                {
+                    state.pending_spreadsheet_save = None;
                     return Task::none();
                 }
                 if state.completion_open && matches!(key, keyboard::Key::Named(Named::Escape)) {
@@ -2206,7 +2331,10 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             return Task::perform(
                 async {
                     rfd::AsyncFileDialog::new()
-                        .add_filter("CSV/TSV", &["csv", "tsv", "txt"])
+                        .add_filter(
+                            "Fogli",
+                            &["csv", "tsv", "txt", "xlsx", "xls", "ods", "xlsb"],
+                        )
                         .pick_file()
                         .await
                         .map(|handle| handle.path().to_path_buf())
@@ -2216,11 +2344,124 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::SpreadsheetImported(path) => {
             if let Some(path) = path {
-                let events = state.model.apply(Command::OpenPaths(vec![path]));
-                state.handle_events(events);
-                state.panels.bottom_open = true;
-                state.panels.bottom_tab = 4;
-                state.refresh_spreadsheet();
+                let extension = path
+                    .extension()
+                    .and_then(OsStr::to_str)
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if matches!(extension.as_str(), "xlsx" | "xls" | "ods" | "xlsb") {
+                    match oxi_spreadsheet::parse_workbook(&path) {
+                        Ok(table) => {
+                            let text = table.to_delimited();
+                            state.model.apply(Command::NewUntitled);
+                            let Some(tab) = state.model.snapshot().tabs.last().map(|tab| tab.id)
+                            else {
+                                return Task::none();
+                            };
+                            let mut editor = Editor::from_text(&text);
+                            state.settings.apply(&mut editor);
+                            editor.set_keyboard_enabled(state.editor_keyboard);
+                            let revision = editor.revision();
+                            state
+                                .doc_stats
+                                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+                            state.documents.insert(tab, editor);
+                            state.spreadsheet_imported.insert(tab);
+                            state.spreadsheet_sources.insert(tab, path.clone());
+                            state.spreadsheet_cache.insert(tab, (revision, table));
+                            state.model.apply(Command::SetModified {
+                                tab,
+                                modified: true,
+                            });
+                            state.panels.bottom_open = true;
+                            state.panels.bottom_tab = 4;
+                            state.status = format!("Importati i valori di {}", path.display());
+                        }
+                        Err(error) => {
+                            state.status = format!("Import {}: {error}", path.display());
+                        }
+                    }
+                } else {
+                    let events = state.model.apply(Command::OpenPaths(vec![path]));
+                    state.handle_events(events);
+                    state.panels.bottom_open = true;
+                    state.panels.bottom_tab = 4;
+                    state.refresh_spreadsheet();
+                }
+            }
+        }
+        Msg::SaveSpreadsheetConfirm => {
+            let Some(tab) = state.pending_spreadsheet_save.take() else {
+                return Task::none();
+            };
+            let source = state.spreadsheet_sources.get(&tab).cloned();
+            let stem = source
+                .as_ref()
+                .and_then(|path| path.file_stem())
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "foglio".to_string());
+            return Task::perform(save_csv_dialog(format!("{stem}.csv")), move |path| {
+                Msg::SaveSpreadsheetPicked(tab, path)
+            });
+        }
+        Msg::SaveSpreadsheetCancel => {
+            state.pending_spreadsheet_save = None;
+            state.status = "Salvataggio annullato".to_string();
+        }
+        Msg::SaveSpreadsheetPicked(tab, path) => {
+            if let Some(path) = path {
+                let mut path = path;
+                if path.extension().and_then(OsStr::to_str) != Some("csv") {
+                    path.set_extension("csv");
+                }
+                state.model.apply(Command::ActivateTab(tab));
+                state.model.apply(Command::SetPath {
+                    tab,
+                    path: path.clone(),
+                });
+                state.spreadsheet_sources.remove(&tab);
+                state.save_active();
+                state.status = format!(
+                    "Salvato solo CSV: {}. Formule, formattazione e più fogli non sono conservati.",
+                    path.display()
+                );
+            }
+        }
+        Msg::SaveOdtConfirm => {
+            let Some(tab) = state.pending_odt_save.take() else {
+                return Task::none();
+            };
+            let source = state.odt_sources.get(&tab).cloned();
+            let stem = source
+                .as_ref()
+                .and_then(|path| path.file_stem())
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "documento".to_string());
+            return Task::perform(save_markdown_dialog(format!("{stem}.md")), move |path| {
+                Msg::SaveOdtPicked(tab, path)
+            });
+        }
+        Msg::SaveOdtCancel => {
+            state.pending_odt_save = None;
+            state.status = "Salvataggio annullato".to_string();
+        }
+        Msg::SaveOdtPicked(tab, path) => {
+            if let Some(path) = path {
+                let mut path = path;
+                if path.extension().and_then(OsStr::to_str) != Some("md") {
+                    path.set_extension("md");
+                }
+                state.model.apply(Command::ActivateTab(tab));
+                state.model.apply(Command::SetPath {
+                    tab,
+                    path: path.clone(),
+                });
+                state.odt_sources.remove(&tab);
+                state.save_active();
+                state.status = format!(
+                    "Salvato come Markdown: {}. Formattazione ODT originale non conservata.",
+                    path.display()
+                );
             }
         }
         Msg::TerminalInput(value) => state.terminal_input = value,
@@ -2691,6 +2932,12 @@ fn view(state: &State) -> Element<'_, Msg> {
     }
     if state.completion_open {
         root = root.push(completion_overlay(state));
+    }
+    if state.pending_spreadsheet_save.is_some() {
+        root = root.push(spreadsheet_save_overlay(state));
+    }
+    if state.pending_odt_save.is_some() {
+        root = root.push(odt_save_overlay(state));
     }
     if state.pending_quit || state.pending_window_close.is_some() {
         root = root.push(window_close_overlay());
@@ -3502,6 +3749,24 @@ async fn save_as_dialog(name: String) -> Option<PathBuf> {
         .map(|handle| handle.path().to_path_buf())
 }
 
+async fn save_markdown_dialog(name: String) -> Option<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .add_filter("Markdown", &["md", "markdown"])
+        .set_file_name(name)
+        .save_file()
+        .await
+        .map(|handle| handle.path().to_path_buf())
+}
+
+async fn save_csv_dialog(name: String) -> Option<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .add_filter("CSV", &["csv"])
+        .set_file_name(name)
+        .save_file()
+        .await
+        .map(|handle| handle.path().to_path_buf())
+}
+
 fn save_as_task(state: &State) -> Task<Msg> {
     Task::perform(save_as_dialog(active_name(state)), Msg::SaveAsPicked)
 }
@@ -3527,6 +3792,20 @@ fn run_action(state: &mut State, label: &str) -> Task<Msg> {
             state.save_active();
         }
         "Save As..." => {
+            if let Some(tab) = state.active()
+                && state.odt_sources.contains_key(&tab)
+            {
+                state.pending_odt_save = Some(tab);
+                state.close_menus();
+                return Task::none();
+            }
+            if let Some(tab) = state.active()
+                && state.spreadsheet_sources.contains_key(&tab)
+            {
+                state.pending_spreadsheet_save = Some(tab);
+                state.close_menus();
+                return Task::none();
+            }
             state.close_menus();
             return save_as_task(state);
         }
@@ -3724,6 +4003,86 @@ fn window_close_overlay() -> Element<'static, Msg> {
         background: Some(Background::Color(Color::from_rgb(0.14, 0.16, 0.20))),
         border: Border {
             color: Color::from_rgb(0.45, 0.25, 0.25),
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+fn odt_save_overlay(state: &State) -> Element<'_, Msg> {
+    let source = state
+        .pending_odt_save
+        .and_then(|tab| state.odt_sources.get(&tab))
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
+    let panel = container(
+        column![
+            text("Il documento è stato importato da ODT").size(15),
+            text(format!("Origine: {source}")).size(11),
+            text("Il formato ODT non può essere riscritto in modo sicuro.").size(11),
+            text("Verrà salvato solo un file Markdown (.md). Formattazione, stili e oggetti originali non sono garantiti.").size(11),
+            row![
+                Space::new().width(Length::Fill),
+                setting_button("Annulla", Msg::SaveOdtCancel),
+                setting_button("Salva .md", Msg::SaveOdtConfirm),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(560.0))
+    .padding(Padding::from(16))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(chrome(state).panel_alt)),
+        border: Border {
+            color: chrome(state).border,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+fn spreadsheet_save_overlay(state: &State) -> Element<'_, Msg> {
+    let source = state
+        .pending_spreadsheet_save
+        .and_then(|tab| state.spreadsheet_sources.get(&tab))
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
+    let panel = container(
+        column![
+            text("Il foglio è stato importato da Excel/ODS").size(15),
+            text(format!("Origine: {source}")).size(11),
+            text("Il file originale non può essere riscritto in modo sicuro.").size(11),
+            text("Verrà salvato solo un file CSV. Formule, formattazione, più fogli e tipi originali non sono garantiti.").size(11),
+            row![
+                Space::new().width(Length::Fill),
+                setting_button("Annulla", Msg::SaveSpreadsheetCancel),
+                setting_button("Salva CSV", Msg::SaveSpreadsheetConfirm),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(560.0))
+    .padding(Padding::from(16))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(chrome(state).panel_alt)),
+        border: Border {
+            color: chrome(state).border,
             width: 1.0,
             radius: 4.0.into(),
         },

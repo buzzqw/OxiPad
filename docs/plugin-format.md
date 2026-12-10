@@ -107,6 +107,8 @@ Sono Rust puro e usano la stessa interfaccia (`oxi_plugin::BuiltinPlugin`):
 - **Web search** (`oxipad.websearch`): ricerca Wikipedia.
 - **LanguageTool** (`oxipad.languagetool`): controllo grammaticale via HTTP.
 - **Spreadsheet CSV** (`oxipad.spreadsheet`): anteprima tabella e conversione TSV/CSV.
+  L'import XLS/XLSX/ODS legge i valori salvati (non le formule) e li porta in un
+  buffer CSV editabile.
 - **AI** (`oxipad.ai`): endpoint OpenAI-compatibile; chiave e modello da variabili
   d'ambiente (`OXIPAD_AI_KEY`, `OXIPAD_AI_MODEL`, `OXIPAD_AI_ENDPOINT`).
 - **Database** (`oxipad.db`): SQLite in Rust puro (Limbo), sola lettura.

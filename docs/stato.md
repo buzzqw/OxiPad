@@ -1,6 +1,7 @@
 # Stato del progetto
 
-> Aggiornato: **2026-12-10** (sessione 9: pannelli, sessione, impostazioni UI, plugin WASM firmati).
+> Aggiornato: **2026-12-10** (sessione 10: Markdown/ODT/CSV, LSP, plugin Rust, packaging rimosso).
+> Ripresa da un altro computer: [`handoff.md`](handoff.md).
 > Questo file è la memoria tra una sessione e l'altra: all'inizio di ogni
 > sessione si legge, alla fine si aggiorna. Il prossimo agente riparte da qui.
 > Piano operativo: [`todo.md`](todo.md).
@@ -40,7 +41,7 @@ Ultimo lavoro completato e pushato:
 | Indice incrementale | `oxi-latex::index` + cache Python | 4,96 ms per file su 4, cold 10 ms |
 | EOL | `oxi-encoding` | port, differenziale verde |
 | Replace Find/Replace | `oxi-regex::python_compat` | port, UI cablata, fallback |
-| Wheel self-contained | `tools/build_wheel.py` | Linux verificato, CI 3 OS pronta |
+| Packaging Python | rimosso | wheel/setup/AppImage/deb/Windows eliminati |
 | P2 (proxy) | `tools/bench/bench_typing.py` | p99 9,42 ms su 1 MB |
 | UI: test-oracolo U0 + modello U1 | `oxi-ui-model` | 35 test Python + 18 test Rust |
 | UI: fixture U2 | `fixtures/ui/` | 193 azioni, 17 temi, mappa stili |
@@ -72,7 +73,10 @@ Ultimo lavoro completato e pushato:
 | Plugin DB/FTP/Rich | `oxi-plugin` | Limbo SQLite, suppaftp, Markdown |
 | LSP completo | `oxi-lsp` | diagnostiche, completion, hover |
 | Spreadsheet UI | `oxi-spreadsheet` + desktop | tabella editabile, import, delimitatore |
-| Markdown | `oxi-editor::highlight` | titoli, liste, codice, link, fence |
+| Markdown | `oxi-editor::highlight` | titoli, liste, tabelle, task, immagini, HTML, fence |
+| Import fogli | `oxi-spreadsheet` | XLS/XLSX/ODS valori (no formule) |
+| Salvataggio fogli | desktop | solo CSV con avviso integrità |
+| ODT | `oxi-odf` | apertura come Markdown, salvataggio solo .md |
 | Buffer Rust | `oxi-text` | piece table, offset, undo, 10k cursori <16 ms |
 | Encoding Rust | `oxi-encoding` | BOM/UTF-8/chardetng, encode con BOM |
 | Config TOML | `oxi-config` | schema 1 + import QSettings |
@@ -831,5 +835,8 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | LanguageTool (POST form), client LSP one-shot (texlab/rust-analyzer/pylsp/gopls/tsserver) con diagnostiche cliccabili, spreadsheet CSV/TSV con parser tollerante. README e CI dichiarano e verificano il desktop Python-free; Pygments resta solo oracolo/fixture, non runtime. |
 | 2026-12-10 | Plugin AI OpenAI-compatibile con endpoint/chiave/modello da ambiente. Build predefinita senza crate `*-py`: restano opt-in solo per l'oracolo Python. |
 | 2026-12-10 | Plugin database (Limbo), FTP (suppaftp), rich text (Markdown); LSP completion/hover con popup; vista tabellare CSV/TSV nel pannello Data. Spike syntect documentato: 6/12 lingue, 10–130 ms, non adottato. |
-| 2026-12-10 | Highlight Markdown (titoli, liste, citazioni, codice inline/fence, link, grassetto/corsivo); tabella CSV/TSV editabile con selezione cella, add/remove righe e colonne, cambio delimitatore, import e salvataggio. |
+| 2026-12-10 | Highlight Markdown (titoli, liste, citazioni, codice inline/fence, link, grassetto/corsivo, tabelle, task list, immagini, HTML); tabella CSV/TSV editabile con selezione cella, add/remove righe e colonne, cambio delimitatore, import e salvataggio. |
+| 2026-12-10 | Import valori da XLS/XLSX/ODS con calamine (niente formule): il primo foglio diventa un buffer CSV editabile. Salvataggio vincolato a CSV con modale di avviso; origine persistita nella sessione. GitHub Actions disattivata su richiesta del maintainer; workflow `tests` in `disabled_manually`. |
+| 2026-12-10 | Apertura ODT come Markdown con `oxi-odf` (quick-xml): titoli, paragrafi, liste, tabelle; salvataggio solo `.md` con avviso. ODS continua a essere letto come tabella di valori. |
 | 2026-12-10 | Rimosso il packaging Python legacy (wheel, setup, AppImage/deb/Flatpak, installer Windows, workflow di release) e `tools/build_wheel.py`; aggiunti `pytest.ini` e `tools/install_native.sh` per l'oracolo. La build predefinita è solo Rust. |
+| 2026-12-10 | Aggiunto ODT→Markdown con `oxi-odf` (quick-xml) e ODS→valori; salvataggio vincolato `.md`/`.csv` con avviso. Actions disattivate su richiesta del maintainer. Handoff per altro computer in `docs/handoff.md`. |

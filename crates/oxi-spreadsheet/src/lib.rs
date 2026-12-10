@@ -15,12 +15,14 @@ pub struct Table {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpreadsheetError {
     UnclosedQuote,
+    Workbook(String),
 }
 
 impl std::fmt::Display for SpreadsheetError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnclosedQuote => f.write_str("virgolette non chiuse"),
+            Self::Workbook(error) => write!(f, "foglio elettronico: {error}"),
         }
     }
 }
@@ -172,6 +174,30 @@ pub fn parse(text: &str) -> Result<Table, SpreadsheetError> {
     Ok(Table { delimiter, rows })
 }
 
+/// Legge il primo foglio di un file XLS/XLSX/ODS e ne estrae i **valori**
+/// (le formule non vengono valutate: calamine restituisce il valore salvato).
+pub fn parse_workbook(path: impl AsRef<std::path::Path>) -> Result<Table, SpreadsheetError> {
+    use calamine::{Reader, open_workbook_auto};
+    let mut workbook = open_workbook_auto(path.as_ref())
+        .map_err(|error| SpreadsheetError::Workbook(error.to_string()))?;
+    let sheet = workbook
+        .sheet_names()
+        .first()
+        .cloned()
+        .ok_or_else(|| SpreadsheetError::Workbook("nessun foglio".into()))?;
+    let range = workbook
+        .worksheet_range(&sheet)
+        .map_err(|error| SpreadsheetError::Workbook(error.to_string()))?;
+    let rows = range
+        .rows()
+        .map(|row| row.iter().map(ToString::to_string).collect())
+        .collect();
+    Ok(Table {
+        delimiter: ',',
+        rows,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +226,15 @@ mod tests {
             rows: vec![vec!["a,b".into(), "x\"y".into(), "ok".into()]],
         };
         assert_eq!(table.to_csv(), "\"a,b\",\"x\"\"y\",ok\n");
+    }
+
+    #[test]
+    fn reads_values_from_an_xlsx_fixture() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/spreadsheet/minimal.xlsx");
+        let table = parse_workbook(path).unwrap();
+        assert_eq!(table.rows[0], vec!["nome", "voto"]);
+        assert_eq!(table.rows[1], vec!["Anna", "28"]);
     }
 
     #[test]

@@ -7,3 +7,6 @@ rust-version = "1.88"
 license.workspace = true
 authors.workspace = true
 publish = false
+
+[dependencies]
+calamine = "0.40"

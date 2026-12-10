@@ -1,9 +1,10 @@
 # OxiPad — TODO operativo
 
-> Aggiornato: **2026-12-10** — checkpoint pannelli/sessione/plugin.
+> Aggiornato: **2026-12-10** — checkpoint Markdown/ODT/CSV/LSP/plugin.
+> Ripresa da un altro computer: [`handoff.md`](handoff.md).
 > Fonte di verità: `docs/stato.md`, `docs/ledger.toml`, `docs/decisioni.md`.
 > Ultima verifica: Rust workspace verde (escluso binario desktop), Python
-> **1767 nativo / 991 fallback**, ledger **62 voci / 0 errori**.
+> **1767 nativo / 991 fallback**, ledger **65 voci / 0 errori**.
 
 ## Fatto
 
@@ -39,7 +40,10 @@
 - [x] Plugin AI OpenAI-compatibile (chiave da ambiente).
 - [x] Plugin database (Limbo), FTP e rich text (Markdown).
 - [x] LSP completion/hover e tabella CSV/TSV editabile.
-- [x] Highlight Markdown nell'editor.
+- [x] Highlight Markdown completo (tabelle, task, immagini, HTML).
+- [x] Import valori da XLS/XLSX/ODS (no formule) e salvataggio solo CSV
+      con avviso esplicito.
+- [x] Apertura ODT come Markdown e salvataggio solo .md con avviso.
 - [x] Build predefinita senza crate `*-py` (solo oracolo opt-in).
 - [x] Impostazioni TOML collegate alla UI, tema chiaro/scuro, metriche editor.
 - [x] Sessione versionata con tab/cursori/pannelli, backup atomico, modale di
@@ -60,7 +64,7 @@
 ### 2. Pannelli e flusso di lavoro
 - [x] File browser e apertura/cartella di progetto.
 - [x] Function list / outline LaTeX.
-- [x] Build panel: esecuzione, log (diagnostiche cliccabili da fare).
+- [x] Build panel: esecuzione, log e diagnostiche cliccabili.
 - [x] Terminale e preview come pannelli separati.
 - [x] Layout con sidebar e pannello inferiore persistente.
 - [x] Dock/resize col mouse; outline con inclusi.
@@ -82,7 +86,9 @@
 - [x] Primi plugin integrati Rust dietro la stessa interfaccia.
 - [x] Pannello Plugins con comandi su selezione e prompt password.
 - [x] Git, hex viewer, compare, formatter, text tools, encrypt, REST, websearch.
-- [ ] Restano WYSIWYG rich text e il salvataggio con nome/filtro dal pannello Data.
+- [ ] Salvataggio con nome/filtro dal pannello Data (oggi il Save As normale).
+- [ ] **Riattivare GitHub Actions** dopo il 2026-12-31 (ora `enabled=false`,
+      workflow `tests` in `disabled_manually` per minuti CI esauriti).
 - [ ] API ABI 2 per fs/net/process con sandbox dei path e rete off.
 - [ ] Pannelli plugin dichiarativi (widget, non pixel).
 

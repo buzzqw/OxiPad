@@ -556,6 +556,37 @@ fn markdown_line_text(
         classes[indent..marker_end].fill(HighlightClass::List);
     }
 
+    // Setext heading (`===` / `---`) e tabelle.
+    let setext = trimmed.len() >= 3
+        && (trimmed.bytes().all(|byte| byte == b'=') || trimmed.bytes().all(|byte| byte == b'-'));
+    if setext {
+        classes.fill(if trimmed.starts_with('=') {
+            HighlightClass::Heading
+        } else {
+            HighlightClass::Operator
+        });
+    }
+    if line_text.contains('|') {
+        for (position, byte) in bytes.iter().enumerate() {
+            if *byte == b'|' && classes[position] == HighlightClass::Default {
+                classes[position] = HighlightClass::Operator;
+            }
+        }
+        let separator = trimmed
+            .chars()
+            .all(|character| matches!(character, '|' | '-' | ':' | ' '));
+        if separator
+            && classes
+                .iter()
+                .all(|class| *class == HighlightClass::Default)
+        {
+            classes.fill(HighlightClass::Operator);
+        }
+    }
+    // Task list: `- [ ]` / `- [x]`.
+    if list && bytes.get(marker_end) == Some(&b'[') && bytes.get(marker_end + 2) == Some(&b']') {
+        classes[marker_end..marker_end + 3].fill(HighlightClass::Code);
+    }
     // Codice inline e link, poi grassetto/corsivo.
     let mut index = 0usize;
     while index < bytes.len() {
@@ -593,16 +624,37 @@ fn markdown_line_text(
             let close_text = index + close_text;
             if let Some(close_url) = line_text[close_text + 2..].find(')') {
                 let end = close_text + 2 + close_url + 1;
-                classes[index..end].fill(HighlightClass::Link);
+                let start = if index > 0 && bytes[index - 1] == b'!' {
+                    index - 1
+                } else {
+                    index
+                };
+                classes[start..end].fill(HighlightClass::Link);
                 index = end;
                 continue;
             }
         }
         index += 1;
     }
+    // Tag HTML e autolink.
+    let mut html = 0usize;
+    while let Some(open) = line_text[html..].find('<') {
+        let open = html + open;
+        let Some(close) = line_text[open + 1..].find('>') else {
+            break;
+        };
+        let end = open + 1 + close + 1;
+        for slot in &mut classes[open..end] {
+            if *slot == HighlightClass::Default {
+                *slot = HighlightClass::Keyword;
+            }
+        }
+        html = end;
+    }
     for (marker, class) in [
         ("**", HighlightClass::Bold),
         ("__", HighlightClass::Bold),
+        ("~~", HighlightClass::Italic),
         ("*", HighlightClass::Italic),
         ("_", HighlightClass::Italic),
     ] {
@@ -976,6 +1028,40 @@ mod tests {
             lines[5]
                 .iter()
                 .all(|span| span.class == HighlightClass::Code)
+        );
+    }
+
+    #[test]
+    fn markdown_tables_tasks_images_and_html() {
+        let text =
+            "| a | b |\n|---|---|\n| 1 | 2 |\n\n- [x] fatto\n\n![alt](img.png)\n\n<span>x</span>\n";
+        let mut editor = Editor::from_text(text);
+        editor.set_highlight_mode(HighlightMode::Markdown);
+        let lines = editor.highlight_lines(0, 8);
+        assert!(
+            lines[0]
+                .iter()
+                .any(|span| span.class == HighlightClass::Operator)
+        );
+        assert!(
+            lines[1]
+                .iter()
+                .any(|span| span.class == HighlightClass::Operator)
+        );
+        assert!(
+            lines[4]
+                .iter()
+                .any(|span| span.class == HighlightClass::Code)
+        );
+        assert!(
+            lines[6]
+                .iter()
+                .any(|span| span.class == HighlightClass::Link)
+        );
+        assert!(
+            lines[8]
+                .iter()
+                .any(|span| span.class == HighlightClass::Keyword)
         );
     }
 
