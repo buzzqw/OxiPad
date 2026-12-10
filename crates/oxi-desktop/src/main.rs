@@ -337,6 +337,8 @@ enum Msg {
     ExportPicked(Option<PathBuf>),
     SaveAsPicked(Option<PathBuf>),
     ResolveClose(CloseReply),
+    ReloadConfirm,
+    ReloadCancel,
     SettingsClose,
     SettingsFont(i64),
     SettingsTabWidth(i64),
@@ -706,6 +708,8 @@ struct State {
     palette_query: String,
     palette_selection: usize,
     confirm_close: Option<TabId>,
+    /// «Ricarica dal disco» con modifiche non salvate: chiede conferma.
+    confirm_reload: bool,
     find_open: bool,
     find_query: String,
     find_matches: Vec<(u64, u64)>,
@@ -955,6 +959,7 @@ impl State {
             palette_query: String::new(),
             palette_selection: 0,
             confirm_close: None,
+            confirm_reload: false,
             find_open: false,
             find_query: String::new(),
             find_matches: Vec::new(),
@@ -3301,6 +3306,11 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.confirm_replace = false;
                     return Task::none();
                 }
+                if state.confirm_reload && matches!(key, keyboard::Key::Named(Named::Escape)) {
+                    state.confirm_reload = false;
+                    state.set_editor_keyboard(true);
+                    return Task::none();
+                }
                 if (state.pending_quit || state.pending_window_close.is_some())
                     && matches!(key, keyboard::Key::Named(Named::Escape))
                 {
@@ -3422,6 +3432,16 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 let events = state.model.apply(Command::ResolveClose { tab, reply });
                 state.handle_events(events);
             }
+        }
+        Msg::ReloadConfirm => {
+            state.confirm_reload = false;
+            state.set_editor_keyboard(true);
+            return reload_active(state);
+        }
+        Msg::ReloadCancel => {
+            state.confirm_reload = false;
+            state.set_editor_keyboard(true);
+            state.status = "Ricarica annullata".to_string();
         }
         Msg::FindInput(query) => {
             state.find_query = query;
@@ -5452,6 +5472,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.confirm_close.is_some() {
         root = root.push(confirm_overlay());
     }
+    if state.confirm_reload {
+        root = root.push(reload_overlay());
+    }
     if state.find_open {
         root = root.push(find_overlay(state));
     }
@@ -6281,6 +6304,36 @@ fn active_path(state: &State) -> Option<PathBuf> {
         .and_then(|tab| tab.path.clone())
 }
 
+/// Ricarica il documento attivo dal disco, scartando il buffer corrente.
+/// Chiamata solo dopo la conferma quando il tab è modificato.
+fn reload_active(state: &mut State) -> Task<Msg> {
+    let Some(tab) = state.active() else {
+        return Task::none();
+    };
+    let Some(path) = active_path(state) else {
+        return Task::none();
+    };
+    match Editor::open(&path) {
+        Ok(mut editor) => {
+            state.settings.apply(&mut editor);
+            editor.set_keyboard_enabled(state.editor_keyboard);
+            state
+                .doc_stats
+                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+            state.documents.insert(tab, editor);
+            state.model.apply(Command::SetModified {
+                tab,
+                modified: false,
+            });
+            state.refresh_outline();
+            state.refresh_markdown();
+            state.status = format!("Ricaricato {}", path.display());
+        }
+        Err(error) => state.status = format!("{}: {error}", path.display()),
+    }
+    Task::none()
+}
+
 /// Costanti di aiuto (nessuna rete nei test).
 const OXI_RELEASES_URL: &str = "https://github.com/buzzqw/OxiPad/releases/latest";
 const PAYPAL_URL: &str = "https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=azanzani@gmail.com&item_name=Support+OxiPad+Project";
@@ -6600,6 +6653,16 @@ fn file_properties(state: &mut State) {
         state.status = "Il documento non ha un percorso".to_string();
         return;
     };
+    let detected_encoding = state
+        .active()
+        .and_then(|tab| state.detections.get(&tab))
+        .map(|detection| {
+            if detection.bom.is_some() {
+                format!("{} con BOM", detection.label)
+            } else {
+                detection.label.to_string()
+            }
+        });
     let Some(editor) = state.active_editor() else {
         return;
     };
@@ -6613,6 +6676,13 @@ fn file_properties(state: &mut State) {
         },
     );
     let text = editor.text();
+    let encoding = detected_encoding.unwrap_or_else(|| {
+        if text.starts_with('\u{feff}') {
+            "UTF-8 con BOM".to_string()
+        } else {
+            "UTF-8".to_string()
+        }
+    });
     let (words, chars, lines) = textops::word_count(text);
     let eol = if text.contains("\r\n") {
         "CRLF"
@@ -6620,11 +6690,6 @@ fn file_properties(state: &mut State) {
         "CR"
     } else {
         "LF"
-    };
-    let encoding = if text.starts_with('\u{feff}') {
-        "UTF-8 con BOM"
-    } else {
-        "UTF-8"
     };
     state.info = Some((
         format!("Proprietà: {}", path.display()),
@@ -7612,30 +7677,20 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
         }
         Action::Reload => {
-            let Some(tab) = state.active() else {
+            let modified = state.active().is_some_and(|id| {
+                state
+                    .model
+                    .snapshot()
+                    .tabs
+                    .iter()
+                    .any(|tab| tab.id == id && tab.modified)
+            });
+            if modified {
+                state.confirm_reload = true;
+                state.set_editor_keyboard(false);
                 return Task::none();
-            };
-            let Some(path) = active_path(state) else {
-                return Task::none();
-            };
-            match Editor::open(&path) {
-                Ok(mut editor) => {
-                    state.settings.apply(&mut editor);
-                    editor.set_keyboard_enabled(state.editor_keyboard);
-                    state
-                        .doc_stats
-                        .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
-                    state.documents.insert(tab, editor);
-                    state.model.apply(Command::SetModified {
-                        tab,
-                        modified: false,
-                    });
-                    state.refresh_outline();
-                    state.refresh_markdown();
-                    state.status = format!("Ricaricato {}", path.display());
-                }
-                Err(error) => state.status = format!("{}: {error}", path.display()),
             }
+            return reload_active(state);
         }
         Action::DiffSaved => {
             if let Some(path) = active_path(state) {
@@ -7870,7 +7925,12 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.set_editor_keyboard(false);
         }
         Action::InsertLineBreak => {
-            state.edit_with(|text, sel| Some(textops::insert(text, sel, "\n", None)));
+            // Rispetta il fine riga del documento, come Invio nell'editor:
+            // su un file CRLF non deve nascere una riga LF mista.
+            state.edit_with(|text, sel| {
+                let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+                Some(textops::insert(text, sel, eol, None))
+            });
         }
         Action::CommentLines | Action::UncommentLines => {
             let prefix = state
@@ -7898,8 +7958,10 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
         }
         Action::InsertDateTime => {
-            let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
-            state.edit_with(|text, sel| Some(textops::wrap(text, sel, &now, "")));
+            // Stesso default di NotePadPQ (`action_insert_date`): secondi
+            // inclusi e cursore subito dopo il testo inserito.
+            let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+            state.edit_with(|text, sel| Some(textops::insert(text, sel, &now, None)));
         }
         Action::Wrap(before, after) => {
             state.edit_with(|text, sel| Some(textops::wrap(text, sel, before, after)));
@@ -9284,6 +9346,39 @@ fn window_close_overlay() -> Element<'static, Msg> {
         .spacing(12),
     )
     .width(Length::Fixed(430.0))
+    .padding(Padding::from(16))
+    .style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgb(0.14, 0.16, 0.20))),
+        border: Border {
+            color: Color::from_rgb(0.45, 0.25, 0.25),
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+fn reload_overlay() -> Element<'static, Msg> {
+    let panel = container(
+        column![
+            text("Il documento ha modifiche non salvate.").size(15),
+            text("Ricaricare dal disco e scartare le modifiche?").size(13),
+            row![
+                Space::new().width(Length::Fill),
+                setting_button("Annulla", Msg::ReloadCancel),
+                setting_button("Ricarica", Msg::ReloadConfirm),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(460.0))
     .padding(Padding::from(16))
     .style(|_| container::Style {
         background: Some(Background::Color(Color::from_rgb(0.14, 0.16, 0.20))),
