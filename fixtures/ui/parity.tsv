@@ -154,7 +154,7 @@ Document › Indent Width	ok	Documento › Tipo di rientro › Larghezza rientro
 Document › Read Only	ok	Documento › Sola lettura
 Document › Write Unicode BOM	ok	Documento › Scrivi BOM Unicode
 Document › Follow file (tail -f)	ok	Documento › Segui file (tail -f)
-Document › Set File Type › Auto	ok	Documento › Linguaggio: LaTeX › Successivo
+Document › Set File Type › Auto	ok	Documento › Linguaggio: LaTeX › Automatico
 Document › Set File Type › Bash/Shell	ok	Documento › Linguaggio: LaTeX › Bash
 Document › Set File Type › C#	ok	Documento › Linguaggio: LaTeX › C#
 Document › Set File Type › C/C++	ok	Documento › Linguaggio: LaTeX › C++

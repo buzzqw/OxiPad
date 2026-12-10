@@ -4,6 +4,7 @@
 //! inserirlo nel documento.
 
 use oxi_regex::python_compat::{Flags, find_all};
+use std::path::Path;
 
 /// Converte testo applicando `op`; `None` se l'input non è valido.
 pub type Conversion = fn(&str) -> Result<String, String>;
@@ -551,6 +552,84 @@ pub fn markdown_toc(text: &str, cursor: usize) -> crate::textops::Edit {
     }
 }
 
+/// Percorso di un wikilink relativo a `base`, senza estensione solo per i
+/// documenti Markdown (come NotePadPQ); gli altri file la conservano.
+#[must_use]
+pub fn wikilink_target(path: &Path, base: &Path) -> String {
+    let mut relative = path
+        .strip_prefix(base)
+        .map_or_else(|_| path.to_path_buf(), Path::to_path_buf);
+    let markdown = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown")
+        });
+    if markdown {
+        relative.set_extension("");
+    }
+    let target = relative.to_string_lossy().replace('\\', "/");
+    if target.is_empty() {
+        path.display().to_string()
+    } else {
+        target
+    }
+}
+
+/// Testo inserito da «Inserisci wikilink Markdown…».
+#[must_use]
+pub fn wikilink_snippet(path: &Path, base: &Path, selected: &str) -> String {
+    let target = wikilink_target(path, base);
+    let label = selected.trim();
+    if label.is_empty() {
+        format!("[[{target}]]")
+    } else {
+        format!("[[{target}|{label}]]")
+    }
+}
+
+/// Vero se `text` contiene un wikilink che punta al documento con stem
+/// `stem` (`[[note]]`, `[[note|alias]]`, `[[cartella/note#titolo]]`).
+///
+/// Il confronto è sul nome completo: `[[notebook]]` non è un backlink di
+/// `note.md`, come nel resolver di NotePadPQ.
+#[must_use]
+pub fn wikilinks_to(text: &str, stem: &str) -> bool {
+    let mut rest = text;
+    while let Some(start) = rest.find("[[") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("]]") else {
+            break;
+        };
+        let target = after[..end]
+            .split('|')
+            .next()
+            .unwrap_or_default()
+            .split('#')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .replace('\\', "/");
+        if !target.is_empty() {
+            let name = target.rsplit('/').next().unwrap_or(&target);
+            let (file_stem, extension) = match name.rsplit_once('.') {
+                Some((file_stem, extension)) if !file_stem.is_empty() => {
+                    (file_stem, Some(extension))
+                }
+                _ => (name, None),
+            };
+            let markdown = extension.is_none_or(|extension| {
+                extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown")
+            });
+            if markdown && file_stem == stem {
+                return true;
+            }
+        }
+        rest = &after[end + 2..];
+    }
+    false
+}
+
 /// Allinea le colonne di una tabella Markdown (`|`), LaTeX (`&`) o a tab.
 #[must_use]
 pub fn align_table(text: &str) -> Option<String> {
@@ -908,6 +987,37 @@ mod tests {
         assert!(report.contains("2 corrispondenze"));
         assert!(report.contains("riga 1, colonna 1"));
         assert!(report.contains("riga 2, colonna 1"));
+    }
+
+    #[test]
+    fn wikilink_targets_keep_non_markdown_extensions() {
+        let base = Path::new("/tmp/progetto");
+        assert_eq!(wikilink_target(&base.join("note.md"), base), "note");
+        assert_eq!(wikilink_target(&base.join("note.markdown"), base), "note");
+        assert_eq!(
+            wikilink_target(&base.join("figure.png"), base),
+            "figure.png"
+        );
+        assert_eq!(
+            wikilink_snippet(&base.join("note.md"), base, "  Titolo  "),
+            "[[note|Titolo]]"
+        );
+        assert_eq!(
+            wikilink_snippet(&base.join("note.md"), base, ""),
+            "[[note]]"
+        );
+    }
+
+    #[test]
+    fn backlinks_match_the_whole_wikilink_target() {
+        assert!(wikilinks_to("Vedi [[note]]", "note"));
+        assert!(wikilinks_to("Vedi [[note|alias]]", "note"));
+        assert!(wikilinks_to("Vedi [[cartella/note#titolo]]", "note"));
+        assert!(wikilinks_to("Vedi [[note.markdown]]", "note"));
+        assert!(!wikilinks_to("Vedi [[notebook]]", "note"));
+        assert!(!wikilinks_to("Vedi [[note-img]]", "note"));
+        assert!(!wikilinks_to("Vedi [[note.png]]", "note"));
+        assert!(!wikilinks_to("Vedi [[altra]]", "note"));
     }
 }
 

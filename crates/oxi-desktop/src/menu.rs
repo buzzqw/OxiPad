@@ -178,6 +178,7 @@ pub enum Action {
     TogglePlainTextMode,
     // Documento
     SetLanguage(HighlightMode),
+    SetLanguageAuto,
     NextLanguage,
     ToggleReadOnly,
     ToggleAutoIndent,
@@ -443,6 +444,8 @@ impl EncodingChoice {
     pub fn detection_label(self) -> &'static str {
         match self {
             Self::Windows1252 => "windows-1252",
+            // La BOM è gestita da `detection.bom`: l'etichetta resta UTF-8.
+            Self::Utf8Bom => "UTF-8",
             Self::Gb2312 | Self::Gbk => "GBK",
             Self::Big5 => "Big5",
             Self::Koi8R => "KOI8-R",
@@ -1836,6 +1839,7 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
     let mut languages_menu = Builder::new();
     languages_menu
+        .when(doc, "Automatico", Action::SetLanguageAuto, "")
         .when(doc, "Successivo", Action::NextLanguage, "Ctrl+Alt+L")
         .sep();
     for (index, mode) in languages().into_iter().enumerate() {
@@ -1978,7 +1982,14 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
         )
         .sep();
     let mut dictionary = Builder::new();
-    for (code, label) in [("it", "Italiano"), ("en", "English")] {
+    for (code, label) in [
+        ("it", "Italiano"),
+        ("en", "English"),
+        ("de", "Deutsch"),
+        ("fr", "Français"),
+        ("es", "Español"),
+        ("pl", "Polski"),
+    ] {
         dictionary.radio(
             label,
             Action::SetDictionary(code),
