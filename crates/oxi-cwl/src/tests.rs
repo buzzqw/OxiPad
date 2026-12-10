@@ -411,7 +411,7 @@ fn split_lines_matches_python_boundaries() {
 }
 
 fn corpus_files() -> Vec<PathBuf> {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../editor/cwl");
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/cwl");
     let mut files: Vec<PathBuf> = fs::read_dir(directory)
         .expect("bundled cwl directory")
         .filter_map(Result::ok)
