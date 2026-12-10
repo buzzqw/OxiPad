@@ -375,10 +375,7 @@ impl canvas::Program<Message> for Program<'_> {
             );
         }
 
-        let top = editor.top_line();
         let left = editor.left_column();
-        let end = (top + rows as u64 + 1).min(editor.line_count());
-        let digits = editor.gutter_digits();
         let text = |content: String, x: f32, y: f32, color: Color| Text {
             content,
             position: Point::new(x, y),
@@ -390,6 +387,49 @@ impl canvas::Program<Message> for Program<'_> {
             ..Text::default()
         };
         let column_x = |column: u64| text_x + column.saturating_sub(left) as f32 * cell_w;
+
+        if editor.word_wrap() && editor.wrap_width() > 0 {
+            let top = editor.top_line();
+            let total = editor.visual_line_count();
+            let end = (top + rows as u64 + 1).min(total);
+            let digits = editor.gutter_digits();
+            for visual in top..end {
+                let (line, row_in_line) = editor.line_at_visual_row(visual);
+                let y = (visual - top) as f32 * row_h;
+                if row_in_line == 0 && gutter_w > 0.0 {
+                    frame.fill_text(text(
+                        format!("{:>digits$}", line + 1),
+                        metrics.padding,
+                        y,
+                        palette.gutter_text,
+                    ));
+                }
+                let start_column =
+                    (left as usize).max(row_in_line as usize * editor.wrap_width()) as u64;
+                let content =
+                    editor.visible_segment_for_row(line, row_in_line, left as usize, columns + 1);
+                if !content.is_empty() {
+                    frame.fill_text(text(content, column_x(start_column), y, palette.text));
+                }
+            }
+
+            let (line, column) = editor.cursor_position();
+            let visual = editor.visual_row_for_line(line)
+                + editor.visual_row_within_line(line as usize, editor.selection().head.0 as usize);
+            if state.focused && (top..end).contains(&visual) && column >= left {
+                frame.fill_rectangle(
+                    Point::new(column_x(column) - 1.0, (visual - top) as f32 * row_h),
+                    Size::new(2.0, row_h),
+                    palette.cursor,
+                );
+            }
+            return vec![frame.into_geometry()];
+        }
+
+        let top = editor.top_line();
+        let left = editor.left_column();
+        let end = (top + rows as u64 + 1).min(editor.line_count());
+        let digits = editor.gutter_digits();
         #[cfg(feature = "highlight")]
         let highlighted = if end > top {
             editor.highlight_lines(top, end - 1)

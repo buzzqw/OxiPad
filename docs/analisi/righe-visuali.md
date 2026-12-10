@@ -1,5 +1,8 @@
 # Refactoring righe visuali (word wrap)
 
+> Stato: prima iterazione implementata il 2026-12-10 (indice, rendering e click).
+> Restano: selezione, highlight e navigazione verticale per righe visuali.
+
 ## Obiettivo
 
 Passare dal modello attuale `1 riga logica = 1 riga visuale` a un modello

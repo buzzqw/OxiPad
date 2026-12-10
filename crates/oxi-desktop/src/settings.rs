@@ -226,6 +226,7 @@ fn apply_metrics(settings: &AppSettings, editor: &mut Editor) {
     metrics.tab_width = settings.tab_width();
     editor.set_metrics(metrics);
     editor.set_show_line_numbers(settings.show_line_numbers());
+    editor.set_word_wrap(settings.word_wrap());
 }
 
 #[cfg(test)]

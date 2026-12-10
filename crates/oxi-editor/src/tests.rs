@@ -350,3 +350,29 @@ fn lsp_position_uses_utf16_columns() {
     editor.set_selection(crate::Selection::caret(crate::ByteOffset(7)));
     assert_eq!(editor.lsp_position(), (1, 0));
 }
+
+#[test]
+fn word_wrap_index_maps_logical_lines_to_visual_rows() {
+    let mut editor = Editor::from_text("abcdef\n\n");
+    editor.set_viewport(10, 4);
+    editor.set_word_wrap(true);
+    assert_eq!(editor.wrap_width(), 4);
+    assert_eq!(editor.visual_line_count(), 4);
+    assert_eq!(editor.visual_row_for_line(0), 0);
+    assert_eq!(editor.visual_row_for_line(1), 2);
+    assert_eq!(editor.line_at_visual_row(1), (0, 1));
+    assert_eq!(editor.line_at_visual_row(2), (1, 0));
+    assert_eq!(editor.visible_segment_for_row(0, 0, 0, 5), "abcd");
+    assert_eq!(editor.visible_segment_for_row(0, 1, 0, 5), "e");
+}
+
+#[test]
+fn disabling_word_wrap_restores_one_visual_row_per_logical_line() {
+    let mut editor = Editor::from_text("abcdef\n");
+    editor.set_viewport(10, 4);
+    editor.set_word_wrap(true);
+    assert_eq!(editor.visual_line_count(), 3);
+    editor.set_word_wrap(false);
+    assert_eq!(editor.visual_line_count(), 2);
+    assert_eq!(editor.visual_row_for_line(0), 0);
+}

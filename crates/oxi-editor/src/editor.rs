@@ -4,14 +4,11 @@
 //! [`Editor::handle`] con un [`Message`] costruibile a mano, quindi i test
 //! girano senza GPU né finestra.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::path::Path;
 
 use oxi_text::{BufferError, ByteOffset, Edit, TextBuffer};
-
-#[cfg(feature = "highlight")]
-use std::cell::RefCell;
 
 #[cfg(feature = "highlight")]
 use crate::highlight::{HighlightClass, HighlightMode, HighlightSpan, Highlighter, StyledRun};
@@ -167,6 +164,10 @@ pub struct Editor {
     goal_column: Option<usize>,
     top_line: usize,
     left_column: usize,
+    word_wrap: bool,
+    wrap_width: Cell<usize>,
+    wrap_prefix: RefCell<Vec<u64>>,
+    wrap_dirty: Cell<bool>,
     wheel_rest: f32,
     /// `(righe, colonne)` interamente visibili; aggiornato dal widget.
     viewport: Cell<(usize, usize)>,
@@ -207,6 +208,10 @@ impl Editor {
             goal_column: None,
             top_line: 0,
             left_column: 0,
+            word_wrap: false,
+            wrap_width: Cell::new(0),
+            wrap_prefix: RefCell::new(Vec::new()),
+            wrap_dirty: Cell::new(true),
             wheel_rest: 0.0,
             viewport: Cell::new((DEFAULT_ROWS, DEFAULT_COLUMNS)),
             metrics: Metrics::default(),
@@ -343,6 +348,82 @@ impl Editor {
         &self.text[self.line_starts[line]..self.line_end(line)]
     }
 
+    /// Numero di righe visuali totali.
+    pub fn visual_line_count(&self) -> u64 {
+        self.ensure_wrap_index();
+        if self.word_wrap {
+            *self.wrap_prefix.borrow().last().unwrap_or(&0)
+        } else {
+            self.line_count()
+        }
+    }
+
+    /// Prima riga visuale della riga logica `line`.
+    pub fn visual_row_for_line(&self, line: u64) -> u64 {
+        if !self.word_wrap {
+            return line;
+        }
+        self.ensure_wrap_index();
+        let prefix = self.wrap_prefix.borrow();
+        prefix
+            .get(line as usize)
+            .copied()
+            .unwrap_or_else(|| *prefix.last().unwrap_or(&0))
+    }
+
+    /// Riga visuale `visual` -> `(riga logica, riga visuale interna)`.
+    pub fn line_at_visual_row(&self, visual: u64) -> (u64, u64) {
+        if !self.word_wrap {
+            return (visual, 0);
+        }
+        self.ensure_wrap_index();
+        let prefix = self.wrap_prefix.borrow();
+        let line = match prefix.binary_search(&visual) {
+            Ok(index) => index,
+            Err(index) => index.saturating_sub(1),
+        }
+        .min(self.line_starts.len().saturating_sub(1));
+        let start = prefix.get(line).copied().unwrap_or(0);
+        (line as u64, visual.saturating_sub(start))
+    }
+
+    /// Riga logica all'inizio del viewport.
+    pub fn top_logical_line(&self) -> u64 {
+        if self.word_wrap {
+            self.line_at_visual_row(self.top_line as u64).0
+        } else {
+            self.top_line as u64
+        }
+    }
+
+    /// Riga visuale interna del byte `byte` nella sua riga logica.
+    pub fn visual_row_within_line(&self, line: usize, byte: usize) -> u64 {
+        let width = self.wrap_width.get();
+        if !self.word_wrap || width == 0 {
+            return 0;
+        }
+        (self.display_column(line, byte) as u64) / width as u64
+    }
+
+    fn ensure_wrap_index(&self) {
+        if !self.word_wrap || !self.wrap_dirty.get() {
+            return;
+        }
+        let width = self.wrap_width.get().max(1);
+        let mut prefix = Vec::with_capacity(self.line_starts.len() + 1);
+        prefix.push(0);
+        let mut total = 0_u64;
+        for line in 0..self.line_starts.len() {
+            let end = self.line_end(line);
+            let columns = self.display_column(line, end) as u64;
+            let rows = ((columns + width as u64) / width as u64).max(1);
+            total += rows;
+            prefix.push(total);
+        }
+        *self.wrap_prefix.borrow_mut() = prefix;
+        self.wrap_dirty.set(false);
+    }
+
     /// Riga (0-based) e colonna UTF-16 del cursore, per LSP.
     pub fn lsp_position(&self) -> (u64, u64) {
         let head = self.selection.head.0 as usize;
@@ -394,6 +475,41 @@ impl Editor {
     /// Il widget la chiama in `draw`; i test la impostano a mano.
     pub fn set_viewport(&self, rows: usize, columns: usize) {
         self.viewport.set((rows.max(1), columns.max(1)));
+        if self.word_wrap {
+            self.set_wrap_width(columns.max(1));
+        }
+    }
+
+    /// Attiva/disattiva il word wrap. Non cambia gli offset dei byte.
+    pub fn set_word_wrap(&mut self, enabled: bool) {
+        if self.word_wrap == enabled {
+            return;
+        }
+        self.word_wrap = enabled;
+        self.wrap_dirty.set(true);
+        if !enabled {
+            self.wrap_width.set(0);
+        } else {
+            self.set_wrap_width(self.viewport.get().1.max(1));
+        }
+    }
+
+    pub fn word_wrap(&self) -> bool {
+        self.word_wrap
+    }
+
+    /// Larghezza di wrap in colonne di visualizzazione; `0` se disattivato.
+    pub fn wrap_width(&self) -> usize {
+        self.wrap_width.get()
+    }
+
+    pub fn set_wrap_width(&self, columns: usize) {
+        let columns = columns.max(1);
+        if self.wrap_width.get() == columns {
+            return;
+        }
+        self.wrap_width.set(columns);
+        self.wrap_dirty.set(true);
     }
 
     // ----- comandi ---------------------------------------------------------
@@ -632,7 +748,13 @@ impl Editor {
     }
 
     fn max_top_line(&self) -> usize {
-        self.line_starts.len().saturating_sub(self.viewport.get().0)
+        let rows = self.viewport.get().0;
+        let total = if self.word_wrap {
+            self.visual_line_count()
+        } else {
+            self.line_count()
+        };
+        total.saturating_sub(rows as u64) as usize
     }
 
     /// Porta il cursore dentro il viewport (verticale e orizzontale).
@@ -640,10 +762,15 @@ impl Editor {
         let (rows, columns) = self.viewport.get();
         let head = self.selection.head.0 as usize;
         let line = self.line_of(head);
-        if line < self.top_line {
-            self.top_line = line;
-        } else if line >= self.top_line + rows {
-            self.top_line = line + 1 - rows;
+        let visual = if self.word_wrap {
+            self.visual_row_for_line(line as u64) + self.visual_row_within_line(line, head)
+        } else {
+            line as u64
+        };
+        if visual < self.top_line as u64 {
+            self.top_line = visual as usize;
+        } else if visual >= self.top_line as u64 + rows as u64 {
+            self.top_line = (visual + 1).saturating_sub(rows as u64) as usize;
         }
         let column = self.display_column(line, head);
         if column < self.left_column {
@@ -690,6 +817,7 @@ impl Editor {
                 .filter(|&(_, byte)| byte == b'\n')
                 .map(|(index, _)| index + 1),
         );
+        self.wrap_dirty.set(true);
     }
 
     fn selected_range(&self) -> (usize, usize) {
@@ -823,17 +951,44 @@ impl Editor {
 
     /// Riga e colonna assolute sotto il punto `(x, y)` relativo al widget.
     pub fn cell_at(&self, x: f32, y: f32) -> (u64, u64) {
-        let line = (self.top_line as f32 + (y / self.metrics.row_height).floor()).max(0.0);
+        let visual = (self.top_line as f32 + (y / self.metrics.row_height).floor()).max(0.0) as u64;
+        let line = if self.word_wrap {
+            self.line_at_visual_row(visual).0
+        } else {
+            visual
+        };
         let column = ((x - self.text_origin_x()) / self.metrics.char_width)
             .round()
             .max(0.0);
-        (line as u64, self.left_column as u64 + column as u64)
+        (line, self.left_column as u64 + column as u64)
     }
 
     /// Testo visibile della riga dalla colonna `left` per `columns` celle:
     /// tab espansi in spazi, caratteri di controllo come `U+FFFD`.
     pub fn visible_segment(&self, line: u64, left: usize, columns: usize) -> String {
-        let right = left + columns;
+        self.visible_segment_abs(line, left, left.saturating_add(columns))
+    }
+
+    /// Segmento visibile di una singola riga visuale in modalità wrap.
+    pub fn visible_segment_for_row(
+        &self,
+        line: u64,
+        row: u64,
+        left: usize,
+        columns: usize,
+    ) -> String {
+        let width = self.wrap_width.get().max(1);
+        let row_start = row as usize * width;
+        let row_end = row_start + width;
+        let start = left.max(row_start);
+        let end = left.saturating_add(columns).min(row_end);
+        self.visible_segment_abs(line, start, end)
+    }
+
+    fn visible_segment_abs(&self, line: u64, left: usize, right: usize) -> String {
+        if right <= left {
+            return String::new();
+        }
         let mut out = String::new();
         let mut column = 0;
         for c in self.line_text(line).chars() {
