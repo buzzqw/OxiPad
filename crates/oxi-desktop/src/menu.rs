@@ -149,6 +149,14 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    SplitSideBySide,
+    SplitTopBottom,
+    RotateSplit,
+    MoveTabToOtherPanel,
+    ToggleSyncCursor,
+    ToggleSyncZoom,
+    CloseSplitView,
+    ClosePanel,
     ToggleLeftPanel,
     LeftPanel(usize),
     ToggleBottomPanel,
@@ -646,6 +654,10 @@ pub struct Context {
     pub bottom_open: bool,
     pub bottom_tab: usize,
     pub right_open: bool,
+    /// Vista divisa aperta e orientamento (sopra/sotto), sync e zoom.
+    pub split_open: bool,
+    pub split_sync_cursor: bool,
+    pub split_sync_zoom: bool,
     pub auto_indent: bool,
     pub auto_indent_paste: bool,
     pub auto_close: bool,
@@ -1703,6 +1715,52 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
     .item("Aumenta zoom", Action::ZoomIn, "Ctrl++")
     .item("Riduci zoom", Action::ZoomOut, "Ctrl+-")
     .item("Zoom predefinito", Action::ZoomReset, "Ctrl+0");
+    let mut split = Builder::new();
+    split
+        .item(
+            "Dividi vista (sinistra/destra)",
+            Action::SplitSideBySide,
+            "Ctrl+Alt+2",
+        )
+        .item(
+            "Dividi vista (sopra/sotto)",
+            Action::SplitTopBottom,
+            "Ctrl+Alt+3",
+        )
+        .item("Ruota vista divisa", Action::RotateSplit, "Ctrl+Alt+R")
+        .sep()
+        .when(
+            ctx.split_open,
+            "Sposta tab nell'altro pannello",
+            Action::MoveTabToOtherPanel,
+            "Ctrl+Alt+M",
+        )
+        .check(
+            "Sincronizza cursore tra pannelli",
+            Action::ToggleSyncCursor,
+            "",
+            ctx.split_sync_cursor,
+        )
+        .check(
+            "Sincronizza zoom tra pannelli",
+            Action::ToggleSyncZoom,
+            "",
+            ctx.split_sync_zoom,
+        )
+        .sep()
+        .when(
+            ctx.split_open,
+            "Chiudi vista divisa",
+            Action::CloseSplitView,
+            "Ctrl+Alt+1",
+        )
+        .when(
+            ctx.split_open,
+            "Chiudi pannello",
+            Action::ClosePanel,
+            "Ctrl+Alt+W",
+        );
+    b.sep().sub("Vista divisa", split.build());
     b.build()
 }
 
@@ -2412,7 +2470,7 @@ fn latex_menu(ctx: &Context) -> Vec<Entry> {
         item(
             "Inserisci riferimento all'etichetta successiva",
             Action::RefLabel(true),
-            "Ctrl+Alt+R",
+            "",
         ),
         item(
             "Inserisci riferimento all'etichetta precedente",
@@ -2883,6 +2941,9 @@ mod tests {
             bottom_open: false,
             bottom_tab: 0,
             right_open: false,
+            split_open: false,
+            split_sync_cursor: false,
+            split_sync_zoom: false,
             auto_indent: true,
             auto_indent_paste: false,
             auto_close: true,

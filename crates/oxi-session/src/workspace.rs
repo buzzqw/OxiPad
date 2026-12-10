@@ -64,6 +64,13 @@ pub struct Panels {
     pub right_open: bool,
     #[serde(default = "right_width")]
     pub right_width: u16,
+    /// Vista divisa in due editor, orientamento e percentuale del primo.
+    #[serde(default)]
+    pub split_open: bool,
+    #[serde(default)]
+    pub split_top_bottom: bool,
+    #[serde(default = "split_ratio")]
+    pub split_ratio: u16,
 }
 
 fn yes() -> bool {
@@ -78,6 +85,10 @@ fn bottom_height() -> u16 {
 fn right_width() -> u16 {
     420
 }
+/// Percentuale del primo pannello nella vista divisa (50% = metà esatta).
+fn split_ratio() -> u16 {
+    50
+}
 
 impl Default for Panels {
     fn default() -> Self {
@@ -90,6 +101,9 @@ impl Default for Panels {
             bottom_height: bottom_height(),
             right_open: false,
             right_width: right_width(),
+            split_open: false,
+            split_top_bottom: false,
+            split_ratio: split_ratio(),
         }
     }
 }
