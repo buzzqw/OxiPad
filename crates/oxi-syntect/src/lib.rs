@@ -97,8 +97,6 @@ fn classify(scope: &str) -> Style {
         }
     } else if scope.contains("string.escape") || scope.contains("constant.character.escape") {
         Style::Escape
-    } else if scope.contains("string.regexp") {
-        Style::String
     } else if scope.contains("string") {
         Style::String
     } else if scope.contains("constant.numeric") {
