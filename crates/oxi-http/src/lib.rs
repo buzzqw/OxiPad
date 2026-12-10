@@ -129,15 +129,24 @@ fn read_response(response: ureq::Response) -> Result<HttpResponse, HttpError> {
         .header("content-type")
         .unwrap_or("application/octet-stream")
         .to_string();
-    let mut body = String::new();
     let mut reader = response.into_reader().take(MAX_BODY_BYTES + 1);
+    let mut bytes = Vec::new();
     reader
-        .read_to_string(&mut body)
+        .read_to_end(&mut bytes)
         .map_err(|error| HttpError::Network(error.to_string()))?;
-    let truncated = body.len() as u64 > MAX_BODY_BYTES;
-    if truncated {
-        body.truncate(MAX_BODY_BYTES as usize);
-    }
+    let truncated = bytes.len() as u64 > MAX_BODY_BYTES;
+    let end = if truncated {
+        // Non tagliare a metà un carattere UTF-8: `String::truncate`
+        // manderebbe in panico e il corpo è comunque solo testo da mostrare.
+        let mut end = MAX_BODY_BYTES as usize;
+        while end > 0 && bytes[end] & 0b1100_0000 == 0b1000_0000 {
+            end -= 1;
+        }
+        end
+    } else {
+        bytes.len()
+    };
+    let body = String::from_utf8_lossy(&bytes[..end]).into_owned();
     Ok(HttpResponse {
         status,
         content_type,
@@ -188,6 +197,36 @@ mod tests {
         assert_eq!(response.content_type, "text/plain");
         assert_eq!(response.body, "ciao da oxi-http");
         assert!(!response.truncated);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn truncation_does_not_panic_on_multibyte_boundary() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 1024];
+            let _ = stream.read(&mut buffer);
+            // Un carattere di due byte a cavallo del limite di 2 MiB.
+            let body = format!(
+                "{}è{}",
+                "a".repeat(MAX_BODY_BYTES as usize - 1),
+                "b".repeat(16)
+            );
+            // Il client chiude dopo il limite: un errore di scrittura qui è
+            // atteso e non deve far fallire il test.
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+        });
+        let response = get(&format!("http://{address}/"), Duration::from_secs(5)).unwrap();
+        assert!(response.truncated, "risposta non troncata");
+        assert_eq!(response.body.len(), MAX_BODY_BYTES as usize - 1);
+        assert!(response.body.ends_with('a'));
         server.join().unwrap();
     }
 

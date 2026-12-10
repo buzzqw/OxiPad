@@ -1341,21 +1341,28 @@ impl State {
             .map(|entry| (entry.title.clone(), entry.takes_selection))
     }
 
+    /// Argomenti comuni ai plugin: testo selezionato, cartella di lavoro e
+    /// percorso del documento (serve ai formattatori per scegliere il parser).
+    fn plugin_args(&self, text: &str) -> serde_json::Value {
+        let document = active_path(self);
+        let directory = document
+            .as_ref()
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| self.file_browser_root.clone());
+        serde_json::json!({
+            "text": text,
+            "directory": directory.to_string_lossy(),
+            "path": document.map(|path| path.to_string_lossy().into_owned()),
+        })
+    }
+
     fn run_plugin(
         &mut self,
         plugin: &str,
         command: &str,
         text: &str,
     ) -> Result<PluginResult, String> {
-        // Cartella di lavoro per i plugin che la usano (git): quella del
-        // documento attivo, altrimenti la radice del file browser.
-        let directory = active_path(self)
-            .and_then(|path| path.parent().map(Path::to_path_buf))
-            .unwrap_or_else(|| self.file_browser_root.clone());
-        let args = serde_json::json!({
-            "text": text,
-            "directory": directory.to_string_lossy(),
-        });
+        let args = self.plugin_args(text);
         let value = if let Some(builtin) = self.plugins.find(plugin) {
             builtin.call(command, &args)
         } else if let Some(external) = self
@@ -1757,7 +1764,11 @@ impl State {
             .snapshot()
             .tabs
             .iter()
-            .find(|tab| tab.path.as_ref() == Some(&path))
+            .find(|tab| {
+                tab.path
+                    .as_deref()
+                    .is_some_and(|open| same_file_path(open, &path))
+            })
             .map(|tab| tab.id);
         let tab = if let Some(tab) = existing {
             self.model.apply(Command::ActivateTab(tab));
@@ -1769,7 +1780,11 @@ impl State {
                 .snapshot()
                 .tabs
                 .iter()
-                .find(|tab| tab.path.as_ref() == Some(&path))
+                .find(|tab| {
+                    tab.path
+                        .as_deref()
+                        .is_some_and(|open| same_file_path(open, &path))
+                })
                 .map(|tab| tab.id)
         } else {
             None
@@ -2786,8 +2801,18 @@ impl State {
         } else {
             text.as_bytes().to_vec()
         };
+        let permissions = std::fs::metadata(&path)
+            .ok()
+            .map(|metadata| metadata.permissions());
         let temp = path.with_extension(format!("oxi-save-{}", std::process::id()));
-        let result = std::fs::write(&temp, &bytes).and_then(|()| std::fs::rename(&temp, &path));
+        let result = std::fs::write(&temp, &bytes)
+            .and_then(|()| match &permissions {
+                // Il rename atomico creerebbe un file con i permessi di
+                // default: conserva quelli del file che sta sostituendo.
+                Some(permissions) => std::fs::set_permissions(&temp, permissions.clone()),
+                None => Ok(()),
+            })
+            .and_then(|()| std::fs::rename(&temp, &path));
         if let Err(error) = result {
             let _ = std::fs::remove_file(&temp);
             self.status = format!("Errore salvando {}: {error}", path.display());
@@ -5211,22 +5236,32 @@ fn pdf_stamp(path: &Path) -> Option<(u64, u64, u64)> {
     ))
 }
 
-fn request_pdf_preview(state: &mut State) -> Task<Msg> {
-    let Some(tab) = state.active() else {
-        return Task::none();
-    };
-    let Some(path) = active_path(state) else {
-        return Task::none();
-    };
+/// PDF prodotto dalla build del progetto: per un capitolo incluso è quello
+/// del root (`% !TEX root`, `.latexmkrc`, `main.tex`), non `capitolo.pdf`.
+fn project_pdf_path(state: &State) -> Option<PathBuf> {
+    let path = active_path(state)?;
     let extension = path
         .extension()
         .and_then(OsStr::to_str)
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if extension != "tex" && extension != "typ" {
-        return Task::none();
+    match extension.as_str() {
+        "typ" => Some(path.with_extension("pdf")),
+        "tex" | "ltx" | "latex" => {
+            let root = resolve_project_root(&path, state.active_editor().map(Editor::text));
+            Some(root.with_extension("pdf"))
+        }
+        _ => None,
     }
-    let pdf = path.with_extension("pdf");
+}
+
+fn request_pdf_preview(state: &mut State) -> Task<Msg> {
+    let Some(tab) = state.active() else {
+        return Task::none();
+    };
+    let Some(pdf) = project_pdf_path(state) else {
+        return Task::none();
+    };
     let Some(stamp) = pdf_stamp(&pdf) else {
         return Task::none();
     };
@@ -5263,11 +5298,20 @@ fn sync_tex_forward(state: &mut State) -> Task<Msg> {
         state.status = "Nessun documento attivo".to_string();
         return Task::none();
     };
-    if path.extension() != Some(OsStr::new("tex")) {
-        state.status = "SyncTeX è disponibile per i file .tex".to_string();
+    if !path
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "tex" | "ltx" | "latex"
+            )
+        })
+    {
+        state.status = "SyncTeX è disponibile per i file .tex/.ltx/.latex".to_string();
         return Task::none();
     }
-    let Some(pdf) = SyncTex::find_pdf_for_tex(&path) else {
+    let Some(pdf) = project_pdf_path(state) else {
         state.status = format!("PDF non trovato per {}", path.display());
         return Task::none();
     };
@@ -5296,11 +5340,20 @@ fn sync_tex_backward(state: &mut State) -> Task<Msg> {
         state.status = "Nessun documento attivo".to_string();
         return Task::none();
     };
-    if path.extension() != Some(OsStr::new("tex")) {
-        state.status = "SyncTeX è disponibile per i file .tex".to_string();
+    if path
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_none_or(|extension| {
+            !matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "tex" | "ltx" | "latex"
+            )
+        })
+    {
+        state.status = "SyncTeX è disponibile per i file .tex/.ltx/.latex".to_string();
         return Task::none();
     }
-    let Some(pdf) = SyncTex::find_pdf_for_tex(&path) else {
+    let Some(pdf) = project_pdf_path(state) else {
         state.status = format!("PDF non trovato per {}", path.display());
         return Task::none();
     };
@@ -5328,11 +5381,20 @@ fn sync_tex_click(state: &mut State, page: usize, x_ratio: f32, y_ratio: f32) ->
         state.status = "Nessun documento attivo".to_string();
         return Task::none();
     };
-    if path.extension() != Some(OsStr::new("tex")) {
-        state.status = "SyncTeX è disponibile per i file .tex".to_string();
+    if path
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_none_or(|extension| {
+            !matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "tex" | "ltx" | "latex"
+            )
+        })
+    {
+        state.status = "SyncTeX è disponibile per i file .tex/.ltx/.latex".to_string();
         return Task::none();
     }
-    let Some(pdf) = SyncTex::find_pdf_for_tex(&path) else {
+    let Some(pdf) = project_pdf_path(state) else {
         state.status = format!("PDF non trovato per {}", path.display());
         return Task::none();
     };
@@ -5477,12 +5539,29 @@ fn start_lsp_rename(state: &mut State, new_name: String) -> Task<Msg> {
     )
 }
 
+/// Confronta percorsi anche quando uno è relativo o passa da un symlink: il
+/// server LSP restituisce sempre URI canonici, il modello conserva il percorso
+/// con cui il file è stato aperto.
+fn same_file_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    a.canonicalize()
+        .ok()
+        .zip(b.canonicalize().ok())
+        .is_some_and(|(a, b)| a == b)
+}
+
 fn apply_lsp_edits(state: &mut State, path: &Path, edits: &[oxi_lsp::TextEdit]) -> bool {
     let snapshot = state.model.snapshot();
     if let Some(tab) = snapshot
         .tabs
         .iter()
-        .find(|tab| tab.path.as_deref() == Some(path))
+        .find(|tab| {
+            tab.path
+                .as_deref()
+                .is_some_and(|open| same_file_path(open, path))
+        })
         .map(|tab| tab.id)
     {
         if state.active() != Some(tab) {
@@ -5611,15 +5690,51 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
         .and_then(OsStr::to_str)
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if extension != "tex" && extension != "typ" {
-        state.status = "La build automatica gestisce i file .tex e .typ".to_string();
+    if !matches!(extension.as_str(), "tex" | "ltx" | "latex" | "typ") {
+        state.status = "La build automatica gestisce i file .tex, .ltx, .latex e .typ".to_string();
         return Task::none();
     }
-    let Some(dir) = path.parent().map(Path::to_path_buf) else {
+    // Come NotePadPQ (`build/save_before`): una build manuale compila ciò che
+    // si vede nell'editor, non una versione obsoleta rimasta su disco.
+    let dirty = state.active().is_some_and(|tab| {
+        state
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .any(|entry| entry.id == tab && entry.modified)
+    });
+    if dirty {
+        state.save_active();
+        let still_dirty = state.active().is_some_and(|tab| {
+            state
+                .model
+                .snapshot()
+                .tabs
+                .iter()
+                .any(|entry| entry.id == tab && entry.modified)
+        });
+        if still_dirty {
+            state.status = "Build annullata: salva o chiudi le modifiche al documento".to_string();
+            return Task::none();
+        }
+    }
+    let text = state
+        .active_editor()
+        .map(|editor| editor.text().to_string())
+        .unwrap_or_default();
+    // Risolve `% !TEX root`, `.latexmkrc`, `subfiles` e il `main.tex` vicino:
+    // compilare un capitolo incluso deve produrre il PDF del progetto.
+    let root = if extension == "typ" {
+        path.clone()
+    } else {
+        resolve_project_root(&path, Some(&text))
+    };
+    let Some(dir) = root.parent().map(Path::to_path_buf) else {
         state.status = "Il file non ha una cartella".to_string();
         return Task::none();
     };
-    let name = path
+    let name = root
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -5630,11 +5745,7 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
     let draft = state.settings.draft_mode();
     let retry = state.settings.latex_auto_clean_retry();
     let auxiliary_auto = state.settings.latex_auxiliary_auto();
-    let text = state
-        .active_editor()
-        .map(|editor| editor.text().to_string())
-        .unwrap_or_default();
-    let base = aux::auxiliary_base(&path);
+    let base = aux::auxiliary_base(&root);
     if clean_before {
         aux::clean_aux_files(&base, keep_synctex);
     }
@@ -6694,7 +6805,7 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
         .width(Length::Fill)
         .into();
     }
-    let pdf = path.with_extension("pdf");
+    let pdf = project_pdf_path(state).unwrap_or_else(|| path.with_extension("pdf"));
     if pdf.is_file() {
         let Some(tab) = state.active() else {
             return text("Nessun documento attivo").size(12).into();
@@ -7216,6 +7327,13 @@ fn save_named_session(state: &mut State, name: &str) {
 }
 
 fn load_named_session(state: &mut State, path: &Path) {
+    // NotePadPQ chiude i tab correnti con Save/Discard/Cancel prima di
+    // applicare la sessione. Qui non esiste ancora il ramo «Save» del
+    // dialogo: rifiutare è l'unica scelta che non perde modifiche.
+    if state.has_modified_documents() {
+        state.status = "Sessione non caricata: salva o chiudi i documenti modificati".to_string();
+        return;
+    }
     match Workspace::load_or_default(path) {
         Ok(workspace) => {
             state.load_workspace(&workspace);
@@ -7694,28 +7812,45 @@ fn run_auxiliary_tool(state: &mut State, tool: latex_tools::AuxTool) {
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_else(|| "documento".to_string());
-    let mut command = std::process::Command::new(tool.program());
-    match tool {
-        latex_tools::AuxTool::MakeIndex => {
-            command.arg(format!("{stem}.idx"));
-        }
-        latex_tools::AuxTool::MakeGlossaries => {
-            command.arg(&stem);
-        }
-        latex_tools::AuxTool::Nomencl => {
-            command.arg(format!("{stem}.nlo"));
-        }
-    }
-    command.current_dir(directory);
-    let body = match command.output() {
+    let args: Vec<String> = match tool {
+        latex_tools::AuxTool::MakeIndex => vec![format!("{stem}.idx")],
+        latex_tools::AuxTool::MakeGlossaries => vec![stem.clone()],
+        latex_tools::AuxTool::Nomencl => vec![
+            "-s".to_string(),
+            "nomencl.ist".to_string(),
+            format!("{stem}.nlo"),
+            "-o".to_string(),
+            format!("{stem}.nls"),
+        ],
+    };
+    // Timeout come per la build: makeindex/makeglossaries non devono poter
+    // bloccare l'interfaccia all'infinito.
+    let body = match process::run(
+        tool.program(),
+        &args,
+        Some(directory),
+        Duration::from_secs(60),
+    ) {
         Ok(output) => {
-            let mut body = format!("$ {} (in {})\n", tool.program(), directory.display());
-            body.push_str(&String::from_utf8_lossy(&output.stdout));
-            body.push_str(&String::from_utf8_lossy(&output.stderr));
+            let mut body = format!(
+                "$ {} {} (in {})\n",
+                tool.program(),
+                args.join(" "),
+                directory.display()
+            );
+            body.push_str(&output.combined());
             if body.lines().count() == 1 {
                 body.push_str("(nessun output)\n");
             }
-            state.status = format!("{}: eseguito", tool.label());
+            state.status = if output.cancelled {
+                format!("{}: annullato", tool.label())
+            } else if output.timed_out {
+                format!("{}: timeout", tool.label())
+            } else if output.success() {
+                format!("{}: eseguito", tool.label())
+            } else {
+                format!("{}: uscita {:?}", tool.label(), output.status)
+            };
             body
         }
         Err(error) => {
