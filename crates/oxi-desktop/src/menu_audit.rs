@@ -1437,13 +1437,24 @@ fn check(
             ensure!(path.is_file(), "sessione non salvata in {}", path.display());
             let task = run_action(state, Action::ToolsSessionManager);
             drive(state, task, rt);
-            let _ = update(state, Msg::ChooserPick(1));
+            let _ = update(state, Msg::ChooserPick(2));
             ensure!(
                 state.status.contains("Sessione caricata"),
                 "sessione non caricata: {:?}",
                 state.status
             );
             ensure!(tab_count(state) >= 1, "nessun tab dopo il caricamento");
+            let task = run_action(state, Action::ToolsSessionManager);
+            drive(state, task, rt);
+            let _ = update(state, Msg::ChooserPick(1));
+            ensure!(state.chooser.is_some(), "elenco eliminazione non aperto");
+            let _ = update(state, Msg::ChooserPick(0));
+            ensure!(
+                state.status.contains("Sessione eliminata: audit"),
+                "sessione non eliminata: {:?}",
+                state.status
+            );
+            ensure!(!path.is_file(), "file sessione ancora presente");
         }
         Action::OpenSelectedFile => {
             ensure!(
@@ -2553,22 +2564,24 @@ fn check(
             let task = run_action(state, Action::Save);
             drive(state, task, rt);
             let bytes = fs::read(env.file("doc.tex")).map_err(|error| error.to_string())?;
+            // Il salvataggio applica `add_newline_eof` (default
+            // NotePadPQ): il file finisce sempre con `\n`.
             let ok = match choice {
-                menu::EncodingChoice::Utf8 => bytes == "Ciao".as_bytes(),
+                menu::EncodingChoice::Utf8 => bytes == "Ciao\n".as_bytes(),
                 menu::EncodingChoice::Utf8Bom => {
-                    bytes.starts_with(&[0xEF, 0xBB, 0xBF]) && &bytes[3..] == b"Ciao"
+                    bytes.starts_with(&[0xEF, 0xBB, 0xBF]) && &bytes[3..] == b"Ciao\n"
                 }
                 menu::EncodingChoice::Utf16Le => bytes.starts_with(&[0xFF, 0xFE]),
                 menu::EncodingChoice::Utf16Be => bytes.starts_with(&[0xFE, 0xFF]),
-                menu::EncodingChoice::Latin1 => bytes.ends_with(&[0xE8]),
-                menu::EncodingChoice::Latin15 => bytes.ends_with(&[0xA4]),
-                menu::EncodingChoice::Windows1252 => bytes.ends_with(&[0x80]),
+                menu::EncodingChoice::Latin1 => bytes.ends_with(&[0xE8, 0x0A]),
+                menu::EncodingChoice::Latin15 => bytes.ends_with(&[0xA4, 0x0A]),
+                menu::EncodingChoice::Windows1252 => bytes.ends_with(&[0x80, 0x0A]),
                 menu::EncodingChoice::Gb2312 | menu::EncodingChoice::Gbk => {
-                    bytes.ends_with(&[0xD6, 0xD0])
+                    bytes.ends_with(&[0xD6, 0xD0, 0x0A])
                 }
-                menu::EncodingChoice::Big5 => bytes.ends_with(&[0xA4, 0xA4]),
-                menu::EncodingChoice::Koi8R => bytes.ends_with(&[0xF6]),
-                menu::EncodingChoice::Ascii => bytes == "Ciao".as_bytes(),
+                menu::EncodingChoice::Big5 => bytes.ends_with(&[0xA4, 0xA4, 0x0A]),
+                menu::EncodingChoice::Koi8R => bytes.ends_with(&[0xF6, 0x0A]),
+                menu::EncodingChoice::Ascii => bytes == "Ciao\n".as_bytes(),
             };
             ensure!(ok, "salvataggio {:?}: {:02x?}", choice, bytes);
         }

@@ -364,6 +364,9 @@ enum Msg {
     SettingsClose,
     SettingsFont(i64),
     SettingsTabWidth(i64),
+    SettingsPreviewDelay(i64),
+    SettingsResetDefaults,
+    SettingsFontFamilyPrompt,
     SettingToggle(SettingKind),
     /// Overlay «Personalizza barra degli strumenti…».
     ToolbarToggleItem(String),
@@ -602,6 +605,8 @@ enum PromptKind {
     PlayMacroN,
     /// «Salva sessione corrente…».
     SessionSave,
+    /// «Famiglia carattere»: nome famiglia font (vuoto = automatica).
+    FontFamily,
     /// «Obiettivo di scrittura…».
     WritingGoal,
     /// «Avvolgi in ambiente…».
@@ -638,6 +643,7 @@ struct Chooser {
 enum ChooserKind {
     TextConvert,
     Sessions,
+    SessionsDelete,
     Citation,
     BibWizard,
     LatexWizard,
@@ -1099,8 +1105,26 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
     let bib_backend = if latex {
         let backend = profile.bib_backend.to_lowercase();
         let backend = if backend == "auto" || backend.is_empty() {
-            let root_text = fs::read_to_string(&root).unwrap_or_else(|_| text.clone());
-            oxi_build::profiles::detect_bib_backend(&root_text)
+            // Come NotePadPQ: il segnale bibliografico si cerca nel
+            // buffer corrente, nel root e nei file inclusi (un
+            // `\usepackage{biblatex}` in un capitolo incluso conta).
+            let mut texts = vec![text.clone()];
+            if let Ok(root_text) = fs::read_to_string(&root) {
+                texts.push(root_text);
+            }
+            for included in collect_included_files(&root, 8).into_iter().take(16) {
+                if included == root {
+                    continue;
+                }
+                if let Ok(content) = fs::read_to_string(&included) {
+                    texts.push(content.chars().take(1_000_000).collect());
+                }
+            }
+            texts
+                .iter()
+                .map(|candidate| oxi_build::profiles::detect_bib_backend(candidate))
+                .find(|detected| detected != "none")
+                .unwrap_or_else(|| "none".to_string())
         } else {
             backend
         };
@@ -2882,10 +2906,22 @@ impl State {
         self.ensure_git();
     }
 
+    /// Default dei documenti nuovi (NotePadPQ `file/default_encoding`
+    /// e `file/default_line_ending`): impostazioni applicate
+    /// all'editor e codifica di salvataggio registrata per il tab.
+    fn apply_new_document_defaults(&mut self, tab: TabId, editor: &mut Editor) {
+        self.settings.apply(editor);
+        if let Some(choice) =
+            menu::EncodingChoice::from_default_name(&self.settings.default_encoding())
+        {
+            self.encodings.insert(tab, choice);
+        }
+    }
+
     fn insert_empty_tab(&mut self) {
         if let Some(tab) = self.model.snapshot().tabs.last() {
             let mut editor = Editor::from_text("");
-            self.settings.apply(&mut editor);
+            self.apply_new_document_defaults(tab.id, &mut editor);
             editor.set_keyboard_enabled(self.editor_keyboard);
             self.documents.insert(tab.id, editor);
         }
@@ -2902,7 +2938,10 @@ impl State {
         if let Some(tab) = self.model.snapshot().tabs.last()
             && !self.documents.contains_key(&tab.id)
         {
-            self.documents.insert(tab.id, Editor::from_text(""));
+            let mut editor = Editor::from_text("");
+            self.apply_new_document_defaults(tab.id, &mut editor);
+            editor.set_keyboard_enabled(self.editor_keyboard);
+            self.documents.insert(tab.id, editor);
         }
     }
 
@@ -3352,7 +3391,7 @@ impl State {
             return;
         };
         if let Some(editor) = self.documents.get_mut(&tab) {
-            let mut metrics = *editor.metrics();
+            let mut metrics = editor.metrics().clone();
             metrics.font_size = size as f32;
             metrics.row_height = (size as f32 * 1.3).max(12.0);
             metrics.char_width = size as f32 * 0.6;
@@ -3988,6 +4027,17 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 PromptKind::SessionSave => {
                     save_named_session(state, &prompt.value);
                 }
+                PromptKind::FontFamily => {
+                    let family = prompt.value.trim();
+                    state
+                        .settings
+                        .set_font_family((!family.is_empty()).then_some(family));
+                    state.apply_settings();
+                    state.status = match state.settings.font_family() {
+                        Some(family) => format!("Famiglia carattere: {family}"),
+                        None => "Famiglia carattere: automatica".to_string(),
+                    };
+                }
                 PromptKind::WritingGoal => match prompt.value.trim().parse::<usize>() {
                     Ok(goal) => {
                         state.writing_goal = goal;
@@ -4203,8 +4253,31 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                             value: "sessione".to_string(),
                             kind: PromptKind::SessionSave,
                         });
-                    } else if let Some(path) = session_files().get(index - 1) {
+                    } else if index == 1 {
+                        let files = session_files();
+                        if files.is_empty() {
+                            state.status = "Nessuna sessione da eliminare".to_string();
+                        } else {
+                            state.chooser = Some(Chooser {
+                                title: "Elimina sessione".to_string(),
+                                items: files.iter().map(|path| session_name(path)).collect(),
+                                kind: ChooserKind::SessionsDelete,
+                                data: Vec::new(),
+                            });
+                        }
+                    } else if let Some(path) = session_files().get(index - 2) {
                         load_named_session(state, path);
+                    } else {
+                        state.status = "Sessione non trovata".to_string();
+                    }
+                }
+                ChooserKind::SessionsDelete => {
+                    if let Some(path) = session_files().get(index) {
+                        let name = session_name(path);
+                        match fs::remove_file(path) {
+                            Ok(()) => state.status = format!("Sessione eliminata: {name}"),
+                            Err(error) => state.status = format!("Sessione non eliminata: {error}"),
+                        }
                     } else {
                         state.status = "Sessione non trovata".to_string();
                     }
@@ -4917,6 +4990,23 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             let width = state.settings.tab_width() as i64 + delta;
             state.settings.set_tab_width(width);
             state.apply_settings();
+        }
+        Msg::SettingsPreviewDelay(delta) => {
+            let value = state.settings.preview_delay_ms() as i64 + delta;
+            state.settings.set_preview_delay_ms(value);
+        }
+        Msg::SettingsResetDefaults => {
+            state.settings.reset_to_defaults();
+            state.apply_settings();
+            state.status = "Impostazioni ripristinate ai valori predefiniti".to_string();
+        }
+        Msg::SettingsFontFamilyPrompt => {
+            state.prompt = Some(Prompt {
+                title: "Famiglia carattere".to_string(),
+                hint: "Nome famiglia font (vuoto = automatica)".to_string(),
+                value: state.settings.font_family().unwrap_or_default(),
+                kind: PromptKind::FontFamily,
+            });
         }
         Msg::ToolbarToggleItem(key) => {
             let mut items = state.settings.toolbar_items();
@@ -10208,7 +10298,10 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::ToolsMacroSave => save_macro(state),
         Action::ToolsMacroLoad => load_macro(state),
         Action::ToolsSessionManager => {
-            let mut items = vec!["Salva sessione corrente…".to_string()];
+            let mut items = vec![
+                "Salva sessione corrente…".to_string(),
+                "Elimina sessione…".to_string(),
+            ];
             items.extend(session_files().iter().map(|path| session_name(path)));
             state.chooser = Some(Chooser {
                 title: "Sessioni nominate".to_string(),
@@ -12058,6 +12151,22 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 Msg::SettingsTabWidth(-1),
                 Msg::SettingsTabWidth(1),
             ),
+            row![
+                text("Famiglia carattere")
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                text(
+                    settings
+                        .font_family()
+                        .unwrap_or_else(|| "Automatica".to_string())
+                )
+                .size(12)
+                .color(c.text_dim),
+                settings_button(c, "Modifica…", Msg::SettingsFontFamilyPrompt),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
             settings_toggle_row(
                 c,
                 "Numeri di riga",
@@ -12099,9 +12208,22 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 settings.respect_magic_program(),
                 SettingKind::RespectMagicProgram
             ),
+            settings_numeric_row(
+                c,
+                "Ritardo anteprima (ms)",
+                settings.preview_delay_ms().to_string(),
+                Msg::SettingsPreviewDelay(-100),
+                Msg::SettingsPreviewDelay(100),
+            ),
             text(format!("File: {}", settings.path().display()))
                 .size(11)
                 .color(c.text_dim),
+            row![
+                settings_button(c, "Ripristina predefiniti", Msg::SettingsResetDefaults),
+                Space::new().width(Length::Fill),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
         ]
         .spacing(12),
     )

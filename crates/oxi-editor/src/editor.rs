@@ -186,8 +186,11 @@ pub enum Message {
 }
 
 /// Metriche di resa a griglia monospace, in pixel.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Metrics {
+    /// Famiglia di font richiesta (`editor/font_family` in NotePadPQ);
+    /// `None` = monospace di sistema.
+    pub font_family: Option<String>,
     pub font_size: f32,
     /// Altezza fissa di una riga.
     pub row_height: f32,
@@ -202,6 +205,7 @@ pub struct Metrics {
 impl Default for Metrics {
     fn default() -> Self {
         Self {
+            font_family: None,
             font_size: 14.0,
             row_height: 18.0,
             // DejaVu Sans Mono / Fira Mono: avanzamento ~0,6 em.
@@ -250,6 +254,9 @@ pub struct Editor {
     show_fold_margin: bool,
     show_whitespace: bool,
     show_eol: bool,
+    /// Fine riga per i testi senza ancora nessun newline (default
+    /// `file/default_line_ending` di NotePadPQ).
+    default_eol: Option<&'static str>,
     typewriter_mode: bool,
     show_git_gutter: bool,
     show_git_blame: bool,
@@ -316,6 +323,7 @@ impl Editor {
             show_fold_margin: true,
             show_whitespace: false,
             show_eol: false,
+            default_eol: None,
             typewriter_mode: false,
             show_git_gutter: true,
             show_git_blame: false,
@@ -662,6 +670,15 @@ impl Editor {
 
     pub fn show_eol(&self) -> bool {
         self.show_eol
+    }
+
+    pub fn set_default_eol(&mut self, eol: &'static str) {
+        self.default_eol = Some(eol);
+    }
+
+    #[must_use]
+    pub fn default_eol(&self) -> Option<&'static str> {
+        self.default_eol
     }
 
     /// Mantiene la riga del cursore al centro del viewport.
@@ -2071,10 +2088,21 @@ impl Editor {
 
     /// Terminatore per Invio: quello della prima riga (default `\n`).
     fn line_ending(&self) -> &'static str {
-        match self.text.find('\n') {
-            Some(index) if index > 0 && self.text.as_bytes()[index - 1] == b'\r' => "\r\n",
-            _ => "\n",
+        let bytes = self.text.as_bytes();
+        for (index, byte) in bytes.iter().enumerate() {
+            match byte {
+                b'\r' => {
+                    return if bytes.get(index + 1) == Some(&b'\n') {
+                        "\r\n"
+                    } else {
+                        "\r"
+                    };
+                }
+                b'\n' => return "\n",
+                _ => {}
+            }
         }
+        self.default_eol.unwrap_or("\n")
     }
 
     /// Riporta `byte` su un confine di carattere, fuori da una coppia CRLF.

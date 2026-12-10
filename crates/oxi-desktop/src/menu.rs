@@ -386,6 +386,41 @@ impl EncodingChoice {
         }
     }
 
+    /// Codifica dai nomi del combo «Encoding predefinito» di
+    /// NotePadPQ (UTF-8, UTF-8-BOM, Latin-1, CP1252, GB2312, UTF-16)
+    /// e dalle etichette del menu; `None` se sconosciuta.
+    #[must_use]
+    pub fn from_default_name(name: &str) -> Option<Self> {
+        let normalized = name.trim().to_ascii_uppercase();
+        const CHOICES: [EncodingChoice; 12] = [
+            EncodingChoice::Utf8,
+            EncodingChoice::Utf8Bom,
+            EncodingChoice::Utf16Le,
+            EncodingChoice::Utf16Be,
+            EncodingChoice::Latin1,
+            EncodingChoice::Latin15,
+            EncodingChoice::Windows1252,
+            EncodingChoice::Gb2312,
+            EncodingChoice::Gbk,
+            EncodingChoice::Big5,
+            EncodingChoice::Koi8R,
+            EncodingChoice::Ascii,
+        ];
+        for choice in CHOICES {
+            if choice.label().to_ascii_uppercase() == normalized {
+                return Some(choice);
+            }
+        }
+        match normalized.as_str() {
+            "UTF-8-BOM" | "UTF8-BOM" => Some(Self::Utf8Bom),
+            "CP1252" | "WINDOWS-1252" => Some(Self::Windows1252),
+            "LATIN-1" | "ISO-8859-1" => Some(Self::Latin1),
+            "UTF-16" | "UTF-16LE" | "UTF-16-LE" => Some(Self::Utf16Le),
+            "UTF-16BE" | "UTF-16-BE" => Some(Self::Utf16Be),
+            _ => None,
+        }
+    }
+
     /// Codifica il testo, rifiutando i caratteri non rappresentabili.
     pub fn encode(self, text: &str) -> Result<Vec<u8>, String> {
         match self {

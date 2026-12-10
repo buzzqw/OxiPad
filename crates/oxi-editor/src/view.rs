@@ -15,6 +15,33 @@ use iced::widget::canvas::{self, Canvas, Frame, Geometry, Text};
 use iced::widget::text::{LineHeight, Shaping};
 use iced::{Color, Element, Font, Length, Pixels, Point, Rectangle, Renderer, Size, Task, Theme};
 
+/// Font per la famiglia richiesta (`editor/font_family`); `None`
+/// resta il monospace di sistema. `Family::Name` vuole `&'static str`:
+/// i nomi sono pochi e vengono leakati una sola volta in cache.
+fn font_for_family(family: Option<&str>) -> Font {
+    let Some(name) = family.filter(|name| !name.trim().is_empty()) else {
+        return Font::MONOSPACE;
+    };
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, &'static str>>,
+    > = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let leaked = {
+        let mut map = cache.lock().unwrap();
+        if let Some(existing) = map.get(name) {
+            *existing
+        } else {
+            let leaked: &'static str = Box::leak(name.to_string().into_boxed_str());
+            map.insert(name.to_string(), leaked);
+            leaked
+        }
+    };
+    Font {
+        family: iced::font::Family::Name(leaked),
+        ..Font::MONOSPACE
+    }
+}
+
 use crate::editor::{Editor, GitMarkKind, Key, KeyInput, Message};
 #[cfg(feature = "highlight")]
 use crate::highlight::HighlightClass;
@@ -406,7 +433,8 @@ impl canvas::Program<Message> for Program<'_> {
         let bench = crate::bench::draw_begin();
         let editor = self.editor;
         let palette = &self.palette;
-        let metrics = *editor.metrics();
+        let metrics = editor.metrics().clone();
+        let font = font_for_family(metrics.font_family.as_deref());
         let row_h = metrics.row_height;
         let cell_w = metrics.char_width;
         let gutter_w = editor.gutter_width();
@@ -434,7 +462,7 @@ impl canvas::Program<Message> for Program<'_> {
             color,
             size: Pixels(metrics.font_size),
             line_height: LineHeight::Absolute(Pixels(row_h)),
-            font: Font::MONOSPACE,
+            font,
             shaping: Shaping::Advanced,
             ..Text::default()
         };

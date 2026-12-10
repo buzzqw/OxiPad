@@ -1283,11 +1283,26 @@ pub fn launch_command(
     }
 }
 
+/// Programma shell per i comandi LaTeX: `$SHELL` dell'ambiente
+/// (come `core/platform.py` upstream), fallback `sh`.
+#[must_use]
+pub fn shell_program() -> String {
+    shell_program_from(std::env::var("SHELL").ok())
+}
+
+#[must_use]
+pub fn shell_program_from(shell: Option<String>) -> String {
+    match shell {
+        Some(shell) if !shell.trim().is_empty() => shell,
+        _ => "sh".to_string(),
+    }
+}
+
 fn shell_command(expanded: String, windows: bool) -> LaunchCommand {
     let (program, args) = if windows {
         ("cmd".to_string(), vec!["/C".to_string(), expanded.clone()])
     } else {
-        ("sh".to_string(), vec!["-c".to_string(), expanded.clone()])
+        (shell_program(), vec!["-c".to_string(), expanded.clone()])
     };
     LaunchCommand {
         program,
@@ -1447,6 +1462,17 @@ mod tests {
             add_draftmode_flag("latexmk -pdf ${FILE}"),
             "latexmk -pdf ${FILE}"
         );
+    }
+
+    #[test]
+    fn shell_program_uses_env_shell_with_sh_fallback() {
+        assert_eq!(shell_program_from(Some("/bin/bash".into())), "/bin/bash");
+        assert_eq!(
+            shell_program_from(Some("/usr/bin/fish".into())),
+            "/usr/bin/fish"
+        );
+        assert_eq!(shell_program_from(Some("  ".into())), "sh");
+        assert_eq!(shell_program_from(None), "sh");
     }
 
     #[test]
@@ -1663,7 +1689,7 @@ mod tests {
             true,
             false,
         );
-        assert_eq!(launch.program, "sh");
+        assert_eq!(launch.program, shell_program());
         assert!(launch.shell);
         let script = &launch.args[1];
         assert!(
@@ -1686,7 +1712,7 @@ mod tests {
             false,
         );
         assert!(launch.shell);
-        assert_eq!(launch.program, "sh");
+        assert_eq!(launch.program, shell_program());
         assert!(launch.args[1].contains("${NOTEPADPQ_DIR}"));
     }
 

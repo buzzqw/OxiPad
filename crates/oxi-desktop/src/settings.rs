@@ -385,6 +385,66 @@ impl AppSettings {
         self.file.get_bool("file/add_newline_eof").unwrap_or(true)
     }
 
+    pub fn font_family(&self) -> Option<String> {
+        self.file
+            .get_str("editor/font_family")
+            .filter(|family| !family.trim().is_empty())
+    }
+
+    pub fn set_font_family(&mut self, family: Option<&str>) -> bool {
+        let desired = family
+            .map(str::trim)
+            .filter(|family| !family.is_empty())
+            .map(str::to_string);
+        if self.font_family() == desired {
+            return false;
+        }
+        self.set(
+            "editor/font_family",
+            SettingValue::String(desired.unwrap_or_default()),
+        )
+    }
+
+    pub fn default_encoding(&self) -> String {
+        self.file
+            .get_str("file/default_encoding")
+            .filter(|encoding| !encoding.trim().is_empty())
+            .unwrap_or_else(|| "UTF-8".to_string())
+    }
+
+    /// Fine riga dei nuovi documenti: `\n`, `\r\n` o `\r`.
+    pub fn default_line_ending(&self) -> &'static str {
+        match self
+            .file
+            .get_str("file/default_line_ending")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_uppercase()
+            .as_str()
+        {
+            "CRLF" => "\r\n",
+            "CR" => "\r",
+            _ => "\n",
+        }
+    }
+
+    pub fn set_preview_delay_ms(&mut self, millis: i64) -> bool {
+        let value = millis.clamp(100, 5_000);
+        if value == self.preview_delay_ms() as i64 {
+            return false;
+        }
+        self.set("preview/delay_ms", SettingValue::Int(value))
+    }
+
+    /// Azzera tutte le chiavi note (come `Settings.reset_to_defaults`
+    /// upstream): restano solo i default dello schema.
+    pub fn reset_to_defaults(&mut self) -> bool {
+        for spec in oxi_config::schema::KEYS {
+            self.file.unset(spec.key);
+        }
+        self.save().is_ok()
+    }
+
     pub fn preview_delay_ms(&self) -> u64 {
         self.file
             .get_int("preview/delay_ms")
@@ -716,7 +776,9 @@ impl AppSettings {
 }
 
 fn apply_metrics(settings: &AppSettings, editor: &mut Editor) {
-    let mut metrics = *editor.metrics();
+    let mut metrics = editor.metrics().clone();
+    metrics.font_family = settings.font_family();
+    editor.set_default_eol(settings.default_line_ending());
     let font_size = settings.font_size() as f32;
     metrics.font_size = font_size;
     metrics.row_height = (font_size * 1.3).max(12.0);
