@@ -71,6 +71,7 @@ const PROMPT_INPUT: &str = "oxi-prompt-input";
 const REPLACE_INPUT: &str = "oxi-replace-input";
 const PALETTE_INPUT: &str = "oxi-command-palette";
 const FIND_INPUT: &str = "oxi-find-input";
+const QUICK_SEARCH_INPUT: &str = "oxi-quick-search-input";
 const TERMINAL_INPUT: &str = "oxi-terminal-input";
 const PASSWORD_INPUT: &str = "oxi-plugin-password";
 const SEARCH_INPUT: &str = "oxi-search-input";
@@ -345,6 +346,13 @@ enum Msg {
     SettingsFont(i64),
     SettingsTabWidth(i64),
     SettingToggle(SettingKind),
+    /// Overlay «Personalizza barra degli strumenti…».
+    ToolbarToggleItem(String),
+    ToolbarReset,
+    ToolbarClose,
+    QuickSearchInput(String),
+    QuickSearchSubmit,
+    QuickSearchStep(bool),
     ToggleLeftPanel,
     ToggleBottomPanel,
     ToggleRightPanel,
@@ -773,6 +781,10 @@ struct State {
     bookmarks: HashMap<TabId, BTreeSet<u64>>,
     settings: AppSettings,
     settings_open: bool,
+    /// Overlay «Personalizza barra degli strumenti…».
+    customize_toolbar_open: bool,
+    /// Testo della barra di ricerca rapida (non persistito).
+    quick_search_query: String,
     /// Modalità senza distrazioni: nasconde barre e pannelli senza toccare
     /// le impostazioni di visibilità (così l'uscita li ripristina).
     focus_mode: bool,
@@ -1024,6 +1036,8 @@ impl State {
             bookmarks: HashMap::new(),
             settings,
             settings_open: false,
+            customize_toolbar_open: false,
+            quick_search_query: String::new(),
             focus_mode,
             git_cache: HashMap::new(),
             git_last_run: None,
@@ -2271,9 +2285,11 @@ impl State {
             read_only: editor.is_some_and(Editor::is_read_only),
             mode: editor.map_or(HighlightMode::Plain, Editor::highlight_mode),
             toolbar: self.settings.toolbar(),
+            quick_search: self.settings.quick_search(),
             lang_toolbar: self.settings.lang_toolbar(),
             statusbar: self.settings.statusbar(),
             line_numbers: self.settings.show_line_numbers(),
+            fold_margin: self.settings.show_fold_margin(),
             word_wrap: self.settings.word_wrap(),
             minimap: self.settings.show_minimap(),
             minimap_hover: self.settings.minimap_hover_preview(),
@@ -3701,6 +3717,13 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.settings_open = false;
                     return Task::none();
                 }
+                if state.customize_toolbar_open
+                    && matches!(key, keyboard::Key::Named(Named::Escape))
+                {
+                    state.customize_toolbar_open = false;
+                    state.set_editor_keyboard(true);
+                    return Task::none();
+                }
                 if state.pending_plugin.is_some()
                     && matches!(key, keyboard::Key::Named(Named::Escape))
                 {
@@ -4053,6 +4076,41 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.settings.set_tab_width(width);
             state.apply_settings();
         }
+        Msg::ToolbarToggleItem(key) => {
+            let mut items = state.settings.toolbar_items();
+            if let Some(index) = items.iter().position(|item| *item == key) {
+                items.remove(index);
+            } else {
+                let chosen: HashSet<String> = items
+                    .iter()
+                    .cloned()
+                    .chain(std::iter::once(key.clone()))
+                    .collect();
+                items = toolbars::toolbar_items()
+                    .into_iter()
+                    .map(|item| item.key.to_string())
+                    .filter(|item| chosen.contains(item))
+                    .collect();
+            }
+            state.settings.set_toolbar_items(&items);
+            state.status = format!(
+                "Barra degli strumenti: {} pulsanti",
+                state.settings.toolbar_items().len()
+            );
+        }
+        Msg::ToolbarReset => {
+            state
+                .settings
+                .set_toolbar_items(&toolbars::default_toolbar_items());
+            state.status = "Barra degli strumenti ripristinata".to_string();
+        }
+        Msg::ToolbarClose => {
+            state.customize_toolbar_open = false;
+            state.set_editor_keyboard(true);
+        }
+        Msg::QuickSearchInput(value) => state.quick_search_query = value,
+        Msg::QuickSearchSubmit => quick_search_run(state, true),
+        Msg::QuickSearchStep(forward) => quick_search_run(state, forward),
         Msg::SettingToggle(kind) => {
             match kind {
                 SettingKind::Theme => {
@@ -5895,6 +5953,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
     if state.settings_open {
         root = root.push(settings_overlay(state));
+    }
+    if state.customize_toolbar_open {
+        root = root.push(toolbar_customize_overlay(state));
     }
     if state.pending_plugin.is_some() {
         root = root.push(password_overlay(state));
@@ -9106,6 +9167,18 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             return operation::focus(PALETTE_INPUT);
         }
         Action::ToggleToolbar => return update(state, Msg::SettingToggle(SettingKind::Toolbar)),
+        Action::CustomizeToolbar => {
+            state.customize_toolbar_open = true;
+            state.set_editor_keyboard(false);
+            state.status = "Personalizza barra degli strumenti".to_string();
+        }
+        Action::ToggleQuickSearch => {
+            state.settings.toggle_quick_search();
+            state.status = on_off("Barra di ricerca rapida", state.settings.quick_search());
+            if state.settings.quick_search() && state.settings.toolbar() {
+                return operation::focus(QUICK_SEARCH_INPUT);
+            }
+        }
         Action::ToggleLangToolbar => {
             state.settings.toggle_lang_toolbar();
             state.status = on_off("Barra LaTeX/Markdown", state.settings.lang_toolbar());
@@ -9115,6 +9188,11 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::ToggleLineNumbers => {
             return update(state, Msg::SettingToggle(SettingKind::LineNumbers));
+        }
+        Action::ToggleFoldMargin => {
+            state.settings.toggle_fold_margin();
+            state.apply_settings();
+            state.status = on_off("Margine di piegatura", state.settings.show_fold_margin());
         }
         Action::ToggleWordWrap => return update(state, Msg::SettingToggle(SettingKind::WordWrap)),
         Action::ToggleMinimap => return update(state, Msg::SettingToggle(SettingKind::Minimap)),
@@ -10375,6 +10453,83 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
         .into()
 }
 
+/// Overlay «Personalizza barra degli strumenti…»: mostra/nasconde i pulsanti
+/// della barra principale, con ripristino dei default.
+fn toolbar_customize_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let selected: HashSet<String> = state.settings.toolbar_items().into_iter().collect();
+    let mut rows = column![].spacing(4);
+    let mut group = "";
+    for item in toolbars::toolbar_items() {
+        if item.group != group {
+            group = item.group;
+            rows = rows.push(
+                text(group.to_string())
+                    .size(12)
+                    .color(c.text_dim)
+                    .width(Length::Fill),
+            );
+        }
+        let shown = selected.contains(item.key);
+        rows = rows.push(
+            row![
+                text(item.label.to_string())
+                    .size(13)
+                    .color(c.text)
+                    .width(Length::Fill),
+                settings_button(
+                    c,
+                    if shown { "Nascondi" } else { "Mostra" },
+                    Msg::ToolbarToggleItem(item.key.to_string()),
+                ),
+            ]
+            .spacing(10)
+            .align_y(iced::Alignment::Center),
+        );
+    }
+    let panel = container(
+        column![
+            row![
+                text("Personalizza barra degli strumenti")
+                    .size(20)
+                    .color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::ToolbarClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            text("Scegli i pulsanti da mostrare nella barra principale.")
+                .size(12)
+                .color(c.text_dim),
+            rows,
+            settings_divider(c),
+            row![
+                settings_button(c, "Ripristina predefiniti", Msg::ToolbarReset),
+                Space::new().width(Length::Fill),
+            ],
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(560.0))
+    .padding(Padding::from(24))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(c.panel_alt)),
+        border: Border {
+            color: c.border,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
 fn confirm_overlay() -> Element<'static, Msg> {
     let discard = mouse_area(
         container(text("Discard").size(13))
@@ -11174,6 +11329,46 @@ fn dispatch_shortcut(
         return None;
     }
     Some(run_action(state, action))
+}
+
+/// Esegue la ricerca rapida della toolbar con il motore di «Trova» e
+/// seleziona l'occorrenza successiva (o precedente) rispetto alla selezione.
+fn quick_search_run(state: &mut State, forward: bool) {
+    let query = state.quick_search_query.trim().to_string();
+    if query.is_empty() {
+        return;
+    }
+    let Some(editor) = state.active_editor() else {
+        return;
+    };
+    let text = editor.text().to_owned();
+    let selection = editor.selection();
+    let (start, end) = (selection.start().0, selection.end().0);
+    let matches: Vec<(u64, u64)> = text
+        .match_indices(&query)
+        .map(|(at, value)| (at as u64, (at + value.len()) as u64))
+        .collect();
+    state.find_query = query.clone();
+    if matches.is_empty() {
+        state.find_matches.clear();
+        state.find_index = 0;
+        state.status = format!("«{query}» non trovato");
+        return;
+    }
+    let count = matches.len();
+    let cursor = if forward { end } else { start };
+    let next = matches
+        .iter()
+        .position(|(at, _)| *at >= cursor)
+        .unwrap_or(count);
+    state.find_matches = matches;
+    state.find_index = if forward {
+        (next + count - 1) % count
+    } else {
+        next % count
+    };
+    find_step(state, forward);
+    state.status = format!("«{query}»: {} di {count}", state.find_index + 1);
 }
 
 /// Ricalcola le occorrenze e posiziona l'indice in modo che il passo

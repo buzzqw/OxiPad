@@ -90,6 +90,7 @@ pub const SECTIONS: &[&str] = &[
     "i18n",
     "window",
     "view",
+    "toolbar",
     "spellcheck",
     "languagetool",
     "latex",
@@ -199,6 +200,8 @@ pub const KEYS: &[KeySpec] = &[
     b("view/tiling_enabled", true),
     KeySpec { key: "view/tiling_edge_ratio", kind: Kind::Float, default: Default::Float(0.25) },
     b("view/tiling_file_browser_only", false),
+    // toolbar
+    KeySpec { key: "toolbar/items", kind: Kind::StringList, default: Default::EmptyList },
     // spellcheck, languagetool
     b("spellcheck/enabled", false),
     s("spellcheck/language", "it"),

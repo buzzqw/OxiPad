@@ -93,6 +93,49 @@ impl AppSettings {
             .unwrap_or(true)
     }
 
+    /// Margine di piegatura nel gutter (`editor/show_fold_margin`).
+    pub fn show_fold_margin(&self) -> bool {
+        self.file
+            .get_bool("editor/show_fold_margin")
+            .unwrap_or(true)
+    }
+
+    pub fn toggle_fold_margin(&mut self) -> bool {
+        let value = !self.show_fold_margin();
+        self.set("editor/show_fold_margin", SettingValue::Bool(value))
+    }
+
+    /// Barra di ricerca rapida nella toolbar (`view/quick_search`).
+    pub fn quick_search(&self) -> bool {
+        self.file.get_bool("view/quick_search").unwrap_or(false)
+    }
+
+    pub fn toggle_quick_search(&mut self) -> bool {
+        let value = !self.quick_search();
+        self.set("view/quick_search", SettingValue::Bool(value))
+    }
+
+    /// Pulsanti della barra principale (`toolbar/items`); chiave assente =
+    /// elenco predefinito, lista vuota = barra senza pulsanti.
+    pub fn toolbar_items(&self) -> Vec<String> {
+        // `get_or` distingue «chiave assente» (default) da una lista vuota
+        // impostata esplicitamente dall'utente.
+        match self.file.get_or(
+            "toolbar/items",
+            SettingValue::StringList(crate::toolbars::default_toolbar_items()),
+        ) {
+            SettingValue::StringList(items) => items,
+            _ => crate::toolbars::default_toolbar_items(),
+        }
+    }
+
+    pub fn set_toolbar_items(&mut self, items: &[String]) -> bool {
+        if self.toolbar_items() == items {
+            return false;
+        }
+        self.set("toolbar/items", SettingValue::StringList(items.to_vec()))
+    }
+
     pub fn word_wrap(&self) -> bool {
         self.file.get_bool("editor/word_wrap").unwrap_or(false)
     }
@@ -620,6 +663,7 @@ fn apply_metrics(settings: &AppSettings, editor: &mut Editor) {
     metrics.tab_width = settings.tab_width();
     editor.set_metrics(metrics);
     editor.set_show_line_numbers(settings.show_line_numbers());
+    editor.set_show_fold_margin(settings.show_fold_margin());
     editor.set_show_whitespace(settings.show_whitespace());
     editor.set_show_eol(settings.show_eol());
     editor.set_typewriter_mode(settings.typewriter_mode());
@@ -698,6 +742,26 @@ mod tests {
         assert!(reloaded.minimap_hover_preview());
         assert!(reloaded.focus_mode());
         assert!(reloaded.git_blame_inline());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn toolbar_items_default_and_round_trip() {
+        let dir = temp_dir("toolbar");
+        let path = dir.join("settings.toml");
+        let mut settings = AppSettings::load_from(path.clone(), None);
+        assert_eq!(
+            settings.toolbar_items(),
+            crate::toolbars::default_toolbar_items()
+        );
+        let custom = vec!["new".to_string(), "save".to_string()];
+        assert!(settings.set_toolbar_items(&custom));
+        let mut reloaded = AppSettings::load_from(path.clone(), None);
+        assert_eq!(reloaded.toolbar_items(), custom);
+        // Una lista esplicitamente vuota resta vuota (non torna al default).
+        assert!(reloaded.set_toolbar_items(&[]));
+        let empty = AppSettings::load_from(path, None);
+        assert!(empty.toolbar_items().is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -642,6 +642,34 @@ fn folding_per_rientri_e_ambienti_latex() {
 }
 
 #[test]
+fn margine_di_piegatura_marcatori_e_clic() {
+    let mut e = Editor::from_text("a\n  b\n  c\nd\n\\begin{itemize}\n\\item x\n\\end{itemize}\n");
+    assert_eq!(e.fold_markers(), vec![(0, false), (4, false)]);
+    assert!(e.is_fold_header(0));
+    assert!(e.is_fold_header(4));
+    assert!(!e.is_fold_header(1));
+
+    // Il clic sul margine arriva come messaggio del widget.
+    assert!(e.handle(Message::ToggleFold { line: 0 }));
+    assert!(e.is_line_folded(1) && e.is_line_folded(2));
+    assert_eq!(e.fold_markers(), vec![(0, true), (4, false)]);
+    assert!(e.handle(Message::ToggleFold { line: 0 }));
+    assert!(!e.is_line_folded(1));
+
+    // Una riga che non apre una regione non cambia nulla.
+    assert!(!e.handle(Message::ToggleFold { line: 2 }));
+    assert_eq!(e.folded_count(), 0);
+
+    // Visibilità e geometria del margine.
+    assert!(e.show_fold_margin());
+    assert_eq!(e.fold_margin_width(), e.metrics().char_width);
+    assert!(e.gutter_width() > e.fold_margin_left());
+    e.set_show_fold_margin(false);
+    assert_eq!(e.fold_margin_width(), 0.0);
+    assert_eq!(e.fold_margin_left(), 0.0);
+}
+
+#[test]
 fn spazi_e_tab_visibili_come_marcatori() {
     let mut editor = Editor::from_text("a b\tc\n");
     assert_eq!(editor.visible_segment(0, 0, 12), "a b c");

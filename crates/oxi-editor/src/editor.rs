@@ -178,6 +178,9 @@ pub enum Message {
     Drag { line: u64, column: u64 },
     /// Rotella, in righe (positivo = verso il basso).
     Scroll { lines: f32 },
+    /// Clic sul margine di piegatura della riga `line` (0-based): piega o
+    /// espande la regione che vi inizia.
+    ToggleFold { line: u64 },
     /// Tasto premuto con il widget a fuoco.
     Key(KeyInput),
 }
@@ -243,6 +246,8 @@ pub struct Editor {
     revision: u64,
     read_only: bool,
     show_line_numbers: bool,
+    /// Margine di piegatura nel gutter (frecce per le regioni piegabili).
+    show_fold_margin: bool,
     show_whitespace: bool,
     show_eol: bool,
     typewriter_mode: bool,
@@ -264,6 +269,8 @@ pub struct Editor {
     paragraph_focus: bool,
     /// Intervalli di righe piegati `(intestazione, ultima riga)`, inclusivi.
     folded: Vec<(usize, usize)>,
+    /// Cache delle regioni piegabili, svuotata a ogni modifica del testo.
+    fold_cache: RefCell<Option<Vec<(usize, usize)>>>,
     #[cfg(feature = "highlight")]
     highlighter: RefCell<Highlighter>,
 }
@@ -306,6 +313,7 @@ impl Editor {
             revision: 0,
             read_only: false,
             show_line_numbers: true,
+            show_fold_margin: true,
             show_whitespace: false,
             show_eol: false,
             typewriter_mode: false,
@@ -320,6 +328,7 @@ impl Editor {
             smart_typography: false,
             paragraph_focus: false,
             folded: Vec::new(),
+            fold_cache: RefCell::new(None),
             #[cfg(feature = "highlight")]
             highlighter: RefCell::new(Highlighter::new(HighlightMode::Plain)),
         };
@@ -514,9 +523,67 @@ impl Editor {
         regions
     }
 
+    /// Intervalli piegabili con la cache del rendering.
+    fn cached_fold_regions(&self) -> Vec<(usize, usize)> {
+        if let Some(regions) = self.fold_cache.borrow().as_ref() {
+            return regions.clone();
+        }
+        let regions = self.fold_regions();
+        *self.fold_cache.borrow_mut() = Some(regions.clone());
+        regions
+    }
+
+    /// Marcatori del margine di piegatura: `(riga intestazione, piegata)`.
+    /// Una riga compare una volta sola anche se più regioni vi iniziano.
+    #[must_use]
+    pub fn fold_markers(&self) -> Vec<(usize, bool)> {
+        let mut markers: Vec<(usize, bool)> = Vec::new();
+        for (start, _end) in self.cached_fold_regions() {
+            let folded = self
+                .folded
+                .iter()
+                .any(|(folded_start, _)| *folded_start == start);
+            match markers.iter_mut().find(|(line, _)| *line == start) {
+                Some((_, flag)) => *flag |= folded,
+                None => markers.push((start, folded)),
+            }
+        }
+        markers.sort_unstable_by_key(|(line, _)| *line);
+        markers
+    }
+
+    /// True se la riga è l'intestazione di una regione piegabile.
+    #[must_use]
+    pub fn is_fold_header(&self, line: usize) -> bool {
+        self.cached_fold_regions()
+            .iter()
+            .any(|(start, _)| *start == line)
+    }
+
+    /// Piega la regione che inizia alla riga `line`, o la espande se era già
+    /// piegata. Restituisce `true` se qualcosa è cambiato.
+    pub fn toggle_fold(&mut self, line: usize) -> bool {
+        if self.folded.iter().any(|(start, _)| *start == line) {
+            self.folded.retain(|(start, _)| *start != line);
+            return true;
+        }
+        let end = self
+            .cached_fold_regions()
+            .into_iter()
+            .filter(|(start, _)| *start == line)
+            .map(|(_, end)| end)
+            .max();
+        let Some(end) = end else {
+            return false;
+        };
+        self.folded.push((line, end));
+        self.folded.sort_unstable();
+        true
+    }
+
     /// Piega tutti i blocchi. Restituisce il numero di intervalli.
     pub fn fold_all(&mut self) -> usize {
-        self.folded = self.fold_regions();
+        self.folded = self.cached_fold_regions();
         self.folded.len()
     }
 
@@ -569,6 +636,14 @@ impl Editor {
 
     pub fn show_line_numbers(&self) -> bool {
         self.show_line_numbers
+    }
+
+    pub fn set_show_fold_margin(&mut self, show: bool) {
+        self.show_fold_margin = show;
+    }
+
+    pub fn show_fold_margin(&self) -> bool {
+        self.show_fold_margin
     }
 
     /// Marker `·` per gli spazi e `→` per le tabulazioni.
@@ -1181,6 +1256,7 @@ impl Editor {
                 true
             }
             Message::Scroll { lines } => self.scroll(lines),
+            Message::ToggleFold { line } => self.toggle_fold(line as usize),
             Message::Key(input) => {
                 if !self.keyboard_enabled {
                     return false;
@@ -1929,6 +2005,7 @@ impl Editor {
         self.wrap_dirty.set(true);
         // Gli intervalli piegati sono validi finché il testo non cambia.
         self.folded.clear();
+        self.fold_cache.replace(None);
     }
 
     /// Come [`Self::refresh`], ma conserva gli stati di evidenziazione
@@ -2079,12 +2156,35 @@ impl Editor {
 
     // ----- supporto al rendering (puro, testabile) -------------------------
 
-    /// Larghezza del gutter dei numeri di riga (0 se nascosto).
+    /// Larghezza del gutter (numeri di riga e margine di piegatura).
     pub fn gutter_width(&self) -> f32 {
-        if !self.show_line_numbers {
+        let numbers = if self.show_line_numbers {
+            self.gutter_digits() as f32 * self.metrics.char_width + 2.0 * self.metrics.padding
+        } else {
+            0.0
+        };
+        numbers + self.fold_margin_width()
+    }
+
+    /// Larghezza del margine di piegatura: una cella se è visibile.
+    pub fn fold_margin_width(&self) -> f32 {
+        if self.show_fold_margin {
+            self.metrics.char_width
+        } else {
+            0.0
+        }
+    }
+
+    /// Ascissa in cui inizia il margine di piegatura (a destra dei numeri).
+    pub fn fold_margin_left(&self) -> f32 {
+        if !self.show_fold_margin {
             return 0.0;
         }
-        self.gutter_digits() as f32 * self.metrics.char_width + 2.0 * self.metrics.padding
+        if self.show_line_numbers {
+            self.gutter_digits() as f32 * self.metrics.char_width + 2.0 * self.metrics.padding
+        } else {
+            0.0
+        }
     }
 
     /// Cifre del numero di riga più grande (minimo 3).

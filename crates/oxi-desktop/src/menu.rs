@@ -139,9 +139,12 @@ pub enum Action {
     Palette,
     // Visualizza
     ToggleToolbar,
+    CustomizeToolbar,
+    ToggleQuickSearch,
     ToggleLangToolbar,
     ToggleStatusbar,
     ToggleLineNumbers,
+    ToggleFoldMargin,
     ToggleWordWrap,
     ToggleMinimap,
     ToggleMinimapHover,
@@ -636,9 +639,11 @@ pub struct Context {
     pub read_only: bool,
     pub mode: HighlightMode,
     pub toolbar: bool,
+    pub quick_search: bool,
     pub lang_toolbar: bool,
     pub statusbar: bool,
     pub line_numbers: bool,
+    pub fold_margin: bool,
     pub word_wrap: bool,
     pub minimap: bool,
     pub minimap_hover: bool,
@@ -1616,6 +1621,18 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         "",
         ctx.toolbar,
     )
+    .icon(
+        "Personalizza barra degli strumenti…",
+        Action::CustomizeToolbar,
+        "",
+        "View\x1fCustomize Toolbar…",
+    )
+    .check(
+        "Barra di ricerca rapida",
+        Action::ToggleQuickSearch,
+        "",
+        ctx.quick_search,
+    )
     .check(
         "Barra LaTeX/Markdown",
         Action::ToggleLangToolbar,
@@ -1629,6 +1646,12 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         Action::ToggleLineNumbers,
         "",
         ctx.line_numbers,
+    )
+    .check(
+        "Margine di piegatura",
+        Action::ToggleFoldMargin,
+        "",
+        ctx.fold_margin,
     )
     .check(
         "Mostra spazi e tabulazioni",
@@ -2923,9 +2946,11 @@ mod tests {
             read_only: false,
             mode: HighlightMode::Latex,
             toolbar: true,
+            quick_search: false,
             lang_toolbar: true,
             statusbar: true,
             line_numbers: true,
+            fold_margin: true,
             word_wrap: false,
             minimap: false,
             minimap_hover: false,
