@@ -31,6 +31,7 @@ use oxi_regex::python_compat::{Flags as RegexFlags, sub as regex_sub};
 use oxi_search::{WalkOptions, Walker, search_text};
 use oxi_session::{Panels, UnsavedContent, WORKSPACE_SCHEMA, Workspace, WorkspaceTab};
 use oxi_spreadsheet::Table;
+use oxi_synctex::{PdfToTex, SyncTex, TexToPdf};
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use serde::Deserialize;
 use settings::AppSettings;
@@ -258,6 +259,10 @@ enum Msg {
     PdfRendered(TabId, PdfRender),
     PdfPage(i32),
     PdfZoom(f32),
+    SyncTexForward,
+    SyncTexForwardDone(TabId, Result<TexToPdf, String>),
+    SyncTexBackward,
+    SyncTexBackwardDone(TabId, Result<PdfToTex, String>),
     SearchInput(String),
     SearchFilterInput(String),
     SearchExcludeInput(String),
@@ -2177,6 +2182,30 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 .insert(tab, (page, (zoom + delta).clamp(0.5, 3.0)));
             return request_pdf_preview(state);
         }
+        Msg::SyncTexForward => return sync_tex_forward(state),
+        Msg::SyncTexForwardDone(tab, result) => match result {
+            Ok(hit) => {
+                let (_, zoom) = state.pdf_views.get(&tab).copied().unwrap_or((0, 1.5));
+                let page = hit.page.saturating_sub(1);
+                state.pdf_views.insert(tab, (page, zoom));
+                state.panels.bottom_open = true;
+                state.panels.bottom_tab = 2;
+                state.status = format!("SyncTeX: pagina {}", hit.page);
+                return request_pdf_preview(state);
+            }
+            Err(error) => state.status = error,
+        },
+        Msg::SyncTexBackward => return sync_tex_backward(state),
+        Msg::SyncTexBackwardDone(_tab, result) => match result {
+            Ok(hit) => {
+                if state.open_path_at(hit.file.clone(), hit.line as u64, 1) {
+                    state.status = format!("SyncTeX: {}:{}", hit.file.display(), hit.line);
+                } else {
+                    state.status = format!("SyncTeX: impossibile aprire {}", hit.file.display());
+                }
+            }
+            Err(error) => state.status = error,
+        },
         Msg::SearchInput(value) => state.search_query = value,
         Msg::SearchFilterInput(value) => state.search_filter = value,
         Msg::SearchExcludeInput(value) => state.search_exclude = value,
@@ -2878,6 +2907,71 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
             Ok((image::Handle::from_bytes(png), stamp, page, pages, zoom))
         },
         move |result| Msg::PdfRendered(tab, result),
+    )
+}
+
+fn sync_tex_forward(state: &mut State) -> Task<Msg> {
+    let Some(tab) = state.active() else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    let Some(path) = active_path(state) else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    if path.extension() != Some(OsStr::new("tex")) {
+        state.status = "SyncTeX è disponibile per i file .tex".to_string();
+        return Task::none();
+    }
+    let Some(pdf) = SyncTex::find_pdf_for_tex(&path) else {
+        state.status = format!("PDF non trovato per {}", path.display());
+        return Task::none();
+    };
+    let Some(editor) = state.documents.get(&tab) else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    let (line, column) = editor.source_position();
+    state.status = "SyncTeX: cerco la pagina...".to_string();
+    Task::perform(
+        async move {
+            SyncTex::new(path, pdf)
+                .tex_to_pdf((line + 1) as usize, (column + 1) as usize)
+                .ok_or_else(|| "nessun risultato SyncTeX (compila con -synctex=1)".to_string())
+        },
+        move |result| Msg::SyncTexForwardDone(tab, result),
+    )
+}
+
+fn sync_tex_backward(state: &mut State) -> Task<Msg> {
+    let Some(tab) = state.active() else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    let Some(path) = active_path(state) else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    if path.extension() != Some(OsStr::new("tex")) {
+        state.status = "SyncTeX è disponibile per i file .tex".to_string();
+        return Task::none();
+    }
+    let Some(pdf) = SyncTex::find_pdf_for_tex(&path) else {
+        state.status = format!("PDF non trovato per {}", path.display());
+        return Task::none();
+    };
+    let (page, _) = state.pdf_views.get(&tab).copied().unwrap_or((0, 1.5));
+    state.status = "SyncTeX: cerco la riga...".to_string();
+    Task::perform(
+        async move {
+            let bytes = fs::read(&pdf).map_err(|error| error.to_string())?;
+            let (width, height) =
+                oxi_pdf::page_dimensions(bytes, page).map_err(|error| error.to_string())?;
+            SyncTex::new(path, pdf)
+                .pdf_to_tex(page + 1, width / 2.0, height / 2.0)
+                .ok_or_else(|| "nessun risultato SyncTeX per questa pagina".to_string())
+        },
+        move |result| Msg::SyncTexBackwardDone(tab, result),
     )
 }
 
@@ -3773,7 +3867,8 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                 setting_button("−", Msg::PdfZoom(-0.25)),
                 text(format!("{:.2}x", preview.zoom)).size(10),
                 setting_button("+", Msg::PdfZoom(0.25)),
-                text("scorri per esplorare").size(10),
+                setting_button("TeX→PDF", Msg::SyncTexForward),
+                setting_button("PDF→TeX", Msg::SyncTexBackward),
             ]
             .spacing(6)
             .padding(Padding::from([2.0, 8.0]));

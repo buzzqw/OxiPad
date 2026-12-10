@@ -33,6 +33,7 @@ members = [
   "crates/oxi-spreadsheet",
   "crates/oxi-syntax",
   "crates/oxi-syntax-py",
+  "crates/oxi-synctex",
   "crates/oxi-syntect",
   "crates/oxi-text",
   "crates/oxi-ui-model",
@@ -62,6 +63,7 @@ default-members = [
   "crates/oxi-session",
   "crates/oxi-spreadsheet",
   "crates/oxi-syntax",
+  "crates/oxi-synctex",
   "crates/oxi-text",
   "crates/oxi-ui-model",
 ]

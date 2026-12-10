@@ -462,6 +462,18 @@ divergences = []
 notes = "Markdown renderizzato col widget nativo iced (pulldown-cmark, nessuna WebView), cache per revisione. PDF: oxi-pdf rasterizza la prima pagina con hayro (puro Rust, CPU), cache per tab e invalidazione su mtime; test con PDF minimale e pagina reale verificata."
 
 [[feature]]
+id = "ui.synctex"
+title = "SyncTeX bidirezionale sorgente ↔ PDF"
+area = "ui"
+source = ["editor/synctex.py", "crates/oxi-synctex/src/lib.rs", "crates/oxi-desktop/src/main.rs", "crates/oxi-pdf/src/lib.rs"]
+crate = "oxi-synctex"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/oxi-synctex/src/lib.rs", "crates/oxi-synctex/tests/cli.rs", "crates/oxi-desktop/src/main.rs"]
+divergences = []
+notes = "Wrapper del CLI synctex come nella 2.3.0: `view` per tex→pdf e `edit` per pdf→tex, timeout 5 s, parsing dell'output testuale. Nel pannello Preview i pulsanti TeX→PDF e PDF→TeX; il salto inverso usa il centro della pagina corrente (il click preciso resta da collegare). Test parser + integrazione condizionale con TeX Live reale."
+
+[[feature]]
 id = "ui.find-in-files"
 title = "Find in Files nel pannello laterale"
 area = "ui"

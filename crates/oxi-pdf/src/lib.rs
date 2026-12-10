@@ -40,6 +40,15 @@ pub fn page_count(bytes: &[u8]) -> Result<usize, PdfError> {
     Ok(pdf.pages().len())
 }
 
+/// Dimensioni della pagina in punti PDF (0-based).
+pub fn page_dimensions(bytes: Vec<u8>, page_index: usize) -> Result<(f32, f32), PdfError> {
+    let pdf = Pdf::new(bytes).map_err(|error| PdfError::Parse(format!("{error:?}")))?;
+    let Some(page) = pdf.pages().get(page_index) else {
+        return Err(PdfError::Empty);
+    };
+    Ok(page.render_dimensions())
+}
+
 /// Rasterizza la prima pagina in PNG.
 pub fn render_first_page_png(bytes: Vec<u8>, scale: f32) -> Result<Vec<u8>, PdfError> {
     render_page_png(bytes, 0, scale)

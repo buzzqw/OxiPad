@@ -65,7 +65,7 @@ Ultimo lavoro completato e pushato:
 | Outline progetto | `oxi-latex-project` | sezioni da tutti gli inclusi, click al file |
 | Clipboard | desktop | Ctrl+C/X/V + cronologia nel pannello Clip |
 | Plugin Git/Hex/Compare/Formatter | `oxi-plugin` | comandi Rust su repository/selezione |
-| PDF viewer | `oxi-pdf` | pagine, zoom, cache; SyncTeX ancora da fare |
+| PDF viewer | `oxi-pdf` | pagine, zoom, cache; SyncTeX avanti/indietro via `oxi-synctex` |
 | Diagnostiche build | `oxi-build` + desktop | log parsato, click a file:riga |
 | Buffer non salvati | `oxi-session` | contenuto in sessione, ripristino con dirty |
 | Dock resize | desktop | splitter mouse, dimensioni persistite |
@@ -851,3 +851,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | Pannello Data: aggiunto `Salva come…` con filtro CSV/TSV; il delimitatore segue l'estensione scelta (TSV = tab, altrimenti virgola), percorso aggiornato e origine import rimossa prima del salvataggio. Test desktop verdi, clippy pulito. |
 | 2026-12-10 | Profili build: chiave `build/engine` (latexmk/pdflatex) nello schema `oxi-config`, pulsanti nel pannello Build e comando eseguito di conseguenza; latexmk mantiene il fallback a pdflatex. Test config/desktop verdi, clippy pulito. |
 | 2026-12-10 | Fuzz deterministico di `oxi-text`: 200 edit casuali (insert/replace/delete, Unicode e newline) confrontati con un modello `String`, undo completo fino all'originale e redo fino allo stato finale. 8 test buffer verdi. |
+| 2026-12-10 | SyncTeX bidirezionale: nuovo crate `oxi-synctex` (wrapper CLI `synctex view/edit`, parser puri testati), `page_dimensions` in `oxi-pdf`, `source_position` in `oxi-editor`, pulsanti `TeX→PDF`/`PDF→TeX` nel pannello Preview. Test parser + integrazione reale con TeX Live verdi. |

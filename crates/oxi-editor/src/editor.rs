@@ -352,6 +352,15 @@ impl Editor {
         (line as u64, column as u64)
     }
 
+    /// Riga (0-based) e colonna in caratteri Unicode del cursore, per SyncTeX.
+    pub fn source_position(&self) -> (u64, u64) {
+        let head = self.selection.head.0 as usize;
+        let line = self.line_of(head);
+        let start = self.line_starts[line];
+        let column = self.text[start..head].chars().count();
+        (line as u64, column as u64)
+    }
+
     /// Riga (0-based) e colonna di visualizzazione del cursore.
     pub fn cursor_position(&self) -> (u64, u64) {
         let head = self.selection.head.0 as usize;

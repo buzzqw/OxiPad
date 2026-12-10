@@ -71,7 +71,7 @@
 - [x] Albero di progetto con inclusi LaTeX evidenziati: nel file browser i file del progetto attivo hanno icona piena e sfondo distinto.
 - [x] Filtri di Find in Files (glob, esclusi) e sostituzione per file: campi `Filtro`/`Escludi` nel pannello Find, pattern `fnmatch` separati da `;`, applicati sia alla ricerca sia alla sostituzione globale.
 - [x] Renderer Markdown/PDF nel preview.
-- [ ] SyncTeX (avanti/indietro sorgente↔PDF).
+- [x] SyncTeX avanti/indietro: `oxi-synctex` usa il CLI `synctex` (view/edit), pulsanti `TeX→PDF` e `PDF→TeX` nel pannello Preview; indietro naviga al centro pagina.
 
 ### 3. Impostazioni e sessione
 - [x] Collegare `oxi-config` alla UI (tema, font, tab width, numeri di riga).
