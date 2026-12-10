@@ -61,6 +61,8 @@ Ultimo lavoro completato e pushato:
 | Plugin Git/Hex/Compare/Formatter | `oxi-plugin` | comandi Rust su repository/selezione |
 | PDF viewer | `oxi-pdf` | pagine, zoom, cache; SyncTeX ancora da fare |
 | Diagnostiche build | `oxi-build` + desktop | log parsato, click a file:riga |
+| Buffer non salvati | `oxi-session` | contenuto in sessione, ripristino con dirty |
+| Dock resize | desktop | splitter mouse, dimensioni persistite |
 | Buffer Rust | `oxi-text` | piece table, offset, undo, 10k cursori <16 ms |
 | Encoding Rust | `oxi-encoding` | BOM/UTF-8/chardetng, encode con BOM |
 | Config TOML | `oxi-config` | schema 1 + import QSettings |
@@ -817,3 +819,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | Find in Files nel pannello Find (Ctrl+Shift+F): walker e matcher `oxi-search`, risultati raggruppati per file, apertura alla riga. Verificato su due sorgenti .tex. |
 | 2026-12-10 | Replace globale con conferma e scrittura atomica; outline di progetto con inclusi; clipboard Ctrl+C/X/V con cronologia; plugin Rust Git, Hex, Compare e Formatter. Corretto il gate tastiera (gli input non modificano più il documento) e il flag "modificato" sui soli cambi di revisione. |
 | 2026-12-10 | PDF viewer completo: conteggio pagine, navigazione e zoom con rendering per pagina; diagnostiche di build cliccabili dal log. |
+| 2026-12-10 | Buffer non salvati persistiti nella sessione (contenuto, cursore, path) e ripristinati come dirty; splitter mouse per sidebar e pannello inferiore con dimensioni salvate. |

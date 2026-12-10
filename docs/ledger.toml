@@ -568,3 +568,27 @@ requirements = ["C1", "P2"]
 tests = ["crates/oxi-build/src/diagnostics.rs"]
 divergences = []
 notes = "Le righe del log Build vengono passate a parse_latex_diagnostics; ogni diagnostica è cliccabile e apre file:riga:colonna. Funziona con ChkTeX/lacheck/formato file:line."
+
+[[feature]]
+id = "ui.unsaved-session"
+title = "Buffer non salvati nella sessione"
+area = "ui"
+source = ["crates/oxi-session/src/workspace.rs", "crates/oxi-desktop/src/main.rs"]
+crate = "oxi-session"
+state = "port"
+requirements = ["D1", "S7"]
+tests = ["crates/oxi-session/src/workspace.rs"]
+divergences = []
+notes = "I tab modificati (con path o untitled) salvano contenuto, cursore e path nella sessione; al riavvio il contenuto torna con lo stato modificato, senza toccare il file su disco. Round-trip testato; verificato end-to-end con chiusura e riapertura."
+
+[[feature]]
+id = "ui.dock-resize"
+title = "Sidebar e pannello inferiore ridimensionabili col mouse"
+area = "ui"
+source = ["crates/oxi-desktop/src/main.rs"]
+crate = "oxi-desktop"
+state = "port"
+requirements = ["P2"]
+tests = ["crates/oxi-desktop/src/main.rs"]
+divergences = []
+notes = "Splitter da 5 px con eventi globali del puntatore; larghezza/altezza con limiti, persistite nella sessione. Verificato con drag reale in Xvfb."

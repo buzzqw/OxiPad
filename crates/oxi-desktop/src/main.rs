@@ -28,7 +28,7 @@ use oxi_latex_project::{collect_included_files, resolve_project_root};
 use oxi_plugin::{BuiltinRegistry, PluginBundle, PluginRuntime, Verifier};
 use oxi_regex::python_compat::{Flags as RegexFlags, sub as regex_sub};
 use oxi_search::{WalkOptions, Walker, search_text};
-use oxi_session::{Panels, WORKSPACE_SCHEMA, Workspace, WorkspaceTab};
+use oxi_session::{Panels, UnsavedContent, WORKSPACE_SCHEMA, Workspace, WorkspaceTab};
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use serde::Deserialize;
 use settings::AppSettings;
@@ -251,7 +251,18 @@ enum Msg {
     RequestClose(iced::window::Id),
     ConfirmWindowClose,
     CancelWindowClose,
+    Pointer(iced::Point),
+    PointerRelease,
+    StartResizeLeft,
+    StartResizeBottom,
+    WindowResized(iced::Size),
     Nothing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResizeKind {
+    Left,
+    Bottom,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -316,6 +327,8 @@ struct State {
     pending_compare: Option<(String, String)>,
     plugin_password: String,
     editor_keyboard: bool,
+    resizing: Option<ResizeKind>,
+    window_size: (f32, f32),
     pending_window_close: Option<iced::window::Id>,
     pending_quit: bool,
 }
@@ -410,6 +423,8 @@ impl State {
             pending_compare: None,
             plugin_password: String::new(),
             editor_keyboard: true,
+            resizing: None,
+            window_size: (1200.0, 800.0),
             pending_window_close: None,
             pending_quit: false,
             icon_handles: icons::ENTRIES
@@ -477,6 +492,7 @@ impl State {
             state.handle_events(events);
         }
         state.restore_cursors(workspace.as_ref());
+        state.restore_unsaved(workspace.as_ref());
         state.sync_file_browser_root();
         state.refresh_file_browser();
         state.refresh_outline();
@@ -493,6 +509,45 @@ impl State {
             &self.icon_handles
         } else {
             &self.icon_handles_plain
+        }
+    }
+
+    fn restore_unsaved(&mut self, workspace: Option<&Workspace>) {
+        let Some(workspace) = workspace else { return };
+        for buffer in &workspace.unsaved {
+            let target = buffer.path.as_ref().and_then(|path| {
+                self.model
+                    .snapshot()
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.path.as_ref() == Some(path))
+                    .map(|tab| tab.id)
+            });
+            let tab = if let Some(tab) = target {
+                tab
+            } else {
+                self.model.apply(Command::NewUntitled);
+                let Some(tab) = self.model.snapshot().tabs.last().map(|tab| tab.id) else {
+                    continue;
+                };
+                tab
+            };
+            let mut editor = Editor::from_text(&buffer.content);
+            if let Some(path) = &buffer.path {
+                editor.set_highlight_mode(HighlightMode::for_path(path));
+            }
+            self.settings.apply(&mut editor);
+            editor.set_keyboard_enabled(self.editor_keyboard);
+            let line = u64::from(buffer.line.saturating_sub(1));
+            let column = u64::from(buffer.col.saturating_sub(1));
+            editor.set_selection(Selection::caret(editor.offset_for(line, column)));
+            self.doc_stats
+                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+            self.documents.insert(tab, editor);
+            self.model.apply(Command::SetModified {
+                tab,
+                modified: true,
+            });
         }
     }
 
@@ -903,11 +958,28 @@ impl State {
                 col: (column + 1) as u32,
             });
         }
+        let mut unsaved = Vec::new();
+        for tab in snapshot.tabs.iter() {
+            if !tab.modified && tab.path.is_some() {
+                continue;
+            }
+            let Some(editor) = self.documents.get(&tab.id) else {
+                continue;
+            };
+            let (line, column) = editor.cursor_position();
+            unsaved.push(UnsavedContent {
+                content: editor.text().to_string(),
+                path: tab.path.clone(),
+                line: (line + 1) as u32,
+                col: (column + 1) as u32,
+            });
+        }
         let workspace = Workspace {
             schema: WORKSPACE_SCHEMA,
             active,
             tabs,
             panels: self.panels,
+            unsaved,
         };
         let _ = workspace.save(paths::session_path());
     }
@@ -1101,6 +1173,16 @@ fn main() -> iced::Result {
             iced::Subscription::batch([
                 keyboard::listen().map(Msg::Key),
                 iced::window::close_requests().map(Msg::RequestClose),
+                iced::event::listen_raw(|event, _status, _window| match event {
+                    iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                        Some(Msg::Pointer(position))
+                    }
+                    iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                        iced::mouse::Button::Left,
+                    )) => Some(Msg::PointerRelease),
+                    _ => None,
+                }),
+                iced::window::resize_events().map(|(_id, size)| Msg::WindowResized(size)),
             ])
         })
         .run()
@@ -1847,6 +1929,22 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             state.pending_window_close = None;
             state.pending_quit = false;
         }
+        Msg::StartResizeLeft => state.resizing = Some(ResizeKind::Left),
+        Msg::StartResizeBottom => state.resizing = Some(ResizeKind::Bottom),
+        Msg::PointerRelease => state.resizing = None,
+        Msg::WindowResized(size) => state.window_size = (size.width, size.height),
+        Msg::Pointer(position) => match state.resizing {
+            Some(ResizeKind::Left) => {
+                let max = (state.window_size.0 * 0.6).max(160.0);
+                state.panels.left_width = position.x.clamp(160.0, max) as u16;
+            }
+            Some(ResizeKind::Bottom) => {
+                let height = state.window_size.1 - position.y;
+                let max = (state.window_size.1 * 0.7).max(120.0);
+                state.panels.bottom_height = height.clamp(120.0, max) as u16;
+            }
+            None => {}
+        },
         Msg::Nothing => {}
     }
     Task::none()
@@ -2114,9 +2212,30 @@ fn view(state: &State) -> Element<'_, Msg> {
     let editor_area: Element<'_, Msg> = column![tabs_view(state), editor_view(state)]
         .height(Length::Fill)
         .into();
+    let splitter_left: Element<'_, Msg> = mouse_area(
+        container(Space::new().width(Length::Fixed(5.0)).height(Length::Fill)).style(|_| {
+            container::Style {
+                background: Some(Background::Color(Color::from_rgb(0.22, 0.25, 0.30))),
+                ..Default::default()
+            }
+        }),
+    )
+    .on_press(Msg::StartResizeLeft)
+    .into();
+    let splitter_bottom: Element<'_, Msg> = mouse_area(
+        container(Space::new().width(Length::Fill).height(Length::Fixed(5.0))).style(|_| {
+            container::Style {
+                background: Some(Background::Color(Color::from_rgb(0.22, 0.25, 0.30))),
+                ..Default::default()
+            }
+        }),
+    )
+    .on_press(Msg::StartResizeBottom)
+    .into();
     let main: Element<'_, Msg> = if state.panels.left_open {
         row![
             left_panel(state),
+            splitter_left,
             container(editor_area).width(Length::Fill)
         ]
         .height(Length::Fill)
@@ -2125,9 +2244,13 @@ fn view(state: &State) -> Element<'_, Msg> {
         editor_area
     };
     let main: Element<'_, Msg> = if state.panels.bottom_open {
-        column![container(main).height(Length::Fill), bottom_panel(state),]
-            .height(Length::Fill)
-            .into()
+        column![
+            container(main).height(Length::Fill),
+            splitter_bottom,
+            bottom_panel(state),
+        ]
+        .height(Length::Fill)
+        .into()
     } else {
         main
     };

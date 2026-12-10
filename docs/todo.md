@@ -3,7 +3,7 @@
 > Aggiornato: **2026-12-10** — checkpoint pannelli/sessione/plugin.
 > Fonte di verità: `docs/stato.md`, `docs/ledger.toml`, `docs/decisioni.md`.
 > Ultima verifica: Rust workspace verde (escluso binario desktop), Python
-> **1767 nativo / 991 fallback**, ledger **47 voci / 0 errori**.
+> **1767 nativo / 991 fallback**, ledger **49 voci / 0 errori**.
 
 ## Fatto
 
@@ -30,6 +30,8 @@
 - [x] Clipboard Ctrl+C/X/V e cronologia appunti.
 - [x] Plugin Rust Git, Hex, Compare e Formatter.
 - [x] PDF viewer con pagine e zoom; diagnostiche di build cliccabili.
+- [x] Buffer non salvati persistiti e ripristinati come dirty.
+- [x] Splitter mouse per sidebar e pannello inferiore.
 - [x] Impostazioni TOML collegate alla UI, tema chiaro/scuro, metriche editor.
 - [x] Sessione versionata con tab/cursori/pannelli, backup atomico, modale di
       chiusura globale.
@@ -52,7 +54,8 @@
 - [x] Build panel: esecuzione, log (diagnostiche cliccabili da fare).
 - [x] Terminale e preview come pannelli separati.
 - [x] Layout con sidebar e pannello inferiore persistente.
-- [ ] Dock/resize col mouse; albero di progetto con inclusi.
+- [x] Dock/resize col mouse; outline con inclusi.
+- [ ] Albero di progetto espandibile nel file browser.
 - [ ] Filtri di Find in Files (glob, esclusi) e sostituzione per file.
 - [x] Renderer Markdown/PDF nel preview.
 - [ ] SyncTeX (avanti/indietro sorgente↔PDF).

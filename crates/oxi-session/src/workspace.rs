@@ -84,6 +84,18 @@ impl Default for Panels {
     }
 }
 
+/// Contenuto non salvato su disco, conservato nella sessione.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnsavedContent {
+    pub content: String,
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+    #[serde(default)]
+    pub line: u32,
+    #[serde(default)]
+    pub col: u32,
+}
+
 /// Sessione completa di OxiPad.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workspace {
@@ -96,6 +108,9 @@ pub struct Workspace {
     pub tabs: Vec<WorkspaceTab>,
     #[serde(default)]
     pub panels: Panels,
+    /// Buffer modificati o senza nome, con il contenuto completo.
+    #[serde(default)]
+    pub unsaved: Vec<UnsavedContent>,
 }
 
 impl Default for Workspace {
@@ -105,6 +120,7 @@ impl Default for Workspace {
             active: 0,
             tabs: Vec::new(),
             panels: Panels::default(),
+            unsaved: Vec::new(),
         }
     }
 }
@@ -182,6 +198,15 @@ impl Workspace {
                 return Err(SessionError::Invalid("tab without path"));
             }
         }
+        for buffer in &self.unsaved {
+            if buffer
+                .path
+                .as_ref()
+                .is_some_and(|path| path.as_os_str().is_empty())
+            {
+                return Err(SessionError::Invalid("unsaved buffer with empty path"));
+            }
+        }
         Ok(())
     }
 }
@@ -213,6 +238,19 @@ mod tests {
         workspace.active = 0;
         workspace.panels.bottom_open = true;
         workspace.panels.bottom_tab = 2;
+        let json = workspace.to_json();
+        assert_eq!(Workspace::from_json(json.as_bytes()).unwrap(), workspace);
+    }
+
+    #[test]
+    fn unsaved_buffers_round_trip() {
+        let mut workspace = Workspace::new();
+        workspace.unsaved.push(UnsavedContent {
+            content: "non salvato\n".to_string(),
+            path: None,
+            line: 1,
+            col: 0,
+        });
         let json = workspace.to_json();
         assert_eq!(Workspace::from_json(json.as_bytes()).unwrap(), workspace);
     }
