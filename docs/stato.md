@@ -3,6 +3,7 @@
 > Aggiornato: **2026-12-09** (sessione 7: OxiPad, full Rust, pq-text/pq-editor, encoding/config Rust).
 > Questo file è la memoria tra una sessione e l'altra: all'inizio di ogni
 > sessione si legge, alla fine si aggiorna. Il prossimo agente riparte da qui.
+> Piano operativo: [`todo.md`](todo.md).
 
 ---
 
