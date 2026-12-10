@@ -70,6 +70,11 @@ const GOTO_ANYTHING_INPUT: &str = "oxi-goto-anything";
 const PROMPT_INPUT: &str = "oxi-prompt-input";
 const REPLACE_INPUT: &str = "oxi-replace-input";
 const PALETTE_INPUT: &str = "oxi-command-palette";
+const PALETTE_LIST: &str = "oxi-command-palette-list";
+/// Altezza di una riga della palette (testo 13 + padding 5+5 + spacing).
+const PALETTE_ROW_H: f32 = 27.0;
+/// Righe visibili contemporaneamente nella palette.
+const PALETTE_ROWS: f32 = 14.0;
 const FIND_INPUT: &str = "oxi-find-input";
 const QUICK_SEARCH_INPUT: &str = "oxi-quick-search-input";
 const TERMINAL_INPUT: &str = "oxi-terminal-input";
@@ -287,6 +292,11 @@ enum Msg {
         path: Vec<usize>,
         has_sub: bool,
     },
+    /// Posizione corrente di una tendina scorrevole (profondità nel menu).
+    MenuScroll {
+        depth: usize,
+        y: f32,
+    },
     Activate(Action),
     BarLeave(usize),
     ToolHover(u16),
@@ -353,6 +363,9 @@ enum Msg {
     QuickSearchInput(String),
     QuickSearchSubmit,
     QuickSearchStep(bool),
+    /// Clic nel campo di ricerca rapida: il fuoco passa lì e l'editor non
+    /// deve più ricevere i tasti.
+    QuickSearchFocus,
     ToggleLeftPanel,
     ToggleBottomPanel,
     ToggleRightPanel,
@@ -719,6 +732,16 @@ struct State {
     /// Voce evidenziata (percorso nel menu aperto).
     menu_hover: Option<Vec<usize>>,
     bar_hover: Option<usize>,
+    /// Offset verticale delle tendine, per profondità. Serve a tenere
+    /// visibile la voce scelta con le frecce e ad allineare i sottomenu
+    /// quando la tendina madre è scorsa.
+    menu_scroll: HashMap<usize, f32>,
+    /// Cambia a ogni apertura: gli scrollable delle tendine ripartono
+    /// dall'alto invece di ereditare la posizione dell'apertura precedente.
+    menu_generation: u64,
+    /// Il menu aperto è stato cambiato passando col mouse sulla barra: il
+    /// clic successivo non deve richiuderlo (in Qt il clic lo lascia aperto).
+    menu_hover_switch: bool,
     /// Pulsante delle barre sotto il mouse.
     tool_hover: Option<u16>,
     /// Menu a tendina aperto da un pulsante della barra LaTeX/Markdown.
@@ -991,6 +1014,9 @@ impl State {
             open_path: Vec::new(),
             menu_hover: None,
             bar_hover: None,
+            menu_scroll: HashMap::new(),
+            menu_generation: 0,
+            menu_hover_switch: false,
             tool_hover: None,
             popup: None,
             clock: usage::clock_text(chrono::Local::now()),
@@ -2871,6 +2897,8 @@ impl State {
         self.open_top = None;
         self.open_path.clear();
         self.menu_hover = None;
+        self.menu_scroll.clear();
+        self.menu_hover_switch = false;
     }
 }
 
@@ -2978,11 +3006,20 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
     match msg {
         Msg::ToggleTop(index) => {
             if state.open_top == Some(index) {
-                state.close_menus();
+                if state.menu_hover_switch {
+                    // Il menu era già passato a questa voce col solo hover:
+                    // il clic deve confermarlo, non richiuderlo.
+                    state.menu_hover_switch = false;
+                } else {
+                    state.close_menus();
+                }
             } else {
                 state.open_top = Some(index);
                 state.open_path.clear();
                 state.menu_hover = None;
+                state.menu_scroll.clear();
+                state.menu_generation = state.menu_generation.wrapping_add(1);
+                state.menu_hover_switch = false;
                 state.set_editor_keyboard(false);
             }
         }
@@ -2992,6 +3029,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.open_top = Some(index);
                 state.open_path.clear();
                 state.menu_hover = None;
+                state.menu_scroll.clear();
+                state.menu_generation = state.menu_generation.wrapping_add(1);
+                state.menu_hover_switch = true;
             }
         }
         // L'uscita dalla voce precedente può arrivare dopo l'entrata nella
@@ -3013,6 +3053,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.popup = Some(Popup { items, x, y });
                 state.menu_hover = None;
                 state.open_path.clear();
+                state.menu_scroll.clear();
+                state.menu_generation = state.menu_generation.wrapping_add(1);
                 state.set_editor_keyboard(false);
             }
         }
@@ -3067,18 +3109,30 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::OpenSub(path) => {
+            // Il sottomenu appena aperto parte dall'alto: scarta gli offset
+            // della colonna stessa e di quelle più profonde.
+            state.menu_scroll.retain(|depth, _| *depth < path.len());
             state.menu_hover = Some(path.clone());
             state.open_path = path;
         }
         Msg::HoverItem { path, has_sub } => {
             if state.open_top.is_some() {
+                let column_depth = path.len().saturating_sub(1);
                 state.open_path = if has_sub {
                     path.clone()
                 } else {
                     path[..path.len().saturating_sub(1)].to_vec()
                 };
+                state
+                    .menu_scroll
+                    .retain(|depth, _| *depth <= column_depth);
             }
             state.menu_hover = Some(path);
+        }
+        Msg::MenuScroll { depth, y } => {
+            if state.open_top.is_some() || state.popup.is_some() {
+                state.menu_scroll.insert(depth, y.max(0.0));
+            }
         }
         Msg::Activate(action) => return run_action(state, action),
         Msg::GotoInput(value) => state.goto_query = value,
@@ -3698,6 +3752,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.open_top = Some(0);
                     state.open_path.clear();
                     state.menu_hover = first.map(|i| vec![i]);
+                    state.menu_scroll.clear();
+                    state.menu_generation = state.menu_generation.wrapping_add(1);
+                    state.menu_hover_switch = false;
                     state.set_editor_keyboard(false);
                     return Task::none();
                 }
@@ -3849,6 +3906,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                             if count > 0 {
                                 state.palette_selection = (state.palette_selection + 1) % count;
                             }
+                            return palette_scroll_task(state);
                         }
                         keyboard::Key::Named(Named::ArrowUp) => {
                             let count = filtered_actions(state).len();
@@ -3856,6 +3914,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                                 state.palette_selection =
                                     (state.palette_selection + count - 1) % count;
                             }
+                            return palette_scroll_task(state);
                         }
                         _ => {}
                     }
@@ -3872,6 +3931,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::PaletteInput(query) => {
             state.palette_query = query;
             state.palette_selection = 0;
+            return palette_scroll_task(state);
         }
         Msg::PaletteSubmit => {
             if !state.palette_open {
@@ -4145,9 +4205,18 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.customize_toolbar_open = false;
             state.set_editor_keyboard(true);
         }
-        Msg::QuickSearchInput(value) => state.quick_search_query = value,
+        Msg::QuickSearchInput(value) => {
+            // Il campo ha il fuoco: evita che gli stessi tasti arrivino
+            // anche all'editor (venivano inseriti nel documento).
+            state.set_editor_keyboard(false);
+            state.quick_search_query = value;
+        }
         Msg::QuickSearchSubmit => quick_search_run(state, true),
         Msg::QuickSearchStep(forward) => quick_search_run(state, forward),
+        Msg::QuickSearchFocus => {
+            state.set_editor_keyboard(false);
+            return operation::focus(QUICK_SEARCH_INPUT);
+        }
         Msg::SettingToggle(kind) => {
             match kind {
                 SettingKind::Theme => {
@@ -6135,18 +6204,73 @@ fn panel_tab(label: &'static str, active: bool, message: Msg, c: Chrome) -> Elem
     .into()
 }
 
+/// Righe necessarie alle schede del pannello sinistro: con la larghezza
+/// iniziale (240 px) una sola riga sborda sopra la scheda dell'editor e
+/// nasconde la ×; le schede vanno quindi a capo.
+fn left_tab_rows(width: u16) -> u8 {
+    if width >= 380 {
+        1
+    } else if width >= 190 {
+        2
+    } else {
+        3
+    }
+}
+
 fn left_panel(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
-    let header = row![
-        panel_tab("File", state.panels.left_tab == 0, Msg::LeftTab(0), c),
-        panel_tab("Outline", state.panels.left_tab == 1, Msg::LeftTab(1), c),
-        panel_tab("Plugins", state.panels.left_tab == 2, Msg::LeftTab(2), c),
-        panel_tab("Find", state.panels.left_tab == 3, Msg::LeftTab(3), c),
-        panel_tab("Progetto", state.panels.left_tab == 4, Msg::LeftTab(4), c),
-        Space::new().width(Length::Fill),
-        panel_tab("×", false, Msg::ToggleLeftPanel, c),
-    ]
-    .spacing(1);
+    let width = state.panels.left_width.max(160);
+    let tab = |label, active, message| panel_tab(label, active, message, c);
+    let header: Element<'_, Msg> = match left_tab_rows(width) {
+        1 => row![
+            tab("File", state.panels.left_tab == 0, Msg::LeftTab(0)),
+            tab("Outline", state.panels.left_tab == 1, Msg::LeftTab(1)),
+            tab("Plugins", state.panels.left_tab == 2, Msg::LeftTab(2)),
+            tab("Find", state.panels.left_tab == 3, Msg::LeftTab(3)),
+            tab("Progetto", state.panels.left_tab == 4, Msg::LeftTab(4)),
+            Space::new().width(Length::Fill),
+            tab("×", false, Msg::ToggleLeftPanel),
+        ]
+        .spacing(1)
+        .into(),
+        2 => column![
+            row![
+                tab("File", state.panels.left_tab == 0, Msg::LeftTab(0)),
+                tab("Outline", state.panels.left_tab == 1, Msg::LeftTab(1)),
+                tab("Plugins", state.panels.left_tab == 2, Msg::LeftTab(2)),
+            ]
+            .spacing(1),
+            row![
+                tab("Find", state.panels.left_tab == 3, Msg::LeftTab(3)),
+                tab("Progetto", state.panels.left_tab == 4, Msg::LeftTab(4)),
+                Space::new().width(Length::Fill),
+                tab("×", false, Msg::ToggleLeftPanel),
+            ]
+            .spacing(1),
+        ]
+        .spacing(1)
+        .into(),
+        _ => column![
+            row![
+                tab("File", state.panels.left_tab == 0, Msg::LeftTab(0)),
+                tab("Outline", state.panels.left_tab == 1, Msg::LeftTab(1)),
+            ]
+            .spacing(1),
+            row![
+                tab("Plugins", state.panels.left_tab == 2, Msg::LeftTab(2)),
+                tab("Find", state.panels.left_tab == 3, Msg::LeftTab(3)),
+            ]
+            .spacing(1),
+            row![
+                tab("Progetto", state.panels.left_tab == 4, Msg::LeftTab(4)),
+                Space::new().width(Length::Fill),
+                tab("×", false, Msg::ToggleLeftPanel),
+            ]
+            .spacing(1),
+        ]
+        .spacing(1)
+        .into(),
+    };
     let body: Element<'_, Msg> = match state.panels.left_tab {
         1 => outline_view(state),
         2 => plugins_view(state),
@@ -6155,7 +6279,7 @@ fn left_panel(state: &State) -> Element<'_, Msg> {
         _ => file_browser_view(state),
     };
     container(column![header, body].height(Length::Fill))
-        .width(Length::Fixed(f32::from(state.panels.left_width.max(160))))
+        .width(Length::Fixed(f32::from(width)))
         .style(move |_| container::Style {
             background: Some(Background::Color(c.panel)),
             border: Border {
@@ -9323,7 +9447,16 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.palette_query.clear();
             state.palette_selection = 0;
             state.set_editor_keyboard(false);
-            return operation::focus(PALETTE_INPUT);
+            return Task::batch([
+                operation::focus(PALETTE_INPUT),
+                operation::scroll_to(
+                    PALETTE_LIST,
+                    iced::widget::scrollable::AbsoluteOffset {
+                        x: Some(0.0),
+                        y: Some(0.0),
+                    },
+                ),
+            ]);
         }
         Action::ToggleToolbar => return update(state, Msg::SettingToggle(SettingKind::Toolbar)),
         Action::CustomizeToolbar => {
@@ -9335,7 +9468,14 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.settings.toggle_quick_search();
             state.status = on_off("Barra di ricerca rapida", state.settings.quick_search());
             if state.settings.quick_search() && state.settings.toolbar() {
+                // Il campo di ricerca rapida prende il fuoco: senza questo
+                // anche l'editor riceveva i tasti digitati e li inseriva nel
+                // documento. Un clic nell'editor riattiva la tastiera.
+                state.set_editor_keyboard(false);
                 return operation::focus(QUICK_SEARCH_INPUT);
+            }
+            if !state.settings.quick_search() {
+                state.set_editor_keyboard(true);
             }
         }
         Action::ToggleLangToolbar => {
@@ -10791,12 +10931,26 @@ fn filtered_actions(state: &State) -> Vec<(String, Action, String)> {
         .collect()
 }
 
+/// Tiene la voce scelta della palette dentro le righe visibili: senza
+/// questo, con più di 14 risultati le frecce spostavano la selezione su
+/// comandi non disegnati e Invio ne eseguiva uno invisibile.
+fn palette_scroll_task(state: &State) -> Task<Msg> {
+    let top = (state.palette_selection as f32 - 6.0).max(0.0) * PALETTE_ROW_H;
+    operation::scroll_to(
+        PALETTE_LIST,
+        iced::widget::scrollable::AbsoluteOffset {
+            x: Some(0.0),
+            y: Some(top),
+        },
+    )
+}
+
 fn palette_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
     let entries = filtered_actions(state);
     let mut list = column![].spacing(1);
-    for (index, (path, action, shortcut)) in entries.iter().take(14).enumerate() {
+    for (index, (path, action, shortcut)) in entries.iter().enumerate() {
         let selected = index == state.palette_selection;
         let background = if selected {
             if dark {
@@ -10847,6 +11001,14 @@ fn palette_overlay(state: &State) -> Element<'_, Msg> {
     .on_input(Msg::PaletteInput)
     .on_submit(Msg::PaletteSubmit)
     .padding(Padding::from([6.0, 10.0]));
+    let list: Element<'_, Msg> = if entries.is_empty() {
+        list.into()
+    } else {
+        scrollable(list)
+            .id(PALETTE_LIST)
+            .height(Length::Fixed(PALETTE_ROWS * PALETTE_ROW_H))
+            .into()
+    };
     let panel = container(column![input, list].spacing(6))
         .width(Length::Fixed(640.0))
         .padding(Padding::from(8))
@@ -12150,6 +12312,16 @@ mod tests {
             "una ri…"
         );
         assert_eq!(minimap_excerpt("breve\n", 20), "breve");
+    }
+
+    #[test]
+    fn left_panel_tabs_wrap_before_overlapping_the_editor() {
+        // 240 px (larghezza iniziale): due righe, altrimenti «Progetto» e la
+        // × finirebbero sopra la scheda dell'editor.
+        assert_eq!(left_tab_rows(240), 2);
+        assert_eq!(left_tab_rows(160), 3);
+        assert_eq!(left_tab_rows(380), 1);
+        assert_eq!(left_tab_rows(900), 1);
     }
 
     #[test]

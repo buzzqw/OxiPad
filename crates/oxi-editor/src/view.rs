@@ -382,7 +382,12 @@ impl canvas::Program<Message> for Program<'_> {
                 state.modifiers = *modifiers;
                 None
             }
-            iced::Event::Keyboard(event) if state.focused => {
+            // Con la tastiera dell'editor disattivata (menu, palette e
+            // dialoghi aperti) il canvas non deve catturare i tasti: la
+            // menubar li riceve da `keyboard::listen` solo se restano
+            // `Ignored`. Senza questo controllo F10 apriva il menu ma le
+            // frecce continuavano a muovere il cursore dell'editor.
+            iced::Event::Keyboard(event) if state.focused && editor.keyboard_enabled() => {
                 let input = key_input(event)?;
                 Some(canvas::Action::publish(Message::Key(input)).and_capture())
             }
