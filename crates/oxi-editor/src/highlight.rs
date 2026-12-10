@@ -185,9 +185,33 @@ impl PartialEq for HighlightMode {
 impl Eq for HighlightMode {}
 
 impl HighlightMode {
-    /// Sceglie il lexer dall'estensione, come `editor/lexers.py`.
+    /// Sceglie il lexer dal nome o dall'estensione, come `editor/lexers.py`.
     pub fn for_path(path: impl AsRef<Path>) -> Self {
-        let Some(extension) = path.as_ref().extension().and_then(|e| e.to_str()) else {
+        let path = path.as_ref();
+        // Pygments matches some file names, not only extensions.
+        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+            let by_name = match name {
+                "Makefile" | "makefile" | "GNUmakefile" => Some("make"),
+                "CMakeLists.txt" => Some("cmake"),
+                "Pipfile.lock" => Some("json"),
+                ".editorconfig" => Some("ini"),
+                ".bashrc" | "bashrc" | "zshrc" | ".zshrc" | ".kshrc" | "kshrc" | "PKGBUILD" => {
+                    Some("bash")
+                }
+                "SConstruct" | "SConscript" | "BUCK" | "BUILD" | "BUILD.bazel" | "WORKSPACE" => {
+                    Some("python")
+                }
+                _ if name.starts_with("Makefile.") => Some("make"),
+                _ if name.starts_with(".bash_") || name.starts_with("bash_") => Some("bash"),
+                _ => None,
+            };
+            if let Some(alias) = by_name
+                && let Some(language) = languages::by_alias(alias)
+            {
+                return Self::Code(language);
+            }
+        }
+        let Some(extension) = path.extension().and_then(|e| e.to_str()) else {
             return Self::Plain;
         };
         let extension = format!(".{}", extension.to_ascii_lowercase());
@@ -948,7 +972,22 @@ mod tests {
             HighlightMode::Code(languages::by_alias("rust").unwrap())
         );
         assert_eq!(HighlightMode::for_path("a.txt"), HighlightMode::Plain);
-        assert_eq!(HighlightMode::for_path("Makefile"), HighlightMode::Plain);
+        assert_eq!(
+            HighlightMode::for_path("Makefile"),
+            HighlightMode::Code(languages::by_alias("make").unwrap())
+        );
+        assert_eq!(
+            HighlightMode::for_path("CMakeLists.txt"),
+            HighlightMode::Code(languages::by_alias("cmake").unwrap())
+        );
+        assert_eq!(
+            HighlightMode::for_path("script.py"),
+            HighlightMode::Code(languages::by_alias("python").unwrap())
+        );
+        assert_eq!(
+            HighlightMode::for_path("pagina.html"),
+            HighlightMode::Code(languages::by_alias("html").unwrap())
+        );
     }
 
     #[test]

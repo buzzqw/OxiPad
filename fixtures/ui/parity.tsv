@@ -155,39 +155,39 @@ Document › Read Only	ok	Documento › Sola lettura
 Document › Write Unicode BOM	ok	Documento › Scrivi BOM Unicode
 Document › Follow file (tail -f)	manca	
 Document › Set File Type › Auto	ok	Documento › Linguaggio: LaTeX › Successivo
-Document › Set File Type › Bash/Shell	manca	
-Document › Set File Type › C#	manca	
-Document › Set File Type › C/C++	manca	
-Document › Set File Type › CMake	manca	
-Document › Set File Type › CSS	manca	
+Document › Set File Type › Bash/Shell	ok	Documento › Linguaggio: LaTeX › Bash
+Document › Set File Type › C#	ok	Documento › Linguaggio: LaTeX › C#
+Document › Set File Type › C/C++	ok	Documento › Linguaggio: LaTeX › C++
+Document › Set File Type › CMake	ok	Documento › Linguaggio: LaTeX › CMake
+Document › Set File Type › CSS	ok	Documento › Linguaggio: LaTeX › CSS
 Document › Set File Type › Dart	ok	Documento › Linguaggio: LaTeX › Dart
-Document › Set File Type › Diff	manca	
+Document › Set File Type › Diff	ok	Documento › Linguaggio: LaTeX › Diff
 Document › Set File Type › Elixir	ok	Documento › Linguaggio: LaTeX › Elixir
 Document › Set File Type › Go	ok	Documento › Linguaggio: LaTeX › Go
-Document › Set File Type › HTML	manca	
+Document › Set File Type › HTML	ok	Documento › Linguaggio: LaTeX › HTML
 Document › Set File Type › Haskell	ok	Documento › Linguaggio: LaTeX › Haskell
-Document › Set File Type › INI/Config	manca	
-Document › Set File Type › JSON	manca	
-Document › Set File Type › Java	manca	
-Document › Set File Type › JavaScript	manca	
+Document › Set File Type › INI/Config	ok	Documento › Linguaggio: LaTeX › INI
+Document › Set File Type › JSON	ok	Documento › Linguaggio: LaTeX › JSON
+Document › Set File Type › Java	ok	Documento › Linguaggio: LaTeX › Java
+Document › Set File Type › JavaScript	ok	Documento › Linguaggio: LaTeX › JavaScript
 Document › Set File Type › Julia	ok	Documento › Linguaggio: LaTeX › Julia
 Document › Set File Type › Kotlin	ok	Documento › Linguaggio: LaTeX › Kotlin
 Document › Set File Type › LaTeX	ok	Documento › Linguaggio: LaTeX › LaTeX
-Document › Set File Type › Lua	manca	
-Document › Set File Type › Makefile	manca	
+Document › Set File Type › Lua	ok	Documento › Linguaggio: LaTeX › Lua
+Document › Set File Type › Makefile	ok	Documento › Linguaggio: LaTeX › Makefile
 Document › Set File Type › Markdown	ok	Documento › Linguaggio: LaTeX › Markdown
 Document › Set File Type › PHP	ok	Documento › Linguaggio: LaTeX › PHP
-Document › Set File Type › Python	manca	
+Document › Set File Type › Python	ok	Documento › Linguaggio: LaTeX › Python
 Document › Set File Type › R	ok	Documento › Linguaggio: LaTeX › R
 Document › Set File Type › Ruby	manca	
 Document › Set File Type › Rust	ok	Documento › Linguaggio: LaTeX › Rust
-Document › Set File Type › SQL	manca	
+Document › Set File Type › SQL	ok	Documento › Linguaggio: LaTeX › SQL
 Document › Set File Type › Scala	ok	Documento › Linguaggio: LaTeX › Scala
 Document › Set File Type › Swift	ok	Documento › Linguaggio: LaTeX › Swift
 Document › Set File Type › TOML	ok	Documento › Linguaggio: LaTeX › TOML
 Document › Set File Type › Plain Text	ok	Documento › Linguaggio: LaTeX › Testo semplice
-Document › Set File Type › TypeScript	manca	
-Document › Set File Type › XML	manca	
+Document › Set File Type › TypeScript	ok	Documento › Linguaggio: LaTeX › TypeScript
+Document › Set File Type › XML	ok	Documento › Linguaggio: LaTeX › XML
 Document › Set File Type › YAML	manca	
 Document › Set File Type › reStructuredText	manca	
 Document › Set Encoding › UTF-8	ok	Documento › Codifica › UTF-8

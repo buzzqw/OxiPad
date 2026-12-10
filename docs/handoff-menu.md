@@ -7,7 +7,7 @@
 
 ## Aggiornamento 2026-12-10 (sessione successiva)
 
-- **Parità: 355/464** (8 non applicabili, 101 mancanti). `PARITY_OK_MIN = 355`.
+- **Parità: 372/464** (8 non applicabili, 84 mancanti). `PARITY_OK_MIN = 372`.
 - Fatto in questa sessione: pannello **anteprima a destra** ridimensionabile e
   persistito (`Panels::right_open/right_width`); menu **Righe** completo con
   dialoghi; menu **Strumenti** (macro, sessioni nominate, confronto file,

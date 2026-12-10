@@ -8409,7 +8409,7 @@ mod tests {
         );
         assert_eq!(
             seen[4 + oxi_editor::languages::LANGUAGES.len() - 1],
-            HighlightMode::Code(oxi_editor::languages::by_alias("toml").unwrap())
+            HighlightMode::Code(oxi_editor::languages::by_alias("rst").unwrap())
         );
     }
 
