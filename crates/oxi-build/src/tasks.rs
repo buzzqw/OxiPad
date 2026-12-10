@@ -76,19 +76,18 @@ pub fn discover_tasks(directory: &Path) -> Vec<ProjectTask> {
     }
 
     let package_json = directory.join("package.json");
-    if package_json.exists() {
-        if let Ok(content) = fs::read_to_string(&package_json)
-            && let Ok(value) = serde_json::from_str::<serde_json::Value>(&content)
-            && let Some(scripts) = value.get("scripts").and_then(|s| s.as_object())
-        {
-            for name in scripts.keys() {
-                push(
-                    &mut tasks,
-                    &format!("npm run {name}"),
-                    &format!("npm run {name}"),
-                    "package.json",
-                );
-            }
+    if package_json.exists()
+        && let Ok(content) = fs::read_to_string(&package_json)
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&content)
+        && let Some(scripts) = value.get("scripts").and_then(|s| s.as_object())
+    {
+        for name in scripts.keys() {
+            push(
+                &mut tasks,
+                &format!("npm run {name}"),
+                &format!("npm run {name}"),
+                "package.json",
+            );
         }
     }
 

@@ -2986,8 +2986,9 @@ fn check(
             );
         }
         Action::About => {
-            let (title, _) = state.info.clone().ok_or("nessun riquadro")?;
+            let (title, body) = state.info.clone().ok_or("nessun riquadro")?;
             ensure!(title.contains("OxiPad"), "{title}");
+            ensure!(body.contains("commit "), "hash assente: {body}");
         }
     }
     Ok(String::new())

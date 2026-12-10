@@ -4374,10 +4374,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                             })
                             .join()
                             .unwrap_or_else(|_| {
-                                Err(std::io::Error::new(
-                                    std::io::ErrorKind::Other,
-                                    "thread attività interrotta",
-                                ))
+                                Err(std::io::Error::other("thread attività interrotta"))
                             });
                             match result {
                                 Ok(output) => format!(
@@ -8589,6 +8586,10 @@ fn reload_active(state: &mut State) -> Task<Msg> {
 }
 
 /// Costanti di aiuto (nessuna rete nei test).
+/// Hash breve del commit generato da `build.rs` (\`OXIPAD_GIT_HASH\`
+/// in CI, altrimenti `git rev-parse` del checkout).
+const GIT_HASH: &str = include_str!(concat!(env!("OUT_DIR"), "/git_hash.txt"));
+
 const OXI_RELEASES_URL: &str = "https://github.com/buzzqw/OxiPad/releases/latest";
 const PAYPAL_URL: &str = "https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=azanzani@gmail.com&item_name=Support+OxiPad+Project";
 
@@ -11549,8 +11550,9 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.info = Some((
                 "Controlla aggiornamenti".to_string(),
                 format!(
-                    "OxiPad {versione}\n\nQuesto è l'aggiornamento disponibile online:\n{URL}\n\nNessuna connessione è stata aperta: apri il collegamento nel browser.",
+                    "OxiPad {versione} (commit {hash})\n\nQuesto è l'aggiornamento disponibile online:\n{URL}\n\nNessuna connessione è stata aperta: apri il collegamento nel browser.",
                     versione = env!("CARGO_PKG_VERSION"),
+                    hash = GIT_HASH,
                     URL = OXI_RELEASES_URL,
                 ),
             ));
@@ -11563,8 +11565,9 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.info = Some((
                 "Informazioni su OxiPad".to_string(),
                 format!(
-                    "OxiPad {}\n\nEditor di testo e LaTeX scritto in Rust (iced).\nLicenza Apache-2.0.",
-                    env!("CARGO_PKG_VERSION")
+                    "OxiPad {} (commit {})\n\nEditor di testo e LaTeX scritto in Rust (iced).\nLicenza Apache-2.0.",
+                    env!("CARGO_PKG_VERSION"),
+                    GIT_HASH
                 ),
             ));
         }

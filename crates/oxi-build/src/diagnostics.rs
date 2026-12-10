@@ -486,7 +486,9 @@ Overfull \\hbox (10.0pt too wide) in paragraph at lines 3--5
         let diagnostics = parse_latex_log(log, Some(Path::new("main.tex")));
         assert_eq!(diagnostics.len(), 3, "{diagnostics:?}");
         assert_eq!(diagnostics[0].file.as_deref(), Some("main.tex"));
-        assert_eq!(diagnostics[0].line, Some(12));
+        // Nessun `l.N` precede il warning nel log: come upstream,
+        // la riga resta senza attribuzione.
+        assert_eq!(diagnostics[0].line, None);
         assert_eq!(diagnostics[0].severity, "warning");
         assert!(diagnostics[0].message.starts_with("Warning: Reference"));
         assert_eq!(diagnostics[1].file.as_deref(), Some("chapter.tex"));
