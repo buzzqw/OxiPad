@@ -36,3 +36,38 @@ Valutazione rapida dei crate indicati, con stato al 2026-12-10.
 5. **UI**: `lala` e `text-document` sono fonti di idee, non dipendenze.
 
 Vedi anche: [`typst-integrazione.md`](typst-integrazione.md) per lo stato e i prossimi passi.
+
+## Dettagli API e idee applicative
+
+### text-document (MPL-2.0)
+- Entry point `TextDocument` + `TextCursor`, ispirato a Qt `QTextDocument`.
+- Può ispirare una futura astrazione per documenti rich text, ma **non** va
+  adottato come dipendenza: licenza MPL non allineata all'allowlist.
+
+### lopdf (MIT)
+- API `Document`, `Object`, stream e decodifica; feature default includono
+  `chrono`, `jiff`, `rayon`, `time`.
+- Utile per:
+  - estrarre testo/coordinate reali dal PDF;
+  - migliorare ricerca e selezione;
+  - validare/riparare PDF.
+- Complementare a `hayro` (rendering) e non sostitutivo.
+
+### codebook-tree-sitter-latex (MIT)
+- Grammatica tree-sitter LaTeX usata da `latex-lsp`.
+- Parser incrementale, adatto a LSP e highlight robusto.
+- Candidato principale se si adotta tree-sitter per LaTeX (D-16).
+
+### tree-sitter-latex (MIT)
+- Crate ufficiale `tree-sitter` con costante `LANGUAGE`.
+- Più basso livello; va combinato con `tree-sitter` e un layer semantico.
+
+### lala (MIT OR Apache-2.0)
+- Editor `egui` con moduli `cli`, `core`, `file_tree`, `gui`, `search`, `llm`.
+- Utile come riferimento UX e architettura modulare, non come dipendenza.
+
+### biblatex (MIT OR Apache-2.0)
+- API principale `Bibliography::parse`; entry tipizzate.
+- Più ricco di `oxi-bibtex` su BibLaTeX/Biber.
+- Prima di sostituire `oxi-bibtex`: confronto differenziale su corpus 2.3.0,
+  prestazioni e gestione degli errori malformati.
