@@ -34,11 +34,22 @@ impl std::fmt::Display for PdfError {
 
 impl std::error::Error for PdfError {}
 
-/// Rasterizza la prima pagina in PNG. La scala viene ridotta se la pagina
-/// supererebbe [`MAX_SIDE`], per non allocare bitmap arbitrariamente grandi.
+/// Numero di pagine del PDF.
+pub fn page_count(bytes: &[u8]) -> Result<usize, PdfError> {
+    let pdf = Pdf::new(bytes.to_vec()).map_err(|error| PdfError::Parse(format!("{error:?}")))?;
+    Ok(pdf.pages().len())
+}
+
+/// Rasterizza la prima pagina in PNG.
 pub fn render_first_page_png(bytes: Vec<u8>, scale: f32) -> Result<Vec<u8>, PdfError> {
+    render_page_png(bytes, 0, scale)
+}
+
+/// Rasterizza una pagina (0-based) in PNG. La scala viene ridotta se la pagina
+/// supererebbe [`MAX_SIDE`], per non allocare bitmap arbitrariamente grandi.
+pub fn render_page_png(bytes: Vec<u8>, page_index: usize, scale: f32) -> Result<Vec<u8>, PdfError> {
     let pdf = Pdf::new(bytes).map_err(|error| PdfError::Parse(format!("{error:?}")))?;
-    let Some(page) = pdf.pages().first() else {
+    let Some(page) = pdf.pages().get(page_index) else {
         return Err(PdfError::Empty);
     };
     let (width, height) = page.render_dimensions();
@@ -104,6 +115,13 @@ mod tests {
         let png = render_first_page_png(minimal_pdf(), 1.0).unwrap();
         assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
         assert!(png.len() > 100);
+    }
+
+    #[test]
+    fn counts_pages_and_rejects_out_of_range() {
+        let bytes = minimal_pdf();
+        assert_eq!(page_count(&bytes).unwrap(), 1);
+        assert!(render_page_png(bytes, 1, 1.0).is_err());
     }
 
     #[test]

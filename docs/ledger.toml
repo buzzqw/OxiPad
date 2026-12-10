@@ -556,3 +556,15 @@ requirements = ["C1"]
 tests = ["crates/oxi-plugin/src/builtin.rs"]
 divergences = []
 notes = "rustfmt/black/prettier su file temporaneo, replacement della selezione; errore leggibile se lo strumento non è installato. Capability process dichiarata."
+
+[[feature]]
+id = "ui.build-diagnostics"
+title = "Diagnostiche di build cliccabili"
+area = "ui"
+source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-build/src/diagnostics.rs"]
+crate = "oxi-desktop"
+state = "port"
+requirements = ["C1", "P2"]
+tests = ["crates/oxi-build/src/diagnostics.rs"]
+divergences = []
+notes = "Le righe del log Build vengono passate a parse_latex_diagnostics; ogni diagnostica è cliccabile e apre file:riga:colonna. Funziona con ChkTeX/lacheck/formato file:line."

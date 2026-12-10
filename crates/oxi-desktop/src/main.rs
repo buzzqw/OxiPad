@@ -20,6 +20,7 @@ use iced::widget::{
     text_input,
 };
 use iced::{Background, Border, Color, Element, Font, Length, Padding, Task, Theme};
+use oxi_build::diagnostics::{Diagnostic, parse_latex_diagnostics};
 use oxi_build::process::{self, ProcessOutput};
 use oxi_editor::{Editor, HighlightMode, Message as EditorMsg, Palette, Selection};
 use oxi_latex::index::{IndexedSource, LatexIndex};
@@ -156,6 +157,9 @@ struct MarkdownCache {
 
 struct PdfPreview {
     stamp: (u64, u64, u64),
+    page: usize,
+    pages: usize,
+    zoom: f32,
     handle: image::Handle,
 }
 
@@ -182,7 +186,10 @@ enum Msg {
     ToggleTop(usize),
     HoverTop(usize),
     OpenSub(Vec<usize>),
-    HoverItem { path: Vec<usize>, has_sub: bool },
+    HoverItem {
+        path: Vec<usize>,
+        has_sub: bool,
+    },
     Activate(String),
     CloseMenus,
     Tab(TabId),
@@ -216,12 +223,18 @@ enum Msg {
     TerminalInput(String),
     TerminalRun,
     TerminalDone(Result<ProcessOutput, String>),
-    PdfRendered(TabId, Result<(image::Handle, (u64, u64, u64)), String>),
+    PdfRendered(
+        TabId,
+        Result<(image::Handle, (u64, u64, u64), usize, usize, f32), String>,
+    ),
+    PdfPage(i32),
+    PdfZoom(f32),
     SearchInput(String),
     SearchToggleCase,
     SearchRun,
     SearchDone(Result<Vec<SearchHit>, String>),
     SearchOpen(PathBuf, u64),
+    DiagnosticOpen(PathBuf, u64, u64),
     SearchReplaceInput(String),
     SearchReplaceToggle,
     SearchReplaceAsk,
@@ -279,6 +292,7 @@ struct State {
     outline_cache: HashMap<TabId, OutlineCache>,
     markdown_cache: HashMap<TabId, MarkdownCache>,
     pdf_previews: HashMap<TabId, PdfPreview>,
+    pdf_views: HashMap<TabId, (usize, f32)>,
     search_query: String,
     search_case: bool,
     search_results: Vec<SearchHit>,
@@ -289,6 +303,7 @@ struct State {
     search_replace_open: bool,
     confirm_replace: bool,
     build_output: String,
+    build_diagnostics: Vec<Diagnostic>,
     build_running: bool,
     terminal_input: String,
     terminal_output: String,
@@ -371,6 +386,7 @@ impl State {
             outline_cache: HashMap::new(),
             markdown_cache: HashMap::new(),
             pdf_previews: HashMap::new(),
+            pdf_views: HashMap::new(),
             search_query: String::new(),
             search_case: false,
             search_results: Vec::new(),
@@ -381,6 +397,7 @@ impl State {
             search_replace_open: false,
             confirm_replace: false,
             build_output: String::new(),
+            build_diagnostics: Vec::new(),
             build_running: false,
             terminal_input: String::new(),
             terminal_output: String::new(),
@@ -802,6 +819,39 @@ impl State {
             .any(|tab| tab.modified && self.documents.contains_key(&tab.id))
     }
 
+    fn open_path_at(&mut self, path: PathBuf, line: u64, column: u64) -> bool {
+        let existing = self
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|tab| tab.path.as_ref() == Some(&path))
+            .map(|tab| tab.id);
+        let tab = if let Some(tab) = existing {
+            self.model.apply(Command::ActivateTab(tab));
+            Some(tab)
+        } else if path.is_file() {
+            let events = self.model.apply(Command::OpenPaths(vec![path.clone()]));
+            self.handle_events(events);
+            self.model
+                .snapshot()
+                .tabs
+                .iter()
+                .find(|tab| tab.path.as_ref() == Some(&path))
+                .map(|tab| tab.id)
+        } else {
+            None
+        };
+        if let Some(tab) = tab
+            && let Some(editor) = self.documents.get_mut(&tab)
+        {
+            let at = editor.offset_for(line.saturating_sub(1), column.saturating_sub(1));
+            editor.set_selection(Selection::caret(at));
+            return true;
+        }
+        false
+    }
+
     fn refresh_open_documents(&mut self) {
         let snapshot = self.model.snapshot();
         let dirty: HashSet<PathBuf> = snapshot
@@ -928,6 +978,7 @@ impl State {
                     self.outline_cache.remove(&tab);
                     self.markdown_cache.remove(&tab);
                     self.pdf_previews.remove(&tab);
+                    self.pdf_views.remove(&tab);
                 }
                 Event::ConfirmClose { tab } => {
                     self.confirm_close = Some(tab);
@@ -1621,6 +1672,12 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     if !text.ends_with('\n') && !text.is_empty() {
                         state.build_output.push('\n');
                     }
+                    let default_file = active_path(state).and_then(|path| {
+                        path.file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                    });
+                    state.build_diagnostics =
+                        parse_latex_diagnostics(&text, "latex", default_file.as_deref());
                     let verdict = if output.timed_out {
                         "timeout".to_string()
                     } else {
@@ -1640,12 +1697,45 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::PdfRendered(tab, result) => match result {
-            Ok((handle, stamp)) => {
-                state.pdf_previews.insert(tab, PdfPreview { stamp, handle });
-                state.status = "Anteprima PDF aggiornata".to_string();
+            Ok((handle, stamp, page, pages, zoom)) => {
+                state.pdf_previews.insert(
+                    tab,
+                    PdfPreview {
+                        stamp,
+                        page,
+                        pages,
+                        zoom,
+                        handle,
+                    },
+                );
+                state.pdf_views.insert(tab, (page, zoom));
+                state.status = format!("Anteprima PDF: pagina {} di {pages}", page + 1);
             }
             Err(error) => state.status = format!("Anteprima PDF: {error}"),
         },
+        Msg::PdfPage(delta) => {
+            let Some(tab) = state.active() else {
+                return Task::none();
+            };
+            let (page, zoom) = state.pdf_views.get(&tab).copied().unwrap_or((0, 1.5));
+            let page = if delta < 0 {
+                page.saturating_sub((-delta) as usize)
+            } else {
+                page + delta as usize
+            };
+            state.pdf_views.insert(tab, (page, zoom));
+            return request_pdf_preview(state);
+        }
+        Msg::PdfZoom(delta) => {
+            let Some(tab) = state.active() else {
+                return Task::none();
+            };
+            let (page, zoom) = state.pdf_views.get(&tab).copied().unwrap_or((0, 1.5));
+            state
+                .pdf_views
+                .insert(tab, (page, (zoom + delta).clamp(0.5, 3.0)));
+            return request_pdf_preview(state);
+        }
         Msg::SearchInput(value) => state.search_query = value,
         Msg::SearchToggleCase => state.search_case = !state.search_case,
         Msg::SearchRun => return start_search(state),
@@ -1664,36 +1754,15 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::SearchOpen(path, line) => {
-            let existing = state
-                .model
-                .snapshot()
-                .tabs
-                .iter()
-                .position(|tab| tab.path.as_ref() == Some(&path));
-            let tab = if let Some(index) = existing {
-                state.model.snapshot().tabs[index].id
-            } else {
-                let events = state.model.apply(Command::OpenPaths(vec![path.clone()]));
-                state.handle_events(events);
-                let Some(tab) = state
-                    .model
-                    .snapshot()
-                    .tabs
-                    .iter()
-                    .find(|tab| tab.path.as_ref() == Some(&path))
-                    .map(|tab| tab.id)
-                else {
-                    state.status = format!("Impossibile aprire {}", path.display());
-                    return Task::none();
-                };
-                tab
-            };
-            state.model.apply(Command::ActivateTab(tab));
-            if let Some(editor) = state.documents.get_mut(&tab) {
-                let at = editor.offset_for(line.saturating_sub(1), 0);
-                editor.set_selection(Selection::caret(at));
+            if !state.open_path_at(path.clone(), line, 1) {
+                state.status = format!("Impossibile aprire {}", path.display());
             }
             state.close_menus();
+        }
+        Msg::DiagnosticOpen(path, line, column) => {
+            if !state.open_path_at(path, line, column) {
+                state.status = "File della diagnostica non disponibile".to_string();
+            }
         }
         Msg::SearchReplaceInput(value) => state.search_replace = value,
         Msg::SearchReplaceToggle => state.search_replace_open = !state.search_replace_open,
@@ -1937,20 +2006,25 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
     let Some(stamp) = pdf_stamp(&pdf) else {
         return Task::none();
     };
-    if state
-        .pdf_previews
+    let (wanted_page, zoom) = state
+        .pdf_views
         .get(&tab)
-        .is_some_and(|preview| preview.stamp == stamp)
-    {
+        .copied()
+        .unwrap_or((0, oxi_pdf::DEFAULT_SCALE));
+    if state.pdf_previews.get(&tab).is_some_and(|preview| {
+        preview.stamp == stamp && preview.page == wanted_page && preview.zoom == zoom
+    }) {
         return Task::none();
     }
     state.status = "Rendering anteprima PDF...".to_string();
     Task::perform(
         async move {
             let bytes = fs::read(&pdf).map_err(|error| error.to_string())?;
-            let png = oxi_pdf::render_first_page_png(bytes, oxi_pdf::DEFAULT_SCALE)
-                .map_err(|error| error.to_string())?;
-            Ok((image::Handle::from_bytes(png), stamp))
+            let pages = oxi_pdf::page_count(&bytes).map_err(|error| error.to_string())?;
+            let page = wanted_page.min(pages.saturating_sub(1));
+            let png =
+                oxi_pdf::render_page_png(bytes, page, zoom).map_err(|error| error.to_string())?;
+            Ok((image::Handle::from_bytes(png), stamp, page, pages, zoom))
         },
         move |result| Msg::PdfRendered(tab, result),
     )
@@ -2476,8 +2550,52 @@ fn build_view(state: &State) -> Element<'_, Msg> {
     } else {
         state.build_output.clone()
     };
+    let mut diagnostics = column![].spacing(0);
+    for diagnostic in &state.build_diagnostics {
+        let file = diagnostic.file.clone().unwrap_or_default();
+        let line = diagnostic.line.unwrap_or(1) as u64;
+        let column = diagnostic.column.unwrap_or(1) as u64;
+        let label = format!(
+            "{}:{}:{}  {}",
+            if file.is_empty() { "log" } else { &file },
+            line,
+            column,
+            diagnostic.message
+        );
+        let path = if file.is_empty() {
+            active_path(state)
+        } else {
+            let candidate = PathBuf::from(&file);
+            if candidate.is_absolute() || candidate.is_file() {
+                Some(candidate)
+            } else {
+                active_path(state)
+                    .and_then(|active| active.parent().map(|parent| parent.join(&file)))
+            }
+        };
+        let row: Element<'_, Msg> = if let Some(path) = path {
+            mouse_area(
+                container(
+                    text(label)
+                        .size(10)
+                        .font(Font::MONOSPACE)
+                        .width(Length::Fill),
+                )
+                .padding(Padding::from([2.0, 8.0]))
+                .width(Length::Fill),
+            )
+            .on_press(Msg::DiagnosticOpen(path, line, column))
+            .into()
+        } else {
+            container(text(label).size(10).font(Font::MONOSPACE))
+                .padding(Padding::from([2.0, 8.0]))
+                .into()
+        };
+        diagnostics = diagnostics.push(row);
+    }
     column![
         buttons,
+        diagnostics,
         scrollable(text(output).size(11).font(Font::MONOSPACE))
             .height(Length::Fill)
             .width(Length::Fill),
@@ -2553,9 +2671,19 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
             return text("Nessun documento attivo").size(12).into();
         };
         if let Some(preview) = state.pdf_previews.get(&tab) {
+            let controls = row![
+                setting_button("◀", Msg::PdfPage(-1)),
+                text(format!("pagina {} di {}", preview.page + 1, preview.pages)).size(10),
+                setting_button("▶", Msg::PdfPage(1)),
+                setting_button("−", Msg::PdfZoom(-0.25)),
+                text(format!("{:.2}x", preview.zoom)).size(10),
+                setting_button("+", Msg::PdfZoom(0.25)),
+                text("scorri per esplorare").size(10),
+            ]
+            .spacing(6)
+            .padding(Padding::from([2.0, 8.0]));
             return column![
-                container(text("PDF · pagina 1 · scorri per esplorare").size(10))
-                    .padding(Padding::from([2.0, 8.0])),
+                controls,
                 scrollable(
                     image(preview.handle.clone())
                         .content_fit(iced::ContentFit::Contain)

@@ -3,7 +3,7 @@
 > Aggiornato: **2026-12-10** — checkpoint pannelli/sessione/plugin.
 > Fonte di verità: `docs/stato.md`, `docs/ledger.toml`, `docs/decisioni.md`.
 > Ultima verifica: Rust workspace verde (escluso binario desktop), Python
-> **1767 nativo / 991 fallback**, ledger **46 voci / 0 errori**.
+> **1767 nativo / 991 fallback**, ledger **47 voci / 0 errori**.
 
 ## Fatto
 
@@ -29,6 +29,7 @@
 - [x] Outline di progetto con inclusi e apertura del file giusto.
 - [x] Clipboard Ctrl+C/X/V e cronologia appunti.
 - [x] Plugin Rust Git, Hex, Compare e Formatter.
+- [x] PDF viewer con pagine e zoom; diagnostiche di build cliccabili.
 - [x] Impostazioni TOML collegate alla UI, tema chiaro/scuro, metriche editor.
 - [x] Sessione versionata con tab/cursori/pannelli, backup atomico, modale di
       chiusura globale.
@@ -54,7 +55,7 @@
 - [ ] Dock/resize col mouse; albero di progetto con inclusi.
 - [ ] Filtri di Find in Files (glob, esclusi) e sostituzione per file.
 - [x] Renderer Markdown/PDF nel preview.
-- [ ] Zoom e navigazione pagine nel preview PDF; SyncTeX.
+- [ ] SyncTeX (avanti/indietro sorgente↔PDF).
 
 ### 3. Impostazioni e sessione
 - [x] Collegare `oxi-config` alla UI (tema, font, tab width, numeri di riga).
