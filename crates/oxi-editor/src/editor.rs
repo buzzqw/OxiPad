@@ -1898,7 +1898,7 @@ impl Editor {
         if self.buffer.apply(vec![edit]).is_err() {
             return false;
         }
-        self.refresh();
+        self.refresh_from(start);
         self.revision += 1;
         self.goal_column = None;
         self.selection = Selection::caret(ByteOffset((start + text.len()) as u64));
@@ -1915,8 +1915,7 @@ impl Editor {
     // ----- geometria del testo --------------------------------------------
 
     fn refresh(&mut self) {
-        #[cfg(feature = "highlight")]
-        self.highlighter.borrow_mut().invalidate();
+        self.refresh_highlighter(None);
         self.text = self.buffer.text();
         self.line_starts.clear();
         self.line_starts.push(0);
@@ -1930,6 +1929,37 @@ impl Editor {
         self.wrap_dirty.set(true);
         // Gli intervalli piegati sono validi finché il testo non cambia.
         self.folded.clear();
+    }
+
+    /// Come [`Self::refresh`], ma conserva gli stati di evidenziazione
+    /// precedenti all'edit (il testo prima di `offset` non è cambiato).
+    fn refresh_from(&mut self, offset: usize) {
+        self.refresh_highlighter(Some(offset));
+        self.text = self.buffer.text();
+        self.line_starts.clear();
+        self.line_starts.push(0);
+        self.line_starts.extend(
+            self.text
+                .bytes()
+                .enumerate()
+                .filter(|&(_, byte)| byte == b'\n')
+                .map(|(index, _)| index + 1),
+        );
+        self.wrap_dirty.set(true);
+    }
+
+    fn refresh_highlighter(&mut self, offset: Option<usize>) {
+        #[cfg(feature = "highlight")]
+        {
+            let mut highlighter = self.highlighter.borrow_mut();
+            if let Some(offset) = offset {
+                highlighter.invalidate_from(offset);
+            } else {
+                highlighter.invalidate();
+            }
+        }
+        #[cfg(not(feature = "highlight"))]
+        let _ = offset;
     }
 
     fn selected_range(&self) -> (usize, usize) {
