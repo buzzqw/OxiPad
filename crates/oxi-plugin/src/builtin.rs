@@ -522,6 +522,154 @@ impl BuiltinPlugin for FormatterPlugin {
     }
 }
 
+/// Client REST minimale: GET dell'URL nella selezione.
+pub struct RestPlugin {
+    manifest: Manifest,
+}
+
+impl Default for RestPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RestPlugin {
+    pub fn new() -> Self {
+        Self {
+            manifest: Manifest::builtin(
+                "oxipad.rest",
+                "REST client",
+                vec![PluginCommand {
+                    id: "get".to_string(),
+                    title: "GET dell'URL selezionato".to_string(),
+                    description: "Risposta HTTP nel pannello".to_string(),
+                    takes_selection: true,
+                }],
+                vec![Capability::Net],
+            ),
+        }
+    }
+}
+
+impl BuiltinPlugin for RestPlugin {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
+        if command != "get" {
+            return Err(PluginError::Protocol(format!(
+                "comando sconosciuto: {command}"
+            )));
+        }
+        let url = text_arg(args)?.trim();
+        let response = oxi_http::get(url, std::time::Duration::from_secs(20))
+            .map_err(|error| PluginError::Protocol(error.to_string()))?;
+        let mut output = format!(
+            "HTTP {} · {}\n\n{}",
+            response.status, response.content_type, response.body
+        );
+        if response.truncated {
+            output.push_str("\n[risposta troncata a 2 MiB]");
+        }
+        Ok(json!({ "output": output }))
+    }
+}
+
+/// Ricerca Wikipedia (API MediaWiki) sul testo selezionato.
+pub struct WebSearchPlugin {
+    manifest: Manifest,
+}
+
+impl Default for WebSearchPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WebSearchPlugin {
+    pub fn new() -> Self {
+        Self {
+            manifest: Manifest::builtin(
+                "oxipad.websearch",
+                "Web search",
+                vec![PluginCommand {
+                    id: "wikipedia".to_string(),
+                    title: "Cerca su Wikipedia".to_string(),
+                    description: "Prime voci per la selezione".to_string(),
+                    takes_selection: true,
+                }],
+                vec![Capability::Net],
+            ),
+        }
+    }
+}
+
+fn strip_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_tag = false;
+    for character in input.chars() {
+        match character {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(character),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn parse_wikipedia(body: &str) -> Result<String, PluginError> {
+    let value: Value = serde_json::from_str(body)
+        .map_err(|error| PluginError::Protocol(format!("JSON Wikipedia: {error}")))?;
+    let Some(items) = value
+        .get("query")
+        .and_then(|query| query.get("search"))
+        .and_then(Value::as_array)
+    else {
+        return Ok("Nessun risultato".to_string());
+    };
+    if items.is_empty() {
+        return Ok("Nessun risultato".to_string());
+    }
+    let mut out = String::new();
+    for item in items.iter().take(10) {
+        let title = item.get("title").and_then(Value::as_str).unwrap_or("");
+        let snippet = item
+            .get("snippet")
+            .and_then(Value::as_str)
+            .map(strip_html)
+            .unwrap_or_default();
+        out.push_str(&format!("• {title}\n  {snippet}\n\n"));
+    }
+    Ok(out)
+}
+
+impl BuiltinPlugin for WebSearchPlugin {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
+        if command != "wikipedia" {
+            return Err(PluginError::Protocol(format!(
+                "comando sconosciuto: {command}"
+            )));
+        }
+        let query = text_arg(args)?.trim();
+        if query.is_empty() {
+            return Err(PluginError::Protocol("query vuota".into()));
+        }
+        let url = format!(
+            "https://it.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&format=json&utf8=1",
+            oxi_http::encode_query(query)
+        );
+        let response = oxi_http::get(&url, std::time::Duration::from_secs(20))
+            .map_err(|error| PluginError::Protocol(error.to_string()))?;
+        Ok(json!({ "output": parse_wikipedia(&response.body)? }))
+    }
+}
+
 /// Registro dei plugin integrati.
 pub struct BuiltinRegistry {
     plugins: Vec<Box<dyn BuiltinPlugin>>,
@@ -543,6 +691,8 @@ impl BuiltinRegistry {
                 Box::new(HexPlugin::new()),
                 Box::new(ComparePlugin::new()),
                 Box::new(FormatterPlugin::new()),
+                Box::new(RestPlugin::new()),
+                Box::new(WebSearchPlugin::new()),
             ],
         }
     }
@@ -662,6 +812,15 @@ mod tests {
     }
 
     #[test]
+    fn wikipedia_json_is_rendered() {
+        let body = r#"{"query":{"search":[{"title":"LaTeX","snippet":"<span class=\"searchmatch\">LaTeX</span> è un sistema"}]}}"#;
+        let output = parse_wikipedia(body).unwrap();
+        assert!(output.contains("LaTeX"));
+        assert!(output.contains("è un sistema"));
+        assert!(!output.contains("<span"));
+    }
+
+    #[test]
     fn formatter_manifest_requires_process_capability() {
         let plugin = FormatterPlugin::new();
         assert!(plugin.manifest().can(Capability::Process));
@@ -677,6 +836,8 @@ mod tests {
         assert!(registry.find("oxipad.hex").is_some());
         assert!(registry.find("oxipad.compare").is_some());
         assert!(registry.find("oxipad.formatter").is_some());
+        assert!(registry.find("oxipad.rest").is_some());
+        assert!(registry.find("oxipad.websearch").is_some());
         assert!(
             registry
                 .find("oxipad.encrypt")

@@ -604,3 +604,27 @@ requirements = ["C1"]
 tests = ["crates/oxi-desktop/src/main.rs"]
 divergences = []
 notes = "Albero ricorsivo con espansione/collasso, profondità massima 6, skip di .git/target/node_modules/venv; click su file apre, '..' cambia radice. Verificato espandendo crates/ nel repo."
+
+[[feature]]
+id = "plugin.rest"
+title = "Plugin REST client in Rust"
+area = "plugin"
+source = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-http/src/lib.rs"]
+crate = "oxi-plugin"
+state = "port"
+requirements = ["C1", "S1"]
+tests = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-http/src/lib.rs"]
+divergences = []
+notes = "GET esplicito dell'URL selezionato, solo http/https, timeout 20 s, corpo massimo 2 MiB; risposta nel pannello Plugins. Test HTTP locale senza rete esterna."
+
+[[feature]]
+id = "plugin.websearch"
+title = "Plugin ricerca Wikipedia in Rust"
+area = "plugin"
+source = ["crates/oxi-plugin/src/builtin.rs"]
+crate = "oxi-plugin"
+state = "port"
+requirements = ["C1", "S1"]
+tests = ["crates/oxi-plugin/src/builtin.rs"]
+divergences = []
+notes = "API MediaWiki it.wikipedia, massimo 10 risultati, snippet HTML ripulito. Parsing testato con JSON reale; nessuna richiesta di rete nei test."

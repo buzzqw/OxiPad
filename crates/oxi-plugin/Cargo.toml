@@ -17,4 +17,5 @@ ring = "0.17"
 base64 = "0.22"
 oxi-crypto = { path = "../oxi-crypto" }
 oxi-build = { path = "../oxi-build" }
+oxi-http = { path = "../oxi-http" }
 similar = "2.7"

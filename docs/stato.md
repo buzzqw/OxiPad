@@ -64,6 +64,7 @@ Ultimo lavoro completato e pushato:
 | Buffer non salvati | `oxi-session` | contenuto in sessione, ripristino con dirty |
 | Dock resize | desktop | splitter mouse, dimensioni persistite |
 | Albero file | desktop | espansione cartelle, skip diritti di build |
+| Plugin REST/Web | `oxi-http` + `oxi-plugin` | GET e Wikipedia, net su azione esplicita |
 | Buffer Rust | `oxi-text` | piece table, offset, undo, 10k cursori <16 ms |
 | Encoding Rust | `oxi-encoding` | BOM/UTF-8/chardetng, encode con BOM |
 | Config TOML | `oxi-config` | schema 1 + import QSettings |
@@ -822,3 +823,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | PDF viewer completo: conteggio pagine, navigazione e zoom con rendering per pagina; diagnostiche di build cliccabili dal log. |
 | 2026-12-10 | Buffer non salvati persistiti nella sessione (contenuto, cursore, path) e ripristinati come dirty; splitter mouse per sidebar e pannello inferiore con dimensioni salvate. |
 | 2026-12-10 | File browser ad albero espandibile; PDF viewer con pagine/zoom; diagnostiche build cliccabili. |
+| 2026-12-10 | `oxi-http` (ureq) e plugin REST GET / Wikipedia: solo http(s), timeout, cap 2 MiB, capability `net`, azione esplicita. |
