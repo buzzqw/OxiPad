@@ -31,7 +31,10 @@ pub mod manifest;
 pub mod runtime;
 pub mod signature;
 
-pub use builtin::{BuiltinPlugin, BuiltinRegistry, EncryptPlugin, TextToolsPlugin};
+pub use builtin::{
+    BuiltinPlugin, BuiltinRegistry, ComparePlugin, EncryptPlugin, FormatterPlugin, GitPlugin,
+    HexPlugin, TextToolsPlugin,
+};
 pub use manifest::{API_VERSION, Capability, Manifest, PluginCommand, PluginPanel, SCHEMA_VERSION};
 pub use runtime::{HostLimits, PluginCall, PluginRuntime};
 pub use signature::{PluginBundle, Verifier};

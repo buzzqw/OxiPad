@@ -3,7 +3,7 @@
 > Aggiornato: **2026-12-10** — checkpoint pannelli/sessione/plugin.
 > Fonte di verità: `docs/stato.md`, `docs/ledger.toml`, `docs/decisioni.md`.
 > Ultima verifica: Rust workspace verde (escluso binario desktop), Python
-> **1767 nativo / 991 fallback**, ledger **39 voci / 0 errori**.
+> **1767 nativo / 991 fallback**, ledger **46 voci / 0 errori**.
 
 ## Fatto
 
@@ -25,7 +25,10 @@
       restano come ponte temporaneo.
 - [x] Pannelli: file browser, outline LaTeX, build, terminale, preview.
 - [x] Preview Markdown nativo e PDF con `oxi-pdf` (hayro, puro Rust).
-- [x] Find in Files nel pannello laterale, con apertura alla riga.
+- [x] Find in Files nel pannello laterale, con apertura alla riga e replace globale.
+- [x] Outline di progetto con inclusi e apertura del file giusto.
+- [x] Clipboard Ctrl+C/X/V e cronologia appunti.
+- [x] Plugin Rust Git, Hex, Compare e Formatter.
 - [x] Impostazioni TOML collegate alla UI, tema chiaro/scuro, metriche editor.
 - [x] Sessione versionata con tab/cursori/pannelli, backup atomico, modale di
       chiusura globale.
@@ -49,7 +52,7 @@
 - [x] Terminale e preview come pannelli separati.
 - [x] Layout con sidebar e pannello inferiore persistente.
 - [ ] Dock/resize col mouse; albero di progetto con inclusi.
-- [ ] Sostituzione globale e filtri di Find in Files (oggi solo ricerca).
+- [ ] Filtri di Find in Files (glob, esclusi) e sostituzione per file.
 - [x] Renderer Markdown/PDF nel preview.
 - [ ] Zoom e navigazione pagine nel preview PDF; SyncTeX.
 
@@ -65,8 +68,9 @@
 - [x] Firma obbligatoria Ed25519 e test negativi (firma alterata, rete).
 - [x] Primi plugin integrati Rust dietro la stessa interfaccia.
 - [x] Pannello Plugins con comandi su selezione e prompt password.
-- [ ] Portare i restanti plugin 2.3.0: AI, database, FTP, Git, PDF,
-      spreadsheet, hex viewer, compare, formatter, LSP/LanguageTool.
+- [ ] Portare i restanti plugin 2.3.0: AI, database, FTP, PDF viewer completo,
+      spreadsheet, LSP/LanguageTool, REST, richtext, websearch.
+- [x] Git, hex viewer, compare, formatter, text tools, encrypt.
 - [ ] API ABI 2 per fs/net/process con sandbox dei path e rete off.
 - [ ] Pannelli plugin dichiarativi (widget, non pixel).
 

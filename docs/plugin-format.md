@@ -99,6 +99,10 @@ Sono Rust puro e usano la stessa interfaccia (`oxi_plugin::BuiltinPlugin`):
   minuscolo, Base64 encode/decode.
 - **Encrypt** (`oxipad.encrypt`): cifra/decifra la selezione con le buste AEAD
   della 2.3.0 (`oxi-crypto`).
+- **Git** (`oxipad.git`): status, branch, log e diff in sola lettura.
+- **Hex viewer** (`oxipad.hex`): dump e decodifica esadecimale.
+- **Compare** (`oxipad.compare`): diff unificato con gli appunti.
+- **Formatter** (`oxipad.formatter`): rustfmt, black, prettier.
 
 I restanti plugin della 2.3.0 (AI, database, FTP, Git, PDF, spreadsheet, ...)
 vanno portati uno alla volta: il contratto è questo, non un'API Qt.

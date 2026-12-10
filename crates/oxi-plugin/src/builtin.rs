@@ -1,9 +1,11 @@
 //! Plugin integrati in Rust, dietro la stessa interfaccia di quelli esterni.
 
+use std::path::PathBuf;
+
 use serde_json::{Value, json};
 
 use crate::PluginError;
-use crate::manifest::{Manifest, PluginCommand};
+use crate::manifest::{Capability, Manifest, PluginCommand};
 
 /// Interfaccia comune ai plugin integrati.
 pub trait BuiltinPlugin: Send + Sync {
@@ -167,6 +169,359 @@ impl BuiltinPlugin for EncryptPlugin {
     }
 }
 
+/// Git: comandi di sola lettura sul repository del documento attivo.
+pub struct GitPlugin {
+    manifest: Manifest,
+}
+
+impl Default for GitPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GitPlugin {
+    pub fn new() -> Self {
+        let command = |id: &str, title: &str| PluginCommand {
+            id: id.to_string(),
+            title: title.to_string(),
+            description: "Comando git in sola lettura".to_string(),
+            takes_selection: false,
+        };
+        Self {
+            manifest: Manifest::builtin(
+                "oxipad.git",
+                "Git",
+                vec![
+                    command("status", "Stato repository"),
+                    command("branch", "Branch corrente"),
+                    command("log", "Ultimi commit"),
+                    command("diff", "Diff non committato"),
+                ],
+                vec![Capability::Process],
+            ),
+        }
+    }
+}
+
+fn directory_arg(args: &Value) -> Result<PathBuf, PluginError> {
+    args.get("directory")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .ok_or_else(|| PluginError::Protocol("argomento `directory` mancante".into()))
+}
+
+impl BuiltinPlugin for GitPlugin {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
+        use oxi_build::process;
+        let directory = directory_arg(args)?;
+        let (git_args, timeout) = match command {
+            "status" => (vec!["status".to_string(), "--short".to_string()], 20),
+            "branch" => (vec!["branch".to_string(), "--show-current".to_string()], 10),
+            "log" => (
+                vec![
+                    "log".to_string(),
+                    "-n".to_string(),
+                    "20".to_string(),
+                    "--oneline".to_string(),
+                ],
+                20,
+            ),
+            "diff" => (vec!["diff".to_string(), "--".to_string()], 30),
+            other => {
+                return Err(PluginError::Protocol(format!(
+                    "comando sconosciuto: {other}"
+                )));
+            }
+        };
+        let output = process::run(
+            "git",
+            &git_args,
+            Some(&directory),
+            std::time::Duration::from_secs(timeout),
+        )
+        .map_err(|error| PluginError::Protocol(format!("git: {error}")))?;
+        let text = output.combined();
+        let text = if text.trim().is_empty() {
+            if output.success() {
+                "(nessun output)".to_string()
+            } else {
+                format!("git {:?}: uscita {:?}", git_args, output.status)
+            }
+        } else {
+            text
+        };
+        Ok(json!({ "output": text }))
+    }
+}
+
+/// Hex viewer: dump/decodifica della selezione.
+pub struct HexPlugin {
+    manifest: Manifest,
+}
+
+impl Default for HexPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HexPlugin {
+    pub fn new() -> Self {
+        let command = |id: &str, title: &str, selection: bool| PluginCommand {
+            id: id.to_string(),
+            title: title.to_string(),
+            description: String::new(),
+            takes_selection: selection,
+        };
+        Self {
+            manifest: Manifest::builtin(
+                "oxipad.hex",
+                "Hex viewer",
+                vec![
+                    command("hex_dump", "Dump esadecimale", true),
+                    command("hex_decode", "Decodifica esadecimale", true),
+                ],
+                vec![],
+            ),
+        }
+    }
+}
+
+impl BuiltinPlugin for HexPlugin {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
+        let text = text_arg(args)?;
+        match command {
+            "hex_dump" => {
+                let mut out = String::new();
+                for (line, chunk) in text.as_bytes().chunks(16).enumerate() {
+                    out.push_str(&format!("{:08x}  ", line * 16));
+                    for byte in chunk {
+                        out.push_str(&format!("{byte:02x} "));
+                    }
+                    for _ in chunk.len()..16 {
+                        out.push_str("   ");
+                    }
+                    out.push_str(" |");
+                    for byte in chunk {
+                        out.push(if byte.is_ascii_graphic() || *byte == b' ' {
+                            *byte as char
+                        } else {
+                            '.'
+                        });
+                    }
+                    out.push_str("|\n");
+                }
+                Ok(json!({ "output": out }))
+            }
+            "hex_decode" => {
+                let digits: Vec<u8> = text
+                    .chars()
+                    .filter(|c| c.is_ascii_hexdigit())
+                    .map(|c| c as u8)
+                    .collect();
+                if !digits.len().is_multiple_of(2) {
+                    return Err(PluginError::Protocol(
+                        "numero dispari di cifre esadecimali".into(),
+                    ));
+                }
+                let mut bytes = Vec::with_capacity(digits.len() / 2);
+                for pair in digits.as_chunks::<2>().0 {
+                    let parse = |c: u8| {
+                        (c as char)
+                            .to_digit(16)
+                            .map(|value| value as u8)
+                            .ok_or_else(|| {
+                                PluginError::Protocol("cifra esadecimale non valida".into())
+                            })
+                    };
+                    bytes.push(parse(pair[0])? * 16 + parse(pair[1])?);
+                }
+                let decoded = String::from_utf8(bytes)
+                    .map_err(|_| PluginError::Protocol("i byte non sono UTF-8".into()))?;
+                Ok(json!({ "replacement": decoded }))
+            }
+            other => Err(PluginError::Protocol(format!(
+                "comando sconosciuto: {other}"
+            ))),
+        }
+    }
+}
+
+/// Confronto tra la selezione e un secondo testo (per esempio gli appunti).
+pub struct ComparePlugin {
+    manifest: Manifest,
+}
+
+impl Default for ComparePlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ComparePlugin {
+    pub fn new() -> Self {
+        Self {
+            manifest: Manifest::builtin(
+                "oxipad.compare",
+                "Compare",
+                vec![PluginCommand {
+                    id: "diff".to_string(),
+                    title: "Diff con gli appunti".to_string(),
+                    description: "Confronto unificato".to_string(),
+                    takes_selection: true,
+                }],
+                vec![],
+            ),
+        }
+    }
+}
+
+impl BuiltinPlugin for ComparePlugin {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
+        if command != "diff" {
+            return Err(PluginError::Protocol(format!(
+                "comando sconosciuto: {command}"
+            )));
+        }
+        let left = text_arg(args)?;
+        let right = args
+            .get("other")
+            .and_then(Value::as_str)
+            .ok_or_else(|| PluginError::Protocol("argomento `other` mancante".into()))?;
+        let diff = similar::TextDiff::from_lines(left, right);
+        let text = diff
+            .unified_diff()
+            .context_radius(3)
+            .header("selezione", "appunti")
+            .to_string();
+        Ok(json!({ "output": text }))
+    }
+}
+
+/// Formattazione del codice con gli strumenti esterni installati.
+pub struct FormatterPlugin {
+    manifest: Manifest,
+}
+
+impl Default for FormatterPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FormatterPlugin {
+    pub fn new() -> Self {
+        let command = |id: &str, title: &str| PluginCommand {
+            id: id.to_string(),
+            title: title.to_string(),
+            description: String::new(),
+            takes_selection: true,
+        };
+        Self {
+            manifest: Manifest::builtin(
+                "oxipad.formatter",
+                "Code formatter",
+                vec![
+                    command("rustfmt", "Formatta con rustfmt"),
+                    command("black", "Formatta con black"),
+                    command("prettier", "Formatta con prettier"),
+                ],
+                vec![Capability::Process],
+            ),
+        }
+    }
+}
+
+impl BuiltinPlugin for FormatterPlugin {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
+        use oxi_build::process;
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+        let text = text_arg(args)?;
+        let original = args
+            .get("path")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("selezione.rs"));
+        let extension = original
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("rs");
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos());
+        let temporary = std::env::temp_dir().join(format!(
+            "oxi-format-{}-{stamp}.{extension}",
+            std::process::id()
+        ));
+        std::fs::write(&temporary, text)
+            .map_err(|error| PluginError::Protocol(format!("file temporaneo: {error}")))?;
+        let (program, arguments) = match command {
+            "rustfmt" => (
+                "rustfmt",
+                vec![
+                    "--edition".to_string(),
+                    "2024".to_string(),
+                    "--emit".to_string(),
+                    "stdout".to_string(),
+                    temporary.display().to_string(),
+                ],
+            ),
+            "black" => (
+                "black",
+                vec!["-q".to_string(), temporary.display().to_string()],
+            ),
+            "prettier" => ("prettier", vec![temporary.display().to_string()]),
+            other => {
+                let _ = std::fs::remove_file(&temporary);
+                return Err(PluginError::Protocol(format!(
+                    "comando sconosciuto: {other}"
+                )));
+            }
+        };
+        let result = process::run(program, &arguments, None, Duration::from_secs(30));
+        let replacement = match result {
+            Ok(output) if output.success() => {
+                if command == "black" {
+                    std::fs::read_to_string(&temporary).unwrap_or_default()
+                } else {
+                    output.stdout
+                }
+            }
+            Ok(output) => {
+                let _ = std::fs::remove_file(&temporary);
+                return Err(PluginError::Protocol(format!(
+                    "{program}: {}",
+                    output.combined().trim()
+                )));
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(&temporary);
+                return Err(PluginError::Protocol(format!("{program}: {error}")));
+            }
+        };
+        let _ = std::fs::remove_file(&temporary);
+        Ok(json!({ "replacement": replacement }))
+    }
+}
+
 /// Registro dei plugin integrati.
 pub struct BuiltinRegistry {
     plugins: Vec<Box<dyn BuiltinPlugin>>,
@@ -184,6 +539,10 @@ impl BuiltinRegistry {
             plugins: vec![
                 Box::new(TextToolsPlugin::new()),
                 Box::new(EncryptPlugin::new()),
+                Box::new(GitPlugin::new()),
+                Box::new(HexPlugin::new()),
+                Box::new(ComparePlugin::new()),
+                Box::new(FormatterPlugin::new()),
             ],
         }
     }
@@ -262,10 +621,62 @@ mod tests {
     }
 
     #[test]
+    fn compare_returns_a_unified_diff() {
+        let plugin = ComparePlugin::new();
+        let value = plugin
+            .call("diff", &json!({"text": "a\nb\n", "other": "a\nc\n"}))
+            .unwrap();
+        let output = value["output"].as_str().unwrap();
+        assert!(output.contains("-b"));
+        assert!(output.contains("+c"));
+    }
+
+    #[test]
+    fn git_status_reads_a_repository() {
+        let dir = std::env::temp_dir().join(format!(
+            "oxi-git-plugin-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let init = std::process::Command::new("git")
+            .arg("init")
+            .arg("-q")
+            .current_dir(&dir)
+            .status();
+        if init.map(|status| !status.success()).unwrap_or(true) {
+            std::fs::remove_dir_all(dir).ok();
+            return;
+        }
+        std::fs::write(dir.join("nuovo.txt"), "ciao\n").unwrap();
+        let plugin = GitPlugin::new();
+        let value = plugin
+            .call("status", &json!({"directory": dir.display().to_string()}))
+            .unwrap();
+        let output = value["output"].as_str().unwrap();
+        assert!(output.contains("nuovo.txt"), "{output}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn formatter_manifest_requires_process_capability() {
+        let plugin = FormatterPlugin::new();
+        assert!(plugin.manifest().can(Capability::Process));
+        assert_eq!(plugin.manifest().commands.len(), 3);
+    }
+
+    #[test]
     fn registry_exposes_builtin_manifests() {
         let registry = BuiltinRegistry::new();
         assert!(registry.find("oxipad.text").is_some());
         assert!(registry.find("oxipad.encrypt").is_some());
+        assert!(registry.find("oxipad.git").is_some());
+        assert!(registry.find("oxipad.hex").is_some());
+        assert!(registry.find("oxipad.compare").is_some());
+        assert!(registry.find("oxipad.formatter").is_some());
         assert!(
             registry
                 .find("oxipad.encrypt")

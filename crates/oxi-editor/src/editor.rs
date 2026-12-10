@@ -178,6 +178,7 @@ pub struct Editor {
     revision: u64,
     read_only: bool,
     show_line_numbers: bool,
+    keyboard_enabled: bool,
     #[cfg(feature = "highlight")]
     highlighter: RefCell<Highlighter>,
 }
@@ -214,6 +215,7 @@ impl Editor {
             revision: 0,
             read_only: false,
             show_line_numbers: true,
+            keyboard_enabled: true,
             #[cfg(feature = "highlight")]
             highlighter: RefCell::new(Highlighter::new(HighlightMode::Plain)),
         };
@@ -287,6 +289,16 @@ impl Editor {
 
     pub fn is_read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Abilita/disabilita l'input da tastiera (il canvas resta attivo per
+    /// mouse e selezione). Serve quando un campo di testo esterno ha il fuoco.
+    pub fn set_keyboard_enabled(&mut self, enabled: bool) {
+        self.keyboard_enabled = enabled;
+    }
+
+    pub fn keyboard_enabled(&self) -> bool {
+        self.keyboard_enabled
     }
 
     pub fn set_show_line_numbers(&mut self, show: bool) {
@@ -390,6 +402,9 @@ impl Editor {
             }
             Message::Scroll { lines } => self.scroll(lines),
             Message::Key(input) => {
+                if !self.keyboard_enabled {
+                    return false;
+                }
                 let changed = self.key(input);
                 self.ensure_cursor_visible();
                 changed

@@ -314,3 +314,28 @@ fn file_utf8_multibyte_aperto_e_modificato() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn keyboard_gate_blocks_typing_until_reenabled() {
+    let mut editor = Editor::from_text("abc\n");
+    editor.set_keyboard_enabled(false);
+    let revision = editor.revision();
+    assert!(!editor.handle(crate::Message::Key(crate::KeyInput::text("x"))));
+    assert_eq!(editor.text(), "abc\n");
+    assert_eq!(editor.revision(), revision);
+    editor.set_keyboard_enabled(true);
+    assert!(editor.handle(crate::Message::Key(crate::KeyInput::text("x"))));
+    assert_eq!(editor.text(), "xabc\n");
+}
+
+#[test]
+fn moving_the_cursor_does_not_change_the_revision() {
+    let mut editor = Editor::from_text("abc\ndef\n");
+    let revision = editor.revision();
+    assert!(editor.handle(crate::Message::Click {
+        line: 1,
+        column: 2,
+        extend: false,
+    }));
+    assert_eq!(editor.revision(), revision);
+}

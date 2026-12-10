@@ -23,7 +23,9 @@ use iced::{Background, Border, Color, Element, Font, Length, Padding, Task, Them
 use oxi_build::process::{self, ProcessOutput};
 use oxi_editor::{Editor, HighlightMode, Message as EditorMsg, Palette, Selection};
 use oxi_latex::index::{IndexedSource, LatexIndex};
+use oxi_latex_project::{collect_included_files, resolve_project_root};
 use oxi_plugin::{BuiltinRegistry, PluginBundle, PluginRuntime, Verifier};
+use oxi_regex::python_compat::{Flags as RegexFlags, sub as regex_sub};
 use oxi_search::{WalkOptions, Walker, search_text};
 use oxi_session::{Panels, WORKSPACE_SCHEMA, Workspace, WorkspaceTab};
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
@@ -48,6 +50,7 @@ const FIND_INPUT: &str = "oxi-find-input";
 const TERMINAL_INPUT: &str = "oxi-terminal-input";
 const PASSWORD_INPUT: &str = "oxi-plugin-password";
 const SEARCH_INPUT: &str = "oxi-search-input";
+const SEARCH_REPLACE_INPUT: &str = "oxi-search-replace-input";
 
 #[derive(Debug, Clone, Copy)]
 struct Chrome {
@@ -137,6 +140,7 @@ struct OutlineItem {
     level: u8,
     name: String,
     line: u64,
+    file: PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -206,7 +210,7 @@ enum Msg {
     FileBrowserUp,
     FileBrowserOpen(PathBuf),
     FileBrowserRefresh,
-    OutlineGoto(u64),
+    OutlineGoto(PathBuf, u64),
     BuildStart,
     BuildDone(Result<ProcessOutput, String>),
     TerminalInput(String),
@@ -218,10 +222,19 @@ enum Msg {
     SearchRun,
     SearchDone(Result<Vec<SearchHit>, String>),
     SearchOpen(PathBuf, u64),
+    SearchReplaceInput(String),
+    SearchReplaceToggle,
+    SearchReplaceAsk,
+    SearchReplaceConfirm,
+    SearchReplaceCancel,
+    SearchReplaceDone(Result<(usize, usize, usize), String>),
+    Paste(Option<String>),
+    ClipboardUse(usize),
     RunPlugin(String, String),
     PluginPassword(String),
     PluginPasswordSubmit,
     PluginPasswordCancel,
+    CompareClipboard(Option<String>),
     RequestClose(iced::window::Id),
     ConfirmWindowClose,
     CancelWindowClose,
@@ -271,6 +284,10 @@ struct State {
     search_results: Vec<SearchHit>,
     search_running: bool,
     search_note: String,
+    clipboard_history: Vec<String>,
+    search_replace: String,
+    search_replace_open: bool,
+    confirm_replace: bool,
     build_output: String,
     build_running: bool,
     terminal_input: String,
@@ -281,7 +298,9 @@ struct State {
     plugin_note: String,
     plugin_output: String,
     pending_plugin: Option<PendingPlugin>,
+    pending_compare: Option<(String, String)>,
     plugin_password: String,
+    editor_keyboard: bool,
     pending_window_close: Option<iced::window::Id>,
     pending_quit: bool,
 }
@@ -357,6 +376,10 @@ impl State {
             search_results: Vec::new(),
             search_running: false,
             search_note: String::new(),
+            clipboard_history: Vec::new(),
+            search_replace: String::new(),
+            search_replace_open: false,
+            confirm_replace: false,
             build_output: String::new(),
             build_running: false,
             terminal_input: String::new(),
@@ -367,7 +390,9 @@ impl State {
             plugin_note: String::new(),
             plugin_output: String::new(),
             pending_plugin: None,
+            pending_compare: None,
             plugin_password: String::new(),
+            editor_keyboard: true,
             pending_window_close: None,
             pending_quit: false,
             icon_handles: icons::ENTRIES
@@ -544,6 +569,59 @@ impl State {
             .ok_or_else(|| "il plugin non ha restituito `replacement`".to_string())
     }
 
+    fn remember_clipboard(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.clipboard_history.retain(|entry| entry != text);
+        self.clipboard_history.insert(0, text.to_string());
+        self.clipboard_history.truncate(30);
+    }
+
+    fn copy_selection(&mut self, cut: bool) -> Task<Msg> {
+        let Some(tab) = self.active() else {
+            return Task::none();
+        };
+        let text = self
+            .documents
+            .get(&tab)
+            .map(|editor| editor.selected_text().to_string())
+            .unwrap_or_default();
+        if text.is_empty() {
+            self.status = "Nessuna selezione".to_string();
+            return Task::none();
+        }
+        self.remember_clipboard(&text);
+        if cut
+            && let Some(editor) = self.documents.get_mut(&tab)
+            && editor.insert("")
+        {
+            self.doc_stats
+                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+            self.model.apply(Command::SetModified {
+                tab,
+                modified: true,
+            });
+        }
+        iced::clipboard::write(text)
+    }
+
+    fn paste_clipboard(&mut self, text: &str) {
+        self.remember_clipboard(text);
+        let Some(tab) = self.active() else { return };
+        let Some(editor) = self.documents.get_mut(&tab) else {
+            return;
+        };
+        if editor.insert(text) {
+            self.doc_stats
+                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+            self.model.apply(Command::SetModified {
+                tab,
+                modified: true,
+            });
+        }
+    }
+
     fn replace_active_selection(&mut self, replacement: &str) -> Result<(), String> {
         let Some(tab) = self.active() else {
             return Err("nessun documento attivo".to_string());
@@ -643,8 +721,38 @@ impl State {
             .iter()
             .find(|entry| entry.id == tab)
             .and_then(|entry| entry.path.clone());
-        let source = IndexedSource::new(path.clone(), editor.text().to_string());
-        let index = LatexIndex::build(vec![source], path);
+        let text = editor.text().to_string();
+        let mut sources = Vec::new();
+        if let Some(path) = &path {
+            let root = resolve_project_root(path, Some(&text));
+            let mut files = collect_included_files(&root, 8);
+            if files.is_empty() {
+                files.push(path.clone());
+            }
+            let mut seen = HashSet::new();
+            for file in files {
+                let Ok(canonical) = file.canonicalize() else {
+                    continue;
+                };
+                if !seen.insert(canonical) {
+                    continue;
+                }
+                let is_current = file
+                    .canonicalize()
+                    .ok()
+                    .zip(path.canonicalize().ok())
+                    .is_some_and(|(a, b)| a == b);
+                let content = if is_current {
+                    text.clone()
+                } else {
+                    fs::read_to_string(&file).unwrap_or_default()
+                };
+                sources.push(IndexedSource::new(Some(file), content));
+            }
+        } else {
+            sources.push(IndexedSource::new(None, text));
+        }
+        let index = LatexIndex::build(sources, path.clone());
         let items = index
             .sections
             .iter()
@@ -652,6 +760,11 @@ impl State {
                 level: section.level,
                 name: format!("{} {}", section.icon, section.name),
                 line: section.line as u64,
+                file: section
+                    .file
+                    .clone()
+                    .or_else(|| path.clone())
+                    .unwrap_or_default(),
             })
             .collect();
         self.outline_cache.insert(
@@ -687,6 +800,33 @@ impl State {
             .tabs
             .iter()
             .any(|tab| tab.modified && self.documents.contains_key(&tab.id))
+    }
+
+    fn refresh_open_documents(&mut self) {
+        let snapshot = self.model.snapshot();
+        let dirty: HashSet<PathBuf> = snapshot
+            .tabs
+            .iter()
+            .filter(|tab| tab.modified)
+            .filter_map(|tab| tab.path.clone())
+            .collect();
+        for tab in snapshot.tabs.iter() {
+            let Some(path) = tab.path.clone() else {
+                continue;
+            };
+            if dirty.contains(&path) {
+                continue;
+            }
+            if let Ok(mut editor) = Editor::open(&path) {
+                self.settings.apply(&mut editor);
+                self.doc_stats
+                    .insert(tab.id, (editor.line_count(), editor.buffer().len_bytes()));
+                self.documents.insert(tab.id, editor);
+            }
+        }
+        self.refresh_file_browser();
+        self.refresh_outline();
+        self.refresh_markdown();
     }
 
     fn save_workspace(&self) {
@@ -729,12 +869,20 @@ impl State {
         }
     }
 
+    fn set_editor_keyboard(&mut self, enabled: bool) {
+        self.editor_keyboard = enabled;
+        for editor in self.documents.values_mut() {
+            editor.set_keyboard_enabled(enabled);
+        }
+    }
+
     fn handle_events(&mut self, events: Vec<Event>) {
         for event in events {
             match event {
                 Event::LoadRequested { tab, path } => match Editor::open(&path) {
                     Ok(mut editor) => {
                         self.settings.apply(&mut editor);
+                        editor.set_keyboard_enabled(self.editor_keyboard);
                         self.doc_stats
                             .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
                         self.documents.insert(tab, editor);
@@ -748,6 +896,7 @@ impl State {
                             let mut editor = Editor::from_text(&decoded.text);
                             editor.set_highlight_mode(HighlightMode::for_path(&path));
                             self.settings.apply(&mut editor);
+                            editor.set_keyboard_enabled(self.editor_keyboard);
                             let read_only = decoded.detection.read_only();
                             editor.set_read_only(read_only);
                             if read_only {
@@ -788,12 +937,15 @@ impl State {
                 }
             }
         }
+        self.refresh_outline();
+        self.refresh_markdown();
     }
 
     fn insert_empty_tab(&mut self) {
         if let Some(tab) = self.model.snapshot().tabs.last() {
             let mut editor = Editor::from_text("");
             self.settings.apply(&mut editor);
+            editor.set_keyboard_enabled(self.editor_keyboard);
             self.documents.insert(tab.id, editor);
         }
     }
@@ -962,6 +1114,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Tab(id) => {
             state.model.apply(Command::ActivateTab(id));
             state.close_menus();
+            state.set_editor_keyboard(true);
             state.sync_file_browser_root();
             state.refresh_file_browser();
             if state.panels.left_tab == 1 {
@@ -979,22 +1132,30 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             state.close_menus();
         }
         Msg::Editor(action) => {
+            if matches!(action, EditorMsg::Click { .. } | EditorMsg::Drag { .. }) {
+                state.set_editor_keyboard(true);
+            }
             if let Some(tab) = state.active()
                 && let Some(editor) = state.documents.get_mut(&tab)
-                && editor.handle(action)
             {
-                state
-                    .doc_stats
-                    .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
-                state.model.apply(Command::SetModified {
-                    tab,
-                    modified: true,
-                });
-                if state.panels.left_open && state.panels.left_tab == 1 {
-                    state.refresh_outline();
-                }
-                if state.panels.bottom_open && state.panels.bottom_tab == 2 {
-                    state.refresh_markdown();
+                let before = editor.revision();
+                if editor.handle(action) {
+                    let after = editor.revision();
+                    state
+                        .doc_stats
+                        .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+                    if after != before {
+                        state.model.apply(Command::SetModified {
+                            tab,
+                            modified: true,
+                        });
+                    }
+                    if state.panels.left_open && state.panels.left_tab == 1 {
+                        state.refresh_outline();
+                    }
+                    if state.panels.bottom_open && state.panels.bottom_tab == 2 {
+                        state.refresh_markdown();
+                    }
                 }
             }
         }
@@ -1067,7 +1228,17 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                             state.find_open = true;
                             state.find_query.clear();
                             state.find_matches.clear();
+                            state.set_editor_keyboard(false);
                             return operation::focus(FIND_INPUT);
+                        }
+                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("c") => {
+                            return state.copy_selection(false);
+                        }
+                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("x") => {
+                            return state.copy_selection(true);
+                        }
+                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("v") => {
+                            return iced::clipboard::read().map(Msg::Paste);
                         }
                         _ => {}
                     }
@@ -1082,6 +1253,10 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.pending_plugin = None;
                     return Task::none();
                 }
+                if state.confirm_replace && matches!(key, keyboard::Key::Named(Named::Escape)) {
+                    state.confirm_replace = false;
+                    return Task::none();
+                }
                 if (state.pending_quit || state.pending_window_close.is_some())
                     && matches!(key, keyboard::Key::Named(Named::Escape))
                 {
@@ -1091,7 +1266,10 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
                 if state.find_open {
                     match key {
-                        keyboard::Key::Named(Named::Escape) => state.find_open = false,
+                        keyboard::Key::Named(Named::Escape) => {
+                            state.find_open = false;
+                            state.set_editor_keyboard(true);
+                        }
                         keyboard::Key::Named(Named::Enter) => {
                             find_step(state, !modifiers.shift());
                         }
@@ -1104,6 +1282,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 {
                     state.panels.left_open = true;
                     state.panels.left_tab = 3;
+                    state.set_editor_keyboard(false);
                     return operation::focus(SEARCH_INPUT);
                 }
                 if modifiers.control() && modifiers.shift() && is_p {
@@ -1111,11 +1290,15 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.palette_open = true;
                     state.palette_query.clear();
                     state.palette_selection = 0;
+                    state.set_editor_keyboard(false);
                     return operation::focus(PALETTE_INPUT);
                 }
                 if state.palette_open {
                     match key {
-                        keyboard::Key::Named(Named::Escape) => state.palette_open = false,
+                        keyboard::Key::Named(Named::Escape) => {
+                            state.palette_open = false;
+                            state.set_editor_keyboard(true);
+                        }
                         keyboard::Key::Named(Named::Enter) => {
                             if let Some(action) =
                                 filtered_actions(state).get(state.palette_selection)
@@ -1161,7 +1344,10 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             state.palette_open = false;
             return run_action(state, &label);
         }
-        Msg::PaletteClose => state.palette_open = false,
+        Msg::PaletteClose => {
+            state.palette_open = false;
+            state.set_editor_keyboard(true);
+        }
         Msg::SaveAsPicked(path) => {
             if let Some(path) = path
                 && let Some(tab) = state.active()
@@ -1184,7 +1370,10 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             refresh_find(state);
         }
         Msg::FindStep(next) => find_step(state, next),
-        Msg::FindClose => state.find_open = false,
+        Msg::FindClose => {
+            state.find_open = false;
+            state.set_editor_keyboard(true);
+        }
         Msg::OpenPicked(paths) => {
             if !paths.is_empty() {
                 let events = state.model.apply(Command::OpenPaths(paths));
@@ -1215,6 +1404,10 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.status = "Selezione vuota".to_string();
                 return Task::none();
             }
+            if plugin == "oxipad.compare" {
+                state.pending_compare = Some((command, text));
+                return iced::clipboard::read().map(Msg::CompareClipboard);
+            }
             if matches!(command.as_str(), "encrypt" | "decrypt") {
                 state.plugin_password.clear();
                 state.pending_plugin = Some(PendingPlugin {
@@ -1222,6 +1415,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     command,
                     text,
                 });
+                state.set_editor_keyboard(false);
                 return operation::focus(PASSWORD_INPUT);
             }
             match state.apply_plugin_command(&plugin, &command, text) {
@@ -1235,10 +1429,40 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
         }
+        Msg::CompareClipboard(other) => {
+            let Some((command, text)) = state.pending_compare.take() else {
+                return Task::none();
+            };
+            let Some(other) = other else {
+                state.status = "Appunti vuoti: copia il testo da confrontare".to_string();
+                return Task::none();
+            };
+            let result = state.plugins.run(
+                "oxipad.compare",
+                &command,
+                &serde_json::json!({"text": text, "other": other}),
+            );
+            match result {
+                Ok(value) => {
+                    let output = value
+                        .get("output")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    state.plugin_output = output.clone();
+                    state.status = "Diff calcolato".to_string();
+                }
+                Err(error) => {
+                    state.plugin_output = error.to_string();
+                    state.status = error.to_string();
+                }
+            }
+        }
         Msg::PluginPassword(value) => state.plugin_password = value,
         Msg::PluginPasswordCancel => {
             state.pending_plugin = None;
             state.plugin_password.clear();
+            state.set_editor_keyboard(true);
         }
         Msg::PluginPasswordSubmit => {
             let Some(pending) = state.pending_plugin.take() else {
@@ -1277,7 +1501,10 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
         }
-        Msg::SettingsClose => state.settings_open = false,
+        Msg::SettingsClose => {
+            state.settings_open = false;
+            state.set_editor_keyboard(true);
+        }
         Msg::SettingsFont(delta) => {
             let size = state.settings.font_size() + delta;
             state.settings.set_font_size(size);
@@ -1321,6 +1548,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::LeftTab(index) => {
             state.panels.left_tab = index.min(3);
             state.panels.left_open = true;
+            state.set_editor_keyboard(true);
             if state.panels.left_tab == 1 {
                 state.refresh_outline();
             } else if state.panels.left_tab == 0 {
@@ -1328,8 +1556,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::BottomTab(index) => {
-            state.panels.bottom_tab = index.min(2);
+            state.panels.bottom_tab = index.min(3);
             state.panels.bottom_open = true;
+            state.set_editor_keyboard(true);
             if state.panels.bottom_tab == 2 {
                 state.refresh_markdown();
                 return request_pdf_preview(state);
@@ -1351,8 +1580,31 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::FileBrowserRefresh => state.refresh_file_browser(),
-        Msg::OutlineGoto(line) => {
-            if let Some(tab) = state.active()
+        Msg::OutlineGoto(path, line) => {
+            let target = state
+                .model
+                .snapshot()
+                .tabs
+                .iter()
+                .find(|tab| tab.path.as_ref() == Some(&path))
+                .map(|tab| tab.id);
+            let tab = if let Some(tab) = target {
+                state.model.apply(Command::ActivateTab(tab));
+                Some(tab)
+            } else if path.is_file() {
+                let events = state.model.apply(Command::OpenPaths(vec![path.clone()]));
+                state.handle_events(events);
+                state
+                    .model
+                    .snapshot()
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.path.as_ref() == Some(&path))
+                    .map(|tab| tab.id)
+            } else {
+                None
+            };
+            if let Some(tab) = tab
                 && let Some(editor) = state.documents.get_mut(&tab)
             {
                 let at = editor.offset_for(line, 0);
@@ -1443,6 +1695,42 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             state.close_menus();
         }
+        Msg::SearchReplaceInput(value) => state.search_replace = value,
+        Msg::SearchReplaceToggle => state.search_replace_open = !state.search_replace_open,
+        Msg::SearchReplaceAsk => {
+            if state.search_query.trim().is_empty() {
+                state.status = "Inserisci un pattern da sostituire".to_string();
+            } else {
+                state.confirm_replace = true;
+            }
+        }
+        Msg::SearchReplaceCancel => state.confirm_replace = false,
+        Msg::SearchReplaceConfirm => {
+            state.confirm_replace = false;
+            return start_replace(state);
+        }
+        Msg::SearchReplaceDone(result) => match result {
+            Ok((files, replacements, skipped)) => {
+                state.search_note =
+                    format!("{replacements} sostituzioni in {files} file ({skipped} saltati)");
+                state.status = state.search_note.clone();
+                state.refresh_open_documents();
+            }
+            Err(error) => {
+                state.search_note = error.clone();
+                state.status = error;
+            }
+        },
+        Msg::Paste(text) => {
+            if let Some(text) = text {
+                state.paste_clipboard(&text);
+            }
+        }
+        Msg::ClipboardUse(index) => {
+            if let Some(text) = state.clipboard_history.get(index).cloned() {
+                state.paste_clipboard(&text);
+            }
+        }
         Msg::TerminalInput(value) => state.terminal_input = value,
         Msg::TerminalRun => return start_terminal(state),
         Msg::TerminalDone(result) => {
@@ -1493,6 +1781,86 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Nothing => {}
     }
     Task::none()
+}
+
+fn start_replace(state: &mut State) -> Task<Msg> {
+    let pattern = state.search_query.clone();
+    if pattern.trim().is_empty() {
+        state.status = "Pattern vuoto".to_string();
+        return Task::none();
+    }
+    let replacement = state.search_replace.clone();
+    let case = state.search_case;
+    let root = state.file_browser_root.clone();
+    state.search_running = true;
+    state.status = "Sostituzione in corso...".to_string();
+    let dirty: HashSet<PathBuf> = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .filter(|tab| tab.modified)
+        .filter_map(|tab| tab.path.clone())
+        .collect();
+    Task::perform(
+        async move {
+            let options = WalkOptions {
+                recurse: true,
+                max_size: Some(4 * 1024 * 1024),
+                ..Default::default()
+            };
+            let flags = RegexFlags {
+                case_insensitive: case,
+                multiline: true,
+                dot_all: false,
+            };
+            let mut files = 0usize;
+            let mut replacements = 0usize;
+            let mut skipped = 0usize;
+            for path in Walker::new(root, options) {
+                if dirty.contains(&path) {
+                    skipped += 1;
+                    continue;
+                }
+                let Ok(bytes) = fs::read(&path) else { continue };
+                let Ok(text) = String::from_utf8(bytes) else {
+                    continue;
+                };
+                let outcome = regex_sub(&pattern, &replacement, &text, flags)
+                    .map_err(|error| error.to_string())?;
+                if outcome.count == 0 || outcome.text == text {
+                    continue;
+                }
+                write_atomic(&path, outcome.text.as_bytes())
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                files += 1;
+                replacements += outcome.count;
+            }
+            Ok((files, replacements, skipped))
+        },
+        Msg::SearchReplaceDone,
+    )
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temporary = path.with_file_name(format!(
+        ".{}.tmp-{}",
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".to_string()),
+        std::process::id()
+    ));
+    let result = (|| {
+        fs::write(&temporary, bytes)?;
+        if let Ok(metadata) = fs::metadata(path) {
+            let _ = fs::set_permissions(&temporary, metadata.permissions());
+        }
+        fs::rename(&temporary, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
 
 fn start_search(state: &mut State) -> Task<Msg> {
@@ -1715,6 +2083,9 @@ fn view(state: &State) -> Element<'_, Msg> {
     if state.pending_quit || state.pending_window_close.is_some() {
         root = root.push(window_close_overlay());
     }
+    if state.confirm_replace {
+        root = root.push(replace_overlay(state));
+    }
     if state.confirm_close.is_some() {
         root = root.push(confirm_overlay());
     }
@@ -1825,7 +2196,7 @@ fn outline_view(state: &State) -> Element<'_, Msg> {
                     .padding(Padding::from([3.0, 8.0 + indent]))
                     .width(Length::Fill),
             )
-            .on_press(Msg::OutlineGoto(item.line)),
+            .on_press(Msg::OutlineGoto(item.file.clone(), item.line)),
         );
     }
     if items.is_empty() {
@@ -1913,10 +2284,32 @@ fn search_view(state: &State) -> Element<'_, Msg> {
     let controls = row![
         input,
         setting_button(case_label, Msg::SearchToggleCase),
+        setting_button(
+            if state.search_replace_open {
+                "↔ ✓"
+            } else {
+                "↔"
+            },
+            Msg::SearchReplaceToggle
+        ),
         setting_button("Cerca", Msg::SearchRun),
     ]
     .spacing(4)
     .padding(Padding::from([4.0, 4.0]));
+    let mut replace_row: Element<'_, Msg> = Space::new().height(Length::Fixed(0.0)).into();
+    if state.search_replace_open {
+        replace_row = row![
+            text_input("Sostituisci con...", &state.search_replace)
+                .id(SEARCH_REPLACE_INPUT)
+                .on_input(Msg::SearchReplaceInput)
+                .on_submit(Msg::SearchReplaceAsk)
+                .padding(Padding::from([4.0, 8.0])),
+            setting_button("Tutti", Msg::SearchReplaceAsk),
+        ]
+        .spacing(4)
+        .padding(Padding::from([0.0, 4.0]))
+        .into();
+    }
     let mut list = column![].spacing(0);
     let mut current: Option<&Path> = None;
     for hit in &state.search_results {
@@ -1950,9 +2343,77 @@ fn search_view(state: &State) -> Element<'_, Msg> {
             container(text(state.search_note.clone()).size(10)).padding(Padding::from([4.0, 6.0])),
         );
     }
-    column![controls, scrollable(list).height(Length::Fill)]
+    column![controls, replace_row, scrollable(list).height(Length::Fill)]
         .height(Length::Fill)
         .into()
+}
+
+fn replace_overlay(state: &State) -> Element<'_, Msg> {
+    let panel = container(
+        column![
+            text("Sostituire in tutti i file?").size(15),
+            text(format!(
+                "{} → {} sotto {}",
+                state.search_query,
+                state.search_replace,
+                state.file_browser_root.display()
+            ))
+            .size(11),
+            text("I documenti modificati non salvati vengono saltati.").size(10),
+            row![
+                Space::new().width(Length::Fill),
+                setting_button("Annulla", Msg::SearchReplaceCancel),
+                setting_button("Sostituisci", Msg::SearchReplaceConfirm),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(520.0))
+    .padding(Padding::from(16))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(chrome(state).panel_alt)),
+        border: Border {
+            color: chrome(state).border,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+fn clipboard_view(state: &State) -> Element<'_, Msg> {
+    let empty = state.clipboard_history.is_empty();
+    let mut list = column![].spacing(0);
+    for (index, entry) in state.clipboard_history.iter().enumerate() {
+        let preview: String = entry.chars().take(120).collect();
+        list = list.push(
+            mouse_area(
+                container(
+                    text(preview.replace('\n', " ⏎ "))
+                        .size(11)
+                        .font(Font::MONOSPACE)
+                        .width(Length::Fill),
+                )
+                .padding(Padding::from([3.0, 8.0]))
+                .width(Length::Fill),
+            )
+            .on_press(Msg::ClipboardUse(index)),
+        );
+    }
+    if empty {
+        list = list.push(
+            container(text("La cronologia si riempie con Copia/Taglia").size(11))
+                .padding(Padding::from([6.0, 8.0])),
+        );
+    }
+    scrollable(list).height(Length::Fill).into()
 }
 
 fn bottom_panel(state: &State) -> Element<'_, Msg> {
@@ -1978,6 +2439,7 @@ fn bottom_panel(state: &State) -> Element<'_, Msg> {
     let body: Element<'_, Msg> = match state.panels.bottom_tab {
         1 => terminal_view(state),
         2 => preview_view(state),
+        3 => clipboard_view(state),
         _ => build_view(state),
     };
     container(column![header, body].height(Length::Fill))

@@ -472,3 +472,87 @@ requirements = ["C1", "P2"]
 tests = ["crates/oxi-desktop/src/main.rs"]
 divergences = []
 notes = "Pannello Find (Ctrl+Shift+F): query, case-sensitive, WalkOptions ricorsive con limite 4 MiB, matcher oxi-search, massimo 500 risultati; click su un risultato apre il file alla riga. Verificato su due file .tex."
+
+[[feature]]
+id = "ui.replace"
+title = "Sostituzione globale in Find in Files"
+area = "ui"
+source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-regex/src/python_compat.rs"]
+crate = "oxi-desktop"
+state = "port"
+requirements = ["C1", "S1"]
+tests = ["crates/oxi-desktop/src/main.rs", "crates/oxi-regex/src/python_compat.rs"]
+divergences = []
+notes = "Pattern e replacement Python-compatibili (oxi-regex::sub), conferma modale, scrittura atomica con permessi preservati. I documenti aperti modificati vengono saltati e segnalati; dopo la sostituzione i documenti non modificati si ricaricano. Verificato su due .tex."
+
+[[feature]]
+id = "ui.outline-project"
+title = "Outline LaTeX di progetto con inclusi"
+area = "ui"
+source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-latex-project/src/lib.rs"]
+crate = "oxi-desktop"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/oxi-desktop/src/main.rs"]
+divergences = []
+notes = "Root resolution e collect_included_files, indice su tutti i sorgenti, click che apre il file incluso alla sezione. Verificato con main.tex + \\input{part}."
+
+[[feature]]
+id = "ui.clipboard"
+title = "Copia, taglia, incolla e cronologia appunti"
+area = "ui"
+source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-editor/src/editor.rs"]
+crate = "oxi-desktop"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/oxi-editor/src/tests.rs"]
+divergences = []
+notes = "Ctrl+C/X/V via clipboard iced, cronologia ultime 30 voci nel pannello Clip con reinserimento al click. Il gate tastiera evita che la digitazione negli input finisca nel documento; test editor su gate e revisione."
+
+[[feature]]
+id = "plugin.git"
+title = "Plugin Git in Rust"
+area = "plugin"
+source = ["crates/oxi-plugin/src/builtin.rs"]
+crate = "oxi-plugin"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/oxi-plugin/src/builtin.rs"]
+divergences = []
+notes = "status/branch/log/diff in sola lettura nella directory del documento, output nel pannello Plugins. Test con repository temporaneo."
+
+[[feature]]
+id = "plugin.hex"
+title = "Plugin Hex viewer in Rust"
+area = "plugin"
+source = ["crates/oxi-plugin/src/builtin.rs"]
+crate = "oxi-plugin"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/oxi-plugin/src/builtin.rs"]
+divergences = []
+notes = "Dump esadecimale con righe da 16 byte e decodifica esadecimale UTF-8."
+
+[[feature]]
+id = "plugin.compare"
+title = "Plugin Compare in Rust"
+area = "plugin"
+source = ["crates/oxi-plugin/src/builtin.rs"]
+crate = "oxi-plugin"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/oxi-plugin/src/builtin.rs"]
+divergences = []
+notes = "Diff unificato (similar) tra selezione e appunti, letto asincronamente da iced; output nel pannello Plugins."
+
+[[feature]]
+id = "plugin.formatter"
+title = "Plugin Formatter in Rust"
+area = "plugin"
+source = ["crates/oxi-plugin/src/builtin.rs"]
+crate = "oxi-plugin"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/oxi-plugin/src/builtin.rs"]
+divergences = []
+notes = "rustfmt/black/prettier su file temporaneo, replacement della selezione; errore leggibile se lo strumento non è installato. Capability process dichiarata."

@@ -28,9 +28,11 @@ oxi-session = { path = "../oxi-session" }
 oxi-config = { path = "../oxi-config" }
 oxi-build = { path = "../oxi-build" }
 oxi-latex = { path = "../oxi-latex" }
+oxi-latex-project = { path = "../oxi-latex-project" }
 oxi-plugin = { path = "../oxi-plugin" }
 oxi-pdf = { path = "../oxi-pdf" }
 oxi-search = { path = "../oxi-search" }
+oxi-regex = { path = "../oxi-regex" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
