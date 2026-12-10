@@ -131,7 +131,7 @@ Diagramma e mappa dei crate: [`docs/architettura.md`](docs/architettura.md).
 | Fase | Mesi | Cosa consegna | Gate |
 |---|---|---|---|
 | 0 | 0–4 | kernel nativi, la 2.x smette di scattare | G0: 850 test verdi, P5 < 15 ms, wheel su 3 OS |
-| 1 | 2–12 | core Rust (`pq-text`, `pq-latex`, …) | G1: file da 1 GB, proptest, fuzz |
+| 1 | 2–12 | core Rust (`oxi-text`, `oxi-latex`, …) | G1: file da 1 GB, proptest, fuzz |
 | 2 | 9–15 | TUI | G2: usabile per scrivere LaTeX e codice |
 | 3 | 12–24 | desktop | G3: P1/P2/P8/P9, parità di flusso |
 | 4 | 20–30 | parità, tagli, 3.0 | 100% del ledger |
@@ -160,7 +160,7 @@ qualcosa di meglio di prima. Dettagli: [`docs/percorso.md`](docs/percorso.md).
 |---|---|---|---|
 | Il progetto è più grande delle risorse | Alta | Alto | Fase 0 con valore immediato; vie d'uscita; tagli |
 | Il toolkit desktop non regge | Media | Alto | cancello al mese 2 con criteri numerici; TUI già funzionante |
-| Parità LaTeX sottostimata | Alta | Alto | differenziale su corpus reale; `pq-latex` prima della UI |
+| Parità LaTeX sottostimata | Alta | Alto | differenziale su corpus reale; `oxi-latex` prima della UI |
 | Regex Python non replicabile | Alta | Medio | livello di traduzione, `divergenze.md`, avviso esplicito all'utente |
 | Struttura dati del buffer sbagliata | Media | Alto | byte UTF-8 tipizzati, `proptest`, decisione registrata (D-03) |
 | Formati utente rotti | Media | Alto | bidirezionalità durante la sovrapposizione (ADR-0004) |
@@ -189,7 +189,7 @@ qualcosa di meglio di prima. Dettagli: [`docs/percorso.md`](docs/percorso.md).
    Linux/Windows/macOS.
 3. `maturin` nella 2.3.0 e primo kernel: porting del lexer LaTeX con l'oracolo
    `tests/test_latex_native.py`; misurare contro i 47,5 ms del C++.
-4. Prototipo di `pq-text` con benchmark su file da 1 GB.
+4. Prototipo di `oxi-text` con benchmark su file da 1 GB.
 5. Avviare il cancello del toolkit desktop in parallelo.
 6. Scrivere ADR per le decisioni D-01…D-05.
 

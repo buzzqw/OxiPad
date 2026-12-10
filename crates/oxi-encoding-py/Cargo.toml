@@ -1,0 +1,16 @@
+[package]
+name = "oxi-encoding-py"
+version = "0.1.0"
+description = "Python binding for the Rust encoding helpers."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "pq_encoding_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+oxi-encoding = { path = "../oxi-encoding" }
+pyo3 = { version = "0.30", features = ["extension-module"] }

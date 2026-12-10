@@ -2,7 +2,7 @@
 """Export the Pygments ``RegexLexer`` tables used by the editor (unit U0).
 
 ``editor/lexers.py`` (``_PYGMENTS_EXT_MAP``) maps 16 extensions to 12 Pygments
-aliases, highlighted by ``editor/pygments_lexer.py``.  The future ``pq-syntax``
+aliases, highlighted by ``editor/pygments_lexer.py``.  The future ``oxi-syntax``
 interpreter (``docs/analisi/syntax-highlight.md``, option D) needs the exact
 tables Pygments uses; this script dumps them, by introspection, into
 deterministic JSON fixtures under ``fixtures/syntax/``:
@@ -61,7 +61,7 @@ from pygments.lexer import (  # noqa: E402
 from pygments.lexers import get_lexer_by_name  # noqa: E402
 from pygments.token import _TokenType  # noqa: E402
 
-try:  # optional: Rust regex classifier (crates/pq-regex-py)
+try:  # optional: Rust regex classifier (crates/oxi-regex-py)
     from core import pq_regex_native as _regex_native
 except ImportError:  # pragma: no cover - module not built
     _regex_native = None

@@ -27,7 +27,7 @@ def main() -> int:
     parser.add_argument("--check", action="store_true",
                         help="non scrivere; exit 1 se il fixture e' stale")
     args = parser.parse_args()
-    root = tempfile.mkdtemp(prefix="pq-menubar-")
+    root = tempfile.mkdtemp(prefix="oxi-menubar-")
     for var, sub in (("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"),
                      ("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state")):
         path = os.path.join(root, sub)

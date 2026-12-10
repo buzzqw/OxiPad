@@ -1,4 +1,4 @@
-# Analisi per sostituire Pygments (`editor.syntax-highlight` → `pq-syntax`)
+# Analisi per sostituire Pygments (`editor.syntax-highlight` → `oxi-syntax`)
 
 > Prodotta da un sub-agente in sola lettura il 2026-12-09. Nessun codice, test
 > o altro documento modificato; nessun test eseguito. Fonti: `AGENTS.md`,
@@ -139,7 +139,7 @@ Documento), `get_comment_chars` (`:342-379`), il menu in
 
 ### 1.3 Altri usi di Pygments nel repository
 
-| Dove | Uso | Sostituibile da `pq-syntax`? |
+| Dove | Uso | Sostituibile da `oxi-syntax`? |
 |---|---|---|
 | `native/code_native.cpp` (759 righe) | scanner a mano per 6 linguaggi; stessi ID 0–13; **non emette mai** 14, 15, 16 (il commento di riga è `S_COMMENT` e il `\n` resta default, `:297-304`); API `style(lang, bytes, span) -> bytes`, `languages()`, `ValueError` su lingua ignota, `span` troncato, GIL rilasciato (`:700-745`) | congelato: si porta il comportamento, non il testo |
 | `native/generate_code_tables.py` + `code_lexer_tables.inc` | tabelle keyword/type/builtin **generate da Pygments** | il generatore è il modello per il nuovo `tools/oracle` |
@@ -150,7 +150,7 @@ Documento), `get_comment_chars` (`:342-379`), il menu in
 | `MANUAL_{IT,EN}.md:610/598` | documentazione | da aggiornare a porting finito |
 
 Nell'ambiente attuale `core/_code_native*.so` **non è compilato** (in `core/`
-ci sono solo i moduli `pq_*_native`): i test `needs_native` vengono saltati e
+ci sono solo i moduli `oxi_*_native`): i test `needs_native` vengono saltati e
 l'oracolo effettivo è Pygments.
 
 ---
@@ -203,12 +203,12 @@ Riferimento: Pygments 2–4 MB/s (`code_native.cpp:4`), C++ > 100 MB/s.
 | **A. tree-sitter + `tree-sitter-highlight`** | runtime MIT; grammatiche quasi tutte MIT (alcune Apache-2.0; da verificare una per una) | **no**: runtime e `parser.c` sono C (serve `cc`; WASM fattibile ma più laborioso) | tutte esistono, qualità variabile (Swift, Kotlin, Dart, Julia sono di comunità) | bassa: confini e categorie diversi (capture `@function.call`, `@type.builtin`…) → serve una mappa capture→stile e cambia la resa | alto: 12 grammatiche, query `highlights.scm` da adattare, mappa capture, binario più grande (grammatiche da 0,5 a diversi MB l'una) | parse iniziale decine di MB/s, **incrementale sub-ms**; in più folding/indent/textobject |
 | **B. `syntect`** (feature `default-fancy`) | crate MIT; sintassi Sublime con licenze **per pacchetto** (da auditare; il set di `bat`/`two-face` è misto) | sì con `fancy-regex` | Go, Rust, PHP, Scala, R, Haskell nel set base; gli altri solo da pacchetti terzi | bassa: scope TextMate ≠ token Pygments | medio | qualche MB/s; stato salvabile **per riga** (ripartenza esatta, adatta a Scintilla) |
 | **C. Grammatiche TextMate/VS Code** | grammatiche per lo più MIT | no (Oniguruma C) o motori Rust immaturi | ottima | bassa | alto | simile a B |
-| **D. Interprete dei `RegexLexer` Pygments** (tabelle esportate da Pygments, regex via `pq-regex::python_compat`) | dati BSD-2 (attribuzione) | **sì** | tutte e 12 + i ~30 del compare plugin + gli altri lexer QScintilla, se servisse | **massima**: stesso algoritmo, stessi confini → il differenziale byte per byte contro Pygments è possibile | medio: un interprete (stati, `include`, `default`, `#push`/`#pop:n`, `combined`, `bygroups`, `using(this)`, `words()`), un generatore e 3 post-filtri | stima 10–50 MB/s (regex ancorata per regola, `fancy-regex` solo dove serve) |
+| **D. Interprete dei `RegexLexer` Pygments** (tabelle esportate da Pygments, regex via `oxi-regex::python_compat`) | dati BSD-2 (attribuzione) | **sì** | tutte e 12 + i ~30 del compare plugin + gli altri lexer QScintilla, se servisse | **massima**: stesso algoritmo, stessi confini → il differenziale byte per byte contro Pygments è possibile | medio: un interprete (stati, `include`, `default`, `#push`/`#pop:n`, `combined`, `bygroups`, `using(this)`, `words()`), un generatore e 3 post-filtri | stima 10–50 MB/s (regex ancorata per regola, `fancy-regex` solo dove serve) |
 | **E. Port Rust dello scanner C++** | nostro | sì | 6 su 12 | 98–100% del Pygments (`test_pygments_lexer.py:262-263`) | basso per i 6, ma scritto a mano per linguaggio | > 100 MB/s |
 
 Punti chiave:
 
-- **`python_compat` esiste già** (`docs/stato.md`, sezione `pq-regex`):
+- **`python_compat` esiste già** (`docs/stato.md`, sezione `oxi-regex`):
   traduce `\w`, `\s`, `\b`, `\Z`, classi e lookaround nella semantica Python,
   con 0 divergenze sul corpus del §18. È esattamente il pezzo che rende D
   economica. Il generatore può verificare **offline** che ogni regex dei 12
@@ -224,7 +224,7 @@ Punti chiave:
 
 ---
 
-## 4. Proposta: crate `pq-syntax`
+## 4. Proposta: crate `oxi-syntax`
 
 ### 4.1 Raccomandazione
 
@@ -246,7 +246,7 @@ chiavi tema, alias, estensioni) non cambia.
 ### 4.2 API (bozza, in byte; newtype come da `architettura.md:104`)
 
 ```rust
-// pq-syntax (Rust puro, #![forbid(unsafe_code)], nessuna dipendenza da PyO3)
+// oxi-syntax (Rust puro, #![forbid(unsafe_code)], nessuna dipendenza da PyO3)
 #[repr(u8)]
 pub enum Style { Default = 0, Keyword, KwType, Builtin, Comment, DocString,
                  String, Number, Operator, Function, Class, Decorator,
@@ -281,11 +281,11 @@ Struttura interna: `style.rs` (enum, classify, nomi, chiavi), `engine.rs`
 feature Cargo come da `architettura.md:109`), `filters.rs` (i 3 post-filtri:
 Swift Cocoa, Elixir, PHP funzioni), `aliases.rs` (generato).
 
-Binding temporaneo `crates/pq-syntax-py` → `core.pq_syntax_native`;
+Binding temporaneo `crates/oxi-syntax-py` → `core.pq_syntax_native`;
 `editor/pygments_lexer.py` preferirebbe `pq_syntax_native`, poi `_code_native`,
 poi Pygments, come già fa `lexer_latex_custom.py`.
 
-### 4.3 Confine con `pq-latex-lexer`
+### 4.3 Confine con `oxi-latex-lexer`
 
 - Nessuna dipendenza reciproca. Il LaTeX ha ID di stile propri, stato con pila
   di ambienti e checkpoint propri (`docs/stato.md`, osservazione 2): non si
@@ -294,15 +294,15 @@ poi Pygments, come già fa `lexer_latex_custom.py`.
   condiviso (`Styler`) va introdotto **solo** quando esiste il buffer Rust
   (D-03), non ora.
 - Il codice dentro `minted`/`lstlisting` resta verbatim per il lexer LaTeX:
-  colorarlo con `pq-syntax` è una funzione nuova, non parità.
-- `pq-syntax` fornisce a `editor/autocomplete.py` la tabella degli alias
+  colorarlo con `oxi-syntax` è una funzione nuova, non parità.
+- `oxi-syntax` fornisce a `editor/autocomplete.py` la tabella degli alias
   Pygments: dato, non motore.
 
 ### 4.4 Mappatura sullo stile dell'editor
 
 Invariata: `Style as u8` è il byte passato a `SCI_SETSTYLINGEX`;
 `set_colors` continua a usare `theme_key()`, quindi i temi 2.x (D4) non
-cambiano. Il compare plugin ha una mappa sua (§5): `pq-syntax` può esporre i
+cambiano. Il compare plugin ha una mappa sua (§5): `oxi-syntax` può esporre i
 token tipizzati (`tokens()`) e lasciare la mappa al chiamante.
 
 ### 4.5 Piano di porting a unità (ognuna con differenziale)
@@ -337,7 +337,7 @@ Comandi di riferimento (da eseguire solo quando l'unità è in corso):
    fino al `\n` (come fa Pygments con `Error`) senza panic (S1); fuzz
    obbligatorio (`cargo-fuzz`).
 3. **Caratteri vs byte**: Pygments lavora in caratteri; `style()` in byte. Due
-   bug della stessa classe sono già stati trovati in `pq-latex`
+   bug della stessa classe sono già stati trovati in `oxi-latex`
    (`docs/stato.md`, sezione parser): servono testi non ASCII in ogni
    differenziale.
 4. **Deriva di versione**: l'oracolo dipende dalla versione installata

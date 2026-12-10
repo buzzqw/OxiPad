@@ -24,9 +24,9 @@
 
 ## Conseguenze
 
-- `pq-text` è il primo crate da scrivere; il frontend iced usa il buffer, non
+- `oxi-text` è il primo crate da scrivere; il frontend iced usa il buffer, non
   `text_editor` di iced, per l'editor completo.
-- Il viewport mmap di `pq-editor-view` resta utile per la sola lettura finché
+- Il viewport mmap di `oxi-editor-view` resta utile per la sola lettura finché
   il buffer non è cablato.
 - P4 si misura con 10.000 cursori e una modifica batch; obiettivo < 16 ms.
 

@@ -33,7 +33,7 @@ in silenzio.
    differenziale che confronta l'output Python e quello Rust sullo stesso input.
 3. **Niente `unwrap()`/`expect()` nel codice di produzione** che tocca input utente,
    file o rete. Sono ammessi solo su invarianti dimostrate, con un commento `// INVARIANT:`.
-4. **Niente `unsafe`** fuori da `pq-platform`, `pq-ui` (renderer) e dai binding FFI.
+4. **Niente `unsafe`** fuori da `oxi-platform`, `oxi-ui` (renderer) e dai binding FFI.
    Ogni blocco `unsafe` ha un commento `// SAFETY:` e un test.
 5. **Niente I/O, parsing pesante o rete sul thread UI.** Mai. Se un'operazione può
    superare 2 ms su un file grande, va in background con cancellazione.
@@ -48,7 +48,7 @@ in silenzio.
    `clippy` pulito, test verdi, test differenziale verde, benchmark senza regressioni.
    Se qualcosa è stato saltato, dillo esplicitamente.
 10. **Piccoli commit atomici**, un concetto per commit, messaggio in stile
-    Conventional Commits (`feat(pq-latex): ...`), come nel repository attuale.
+    Conventional Commits (`feat(oxi-latex): ...`), come nel repository attuale.
 
 ---
 
@@ -133,14 +133,14 @@ caricano con `insta` (snapshot) o con un test parametrizzato su `serde_json`.
 Parti dalle foglie (moduli puri, senza dipendenze) e risali. Questo ordine massimizza le
 cose verificabili presto:
 
-1. `pq-latex-lexer`: porting di `native/latex_native.cpp`. C'è già un oracolo (`tests/test_latex_native.py`) e un benchmark noto (47,5 ms).
-2. `pq-encoding`, `pq-regex` (compatibilità Python), `pq-crypto` (compatibilità delle buste).
-3. `pq-text`: rope, undo, multi-selezione, con `proptest`.
-4. `pq-latex` (tokenizer → parser → structure → labels/refs/citations → index → checks → quickfixes), `pq-bibtex`, `pq-cwl`, `pq-synctex`.
-5. `pq-config` + importatore QSettings, `pq-session`, `pq-i18n` (conversione JSON → Fluent).
-6. `pq-build` (espansione delle variabili, scoperta dei task, parser delle diagnostiche).
-7. `pq-syntax` con tree-sitter.
-8. Spike sull'interfaccia → `pq-ui` → frontend desktop minimo.
+1. `oxi-latex-lexer`: porting di `native/latex_native.cpp`. C'è già un oracolo (`tests/test_latex_native.py`) e un benchmark noto (47,5 ms).
+2. `oxi-encoding`, `oxi-regex` (compatibilità Python), `oxi-crypto` (compatibilità delle buste).
+3. `oxi-text`: rope, undo, multi-selezione, con `proptest`.
+4. `oxi-latex` (tokenizer → parser → structure → labels/refs/citations → index → checks → quickfixes), `oxi-bibtex`, `oxi-cwl`, `oxi-synctex`.
+5. `oxi-config` + importatore QSettings, `oxi-session`, `oxi-i18n` (conversione JSON → Fluent).
+6. `oxi-build` (espansione delle variabili, scoperta dei task, parser delle diagnostiche).
+7. `oxi-syntax` con tree-sitter.
+8. Spike sull'interfaccia → `oxi-ui` → frontend desktop minimo.
 9. Tutto il resto, seguendo le fasi di `miraggio.md`.
 
 Non iniziare la UI prima che il punto 3 sia solido: la UI dipende dal modello del buffer.
@@ -315,12 +315,12 @@ Quando deleghi a sotto-agenti, o quando ti viene assegnato un compito, usa quest
 > (5) i bug sospetti. Non scrivere codice Rust.
 
 **Porting di un modulo**
-> Porta `core/<modulo>.py` nel crate `pq-<nome>` seguendo il ciclo del §4 di
+> Porta `core/<modulo>.py` nel crate `oxi-<nome>` seguendo il ciclo del §4 di
 > `miraggio-ai.md`. Input: l'analisi allegata e le fixture in `fixtures/<modulo>/`.
 > Output: codice, test, benchmark e una nota sulle divergenze. Non toccare altri crate.
 
 **Revisione**
-> Rivedi il diff del crate `pq-<nome>` confrontandolo con il sorgente Python
+> Rivedi il diff del crate `oxi-<nome>` confrontandolo con il sorgente Python
 > `core/<modulo>.py`. Cerca: comportamenti mancanti, errori di unità negli offset
 > (byte/char/UTF-16), panic possibili su input utente, lavoro bloccante sul thread UI,
 > regressioni di prestazioni. Riporta solo i problemi verificati, con un caso concreto
@@ -378,10 +378,10 @@ python oracle/gen_<modulo>.py corpus/ fixtures/<modulo>.json
 cargo build --workspace --all-features
 cargo nextest run --workspace
 cargo clippy --workspace --all-features -- -D warnings
-cargo bench -p pq-<crate>
+cargo bench -p oxi-<crate>
 cargo deny check
 cargo +nightly fuzz run <target> -- -max_total_time=600
-cargo build -p pq-core --target wasm32-unknown-unknown
+cargo build -p oxi-core --target wasm32-unknown-unknown
 cargo zigbuild --target aarch64-unknown-linux-musl --release
 ```
 

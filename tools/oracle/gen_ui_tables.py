@@ -45,7 +45,7 @@ class TableError(Exception):
 
 def _isolate() -> str:
     """Directory XDG private, prima di creare qualunque oggetto Qt."""
-    tmp = tempfile.mkdtemp(prefix="pq-ui-tables-")
+    tmp = tempfile.mkdtemp(prefix="oxi-ui-tables-")
     for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
         path = os.path.join(tmp, var.lower())
         os.makedirs(path, exist_ok=True)

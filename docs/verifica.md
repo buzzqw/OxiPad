@@ -102,8 +102,8 @@ Obiettivo: 24 h per target a ogni release, 72 h cumulative prima della 3.0, con
 
 | Tipo di crate | Linux | Windows | macOS | wasm32 | Fuzz | Bench |
 |---|---|---|---|---|---|---|
-| Core puro (`pq-text`, `pq-latex`, `pq-regex`…) | sì | sì | sì | **sì** | sì | sì |
-| Piattaforma (`pq-platform`) | sì | sì | sì | no | — | sì |
+| Core puro (`oxi-text`, `oxi-latex`, `oxi-regex`…) | sì | sì | sì | **sì** | sì | sì |
+| Piattaforma (`oxi-platform`) | sì | sì | sì | no | — | sì |
 | Binding Python (Fase 0) | sì | sì | sì | no | sì | sì |
 | Frontend TUI | sì | sì | sì | no | — | — |
 | Frontend desktop | sì | sì | sì | sì (parziale) | — | sì |
@@ -145,10 +145,10 @@ vale `deny` solo sui crate pubblici.
 
 ```
 Fatto:
-  - pq-regex: portato search/replace con sintassi Python
+  - oxi-regex: portato search/replace con sintassi Python
     (commit abc123). 14 test Python + 3 proptest.
 Verificato:
-  - cargo nextest run -p pq-regex  → 41 test, 41 pass
+  - cargo nextest run -p oxi-regex  → 41 test, 41 pass
   - differenziale su corpus §18    → 0 divergenze
   - bench criterion                → 0,8 ms su 100k file (obiettivo < 1 s)
 Non fatto / aperto:

@@ -1,6 +1,6 @@
 # Stato del progetto
 
-> Aggiornato: **2026-12-09** (sessione 7: OxiPad, full Rust, pq-text/pq-editor, encoding/config Rust).
+> Aggiornato: **2026-12-10** (sessione 8: highlight visibile in OxiPad, rename `oxi-*`).
 > Questo file è la memoria tra una sessione e l'altra: all'inizio di ogni
 > sessione si legge, alla fine si aggiorna. Il prossimo agente riparte da qui.
 > Piano operativo: [`todo.md`](todo.md).
@@ -11,46 +11,49 @@
 
 Il workspace Rust esiste e i kernel della Fase 0 sono portati e testati: lexer
 LaTeX (`P5` raggiunto: 8,5 ms su 3 MB), guardia ReDoS e `text_search`
-(`core.pq_regex_native`), parser/struttura/label/checker LaTeX (`pq-latex`),
-risoluzione del progetto (`pq-latex-project`), BibTeX, parti deterministiche
+(`core.pq_regex_native`), parser/struttura/label/checker LaTeX (`oxi-latex`),
+risoluzione del progetto (`oxi-latex-project`), BibTeX, parti deterministiche
 dell'encoding, crypto AEAD, impostazioni QSettings, CWL, espansione comandi di
-build e la ricerca su disco di Find in Files (`pq-search`, walking e matcher).
+build e la ricerca su disco di Find in Files (`oxi-search`, walking e matcher).
 Il rilevamento encoding e' ora in Rust (`encoding_rs` + `chardetng`) con
 `needs_review` sui casi ambigui; `chardet` resta solo come oracolo nei test.
+L'editor OxiPad evidenzia LaTeX e 11 linguaggi di codice **solo nelle righe
+visibili**: p99 0,15 ms per frame su OBSSv2 (45.177 righe).
 
-### Checkpoint 2026-12-09 (commit `3368908`)
+### Checkpoint 2026-12-10 (highlight + rename `oxi-*`)
 
 Ultimo lavoro completato e pushato:
 
 | Unità | Crate | Stato |
 |---|---|---|
-| Matcher Find in Files + walking/filtri | `pq-search` | port, differenziale verde |
-| Root/inclusi/magic comment LaTeX | `pq-latex-project` | port, differenziale verde |
-| Classificatore label | `pq-latex::labels` | port, differenziale verde |
-| Checker tabellare e TikZ | `pq-latex::tabular`/`tikz` | port, 36 differenziali verdi |
-| Motore sintassi + 12 lingue | `pq-syntax` | U0-U5, token identici; 11 lingue Rust di default |
-| Quickfix ChkTeX | `pq-latex::quickfix` | port, differenziale verde |
-| Diagnostiche dai log | `pq-build::diagnostics` | port, differenziale verde |
-| Indice incrementale | `pq-latex::index` + cache Python | 4,96 ms per file su 4, cold 10 ms |
-| EOL | `pq-encoding` | port, differenziale verde |
-| Replace Find/Replace | `pq-regex::python_compat` | port, UI cablata, fallback |
+| Matcher Find in Files + walking/filtri | `oxi-search` | port, differenziale verde |
+| Root/inclusi/magic comment LaTeX | `oxi-latex-project` | port, differenziale verde |
+| Classificatore label | `oxi-latex::labels` | port, differenziale verde |
+| Checker tabellare e TikZ | `oxi-latex::tabular`/`tikz` | port, 36 differenziali verdi |
+| Motore sintassi + 12 lingue | `oxi-syntax` | U0-U5, token identici; 11 lingue Rust di default |
+| Quickfix ChkTeX | `oxi-latex::quickfix` | port, differenziale verde |
+| Diagnostiche dai log | `oxi-build::diagnostics` | port, differenziale verde |
+| Indice incrementale | `oxi-latex::index` + cache Python | 4,96 ms per file su 4, cold 10 ms |
+| EOL | `oxi-encoding` | port, differenziale verde |
+| Replace Find/Replace | `oxi-regex::python_compat` | port, UI cablata, fallback |
 | Wheel self-contained | `tools/build_wheel.py` | Linux verificato, CI 3 OS pronta |
 | P2 (proxy) | `tools/bench/bench_typing.py` | p99 9,42 ms su 1 MB |
-| UI: test-oracolo U0 + modello U1 | `pq-ui-model` | 35 test Python + 18 test Rust |
+| UI: test-oracolo U0 + modello U1 | `oxi-ui-model` | 35 test Python + 18 test Rust |
 | UI: fixture U2 | `fixtures/ui/` | 193 azioni, 17 temi, mappa stili |
-| UI: guscio U3 | `crates/pq-desktop` | iced 0.14, menubar 2.3.0 (13 menu, 494 voci, icone reali), tab/statusbar |
-| UI: viewport U5 | `pq-editor-view` | mmap, 100k righe/4 GB, sola lettura |
-| Buffer Rust | `pq-text` | piece table, offset, undo, 10k cursori <16 ms |
-| Encoding Rust | `pq-encoding` | BOM/UTF-8/chardetng, encode con BOM |
-| Config TOML | `pq-config` | schema 1 + import QSettings |
-| Sessione | `pq-session` | parser read-only + tab ripristinati |
-| UI: editor OxiPad | `pq-editor` | canvas editabile, encoding preservato, Find in file |
-| UI: palette e scorciatoie | `crates/pq-desktop` | Ctrl+Shift+P, Ctrl+N/W/Q/Tab, tab con × |
-| UI: apertura file | `crates/pq-desktop` | dialogo nativo `rfd` + CLI |
-| UI: toolbar | `crates/pq-desktop` | icone reali schiarite per tema scuro |
-| Sessione (lettura) | `pq-session` | parser/validator read-only + tab ripristinati all'avvio |
-| UI: chiusura sicura | `crates/pq-desktop` | modale Discard/Cancel su tab modificato |
-| UI: save/undo | `crates/pq-desktop` | salvataggio atomico UTF-8, Save As, Undo/Redo |
+| UI: guscio U3 | `crates/oxi-desktop` | iced 0.14, menubar 2.3.0 (13 menu, 494 voci, icone reali), tab/statusbar |
+| UI: viewport U5 | `oxi-editor-view` | mmap, 100k righe/4 GB, sola lettura |
+| UI: highlight visibile | `oxi-editor::highlight` | LaTeX con stato + codice, p99 0,15 ms/frame |
+| Buffer Rust | `oxi-text` | piece table, offset, undo, 10k cursori <16 ms |
+| Encoding Rust | `oxi-encoding` | BOM/UTF-8/chardetng, encode con BOM |
+| Config TOML | `oxi-config` | schema 1 + import QSettings |
+| Sessione | `oxi-session` | parser read-only + tab ripristinati |
+| UI: editor OxiPad | `oxi-editor` | canvas editabile, encoding preservato, Find in file |
+| UI: palette e scorciatoie | `crates/oxi-desktop` | Ctrl+Shift+P, Ctrl+N/W/Q/Tab, tab con × |
+| UI: apertura file | `crates/oxi-desktop` | dialogo nativo `rfd` + CLI |
+| UI: toolbar | `crates/oxi-desktop` | icone reali schiarite per tema scuro |
+| Sessione (lettura) | `oxi-session` | parser/validator read-only + tab ripristinati all'avvio |
+| UI: chiusura sicura | `crates/oxi-desktop` | modale Discard/Cancel su tab modificato |
+| UI: save/undo | `crates/oxi-desktop` | salvataggio atomico UTF-8, Save As, Undo/Redo |
 | Benchmark UI | `tools/bench/frameworks/` | iced 60 fps vs GPUI ~20 fps (software) |
 | Fallback Python senza kernel | `PQ_DISABLE_NATIVE=1` | suite completa verde in CI |
 | Baseline anti-regressione | `tools/bench/regression.py` | rapporti nativo/Python, soglia +5% |
@@ -64,17 +67,18 @@ gpui-kit/GPUI è stato scartato: `gpui-pre` è uno snapshot pre-rilascio e usa
 benchmark e verifica: `docs/adr/0007-desktop-iced.md` e
 `docs/bench/ui-frameworks.md`. ADR-0003 e ADR-0006 sono superati.
 
-La TUI resta un frontend opzionale successivo. Il contratto `pq-ui-model`
+La TUI resta un frontend opzionale successivo. Il contratto `oxi-ui-model`
 (comandi → snapshot → eventi) resta il confine tra core e desktop.
-U0 (35 test-oracolo sulla 2.3.0), U1 (crate `pq-ui-model`: tab, MRU,
+U0 (35 test-oracolo sulla 2.3.0), U1 (crate `oxi-ui-model`: tab, MRU,
 ConfirmClose, close others/all), U2 (fixture: 193 azioni, 17 temi, mappa
 stili), U3 (guscio iced con menubar reale, icone, tab e statusbar) e U5
 (viewport mmap per file grandi) sono fatti. La palette (U7) c'è con le 193
 azioni e le scorciatoie globali.
 
-OxiPad usa il core Rust per buffer, editor, encoding, config e sessione.
-Prossimi passi: syntax highlighting nell'editor, pannelli/plugin WASM firmati,
-salvataggio sessione/layout, poi rename `pq-* → oxi-*` e rimozione Python.
+OxiPad usa il core Rust per buffer, editor, encoding, config, sessione e
+highlight. Il workspace è stato rinominato `oxi-*` (i moduli Python
+`core.oxi_*_native` restano come ponte temporaneo). Prossimi passi: pannelli e
+plugin WASM firmati, salvataggio sessione/layout, rimozione Python.
 
 ### Wheel self-contained
 
@@ -82,7 +86,7 @@ salvataggio sessione/layout, poi rename `pq-* → oxi-*` e rimozione Python.
   `core/` con il suffisso dell'interprete e lancia `python -m build`.
 - `pyproject.toml` include i moduli come package-data; il wheel risultante
   (`notepadpq-2.3.0-cp313-cp313-linux_x86_64.whl`, 8,5 MB) è stato installato
-  in un venv pulito con `--no-deps`: i moduli `pq_*_native` si importano e
+  in un venv pulito con `--no-deps`: i moduli `oxi_*_native` si importano e
   funzionano senza compilatore locale.
 - `.github/workflows/wheels.yml` esegue la stessa ricetta su
   ubuntu/windows/macos e carica gli artifact. La matrice non è ancora stata
@@ -119,7 +123,7 @@ Lavoro kernel rimasto per la Fase 0:
 2. **Offset byte/char/UTF-16 e multicursore** (P4): non iniziato; richiede la decisione D-03 sul modello del buffer (irreversibile, non presa).
 3. **Encoding probabilistico**: `chardet` resta Python; D-15 (chardet vs chardetng) e` aperta e richiede un corpus reale.
 4. **Progetto/config**: root e inclusi hanno il crate; l'indice incrementale e'
-   ora sotto i 5 ms. `pq-config` e` un lettore completo ma non e` cablato in
+   ora sotto i 5 ms. `oxi-config` e` un lettore completo ma non e` cablato in
    attesa di D-01.
 
 Corpus reale: `OBSSv2.tex` indice 91 ms (620 sezioni, 508 label, 0 errori di
@@ -146,11 +150,11 @@ non incidono su lexer, indice o benchmark; incidono solo sulla compilazione.
 
 ### Cosa è stato fatto
 
-- `crates/pq-latex-lexer`: port in Rust puro di `LaTeXLexer._scan_state`,
+- `crates/oxi-latex-lexer`: port in Rust puro di `LaTeXLexer._scan_state`,
   `_style_with_state` (pittura), `_command`, `_is_escaped`,
   `_verbatim_environment_token`, `_math_environment_token`,
   `_verb_inline_span`. Nessuna dipendenza, nessun `unsafe`.
-- `crates/pq-latex-py`: binding PyO3 con la **stessa API** del C++:
+- `crates/oxi-latex-py`: binding PyO3 con la **stessa API** del C++:
   `style(text, start, end, mode, envs) -> (safe, styles, checkpoints)` e
   `state(text, start, end, mode, envs) -> (mode, envs)`.
 - `editor/lexer_latex_custom.py`: l'import preferisce `core.pq_latex_native`,
@@ -179,7 +183,7 @@ QT_QPA_PLATFORM=offscreen python -m pytest -q tests/test_pq_latex_native.py
 
 # benchmark
 QT_QPA_PLATFORM=offscreen python tools/bench/bench_latex_native.py
-cargo run --release --example bench -p pq-latex-lexer -- MANUAL_IT.md
+cargo run --release --example bench -p oxi-latex-lexer -- MANUAL_IT.md
 ```
 
 > Rete: in questo ambiente cargo richiede la CA del proxy:
@@ -212,16 +216,16 @@ porzione: 35 ms → 7 ms).
 
 ---
 
-## Il kernel ReDoS (`pq-regex`, primo pezzo)
+## Il kernel ReDoS (`oxi-regex`, primo pezzo)
 
 ### Cosa è stato fatto
 
-- `crates/pq-regex`: `has_catastrophic_backtracking` portato da
+- `crates/oxi-regex`: `has_catastrophic_backtracking` portato da
   `core/safe_regex.py`. Il lookbehind `(?<!\\)` del Python è sostituito dal
   controllo del byte precedente sul match di `find_at` (il crate `regex` non ha
   lookaround). Il rilevatore stesso usa `regex`, quindi è a tempo lineare: non
   può andare in backtracking catastrofico.
-- `crates/pq-regex-py`: binding `core.pq_regex_native`.
+- `crates/oxi-regex-py`: binding `core.pq_regex_native`.
 - `core/safe_regex.py`: preferisce il kernel, fallback Python invariato.
 - `tests/test_pq_regex_native.py`: corpus di casi limite + fuzz su 2000 pattern
   casuali confrontati con il regex Python. I test comportamentali esistenti
@@ -229,14 +233,14 @@ porzione: 35 ms → 7 ms).
 
 #### `core/text_search.py` (portato)
 
-- `crates/pq-regex/src/text_search.rs`: `fold_typography` e
+- `crates/oxi-regex/src/text_search.rs`: `fold_typography` e
   `literal_search_source` (NFC/NFD con `unicode-normalization`, `re.escape`
   fedele al Python 3.7+). Esposti da `core.pq_regex_native`.
 - `core/text_search.py` preferisce il kernel; `lru_cache` e fallback invariati.
 - Differenziale: corpus di 40 query + 400 query casuali identiche al Python;
   `tests/test_toolbar_quick_search.py` (16 test) verde col kernel attivo.
 
-### Cosa resta di `pq-regex`
+### Cosa resta di `oxi-regex`
 
 La compatibilità della sintassi `re` per ricerca/sostituzione (`\1`, `\g<1>`,
 `(?P<nome>)`, `\Z`, lookaround) con il §18 del manuale come corpus, e il
@@ -244,12 +248,12 @@ collegamento alla ricerca su disco.
 
 ---
 
-## Il kernel BibTeX (`pq-bibtex`)
+## Il kernel BibTeX (`oxi-bibtex`)
 
-- `crates/pq-bibtex`: port di `core/bibtex_parser.py` (220 righe):
+- `crates/oxi-bibtex`: port di `core/bibtex_parser.py` (220 righe):
   `strip_bib_comments`, `split_bibtex_items`, `find_bibtex_entry_end`,
   `find_bibtex_keys`, `parse_bibtex_entries`. Nessuna dipendenza.
-- `crates/pq-bibtex-py`: binding `core.pq_bibtex_native`.
+- `crates/oxi-bibtex-py`: binding `core.pq_bibtex_native`.
 - `core/bibtex_parser.py` preferisce il kernel, fallback invariato.
 - Differenziale: corpus di 19 casi difficili + 500 input casuali, identici al
   Python; 25 test esistenti (`test_bibtex_parser`, `test_bibtex_format`,
@@ -261,13 +265,13 @@ Python è reso con `to_lowercase()`: differisce solo per nomi di campo non ASCII
 
 ---
 
-## `pq-encoding`: A + C
+## `oxi-encoding`: A + C
 
 ### Fatto (A): le parti deterministiche
 
-- `crates/pq-encoding`: `detect_bom`, `detect_bomless_unicode`,
+- `crates/oxi-encoding`: `detect_bom`, `detect_bomless_unicode`,
   `encoding_sample`, `looks_binary` (nessuna dipendenza).
-- `crates/pq-encoding-py`: binding `core.pq_encoding_native`.
+- `crates/oxi-encoding-py`: binding `core.pq_encoding_native`.
 - `core/file_manager.py` preferisce il kernel per queste funzioni; il resto
   (orchestrazione, fallback, `chardet`) è invariato.
 - Differenziale: file reali del repo + encoding generati + 300 input casuali,
@@ -275,7 +279,7 @@ Python è reso con `to_lowercase()`: differisce solo per nomi di campo non ASCII
 
 ### Fatto (EOL): rilevamento line ending
 
-- `pq-encoding::detect_line_ending`: port di `LineEnding.detect`
+- `oxi-encoding::detect_line_ending`: port di `LineEnding.detect`
   (`editor/editor_widget.py`), con la stessa precedenza LF/CRLF/CR.
 - Cablato in `LineEnding.detect` con fallback; differenziale
   `tests/test_pq_line_ending_native.py` su 20 seed × 200 testi, più 24 test
@@ -299,13 +303,13 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
-## Il kernel crypto (`pq-crypto`)
+## Il kernel crypto (`oxi-crypto`)
 
-- `crates/pq-crypto`: PBKDF2-HMAC-SHA256, buste `NPQ1:AGCM` / `NPQ1:C20P`
+- `crates/oxi-crypto`: PBKDF2-HMAC-SHA256, buste `NPQ1:AGCM` / `NPQ1:C20P`
   (AES-256-GCM e ChaCha20-Poly1305 con AAD), lettori legacy pre-NPQ1, XOR e
   Caesar. RustCrypto (`aes-gcm`, `chacha20poly1305`, `pbkdf2`, `sha2`), `base64`,
   `getrandom`.
-- `crates/pq-crypto-py`: binding `core.pq_crypto_native` con gli stessi nomi
+- `crates/oxi-crypto-py`: binding `core.pq_crypto_native` con gli stessi nomi
   delle funzioni Python (`aes_gcm_encrypt`, `aes_gcm_decrypt`,
   `legacy_*_decrypt`, `xor_decrypt`, `caesar_decrypt`, più
   `*_encrypt_with(salt, nonce)` deterministiche per i test).
@@ -321,7 +325,7 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
-## Livello di compatibilita' `re` (`pq-regex::python_compat`)
+## Livello di compatibilita' `re` (`oxi-regex::python_compat`)
 
 - `classify(pattern)` -> `Engine::Linear` | `Engine::Fancy` | `Unsupported`:
   riconosce lookaround e backreference (fancy), gruppi condizionali,
@@ -343,24 +347,24 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
-## Parser LaTeX (`pq-latex`)
+## Parser LaTeX (`oxi-latex`)
 
-- Nuovo crate `pq-latex` con `is_latex_escaped`, `mask_latex_comments`,
+- Nuovo crate `oxi-latex` con `is_latex_escaped`, `mask_latex_comments`,
   `strip_latex_comments`, `read_latex_group` (port di `core/latex_parser.py`) e
-  `scan_annotations` completo (`crates/pq-latex/src/annotations.rs`): label,
+  `scan_annotations` completo (`crates/oxi-latex/src/annotations.rs`): label,
   reference, citazioni, argomenti opachi/verbatim, commenti, riga/colonna.
 - `scan_annotations` è cablato in `core/latex_parser.py` e verificato: 42 test
   differenziali (corpus, file reali, 300 input casuali) e i test LaTeX esistenti
   verdi; i test di performance restano sotto i 2 s (0,15 s per il file intero).
-- Le tabelle dei comandi sono ora in `crates/pq-latex-commands`, condivise da
+- Le tabelle dei comandi sono ora in `crates/oxi-latex-commands`, condivise da
   lexer e parser (fonte unica, generata da `tools/oracle/gen_command_tables.py`).
 - Binding in `core.pq_latex_native`; `core/latex_parser.py` delega al kernel
   **solo** `mask_latex_comments` e `strip_latex_comments`.
-- `crates/pq-latex/src/tokenizer.rs`: port di `core/latex_tokenizer.py`
+- `crates/oxi-latex/src/tokenizer.rs`: port di `core/latex_tokenizer.py`
   (`scan_document` e viste: package, opzioni, comandi custom, ambienti,
   hypertarget, bibliografia, chiavi BibTeX e citazioni), cablato in
   `core/latex_tokenizer.py` con fallback.
-- `crates/pq-latex/src/structure.rs`: port di `core/latex_structure.py`
+- `crates/oxi-latex/src/structure.rs`: port di `core/latex_structure.py`
   (`wrap_with_environment`, `toggle_math_delimiters`, `section_shift_edits`),
   con `fancy-regex` per lookaround e backreference, cablato in
   `core/latex_structure.py` con fallback.
@@ -379,9 +383,9 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
-## Import delle impostazioni QSettings (`pq-config`)
+## Import delle impostazioni QSettings (`oxi-config`)
 
-- `crates/pq-config`: parser INI di QSettings (sezioni, gruppi con `\`, escape,
+- `crates/oxi-config`: parser INI di QSettings (sezioni, gruppi con `\`, escape,
   continuazioni, liste, tipi speciali `@Invalid()`, `@String()`, `@ByteArray()`)
   e `get(key, fallback)` con la stessa coercizione di `config/settings.py`
   (bool `"true"/"1"/"yes"`, int con `trim`). Nessuna dipendenza.
@@ -389,7 +393,7 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
   file temporaneo e **rilegge in un processo figlio** (nello stesso processo Qt
   restituisce i tipi originali in cache), producendo
   `fixtures/config/qsettings.json`.
-- `crates/pq-config/tests/oracle.rs` confronta chiave e valore 1:1 con la
+- `crates/oxi-config/tests/oracle.rs` confronta chiave e valore 1:1 con la
   fixture: 25 unit test + differenziale, tutti verdi, clippy pulito.
 - **Non cablato in `config/settings.py`**: le impostazioni sono dati utente e la
   decisione sul formato è aperta (D-01). Il kernel è pronto; l'integrazione
@@ -400,12 +404,12 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
-## CWL (`pq-cwl`)
+## CWL (`oxi-cwl`)
 
-- `crates/pq-cwl`: port delle parti pure di `editor/cwl.py` (parsing dei file
+- `crates/oxi-cwl`: port delle parti pure di `editor/cwl.py` (parsing dei file
   `.cwl`, metadati `#D`/`#S`/`#N`, ambienti, keyvals, include anche condizionali,
   merge dei pacchetti, query e completamenti). Nessuna dipendenza.
-- `crates/pq-cwl-py`: binding PyO3, modulo `core.pq_cwl_native` con
+- `crates/oxi-cwl-py`: binding PyO3, modulo `core.pq_cwl_native` con
   `parse_cwl` e le query `commands_for`, `environments_for`,
   `option_candidates_for`.
 - `editor/cwl.py` preferisce il kernel per parsing e query; le implementazioni
@@ -422,14 +426,14 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
-## Ricerca su disco (`pq-search`)
+## Ricerca su disco (`oxi-search`)
 
-- `crates/pq-search`: matcher per-file di Find in Files, port di `_search_text`
+- `crates/oxi-search`: matcher per-file di Find in Files, port di `_search_text`
   in `ui/find_replace.py`. Scansiona `text.split("\n")`, conta **tutti** i
   match e riporta il primo di ogni riga, con il cap di 5000 righe. Il motore
-  regex è `pq_regex::python_compat` (nuovo `CompiledRegex` riusabile, compilato
+  regex è `oxi_regex::python_compat` (nuovo `CompiledRegex` riusabile, compilato
   una volta per file).
-- `crates/pq-search-py`: binding `core.pq_search_native`; gli offset tornano in
+- `crates/oxi-search-py`: binding `core.pq_search_native`; gli offset tornano in
   **caratteri**, come `re`, non in byte.
 - `ui/find_replace.py`: `_search_text` preferisce il kernel; su
   `ValueError` (costrutto Python non esprimibile) usa il loop di riferimento.
@@ -463,7 +467,7 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ## Sintassi: motore e primi linguaggi (U2)
 
-- `crates/pq-syntax/src/engine.rs`: interprete delle tabelle U0 — stati in
+- `crates/oxi-syntax/src/engine.rs`: interprete delle tabelle U0 — stati in
   ordine, `include`, azioni `token`/`bygroups`, `using(this)` ri-tokenizzato
   con lo stack indicato, transizioni push/pop/push_current e regola `default`
   che riprocessa lo stesso carattere.
@@ -473,7 +477,7 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
   (`tests/test_pq_syntax_languages_native.py`). Inclusi i post-filtri Swift
   (Cocoa), PHP (`Name.Other` → builtin) ed Elixir (keyword/builtin/costanti),
   `#pop` dentro le liste di push e le ancore `^` di riga.
-- **U3**: `pq-syntax::style` produce i byte di stile (buchi → Default,
+- **U3**: `oxi-syntax::style` produce i byte di stile (buchi → Default,
   troncamento a `span`, newline finale solo per la tokenizzazione) e il binding
   espone `style()` + `tables_json()` con cache del lexer compilato per alias.
   Differenziale contro `PygmentsLexer._style_runs` su 7 linguaggi, UTF-8, CRLF
@@ -512,14 +516,14 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
-## Sintassi: stili (`pq-syntax`, U1)
+## Sintassi: stili (`oxi-syntax`, U1)
 
 - Primo crate del rimpiazzo Pygments (analisi in
   `docs/analisi/syntax-highlight.md`): `Style` con gli ID QScintilla 0–16, nomi,
   chiavi tema e `is_safe_restart`, più `classify` fedele alla gerarchia dei
   token Pygments (inclusi i percorsi `Token.Comment` e gli alias
   `Literal.Number`/`Literal.String`).
-- Metadati delle 12 lingue Pygments (`pq-syntax::languages`): alias, nome
+- Metadati delle 12 lingue Pygments (`oxi-syntax::languages`): alias, nome
   display, estensioni, commento di riga e di blocco; lookup per alias ed
   estensione senza distinzione di maiuscole.
 - Binding temporaneo `core.pq_syntax_native`.
@@ -532,9 +536,9 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
-## Indice condiviso (`pq-latex::index`)
+## Indice condiviso (`oxi-latex::index`)
 
-- `crates/pq-latex/src/index.rs`: port di `LatexIndex` in Rust puro. Costruisce
+- `crates/oxi-latex/src/index.rs`: port di `LatexIndex` in Rust puro. Costruisce
   definizioni/riferimenti, sezioni, package, ambienti e comandi personalizzati,
   hypertarget, citazioni, chiavi BibTeX (incluse le bibliografie referenziate),
   duplicati/non usati/non definiti, contesti dei label e parole del documento.
@@ -566,9 +570,9 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
-## Diagnostiche dai log (`pq-build::diagnostics`)
+## Diagnostiche dai log (`oxi-build::diagnostics`)
 
-- `crates/pq-build/src/diagnostics.rs`: port di
+- `crates/oxi-build/src/diagnostics.rs`: port di
   `core/latex_external_tools.py::parse_latex_diagnostics` — formati ChkTeX
   (`Warning 1 in file line N`), lacheck tra virgolette e
   `file:line[:column]:`, severità dal campo o dal messaggio, deduplica,
@@ -581,9 +585,9 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
-## Quickfix ChkTeX (`pq-latex::quickfix`)
+## Quickfix ChkTeX (`oxi-latex::quickfix`)
 
-- `crates/pq-latex/src/quickfix.rs`: port di `core/latex_quickfixes.py` —
+- `crates/oxi-latex/src/quickfix.rs`: port di `core/latex_quickfixes.py` —
   comando seguito da spazio, spazio non separabile prima di `\ref`, `...`,
   virgolette tipografiche, delimitatori math inline/display. Edit in
   **caratteri**, applicazione in ordine inverso.
@@ -594,9 +598,9 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
-## Utility di testo (`pq-latex::text`)
+## Utility di testo (`oxi-latex::text`)
 
-- `crates/pq-latex/src/text.rs`: port di `core/latex_text.py` —
+- `crates/oxi-latex/src/text.rs`: port di `core/latex_text.py` —
   `find_open_environments`, `count_words` (preambolo e comandi esclusi, classi
   `\w`/`\s` come Python), `is_in_math_mode` (delimitatori `$`, `$$`, `\(`,
   `\[`, ambienti math, commenti ed escape).
@@ -607,15 +611,15 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
-## Checker tabellare e TikZ (`pq-latex::tabular`, `pq-latex::tikz`)
+## Checker tabellare e TikZ (`oxi-latex::tabular`, `oxi-latex::tikz`)
 
-- `crates/pq-latex/src/tabular.rs`: port di `read_group`,
+- `crates/oxi-latex/src/tabular.rs`: port di `read_group`,
   `looks_like_length`, `separator_positions`, `multicolumn_counts`,
   `count_tabular_cols`, `count_row_cols`, `nth_ampersand_pos`,
   `extract_col_spec` (incluse le varianti `tabular*`/`tabularx`/`tabulary` e
   `colspec=` di tabularray), `excess_col_positions` e
   `tabular_column_issues`. Offset in **caratteri**.
-- `crates/pq-latex/src/tikz.rs`: port di `tikz_semicolon_issues`, con gli
+- `crates/oxi-latex/src/tikz.rs`: port di `tikz_semicolon_issues`, con gli
   stessi confini tra comandi e la ricerca lineare del `;`.
 - Cablati in `core/latex_checks.py` con fallback; i test oracolo esistenti
   restano verdi.
@@ -629,9 +633,9 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
-## Classificatore label (`pq-latex::labels`)
+## Classificatore label (`oxi-latex::labels`)
 
-- `crates/pq-latex/src/labels.rs`: port di `core/latex_labels.py`. Prefisso della
+- `crates/oxi-latex/src/labels.rs`: port di `core/latex_labels.py`. Prefisso della
   chiave, poi sezione/ambiente più vicino nei 600 caratteri precedenti, con i
   commenti rimossi.
 - Cablato in `core/latex_labels.py` con fallback; usato dall'indice e dal
@@ -642,14 +646,14 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ---
 
-## Progetto LaTeX (`pq-latex-project`)
+## Progetto LaTeX (`oxi-latex-project`)
 
-- Nuovo crate **puro Rust** `crates/pq-latex-project` (nessuna dipendenza da
+- Nuovo crate **puro Rust** `crates/oxi-latex-project` (nessuna dipendenza da
   PyO3): port di `core/latex_project.py` per risoluzione del root (`% !TEX
   root`, subfiles, `.latexmkrc`, `\documentclass`, `main.tex` antenato,
   scansione con verifica degli inclusi), raccolta degli inclusi, magic comment
   (`program`, `TS-program`, `!BIB program`, `spellcheck`) e percorsi di output.
-- `crates/pq-latex-project-py` è solo l'adattatore temporaneo
+- `crates/oxi-latex-project-py` è solo l'adattatore temporaneo
   (`core.pq_latex_project_native`).
 - Cablati nel Python **solo gli helper puri** (`resolve_relative_path`,
   `detect_*`, `get_output_directory`, `expected_pdf_path`); root e inclusi
@@ -712,31 +716,31 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | Creata la cartella, copiato il sorgente 2.3.0, scritti documenti v2, ADR, ledger e validatore; licenza consolidata su Apache-2.0 |
 | 2026-12-09 | Sbloccata la rete cargo (CA del proxy); creato il workspace Rust; portato il lexer LaTeX con binding PyO3; integrazione nel lexer Python; test differenziali (60) e suite completa (910) verdi; benchmark: Rust 11,5x più veloce del Python, 9x più lento del C++ (ottimizzazione in corso) |
 | 2026-12-09 | Ottimizzato il core (una sola passata per speciali+newline): 35,3 ms → 7,1 ms su 3 MB. P5 raggiunto (8,5 ms via binding, soglia 15 ms). 60 test differenziali verdi. Ledger `latex.lexer` → `done`. Clippy e fmt puliti |
-| 2026-12-09 | Portata la guardia ReDoS (`pq-regex` + `pq-regex-py`), integrata in `core/safe_regex.py` con fallback; differenziale su 2000 pattern casuali e corpus: identico al Python; 36 test UI esistenti verdi |
-| 2026-12-09 | Portato `core/text_search.py` (varianti tipografiche + NFC/NFD) nel kernel `pq-regex`, integrato con fallback; differenziale su corpus e 400 query casuali identico al Python; 16 test della quick search verdi |
-| 2026-12-09 | Portato `core/bibtex_parser.py` in `pq-bibtex` + binding; integrazione con fallback; differenziale su corpus e 500 input casuali identico al Python; 25 test esistenti verdi. `pq-encoding` rinviato in attesa di decisione (chardet vs chardetng) |
-| 2026-12-09 | Portate le parti deterministiche dell'encoding (`pq-encoding` + binding): BOM, UTF-16/32 senza BOM, campione, binary check; differenziale su file reali, encoding generati e 300 input casuali identico al Python. Studio del detector probabilistico: `chardet-rs` non è compatibile per confidenza, `chardet` Rust è LGPL → `chardet` resta (D-15) |
+| 2026-12-09 | Portata la guardia ReDoS (`oxi-regex` + `oxi-regex-py`), integrata in `core/safe_regex.py` con fallback; differenziale su 2000 pattern casuali e corpus: identico al Python; 36 test UI esistenti verdi |
+| 2026-12-09 | Portato `core/text_search.py` (varianti tipografiche + NFC/NFD) nel kernel `oxi-regex`, integrato con fallback; differenziale su corpus e 400 query casuali identico al Python; 16 test della quick search verdi |
+| 2026-12-09 | Portato `core/bibtex_parser.py` in `oxi-bibtex` + binding; integrazione con fallback; differenziale su corpus e 500 input casuali identico al Python; 25 test esistenti verdi. `oxi-encoding` rinviato in attesa di decisione (chardet vs chardetng) |
+| 2026-12-09 | Portate le parti deterministiche dell'encoding (`oxi-encoding` + binding): BOM, UTF-16/32 senza BOM, campione, binary check; differenziale su file reali, encoding generati e 300 input casuali identico al Python. Studio del detector probabilistico: `chardet-rs` non è compatibile per confidenza, `chardet` Rust è LGPL → `chardet` resta (D-15) |
 | 2026-12-09 | Collegato il kernel `format.rs` alla Python: binding `parse_bib_entries`/`format_bibtex`/`sort_bibtex`/`find_duplicate_keys`, integrazione con fallback in `core/bibtex_format.py`, differenziale su corpus di casi difficili e 300 input casuali identico al Python |
-| 2026-12-09 | Portate le buste cifrate AEAD in `pq-crypto` + binding, integrate nel plugin con fallback; differenziale: 21 test (round-trip incrociato, busta identica a salt/nonce fissi, legacy, errori, fuzz XOR/Caesar), 12 test di sicurezza verdi. Sub-agente in parallelo su `bibtex_format` |
+| 2026-12-09 | Portate le buste cifrate AEAD in `oxi-crypto` + binding, integrate nel plugin con fallback; differenziale: 21 test (round-trip incrociato, busta identica a salt/nonce fissi, legacy, errori, fuzz XOR/Caesar), 12 test di sicurezza verdi. Sub-agente in parallelo su `bibtex_format` |
 | 2026-12-09 | Il binding crypto ora solleva lo stesso `InvalidTag` del Python (drop-in anche nelle eccezioni), scoperto da `test_spreadsheet_db_workers`: suite completa 1298 test verdi, clippy pulito |
-| 2026-12-09 | Implementato `pq-regex::python_compat` (classificazione, template di sostituzione, find_all/sub con regex e fancy-regex), binding con offset in caratteri; differenziale sui 41 pattern unici del §18: 0 divergenze, 52 test. Sub-agenti: corpus §18 estratto, analisi del parser LaTeX salvata in docs/analisi/latex-parser.md |
-| 2026-12-09 | Creato `pq-latex` (mask/strip commenti, gruppi bilanciati) e `pq-latex-commands` condiviso; binding nel lexer; differenziale 27 test con 2 bug reali corretti. I primitivi a indice non sono cablati: conversione O(prefisso) quadratica, documentato in docs/analisi/latex-parser.md |
-| 2026-12-09 | Portato `scan_annotations` in Rust (offset in byte interni, conversione ai bordi), binding e integrazione in core/latex_parser.py; 42 differenziali verdi, suite completa 1392 test verdi. Sub-agente in parallelo su pq-config |
-| 2026-12-09 | Sub-agente su `pq-config`: parser INI di QSettings portato con oracolo PyQt6 (25 unit test + differenziale verdi). Non cablato in `config/settings.py` perche' le impostazioni sono dati utente (D-01) |
-| 2026-12-09 | Portato `latex_tokenizer` (scan_document + viste) in `pq-latex`, binding e integrazione con fallback; 43 differenziali verdi, suite completa 1393 test verdi, clippy pulito. Sub-agente in parallelo su pq-cwl |
-| 2026-12-09 | Sub-agente su `pq-cwl`: port delle parti pure di editor/cwl.py; 72 pacchetti / 708 comandi / 110 ambienti identici al Python sul corpus reale, 19 test Rust verdi |
-| 2026-12-09 | Cablato `pq-cwl` in `editor/cwl.py` via `pq-cwl-py` (`core.pq_cwl_native`): parsing e query preferiscono il kernel, fallback Python intatto; differenziale su 72 file e modello completo con 0 differenze, 25 test CWL verdi col kernel e senza |
-| 2026-12-09 | Portato `latex_structure` in `pq-latex` (fancy-regex), binding e integrazione con fallback; 38 test verdi tra differenziale e oracolo. Sub-agente in parallelo sull'integrazione CWL |
-| 2026-12-09 | Portata l'espansione comandi di build in `pq-build` + binding `core.pq_build_native`, integrata in `core/build_manager.py` con fallback; 58 differenziali verdi, 68 test esistenti verdi (il fallimento di `test_latex_profiles` dopo `test_build_manager` esiste anche nel repo originale: isolamento tra test preesistente). Workspace Rust: 126 test verdi |
-| 2026-12-09 | Implementato `pq-search` (matcher di Find in Files) + binding `core.pq_search_native`, integrato in `_search_text` e nella scansione occorrenze con fallback. `python_compat` traduce `\w`, `\s`, `\b`, `\B` sull'insieme esatto di Python e replica i match vuoti di Python 3.7+; boundary ibrido ASCII/esatto. Differenziale 25 test, 34 Find in Files e 36 comportamentali verdi; 29,5 ms vs 120,4 ms su 3 MB; clippy e fmt puliti |
-| 2026-12-09 | Creato `pq-latex-project` (Rust puro) per root, inclusi, magic comment e output LaTeX; binding temporaneo e helper puri cablati con fallback. Differenziale 16 test + 12 oracolo verdi. |
-| 2026-12-09 | Portato `latex_labels` in `pq-latex::labels`, cablato con fallback; differenziale su 300 contesti casuali e test indice verdi. |
-| 2026-12-09 | Portati checker tabellare e TikZ in `pq-latex` (tabella: specifiche, multicolumn, excess; TikZ: punti e virgola), cablati con fallback. Differenziale 36 test + 17 oracolo + 22 checker verdi. |
-| 2026-12-09 | Checkpoint: committati e pushati `pq-search` (matcher+walker), `pq-latex-project`, label e checker tabellare/TikZ. Tutti i differenziali mirati verdi; prossimo passo l'indice condiviso. |
-| 2026-12-09 | Portate `latex_text` in `pq-latex::text` (ambienti aperti, conteggi, math mode), cablate con fallback; 32 differenziali + 16 test mirati verdi. |
-| 2026-12-09 | Portato `LatexIndex` in `pq-latex::index` (Rust puro) e aggiunto il differenziale su 20 seed multi-sorgente + progetto con bibliografia (21 test). Non ancora cablato nella cache Python. |
-| 2026-12-09 | Creato `pq-syntax` (U1): `Style` e `classify` identici a `editor/pygments_lexer.py`, verificati su tutti i tipi token Pygments, le mappe tema e 1000 percorsi casuali. |
-| 2026-12-09 | `pq-syntax`: aggiunti i metadati delle 12 lingue (estensioni, display, commenti) e il lookup case-insensitive; differenziale portato a 4 test verdi. |
+| 2026-12-09 | Implementato `oxi-regex::python_compat` (classificazione, template di sostituzione, find_all/sub con regex e fancy-regex), binding con offset in caratteri; differenziale sui 41 pattern unici del §18: 0 divergenze, 52 test. Sub-agenti: corpus §18 estratto, analisi del parser LaTeX salvata in docs/analisi/latex-parser.md |
+| 2026-12-09 | Creato `oxi-latex` (mask/strip commenti, gruppi bilanciati) e `oxi-latex-commands` condiviso; binding nel lexer; differenziale 27 test con 2 bug reali corretti. I primitivi a indice non sono cablati: conversione O(prefisso) quadratica, documentato in docs/analisi/latex-parser.md |
+| 2026-12-09 | Portato `scan_annotations` in Rust (offset in byte interni, conversione ai bordi), binding e integrazione in core/latex_parser.py; 42 differenziali verdi, suite completa 1392 test verdi. Sub-agente in parallelo su oxi-config |
+| 2026-12-09 | Sub-agente su `oxi-config`: parser INI di QSettings portato con oracolo PyQt6 (25 unit test + differenziale verdi). Non cablato in `config/settings.py` perche' le impostazioni sono dati utente (D-01) |
+| 2026-12-09 | Portato `latex_tokenizer` (scan_document + viste) in `oxi-latex`, binding e integrazione con fallback; 43 differenziali verdi, suite completa 1393 test verdi, clippy pulito. Sub-agente in parallelo su oxi-cwl |
+| 2026-12-09 | Sub-agente su `oxi-cwl`: port delle parti pure di editor/cwl.py; 72 pacchetti / 708 comandi / 110 ambienti identici al Python sul corpus reale, 19 test Rust verdi |
+| 2026-12-09 | Cablato `oxi-cwl` in `editor/cwl.py` via `oxi-cwl-py` (`core.pq_cwl_native`): parsing e query preferiscono il kernel, fallback Python intatto; differenziale su 72 file e modello completo con 0 differenze, 25 test CWL verdi col kernel e senza |
+| 2026-12-09 | Portato `latex_structure` in `oxi-latex` (fancy-regex), binding e integrazione con fallback; 38 test verdi tra differenziale e oracolo. Sub-agente in parallelo sull'integrazione CWL |
+| 2026-12-09 | Portata l'espansione comandi di build in `oxi-build` + binding `core.pq_build_native`, integrata in `core/build_manager.py` con fallback; 58 differenziali verdi, 68 test esistenti verdi (il fallimento di `test_latex_profiles` dopo `test_build_manager` esiste anche nel repo originale: isolamento tra test preesistente). Workspace Rust: 126 test verdi |
+| 2026-12-09 | Implementato `oxi-search` (matcher di Find in Files) + binding `core.pq_search_native`, integrato in `_search_text` e nella scansione occorrenze con fallback. `python_compat` traduce `\w`, `\s`, `\b`, `\B` sull'insieme esatto di Python e replica i match vuoti di Python 3.7+; boundary ibrido ASCII/esatto. Differenziale 25 test, 34 Find in Files e 36 comportamentali verdi; 29,5 ms vs 120,4 ms su 3 MB; clippy e fmt puliti |
+| 2026-12-09 | Creato `oxi-latex-project` (Rust puro) per root, inclusi, magic comment e output LaTeX; binding temporaneo e helper puri cablati con fallback. Differenziale 16 test + 12 oracolo verdi. |
+| 2026-12-09 | Portato `latex_labels` in `oxi-latex::labels`, cablato con fallback; differenziale su 300 contesti casuali e test indice verdi. |
+| 2026-12-09 | Portati checker tabellare e TikZ in `oxi-latex` (tabella: specifiche, multicolumn, excess; TikZ: punti e virgola), cablati con fallback. Differenziale 36 test + 17 oracolo + 22 checker verdi. |
+| 2026-12-09 | Checkpoint: committati e pushati `oxi-search` (matcher+walker), `oxi-latex-project`, label e checker tabellare/TikZ. Tutti i differenziali mirati verdi; prossimo passo l'indice condiviso. |
+| 2026-12-09 | Portate `latex_text` in `oxi-latex::text` (ambienti aperti, conteggi, math mode), cablate con fallback; 32 differenziali + 16 test mirati verdi. |
+| 2026-12-09 | Portato `LatexIndex` in `oxi-latex::index` (Rust puro) e aggiunto il differenziale su 20 seed multi-sorgente + progetto con bibliografia (21 test). Non ancora cablato nella cache Python. |
+| 2026-12-09 | Creato `oxi-syntax` (U1): `Style` e `classify` identici a `editor/pygments_lexer.py`, verificati su tutti i tipi token Pygments, le mappe tema e 1000 percorsi casuali. |
+| 2026-12-09 | `oxi-syntax`: aggiunti i metadati delle 12 lingue (estensioni, display, commenti) e il lookup case-insensitive; differenziale portato a 4 test verdi. |
 | 2026-12-09 | U0 sintassi: generatore e fixture dei 12 lexer Pygments (759 regole match, 119 include), post-filtri e pattern non supportati; corretto il falso POSIX di `python_compat`. |
 | 2026-12-09 | Ottimizzazioni: `is_in_math_mode` non usa piu' `byte_at` per iterazione (O(n) invece di O(n^2)); `label_contexts` mappa carattere->byte in una passata per sorgente. |
 | 2026-12-09 | Cablato l'indice Rust in `core/latex_index.py` con `_from_native` e fallback; file come `Path`, document_words/balance nativi, cache Python invariata. 57 test mirati verdi. |
@@ -744,42 +748,44 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-09 | P5 verificato sui file reali: OBSSv2 10,8 ms e SADE 13,7 ms (soglia 15). Lookup table per i byte speciali e parsing unico degli ambienti; 58 test lexer/differenziali verdi. |
 | 2026-12-09 | U3 sintassi: pipeline `style` con cache, Go/Rust cablati nell'editor (38 ms vs 158 ms); 41 differenziali token + 3 stile + 19 test lexer verdi. Rimosso un trace temporaneo. |
 | 2026-12-09 | Proposta del maintainer: saltare la Fase 2 e passare direttamente alla Fase 3; registrata come proposta, ADR-0003 ancora vigente finché non confermata. |
-| 2026-12-09 | Portati i quickfix ChkTeX in `pq-latex::quickfix`, cablati con fallback; 20 seed × 40 casi + 11 test oracolo verdi. |
-| 2026-12-09 | Portate le diagnostiche dei log in `pq-build::diagnostics`; 21 differenziali + 13 oracolo verdi. Ledger corretto sul sorgente reale. |
-| 2026-12-09 | Portato `LineEnding.detect` in `pq-encoding`; differenziale 20 seed × 200 testi verde. |
+| 2026-12-09 | Portati i quickfix ChkTeX in `oxi-latex::quickfix`, cablati con fallback; 20 seed × 40 casi + 11 test oracolo verdi. |
+| 2026-12-09 | Portate le diagnostiche dei log in `oxi-build::diagnostics`; 21 differenziali + 13 oracolo verdi. Ledger corretto sul sorgente reale. |
+| 2026-12-09 | Portato `LineEnding.detect` in `oxi-encoding`; differenziale 20 seed × 200 testi verde. |
 | 2026-12-09 | Harness P2 `bench_typing.py` su 1 MB: p50 5,86 ms, p99 9,42 ms (proxy evento→restyle, offscreen). |
 | 2026-12-09 | Wheel self-contained Linux: 10 moduli nativi, installato in venv pulito senza deps; workflow 3 OS pronto. |
 | 2026-12-09 | Decisione D-04: desktop-first con gpui-kit/GPUI (Apache-2.0); ADR-0006 accettata, ADR-0003 superato. |
 | 2026-12-09 | Cablato il Replace su file intero a `python_compat.sub` via `core.text_search.regex_subn`: pattern lineari sul kernel (`\d+` 3,8x, `\s+` 1,6x), pattern fancy in Python per non regredire (`\b\w+\b` 3,3x più lento); 57 differenziali + 86 test replace/search verdi. |
 | 2026-12-09 | Sintassi: chiuse le 12 lingue (Haskell, Elixir, TOML inclusi), post-filtri PHP/Swift/Elixir, `#pop` nei push e ancore `^`; 119 test Python + test Rust verdi. Il percorso Rust resta dietro flag per le regole fancy quadratiche. |
-| 2026-12-09 | Avviata la preparazione UI: analisi in `docs/analisi/ui-desktop.md` (contratto `pq-ui-model`, spike `pq-desktop`, 12 unità U0-U11, 7 domande al maintainer). |
-| 2026-12-09 | Test-oracolo UI U0 (35 test) e modello `pq-ui-model` U1 (17 test Rust): tab, MRU, ConfirmClose, close others/all; `PQ_DISABLE_NATIVE=1` e workflow CI Linux per nativo+fallback. Suite: 1743 nativo / 977 fallback, 0 fail. |
+| 2026-12-09 | Avviata la preparazione UI: analisi in `docs/analisi/ui-desktop.md` (contratto `oxi-ui-model`, spike `oxi-desktop`, 12 unità U0-U11, 7 domande al maintainer). |
+| 2026-12-09 | Test-oracolo UI U0 (35 test) e modello `oxi-ui-model` U1 (17 test Rust): tab, MRU, ConfirmClose, close others/all; `PQ_DISABLE_NATIVE=1` e workflow CI Linux per nativo+fallback. Suite: 1743 nativo / 977 fallback, 0 fail. |
 | 2026-12-09 | Sintassi: guardia lineare per le regole fancy (Haskell 13 s → 26 ms, Elixir 65 → 2,2 ms, Swift 42 → 1,6 ms su 8 KB), `bygroups` con lookahead finale, 7 lingue accese di default; restano Rust/PHP/Scala/R/Julia su C++/Pygments. 10 differenziali di stile e 12 di token verdi. |
 | 2026-12-09 | Baseline anti-regressione relativa (`tools/bench/regression.py`): LaTeX 0,012, Find in Files 0,136, sintassi 0,206 rispetto al Python; tre corse entro ±2%, soglia +5% in CI. |
-| 2026-12-09 | Checkpoint `5e623c2`: 12 lingue sintassi (7 Rust di default), replace su kernel lineare, fallback `PQ_DISABLE_NATIVE` verde (977 pass), 35 test UI U0 + crate `pq-ui-model` U1, baseline P11 relativa in CI. Suite nativa 1750 pass, 0 fail. |
+| 2026-12-09 | Checkpoint `5e623c2`: 12 lingue sintassi (7 Rust di default), replace su kernel lineare, fallback `PQ_DISABLE_NATIVE` verde (977 pass), 35 test UI U0 + crate `oxi-ui-model` U1, baseline P11 relativa in CI. Suite nativa 1750 pass, 0 fail. |
 | 2026-12-09 | U2 UI: generatore `tools/oracle/gen_ui_tables.py` e fixture (193 azioni ordinate, 17 temi built-in, mappa stili LaTeX/Pygments); 6 test verdi. Gate G0 Linux chiuso con deroghe registrate (P2 proxy, wheel Win/mac rinviate, regressione relativa). |
 | 2026-12-09 | Toolkit desktop: gpui-kit/GPUI scartato (gpui-pre pre-rilascio, DropGuard instabile, gpui 0.2.2 non compila); benchmark 100k–4GB in `docs/bench/ui-frameworks.md` (iced p95 <=2 ms vs GPUI ~33 ms, 6,9 MB vs 36 MB); ADR-0007, spike iced U3 verde. |
-| 2026-12-09 | Guscio iced U3: menubar esportata dalla QMenuBar reale (`fixtures/ui/menubar.json`, 13 menu, 494 voci, 31 sottomenu, 85 separatori, profondità 3), rendering con sottomenu, tab e statusbar da `pq-ui-model`; test di stabilità del fixture. LaTeX resta dinamico (nascosto senza .tex). |
-| 2026-12-09 | Viewport `pq-editor-view` (U5, sola lettura): mmap + indice sparso, solo righe visibili, spacer per la barra; 9 test Rust. Integrato in `pq-desktop` sopra 2 MB, `text_editor` sotto; OBSSv2 si apre senza i ~20 s del caricamento integrale. |
+| 2026-12-09 | Guscio iced U3: menubar esportata dalla QMenuBar reale (`fixtures/ui/menubar.json`, 13 menu, 494 voci, 31 sottomenu, 85 separatori, profondità 3), rendering con sottomenu, tab e statusbar da `oxi-ui-model`; test di stabilità del fixture. LaTeX resta dinamico (nascosto senza .tex). |
+| 2026-12-09 | Viewport `oxi-editor-view` (U5, sola lettura): mmap + indice sparso, solo righe visibili, spacer per la barra; 9 test Rust. Integrato in `oxi-desktop` sopra 2 MB, `text_editor` sotto; OBSSv2 si apre senza i ~20 s del caricamento integrale. |
 | 2026-12-09 | Menu con icone: 164 icone reali (97 PNG deduplicati, ISC/Lucide) embeddate in `src/icons.rs`; generatore `gen_menu_icons_rs.py` con `--check`, test di stabilita`. Attribuzione in NOTICE. |
 | 2026-12-09 | Palette comandi (Ctrl+Shift+P) con le 193 azioni reali, filtro, selezione da tastiera e dispatcher condiviso con la menubar; icone della menubar embeddate. |
 | 2026-12-09 | Sintassi: guardia relaxed + lookbehind, tutte le 11 lingue sotto 3,5 ms su 8 KB (Rust 20->3,4; Scala 200->3,4; R 65->1,3; Julia 630->2,7; PHP 341->1,5 ma resta su C++ per startinline). Default Rust esteso a 11 lingue; 82 test verdi. |
 | 2026-12-09 | Guscio: scorciatoie globali Ctrl+N/W/Q/Tab (MRU), pulsanti di chiusura sui tab, palette che esegue il dispatcher dei menu. Screenshot verificati. |
 | 2026-12-09 | Checkpoint UI: guscio iced con menubar 2.3.0 (494 voci, icone reali), palette Ctrl+Shift+P, tab con ×, scorciatoie Ctrl+N/W/Q/Tab, statusbar con righe/byte, viewport mmap fino a 4 GB. Suite 1767 nativo / 991 fallback. |
-| 2026-12-09 | Apertura file da dialogo nativo (`rfd`, xdg-portal) oltre che da CLI; i file aperti passano da `pq-ui-model` e dal viewport/text_editor. |
+| 2026-12-09 | Apertura file da dialogo nativo (`rfd`, xdg-portal) oltre che da CLI; i file aperti passano da `oxi-ui-model` e dal viewport/text_editor. |
 | 2026-12-09 | Toolbar con icone reali, schiarite a runtime per il tema scuro; titolo finestra dinamico con `*`; palette con scorciatoie allineate. |
-| 2026-12-09 | Chiusura protetta: `ConfirmClose` di pq-ui-model collegato a una modale Discard/Cancel; nessun tab modificato viene piu` scartato in silenzio. |
-| 2026-12-09 | Checkpoint finale: UI iced con menubar 2.3.0 e icone, toolbar, palette, tab, modale di chiusura, apertura file, viewport 4 GB; sintassi 11 lingue Rust. `cargo test --workspace` verde (escluso pq-desktop), Python 1767 nativo / 991 fallback, ledger 28 voci. |
+| 2026-12-09 | Chiusura protetta: `ConfirmClose` di oxi-ui-model collegato a una modale Discard/Cancel; nessun tab modificato viene piu` scartato in silenzio. |
+| 2026-12-09 | Checkpoint finale: UI iced con menubar 2.3.0 e icone, toolbar, palette, tab, modale di chiusura, apertura file, viewport 4 GB; sintassi 11 lingue Rust. `cargo test --workspace` verde (escluso oxi-desktop), Python 1767 nativo / 991 fallback, ledger 28 voci. |
 | 2026-12-09 | Salvataggio atomico UTF-8 (permessi preservati) e Undo/Redo per i documenti piccoli; Ctrl+S/Z/Y/O; apertura non-UTF-8 rifiutata senza scritture pericolose. |
-| 2026-12-09 | `pq-session`: parser/validator read-only di session.json (tab, buffer, spreadsheet, layout tiling) con 5 test; nessuna scrittura finche` D-01 non e` decisa. |
-| 2026-12-09 | `pq-desktop` ripristina i tab da `session.json` all'avvio (read-only, senza scrivere formati); layout e cursori restano fuori. |
+| 2026-12-09 | `oxi-session`: parser/validator read-only di session.json (tab, buffer, spreadsheet, layout tiling) con 5 test; nessuna scrittura finche` D-01 non e` decisa. |
+| 2026-12-09 | `oxi-desktop` ripristina i tab da `session.json` all'avvio (read-only, senza scrivere formati); layout e cursori restano fuori. |
 | 2026-12-09 | Indice LaTeX incrementale: cache per sorgente/IndexedSource/Path e scelta Python-per-piccoli/nativo-per-grandi; 4 file/600 sezioni: 7,17 -> 4,96 ms per file modificato, cold 10 ms. 19 test verdi. |
-| 2026-12-09 | Verifica finale: Rust workspace verde (escluso pq-desktop), Python 1767/991, ledger 29 voci con 0 errori. `latex.index` chiuso: 4,96 ms per file su 4, cold 10 ms. |
-| 2026-12-09 | `pq-text`: buffer UTF-8 con piece table (mmap/owned), edit batch atomico, undo/redo a transazioni, offset byte/char/UTF-16; 7 test inclusi 10.000 cursori in una transazione <16 ms. |
+| 2026-12-09 | Verifica finale: Rust workspace verde (escluso oxi-desktop), Python 1767/991, ledger 29 voci con 0 errori. `latex.index` chiuso: 4,96 ms per file su 4, cold 10 ms. |
+| 2026-12-09 | `oxi-text`: buffer UTF-8 con piece table (mmap/owned), edit batch atomico, undo/redo a transazioni, offset byte/char/UTF-16; 7 test inclusi 10.000 cursori in una transazione <16 ms. |
 | 2026-12-09 | Encoding Rust completo (BOM, UTF-8, chardetng + round-trip, needs_review): 9 test e DIV-014/015/016/017. Config TOML schema 1 + import QSettings in `[legacy]`: 14 test. |
-| 2026-12-09 | Il nuovo editor si chiama **OxiPad** (ADR-0011); titolo finestra e README aggiornati. I crate restano `pq-*` fino al rename meccanico. |
-| 2026-12-09 | OxiPad usa `pq-editor` (canvas + pq-text) al posto di text_editor/pq-editor-view: editing reale, cursore/selezione, undo/redo, file grandi in mmap. 14 test; integrazione verificata su piccolo.tex e OBSSv2. |
-| 2026-12-09 | OxiPad apre file non UTF-8 con `pq-encoding` (detection Rust) e li mostra in sola lettura; UTF-8 resta mmap/editabile. |
-| 2026-12-09 | OxiPad salva preservando l'encoding (encode_text in pq-encoding): Latin-1 modificato e riscritto in Latin-1, BOM/UTF-16/32 round-trip testati. Statusbar con cursore reale. |
+| 2026-12-09 | Il nuovo editor si chiama **OxiPad** (ADR-0011); titolo finestra e README aggiornati. I crate restano `oxi-*` fino al rename meccanico. |
+| 2026-12-09 | OxiPad usa `oxi-editor` (canvas + oxi-text) al posto di text_editor/oxi-editor-view: editing reale, cursore/selezione, undo/redo, file grandi in mmap. 14 test; integrazione verificata su piccolo.tex e OBSSv2. |
+| 2026-12-09 | OxiPad apre file non UTF-8 con `oxi-encoding` (detection Rust) e li mostra in sola lettura; UTF-8 resta mmap/editabile. |
+| 2026-12-09 | OxiPad salva preservando l'encoding (encode_text in oxi-encoding): Latin-1 modificato e riscritto in Latin-1, BOM/UTF-16/32 round-trip testati. Statusbar con cursore reale. |
 | 2026-12-09 | Find in file (Ctrl+F) in OxiPad: 687 occorrenze su OBSSv2, selezione e scroll alla prima; Invio/Shift+Invio, Esc. |
-| 2026-12-09 | Checkpoint OxiPad: core Rust `pq-text`/`pq-editor`/`pq-encoding`/`pq-config`/`pq-session`; editor canvas editabile, file grandi mmap, encoding preservato, Find, menu/toolbar/palette. Rust workspace verde, Python 1767/991, ledger 31 voci. |
+| 2026-12-09 | Checkpoint OxiPad: core Rust `oxi-text`/`oxi-editor`/`oxi-encoding`/`oxi-config`/`oxi-session`; editor canvas editabile, file grandi mmap, encoding preservato, Find, menu/toolbar/palette. Rust workspace verde, Python 1767/991, ledger 31 voci. |
+| 2026-12-10 | Highlight sintattico in OxiPad: `oxi-editor::highlight` calcola solo le righe visibili, riusa `oxi-latex-lexer` (stato math/ambienti con checkpoint) e `oxi-syntax` (finestra dal più vicino separatore vuoto). Colori dal tema Dark 2.3.0. 8 test differenziali; p99 0,15 ms/frame su OBSSv2, cold 6 ms al salto. Screenshot verificato. |
+| 2026-12-10 | Rinomina meccanica del workspace `oxi-* → oxi-*` (crate, cartelle, import Rust, CI, docs); i cdylib Python mantengono il nome `oxi_*_native` come ponte finché esiste il fallback. Binario desktop `oxipad`. |

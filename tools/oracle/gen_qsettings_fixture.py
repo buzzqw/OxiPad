@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the QSettings INI oracle fixture for `pq-config`.
+"""Generate the QSettings INI oracle fixture for `oxi-config`.
 
 The fixture records, for a set of INI files:
 

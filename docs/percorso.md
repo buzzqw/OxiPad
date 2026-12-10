@@ -57,26 +57,26 @@ riscrittura, e va detto all'utente senza giri di parole.
 Si estraggono dai kernel della Fase 0 i crate veri, indipendenti dal binding
 Python:
 
-1. `pq-text` (rope, undo, multi-selezione, offset tipizzati) — **per primo**:
+1. `oxi-text` (rope, undo, multi-selezione, offset tipizzati) — **per primo**:
    tutto il resto ci si appoggia.
-2. `pq-encoding`, `pq-regex`.
-3. `pq-latex` (tokenizer → parser → structure → labels/refs/citations → index →
-   checks → quickfixes), `pq-bibtex`, `pq-cwl`.
-4. `pq-config` (importatore QSettings), `pq-session`, `pq-build`.
-5. `pq-ui-model`: **il contratto** comandi → snapshot → eventi.
+2. `oxi-encoding`, `oxi-regex`.
+3. `oxi-latex` (tokenizer → parser → structure → labels/refs/citations → index →
+   checks → quickfixes), `oxi-bibtex`, `oxi-cwl`.
+4. `oxi-config` (importatore QSettings), `oxi-session`, `oxi-build`.
+5. `oxi-ui-model`: **il contratto** comandi → snapshot → eventi.
 
 La 2.3.0 resta l'oracolo: ogni crate porta i test Python corrispondenti e un
 test differenziale sul corpus (`docs/verifica.md`).
 
 **Gate `G1`**: il core apre, modifica e salva un file da 1 GB rispettando P3;
-`pq-text` passa `proptest` e il fuzz; nessun crate fa lavoro bloccante sul
+`oxi-text` passa `proptest` e il fuzz; nessun crate fa lavoro bloccante sul
 thread chiamante.
 
 ---
 
 ## 4. Fase 2 — TUI (mesi 9–15)
 
-`pq-tui` su `ratatui`. È il primo frontend perché costa poco e mette alla prova
+`oxi-tui` su `ratatui`. È il primo frontend perché costa poco e mette alla prova
 il contratto view-model (ADR-0003).
 
 **Gate `G2`**: la TUI è usabile per scrivere LaTeX e codice, gira in CI senza
@@ -90,7 +90,7 @@ build MSVC/macOS senza patch.
 
 ## 5. Fase 3 — Desktop (mesi 12–24)
 
-`pq-desktop` su `pq-ui` (fork controllato di GPUI o alternativa scelta dal
+`oxi-desktop` su `oxi-ui` (fork controllato di GPUI o alternativa scelta dal
 cancello). Accessibilità e IME dal primo componente (`A1`–`A4`), non alla fine.
 
 **Gate `G3`**: P1, P2, P8, P9 rispettati su desktop; parità di flusso di lavoro

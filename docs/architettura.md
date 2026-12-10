@@ -18,7 +18,7 @@
 │ Kernel nativi (moduli di estensione separati)    │
 │  core._latex_native  core._code_native  (C++,    │
 │  CONGELATI)                                      │
-│  pq_lexer  pq_regex  pq_latex  pq_bibtex (Rust)  │
+│  oxi_lexer  oxi_regex  oxi_latex  oxi_bibtex (Rust)  │
 └──────────────────────────────────────────────────┘
 ```
 
@@ -29,17 +29,17 @@ stessa interfaccia delle funzioni che sostituiscono. Il fallback Python resta.
 
 ```
 ┌────────────────────────────────────────────────────────────┐
-│ Frontend:  pq-tui (ratatui)  │  pq-desktop (wgpu)  │  web  │
+│ Frontend:  oxi-tui (ratatui)  │  oxi-desktop (wgpu)  │  web  │
 ├────────────────────────────────────────────────────────────┤
-│ pq-ui-model: comandi · snapshot · eventi · keymap · temi   │
+│ oxi-ui-model: comandi · snapshot · eventi · keymap · temi   │
 ├────────────────────────────────────────────────────────────┤
 │ Servizi: workspace · sessioni · build · terminale · lsp ·  │
 │          git · search · preview · pdf · plugin host        │
 ├────────────────────────────────────────────────────────────┤
-│ Motore: pq-text · pq-syntax · pq-latex · pq-encoding ·     │
-│         pq-regex · pq-bibtex · pq-cwl                      │
+│ Motore: oxi-text · oxi-syntax · oxi-latex · oxi-encoding ·     │
+│         oxi-regex · oxi-bibtex · oxi-cwl                      │
 ├────────────────────────────────────────────────────────────┤
-│ pq-platform: fs · watch · pty · clipboard · keyring · IPC   │
+│ oxi-platform: fs · watch · pty · clipboard · keyring · IPC   │
 └────────────────────────────────────────────────────────────┘
 ```
 
@@ -48,7 +48,7 @@ stessa interfaccia delle funzioni che sostituiscono. Il fallback Python resta.
 ## 2. Il contratto view-model
 
 È la cosa che rende intercambiabili i frontend, e quindi la cosa che va scritta
-per prima dopo `pq-text`.
+per prima dopo `oxi-text`.
 
 ```
 Frontend ──Comando──▶ Core ──▶ nuovo Snapshot ──▶ Frontend ridisegna
@@ -73,19 +73,19 @@ il disegno (ADR-0003).
 
 | Crate | Requisiti che serve | Note |
 |---|---|---|
-| `pq-text` | P2, P3, P4, S7 | offset in byte UTF-8 tipizzati; undo ad albero; mmap per file grandi |
-| `pq-encoding` | C5, S1 | `encoding_rs` + `chardetng`; BOM/EOL; salvataggio in streaming |
-| `pq-regex` | P7, S1 | `regex` lineare + `fancy-regex`; compatibilità sintassi Python |
-| `pq-latex` | P5, P6, C1 | il cuore distintivo; parser, struttura, indice incrementale |
-| `pq-bibtex`, `pq-cwl` | C1 | parser e tabelle incorporate compresse |
-| `pq-syntax` | P2, P5 | tree-sitter + grammatiche caricate su richiesta |
-| `pq-config` | D1, D2, C5 | importatore QSettings, formato 2.x come fonte di verità (ADR-0004) |
-| `pq-session` | S7, D1 | snapshot atomico, journaling |
-| `pq-build` | C1 | variabili `${FILE}`/`$(FILE)`, diagnostiche cliccabili |
-| `pq-tui` | T5 | primo frontend |
-| `pq-ui` / `pq-ui-model` | T1–T3, A1–A4, P1, P2 | ultimo per costruzione |
-| `pq-plugin-host` | S5, S6, D3 | WASM con permessi + JSON-RPC |
-| `pq-platform` | T1–T4, P9 | fs, watch, pty, clipboard, istanza singola |
+| `oxi-text` | P2, P3, P4, S7 | offset in byte UTF-8 tipizzati; undo ad albero; mmap per file grandi |
+| `oxi-encoding` | C5, S1 | `encoding_rs` + `chardetng`; BOM/EOL; salvataggio in streaming |
+| `oxi-regex` | P7, S1 | `regex` lineare + `fancy-regex`; compatibilità sintassi Python |
+| `oxi-latex` | P5, P6, C1 | il cuore distintivo; parser, struttura, indice incrementale |
+| `oxi-bibtex`, `oxi-cwl` | C1 | parser e tabelle incorporate compresse |
+| `oxi-syntax` | P2, P5 | tree-sitter + grammatiche caricate su richiesta |
+| `oxi-config` | D1, D2, C5 | importatore QSettings, formato 2.x come fonte di verità (ADR-0004) |
+| `oxi-session` | S7, D1 | snapshot atomico, journaling |
+| `oxi-build` | C1 | variabili `${FILE}`/`$(FILE)`, diagnostiche cliccabili |
+| `oxi-tui` | T5 | primo frontend |
+| `oxi-ui` / `oxi-ui-model` | T1–T3, A1–A4, P1, P2 | ultimo per costruzione |
+| `oxi-plugin-host` | S5, S6, D3 | WASM con permessi + JSON-RPC |
+| `oxi-platform` | T1–T4, P9 | fs, watch, pty, clipboard, istanza singola |
 
 La mappa dettagliata modulo Python → crate è in `docs/storico/miraggio-v1.md`
 §4, valida nella sostanza. Le priorità, però, sono quelle di `percorso.md`.
@@ -110,7 +110,7 @@ La mappa dettagliata modulo Python → crate è in `docs/storico/miraggio-v1.md`
 8. **Licenza unica**: Apache-2.0. Ogni dipendenza deve essere compatibile con
    l'allowlist di `cargo-deny`: `Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause,
    ISC, Zlib, Unicode-3.0, MPL-2.0`. Niente GPL/AGPL/LGPL statica nel binario.
-9. **`unsafe` solo in `pq-platform`, nel renderer e nei binding FFI**, con
+9. **`unsafe` solo in `oxi-platform`, nel renderer e nei binding FFI**, con
    `// SAFETY:` e un test. I crate parser hanno `#![forbid(unsafe_code)]`.
 
 ---
@@ -130,7 +130,7 @@ La mappa dettagliata modulo Python → crate è in `docs/storico/miraggio-v1.md`
 ## 6. Il ponte Fase 0, in concreto
 
 ```rust
-// crates/pq-latex-py/src/lib.rs
+// crates/oxi-latex-py/src/lib.rs
 use pyo3::prelude::*;
 
 #[pyfunction]
@@ -143,12 +143,12 @@ fn style(
     envs: Vec<String>,
 ) -> PyResult<Py<PyBytes>> {
     // Nessun lavoro Python con il GIL tenuto: il loop Qt può girare.
-    let styles = py.allow_threads(|| pq_latex::style(text, safe, end, mode, &envs));
+    let styles = py.allow_threads(|| oxi_latex::style(text, safe, end, mode, &envs));
     Ok(PyBytes::new(py, &styles).unbind())
 }
 
 #[pymodule]
-fn pq_latex_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn oxi_latex_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(style, m)?)?;
     Ok(())
 }
@@ -158,7 +158,7 @@ Il modulo Python corrispondente fa solo:
 
 ```python
 try:
-    from . import pq_latex_py as _native
+    from . import oxi_latex_py as _native
 except ImportError:          # nessun compilatore / piattaforma non supportata
     _native = None
 ```

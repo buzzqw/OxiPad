@@ -3,7 +3,7 @@
 
 Uso::
 
-    python tools/bench/frameworks/gen_data.py /home/andres/pq-bench-data
+    python tools/bench/frameworks/gen_data.py /home/andres/oxi-bench-data
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ SIZES = {"100k": 100_000 * 64, "1g": 1 << 30, "2g": 2 << 30, "4g": 4 << 30}
 
 
 def main() -> int:
-    target = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/pq-bench-data")
+    target = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/oxi-bench-data")
     target.mkdir(parents=True, exist_ok=True)
     chunk = LINE * 16384
     for name, size in SIZES.items():

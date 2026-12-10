@@ -1,4 +1,4 @@
-"""Differential tests: `pq-syntax` styles against `editor/pygments_lexer.py`."""
+"""Differential tests: `oxi-syntax` styles against `editor/pygments_lexer.py`."""
 
 from __future__ import annotations
 

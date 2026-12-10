@@ -1,10 +1,10 @@
-# Analisi per la UI desktop (`pq-ui-model` + spike `pq-desktop`)
+# Analisi per la UI desktop (`oxi-ui-model` + spike `oxi-desktop`)
 
 > **Aggiornamento 2026-12-09 — toolkit cambiato a iced 0.14.0 (ADR-0007).**
 > Le parti che citano gpui-kit/GPUI restano come analisi storica e per il
-> contratto `pq-ui-model`, ma il frontend da costruire usa iced. Motivo:
+> contratto `oxi-ui-model`, ma il frontend da costruire usa iced. Motivo:
 > `gpui-pre` richiede nightly/`DropGuard` instabile ed è pre-rilascio; benchmark
-> in `docs/bench/ui-frameworks.md`. `pq-ui-model` è indipendente dal toolkit.
+> in `docs/bench/ui-frameworks.md`. `oxi-ui-model` è indipendente dal toolkit.
 
 > Prodotta da un sub-agente in sola lettura il 2026-12-09. Nessun codice, test
 > o altro documento modificato; nessun test eseguito; nessun accesso di rete.
@@ -22,11 +22,11 @@
 ## 0. Sintesi in cinque righe
 
 1. Il primo spike copre: apri file (UTF-8), tab con MRU e chiusura con conferma,
-   editor con highlight LaTeX + 9 lingue `pq-syntax`, statusbar, palette comandi,
+   editor con highlight LaTeX + 9 lingue `oxi-syntax`, statusbar, palette comandi,
    tema built-in in sola lettura. Niente salvataggio di impostazioni né di sessione (D-01).
-2. `pq-ui-model` è un crate Rust puro, sincrono, senza GPUI né PyO3: `apply(Command)
+2. `oxi-ui-model` è un crate Rust puro, sincrono, senza GPUI né PyO3: `apply(Command)
    -> Vec<Event>` + `snapshot() -> Arc<Snapshot>` con contatori di versione per sezione.
-3. `pq-desktop` disegna lo snapshot con GPUI; i componenti gpui-kit servono per il
+3. `oxi-desktop` disegna lo snapshot con GPUI; i componenti gpui-kit servono per il
    contorno (tab, liste, palette, statusbar), **non** per l'editor (vedi rischio R3).
 4. P2 si misura in due livelli: L1 evento→frame costruito (automatico, nel binario),
    L2 evento→pixel (esterno, manuale). GPUI 0.3.16 non espone il timestamp di present.
@@ -47,9 +47,9 @@ dichiarato); **F** = fuori (vedi §4.2).
 | `open_files(paths)` | `ui/main_window.py:2913-2984` | salta i non-file; intercetta spreadsheet/richtext/PDF (plugin); se il path è già aperto **attiva quel tab** invece di duplicarlo (`find_tab`, `:2964`); altrimenti `new_tab(path)` + caricamento asincrono | P: niente intercettazione plugin (si apre come testo, che è anche il fallback Python quando il plugin non c'è) |
 | Caricamento asincrono | `ui/main_window.py:2986` `_start_load_into` → `core/lazy_loader.py` (`LazyLoader`); errore → `msg.file_read_error` | il tab esiste subito, il contenuto arriva dopo | S (lettura su thread di I/O, §2.6) |
 | Post-apertura | `ui/main_window.py:3009` `_after_open` | rilevamento lingua dal contenuto se l'estensione non basta (`set_lexer_by_path`), statusbar aggiornata, cursore differito di sessione | P: solo lingua da estensione; contenuto (shebang) in U8 |
-| Decodifica | `core/file_manager.py:64-131` `FileManager.read`/`decode_bytes` | BOM → UTF-16/32 senza BOM → UTF-8 stretto → `chardet` → fallback list → latin-1 `replace`; etichetta visualizzata (`"UTF-8 BOM"`, `"UTF-16-LE BOM"`…) | P: BOM UTF-8 e UTF-8 stretto via `pq-encoding::detect_bom`; ogni altro caso → evento `OpenRefused{UnsupportedEncoding}` (limite dello spike, non divergenza: lo spike non si rilascia) |
-| Line ending | `editor/editor_widget.py:535-570` `LineEnding.detect`/`label` | maggioranza (già in Rust: `pq-encoding::detect_line_ending`) | S |
-| File binari | `core/file_manager.py:227` `looks_binary` (Rust: `pq-encoding::looks_binary`) | — | S (rifiuto con evento) |
+| Decodifica | `core/file_manager.py:64-131` `FileManager.read`/`decode_bytes` | BOM → UTF-16/32 senza BOM → UTF-8 stretto → `chardet` → fallback list → latin-1 `replace`; etichetta visualizzata (`"UTF-8 BOM"`, `"UTF-16-LE BOM"`…) | P: BOM UTF-8 e UTF-8 stretto via `oxi-encoding::detect_bom`; ogni altro caso → evento `OpenRefused{UnsupportedEncoding}` (limite dello spike, non divergenza: lo spike non si rilascia) |
+| Line ending | `editor/editor_widget.py:535-570` `LineEnding.detect`/`label` | maggioranza (già in Rust: `oxi-encoding::detect_line_ending`) | S |
+| File binari | `core/file_manager.py:227` `looks_binary` (Rust: `oxi-encoding::looks_binary`) | — | S (rifiuto con evento) |
 
 ### 1.2 Tab
 
@@ -69,8 +69,8 @@ dichiarato); **F** = fuori (vedi §4.2).
 | Funzione | Riferimento | Spike |
 |---|---|---|
 | Inserimento testo, Backspace/Delete, frecce, Home/End, PgUp/PgDn, selezione con Shift | `editor/editor_widget.py` (QScintilla) | S (singolo cursore) |
-| Highlight LaTeX | `editor/lexer_latex_custom.py` → `crates/pq-latex-lexer` (`style`, `state`) | S |
-| Highlight codice 9 lingue | `editor/pygments_lexer.py` → `crates/pq-syntax` (`style_bytes`) | S per le lingue token-identiche; Haskell/Elixir/TOML e i ~25 lexer QScintilla → testo semplice |
+| Highlight LaTeX | `editor/lexer_latex_custom.py` → `crates/oxi-latex-lexer` (`style`, `state`) | S |
+| Highlight codice 9 lingue | `editor/pygments_lexer.py` → `crates/oxi-syntax` (`style_bytes`) | S per le lingue token-identiche; Haskell/Elixir/TOML e i ~25 lexer QScintilla → testo semplice |
 | Numeri di riga, riga del cursore | `config/themes.py:35-53` chiavi `margin_*`, `caret_line_bg` | S |
 | Undo/redo | QScintilla | F (dipende da D-03) |
 | Multicursore, folding, wrap, zoom, autocompletamento, checker, minimap | vari | F |
@@ -121,7 +121,7 @@ replicare (nessun test lo copre oggi):
    esegue e chiude; Esc chiude; doppio clic esegue.
 4. Posizione: centrata orizzontalmente, 80 px dal bordo alto; 520 px min, 420 px max.
 
-Nello spike: modello (stato query/selezione/risultati) in `pq-ui-model`, disegno
+Nello spike: modello (stato query/selezione/risultati) in `oxi-ui-model`, disegno
 con il componente lista di gpui-kit.
 
 ### 1.7 Tema
@@ -135,7 +135,7 @@ piattaforma, `size`). `apply_to_editor` (`:1094-1203`): le preferenze utente
 `editor/font_family`/`editor/font_size` battono il font del tema; `selection_fg`
 None = conserva il colore del token. `_apply_tokens_to_lexer` (`:1205`) mappa
 stili lexer → chiavi tema (per Pygments: `Style::theme_key` già in
-`crates/pq-syntax/src/lib.rs:87`).
+`crates/oxi-syntax/src/lib.rs:87`).
 
 Temi utente (`<data_dir>/themes/*.json`), tema attivo e font salvati in
 impostazioni sono **formati utente (D-01)**: fuori dallo spike. Lo spike usa
@@ -162,12 +162,12 @@ l'unità U0.
 
 ---
 
-## 2. Contratto `pq-ui-model`
+## 2. Contratto `oxi-ui-model`
 
 ### 2.1 Principi
 
 - Crate Rust puro: `#![forbid(unsafe_code)]`, nessuna dipendenza da GPUI, PyO3,
-  async runtime. Dipende da `pq-encoding`, `pq-latex-lexer`, `pq-syntax`
+  async runtime. Dipende da `oxi-encoding`, `oxi-latex-lexer`, `oxi-syntax`
   (gli ultimi due dietro feature Cargo, `architettura.md` §4.7).
 - API **sincrona**: `apply` e `snapshot`. Dove gira (thread UI o thread dedicato)
   lo decide il frontend (§2.6); il contratto non lo impone.
@@ -198,7 +198,7 @@ pub struct ThemeId(u16);          // indice nel fixture dei built-in
 ```
 
 `LineIx`/`ByteCol` sono coordinate di **visualizzazione**, non la scelta di D-03:
-quando esisterà `pq-text` cambia l'implementazione, non lo snapshot.
+quando esisterà `oxi-text` cambia l'implementazione, non lo snapshot.
 
 ### 2.3 Comandi (input)
 
@@ -300,7 +300,7 @@ Regole di invalidazione:
 
 Mappa degli stili: il modello traduce gli ID dei lexer in `TokenKey` (chiave
 tema interned: `default`, `keyword`, `command`, `math`…) usando
-`Style::theme_key` per `pq-syntax` e la mappa di `config/themes.py:1205`
+`Style::theme_key` per `oxi-syntax` e la mappa di `config/themes.py:1205`
 (`_apply_tokens_to_lexer`) per il LaTeX, esportata dall'oracolo. Il frontend non
 conosce gli ID numerici dei lexer.
 
@@ -310,7 +310,7 @@ conosce gli ID numerici dei lexer.
  thread UI (GPUI)                         thread I/O (std::thread)
  ─────────────────                        ────────────────────────
  key/IME/mouse ─► keymap ─► Command
-                     Model::apply ──Event::LoadRequested──► read + pq-encoding
+                     Model::apply ──Event::LoadRequested──► read + oxi-encoding
                      Model::snapshot()                      │
  Entity::notify ◄── Arc<Snapshot>   ◄── Command::DocumentLoaded(LoadResult)
 ```
@@ -334,7 +334,7 @@ dall'oracolo, non un formato utente.
 
 ---
 
-## 3. Piano dello spike `crates/pq-desktop`
+## 3. Piano dello spike `crates/oxi-desktop`
 
 ### 3.1 Dipendenze Rust
 
@@ -344,9 +344,9 @@ dall'oracolo, non un formato utente.
   il backend di test): il backend vive in un crate separato (`gpui_platform` nel
   README, nome pubblicato da verificare nel `Cargo.toml` di gpui-kit). Va pinnato
   anch'esso.
-- `pq-ui-model` (path). Nient'altro del workspace: `pq-desktop` non parla con i
+- `oxi-ui-model` (path). Nient'altro del workspace: `oxi-desktop` non parla con i
   crate di dominio (`ADR-0006` §Decisione 3).
-- `pq-desktop` resta **fuori dal workspace di default** (`default-members`) o in
+- `oxi-desktop` resta **fuori dal workspace di default** (`default-members`) o in
   un workspace separato, finché la build della matrice non è verde: la CI dei
   kernel e `tools/build_wheel.py` non devono pagare GPUI.
 
@@ -366,8 +366,8 @@ Lista di partenza, **da confermare con la prima build reale** (la fonte di verit
 
 | # | Rischio | Mitigazione |
 |---|---|---|
-| B1 | MSRV: `gpui-pre` è edition 2024 e chiede "l'ultima stable"; il workspace dichiara `rust-version = "1.85"` | `rust-version` proprio per `pq-desktop` + `rust-toolchain.toml` locale al crate; non alzare il MSRV dei kernel |
-| B2 | Pin esatti di decine di crate `gpui-pre-*` (`=0.3.16`): un `cargo update` rompe la build | lockfile committato per `pq-desktop`; aggiornamenti come commit dedicati |
+| B1 | MSRV: `gpui-pre` è edition 2024 e chiede "l'ultima stable"; il workspace dichiara `rust-version = "1.85"` | `rust-version` proprio per `oxi-desktop` + `rust-toolchain.toml` locale al crate; non alzare il MSRV dei kernel |
+| B2 | Pin esatti di decine di crate `gpui-pre-*` (`=0.3.16`): un `cargo update` rompe la build | lockfile committato per `oxi-desktop`; aggiornamenti come commit dedicati |
 | B3 | Albero di dipendenze pesante: `image` con 15 decoder, `resvg`, `icu_segmenter` con dati compilati, `accesskit`, `http_client` obbligatorio | misurare binario (P10 base < 15 MB) e tempo di build alla U3; capire se `http_client` tira dentro TLS |
 | B4 | Rete: in questo ambiente cargo richiede `CARGO_HTTP_CAINFO` (`docs/stato.md`) | stessa variabile; vendoring se la CI la richiede |
 | B5 | Linux headless/VM senza Vulkan: il renderer non parte o va in software | gli unit test usano `TestAppContext` (feature `test-support`) senza GPU; le misure L1/L2 solo su macchine `REF-*` |
@@ -377,16 +377,16 @@ Lista di partenza, **da confermare con la prima build reale** (la fonte di verit
 ### 3.4 Struttura minima
 
 ```
-crates/pq-ui-model/            # Rust puro, testato senza GPU
+crates/oxi-ui-model/            # Rust puro, testato senza GPU
   src/lib.rs                   # Model, apply, snapshot
   src/command.rs  event.rs  snapshot.rs
   src/tabs.rs                  # ordine, MRU, chiusura con conferma
-  src/doc.rs                   # testo PROVVISORIO (Vec<String> per righe), privato: sostituito da pq-text
+  src/doc.rs                   # testo PROVVISORIO (Vec<String> per righe), privato: sostituito da oxi-text
   src/style.rs                 # lexer -> TokenKey, restyle per finestra
   src/palette.rs  keymap.rs    # CommandKey, filtro palette, tabella default
   src/theme.rs                 # built-in dal fixture
   data/                        # fixture generati (include_str!)
-crates/pq-desktop/
+crates/oxi-desktop/
   src/main.rs                  # Application, finestra, P1 (main -> primo frame)
   src/app_view.rs              # root view: tab bar + editor + statusbar + palette overlay
   src/editor_element.rs        # Element GPUI che disegna EditorView (righe + run + caret)
@@ -435,16 +435,16 @@ P1 si misura con lo stesso meccanismo: `main()` → primo `on_next_frame`.
 | # | Unità | Verifica |
 |---|---|---|
 | U0 | Test-oracolo mancanti sulla 2.3.0: palette (ordine, etichette, filtro su `ctrl+o`, selezione), statusbar (stringhe cursore/selezione con caratteri multibyte), titolo `"* "`, MRU, "già aperto → attiva" | pytest offscreen verdi sulla 2.3.0, codice Python invariato |
-| U1 | `pq-ui-model`: tab, MRU, chiusura con `ConfirmClose`, close others/all | unit test Rust che replicano U0 e `test_non_latex_reliability.py:54,63` |
+| U1 | `oxi-ui-model`: tab, MRU, chiusura con `ConfirmClose`, close others/all | unit test Rust che replicano U0 e `test_non_latex_reliability.py:54,63` |
 | U2 | `tools/oracle/gen_ui_tables.py` + fixture: azioni in ordine, scorciatoie di default dopo `_capture_default_shortcuts`, temi built-in, mappa stili LaTeX → chiave tema | il generatore fallisce su scorciatoie duplicate; fixture stabili a rigenerazione |
-| U3 | `pq-desktop` "hello window" con gpui-kit pinnato: finestra vuota + tema | build Linux verde; `cargo-deny` verde; binario e tempo di build misurati (B3) |
+| U3 | `oxi-desktop` "hello window" con gpui-kit pinnato: finestra vuota + tema | build Linux verde; `cargo-deny` verde; binario e tempo di build misurati (B3) |
 | U4 | Apertura file: `OpenPaths` → I/O → `DocumentLoaded`; rifiuti con evento | test Rust su UTF-8, BOM, binario, UTF-16 (rifiuto); etichette == `decode_bytes` |
-| U5 | `EditorElement` in sola lettura: righe, numeri, riga cursore, highlight LaTeX e `pq-syntax`, scroll con `SetViewport` | run dello snapshot == `pq-latex-lexer::style`/`pq-syntax::style_bytes` sullo stesso testo; prova visiva su `OBSSv2.tex` |
+| U5 | `EditorElement` in sola lettura: righe, numeri, riga cursore, highlight LaTeX e `oxi-syntax`, scroll con `SetViewport` | run dello snapshot == `oxi-latex-lexer::style`/`oxi-syntax::style_bytes` sullo stesso testo; prova visiva su `OBSSv2.tex` |
 | U6 | Editing a cursore singolo + restyle a finestra + statusbar | differenziale: stessa sequenza di tasti nella 2.3.0 (offscreen) e nel modello → stesso testo, stesso cursore, stessa stringa di statusbar |
 | U7 | Keymap + palette | ordine/filtro/selezione == U0; tabella per OS (`Ctrl`→⌘ su macOS) |
 | U8 | Misura L1 di P2 e P1 | numeri registrati in `docs/stato.md`, confronto col proxy (p99 9,42 ms) |
 | U9 | Popup `Ctrl+Tab` MRU, rilevamento lingua dal contenuto | come U0 |
-| U10 | Find (barra) sul kernel `pq-regex::python_compat` | gate ADR-0006 §Verifica 1; test di `ui/find_replace.py` come oracolo |
+| U10 | Find (barra) sul kernel `oxi-regex::python_compat` | gate ADR-0006 §Verifica 1; test di `ui/find_replace.py` come oracolo |
 | U11 | Salvataggio documento (atomico, UTF-8 + EOL conservato) | S7 (kill a offset casuali), S9; richiede le domande Q2/Q3 |
 
 U0–U2 non toccano GPUI e si possono fare subito. U3 è il punto in cui si scopre
@@ -467,11 +467,11 @@ oltre a quanto GPUI/accesskit dà gratis (va però **provata** prima di G3, A1�
 
 | # | Rischio | Impatto | Mitigazione |
 |---|---|---|---|
-| R1 | API GPUI instabile tra snapshot | riscritture del frontend | pin esatto; frontend sottile; tutta la logica in `pq-ui-model` |
+| R1 | API GPUI instabile tra snapshot | riscritture del frontend | pin esatto; frontend sottile; tutta la logica in `oxi-ui-model` |
 | R2 | P2 non misurabile al present senza toccare il backend | P2 dichiarato solo come L1 | L2 esterno; decisione Q6 |
-| R3 | L'editor di gpui-kit porta un proprio buffer e un proprio highlight (nelle versioni di `gpui-component` note: rope + tree-sitter, runtime C) | doppio modello del testo, highlight diverso da `pq-syntax` (D-16), "Rust puro" violato | editor come `Element` nostro; verificare con `cargo tree` se tree-sitter entra comunque come dipendenza di gpui-kit e se è dietro feature |
+| R3 | L'editor di gpui-kit porta un proprio buffer e un proprio highlight (nelle versioni di `gpui-component` note: rope + tree-sitter, runtime C) | doppio modello del testo, highlight diverso da `oxi-syntax` (D-16), "Rust puro" violato | editor come `Element` nostro; verificare con `cargo tree` se tree-sitter entra comunque come dipendenza di gpui-kit e se è dietro feature |
 | R4 | IME CJK e accessibilità non provati sul nostro elemento custom | gate D-04 punti 2–3 falliti tardi | `EntityInputHandler` da U6, prova IME su Wayland/Windows prima di U10 |
-| R5 | Testo provvisorio in `doc.rs` usato più a lungo del previsto | debito su P3/P4 | privato al crate; nessun tipo esposto; sostituzione con `pq-text` come prerequisito di G1 |
+| R5 | Testo provvisorio in `doc.rs` usato più a lungo del previsto | debito su P3/P4 | privato al crate; nessun tipo esposto; sostituzione con `oxi-text` come prerequisito di G1 |
 | R6 | Colonna statusbar: QScintilla la conta in byte o caratteri? | stringa diversa con testo non ASCII | test U0 con `è€` sulla riga |
 | R7 | Driver Vulkan su `REF-OLD` o VM | app non avviabile o lenta | rilevare e segnalare; misurare su `REF-OLD` presto |
 | R8 | Binario e RAM (P8 < 35 MB, P10 < 15 MB) con l'albero di GPUI | requisiti `MUST` a rischio | misurare alla U3, prima di investire |
@@ -493,11 +493,11 @@ oltre a quanto GPUI/accesskit dà gratis (va però **provata** prima di G3, A1�
 
 | # | Domanda | Perché serve | Raccomandazione |
 |---|---|---|---|
-| Q1 | Il desktop può avere la propria toolchain (MSRV più alto, workspace separato o fuori da `default-members`)? | B1, B2, e non rallentare kernel e wheel | sì, `pq-desktop` isolato |
-| Q2 | Lo spike può **salvare documenti** prima di D-03/`pq-text`? | U11, rischio di perdita dati (S7, S9) | solo UTF-8/BOM UTF-8, scrittura atomica, dopo U6 |
-| Q3 | Lo spike legge le impostazioni 2.x in sola lettura (font, tema attivo) via `pq-config`? | resa fedele senza scrivere nulla | sì, sola lettura; la scrittura resta bloccata da D-01 |
+| Q1 | Il desktop può avere la propria toolchain (MSRV più alto, workspace separato o fuori da `default-members`)? | B1, B2, e non rallentare kernel e wheel | sì, `oxi-desktop` isolato |
+| Q2 | Lo spike può **salvare documenti** prima di D-03/`oxi-text`? | U11, rischio di perdita dati (S7, S9) | solo UTF-8/BOM UTF-8, scrittura atomica, dopo U6 |
+| Q3 | Lo spike legge le impostazioni 2.x in sola lettura (font, tema attivo) via `oxi-config`? | resa fedele senza scrivere nulla | sì, sola lettura; la scrittura resta bloccata da D-01 |
 | Q4 | Il filtro della palette sull'etichetta con scorciatoia (quirk) si conserva? | parità vs comportamento migliore (nota 2 di `AGENTS.md`) | conservare; eventuale fuzzy match come divergenza A |
-| Q5 | Testo provvisorio nel modello o anticipare `pq-text` (D-03)? | R5 | provvisorio privato per lo spike, D-03 prima di G1 |
+| Q5 | Testo provvisorio nel modello o anticipare `oxi-text` (D-03)? | R5 | provvisorio privato per lo spike, D-03 prima di G1 |
 | Q6 | P2 si può dichiarare con L1 + L2 esterno, o serve l'hook di present (fork/patch di GPUI)? | R2, regola anti-inganno di `requisiti.md` §2 | L1 in CI + L2 esterno su `REF-*`; nessun fork per ora |
 | Q7 | Font: solo di sistema, o se ne incorpora uno (e con quale licenza)? | §5.2, resa identica tra OS | solo di sistema nello spike |
 

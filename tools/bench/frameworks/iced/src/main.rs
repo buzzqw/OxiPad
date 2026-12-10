@@ -58,7 +58,7 @@ impl Bench {
 fn main() -> iced::Result {
     let t0 = Instant::now();
     iced::application(move || Bench::new(t0), update, view)
-        .title("pq-bench-iced")
+        .title("oxi-bench-iced")
         .theme(theme)
         .window_size((1200.0, 800.0))
         .subscription(subscription)

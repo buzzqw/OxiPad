@@ -1,0 +1,14 @@
+[package]
+name = "oxi-search"
+version = "0.1.0"
+description = "On-disk text search kernel ported from NotePadPQ's Find in Files."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+grep-searcher = "0.1"
+ignore = "0.4"
+oxi-encoding = { path = "../oxi-encoding" }
+oxi-regex = { path = "../oxi-regex" }

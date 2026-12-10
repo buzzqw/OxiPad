@@ -8,7 +8,7 @@
 
 ## Decisione
 
-- Il rilevamento usa `encoding_rs` + `chardetng` in `pq-encoding`.
+- Il rilevamento usa `encoding_rs` + `chardetng` in `oxi-encoding`.
 - `chardet` Python resta solo come **oracolo di test** durante la transizione;
   non è una dipendenza della 3.0.
 - L'importatore 2.x conserva l'encoding dichiarato dall'utente quando c'è;
@@ -29,5 +29,5 @@
 
 ## Come si annulla
 
-`pq-encoding` è un crate isolato: si può tornare a `chardet` senza toccare il
+`oxi-encoding` è un crate isolato: si può tornare a `chardet` senza toccare il
 buffer o la UI.

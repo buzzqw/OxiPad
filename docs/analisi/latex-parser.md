@@ -1,4 +1,4 @@
-# Analisi per il porting di `pq-latex` (parser)
+# Analisi per il porting di `oxi-latex` (parser)
 
 > Prodotta da un sub-agente in sola lettura il 2026-12-09. Fonti:
 > `miraggio-ai.md` §3–4, `docs/stato.md`,

@@ -1,0 +1,30 @@
+[package]
+name = "oxi-desktop"
+version = "0.1.0"
+description = "MIRAGGIO desktop frontend (U3 spike): iced shell with the 2.3.0 menubar."
+edition.workspace = true
+rust-version = "1.88"
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "oxipad"
+path = "src/main.rs"
+
+[dependencies]
+iced = { version = "=0.14.0", default-features = false, features = [
+    "tiny-skia",
+    "x11",
+    "thread-pool",
+    "linux-theme-detection",
+    "image",
+] }
+oxi-ui-model = { path = "../oxi-ui-model" }
+oxi-editor = { path = "../oxi-editor" }
+oxi-encoding = { path = "../oxi-encoding" }
+oxi-session = { path = "../oxi-session" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = { version = "=0.18.0", default-features = false, features = ["xdg-portal"] }

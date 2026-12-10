@@ -1,10 +1,10 @@
-# Consumatori di `core.latex_index` e piano di cablaggio di `pq-latex::index`
+# Consumatori di `core.latex_index` e piano di cablaggio di `oxi-latex::index`
 
 > Prodotta da un sub-agente in sola lettura il 2026-12-09. Nessun codice, test
 > o altro documento modificato; nessun test eseguito. Fonti: `AGENTS.md`,
 > `docs/stato.md`, `docs/analisi/{latex-parser,syntax-highlight}.md`,
-> `core/latex_index.py`, `crates/pq-latex/src/index.rs`,
-> `crates/pq-latex-py/src/lib.rs:263-405`, i consumatori citati sotto.
+> `core/latex_index.py`, `crates/oxi-latex/src/index.rs`,
+> `crates/oxi-latex-py/src/lib.rs:263-405`, i consumatori citati sotto.
 
 ---
 

@@ -40,7 +40,7 @@ pre-release, e di evitare il rischio di rifacimento legato a GPUI.
 
 Il frontend desktop usa **iced 0.14.0**, pinnato. Lo spike parte con renderer
 software `tiny-skia` e backend X11; `wgpu` e Wayland si aggiungono quando il
-cancello D-04 li richiede. `pq-ui-model` resta indipendente dal toolkit.
+cancello D-04 li richiede. `oxi-ui-model` resta indipendente dal toolkit.
 
 ## Conseguenze
 
@@ -49,16 +49,16 @@ cancello D-04 li richiede. `pq-ui-model` resta indipendente dal toolkit.
 - L'editor ad alte prestazioni resta un widget custom; il benchmark misura il
   costo del toolkit, non sostituisce P2/P3/P4 sull'editor completo.
 - Accessibilità, IME e menu nativi vanno verificati presto (unità U3/U7).
-- Il modello `pq-ui-model` non cambia: il confine comandi→snapshot→eventi è
+- Il modello `oxi-ui-model` non cambia: il confine comandi→snapshot→eventi è
   già indipendente dal toolkit.
 
 ## Verifica
 
-- `cargo build --release -p pq-desktop` su Rust stabile.
+- `cargo build --release -p oxi-desktop` su Rust stabile.
 - Finestra 800×500 aperta sotto Xvfb.
 - Benchmark riproducibile: `tools/bench/frameworks/`.
 
 ## Come si annulla
 
-Il frontend è sottile e `pq-ui-model` non dipende da iced. Un cambio di
-toolkit sostituisce `crates/pq-desktop`, non il modello né i kernel.
+Il frontend è sottile e `oxi-ui-model` non dipende da iced. Un cambio di
+toolkit sostituisce `crates/oxi-desktop`, non il modello né i kernel.

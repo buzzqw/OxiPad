@@ -1,6 +1,6 @@
 """Test-oracolo U0 per la UI desktop (vedi docs/analisi/ui-desktop.md, §1.8).
 
-Fissano sulla 2.3.0 il comportamento osservabile che `pq-ui-model` dovrà
+Fissano sulla 2.3.0 il comportamento osservabile che `oxi-ui-model` dovrà
 replicare: palette comandi, stringhe della statusbar con testo multibyte,
 titolo "modificato" e ordine MRU/riattivazione dei tab.
 
@@ -59,7 +59,7 @@ class _MainWindowCase(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="pq-ui-oracle-"))
+        self.tmp = Path(tempfile.mkdtemp(prefix="oxi-ui-oracle-"))
         self.mw = MainWindow()
         self.mw.show()
         QTest.qWait(20)

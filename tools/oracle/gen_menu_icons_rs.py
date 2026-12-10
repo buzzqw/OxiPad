@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Genera `crates/pq-desktop/src/icons.rs` da `fixtures/ui/icons/index.json`.
+"""Genera `crates/oxi-desktop/src/icons.rs` da `fixtures/ui/icons/index.json`.
 
 Le icone sono embeddate nel binario: il guscio non dipende dal repository a
 runtime.  `--check` non scrive e fallisce se il file e' stale.
@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 INDEX = ROOT / "fixtures" / "ui" / "icons" / "index.json"
-OUT = ROOT / "crates" / "pq-desktop" / "src" / "icons.rs"
+OUT = ROOT / "crates" / "oxi-desktop" / "src" / "icons.rs"
 
 
 def render() -> str:

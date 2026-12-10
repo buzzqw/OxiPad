@@ -1,4 +1,4 @@
-"""Differential tests: `pq-latex::text` against `core/latex_text.py`."""
+"""Differential tests: `oxi-latex::text` against `core/latex_text.py`."""
 
 from __future__ import annotations
 

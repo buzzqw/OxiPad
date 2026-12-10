@@ -1,0 +1,13 @@
+[package]
+name = "oxi-latex"
+version = "0.1.0"
+description = "Pure LaTeX scanning primitives ported from NotePadPQ's core.latex_parser."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+fancy-regex = "0.14"
+regex = "1"
+oxi-latex-commands = { path = "../oxi-latex-commands" }

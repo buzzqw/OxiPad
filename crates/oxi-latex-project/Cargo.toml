@@ -1,0 +1,12 @@
+[package]
+name = "oxi-latex-project"
+version = "0.1.0"
+description = "Pure LaTeX project resolution ported from NotePadPQ's core.latex_project."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+oxi-latex = { path = "../oxi-latex" }
+regex = "1"

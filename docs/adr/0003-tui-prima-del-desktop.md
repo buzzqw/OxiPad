@@ -25,7 +25,7 @@ quel contratto, ogni frontend è un adattatore.
 
 ## Decisione
 
-B. Dopo i crate del core, il primo frontend è `pq-tui` (ratatui). Il desktop
+B. Dopo i crate del core, il primo frontend è `oxi-tui` (ratatui). Il desktop
 inizia quando la TUI dimostra che il contratto regge: comandi, snapshot,
 decorazioni, pannelli, e il ciclo di editing completo su file grandi.
 

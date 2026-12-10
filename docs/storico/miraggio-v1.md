@@ -88,16 +88,16 @@ di sincronizzazione), mai per il core.
 
 ```
 ┌───────────────────────────────────────────────────────────────────────┐
-│ Frontend:  pq-desktop (wgpu)  │  pq-tui (ratatui)  │  pq-web (WASM)    │
+│ Frontend:  oxi-desktop (wgpu)  │  oxi-tui (ratatui)  │  oxi-web (WASM)    │
 ├───────────────────────────────────────────────────────────────────────┤
-│ pq-ui-model: view model, comandi, keymap, temi, layout tiling         │
+│ oxi-ui-model: view model, comandi, keymap, temi, layout tiling         │
 ├───────────────────────────────────────────────────────────────────────┤
 │ Servizi: workspace · sessioni · build · terminale · lsp · git · ai    │
 │          search · preview · pdf · spreadsheet · db · remote · plugin  │
 ├───────────────────────────────────────────────────────────────────────┤
-│ Motore: pq-text (rope + undo) · pq-syntax · pq-latex · pq-encoding    │
+│ Motore: oxi-text (rope + undo) · oxi-syntax · oxi-latex · oxi-encoding    │
 ├───────────────────────────────────────────────────────────────────────┤
-│ pq-platform: fs, watch, pty, clipboard, keyring, IPC single-instance  │
+│ oxi-platform: fs, watch, pty, clipboard, keyring, IPC single-instance  │
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -111,22 +111,22 @@ Ogni modulo Python ha una destinazione precisa. Nessuna funzione resta senza cas
 
 | Crate | Sostituisce | Tecnologia |
 |---|---|---|
-| `pq-text` | QScintilla buffer, `text_access`, `line_operations`, `multicursor`, `macro` | Sum-tree/rope proprio (modello Zed) con indici per righe, UTF-16, grafemi; buffer originale in `mmap`; albero di undo con branch; multi-selezione nativa |
-| `pq-encoding` | `chardet`, gestione encoding/EOL | `encoding_rs` + `chardetng`, rilevamento BOM/EOL, salvataggio in streaming |
-| `pq-syntax` | `lexers.py`, `pygments_lexer.py`, `native/code_native.cpp`, `folding.py` | `tree-sitter` incrementale (40+ grammatiche), query di highlight/fold/indent/textobject; `syntect` per i linguaggi senza grammatica; evidenziazione solo della regione visibile |
-| `pq-latex-lexer` | `lexer_latex_custom.py`, `native/latex_native.cpp` | Porting diretto del lexer C++ in Rust + tabelle comandi generate da `build.rs` (stessa garanzia "non possono divergere") |
-| `pq-regex` | `safe_regex.py`, `text_search.py` | `regex` (DFA, tempo lineare) + `fancy-regex` per lookaround/backreference; livello di compatibilità con la sintassi Python `re` (`\1`, `(?P<nome>)`, `\g<1>`) e timeout |
-| `pq-search` | `find_replace`, `search_results_plugin`, ricerca su disco | `grep-searcher` + `ignore` (motore di ripgrep), ricerca parallela, rimpiazzo transazionale con anteprima |
+| `oxi-text` | QScintilla buffer, `text_access`, `line_operations`, `multicursor`, `macro` | Sum-tree/rope proprio (modello Zed) con indici per righe, UTF-16, grafemi; buffer originale in `mmap`; albero di undo con branch; multi-selezione nativa |
+| `oxi-encoding` | `chardet`, gestione encoding/EOL | `encoding_rs` + `chardetng`, rilevamento BOM/EOL, salvataggio in streaming |
+| `oxi-syntax` | `lexers.py`, `pygments_lexer.py`, `native/code_native.cpp`, `folding.py` | `tree-sitter` incrementale (40+ grammatiche), query di highlight/fold/indent/textobject; `syntect` per i linguaggi senza grammatica; evidenziazione solo della regione visibile |
+| `oxi-latex-lexer` | `lexer_latex_custom.py`, `native/latex_native.cpp` | Porting diretto del lexer C++ in Rust + tabelle comandi generate da `build.rs` (stessa garanzia "non possono divergere") |
+| `oxi-regex` | `safe_regex.py`, `text_search.py` | `regex` (DFA, tempo lineare) + `fancy-regex` per lookaround/backreference; livello di compatibilità con la sintassi Python `re` (`\1`, `(?P<nome>)`, `\g<1>`) e timeout |
+| `oxi-search` | `find_replace`, `search_results_plugin`, ricerca su disco | `grep-searcher` + `ignore` (motore di ripgrep), ricerca parallela, rimpiazzo transazionale con anteprima |
 
 ### 4.2 LaTeX (il cuore distintivo: priorità massima)
 
 | Crate | Sostituisce |
 |---|---|
-| `pq-latex` | `latex_parser`, `latex_tokenizer`, `latex_structure`, `latex_labels`, `latex_references`, `latex_citations`, `latex_index`, `latex_project`, `latex_checks`, `latex_lint`, `latex_quickfixes`, `latex_math`, `latex_text`, `latex_artifacts`, `latex_commands` |
-| `pq-bibtex` | `bibtex_parser`, `bibtex_format`, `latex_bib_metadata`, `bibtex_wizard` (logica) |
-| `pq-cwl` | `editor/cwl.py` + 73 file `.cwl` (incorporati nel binario e compressi) |
-| `pq-synctex` | `editor/synctex.py`: parser SyncTeX nativo (niente più chiamate al binario `synctex`) |
-| `pq-latex-tools` | `latex_toolchain`, `latex_external_tools`: latexmk, tectonic, arara, latexindent, tex-fmt, texlab |
+| `oxi-latex` | `latex_parser`, `latex_tokenizer`, `latex_structure`, `latex_labels`, `latex_references`, `latex_citations`, `latex_index`, `latex_project`, `latex_checks`, `latex_lint`, `latex_quickfixes`, `latex_math`, `latex_text`, `latex_artifacts`, `latex_commands` |
+| `oxi-bibtex` | `bibtex_parser`, `bibtex_format`, `latex_bib_metadata`, `bibtex_wizard` (logica) |
+| `oxi-cwl` | `editor/cwl.py` + 73 file `.cwl` (incorporati nel binario e compressi) |
+| `oxi-synctex` | `editor/synctex.py`: parser SyncTeX nativo (niente più chiamate al binario `synctex`) |
+| `oxi-latex-tools` | `latex_toolchain`, `latex_external_tools`: latexmk, tectonic, arara, latexindent, tex-fmt, texlab |
 
 Modello: indice di progetto **incrementale per file** con query in stile
 *salsa* (calcolo memoizzato e invalidazione fine). Modificare un file di un
@@ -136,35 +136,35 @@ progetto da 4 file deve costare < 5 ms (oggi ~31 ms).
 
 | Crate | Sostituisce | Tecnologia |
 |---|---|---|
-| `pq-workspace` | `file_manager`, `project_watcher`, `recent_files`, `external_open`, `project_manager` | `notify` (inotify/FSEvents/ReadDirectoryChangesW), cache di metadati |
-| `pq-session` | `session.py`, `named_sessions`, ripristino buffer non salvati | Snapshot serde, scrittura atomica, journaling crash-safe ogni N secondi |
-| `pq-config` | `config/settings.py` (QSettings), `themes.py`, `keybinding.py` | TOML versionato con migrazioni + import da QSettings/INI; hot reload |
-| `pq-i18n` | `i18n/*.json` | Project Fluent (`fluent-rs`) con conversione automatica delle 2064 chiavi esistenti; plurali corretti per pl/de |
-| `pq-build` | `build_manager.py`, `build_panel` (logica), `diagnostics.py` | Profili, variabili `${FILE}`/`$(FILE)`, hook pre/post, pipeline, job concorrenti, scoperta task (Makefile, package.json, Cargo.toml, CMake, Gradle, justfile, Compose…), parser di errori con matcher configurabili |
-| `pq-terminal` | `terminal_panel`, `terminal_tab` (oggi su WebEngine) | `alacritty_terminal` (emulazione VT) + `portable-pty` (ConPTY su Windows), rendering con la stessa pipeline GPU dell'editor |
-| `pq-lsp` | `lsp_client.py`, `lsp_panel` | `lsp-types` + client async, più server per buffer, semantic tokens, inlay hints, code actions, rename |
-| `pq-dap` (nuovo) | — | Debug Adapter Protocol: funzione in più quasi gratuita una volta che c'è l'infrastruttura LSP |
-| `pq-git` | `git_framework`, `git_plugin`, `git_gutter`, `git_blame_inline` | `gix` (gitoxide, puro Rust) + `git2` di riserva; API GitHub/GitLab con `octocrab`/REST |
-| `pq-preview` | `preview_panel`, `markdown_support`, `markdown_features` | Markdown: `comrak` (GFM) renderizzato **nativamente** in rich text; reST: parser proprio (sottoinsieme docutils) con `docutils` esterno come opzione; HTML/Mermaid: WebView di sistema caricata solo su richiesta |
-| `pq-math` | rendering equazioni (oggi matplotlib/sympy) | `ReX`/`pulldown-latex` + MathML nativo; sympy sostituito dal CAS esterno opzionale |
-| `pq-pdf` | `pdf_viewer_widget`, `pdf_tools` (PyMuPDF, AGPL) | `pdfium-render` (BSD, libreria scaricata su richiesta) + `hayro` (puro Rust) come fallback; ricerca, selezione, SyncTeX inverso, tiling dei tile su GPU |
-| `pq-spell` | `spellcheck.py`, `spell_check_dialog` | `spellbook` (compatibile Hunspell, puro Rust), dizionari `.dic/.aff` di sistema |
-| `pq-ai` | `ai_plugin.py` | Client HTTP streaming SSE (`reqwest` + `rustls`), provider multipli e modelli locali (Ollama/llama.cpp server), pannello pensieri, azioni contestuali |
-| `pq-remote` | `ftp_browser_plugin` (paramiko) | `russh` + `russh-sftp`, `suppaftp` (FTP/FTPS); file system remoto montato nel workspace |
-| `pq-http` | `rest_client_plugin` | `reqwest`, collezioni, ambienti, cronologia, esportazione curl/HTTP file |
-| `pq-data` | `spreadsheet_widget`, `db_widget`, `json_xml_panel` | Spreadsheet: `calamine` (lettura xlsx/xls/ods) + `rust_xlsxwriter`/`umya-spreadsheet` + **IronCalc** come motore di formule; DB: `sqlx` (Postgres, MySQL, SQLite) + `oracle` opzionale; JSON/XML: `serde_json`, `quick-xml` con vista ad albero virtualizzata |
-| `pq-docs` | `richtext_widget` (mammoth, htmldocx, pypandoc) | `docx-rs` per DOCX, pandoc esterno opzionale, editor WYSIWYG nativo |
-| `pq-crypto` | `encrypt_plugin.py` | RustCrypto (`aes-gcm`, `chacha20poly1305`, `pbkdf2`): **compatibilità byte per byte** con le buste `NPQ1:AGCM`, `NPQ1:C20P` e il vecchio formato pre-NPQ1, verificata da test incrociati |
-| `pq-secrets` | `core/secrets.py`, keyring | crate `keyring` (Secret Service, Keychain, Credential Manager) |
-| `pq-compare` | `compare_plugin`, `ui/compare.py` | `imara-diff` (Histogram/Myers), merge a 3 vie, diff per carattere |
-| `pq-format` | `code_formatter_plugin` | Runner esterni (black, ruff, prettier, latexindent, tex-fmt…) + formattatori integrati dove esistono in Rust (`taplo`, `ruff` come libreria, `tex-fmt` come libreria) |
-| `pq-tools` | `text_tools`, `lorem_ipsum`, `number_converter`, `color_translator`, `text_converter`, `column_stats`, `regex_tester`, `character_panel`, hex viewer, clipboard history | Moduli puri, ciascuno ben sotto le 1000 righe |
-| `pq-vim` | `vim_mode.py` | Motore modale completo (normal/insert/visual/blockwise, text object tree-sitter, registri, `:` comandi, `:!`) |
-| `pq-plugin-host` | `plugin_manager`, `base_plugin` | Vedi §7 |
+| `oxi-workspace` | `file_manager`, `project_watcher`, `recent_files`, `external_open`, `project_manager` | `notify` (inotify/FSEvents/ReadDirectoryChangesW), cache di metadati |
+| `oxi-session` | `session.py`, `named_sessions`, ripristino buffer non salvati | Snapshot serde, scrittura atomica, journaling crash-safe ogni N secondi |
+| `oxi-config` | `config/settings.py` (QSettings), `themes.py`, `keybinding.py` | TOML versionato con migrazioni + import da QSettings/INI; hot reload |
+| `oxi-i18n` | `i18n/*.json` | Project Fluent (`fluent-rs`) con conversione automatica delle 2064 chiavi esistenti; plurali corretti per pl/de |
+| `oxi-build` | `build_manager.py`, `build_panel` (logica), `diagnostics.py` | Profili, variabili `${FILE}`/`$(FILE)`, hook pre/post, pipeline, job concorrenti, scoperta task (Makefile, package.json, Cargo.toml, CMake, Gradle, justfile, Compose…), parser di errori con matcher configurabili |
+| `oxi-terminal` | `terminal_panel`, `terminal_tab` (oggi su WebEngine) | `alacritty_terminal` (emulazione VT) + `portable-pty` (ConPTY su Windows), rendering con la stessa pipeline GPU dell'editor |
+| `oxi-lsp` | `lsp_client.py`, `lsp_panel` | `lsp-types` + client async, più server per buffer, semantic tokens, inlay hints, code actions, rename |
+| `oxi-dap` (nuovo) | — | Debug Adapter Protocol: funzione in più quasi gratuita una volta che c'è l'infrastruttura LSP |
+| `oxi-git` | `git_framework`, `git_plugin`, `git_gutter`, `git_blame_inline` | `gix` (gitoxide, puro Rust) + `git2` di riserva; API GitHub/GitLab con `octocrab`/REST |
+| `oxi-preview` | `preview_panel`, `markdown_support`, `markdown_features` | Markdown: `comrak` (GFM) renderizzato **nativamente** in rich text; reST: parser proprio (sottoinsieme docutils) con `docutils` esterno come opzione; HTML/Mermaid: WebView di sistema caricata solo su richiesta |
+| `oxi-math` | rendering equazioni (oggi matplotlib/sympy) | `ReX`/`pulldown-latex` + MathML nativo; sympy sostituito dal CAS esterno opzionale |
+| `oxi-pdf` | `pdf_viewer_widget`, `pdf_tools` (PyMuPDF, AGPL) | `pdfium-render` (BSD, libreria scaricata su richiesta) + `hayro` (puro Rust) come fallback; ricerca, selezione, SyncTeX inverso, tiling dei tile su GPU |
+| `oxi-spell` | `spellcheck.py`, `spell_check_dialog` | `spellbook` (compatibile Hunspell, puro Rust), dizionari `.dic/.aff` di sistema |
+| `oxi-ai` | `ai_plugin.py` | Client HTTP streaming SSE (`reqwest` + `rustls`), provider multipli e modelli locali (Ollama/llama.cpp server), pannello pensieri, azioni contestuali |
+| `oxi-remote` | `ftp_browser_plugin` (paramiko) | `russh` + `russh-sftp`, `suppaftp` (FTP/FTPS); file system remoto montato nel workspace |
+| `oxi-http` | `rest_client_plugin` | `reqwest`, collezioni, ambienti, cronologia, esportazione curl/HTTP file |
+| `oxi-data` | `spreadsheet_widget`, `db_widget`, `json_xml_panel` | Spreadsheet: `calamine` (lettura xlsx/xls/ods) + `rust_xlsxwriter`/`umya-spreadsheet` + **IronCalc** come motore di formule; DB: `sqlx` (Postgres, MySQL, SQLite) + `oracle` opzionale; JSON/XML: `serde_json`, `quick-xml` con vista ad albero virtualizzata |
+| `oxi-docs` | `richtext_widget` (mammoth, htmldocx, pypandoc) | `docx-rs` per DOCX, pandoc esterno opzionale, editor WYSIWYG nativo |
+| `oxi-crypto` | `encrypt_plugin.py` | RustCrypto (`aes-gcm`, `chacha20poly1305`, `pbkdf2`): **compatibilità byte per byte** con le buste `NPQ1:AGCM`, `NPQ1:C20P` e il vecchio formato pre-NPQ1, verificata da test incrociati |
+| `oxi-secrets` | `core/secrets.py`, keyring | crate `keyring` (Secret Service, Keychain, Credential Manager) |
+| `oxi-compare` | `compare_plugin`, `ui/compare.py` | `imara-diff` (Histogram/Myers), merge a 3 vie, diff per carattere |
+| `oxi-format` | `code_formatter_plugin` | Runner esterni (black, ruff, prettier, latexindent, tex-fmt…) + formattatori integrati dove esistono in Rust (`taplo`, `ruff` come libreria, `tex-fmt` come libreria) |
+| `oxi-tools` | `text_tools`, `lorem_ipsum`, `number_converter`, `color_translator`, `text_converter`, `column_stats`, `regex_tester`, `character_panel`, hex viewer, clipboard history | Moduli puri, ciascuno ben sotto le 1000 righe |
+| `oxi-vim` | `vim_mode.py` | Motore modale completo (normal/insert/visual/blockwise, text object tree-sitter, registri, `:` comandi, `:!`) |
+| `oxi-plugin-host` | `plugin_manager`, `base_plugin` | Vedi §7 |
 
 ### 4.4 Piattaforma
 
-`pq-platform`: istanza singola (`interprocess`, socket locale / named pipe),
+`oxi-platform`: istanza singola (`interprocess`, socket locale / named pipe),
 clipboard (`arboard` + primary selection X11/Wayland), dialoghi di file
 nativi (`rfd` / XDG Desktop Portal), drag & drop, notifiche, apertura con
 l'applicazione esterna, misurazione della memoria (sostituisce `psutil`).
@@ -187,7 +187,7 @@ Xilem/Masonry, GPUI (Zed).
 | **GPUI** | Progettato per un editor (Zed): testo velocissimo, 120 fps, Apache-2.0 | Legato al ciclo di vita di Zed, poca accessibilità, niente WASM | ✓ come **base del fork** |
 | Xilem/Masonry + Vello | Accessibilità (`accesskit`), testo `parley`, va su WASM | Ancora giovane | ✓ come **fonte di componenti** |
 
-**Decisione:** costruire `pq-ui`, un toolkit proprio, partendo da un **fork
+**Decisione:** costruire `oxi-ui`, un toolkit proprio, partendo da un **fork
 controllato di GPUI** (modello a entità, layout `taffy`, rendering di testo su
 atlante GPU) e integrando `parley` (shaping/bidi), `accesskit`
 (accessibilità) e `wgpu` (Vulkan / Metal / DX12 / GL / WebGPU). Con risorse
@@ -218,7 +218,7 @@ simboli LaTeX, dashboard di progetto LaTeX, wizard (tabelle, equazioni,
 BibTeX, immagini), griglia di tabella rapida, editor di temi, modalità
 scrittura senza distrazioni, typewriter scrolling, hover preview.
 
-Uno **storybook interno** (`pq-ui-gallery`) mostra ogni componente in ogni
+Uno **storybook interno** (`oxi-ui-gallery`) mostra ogni componente in ogni
 tema e lingua e produce screenshot di regressione.
 
 ---
@@ -234,7 +234,7 @@ tema e lingua e produce screenshot di regressione.
 | SSH, container, server senza grafica | **TUI** (`ratatui`) | Stessi comandi, keymap, LSP, build, LaTeX |
 | Browser | **Web** (WASM + WebGPU/WebGL2) | File system tramite File System Access API o backend remoto |
 | ChromeOS, Android tablet | desktop (Android via `winit`) | Fase successiva |
-| Modalità remota | client desktop + `pq-server` headless | Modifica di file remoti con la latenza locale (stile VS Code Remote, ma nativo) |
+| Modalità remota | client desktop + `oxi-server` headless | Modifica di file remoti con la latenza locale (stile VS Code Remote, ma nativo) |
 
 Funzioni che dipendono da GPU o WebView degradano con grazia in TUI: l'anteprima
 PDF diventa "apri esterno", il Markdown viene mostrato come testo formattato ANSI,
@@ -293,11 +293,11 @@ merge. Profilazione continua con `tracy` e `samply`.
 ### Fase 0 — Fondamenta (mesi 0–3)
 - Feature Ledger completo, harness differenziale, corpus di test.
 - Spike sul toolkit UI e cancello decisionale (mese 2).
-- `pq-text`, `pq-encoding`, `pq-config` con import delle impostazioni, CI multipiattaforma (Linux/Windows/macOS/ARM/WASM).
+- `oxi-text`, `oxi-encoding`, `oxi-config` con import delle impostazioni, CI multipiattaforma (Linux/Windows/macOS/ARM/WASM).
 - **Uscita:** un editor minimale che apre, modifica e salva file da 1 GB a 120 fps.
 
 ### Fase 1 — L'editor (mesi 3–9)
-- `pq-syntax` (tree-sitter, 40+ linguaggi), folding, minimap, multi-cursore, snippet, macro, autocompletamento da documento.
+- `oxi-syntax` (tree-sitter, 40+ linguaggi), folding, minimap, multi-cursore, snippet, macro, autocompletamento da documento.
 - Tab, tiling, sessioni, istanza singola, file recenti, rilevamento modifiche esterne, autosave/recupero.
 - Find/replace con compatibilità regex Python, ricerca nei file, command palette, Goto Anything.
 - Temi, i18n (6 lingue), preferenze, keymap.
@@ -305,9 +305,9 @@ merge. Profilazione continua con `tracy` e `samply`.
 - **Uscita (mese 9): MVP alpha**, utilizzabile ogni giorno come editor di codice.
 
 ### Fase 2 — LaTeX e build (mesi 6–15, in parallelo)
-- `pq-latex` completo: root resolution, magic comment, label/ref/cite, indice incrementale, checker, quickfix, CWL, tooltip, wizard, palette simboli, dashboard.
-- `pq-build` con tutti gli 11 profili, variabili, hook, pipeline, scoperta task, diagnostiche cliccabili, build-on-save.
-- `pq-terminal` nativo, `pq-pdf` con SyncTeX bidirezionale, `pq-lsp` (texlab, rust-analyzer, pyright…).
+- `oxi-latex` completo: root resolution, magic comment, label/ref/cite, indice incrementale, checker, quickfix, CWL, tooltip, wizard, palette simboli, dashboard.
+- `oxi-build` con tutti gli 11 profili, variabili, hook, pipeline, scoperta task, diagnostiche cliccabili, build-on-save.
+- `oxi-terminal` nativo, `oxi-pdf` con SyncTeX bidirezionale, `oxi-lsp` (texlab, rust-analyzer, pyright…).
 - **Uscita (mese 12): MVP beta** "daily-driver" per LaTeX e sviluppo.
 
 ### Fase 3 — Strumenti di sviluppo (mesi 12–20)
@@ -318,7 +318,7 @@ merge. Profilazione continua con `tracy` e `samply`.
 
 ### Fase 4 — Dati e documenti (mesi 16–24)
 - Spreadsheet con IronCalc (formule, filtri, ordinamenti), browser di database, rich text/WYSIWYG con DOCX, JSON/XML, hex viewer, FTP/SFTP, cifratura compatibile, LanguageTool, spellcheck.
-- Frontend Web/WASM e modalità remota `pq-server`.
+- Frontend Web/WASM e modalità remota `oxi-server`.
 
 ### Fase 5 — Parità e rilascio (mesi 24–30)
 - Chiusura del Feature Ledger al 100%, audit di accessibilità, audit di sicurezza esterno, fuzzing prolungato.
@@ -361,10 +361,10 @@ Oltre ~25 persone il coordinamento rallenta il progetto anziché accelerarlo.
 
 | Gruppo | Persone | Responsabilità |
 |---|---|---|
-| Architettura e core | 3 | `pq-text`, snapshot, concorrenza, API interne |
-| UI / rendering | 4 | `pq-ui`, renderer editor, IME, accessibilità, TUI |
+| Architettura e core | 3 | `oxi-text`, snapshot, concorrenza, API interne |
+| UI / rendering | 4 | `oxi-ui`, renderer editor, IME, accessibilità, TUI |
 | Linguaggi e sintassi | 2 | tree-sitter, query, LSP, DAP |
-| LaTeX | 3 | `pq-latex`, BibTeX, SyncTeX, PDF, toolchain (con almeno un esperto TeX) |
+| LaTeX | 3 | `oxi-latex`, BibTeX, SyncTeX, PDF, toolchain (con almeno un esperto TeX) |
 | Servizi e plugin | 3 | build, terminale, git, AI, plugin host WASM |
 | Dati e documenti | 2 | spreadsheet, DB, rich text, remoto |
 | Qualità e performance | 2 | harness differenziale, benchmark, fuzzing, CI |
@@ -410,8 +410,8 @@ comportamento atteso e sul Feature Ledger.
 1. Creare il repository `miraggio` (workspace Cargo, CI su 6 target, `cargo-deny`).
 2. Estrarre il Feature Ledger in modo semiautomatico (script sui manuali, sui menu e sulle chiavi i18n).
 3. Configurare l'harness differenziale e il corpus (incluso `OBSSv2.tex`).
-4. Portare `native/latex_native.cpp` in `pq-latex-lexer` come primo crate: è autonomo, misurabile, ha già un oracolo e dimostra subito il guadagno.
-5. Prototipo di `pq-text` con benchmark su un file da 1 GB.
+4. Portare `native/latex_native.cpp` in `oxi-latex-lexer` come primo crate: è autonomo, misurabile, ha già un oracolo e dimostra subito il guadagno.
+5. Prototipo di `oxi-text` con benchmark su un file da 1 GB.
 6. Avviare lo spike sul toolkit UI con il benchmark fisso del §5.1.
 7. Scrivere gli ADR (Architecture Decision Record) per le decisioni del §0.
 

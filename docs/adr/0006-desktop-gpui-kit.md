@@ -29,11 +29,11 @@ cambiare.
 
 ## Decisione
 
-1. Il primo frontend è **`pq-desktop`**, costruito su `gpui-kit`.
-2. La TUI (`pq-tui`, ratatui) resta un frontend **opzionale successivo**, non
+1. Il primo frontend è **`oxi-desktop`**, costruito su `gpui-kit`.
+2. La TUI (`oxi-tui`, ratatui) resta un frontend **opzionale successivo**, non
    un prerequisito.
-3. Il contratto `pq-ui-model` (comandi → snapshot → eventi) resta il confine
-   tra core e frontend: `pq-desktop` non parla direttamente con i crate di
+3. Il contratto `oxi-ui-model` (comandi → snapshot → eventi) resta il confine
+   tra core e frontend: `oxi-desktop` non parla direttamente con i crate di
    dominio.
 4. GPUI viene pinnato a una versione esatta (`gpui-pre = 0.3.16`); gli
    aggiornamenti sono commit dedicati con build e test, non `cargo update`
@@ -48,7 +48,7 @@ cambiare.
   fine.
 - **WASM**: gpui-kit offre un backend web, ma va provato sul nostro contratto.
 - **Toolkit irreversibile**: il costo di cambio resta 6–12 mesi-persona. La
-  mitigazione è il contratto `pq-ui-model`, non un'astrazione del toolkit.
+  mitigazione è il contratto `oxi-ui-model`, non un'astrazione del toolkit.
 - **Licenza**: verificata Apache-2.0; nessuna GPL statica.
 
 ## Verifica (gate desktop)
@@ -63,6 +63,6 @@ Prima di dichiarare il desktop pronto:
 
 ## Come si annulla
 
-Costo alto ma non infinito: `pq-ui-model` e i crate di dominio restano
+Costo alto ma non infinito: `oxi-ui-model` e i crate di dominio restano
 indipendenti; una TUI o un secondo frontend possono riusare lo stesso
 contratto. La scelta di GPUI non deve filtrare nei crate del core.

@@ -15,7 +15,7 @@
 |---|---|---|---|---|---|
 | **D-01** | Formati utente: impostazioni, sessioni, profili, snippet, template | **No** | perdita dati utente | prima del primo rilascio con scrittura | **deciso: TOML versionato + import 2.x una tantum** (ADR-0008) |
 | **D-02** | API dei plugin (WIT, permessi, compatibilità 2.x) | **No** | rottura dell'ecosistema | prima del primo plugin WASM | **deciso: Rust/WASM, niente plugin Python** (ADR-0008) |
-| **D-03** | Modello del buffer (unità, rope, undo) | **Quasi no** | 30 crate costruiti sopra | prima di `pq-text` | **deciso: piece table byte UTF-8, undo ad albero** (ADR-0009) |
+| **D-03** | Modello del buffer (unità, rope, undo) | **Quasi no** | 30 crate costruiti sopra | prima di `oxi-text` | **deciso: piece table byte UTF-8, undo ad albero** (ADR-0009) |
 | **D-04** | Toolkit UI desktop | **No** | 6–12 mesi-persona | mese 2 (cancello) | **deciso: iced 0.14** (ADR-0007) |
 | **D-05** | Modello di sicurezza (dove gira il codice non fidato) | **No** | compromesso su tutti i target | prima dei plugin di terzi | **deciso: WASM firmato, capability, rete off** (ADR-0008) |
 | **D-06** | Linguaggio dei kernel nativi | Sì | 2 settimane per 1.500 righe | — | **deciso: Rust** (ADR-0002) |

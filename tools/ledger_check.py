@@ -27,14 +27,14 @@ STATES = {"todo", "spec", "test", "port", "review", "done", "cut"}
 AREAS = {"latex", "editor", "build", "ui", "plugin", "data", "platform"}
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\.[a-z0-9]+(?:-[a-z0-9]+)*$")
 PLANNED_CRATES = {
-    "pq-text", "pq-encoding", "pq-regex", "pq-latex", "pq-latex-lexer",
-    "pq-bibtex", "pq-cwl", "pq-syntax", "pq-config", "pq-session",
-    "pq-build", "pq-search", "pq-crypto", "pq-platform", "pq-tui",
-    "pq-ui", "pq-ui-model", "pq-plugin-host", "pq-preview", "pq-pdf",
-    "pq-terminal", "pq-lsp", "pq-git", "pq-spell", "pq-compare",
-    "pq-format", "pq-tools", "pq-vim", "pq-i18n", "pq-data",
-    "pq-http", "pq-remote", "pq-ai", "pq-dap", "pq-synctex",
-    "pq-latex-tools", "pq-math", "pq-docs", "pq-secrets", "pq-workspace",
+    "oxi-text", "oxi-encoding", "oxi-regex", "oxi-latex", "oxi-latex-lexer",
+    "oxi-bibtex", "oxi-cwl", "oxi-syntax", "oxi-config", "oxi-session",
+    "oxi-build", "oxi-search", "oxi-crypto", "oxi-platform", "oxi-tui",
+    "oxi-ui", "oxi-ui-model", "oxi-plugin-host", "oxi-preview", "oxi-pdf",
+    "oxi-terminal", "oxi-lsp", "oxi-git", "oxi-spell", "oxi-compare",
+    "oxi-format", "oxi-tools", "oxi-vim", "oxi-i18n", "oxi-data",
+    "oxi-http", "oxi-remote", "oxi-ai", "oxi-dap", "oxi-synctex",
+    "oxi-latex-tools", "oxi-math", "oxi-docs", "oxi-secrets", "oxi-workspace",
 }
 
 

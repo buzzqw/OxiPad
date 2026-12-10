@@ -25,7 +25,7 @@ if str(_ROOT) not in sys.path:
 
 from core import latex_commands  # noqa: E402
 
-_OUT = _ROOT / "crates" / "pq-latex-commands" / "data" / "latex_commands.txt"
+_OUT = _ROOT / "crates" / "oxi-latex-commands" / "data" / "latex_commands.txt"
 
 TABLES = (
     ("structure", latex_commands.STRUCTURE_COMMANDS),

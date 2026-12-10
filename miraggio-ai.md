@@ -24,8 +24,8 @@ lavorando. Le regole cambiano.
 |---|---|---|---|
 | **0** | dentro la 2.3.0 (`core/`, `editor/`) | moduli di estensione Rust (PyO3) dietro le firme Python esistenti | non tocchi la UI, non riscrivi il C++, non cambi formati |
 | **1** | workspace `crates/` | crate del core senza UI | non scrivi UI, non decidi formati utente |
-| **2** | `crates/pq-tui` | frontend TUI sul contratto view-model | non aggiungi funzioni fuori dal ledger |
-| **3** | `crates/pq-ui`, `pq-desktop` | frontend desktop | non decidi il toolkit senza il cancello (decisione D-04) |
+| **2** | `crates/oxi-tui` | frontend TUI sul contratto view-model | non aggiungi funzioni fuori dal ledger |
+| **3** | `crates/oxi-ui`, `oxi-desktop` | frontend desktop | non decidi il toolkit senza il cancello (decisione D-04) |
 
 Se non è chiaro in che fase sei, **chiedi**. Un lavoro fatto nella fase sbagliata
 è lavoro da rifare.
@@ -44,7 +44,7 @@ Se non è chiaro in che fase sei, **chiedi**. Un lavoro fatto nella fase sbaglia
    confronta il comportamento con la 2.3.0 sullo stesso input.
 4. **Niente `unwrap()`/`expect()`** su input utente, file o rete. Ammessi solo su
    invarianti dimostrate, con `// INVARIANT:`.
-5. **Niente `unsafe`** fuori da `pq-platform`, dal renderer e dai binding FFI.
+5. **Niente `unsafe`** fuori da `oxi-platform`, dal renderer e dai binding FFI.
    Ogni blocco ha `// SAFETY:` e un test. I crate parser hanno
    `#![forbid(unsafe_code)]`.
 6. **Niente lavoro bloccante sul thread chiamante.** Se un'operazione può
@@ -122,8 +122,8 @@ Se in qualunque passo trovi una contraddizione tra codice, test e manuale:
 Struttura minima:
 
 ```
-crates/pq-latex-kernel/        logica pura, testabile senza Python
-crates/pq-latex-py/            binding PyO3, sottile
+crates/oxi-latex-kernel/        logica pura, testabile senza Python
+crates/oxi-latex-py/            binding PyO3, sottile
 pyproject.toml                 configurazione maturin
 ```
 
@@ -133,7 +133,7 @@ Binding:
 #[pyfunction]
 fn style(py: Python<'_>, text: &[u8], safe: usize, end: usize,
          mode: &str, envs: Vec<String>) -> PyResult<Py<PyBytes>> {
-    let styles = py.allow_threads(|| pq_latex_kernel::style(text, safe, end, mode, &envs));
+    let styles = py.allow_threads(|| oxi_latex_kernel::style(text, safe, end, mode, &envs));
     Ok(PyBytes::new(py, &styles).unbind())
 }
 ```
@@ -300,12 +300,12 @@ La CI completa gira al merge.
 > scrivere codice Rust.
 
 **Porting di un modulo**
-> Porta `core/<modulo>.py` nel crate `pq-<nome>` seguendo il ciclo del §4.
+> Porta `core/<modulo>.py` nel crate `oxi-<nome>` seguendo il ciclo del §4.
 > Input: analisi allegata e fixture in `fixtures/<modulo>/`. Output: codice,
 > test, benchmark, nota sulle divergenze. Non toccare altri crate.
 
 **Revisione**
-> Rivedi il diff di `pq-<nome>` contro `core/<modulo>.py`. Cerca: comportamenti
+> Rivedi il diff di `oxi-<nome>` contro `core/<modulo>.py`. Cerca: comportamenti
 > mancanti, errori di unità (byte/char/UTF-16), panic su input utente, lavoro
 > bloccante sul thread chiamante, regressioni. Riporta solo problemi verificati,
 > con un caso che li riproduce.
@@ -368,9 +368,9 @@ cargo nextest run --workspace
 cargo clippy --workspace --all-features -- -D warnings
 cargo fmt --check
 cargo deny check
-cargo bench -p pq-<crate>
+cargo bench -p oxi-<crate>
 cargo +nightly fuzz run <target> -- -max_total_time=600
-cargo build -p pq-core --target wasm32-unknown-unknown
+cargo build -p oxi-core --target wasm32-unknown-unknown
 ```
 
 ---

@@ -2676,6 +2676,240 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxi-bibtex"
+version = "0.1.0"
+
+[[package]]
+name = "oxi-bibtex-py"
+version = "0.1.0"
+dependencies = [
+ "oxi-bibtex",
+ "pyo3",
+]
+
+[[package]]
+name = "oxi-build"
+version = "0.1.0"
+dependencies = [
+ "regex",
+]
+
+[[package]]
+name = "oxi-build-py"
+version = "0.1.0"
+dependencies = [
+ "oxi-build",
+ "pyo3",
+]
+
+[[package]]
+name = "oxi-config"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "oxi-crypto"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "base64",
+ "chacha20poly1305",
+ "getrandom 0.2.17",
+ "pbkdf2",
+ "sha2",
+]
+
+[[package]]
+name = "oxi-crypto-py"
+version = "0.1.0"
+dependencies = [
+ "oxi-crypto",
+ "pyo3",
+]
+
+[[package]]
+name = "oxi-cwl"
+version = "0.1.0"
+
+[[package]]
+name = "oxi-cwl-py"
+version = "0.1.0"
+dependencies = [
+ "oxi-cwl",
+ "pyo3",
+]
+
+[[package]]
+name = "oxi-desktop"
+version = "0.1.0"
+dependencies = [
+ "iced",
+ "image",
+ "oxi-editor",
+ "oxi-encoding",
+ "oxi-session",
+ "oxi-ui-model",
+ "rfd",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oxi-editor"
+version = "0.1.0"
+dependencies = [
+ "iced",
+ "oxi-latex-lexer",
+ "oxi-syntax",
+ "oxi-text",
+]
+
+[[package]]
+name = "oxi-editor-view"
+version = "0.1.0"
+dependencies = [
+ "iced",
+ "memchr",
+ "memmap2",
+]
+
+[[package]]
+name = "oxi-encoding"
+version = "0.1.0"
+dependencies = [
+ "chardetng",
+ "encoding_rs",
+]
+
+[[package]]
+name = "oxi-encoding-py"
+version = "0.1.0"
+dependencies = [
+ "oxi-encoding",
+ "pyo3",
+]
+
+[[package]]
+name = "oxi-latex"
+version = "0.1.0"
+dependencies = [
+ "fancy-regex",
+ "oxi-latex-commands",
+ "regex",
+]
+
+[[package]]
+name = "oxi-latex-commands"
+version = "0.1.0"
+
+[[package]]
+name = "oxi-latex-lexer"
+version = "0.1.0"
+dependencies = [
+ "oxi-latex-commands",
+]
+
+[[package]]
+name = "oxi-latex-project"
+version = "0.1.0"
+dependencies = [
+ "oxi-latex",
+ "regex",
+]
+
+[[package]]
+name = "oxi-latex-project-py"
+version = "0.1.0"
+dependencies = [
+ "oxi-latex-project",
+ "pyo3",
+]
+
+[[package]]
+name = "oxi-latex-py"
+version = "0.1.0"
+dependencies = [
+ "oxi-latex",
+ "oxi-latex-lexer",
+ "pyo3",
+]
+
+[[package]]
+name = "oxi-regex"
+version = "0.1.0"
+dependencies = [
+ "fancy-regex",
+ "regex",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "oxi-regex-py"
+version = "0.1.0"
+dependencies = [
+ "oxi-regex",
+ "pyo3",
+]
+
+[[package]]
+name = "oxi-search"
+version = "0.1.0"
+dependencies = [
+ "grep-searcher",
+ "ignore",
+ "oxi-encoding",
+ "oxi-regex",
+]
+
+[[package]]
+name = "oxi-search-py"
+version = "0.1.0"
+dependencies = [
+ "oxi-search",
+ "pyo3",
+]
+
+[[package]]
+name = "oxi-session"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oxi-syntax"
+version = "0.1.0"
+dependencies = [
+ "oxi-regex",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oxi-syntax-py"
+version = "0.1.0"
+dependencies = [
+ "oxi-syntax",
+ "pyo3",
+]
+
+[[package]]
+name = "oxi-text"
+version = "0.1.0"
+dependencies = [
+ "memmap2",
+]
+
+[[package]]
+name = "oxi-ui-model"
+version = "0.1.0"
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2860,238 +3094,6 @@ checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
 ]
-
-[[package]]
-name = "pq-bibtex"
-version = "0.1.0"
-
-[[package]]
-name = "pq-bibtex-py"
-version = "0.1.0"
-dependencies = [
- "pq-bibtex",
- "pyo3",
-]
-
-[[package]]
-name = "pq-build"
-version = "0.1.0"
-dependencies = [
- "regex",
-]
-
-[[package]]
-name = "pq-build-py"
-version = "0.1.0"
-dependencies = [
- "pq-build",
- "pyo3",
-]
-
-[[package]]
-name = "pq-config"
-version = "0.1.0"
-dependencies = [
- "tempfile",
- "toml",
-]
-
-[[package]]
-name = "pq-crypto"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "base64",
- "chacha20poly1305",
- "getrandom 0.2.17",
- "pbkdf2",
- "sha2",
-]
-
-[[package]]
-name = "pq-crypto-py"
-version = "0.1.0"
-dependencies = [
- "pq-crypto",
- "pyo3",
-]
-
-[[package]]
-name = "pq-cwl"
-version = "0.1.0"
-
-[[package]]
-name = "pq-cwl-py"
-version = "0.1.0"
-dependencies = [
- "pq-cwl",
- "pyo3",
-]
-
-[[package]]
-name = "pq-desktop"
-version = "0.1.0"
-dependencies = [
- "iced",
- "image",
- "pq-editor",
- "pq-encoding",
- "pq-session",
- "pq-ui-model",
- "rfd",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pq-editor"
-version = "0.1.0"
-dependencies = [
- "iced",
- "pq-text",
-]
-
-[[package]]
-name = "pq-editor-view"
-version = "0.1.0"
-dependencies = [
- "iced",
- "memchr",
- "memmap2",
-]
-
-[[package]]
-name = "pq-encoding"
-version = "0.1.0"
-dependencies = [
- "chardetng",
- "encoding_rs",
-]
-
-[[package]]
-name = "pq-encoding-py"
-version = "0.1.0"
-dependencies = [
- "pq-encoding",
- "pyo3",
-]
-
-[[package]]
-name = "pq-latex"
-version = "0.1.0"
-dependencies = [
- "fancy-regex",
- "pq-latex-commands",
- "regex",
-]
-
-[[package]]
-name = "pq-latex-commands"
-version = "0.1.0"
-
-[[package]]
-name = "pq-latex-lexer"
-version = "0.1.0"
-dependencies = [
- "pq-latex-commands",
-]
-
-[[package]]
-name = "pq-latex-project"
-version = "0.1.0"
-dependencies = [
- "pq-latex",
- "regex",
-]
-
-[[package]]
-name = "pq-latex-project-py"
-version = "0.1.0"
-dependencies = [
- "pq-latex-project",
- "pyo3",
-]
-
-[[package]]
-name = "pq-latex-py"
-version = "0.1.0"
-dependencies = [
- "pq-latex",
- "pq-latex-lexer",
- "pyo3",
-]
-
-[[package]]
-name = "pq-regex"
-version = "0.1.0"
-dependencies = [
- "fancy-regex",
- "regex",
- "unicode-normalization",
-]
-
-[[package]]
-name = "pq-regex-py"
-version = "0.1.0"
-dependencies = [
- "pq-regex",
- "pyo3",
-]
-
-[[package]]
-name = "pq-search"
-version = "0.1.0"
-dependencies = [
- "grep-searcher",
- "ignore",
- "pq-encoding",
- "pq-regex",
-]
-
-[[package]]
-name = "pq-search-py"
-version = "0.1.0"
-dependencies = [
- "pq-search",
- "pyo3",
-]
-
-[[package]]
-name = "pq-session"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pq-syntax"
-version = "0.1.0"
-dependencies = [
- "pq-regex",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pq-syntax-py"
-version = "0.1.0"
-dependencies = [
- "pq-syntax",
- "pyo3",
-]
-
-[[package]]
-name = "pq-text"
-version = "0.1.0"
-dependencies = [
- "memmap2",
-]
-
-[[package]]
-name = "pq-ui-model"
-version = "0.1.0"
 
 [[package]]
 name = "proc-macro-crate"

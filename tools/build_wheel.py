@@ -60,8 +60,8 @@ def main() -> int:
                 "cargo", "build", "--release", "--workspace",
                 # I crate UI non producono moduli Python e porterebbero
                 # iced/GPUI nella build del wheel.
-                "--exclude", "pq-desktop",
-                "--exclude", "pq-editor-view",
+                "--exclude", "oxi-desktop",
+                "--exclude", "oxi-editor-view",
             ],
             cwd=ROOT, check=True)
 

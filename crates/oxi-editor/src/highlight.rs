@@ -1,0 +1,741 @@
+//! Evidenziazione sintattica delle sole righe visibili.
+//!
+//! Il widget disegna un numero limitato di righe a ogni frame; questo modulo
+//! calcola gli stili solo per quella finestra, riusando i kernel già portati:
+//!
+//! - LaTeX: [`oxi_latex_lexer::style`] con lo stato (`mode`, ambienti) ripreso
+//!   dall'ultimo checkpoint noto, così un `\begin{equation}` aperto molto più
+//!   in alto resta math anche nella finestra visibile.
+//! - Codice: [`oxi_syntax::style::style_bytes`] su una finestra che parte
+//!   dall'ultima riga vuota utile (stato `root` nei lexer Pygments), al
+//!   massimo 400 righe / 64 KiB a monte.
+//!
+//! Gli [`HighlightSpan`] sono offset in **byte relativi alla riga**, così il
+//! widget può raggruppare i caratteri e disegnarli con il colore del tema.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use oxi_latex_lexer::{self as latex, Mode};
+use oxi_syntax::Style as CodeStyle;
+use oxi_syntax::engine::Lexer;
+use oxi_syntax::languages::{self, Language as CodeLanguage};
+use oxi_syntax::style::style_bytes;
+
+/// Numero massimo di righe di contesto prima della finestra visibile.
+const CODE_CONTEXT_LINES: usize = 400;
+/// Numero massimo di byte di contesto prima della finestra visibile.
+const CODE_CONTEXT_BYTES: usize = 64 * 1024;
+/// Oltre questo numero di checkpoint LaTeX si potano quelli troppo vecchi.
+const MAX_LATEX_CHECKPOINTS: usize = 8192;
+
+/// Classe di evidenziazione, unione dei 17 stili Pygments e degli 11 stili
+/// del lexer LaTeX. Ogni classe ha una chiave tema della 2.3.0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum HighlightClass {
+    #[default]
+    Default = 0,
+    // LaTeX (`editor/lexer_latex_custom.py::STYLE_TOKEN`).
+    Command,
+    Environment,
+    MathCommand,
+    Comment,
+    Math,
+    Operator,
+    Option,
+    RefArg,
+    Special,
+    Verbatim,
+    // Codice (`oxi_syntax::Style`).
+    Keyword,
+    KeywordType,
+    Builtin,
+    CommentBlock,
+    String,
+    Number,
+    Function,
+    Class,
+    Decorator,
+    Namespace,
+    Preprocessor,
+    Escape,
+    Error,
+    CommentLine,
+}
+
+impl HighlightClass {
+    pub const COUNT: usize = 25;
+
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Chiave nel dizionario `tokens` del tema (2.3.0).
+    pub const fn theme_key(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Command => "command",
+            Self::Environment => "environment",
+            Self::MathCommand => "math_command",
+            Self::Comment => "comment",
+            Self::Math => "math",
+            Self::Operator => "operator",
+            Self::Option => "string2",
+            Self::RefArg => "identifier",
+            Self::Special => "special_char",
+            Self::Verbatim => "string",
+            Self::Keyword => "keyword",
+            Self::KeywordType => "keyword2",
+            Self::Builtin => "identifier",
+            Self::CommentBlock => "comment_block",
+            Self::String => "string",
+            Self::Number => "number",
+            Self::Function => "function",
+            Self::Class => "class_name",
+            Self::Decorator => "decorator",
+            Self::Namespace => "keyword",
+            Self::Preprocessor => "preprocessor",
+            Self::Escape => "string_raw",
+            Self::Error => "unclosed_string",
+            Self::CommentLine => "comment",
+        }
+    }
+
+    /// Conversione dagli stili numerici del lexer LaTeX.
+    pub const fn from_latex(style: u8) -> Self {
+        match style {
+            latex::S_COMMAND => Self::Command,
+            latex::S_STRUCTURE => Self::Environment,
+            latex::S_REFERENCE => Self::MathCommand,
+            latex::S_COMMENT => Self::Comment,
+            latex::S_MATH => Self::Math,
+            latex::S_BRACE => Self::Operator,
+            latex::S_OPTION => Self::Option,
+            latex::S_REF_ARG => Self::RefArg,
+            latex::S_SPECIAL => Self::Special,
+            latex::S_VERBATIM => Self::Verbatim,
+            _ => Self::Default,
+        }
+    }
+
+    /// Conversione dagli stili di `oxi_syntax`.
+    pub const fn from_code(style: CodeStyle) -> Self {
+        match style {
+            CodeStyle::Default => Self::Default,
+            CodeStyle::Keyword => Self::Keyword,
+            CodeStyle::KeywordType => Self::KeywordType,
+            CodeStyle::Builtin => Self::Builtin,
+            CodeStyle::Comment => Self::Comment,
+            CodeStyle::DocString => Self::CommentBlock,
+            CodeStyle::String => Self::String,
+            CodeStyle::Number => Self::Number,
+            CodeStyle::Operator => Self::Operator,
+            CodeStyle::Function => Self::Function,
+            CodeStyle::Class => Self::Class,
+            CodeStyle::Decorator => Self::Decorator,
+            CodeStyle::Namespace => Self::Namespace,
+            CodeStyle::Preprocessor => Self::Preprocessor,
+            CodeStyle::Escape => Self::Escape,
+            CodeStyle::Error => Self::Error,
+            CodeStyle::CommentLine => Self::CommentLine,
+        }
+    }
+}
+
+/// Linguaggio di evidenziazione di un documento.
+#[derive(Debug, Clone, Copy)]
+pub enum HighlightMode {
+    Plain,
+    Latex,
+    Code(&'static CodeLanguage),
+}
+
+impl PartialEq for HighlightMode {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Plain, Self::Plain) | (Self::Latex, Self::Latex) => true,
+            (Self::Code(a), Self::Code(b)) => a.alias == b.alias,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for HighlightMode {}
+
+impl HighlightMode {
+    /// Sceglie il lexer dall'estensione, come `editor/lexers.py`.
+    pub fn for_path(path: impl AsRef<Path>) -> Self {
+        let Some(extension) = path.as_ref().extension().and_then(|e| e.to_str()) else {
+            return Self::Plain;
+        };
+        let extension = format!(".{}", extension.to_ascii_lowercase());
+        match extension.as_str() {
+            ".tex" | ".latex" | ".sty" | ".cls" => Self::Latex,
+            _ => languages::by_extension(&extension).map_or(Self::Plain, Self::Code),
+        }
+    }
+}
+
+/// Un tratto omogeneo di una riga.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HighlightSpan {
+    /// Offset assoluto del primo byte (rispetto all'inizio della riga).
+    pub start: usize,
+    /// Offset assoluto di fine, escluso.
+    pub end: usize,
+    pub class: HighlightClass,
+}
+
+/// Una porzione visibile già espansa (tab in spazi), pronta da disegnare.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StyledRun {
+    /// Colonna di visualizzazione assoluta in cui inizia il tratto.
+    pub column: u64,
+    pub text: String,
+    pub class: HighlightClass,
+}
+
+#[derive(Debug, Clone)]
+struct LatexState {
+    mode: Mode,
+    envs: Vec<String>,
+}
+
+impl LatexState {
+    fn initial() -> Self {
+        Self {
+            mode: Mode::Default,
+            envs: Vec::new(),
+        }
+    }
+}
+
+struct Window {
+    start: usize,
+    end: usize,
+    /// Un byte di stile per byte del testo (id del kernel).
+    styles: Vec<u8>,
+}
+
+struct CodeState {
+    lexer: Lexer,
+    window: Option<Window>,
+}
+
+/// Stato di evidenziazione di un documento. Economico da svuotare: gli
+/// oggetti costosi (il lexer compilato) restano tra una modifica e l'altra.
+pub struct Highlighter {
+    mode: HighlightMode,
+    latex_states: BTreeMap<usize, LatexState>,
+    latex_window: Option<Window>,
+    code: Option<CodeState>,
+}
+
+impl Highlighter {
+    pub fn new(mode: HighlightMode) -> Self {
+        let mut highlighter = Self {
+            mode,
+            latex_states: BTreeMap::new(),
+            latex_window: None,
+            code: None,
+        };
+        highlighter.configure();
+        highlighter
+    }
+
+    pub fn mode(&self) -> HighlightMode {
+        self.mode
+    }
+
+    /// Cambia linguaggio; se il lexer non compila resta `Plain`.
+    pub fn set_mode(&mut self, mode: HighlightMode) {
+        if self.mode == mode {
+            return;
+        }
+        self.mode = mode;
+        self.latex_states.clear();
+        self.latex_window = None;
+        self.code = None;
+        self.configure();
+    }
+
+    fn configure(&mut self) {
+        match self.mode {
+            HighlightMode::Plain => {}
+            HighlightMode::Latex => {
+                self.latex_states.insert(0, LatexState::initial());
+            }
+            HighlightMode::Code(language) => {
+                match Lexer::from_tables(oxi_syntax::engine::TABLES_JSON, language.alias) {
+                    Ok(lexer) => {
+                        self.code = Some(CodeState {
+                            lexer,
+                            window: None,
+                        })
+                    }
+                    Err(_) => self.mode = HighlightMode::Plain,
+                }
+            }
+        }
+    }
+
+    /// Il testo è cambiato: gli stati a valle non sono più validi.
+    pub fn invalidate(&mut self) {
+        self.latex_window = None;
+        self.latex_states.clear();
+        if self.mode == HighlightMode::Latex {
+            self.latex_states.insert(0, LatexState::initial());
+        }
+        if let Some(code) = &mut self.code {
+            code.window = None;
+        }
+    }
+
+    /// Stili delle righe `first..=last`, uno per riga e relativi alla riga.
+    pub fn lines(
+        &mut self,
+        text: &str,
+        line_starts: &[usize],
+        first: usize,
+        last: usize,
+    ) -> Vec<Vec<HighlightSpan>> {
+        let last = last.min(line_starts.len().saturating_sub(1));
+        if first > last {
+            return Vec::new();
+        }
+        let count = last - first + 1;
+        match self.mode {
+            HighlightMode::Plain => vec![Vec::new(); count],
+            HighlightMode::Latex => self.latex_lines(text, line_starts, first, last),
+            HighlightMode::Code(_) => self.code_lines(text, line_starts, first, last),
+        }
+    }
+
+    fn latex_lines(
+        &mut self,
+        text: &str,
+        line_starts: &[usize],
+        first: usize,
+        last: usize,
+    ) -> Vec<Vec<HighlightSpan>> {
+        let start = line_starts[first];
+        let end = line_starts.get(last + 1).copied().unwrap_or(text.len());
+        if start >= end {
+            return vec![Vec::new(); last - first + 1];
+        }
+
+        let (checkpoint, state) = self
+            .latex_states
+            .range(..=start)
+            .next_back()
+            .map(|(position, state)| (*position, state.clone()))
+            .unwrap_or((0, LatexState::initial()));
+        let (mode, envs) = if checkpoint < start {
+            latex::scan_state(text.as_bytes(), checkpoint, start, state.mode, &state.envs)
+        } else {
+            (state.mode, state.envs)
+        };
+        self.latex_states.insert(
+            start,
+            LatexState {
+                mode,
+                envs: envs.clone(),
+            },
+        );
+
+        let reusable = self
+            .latex_window
+            .as_ref()
+            .is_some_and(|window| window.start <= start && window.end >= end);
+        if !reusable {
+            let output = latex::style(text.as_bytes(), start, end, mode, &envs);
+            for checkpoint in &output.checkpoints {
+                self.latex_states.insert(
+                    checkpoint.position,
+                    LatexState {
+                        mode: checkpoint.mode,
+                        envs: checkpoint.envs.clone(),
+                    },
+                );
+            }
+            if self.latex_states.len() > MAX_LATEX_CHECKPOINTS {
+                let floor = start.saturating_sub(CODE_CONTEXT_BYTES);
+                self.latex_states.retain(|position, _| *position >= floor);
+                self.latex_states.insert(
+                    start,
+                    LatexState {
+                        mode,
+                        envs: envs.clone(),
+                    },
+                );
+            }
+            self.latex_window = Some(Window {
+                start: output.safe,
+                end: output.safe + output.styles.len(),
+                styles: output.styles,
+            });
+        }
+
+        let window = self
+            .latex_window
+            .as_ref()
+            .expect("finestra appena calcolata");
+        spans_for_lines(
+            text,
+            line_starts,
+            first,
+            last,
+            window,
+            HighlightClass::from_latex,
+        )
+    }
+
+    fn code_lines(
+        &mut self,
+        text: &str,
+        line_starts: &[usize],
+        first: usize,
+        last: usize,
+    ) -> Vec<Vec<HighlightSpan>> {
+        let start = code_window_start(text, line_starts, first);
+        let end = line_starts.get(last + 1).copied().unwrap_or(text.len());
+        if start >= end {
+            return vec![Vec::new(); last - first + 1];
+        }
+
+        let Some(code) = &mut self.code else {
+            return vec![Vec::new(); last - first + 1];
+        };
+        let reusable = code
+            .window
+            .as_ref()
+            .is_some_and(|window| window.start == start && window.end == end);
+        if !reusable {
+            let source = &text[start..end];
+            let styles = style_bytes(source, source.len(), &code.lexer);
+            code.window = Some(Window { start, end, styles });
+        }
+        let window = code.window.as_ref().expect("finestra appena calcolata");
+        spans_for_lines(text, line_starts, first, last, window, |id| {
+            CodeStyle::from_id(id).map_or(HighlightClass::Default, HighlightClass::from_code)
+        })
+    }
+}
+
+/// Punto di ripartenza sicuro per un lexer Pygments: l'ultima riga vuota
+/// entro il limite di contesto (lì lo stato è `root` per i linguaggi usuali).
+fn code_window_start(text: &str, line_starts: &[usize], first: usize) -> usize {
+    if first == 0 {
+        return 0;
+    }
+    let mut base = first.saturating_sub(CODE_CONTEXT_LINES);
+    while base < first && line_starts[first] - line_starts[base] > CODE_CONTEXT_BYTES {
+        base += 1;
+    }
+    for line in (base..first).rev() {
+        let start = line_starts[line];
+        let end = line_content_end(text, line_starts, line);
+        if text[start..end].trim().is_empty() {
+            return start;
+        }
+    }
+    line_starts[base]
+}
+
+fn line_content_end(text: &str, line_starts: &[usize], line: usize) -> usize {
+    let mut end = line_starts
+        .get(line + 1)
+        .map(|next| next.saturating_sub(1))
+        .unwrap_or(text.len());
+    if end > line_starts[line] && text.as_bytes().get(end - 1) == Some(&b'\r') {
+        end -= 1;
+    }
+    end.min(text.len())
+}
+
+fn spans_for_lines(
+    text: &str,
+    line_starts: &[usize],
+    first: usize,
+    last: usize,
+    window: &Window,
+    map: impl Fn(u8) -> HighlightClass,
+) -> Vec<Vec<HighlightSpan>> {
+    let mut lines = Vec::with_capacity(last - first + 1);
+    for line in first..=last {
+        let start = line_starts[line];
+        let end = line_content_end(text, line_starts, line);
+        let from = start.saturating_sub(window.start);
+        let to = end.saturating_sub(window.start).min(window.styles.len());
+        if end <= start || from >= to {
+            lines.push(Vec::new());
+            continue;
+        }
+        let styles = &window.styles[from..to];
+        let mut spans = Vec::new();
+        let mut run_start = start;
+        let mut current = styles[0];
+        for (offset, style) in styles.iter().copied().enumerate().skip(1) {
+            if style != current {
+                spans.push(HighlightSpan {
+                    start: run_start - start,
+                    end: offset,
+                    class: map(current),
+                });
+                run_start = start + offset;
+                current = style;
+            }
+        }
+        spans.push(HighlightSpan {
+            start: run_start - start,
+            end: styles.len(),
+            class: map(current),
+        });
+        lines.push(spans);
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Editor;
+
+    fn expand(line: &str, spans: &[HighlightSpan]) -> Vec<HighlightClass> {
+        let mut out = vec![HighlightClass::Default; line.len()];
+        for span in spans {
+            out[span.start..span.end].fill(span.class);
+        }
+        out
+    }
+
+    fn latex_expected(
+        text: &str,
+        line_starts: &[usize],
+        first: usize,
+        last: usize,
+    ) -> Vec<Vec<HighlightClass>> {
+        let output = latex::style(text.as_bytes(), 0, text.len(), Mode::Default, &[]);
+        let mut lines = Vec::new();
+        for line in first..=last {
+            let start = line_starts[line];
+            let end = line_content_end(text, line_starts, line);
+            let mut classes = Vec::new();
+            for byte in start..end {
+                let index = byte.saturating_sub(output.safe);
+                classes.push(
+                    output
+                        .styles
+                        .get(index)
+                        .copied()
+                        .map_or(HighlightClass::Default, HighlightClass::from_latex),
+                );
+            }
+            lines.push(classes);
+        }
+        lines
+    }
+
+    fn code_expected(
+        text: &str,
+        line_starts: &[usize],
+        first: usize,
+        last: usize,
+        alias: &str,
+    ) -> Vec<Vec<HighlightClass>> {
+        let lexer = Lexer::from_tables(oxi_syntax::engine::TABLES_JSON, alias).expect("lexer");
+        let styles = style_bytes(text, text.len(), &lexer);
+        let mut lines = Vec::new();
+        for line in first..=last {
+            let start = line_starts[line];
+            let end = line_content_end(text, line_starts, line);
+            lines.push(
+                (start..end)
+                    .map(|byte| {
+                        CodeStyle::from_id(styles[byte])
+                            .map_or(HighlightClass::Default, HighlightClass::from_code)
+                    })
+                    .collect(),
+            );
+        }
+        lines
+    }
+
+    #[test]
+    fn mode_is_chosen_from_the_extension() {
+        assert_eq!(HighlightMode::for_path("a.TEX"), HighlightMode::Latex);
+        assert_eq!(HighlightMode::for_path("a.cls"), HighlightMode::Latex);
+        assert_eq!(
+            HighlightMode::for_path("a.rs"),
+            HighlightMode::Code(languages::by_alias("rust").unwrap())
+        );
+        assert_eq!(HighlightMode::for_path("a.txt"), HighlightMode::Plain);
+        assert_eq!(HighlightMode::for_path("Makefile"), HighlightMode::Plain);
+    }
+
+    #[test]
+    fn latex_window_inherits_math_state_from_above() {
+        let mut text = String::new();
+        for i in 0..40 {
+            text.push_str(&format!("riga {i} % commento\n"));
+        }
+        text.push_str("\\begin{equation}\n");
+        for i in 0..100 {
+            text.push_str(&format!("x_{i} = {i} + \\alpha\n"));
+        }
+        text.push_str("\\end{equation}\n");
+        text.push_str("\\section{Prova} testo con città è è\n");
+
+        let mut editor = Editor::from_text(&text);
+        editor.set_highlight_mode(HighlightMode::Latex);
+        let line_starts = editor.line_starts_for_tests();
+        for (first, last) in [(45, 55), (95, 120), (140, 141)] {
+            let actual: Vec<Vec<HighlightClass>> = editor
+                .highlight_lines(first, last)
+                .iter()
+                .zip(first..=last)
+                .map(|(spans, line)| expand(editor.line_text(line), spans))
+                .collect();
+            assert_eq!(
+                actual,
+                latex_expected(&text, &line_starts, first as usize, last as usize),
+                "righe {first}..={last}"
+            );
+        }
+        let section = (0..editor.line_count())
+            .find(|line| editor.line_text(*line).contains("\\section"))
+            .expect("riga della sezione");
+        let classes = expand(
+            editor.line_text(section),
+            &editor.highlight_lines(section, section)[0],
+        );
+        assert!(classes.contains(&HighlightClass::Environment));
+    }
+
+    #[test]
+    fn latex_window_handles_comments_options_and_utf8() {
+        let mut text = String::new();
+        for _ in 0..20 {
+            text.push('\n');
+        }
+        text.push_str("\\documentclass[12pt]{article}\n");
+        text.push_str("\\label{città}\n");
+        text.push_str("% tutto commentato\n");
+        text.push_str("\\verb|a\\\\b| dopo\n");
+        let mut editor = Editor::from_text(&text);
+        editor.set_highlight_mode(HighlightMode::Latex);
+        let line_starts = editor.line_starts_for_tests();
+        let actual: Vec<Vec<HighlightClass>> = editor
+            .highlight_lines(20, 23)
+            .iter()
+            .zip(20..=23)
+            .map(|(spans, line)| expand(editor.line_text(line), spans))
+            .collect();
+        assert_eq!(actual, latex_expected(&text, &line_starts, 20, 23));
+        assert!(actual[0].contains(&HighlightClass::Option));
+        assert!(
+            actual[2]
+                .iter()
+                .all(|class| *class == HighlightClass::Comment)
+        );
+        assert!(actual[3].contains(&HighlightClass::Verbatim));
+    }
+
+    #[test]
+    fn code_restart_prefers_a_blank_line() {
+        let text = "fn a() {}\n\nlet b = 1;\n";
+        let starts = vec![0, 10, 11];
+        assert_eq!(code_window_start(text, &starts, 2), 10);
+        assert_eq!(code_window_start(text, &starts, 0), 0);
+    }
+
+    #[test]
+    fn latex_window_can_jump_backwards() {
+        let mut text = String::new();
+        for i in 0..60 {
+            text.push_str(&format!("riga {i}\n"));
+        }
+        text.push_str("\\begin{equation}\nx = 1\n\\end{equation}\n");
+        let mut editor = Editor::from_text(&text);
+        editor.set_highlight_mode(HighlightMode::Latex);
+        let line_starts = editor.line_starts_for_tests();
+        let last = editor.line_count() - 1;
+        let forward = editor.highlight_lines(55, last);
+        let _ = editor.highlight_lines(0, 5);
+        let backward = editor.highlight_lines(55, last);
+        assert_eq!(forward, backward);
+        let actual: Vec<Vec<HighlightClass>> = backward
+            .iter()
+            .zip(55..=last)
+            .map(|(spans, line)| expand(editor.line_text(line), spans))
+            .collect();
+        assert_eq!(
+            actual,
+            latex_expected(&text, &line_starts, 55, last as usize)
+        );
+    }
+
+    #[test]
+    fn code_window_matches_the_full_document() {
+        let mut text = String::new();
+        for i in 0..300 {
+            text.push_str(&format!("let vecchia_{i} = {i};\n"));
+        }
+        text.push('\n');
+        for i in 0..300 {
+            text.push_str(&format!("let valore_{i} = \"ciao\";\n"));
+        }
+        text.push_str("fn target() { let s = \"città\"; } // nota\n");
+        let mut editor = Editor::from_text(&text);
+        editor.set_highlight_mode(HighlightMode::Code(languages::by_alias("rust").unwrap()));
+        let line_starts = editor.line_starts_for_tests();
+        let last = editor.line_count() - 1;
+        let first = last - 10;
+        let actual: Vec<Vec<HighlightClass>> = editor
+            .highlight_lines(first, last)
+            .iter()
+            .zip(first..=last)
+            .map(|(spans, line)| expand(editor.line_text(line), spans))
+            .collect();
+        assert_eq!(
+            actual,
+            code_expected(&text, &line_starts, first as usize, last as usize, "rust")
+        );
+        assert!(
+            actual
+                .iter()
+                .any(|line| line.contains(&HighlightClass::String))
+        );
+        assert!(
+            actual
+                .iter()
+                .any(|line| line.contains(&HighlightClass::CommentLine))
+        );
+    }
+
+    #[test]
+    fn editing_invalidates_cached_styles() {
+        let mut editor = Editor::from_text("let a = 1;\n");
+        editor.set_highlight_mode(HighlightMode::Code(languages::by_alias("rust").unwrap()));
+        let before = editor.highlight_lines(0, 0);
+        assert_eq!(before[0][0].class, HighlightClass::Keyword);
+        editor.set_selection(crate::Selection::caret(oxi_text::ByteOffset(0)));
+        editor.insert("// ");
+        let after = editor.highlight_lines(0, 0);
+        assert_eq!(after[0][0].class, HighlightClass::CommentLine);
+    }
+
+    #[test]
+    fn styled_runs_rebuild_the_visible_text() {
+        let text = "\\textbf{città}\tfine\n";
+        let mut editor = Editor::from_text(text);
+        editor.set_highlight_mode(HighlightMode::Latex);
+        let spans = &editor.highlight_lines(0, 0)[0];
+        let runs = editor.styled_runs(0, 0, 80, spans);
+        let rebuilt: String = runs.iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(rebuilt, editor.visible_segment(0, 0, 80));
+        assert!(runs.iter().any(|run| run.class == HighlightClass::Command));
+        assert!(runs.iter().all(|run| !run.text.contains('\t')));
+    }
+}

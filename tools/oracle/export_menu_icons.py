@@ -38,7 +38,7 @@ SCHEMA = 1
 
 
 def _isolate_profile() -> None:
-    root = tempfile.mkdtemp(prefix="pq-menu-icons-")
+    root = tempfile.mkdtemp(prefix="oxi-menu-icons-")
     for var, sub in (("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"),
                      ("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state")):
         path = os.path.join(root, sub)

@@ -1,4 +1,4 @@
-"""Differential tests: `pq-latex-project` against `core/latex_project.py`.
+"""Differential tests: `oxi-latex-project` against `core/latex_project.py`.
 
 The Rust crate is the target; this file only pins it to the 2.3.0 oracle while
 the Python implementation still exists.
