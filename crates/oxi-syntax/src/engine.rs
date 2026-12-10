@@ -9,7 +9,7 @@
 //! differential corpus is ASCII for now; the binding can convert later.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use oxi_regex::python_compat::{CaptureSpans, CompiledRegex, Engine, Flags, RegexError};
 use regex::Regex;
@@ -38,6 +38,36 @@ enum StateOp {
     Pop(usize),
 }
 
+/// A callback the generator exported structurally.  These are the only
+/// arbitrary-Python actions of Pygments 2.21 that the editor languages use:
+/// Ruby heredocs and interpolated strings, and the YAML indentation context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Callback {
+    RubyHeredoc,
+    RubyInterpolated {
+        begin: String,
+        end: String,
+        state: String,
+    },
+    YamlSomething(String),
+    YamlResetIndent(String),
+    YamlSaveIndent {
+        token: String,
+        start: bool,
+    },
+    YamlSetIndent {
+        token: String,
+        implicit: bool,
+    },
+    YamlSetBlockScalarIndent(String),
+    YamlBlockScalarEmptyLine {
+        indent_token: String,
+        content_token: String,
+    },
+    YamlBlockScalarIndent(String),
+    YamlPlainScalarIndent(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum GroupAction {
     Token(String),
@@ -45,6 +75,7 @@ enum GroupAction {
     UsingSelf(Vec<String>),
     /// `using(OtherLexer)`: re-lex the captured span with another alias.
     UsingOther(String, Vec<String>),
+    Callback(Callback),
     Skip,
 }
 
@@ -54,6 +85,7 @@ enum Action {
     UsingSelf(Vec<String>),
     UsingOther(String, Vec<String>),
     ByGroups(Vec<GroupAction>),
+    Callback(Callback),
     /// `RstLexer._handle_sourcecode`, which optionally highlights the body of
     /// a `.. code:: language` directive with another lexer.
     RstSourceCode,
@@ -61,6 +93,10 @@ enum Action {
 
 struct Rule {
     regex: Option<CompiledRegex>,
+    /// The whole pattern compiled unanchored.  Needed when a lookbehind has
+    /// to see the text before the current position, exactly like Python's
+    /// `re.match(text, pos)`; `find_at` then rejects a later start.
+    contextual: Option<CompiledRegex>,
     action: Action,
     transition: Option<StateOp>,
     default_transition: bool,
@@ -69,17 +105,10 @@ struct Rule {
     /// Literal prefix required before the first fancy construct.  Checking it
     /// avoids a full `fancy-regex` scan when the rule cannot match.
     prefix: String,
-    /// Leading positive lookbehind with a simple body, checked against the
-    /// text before the current position (Pygments' `re.match(text, pos)`).
-    lookbehind: Option<Regex>,
     /// Linear necessary condition for a match, used to avoid a full
     /// `fancy-regex` scan when a lookaround is present.
     guard: Option<Guard>,
     fancy: bool,
-    /// The pattern starts with a positive lookbehind.  The rule runs on the
-    /// slice `text[pos..]`, where nothing precedes the match start, so it can
-    /// never match (see `leading_lookbehind`).
-    never: bool,
     /// The untouched pattern compiled as before the optimisations; the
     /// equivalence test compares every decision against it.
     #[cfg(test)]
@@ -89,19 +118,11 @@ struct Rule {
 }
 
 impl Rule {
-    /// `re.match` of this rule at the start of `slice`: guards first, then
-    /// the regex.  Returns the end of the match.
-    fn match_at_start(&self, slice: &str, before: &str) -> Option<usize> {
-        if self.never {
-            return None;
-        }
-        if let Some(lookbehind) = &self.lookbehind
-            && !lookbehind.is_match(before)
-        {
-            return None;
-        }
-        let regex = self.regex.as_ref()?;
-        if self.fancy {
+    /// Pygments' `re.match(text, pos)`: guards first, then the regex.  Returns
+    /// the length of the match at `pos` (within `text[pos..end]`).
+    fn match_at_start(&self, text: &str, pos: usize, end: usize) -> Option<usize> {
+        let slice = &text[pos..end];
+        if self.fancy || self.contextual.is_some() {
             if !self.prefix.is_empty() && !slice.starts_with(&self.prefix) {
                 return None;
             }
@@ -111,10 +132,37 @@ impl Rule {
                 return None;
             }
         }
-        match regex.find(slice) {
-            Ok(Some((0, end))) => Some(end),
+        if let Some(contextual) = &self.contextual {
+            // The match is searched on the whole prefix so lookbehinds see
+            // the real text before `pos`; only a match starting at `pos` is
+            // what Python's `re.match` would accept.
+            return match contextual.find_at(&text[..end], pos) {
+                Ok(Some((start, stop))) if start == pos => Some(stop - pos),
+                _ => None,
+            };
+        }
+        match self.regex.as_ref()?.find(slice) {
+            Ok(Some((0, stop))) => Some(stop),
             _ => None,
         }
+    }
+
+    /// Captures for the match at `pos`, with **absolute** byte spans.
+    fn captures_at(&self, text: &str, pos: usize, end: usize) -> Option<CaptureSpans> {
+        if let Some(contextual) = &self.contextual {
+            let caps = contextual.captures_at(&text[..end], pos).ok().flatten()?;
+            return (caps.first().copied().flatten()?.0 == pos).then_some(caps);
+        }
+        let regex = self.regex.as_ref()?;
+        let mut caps = regex.captures(&text[pos..end]).ok().flatten()?;
+        if caps.first().copied().flatten()?.0 != 0 {
+            return None;
+        }
+        for span in caps.iter_mut().flatten() {
+            span.0 += pos;
+            span.1 += pos;
+        }
+        Some(caps)
     }
 }
 
@@ -145,10 +193,55 @@ enum ManualLexer {
     Makefile,
 }
 
+/// `YamlLexerContext`, exactly the mutable fields of the Python class.
+#[derive(Debug, Clone)]
+struct YamlState {
+    indent_stack: Vec<i64>,
+    indent: i64,
+    next_indent: i64,
+    block_scalar_indent: Option<i64>,
+}
+
+impl YamlState {
+    fn new() -> Self {
+        Self {
+            indent_stack: Vec::new(),
+            indent: -1,
+            next_indent: 0,
+            block_scalar_indent: None,
+        }
+    }
+}
+
+/// `LexerContext` plus the state Pygments stores in `ctx.__dict__`.
+struct ContextState {
+    pos: usize,
+    end: usize,
+    stack: Vec<String>,
+    yaml: YamlState,
+    /// Ruby heredoc stack: `(tolerant, name)`.
+    heredoc: Vec<(bool, String)>,
+}
+
+impl ContextState {
+    fn new(stack: Vec<String>, end: usize) -> Self {
+        Self {
+            pos: 0,
+            end,
+            stack,
+            yaml: YamlState::new(),
+            heredoc: Vec::new(),
+        }
+    }
+}
+
 /// A compiled lexer ready to tokenize.
 pub struct Lexer {
     states: HashMap<String, Vec<Rule>>,
     initial_stack: Vec<String>,
+    /// `ExtendedRegexLexer`: `pos`, `end` and `stack` live in a context and
+    /// callbacks may mutate them.
+    extended: bool,
     /// Swift's `get_tokens_unprocessed` post-filter.
     cocoa: Option<HashSet<String>>,
     /// Elixir's value-based token relabeling (`KEYWORD`, `BUILTIN`, ...).
@@ -168,6 +261,8 @@ pub struct Lexer {
     /// compiling every lexer when RST itself is selected.
     tables_json: Option<String>,
     filters_json: Option<String>,
+    /// Lexers compiled on demand by RST code blocks, one per alias.
+    nested_cache: Mutex<HashMap<String, Arc<Lexer>>>,
 }
 
 #[derive(Debug)]
@@ -197,6 +292,8 @@ struct LexerJson {
     alias: String,
     #[serde(default)]
     flags_value: u32,
+    #[serde(default)]
+    extended: bool,
     #[serde(default)]
     initial_stack: Vec<String>,
     #[serde(default)]
@@ -231,6 +328,20 @@ struct ActionJson {
     stack: Vec<String>,
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    start: bool,
+    #[serde(default)]
+    implicit: bool,
+    #[serde(default)]
+    begin: Option<String>,
+    #[serde(default)]
+    end: Option<String>,
+    #[serde(default)]
+    indent_token: Option<String>,
+    #[serde(default)]
+    content_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -243,6 +354,20 @@ struct GroupJson {
     lexer: Option<String>,
     #[serde(default)]
     stack: Vec<String>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    start: bool,
+    #[serde(default)]
+    implicit: bool,
+    #[serde(default)]
+    begin: Option<String>,
+    #[serde(default)]
+    end: Option<String>,
+    #[serde(default)]
+    indent_token: Option<String>,
+    #[serde(default)]
+    content_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -252,6 +377,49 @@ struct StateJson {
     states: Vec<String>,
     #[serde(default)]
     count: usize,
+}
+
+/// Common fields of an action or of a `bygroups` group.
+struct CallbackFields<'a> {
+    kind: &'a str,
+    token: Option<&'a str>,
+    state: Option<&'a str>,
+    start: bool,
+    implicit: bool,
+    begin: Option<&'a str>,
+    end: Option<&'a str>,
+    indent_token: Option<&'a str>,
+    content_token: Option<&'a str>,
+}
+
+fn callback_from(fields: CallbackFields<'_>) -> Option<Callback> {
+    let token = || fields.token.unwrap_or_default().to_string();
+    Some(match fields.kind {
+        "ruby_heredoc" => Callback::RubyHeredoc,
+        "ruby_interpolated" => Callback::RubyInterpolated {
+            begin: fields.begin.unwrap_or_default().to_string(),
+            end: fields.end.unwrap_or_default().to_string(),
+            state: fields.state.unwrap_or("root").to_string(),
+        },
+        "yaml_something" => Callback::YamlSomething(token()),
+        "yaml_reset_indent" => Callback::YamlResetIndent(token()),
+        "yaml_save_indent" => Callback::YamlSaveIndent {
+            token: token(),
+            start: fields.start,
+        },
+        "yaml_set_indent" => Callback::YamlSetIndent {
+            token: token(),
+            implicit: fields.implicit,
+        },
+        "yaml_set_block_scalar_indent" => Callback::YamlSetBlockScalarIndent(token()),
+        "yaml_block_scalar_empty_line" => Callback::YamlBlockScalarEmptyLine {
+            indent_token: fields.indent_token.unwrap_or_default().to_string(),
+            content_token: fields.content_token.unwrap_or_default().to_string(),
+        },
+        "yaml_block_scalar_indent" => Callback::YamlBlockScalarIndent(token()),
+        "yaml_plain_scalar_indent" => Callback::YamlPlainScalarIndent(token()),
+        _ => return None,
+    })
 }
 
 fn group_action_from(group: Option<&GroupJson>) -> GroupAction {
@@ -264,7 +432,20 @@ fn group_action_from(group: Option<&GroupJson>) -> GroupAction {
             None | Some("this") => GroupAction::UsingSelf(group.stack.clone()),
             Some(alias) => GroupAction::UsingOther(alias.to_string(), group.stack.clone()),
         },
-        _ => GroupAction::Skip,
+        kind => match callback_from(CallbackFields {
+            kind,
+            token: Some(&group.token),
+            state: group.state.as_deref(),
+            start: group.start,
+            implicit: group.implicit,
+            begin: group.begin.as_deref(),
+            end: group.end.as_deref(),
+            indent_token: group.indent_token.as_deref(),
+            content_token: group.content_token.as_deref(),
+        }) {
+            Some(callback) => GroupAction::Callback(callback),
+            None => GroupAction::Skip,
+        },
     }
 }
 
@@ -287,7 +468,20 @@ fn action_from(json: Option<&ActionJson>) -> Action {
         "callback" if json.name.as_deref() == Some("RstLexer._handle_sourcecode") => {
             Action::RstSourceCode
         }
-        _ => Action::None,
+        kind => match callback_from(CallbackFields {
+            kind,
+            token: json.token.as_deref(),
+            state: json.state.as_deref(),
+            start: json.start,
+            implicit: json.implicit,
+            begin: json.begin.as_deref(),
+            end: json.end.as_deref(),
+            indent_token: json.indent_token.as_deref(),
+            content_token: json.content_token.as_deref(),
+        }) {
+            Some(callback) => Action::Callback(callback),
+            None => Action::None,
+        },
     }
 }
 
@@ -326,12 +520,40 @@ fn unescape_angle(pattern: &str) -> String {
     out
 }
 
+/// Drop the backslash before `'` (a no-op in Python, an unknown escape in
+/// Rust), leaving `\\'` as an escaped backslash plus a literal quote.
+fn unescape_quote(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\'
+            && let Some(next) = chars.peek().copied()
+        {
+            if next == '\\' {
+                out.push('\\');
+                out.push('\\');
+            } else if next == '\'' {
+                out.push('\'');
+            } else {
+                out.push('\\');
+                out.push(next);
+            }
+            chars.next();
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 /// Pygments' `[^\\W\\d]` = word characters minus decimal digits.  The generic
 /// translator rejects `\\W` inside a class; this exact set is equivalent.
 fn translate_pattern(pattern: &str) -> String {
     // Python allows escaping a quote inside a character class; Rust rejects
-    // the unknown escape.  The escape is semantically a no-op.
-    let pattern = unescape_angle(&pattern.replace("\\'", "'"));
+    // the unknown escape.  The escape is semantically a no-op, but a doubled
+    // backslash (`\\'`) is an escaped backslash followed by a literal quote
+    // and must keep the backslash (Ruby's `[^\\'#]`).
+    let pattern = unescape_angle(&unescape_quote(pattern));
     pattern
         .replace(r"[^\W\d]", r"[\p{L}\p{Nl}\p{No}_]")
         .replace(r"[^\S\n]", r"[\t\x0b\f\r\x1c-\x1f \x85\p{Z}]")
@@ -583,63 +805,36 @@ fn has_top_level_alternation(pattern: &[u8]) -> Option<bool> {
     Some(false)
 }
 
-/// A lookbehind body that is a fixed sequence of one-character atoms
-/// (literals, `.`, `\d`-style escapes, classes): width >= 1, no groups.
-fn is_simple_lookbehind_body(body: &str) -> bool {
-    let bytes = body.as_bytes();
-    if bytes.is_empty() {
-        return false;
-    }
+/// Whether `pattern` needs the real text before `pos` or the absolute start
+/// of the document.  Such a rule is matched on the whole prefix, like
+/// Python's `re.match(text, pos)`:
+///
+/// - a lookbehind must see the text before the position;
+/// - `\A` must not match the start of every slice (Ruby's shebang rule).
+fn needs_context(pattern: &str) -> bool {
+    let bytes = pattern.as_bytes();
     let mut index = 0usize;
     while index < bytes.len() {
         match bytes[index] {
             b'\\' => {
-                let Some(next) = body[index + 1..].chars().next() else {
-                    return false;
-                };
-                // `\b`, `\A`, backreferences, ... are not one character.
-                if next.is_ascii_alphanumeric() && !"dDwWsSntrfv".contains(next) {
-                    return false;
+                if pattern[index..].starts_with("\\A") {
+                    return true;
                 }
-                index += 1 + next.len_utf8();
+                index += 2;
             }
             b'[' => match class_end(bytes, index) {
                 Some(end) => index = end,
                 None => return false,
             },
-            b'(' | b')' | b'|' | b'*' | b'+' | b'?' | b'{' | b'}' | b'^' | b'$' => return false,
+            b'(' if pattern[index..].starts_with("(?<=")
+                || pattern[index..].starts_with("(?<!") =>
+            {
+                return true;
+            }
             _ => index += 1,
         }
     }
-    true
-}
-
-/// A leading `(?<=X)` / `(?<!X)` with a simple body, on a pattern without
-/// top-level alternation.  Returns `(positive, rest_after_lookbehind)`.
-///
-/// Rules are matched against `text[pos..]`, so at the match start the
-/// lookbehind sees an empty past: a positive one always fails and a negative
-/// one always succeeds.  This mirrors what `fancy-regex` does on the slice
-/// today; it is **not** Pygments' semantics (`re.match(text, pos)` sees the
-/// text before `pos`), see `docs/stato.md`.
-fn leading_lookbehind(pattern: &str) -> Option<(bool, &str, &str)> {
-    let positive = if pattern.starts_with("(?<=") {
-        true
-    } else if pattern.starts_with("(?<!") {
-        false
-    } else {
-        return None;
-    };
-    let bytes = pattern.as_bytes();
-    if has_top_level_alternation(bytes)? {
-        return None;
-    }
-    let close = closing_paren(bytes, 0)?;
-    let body = &pattern[4..close];
-    if !is_simple_lookbehind_body(body) {
-        return None;
-    }
-    Some((positive, body, &pattern[close + 1..]))
+    false
 }
 
 /// Inline flag group (`(?i)`, `(?x:...)`) that turns on verbose mode, where
@@ -746,27 +941,6 @@ fn relaxed_guard(pattern: &str, flags: Flags) -> Option<CompiledRegex> {
     (guard.classification().engine == Engine::Linear).then_some(guard)
 }
 
-/// Compile the body of a simple positive lookbehind as `(?:body)\z` so it is
-/// checked against the text before the current position.
-fn lookbehind_regex(body: &str, flags: Flags) -> Option<Regex> {
-    let mut inline = String::new();
-    if flags.case_insensitive {
-        inline.push('i');
-    }
-    if flags.multiline {
-        inline.push('m');
-    }
-    if flags.dot_all {
-        inline.push('s');
-    }
-    let source = if inline.is_empty() {
-        format!(r"(?:{})\z", translate_pattern(body))
-    } else {
-        format!(r"(?{inline})(?:{})\z", translate_pattern(body))
-    };
-    Regex::new(&source).ok()
-}
-
 fn compile_rules(
     name: &str,
     states: &HashMap<String, Vec<RuleJson>>,
@@ -789,15 +963,14 @@ fn compile_rules(
             }
             "default" => out.push(Rule {
                 regex: None,
+                contextual: None,
                 action: Action::None,
                 transition: transition_from(rule.new_state.as_ref()),
                 default_transition: true,
                 line_start_only: false,
                 prefix: String::new(),
-                lookbehind: None,
                 guard: None,
                 fancy: false,
-                never: false,
                 #[cfg(test)]
                 reference: None,
                 #[cfg(test)]
@@ -816,9 +989,14 @@ fn compile_rules(
                 // it match at every token boundary.
                 #[cfg(test)]
                 let source = pattern.clone();
-                let (pattern, line_start_only) = match pattern.strip_prefix('^') {
-                    Some(rest) => (rest, true),
-                    None => (pattern.as_str(), false),
+                let lookbehind = needs_context(pattern);
+                let (pattern, line_start_only) = if lookbehind {
+                    (pattern.as_str(), false)
+                } else {
+                    match pattern.strip_prefix('^') {
+                        Some(rest) => (rest, true),
+                        None => (pattern.as_str(), false),
+                    }
                 };
                 #[cfg(test)]
                 let reference = CompiledRegex::new_with(
@@ -827,23 +1005,23 @@ fn compile_rules(
                     false,
                 )
                 .ok();
-                // A leading negative lookbehind is dropped (it always holds at
-                // the current position); a positive one with a simple body is
-                // checked against the text before the position, matching
-                // Python's `re.match(text, pos)` semantics.
-                let (pattern, never, lookbehind) = match leading_lookbehind(pattern) {
-                    Some((false, _, rest)) => (rest, false, None),
-                    Some((true, body, rest)) => match lookbehind_regex(body, flags) {
-                        Some(regex) => (rest, false, Some(regex)),
-                        None => (pattern, true, None),
-                    },
-                    None => (pattern, false, None),
+                // A lookbehind (or `\A`) needs the real prefix, exactly
+                // like Python's `re.match(text, pos)`.  The whole pattern is
+                // compiled unanchored and `find_at` rejects a later start.
+                let contextual = if lookbehind {
+                    Some(CompiledRegex::new_with(
+                        &translate_pattern(pattern),
+                        flags,
+                        false,
+                    )?)
+                } else {
+                    None
                 };
                 let prefix = literal_prefix(pattern);
                 let anchored = format!(r"\A(?:{})", translate_pattern(pattern));
                 let regex = CompiledRegex::new_with(&anchored, flags, false)?;
                 let fancy = regex.classification().engine == Engine::Fancy;
-                let guard = if fancy && !never {
+                let guard = if fancy {
                     relaxed_guard(pattern, flags)
                         .map(Guard::Relaxed)
                         .or_else(|| fancy_guard(pattern, flags).map(Guard::Prefix))
@@ -852,15 +1030,14 @@ fn compile_rules(
                 };
                 out.push(Rule {
                     regex: Some(regex),
+                    contextual,
                     action: action_from(rule.action.as_ref()),
                     transition: transition_from(rule.new_state.as_ref()),
                     default_transition: false,
                     line_start_only,
                     prefix,
-                    lookbehind,
                     guard,
                     fancy,
-                    never,
                     #[cfg(test)]
                     reference,
                     #[cfg(test)]
@@ -1022,6 +1199,7 @@ impl Lexer {
         visiting.remove(alias);
         Ok(Self {
             states,
+            extended: lexer.extended,
             initial_stack: if lexer.initial_stack.is_empty() {
                 vec!["root".to_string()]
             } else {
@@ -1036,7 +1214,28 @@ impl Lexer {
             manual,
             tables_json: None,
             filters_json: None,
+            nested_cache: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// The lexer for a RST `.. code::` directive, compiled on demand and then
+    /// reused: a document may contain hundreds of code blocks.
+    fn rst_nested(&self, alias: &str) -> Option<Arc<Lexer>> {
+        let (json, filters) = (self.tables_json.as_ref()?, self.filters_json.as_ref()?);
+        if let Some(cached) = self
+            .nested_cache
+            .lock()
+            .expect("nested cache poisoned")
+            .get(alias)
+        {
+            return Some(Arc::clone(cached));
+        }
+        let lexer = Arc::new(Lexer::from_tables_with_filters(json, filters, alias).ok()?);
+        self.nested_cache
+            .lock()
+            .expect("nested cache poisoned")
+            .insert(alias.to_string(), Arc::clone(&lexer));
+        Some(lexer)
     }
 
     /// Pygments `get_tokens_unprocessed`, as byte spans.
@@ -1049,7 +1248,14 @@ impl Lexer {
     }
 
     fn tokenize_tables(&self, text: &str) -> Vec<Token> {
-        self.tokenize_from(text, self.initial_stack.clone(), 0)
+        if self.extended {
+            let mut tokens = Vec::new();
+            let mut context = ContextState::new(self.initial_stack.clone(), text.len());
+            self.run_extended(text, 0, &mut context, &mut tokens);
+            tokens
+        } else {
+            self.tokenize_from(text, self.initial_stack.clone(), 0)
+        }
     }
 
     fn tokenize_with_stack(&self, text: &str, stack: Vec<String>) -> Vec<Token> {
@@ -1057,7 +1263,14 @@ impl Lexer {
     }
 
     fn tokenize_span(&self, text: &str, stack: Vec<String>, base: usize) -> Vec<Token> {
-        let tokens = self.tokenize_from(text, stack, base);
+        let tokens = if self.extended {
+            let mut tokens = Vec::new();
+            let mut context = ContextState::new(stack, text.len());
+            self.run_extended(text, base, &mut context, &mut tokens);
+            tokens
+        } else {
+            self.tokenize_from(text, stack, base)
+        };
         self.apply_filters(text, tokens, base)
     }
 
@@ -1140,23 +1353,21 @@ impl Lexer {
                 if rule.default_transition {
                     continue;
                 }
-                let Some(regex) = &rule.regex else {
-                    continue;
-                };
                 if rule.line_start_only
                     && !(pos == 0 || (self.multiline && text.as_bytes()[pos - 1] == b'\n'))
                 {
                     continue;
                 }
-                let slice = &text[pos..];
-                let Some(end) = rule.match_at_start(slice, &text[..pos]) else {
+                let Some(end) = rule.match_at_start(text, pos, text.len()) else {
                     continue;
                 };
-                let captured = if matches!(rule.action, Action::ByGroups(_) | Action::RstSourceCode)
-                {
+                let captured = if matches!(
+                    rule.action,
+                    Action::ByGroups(_) | Action::RstSourceCode | Action::Callback(_)
+                ) {
                     // The whole remaining slice, not just the consumed span:
                     // a trailing lookahead needs the character after `end`.
-                    regex.captures(slice).ok().flatten()
+                    rule.captures_at(text, pos, text.len())
                 } else {
                     None
                 };
@@ -1229,7 +1440,7 @@ impl Lexer {
                 }
                 Action::RstSourceCode => {
                     if let Some(captures) = captured {
-                        rst_sourcecode(self, &mut tokens, text, pos, base, &captures);
+                        rst_sourcecode(self, &mut tokens, text, base, &captures);
                     }
                 }
                 Action::ByGroups(groups) => {
@@ -1243,8 +1454,8 @@ impl Lexer {
                             }
                             match group {
                                 GroupAction::Token(token_type) => tokens.push(Token {
-                                    start: base + pos + start,
-                                    end: base + pos + stop,
+                                    start: base + start,
+                                    end: base + stop,
                                     token_type: token_type.clone(),
                                 }),
                                 GroupAction::UsingSelf(override_stack) => {
@@ -1256,9 +1467,9 @@ impl Lexer {
                                         override_stack.clone()
                                     };
                                     tokens.extend(self.tokenize_from(
-                                        &text[pos + start..pos + stop],
+                                        &text[*start..*stop],
                                         stack,
-                                        base + pos + start,
+                                        base + start,
                                     ));
                                 }
                                 GroupAction::UsingOther(alias, override_stack) => {
@@ -1269,18 +1480,18 @@ impl Lexer {
                                             override_stack.clone()
                                         };
                                         tokens.extend(nested.tokenize_span(
-                                            &text[pos + start..pos + stop],
+                                            &text[*start..*stop],
                                             stack,
-                                            base + pos + start,
+                                            base + start,
                                         ));
                                     }
                                 }
-                                GroupAction::Skip => {}
+                                GroupAction::Callback(_) | GroupAction::Skip => {}
                             }
                         }
                     }
                 }
-                Action::None => {}
+                Action::Callback(_) | Action::None => {}
             }
 
             let stack_before = (end == 0).then(|| stack.clone());
@@ -1301,6 +1512,450 @@ impl Lexer {
             }
         }
         tokens
+    }
+
+    /// Translation of `ExtendedRegexLexer.get_tokens_unprocessed`: the
+    /// position, the end bound and the state stack live in `context` and a
+    /// callback may change any of them.  Offsets are relative to `text`;
+    /// `base` shifts them to the caller's document.
+    fn run_extended(
+        &self,
+        text: &str,
+        base: usize,
+        context: &mut ContextState,
+        tokens: &mut Vec<Token>,
+    ) {
+        loop {
+            let state = context
+                .stack
+                .last()
+                .cloned()
+                .unwrap_or_else(|| "root".to_string());
+            let Some(rules) = self.states.get(&state) else {
+                break;
+            };
+            let mut matched = None;
+            for rule in rules {
+                if rule.default_transition || context.pos > context.end {
+                    continue;
+                }
+                if rule.line_start_only
+                    && !(context.pos == 0
+                        || (self.multiline && text.as_bytes().get(context.pos - 1) == Some(&b'\n')))
+                {
+                    continue;
+                }
+                if let Some(length) = rule.match_at_start(text, context.pos, context.end) {
+                    matched = Some((rule, length));
+                    break;
+                }
+            }
+
+            let Some((rule, length)) = matched else {
+                if let Some(default) = rules.iter().find(|rule| rule.default_transition) {
+                    let before = context.stack.clone();
+                    if let Some(transition) = &default.transition {
+                        apply_transition(&mut context.stack, &state, transition);
+                    }
+                    if context.stack != before {
+                        continue;
+                    }
+                }
+                if context.pos >= context.end {
+                    break;
+                }
+                let character = text[context.pos..].chars().next().expect("in bounds");
+                let width = character.len_utf8();
+                if character == '\n' {
+                    // ExtendedRegexLexer resets to `root` and reports the
+                    // newline as `Text`, not `Whitespace`.
+                    context.stack = vec!["root".to_string()];
+                    tokens.push(Token {
+                        start: base + context.pos,
+                        end: base + context.pos + width,
+                        token_type: "Token.Text".to_string(),
+                    });
+                } else {
+                    tokens.push(Token {
+                        start: base + context.pos,
+                        end: base + context.pos + width,
+                        token_type: "Token.Error".to_string(),
+                    });
+                }
+                context.pos += width;
+                continue;
+            };
+
+            let start = context.pos;
+            let end = start + length;
+            let stack_before = context.stack.clone();
+            match &rule.action {
+                Action::Token(token_type) => {
+                    tokens.push(Token {
+                        start: base + start,
+                        end: base + end,
+                        token_type: token_type.clone(),
+                    });
+                    context.pos = end;
+                }
+                Action::Callback(callback) => {
+                    let captured = rule.captures_at(text, start, context.end);
+                    self.run_callback(callback, text, base, context, captured, start, end, tokens);
+                }
+                Action::UsingSelf(override_stack) => {
+                    let stack = if override_stack.is_empty() {
+                        vec!["root".to_string()]
+                    } else {
+                        override_stack.clone()
+                    };
+                    let mut nested = ContextState::new(stack, end - start);
+                    self.run_extended(&text[start..end], base + start, &mut nested, tokens);
+                    context.pos = end;
+                }
+                Action::UsingOther(alias, override_stack) => {
+                    if let Some(nested) = self.nested.get(alias) {
+                        let stack = if override_stack.is_empty() {
+                            vec!["root".to_string()]
+                        } else {
+                            override_stack.clone()
+                        };
+                        tokens.extend(nested.tokenize_span(&text[start..end], stack, base + start));
+                    }
+                    context.pos = end;
+                }
+                Action::ByGroups(groups) => {
+                    if let Some(captures) = rule.captures_at(text, start, context.end) {
+                        for (index, group) in groups.iter().enumerate() {
+                            let Some(Some((group_start, group_end))) = captures.get(index + 1)
+                            else {
+                                continue;
+                            };
+                            if group_end <= group_start {
+                                continue;
+                            }
+                            match group {
+                                GroupAction::Token(token_type) => tokens.push(Token {
+                                    start: base + group_start,
+                                    end: base + group_end,
+                                    token_type: token_type.clone(),
+                                }),
+                                GroupAction::Callback(callback) => self.run_callback(
+                                    callback,
+                                    text,
+                                    base,
+                                    context,
+                                    None,
+                                    *group_start,
+                                    *group_end,
+                                    tokens,
+                                ),
+                                GroupAction::UsingSelf(override_stack) => {
+                                    let stack = if override_stack.is_empty() {
+                                        vec!["root".to_string()]
+                                    } else {
+                                        override_stack.clone()
+                                    };
+                                    self.run_extended(
+                                        &text[*group_start..*group_end],
+                                        base + group_start,
+                                        &mut ContextState::new(stack, group_end - group_start),
+                                        tokens,
+                                    );
+                                }
+                                GroupAction::UsingOther(alias, override_stack) => {
+                                    if let Some(nested) = self.nested.get(alias) {
+                                        let stack = if override_stack.is_empty() {
+                                            vec!["root".to_string()]
+                                        } else {
+                                            override_stack.clone()
+                                        };
+                                        tokens.extend(nested.tokenize_span(
+                                            &text[*group_start..*group_end],
+                                            stack,
+                                            base + group_start,
+                                        ));
+                                    }
+                                }
+                                GroupAction::Skip => {}
+                            }
+                        }
+                    }
+                    context.pos = end;
+                }
+                Action::RstSourceCode | Action::None => context.pos = end,
+            }
+
+            if let Some(transition) = &rule.transition {
+                apply_transition(&mut context.stack, &state, transition);
+            }
+            if context.pos == start && context.stack == stack_before {
+                // No callback of the exported languages can make no progress;
+                // advance one character instead of looping forever.
+                context.pos = start + text[start..].chars().next().map_or(1, char::len_utf8);
+            }
+        }
+    }
+
+    /// One exported callback.  `match_start..match_end` are the byte spans of
+    /// the current match (a group span for `bygroups` callbacks).
+    #[allow(clippy::too_many_arguments)]
+    fn run_callback(
+        &self,
+        callback: &Callback,
+        text: &str,
+        base: usize,
+        context: &mut ContextState,
+        captures: Option<CaptureSpans>,
+        match_start: usize,
+        match_end: usize,
+        tokens: &mut Vec<Token>,
+    ) {
+        let matched = &text[match_start..match_end];
+        let span = |index: usize| {
+            captures
+                .as_ref()
+                .and_then(|captures| captures.get(index).copied().flatten())
+        };
+        match callback {
+            Callback::RubyHeredoc => {
+                // match: 1 = <<[-~]?, 2 = quote? 3 = name 4 = quote? 5 = rest of line
+                let (start1, end1) = span(1).unwrap_or((match_start, match_start));
+                push_token(tokens, base, start1, end1, "Token.Operator");
+                for (index, token_type) in [
+                    (2, "Token.Literal.String.Heredoc"),
+                    (3, "Token.Literal.String.Delimiter"),
+                    (4, "Token.Literal.String.Heredoc"),
+                ] {
+                    if let Some((start, end)) = span(index) {
+                        push_token(tokens, base, start, end, token_type);
+                    }
+                }
+                let tolerant = matches!(&text[start1..end1], "<<-" | "<<~");
+                let name = span(3)
+                    .map(|(start, end)| text[start..end].to_string())
+                    .unwrap_or_default();
+                let outermost = context.heredoc.is_empty();
+                context.heredoc.push((tolerant, name));
+                let (start5, end5) = span(5).unwrap_or((match_end, match_end));
+                context.pos = start5;
+                context.end = end5;
+                if context.heredoc.len() < 100 {
+                    self.run_extended(text, base, context, tokens);
+                } else if let Some((start, end)) = span(5) {
+                    push_token(tokens, base, start, end, "Token.Literal.String.Heredoc");
+                }
+                context.pos = match_end;
+                if outermost {
+                    let heredocs = std::mem::take(&mut context.heredoc);
+                    for (tolerant, name) in heredocs {
+                        let mut lines: Vec<(usize, usize)> = Vec::new();
+                        let mut found = false;
+                        let mut position = context.pos;
+                        while let Some(offset) = text[position..].find('\n') {
+                            let line_end = position + offset + 1;
+                            let line = &text[position..line_end];
+                            let check = if tolerant {
+                                line.trim()
+                            } else {
+                                line.trim_end()
+                            };
+                            if check == name {
+                                for (start, end) in lines.drain(..) {
+                                    push_token(
+                                        tokens,
+                                        base,
+                                        start,
+                                        end,
+                                        "Token.Literal.String.Heredoc",
+                                    );
+                                }
+                                push_token(
+                                    tokens,
+                                    base,
+                                    position,
+                                    line_end,
+                                    "Token.Literal.String.Delimiter",
+                                );
+                                context.pos = line_end;
+                                found = true;
+                                break;
+                            }
+                            lines.push((position, line_end));
+                            position = line_end;
+                        }
+                        if !found {
+                            let last_end = lines.last().map(|(_, end)| *end);
+                            for (start, end) in lines.drain(..) {
+                                push_token(tokens, base, start, end, "Token.Error");
+                            }
+                            if let Some(last_end) = last_end {
+                                context.pos = last_end;
+                            }
+                        }
+                    }
+                    context.end = text.len();
+                }
+            }
+            Callback::RubyInterpolated { begin, end, state } => {
+                if let Some((start, stop)) = span(1) {
+                    push_token(tokens, base, start, stop, begin);
+                }
+                if let Some((start, stop)) = span(3) {
+                    let mut nested = ContextState::new(vec![state.clone()], stop - start);
+                    self.run_extended(&text[start..stop], base + start, &mut nested, tokens);
+                }
+                if let Some((start, stop)) = span(4) {
+                    push_token(tokens, base, start, stop, end);
+                }
+                context.pos = match_end;
+            }
+            Callback::YamlSomething(token_type) => {
+                if !matched.is_empty() {
+                    push_token(tokens, base, match_start, match_end, token_type);
+                    context.pos = match_end;
+                }
+            }
+            Callback::YamlResetIndent(token_type) => {
+                context.yaml = YamlState::new();
+                push_token(tokens, base, match_start, match_end, token_type);
+                context.pos = match_end;
+            }
+            Callback::YamlSaveIndent { token, start } => {
+                let mut value_len = matched.chars().count() as i64;
+                let mut extra_start = None;
+                if *start {
+                    context.yaml.next_indent = value_len;
+                    if context.yaml.next_indent < context.yaml.indent {
+                        while context.yaml.next_indent < context.yaml.indent {
+                            match context.yaml.indent_stack.pop() {
+                                Some(indent) => context.yaml.indent = indent,
+                                None => {
+                                    context.yaml.indent = -1;
+                                    break;
+                                }
+                            }
+                        }
+                        if context.yaml.next_indent > context.yaml.indent {
+                            let cut = context.yaml.indent.max(0) as usize;
+                            extra_start = Some(match_start + cut);
+                            value_len = cut as i64;
+                        }
+                    }
+                } else {
+                    context.yaml.next_indent += value_len;
+                }
+                let text_end = match_start + value_len as usize;
+                if text_end > match_start {
+                    push_token(tokens, base, match_start, text_end, token);
+                }
+                if let Some(extra_start) = extra_start {
+                    push_token(tokens, base, extra_start, match_end, "Token.Error");
+                }
+                context.pos = match_end;
+            }
+            Callback::YamlSetIndent { token, implicit } => {
+                if context.yaml.indent < context.yaml.next_indent {
+                    context.yaml.indent_stack.push(context.yaml.indent);
+                    context.yaml.indent = context.yaml.next_indent;
+                }
+                if !implicit {
+                    context.yaml.next_indent += matched.chars().count() as i64;
+                }
+                push_token(tokens, base, match_start, match_end, token);
+                context.pos = match_end;
+            }
+            Callback::YamlSetBlockScalarIndent(token_type) => {
+                context.yaml.block_scalar_indent = None;
+                if matched.is_empty() {
+                    return;
+                }
+                if let Some((start, end)) = span(1)
+                    && end > start
+                {
+                    let increment = text[start..end].parse::<i64>().unwrap_or(0);
+                    let current = context.yaml.indent.max(0);
+                    context.yaml.block_scalar_indent = Some(current + increment);
+                }
+                push_token(tokens, base, match_start, match_end, token_type);
+                context.pos = match_end;
+            }
+            Callback::YamlBlockScalarEmptyLine {
+                indent_token,
+                content_token,
+            } => {
+                let length = matched.chars().count() as i64;
+                if context
+                    .yaml
+                    .block_scalar_indent
+                    .is_none_or(|indent| length <= indent)
+                {
+                    if !matched.is_empty() {
+                        push_token(tokens, base, match_start, match_end, indent_token);
+                    }
+                } else {
+                    let indent = context.yaml.block_scalar_indent.unwrap_or(0) as usize;
+                    push_token(
+                        tokens,
+                        base,
+                        match_start,
+                        match_start + indent,
+                        indent_token,
+                    );
+                    push_token(tokens, base, match_start + indent, match_end, content_token);
+                }
+                context.pos = match_end;
+            }
+            Callback::YamlBlockScalarIndent(token_type) => {
+                let length = matched.chars().count() as i64;
+                match context.yaml.block_scalar_indent {
+                    None => {
+                        if length <= context.yaml.indent.max(0) {
+                            pop2(context);
+                            return;
+                        }
+                        context.yaml.block_scalar_indent = Some(length);
+                    }
+                    Some(indent) => {
+                        if length < indent {
+                            pop2(context);
+                            return;
+                        }
+                    }
+                }
+                if !matched.is_empty() {
+                    push_token(tokens, base, match_start, match_end, token_type);
+                    context.pos = match_end;
+                }
+            }
+            Callback::YamlPlainScalarIndent(token_type) => {
+                let length = matched.chars().count() as i64;
+                if length <= context.yaml.indent {
+                    pop2(context);
+                    return;
+                }
+                if !matched.is_empty() {
+                    push_token(tokens, base, match_start, match_end, token_type);
+                    context.pos = match_end;
+                }
+            }
+        }
+    }
+}
+
+fn push_token(tokens: &mut Vec<Token>, base: usize, start: usize, end: usize, token_type: &str) {
+    tokens.push(Token {
+        start: base + start,
+        end: base + end,
+        token_type: token_type.to_string(),
+    });
+}
+
+fn pop2(context: &mut ContextState) {
+    if context.stack.len() > 1 {
+        context.stack.pop();
+    }
+    if context.stack.len() > 1 {
+        context.stack.pop();
     }
 }
 
@@ -1631,7 +2286,6 @@ fn rst_sourcecode(
     lexer: &Lexer,
     tokens: &mut Vec<Token>,
     text: &str,
-    pos: usize,
     base: usize,
     captures: &CaptureSpans,
 ) {
@@ -1648,8 +2302,8 @@ fn rst_sourcecode(
             && end > start
         {
             tokens.push(Token {
-                start: base + pos + start,
-                end: base + pos + end,
+                start: base + start,
+                end: base + end,
                 token_type: token_type.to_string(),
             });
         }
@@ -1657,24 +2311,22 @@ fn rst_sourcecode(
     let Some((indent_start, indent_end)) = capture(captures, 8) else {
         return;
     };
-    let code_start = pos + indent_start;
+    let code_start = indent_start;
     let code_end = capture(captures, 11)
-        .map(|(_, end)| pos + end)
-        .unwrap_or(pos + indent_end);
+        .map(|(_, end)| end)
+        .unwrap_or(indent_end);
     let code = &text[code_start..code_end];
-    let indention = &text[pos + indent_start..pos + indent_end];
+    let indention = &text[indent_start..indent_end];
     let indent_size = indention.len();
 
     let language = capture(captures, 6)
-        .map(|(start, end)| text[pos + start..pos + end].trim())
+        .map(|(start, end)| text[start..end].trim())
         .unwrap_or("");
     if let Some(nested) = lexer.nested.get(language) {
         emit_rst_code(nested, tokens, code, indent_size, base + code_start);
         return;
     }
-    if let (Some(json), Some(filters)) = (&lexer.tables_json, &lexer.filters_json)
-        && let Ok(nested) = Lexer::from_tables_with_filters(json, filters, language)
-    {
+    if let Some(nested) = lexer.rst_nested(language) {
         emit_rst_code(&nested, tokens, code, indent_size, base + code_start);
         return;
     }
@@ -1889,31 +2541,61 @@ mod tests {
     }
 
     #[test]
-    fn leading_lookbehind_only_for_simple_bodies_without_alternation() {
-        assert_eq!(
-            leading_lookbehind(r"(?<=[\n;:])x"),
-            Some((true, r"[\n;:]", "x"))
+    fn ruby_heredocs_and_interpolation_use_the_lexer_context() {
+        let lexer = Lexer::from_tables(TABLES_JSON, "ruby").expect("ruby lexer");
+        let tokens = lexer.tokenize("x = <<~EOS\n  ciao #{nome}\nEOS\ny = %r{a#{b}}i\n");
+        let types: Vec<&str> = tokens.iter().map(|t| t.token_type.as_str()).collect();
+        assert!(
+            types
+                .iter()
+                .filter(|ty| **ty == "Token.Literal.String.Heredoc")
+                .count()
+                >= 2,
+            "{types:?}"
         );
-        assert_eq!(
-            leading_lookbehind(r"(?<![\]):<>\d.])(:a)"),
-            Some((false, r"[\]):<>\d.]", "(:a)"))
+        assert!(
+            types.contains(&"Token.Literal.String.Interpol"),
+            "{types:?}"
         );
-        assert_eq!(
-            leading_lookbehind(r"(?<=::)(\s*)"),
-            Some((true, "::", r"(\s*)"))
+        assert!(types.contains(&"Token.Literal.String.Regex"), "{types:?}");
+    }
+
+    #[test]
+    fn yaml_block_scalars_follow_the_indentation_context() {
+        let lexer = Lexer::from_tables(TABLES_JSON, "yaml").expect("yaml lexer");
+        let tokens = lexer.tokenize("a: |\n  riga\n  altra\nb: 1\n");
+        let types: Vec<&str> = tokens.iter().map(|t| t.token_type.as_str()).collect();
+        assert!(
+            types
+                .iter()
+                .filter(|ty| **ty == "Token.Literal.Scalar.Plain" || **ty == "Token.Name.Constant")
+                .count()
+                >= 2,
+            "{types:?}"
         );
-        assert_eq!(
-            leading_lookbehind(r"(?<!\.)\b(type)"),
-            Some((false, r"\.", r"\b(type)"))
-        );
-        // Alternation: the lookbehind binds only the first branch.
-        assert_eq!(leading_lookbehind(r"(?<=x)a|b"), None);
-        // Zero-width or non-fixed bodies are left to fancy-regex.
-        assert_eq!(leading_lookbehind(r"(?<!\b)a"), None);
-        assert_eq!(leading_lookbehind(r"(?<=a|bc)d"), None);
-        assert_eq!(leading_lookbehind(r"(?<=a+)d"), None);
-        assert_eq!(leading_lookbehind(r"(?<=\1)d"), None);
-        assert_eq!(leading_lookbehind(r"a(?<=a)"), None);
+        assert!(types.contains(&"Token.Name.Tag"), "{types:?}");
+    }
+
+    #[test]
+    fn an_escaped_backslash_before_a_quote_is_not_a_quote_escape() {
+        // Ruby's `[^\\'#]` excludes backslash, quote and hash; a naive
+        // `\'` -> `'` rewrite would drop the backslash from the class.
+        assert_eq!(unescape_quote(r"[^\\'#]+"), r"[^\\'#]+");
+        assert_eq!(unescape_quote(r"\'"), "'");
+        assert_eq!(unescape_quote(r"\\\'"), r"\\'");
+    }
+
+    #[test]
+    fn context_is_needed_for_lookbehinds_and_absolute_start() {
+        assert!(needs_context(r"(?<![\w)\]}])(<<)"));
+        assert!(needs_context(r"(?:^|(?<=[=<>~!:]))(\s*)(/)"));
+        assert!(needs_context(r"a(?<=a)"));
+        assert!(needs_context(r"\A#!.+$"));
+        assert!(!needs_context(r"[(?<=](?=x)"));
+        // An escaped backslash does not hide a real lookbehind after it.
+        assert!(needs_context(r"\\(?<=a)"));
+        assert!(!needs_context(r"def(?=[*%&])"));
+        assert!(!needs_context(r"[\A]"));
     }
 
     #[test]
@@ -1932,9 +2614,11 @@ mod tests {
         );
     }
 
-    /// Every rule of every lexer, at every char boundary of a mixed corpus:
-    /// the optimised decision (never / guard / stripped lookbehind) equals
-    /// the plain `fancy-regex` match of the original pattern.
+    /// Every anchored rule of every lexer, at every char boundary of a mixed
+    /// corpus: the optimised decision (guard / literal prefix) equals the
+    /// plain `fancy-regex` match of the original pattern.  Lookbehind rules
+    /// take the contextual path, whose semantics are Python's `re.match`.
+    /// The differential tests pin that path against Pygments itself.
     #[test]
     fn optimised_rules_decide_like_the_original_pattern() {
         let samples = [
@@ -1979,10 +2663,7 @@ mod tests {
                 let Some(reference) = &rule.reference else {
                     continue;
                 };
-                if !(rule.fancy || rule.never || rule.source.contains("(?<"))
-                    || rule.source.starts_with("(?<=")
-                    || !seen.insert(rule.source.clone())
-                {
+                if rule.contextual.is_some() || !rule.fancy || !seen.insert(rule.source.clone()) {
                     continue;
                 }
                 for (pos, _) in text.char_indices() {
@@ -1992,7 +2673,7 @@ mod tests {
                         _ => None,
                     };
                     assert_eq!(
-                        rule.match_at_start(slice, &text[..pos]),
+                        rule.match_at_start(&text, pos, text.len()),
                         expected,
                         "{alias} @{pos}: {}",
                         rule.source.chars().take(120).collect::<String>()
@@ -2016,7 +2697,7 @@ mod tests {
                 .states
                 .values()
                 .flatten()
-                .filter(|rule| rule.fancy && !rule.never && rule.guard.is_none())
+                .filter(|rule| rule.fancy && rule.contextual.is_none() && rule.guard.is_none())
                 .map(|rule| rule.source.chars().take(60).collect::<String>())
                 .collect();
             assert!(bare.is_empty(), "{alias}: {bare:?}");

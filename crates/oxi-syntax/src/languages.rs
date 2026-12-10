@@ -43,6 +43,13 @@ pub const LANGUAGES: &[Language] = &[
     language("scala", "Scala", &[".scala"], "//", ("/*", "*/")),
     language("dart", "Dart", &[".dart"], "//", ("/*", "*/")),
     language("r", "R", &[".r"], "#", ("#", "")),
+    language(
+        "ruby",
+        "Ruby",
+        &[".rb", ".rbw", ".rake", ".gemspec", ".rbx", ".duby"],
+        "#",
+        ("=begin", "=end"),
+    ),
     language("haskell", "Haskell", &[".hs", ".lhs"], "--", ("{-", "-}")),
     language("elixir", "Elixir", &[".ex", ".exs"], "#", ("#", "")),
     language("julia", "Julia", &[".jl"], "#", ("#=", "=#")),
@@ -113,6 +120,7 @@ pub const LANGUAGES: &[Language] = &[
         "",
         ("<!--", "-->"),
     ),
+    language("yaml", "YAML", &[".yaml", ".yml"], "#", ("#", "")),
     language("rst", "reStructuredText", &[".rst", ".rest"], "", ("", "")),
 ];
 
@@ -142,7 +150,7 @@ mod tests {
                 assert!(extensions.insert(*extension), "{extension}");
             }
         }
-        assert_eq!(LANGUAGES.len(), 30);
+        assert_eq!(LANGUAGES.len(), 32);
     }
 
     #[test]
@@ -151,5 +159,8 @@ mod tests {
         assert_eq!(by_extension(".PHTML").map(|l| l.alias), Some("php"));
         assert_eq!(by_extension(".TXT"), None);
         assert_eq!(by_alias("python").map(|l| l.display), Some("Python"));
+        assert_eq!(by_alias("ruby").map(|l| l.display), Some("Ruby"));
+        assert_eq!(by_extension(".YML").map(|l| l.alias), Some("yaml"));
+        assert_eq!(by_extension(".rb").map(|l| l.alias), Some("ruby"));
     }
 }

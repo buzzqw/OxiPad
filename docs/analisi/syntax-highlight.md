@@ -394,17 +394,87 @@ backend predefinito; resta un'opzione futura per grammatiche VS Code.
 
 ## Aggiornamento 2026-12-10: tipi di file
 
-`oxi-syntax` ora interpreta **29 linguaggi** con token identici a Pygments
-2.21.0, più reStructuredText con i code-block limitati ai lexer esportati. Oltre ai 12 della 2.3.0 sono coperti Bash, C#, C++, CMake, CSS, Diff,
-HTML (con lexer annidati JavaScript/CSS), INI, JSON (lexer manuale), Java,
-JavaScript, Lua, Makefile (wrapper manuale su `BaseMakefileLexer` + Bash),
-Python, SQL, TypeScript, XML e reStructuredText (code-block con lexer on
-demand). Le tabelle sono in `fixtures/syntax/lexers.json`, il corpus e i token
-attesi in `fixtures/syntax/corpus.json` e `fixtures/syntax/differential.json`;
-il test Rust è `crates/oxi-syntax/tests/fixture.rs`.
+`oxi-syntax` interpreta **31 linguaggi** con token identici a Pygments 2.21.0,
+più reStructuredText con i code-block limitati ai lexer esportati. Oltre ai 12
+della 2.3.0 sono coperti Bash, C#, C++, CMake, CSS, Diff, HTML (con lexer
+annidati JavaScript/CSS), INI, JSON (lexer manuale), Java, JavaScript, Lua,
+Makefile (wrapper manuale su `BaseMakefileLexer` + Bash), Python, SQL,
+TypeScript, XML, Ruby e YAML. Le tabelle sono in
+`fixtures/syntax/lexers.json`, il corpus e i token attesi in
+`fixtures/syntax/corpus.json` e `fixtures/syntax/differential.json`; il test
+Rust è `crates/oxi-syntax/tests/fixture.rs`.
 
-Restano fuori **Ruby** (heredoc e interpolazione con callback ricorsivi) e
-**YAML** (`ExtendedRegexLexer` con stack di indentazione mutabile), non
-rappresentabili dall'interprete attuale. Anche **reStructuredText** resta
-`manca` perché ogni direttiva `.. code::` può nominare un alias Pygments non
-presente nel fixture. Le tre voci restano `manca` in `fixtures/ui/parity.tsv`.
+### Ruby e YAML (2026-12-10)
+
+I due lexer sono `ExtendedRegexLexer`: il ciclo di tokenizzazione non è più
+"posizione nello stack + fetta di testo", ma un contesto mutabile con `pos`,
+`end` e `stack`. L'interprete Rust ora lo modella:
+
+- `run_extended` riproduce `ExtendedRegexLexer.get_tokens_unprocessed`, incluso
+  il fallback `Text` (non `Whitespace`) per il newline non consumato e il
+  rispetto di `ctx.end`;
+- il generatore classifica i callback per nome e li esporta in forma
+  strutturata (`ruby_heredoc`, `ruby_interpolated`, `yaml_something`,
+  `yaml_reset_indent`, `yaml_save_indent`, `yaml_set_indent`,
+  `yaml_set_block_scalar_indent`, `yaml_block_scalar_empty_line`,
+  `yaml_block_scalar_indent`, `yaml_plain_scalar_indent`), con i token e i
+  flag presi dalle closure; nessun callback arbitrario resta
+  "non rappresentabile" nei due lexer;
+- Ruby: l'heredoc lessicalizza ricorsivamente il resto della riga con lo
+  stesso contesto, poi consuma i corpi e i terminatori (tolleranti per `<<-`/
+  `<<~`), con stack condiviso e limite di ricorsione 100; le stringhe
+  interpolate (`%r`, `%Q`, `%x`, …) creano un contesto nuovo con stato
+  `interpolated-regex`/`interpolated-string`;
+- YAML: i callback riproducono lo stack di indentazione, `next_indent`,
+  `block_scalar_indent`, i pop impliciti di block/plain scalar e le righe
+  vuote dei block scalar.
+
+I due cambi di semantica che ne sono usciti valgono per tutti i linguaggi:
+
+1. **contesto reale (lookbehind e `\A`)**: una regola con `(?<=…)`/`(?<!…)`
+   oppure con `\A` viene compilata non ancorata e cercata con `find_at` sul
+   prefisso reale, accettando solo un match che parte da `pos`. È il
+   comportamento di `re.match(text, pos)`, non quello (errato) di un match
+   sulla sola fetta `text[pos..]`: corregge i lookbehind negativi (prima sempre
+   veri) e impedisce che `\A#!` trasformi in hashbang ogni `#!` a metà file
+   (trovato su 59 file Ruby reali, tutti poi token-identici).
+2. **classi negate annidate**: `python_compat` traduce `\W` e `\S` dentro una
+   classe in classi annidate Rust (`[\W_]` → `[[^\p{L}\p{N}_]_]`, `[\S\t ]`),
+   necessarie a Ruby e YAML. Inoltre `\\'` dentro una classe non viene più
+   confuso con la sequenza `\'`.
+
+Corpus e differenziale sono cresciuti: 28 campioni Ruby, 24 YAML e 10 RST,
+con heredoc annidati e non terminati, `%`-literal, regex multilinea, block
+scalar YAML con indicatori e chomping, flow collection, dedent, directive e
+code-block annidati. I token attesi sono generati da Pygments 2.21.0; il test
+`every_shipped_language_is_token_identical_to_pygments` li confronta token per
+token e `differential_is_consistent_and_pins_every_shipped_language` verifica
+che ogni lingua spedita abbia campioni contigui e completi.
+
+### Perché reStructuredText resta `manca`
+
+Il lexer RST è interpretato per intero, `_handle_sourcecode` compreso, e i
+code-block che nominano uno dei 32 alias esportati sono token-identici (il
+differenziale include Python, Ruby, YAML, Go, C++, HTML, CSS, JavaScript, JSON
+e un alias inesistente, che ricade su `String` in entrambi i motori). La
+parità **su input arbitrario** è però impossibile con le tabelle esportate:
+
+- Pygments 2.21 conosce **927 alias**; quelli esportati sono 32, quindi **895
+  mancano**: 688 sottoclassi `RegexLexer` (44 con `get_tokens_unprocessed`
+  riscritto), 31 `ExtendedRegexLexer` e 176 lexer non-`RegexLexer` o con
+  azioni custom. Anche tra i 644 `RegexLexer` "semplici" restano callback
+  arbitrari che l'interprete non esporta.
+- `.. code:: alias` accetta qualunque alias noto a Pygments. Esempio misurato
+  con `.. code:: brainfuck` seguito da una riga vuota: Pygments emette
+  `Name.Builtin` (`+++++`), `Keyword` (`[`), `Name.Variable` (`>`),
+  `Name.Tag` (`.`); `oxi-syntax`, che non ha `brainfuck`, emette un solo
+  `Literal.String` per il corpo.
+- Portare tutti i 895 lexer significherebbe esportare e interpretare anche i
+  callback dei 31 `ExtendedRegexLexer`, i 44 override e i 176 lexer manuali:
+  è un lavoro di porting dell'intera libreria Pygments, non un'estensione
+  dell'interprete.
+  La voce resta quindi `manca` in `fixtures/ui/parity.tsv` (444/464).
+
+Per rendere RST `ok` servirà o un set chiuso di alias dichiarato nel
+prodotto (e documentato come divergenza), oppure l'export completo; fino ad
+allora il differenziale RST non può essere completo.

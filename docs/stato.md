@@ -18,7 +18,7 @@ dell'encoding, crypto AEAD, impostazioni QSettings, CWL, espansione comandi di
 build e la ricerca su disco di Find in Files (`oxi-search`, walking e matcher).
 Il rilevamento encoding e' ora in Rust (`encoding_rs` + `chardetng`) con
 `needs_review` sui casi ambigui; `chardet` resta solo come oracolo nei test.
-L'editor OxiPad evidenzia LaTeX e 29 linguaggi di codice (piu' RST parziale)
+L'editor OxiPad evidenzia LaTeX e 31 linguaggi di codice (piu' RST parziale)
 **solo nelle righe visibili**: p99 0,15 ms per frame su OBSSv2 (45.177 righe). OxiPad ha ora i
 pannelli file browser/outline/build/terminale/preview, impostazioni TOML
 collegate alla UI, sessione versionata con ripristino cursori e pannelli, e un
@@ -510,13 +510,19 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
   con lo stack indicato, transizioni push/pop/push_current e regola `default`
   che riprocessa lo stesso carattere.
 - Offset interni in byte; il binding li converte in caratteri come Pygments.
-- **Ventinove lingue token-identiche** a Pygments: le dodici storiche (Go,
+- **Trentuno lingue token-identiche** a Pygments: le dodici storiche (Go,
   Rust, PHP, Swift, Kotlin, Scala, Dart, R, Haskell, Elixir, Julia, TOML) più i
   tipi di file di Documento › Linguaggio chiusi il 2026-12-10 (Bash, C#, C++,
   CMake, CSS, Diff, HTML, INI, JSON, Java, JavaScript, Lua, Makefile, Python,
-  SQL, TypeScript, XML). reStructuredText è supportato, ma i `.. code::`
-  con alias Pygments fuori dai 30 esportati restano testo semplice: la voce
-  resta `manca` in parità. Il differenziale token per token è in
+  SQL, TypeScript, XML) e, dal 2026-12-10, Ruby e YAML. Ruby usa il contesto
+  `ExtendedRegexLexer` per heredoc annidati e stringhe interpolate; YAML per lo
+  stack di indentazione mutabile e i block scalar. Entrambi sono descritti dal
+  generatore come callback strutturati (`ruby_heredoc`, `ruby_interpolated`,
+  `yaml_*`) ed eseguiti dall'interprete Rust. I lookbehind e `\A` sono valutati sul
+  prefisso reale, come `re.match(text, pos)` di Python (non più sul solo resto
+  della riga: `\A#!` non colora più come hashbang ogni `#!` a metà file), e
+  `python_compat` traduce le classi negate annidate (`[\W_]`, `[\S\t ]`). reStructuredText è supportato, ma resta
+  `manca` in parità: vedi sotto. Il differenziale token per token è in
   `fixtures/syntax/differential.json` + `crates/oxi-syntax/tests/fixture.rs`.
   Inclusi i post-filtri Swift (Cocoa), PHP (`Name.Other` → builtin), Elixir
   (keyword/builtin/costanti) e Lua (builtin e nomi puntati), `#pop` dentro le
@@ -550,12 +556,20 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 - Copertura: 32 alias, **1 725 regole `match`**, 254 `include`, 25 `default`
   (Pygments 2.21.0). Le regole `combined` sono espanse in stati sintetici dal
   generatore.
-- **Due limitazioni rimaste**: Ruby (callback heredoc/interpolazione) e YAML
-  (callback di indentazione con `ExtendedRegexLexer`) richiedono stato mutabile
-  non rappresentabile dall'interprete attuale; restano `manca` in
-  `fixtures/ui/parity.tsv`. Le classi negate annidate non più usate dai
-  linguaggi spediti sono tradotte per i casi esatti (`[^\W\d]`, `[^\S\n]`,
-  `[\s\S]`, `[^<&\S]`).
+- **Una limitazione rimasta: reStructuredText.** Il lexer RST è interpretato
+  per intero, compresa `_handle_sourcecode`, e i code-block che nominano uno
+  dei 32 alias esportati sono token-identici. Ma Pygments 2.21 conosce 927
+  alias: 895 non sono esportati (688 `RegexLexer`, di cui 44 con
+  `get_tokens_unprocessed` riscritto, 31 `ExtendedRegexLexer`, 176 lexer
+  manuali o con azioni custom). Un documento
+  con `.. code:: brainfuck` (seguito da riga vuota) in Pygments produce
+  `Name.Builtin`/`Keyword`/`Name.Variable`/`Name.Tag`, qui un unico
+  `Literal.String`; la voce resta quindi `manca` in `fixtures/ui/parity.tsv`.
+  Il differenziale RST usa solo alias esportati e un alias inesistente (che in
+  entrambi i motori ricade su `String`). Le classi negate annidate non più
+  usate dai linguaggi spediti sono tradotte per i casi esatti (`[^\W\d]`,
+  `[^\S\n]`, `[\s\S]`, `[^<&\S]`), oltre alla forma generale ora necessaria
+  per `[\W_]` e `[\S\t ]`.
 - Il generatore ha scoperto un bug reale in `python_compat`: una classe che
   inizia con `:` (es. `[:!#$...]`) veniva rifiutata come POSIX. Ora `[` dentro
   una classe è tradotto come letterale, come in Python; `[[:alpha:]]` resta

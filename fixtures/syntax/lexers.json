@@ -46,6 +46,7 @@
     "rules": 27,
     "states": 1
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -408,6 +409,7 @@
     "rules": 83,
     "states": 13
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -1586,6 +1588,7 @@
     "rules": 58,
     "states": 10
    },
+   "extended": false,
    "flags": [
     "DOTALL",
     "IGNORECASE",
@@ -2422,6 +2425,7 @@
     "rules": 57,
     "states": 11
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -3496,6 +3500,7 @@
     "rules": 71,
     "states": 12
    },
+   "extended": false,
    "flags": [
     "DOTALL",
     "MULTILINE"
@@ -4479,6 +4484,7 @@
     "rules": 129,
     "states": 35
    },
+   "extended": false,
    "flags": [
     "DOTALL",
     "MULTILINE"
@@ -6026,6 +6032,7 @@
     "rules": 55,
     "states": 9
    },
+   "extended": false,
    "flags": [
     "DOTALL",
     "MULTILINE"
@@ -6630,6 +6637,7 @@
     "rules": 27,
     "states": 12
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -6903,6 +6911,7 @@
     "rules": 70,
     "states": 8
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -7773,6 +7782,7 @@
     "rules": 176,
     "states": 38
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -9778,6 +9788,7 @@
     "rules": 86,
     "states": 13
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -13189,6 +13200,7 @@
     "rules": 56,
     "states": 11
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -13878,6 +13890,7 @@
     "rules": 52,
     "states": 9
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -14418,6 +14431,7 @@
     "rules": 37,
     "states": 6
    },
+   "extended": false,
    "flags": [
     "DOTALL",
     "MULTILINE"
@@ -15058,6 +15072,7 @@
     "rules": 120,
     "states": 19
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -16771,6 +16786,7 @@
     "rules": 19,
     "states": 5
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -17021,6 +17037,7 @@
     "rules": 71,
     "states": 10
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -19611,6 +19628,7 @@
     "rules": 8,
     "states": 1
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -19785,6 +19803,7 @@
     "rules": 25,
     "states": 5
    },
+   "extended": false,
    "flags": [
     "DOTALL",
     "IGNORECASE"
@@ -20261,6 +20280,7 @@
     "rules": 13,
     "states": 3
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -20539,6 +20559,7 @@
     "rules": 0,
     "states": 0
    },
+   "extended": false,
    "flags": [],
    "flags_value": 0,
    "initial_stack": [
@@ -20580,6 +20601,7 @@
     "rules": 44,
     "states": 7
    },
+   "extended": false,
    "flags": [
     "DOTALL",
     "MULTILINE"
@@ -21175,6 +21197,7 @@
     "rules": 43,
     "states": 6
    },
+   "extended": false,
    "flags": [
     "DOTALL",
     "MULTILINE"
@@ -21664,6 +21687,7 @@
     "rules": 59,
     "states": 13
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -22506,6 +22530,7 @@
     "rules": 26,
     "states": 4
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -22879,6 +22904,7 @@
     "rules": 215,
     "states": 49
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],
@@ -25640,6 +25666,7 @@
     "rules": 181,
     "states": 28
    },
+   "extended": true,
    "flags": [
     "DOTALL",
     "MULTILINE"
@@ -26818,15 +26845,8 @@
      },
      {
       "action": {
-       "kind": "callback",
-       "name": "RubyLexer.heredoc_callback",
-       "source": {
-        "file": "pygments/lexers/ruby.py",
-        "lines": [
-         43,
-         92
-        ]
-       }
+       "kind": "ruby_heredoc",
+       "name": "RubyLexer.heredoc_callback"
       },
       "kind": "match",
       "new_state": null,
@@ -26834,15 +26854,8 @@
      },
      {
       "action": {
-       "kind": "callback",
-       "name": "RubyLexer.heredoc_callback",
-       "source": {
-        "file": "pygments/lexers/ruby.py",
-        "lines": [
-         43,
-         92
-        ]
-       }
+       "kind": "ruby_heredoc",
+       "name": "RubyLexer.heredoc_callback"
       },
       "kind": "match",
       "new_state": null,
@@ -27857,15 +27870,11 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "begin": "Token.Literal.String.Regex",
+       "end": "Token.Literal.String.Regex",
+       "kind": "ruby_interpolated",
        "name": "RubyLexer.gen_rubystrings_rules.<locals>.intp_regex_callback",
-       "source": {
-        "file": "pygments/lexers/ruby.py",
-        "lines": [
-         95,
-         101
-        ]
-       }
+       "state": "interpolated-regex"
       },
       "kind": "match",
       "new_state": null,
@@ -27882,15 +27891,11 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "begin": "Token.Literal.String.Other",
+       "end": "Token.Literal.String.Other",
+       "kind": "ruby_interpolated",
        "name": "RubyLexer.gen_rubystrings_rules.<locals>.intp_string_callback",
-       "source": {
-        "file": "pygments/lexers/ruby.py",
-        "lines": [
-         103,
-         109
-        ]
-       }
+       "state": "interpolated-string"
       },
       "kind": "match",
       "new_state": null,
@@ -27940,15 +27945,11 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "begin": "Token.Literal.String.Other",
+       "end": "Token.Literal.String.Other",
+       "kind": "ruby_interpolated",
        "name": "RubyLexer.gen_rubystrings_rules.<locals>.intp_string_callback",
-       "source": {
-        "file": "pygments/lexers/ruby.py",
-        "lines": [
-         103,
-         109
-        ]
-       }
+       "state": "interpolated-string"
       },
       "kind": "match",
       "new_state": null,
@@ -27956,13 +27957,7 @@
      }
     ]
    },
-   "unrepresentable_actions": [
-    "ruby:root[14]: unrepresentable callback 'RubyLexer.heredoc_callback'",
-    "ruby:root[15]: unrepresentable callback 'RubyLexer.heredoc_callback'",
-    "ruby:strings[20]: unrepresentable callback 'RubyLexer.gen_rubystrings_rules.<locals>.intp_regex_callback'",
-    "ruby:strings[22]: unrepresentable callback 'RubyLexer.gen_rubystrings_rules.<locals>.intp_string_callback'",
-    "ruby:strings[25]: unrepresentable callback 'RubyLexer.gen_rubystrings_rules.<locals>.intp_string_callback'"
-   ],
+   "unrepresentable_actions": [],
    "unsupported_patterns": null
   },
   {
@@ -27971,6 +27966,7 @@
     "rules": 15,
     "states": 2
    },
+   "extended": false,
    "flags": [
     "IGNORECASE"
    ],
@@ -28690,6 +28686,7 @@
     "rules": 51,
     "states": 6
    },
+   "extended": false,
    "flags": [
     "DOTALL",
     "MULTILINE"
@@ -29304,6 +29301,7 @@
     "rules": 16,
     "states": 3
    },
+   "extended": false,
    "flags": [
     "DOTALL",
     "MULTILINE"
@@ -29503,6 +29501,7 @@
     "rules": 81,
     "states": 20
    },
+   "extended": true,
    "flags": [
     "MULTILINE"
    ],
@@ -29515,8 +29514,7 @@
     {
      "kind": "get_tokens_unprocessed_override",
      "rules": [
-      "ExtendedRegexLexer with a mutable YamlLexerContext; callbacks reset/save/set the indentation stack and block-scalar indentation",
-      "not representable by the current Rust interpreter"
+      "ExtendedRegexLexer with a mutable YamlLexerContext; the callbacks reset/save/set the indentation stack and the block-scalar indentation and are interpreted natively by oxi-syntax"
      ],
      "source": {
       "file": "pygments/lexers/data.py",
@@ -29554,15 +29552,9 @@
     "block-line": [
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_something",
        "name": "YamlLexer.something.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         45,
-         50
-        ]
-       }
+       "token": "Token.Text.Whitespace"
       },
       "kind": "match",
       "new_state": {
@@ -29588,15 +29580,10 @@
          "token": "Token.Name.Tag"
         },
         {
-         "kind": "callback",
+         "implicit": true,
+         "kind": "yaml_set_indent",
          "name": "YamlLexer.set_indent.<locals>.callback",
-         "source": {
-          "file": "pygments/lexers/data.py",
-          "lines": [
-           89,
-           97
-          ]
-         }
+         "token": "Token.Punctuation"
         }
        ],
        "kind": "bygroups"
@@ -29619,15 +29606,9 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_something",
        "name": "YamlLexer.something.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         45,
-         50
-        ]
-       }
+       "token": "Token.Name.Variable"
       },
       "kind": "match",
       "new_state": {
@@ -29642,15 +29623,10 @@
     "block-nodes": [
      {
       "action": {
-       "kind": "callback",
+       "implicit": true,
+       "kind": "yaml_set_indent",
        "name": "YamlLexer.set_indent.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         89,
-         97
-        ]
-       }
+       "token": "Token.Punctuation.Indicator"
       },
       "kind": "match",
       "new_state": null,
@@ -29684,15 +29660,10 @@
      },
      {
       "action": {
-       "kind": "callback",
-       "name": "YamlLexer.parse_block_scalar_empty_line.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         119,
-         131
-        ]
-       }
+       "content_token": "Token.Name.Constant",
+       "indent_token": "Token.Text.Whitespace",
+       "kind": "yaml_block_scalar_empty_line",
+       "name": "YamlLexer.parse_block_scalar_empty_line.<locals>.callback"
       },
       "kind": "match",
       "new_state": null,
@@ -29700,15 +29671,9 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_block_scalar_indent",
        "name": "YamlLexer.parse_block_scalar_indent.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         136,
-         151
-        ]
-       }
+       "token": "Token.Text.Whitespace"
       },
       "kind": "match",
       "new_state": null,
@@ -29727,15 +29692,9 @@
     "block-scalar-header": [
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_set_block_scalar_indent",
        "name": "YamlLexer.set_block_scalar_indent.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         102,
-         114
-        ]
-       }
+       "token": "Token.Punctuation.Indicator"
       },
       "kind": "match",
       "new_state": {
@@ -29748,15 +29707,9 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_set_block_scalar_indent",
        "name": "YamlLexer.set_block_scalar_indent.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         102,
-         114
-        ]
-       }
+       "token": "Token.Punctuation.Indicator"
       },
       "kind": "match",
       "new_state": {
@@ -29898,15 +29851,9 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_something",
        "name": "YamlLexer.something.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         45,
-         50
-        ]
-       }
+       "token": "Token.Name.Variable"
       },
       "kind": "match",
       "new_state": {
@@ -30065,15 +30012,9 @@
     "indentation": [
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_something",
        "name": "YamlLexer.something.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         45,
-         50
-        ]
-       }
+       "token": "Token.Text.Whitespace"
       },
       "kind": "match",
       "new_state": {
@@ -30084,15 +30025,10 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_save_indent",
        "name": "YamlLexer.save_indent.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         67,
-         84
-        ]
-       }
+       "start": false,
+       "token": "Token.Text.Whitespace"
       },
       "kind": "match",
       "new_state": null,
@@ -30100,15 +30036,10 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "implicit": false,
+       "kind": "yaml_set_indent",
        "name": "YamlLexer.set_indent.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         89,
-         97
-        ]
-       }
+       "token": "Token.Punctuation.Indicator"
       },
       "kind": "match",
       "new_state": null,
@@ -30116,15 +30047,10 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_save_indent",
        "name": "YamlLexer.save_indent.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         67,
-         84
-        ]
-       }
+       "start": false,
+       "token": "Token.Text.Whitespace"
       },
       "kind": "match",
       "new_state": {
@@ -30137,15 +30063,9 @@
     "plain-scalar-in-block-context": [
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_something",
        "name": "YamlLexer.something.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         45,
-         50
-        ]
-       }
+       "token": "Token.Text.Whitespace"
       },
       "kind": "match",
       "new_state": {
@@ -30229,15 +30149,9 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_something",
        "name": "YamlLexer.something.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         45,
-         50
-        ]
-       }
+       "token": "Token.Name.Namespace"
       },
       "kind": "match",
       "new_state": {
@@ -30248,15 +30162,9 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_plain_scalar_indent",
        "name": "YamlLexer.parse_plain_scalar_indent.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         156,
-         164
-        ]
-       }
+       "token": "Token.Text.Whitespace"
       },
       "kind": "match",
       "new_state": {
@@ -30269,15 +30177,9 @@
     "plain-scalar-in-flow-context": [
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_something",
        "name": "YamlLexer.something.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         45,
-         50
-        ]
-       }
+       "token": "Token.Text.Whitespace"
       },
       "kind": "match",
       "new_state": {
@@ -30412,15 +30314,9 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_reset_indent",
        "name": "YamlLexer.reset_indent.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         55,
-         62
-        ]
-       }
+       "token": "Token.Name.Tag"
       },
       "kind": "match",
       "new_state": {
@@ -30433,15 +30329,9 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_reset_indent",
        "name": "YamlLexer.reset_indent.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         55,
-         62
-        ]
-       }
+       "token": "Token.Name.Tag"
       },
       "kind": "match",
       "new_state": {
@@ -30454,15 +30344,9 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_reset_indent",
        "name": "YamlLexer.reset_indent.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         55,
-         62
-        ]
-       }
+       "token": "Token.Name.Namespace"
       },
       "kind": "match",
       "new_state": {
@@ -30475,15 +30359,10 @@
      },
      {
       "action": {
-       "kind": "callback",
+       "kind": "yaml_save_indent",
        "name": "YamlLexer.save_indent.<locals>.callback",
-       "source": {
-        "file": "pygments/lexers/data.py",
-        "lines": [
-         67,
-         84
-        ]
-       }
+       "start": true,
+       "token": "Token.Text.Whitespace"
       },
       "kind": "match",
       "new_state": {
@@ -30591,29 +30470,7 @@
      }
     ]
    },
-   "unrepresentable_actions": [
-    "yaml:root[3]: unrepresentable callback 'YamlLexer.reset_indent.<locals>.callback'",
-    "yaml:root[4]: unrepresentable callback 'YamlLexer.reset_indent.<locals>.callback'",
-    "yaml:root[5]: unrepresentable callback 'YamlLexer.reset_indent.<locals>.callback'",
-    "yaml:root[6]: unrepresentable callback 'YamlLexer.save_indent.<locals>.callback'",
-    "yaml:indentation[0]: unrepresentable callback 'YamlLexer.something.<locals>.callback'",
-    "yaml:indentation[1]: unrepresentable callback 'YamlLexer.save_indent.<locals>.callback'",
-    "yaml:indentation[2]: unrepresentable callback 'YamlLexer.set_indent.<locals>.callback'",
-    "yaml:indentation[3]: unrepresentable callback 'YamlLexer.save_indent.<locals>.callback'",
-    "yaml:block-line[0]: unrepresentable callback 'YamlLexer.something.<locals>.callback'",
-    "yaml:block-line[2] group 2: unrepresentable callback 'YamlLexer.set_indent.<locals>.callback'",
-    "yaml:block-line[6]: unrepresentable callback 'YamlLexer.something.<locals>.callback'",
-    "yaml:block-nodes[0]: unrepresentable callback 'YamlLexer.set_indent.<locals>.callback'",
-    "yaml:flow-collection[6]: unrepresentable callback 'YamlLexer.something.<locals>.callback'",
-    "yaml:block-scalar-content[1]: unrepresentable callback 'YamlLexer.parse_block_scalar_empty_line.<locals>.callback'",
-    "yaml:block-scalar-content[2]: unrepresentable callback 'YamlLexer.parse_block_scalar_indent.<locals>.callback'",
-    "yaml:block-scalar-header[0]: unrepresentable callback 'YamlLexer.set_block_scalar_indent.<locals>.callback'",
-    "yaml:block-scalar-header[1]: unrepresentable callback 'YamlLexer.set_block_scalar_indent.<locals>.callback'",
-    "yaml:plain-scalar-in-block-context-new-line[2]: unrepresentable callback 'YamlLexer.something.<locals>.callback'",
-    "yaml:plain-scalar-in-block-context-new-line[3]: unrepresentable callback 'YamlLexer.parse_plain_scalar_indent.<locals>.callback'",
-    "yaml:plain-scalar-in-block-context[0]: unrepresentable callback 'YamlLexer.something.<locals>.callback'",
-    "yaml:plain-scalar-in-flow-context[0]: unrepresentable callback 'YamlLexer.something.<locals>.callback'"
-   ],
+   "unrepresentable_actions": [],
    "unsupported_patterns": null
   },
   {
@@ -30622,6 +30479,7 @@
     "rules": 33,
     "states": 3
    },
+   "extended": false,
    "flags": [
     "MULTILINE"
    ],

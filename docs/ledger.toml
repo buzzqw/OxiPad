@@ -91,7 +91,7 @@ state = "done"
 requirements = ["P5"]
 tests = ["crates/oxi-syntax/tests/fixture.rs"]
 divergences = []
-notes = "Interprete RegexLexer: 29 linguaggi token-identici a Pygments 2.21 (differenziale in fixtures/syntax/differential.json), inclusi using(OtherLexer), combined, lookbehind positivo e i lexer manuali JSON/Makefile. RST è supportato con code-block limitati; Ruby e YAML restano fuori per i callback con stato mutabile."
+notes = "Interprete RegexLexer/ExtendedRegexLexer: 31 linguaggi token-identici a Pygments 2.21 (differenziale in fixtures/syntax/differential.json), inclusi using(OtherLexer), combined, lookbehind contestuale, i lexer manuali JSON/Makefile, i callback Ruby (heredoc/interpolazione) e YAML (indentazione/block scalar). RST è interpretato per intero ma resta `manca`: i code-block possono nominare 895 alias Pygments non esportati (es. brainfuck) e divergono."
 
 [[feature]]
 id = "editor.syntax-tables"
