@@ -378,3 +378,14 @@ Comandi di riferimento (da eseguire solo quando l'unità è in corso):
   ~25 linguaggi QScintilla nativi (`lexers.py:56-151`) non hanno una voce: in
   3.0, senza Scintilla, vanno sostituiti anch'essi. L'opzione D li coprirebbe
   con lo stesso motore; serve una voce di ledger separata.
+
+
+---
+
+## Spike syntect (2026-12-10)
+
+Provato `syntect 5.3` con `default-fancy` (fancy-regex, niente Oniguruma).
+Copre solo 6 delle 12 lingue 2.3.0 (mancano Swift, Kotlin, Dart, Elixir, Julia,
+TOML) e su 8 KB impiega 10–130 ms contro ≤3,5 ms di `oxi-syntax`.
+Dettagli: [`../bench/syntect.md`](../bench/syntect.md). Non si adotta come
+backend predefinito; resta un'opzione futura per grammatiche VS Code.

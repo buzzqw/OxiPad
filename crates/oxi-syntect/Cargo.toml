@@ -1,0 +1,12 @@
+[package]
+name = "oxi-syntect"
+version = "0.1.0"
+description = "Spike: backend syntect (TextMate/Sublime) con regex pure Rust, alternativo a oxi-syntax."
+edition.workspace = true
+rust-version = "1.88"
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
