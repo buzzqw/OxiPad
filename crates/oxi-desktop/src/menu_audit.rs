@@ -328,9 +328,11 @@ struct Before {
     mode: HighlightMode,
     font: i64,
     toolbar: bool,
+    quick_search: bool,
     lang_toolbar: bool,
     statusbar: bool,
     line_numbers: bool,
+    fold_margin: bool,
     word_wrap: bool,
     minimap: bool,
     minimap_hover: bool,
@@ -361,9 +363,11 @@ impl Before {
                 .map_or(HighlightMode::Plain, Editor::highlight_mode),
             font: state.settings.font_size(),
             toolbar: state.settings.toolbar(),
+            quick_search: state.settings.quick_search(),
             lang_toolbar: state.settings.lang_toolbar(),
             statusbar: state.settings.statusbar(),
             line_numbers: state.settings.show_line_numbers(),
+            fold_margin: state.settings.show_fold_margin(),
             word_wrap: state.settings.word_wrap(),
             minimap: state.settings.show_minimap(),
             minimap_hover: state.settings.minimap_hover_preview(),
@@ -825,6 +829,13 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             select_all(state);
         }
         Action::FoldAll => {
+            set_text(
+                state,
+                "a\n  b\n  c\nd\n\\begin{itemize}\n\\item x\n\\end{itemize}\n",
+            );
+            select(state, 0, 0);
+        }
+        Action::ToggleFoldMargin => {
             set_text(
                 state,
                 "a\n  b\n  c\nd\n\\begin{itemize}\n\\item x\n\\end{itemize}\n",
@@ -2065,6 +2076,62 @@ fn check(
             ensure!(first == Some(Action::SaveAll), "ricerca palette: {first:?}");
         }
         Action::ToggleToolbar => ensure!(state.settings.toolbar() != before.toolbar, "invariato"),
+        Action::CustomizeToolbar => {
+            ensure!(state.customize_toolbar_open, "overlay non aperto");
+            // Mostrare/nascondere un pulsante aggiorna subito la preferenza.
+            let had_find = state
+                .settings
+                .toolbar_items()
+                .iter()
+                .any(|key| key == "find");
+            let _ = update(state, Msg::ToolbarToggleItem("find".into()));
+            let has_find = state
+                .settings
+                .toolbar_items()
+                .iter()
+                .any(|key| key == "find");
+            ensure!(has_find != had_find, "pulsante toolbar non cambiato");
+            ensure!(
+                !state.settings.toolbar_items().is_empty(),
+                "barra svuotata per errore"
+            );
+        }
+        Action::ToggleQuickSearch => {
+            ensure!(
+                state.settings.quick_search() != before.quick_search,
+                "invariato"
+            );
+            // Se attiva, la barra cerca davvero nel documento.
+            if state.settings.quick_search() {
+                let _ = update(state, Msg::QuickSearchInput("foo".into()));
+                let _ = update(state, Msg::QuickSearchSubmit);
+                ensure!(state.find_query == "foo", "query non applicata");
+                let selected = state
+                    .active_editor()
+                    .map_or(String::new(), |editor| editor.selected_text().to_string());
+                ensure!(
+                    selected == "foo",
+                    "occorrenza non selezionata: {selected:?}"
+                );
+            }
+        }
+        Action::ToggleFoldMargin => {
+            ensure!(
+                state.settings.show_fold_margin() != before.fold_margin,
+                "invariato"
+            );
+            let editor = state.active_editor().ok_or("nessun editor")?;
+            ensure!(
+                editor.show_fold_margin() == state.settings.show_fold_margin(),
+                "editor non aggiornato"
+            );
+            let markers = editor.fold_markers();
+            ensure!(
+                markers.len() >= 2,
+                "marcatori di piegatura: {}",
+                markers.len()
+            );
+        }
         Action::ToggleLangToolbar => {
             ensure!(
                 state.settings.lang_toolbar() != before.lang_toolbar,
@@ -3083,7 +3150,7 @@ fn dropped_files_open() {
 
 /// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
 /// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
-const PARITY_OK_MIN: usize = 442;
+const PARITY_OK_MIN: usize = 445;
 
 fn notepadpq_leaves() -> Vec<String> {
     fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {

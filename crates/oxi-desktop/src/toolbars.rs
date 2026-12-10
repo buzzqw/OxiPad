@@ -5,7 +5,7 @@
 //! verticali, pulsanti "split" (azione + freccia ▾ con menu a tendina). La
 //! barra di formattazione compare solo per documenti LaTeX e Markdown.
 
-use iced::widget::{row, tooltip};
+use iced::widget::{row, text_input, tooltip};
 
 use super::*;
 use crate::menu::wrap_item;
@@ -15,6 +15,110 @@ pub(crate) const TOOLBAR_H: f32 = 34.0;
 pub(crate) const LANG_TOOLBAR_H: f32 = 30.0;
 const PAD_X: f32 = 7.0;
 const SEP_W: f32 = 9.0;
+
+/// Pulsante configurabile della barra principale.
+pub(crate) struct ToolItem {
+    pub key: &'static str,
+    pub group: &'static str,
+    pub label: &'static str,
+    pub tip: &'static str,
+    pub icon: &'static str,
+    pub action: Action,
+}
+
+/// Pulsanti disponibili nella barra principale, nell'ordine canonico.
+pub(crate) fn toolbar_items() -> Vec<ToolItem> {
+    vec![
+        ToolItem {
+            key: "new",
+            group: "File",
+            label: "Nuovo",
+            tip: "Nuovo (Ctrl+N)",
+            icon: "File\x1fNew",
+            action: Action::New,
+        },
+        ToolItem {
+            key: "open",
+            group: "File",
+            label: "Apri",
+            tip: "Apri… (Ctrl+O)",
+            icon: "File\x1fOpen...",
+            action: Action::Open,
+        },
+        ToolItem {
+            key: "save",
+            group: "File",
+            label: "Salva",
+            tip: "Salva (Ctrl+S)",
+            icon: "File\x1fSave",
+            action: Action::Save,
+        },
+        ToolItem {
+            key: "save_all",
+            group: "File",
+            label: "Tutti",
+            tip: "Salva tutto (Ctrl+Shift+S)",
+            icon: "File\x1fSave All",
+            action: Action::SaveAll,
+        },
+        ToolItem {
+            key: "find",
+            group: "Cerca",
+            label: "Trova",
+            tip: "Trova (Ctrl+F)",
+            icon: "Search\x1fFind...",
+            action: Action::Find,
+        },
+        ToolItem {
+            key: "replace",
+            group: "Cerca",
+            label: "Sostituisci",
+            tip: "Sostituisci (Ctrl+H)",
+            icon: "Search\x1fReplace...",
+            action: Action::Replace,
+        },
+        ToolItem {
+            key: "undo",
+            group: "Modifica",
+            label: "Annulla",
+            tip: "Annulla (Ctrl+Z)",
+            icon: "Edit\x1fUndo",
+            action: Action::Undo,
+        },
+        ToolItem {
+            key: "redo",
+            group: "Modifica",
+            label: "Ripeti",
+            tip: "Ripeti (Ctrl+Y)",
+            icon: "Edit\x1fRedo",
+            action: Action::Redo,
+        },
+        ToolItem {
+            key: "build",
+            group: "Compila",
+            label: "Compila",
+            tip: "Compila (F7)",
+            icon: "Build/Run\x1fCompile",
+            action: Action::Build,
+        },
+        ToolItem {
+            key: "preview",
+            group: "Compila",
+            label: "Anteprima",
+            tip: "Anteprima (F12)",
+            icon: "View\x1fShow/Hide Preview",
+            action: Action::Preview,
+        },
+    ]
+}
+
+/// Elenco predefinito dei pulsanti della barra principale.
+pub(crate) fn default_toolbar_items() -> Vec<String> {
+    toolbar_items()
+        .into_iter()
+        .map(|item| item.key.to_string())
+        .collect()
+}
 
 /// Elemento della barra LaTeX/Markdown.
 pub(crate) enum Tool {
@@ -408,74 +512,85 @@ pub(crate) fn hairline<'a>(c: Chrome) -> Element<'a, Msg> {
 pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
-    let groups: [&[(&str, &str, &'static str, Action)]; 4] = [
-        &[
-            ("File\x1fNew", "Nuovo", "Nuovo (Ctrl+N)", Action::New),
-            ("File\x1fOpen...", "Apri", "Apri… (Ctrl+O)", Action::Open),
-            ("File\x1fSave", "Salva", "Salva (Ctrl+S)", Action::Save),
-            (
-                "File\x1fSave All",
-                "Tutti",
-                "Salva tutto (Ctrl+Shift+S)",
-                Action::SaveAll,
-            ),
-        ],
-        &[
-            ("Search\x1fFind...", "Trova", "Trova (Ctrl+F)", Action::Find),
-            (
-                "Search\x1fReplace...",
-                "Sostituisci",
-                "Sostituisci (Ctrl+H)",
-                Action::Replace,
-            ),
-        ],
-        &[
-            ("Edit\x1fUndo", "Annulla", "Annulla (Ctrl+Z)", Action::Undo),
-            ("Edit\x1fRedo", "Ripeti", "Ripeti (Ctrl+Y)", Action::Redo),
-        ],
-        &[
-            (
-                "Build/Run\x1fCompile",
-                "Compila",
-                "Compila (F7)",
-                Action::Build,
-            ),
-            (
-                "View\x1fShow/Hide Preview",
-                "Anteprima",
-                "Anteprima (F12)",
-                Action::Preview,
-            ),
-        ],
-    ];
+    let selected = state.settings.toolbar_items();
     let mut bar = row![].spacing(1).align_y(iced::alignment::Vertical::Center);
-    let mut id = 0u16;
-    for (index, group) in groups.iter().enumerate() {
-        if index > 0 {
+    let mut current_group: Option<&'static str> = None;
+    for (index, item) in toolbar_items()
+        .into_iter()
+        .filter(|item| selected.iter().any(|key| key == item.key))
+        .enumerate()
+    {
+        if current_group.is_some_and(|group| group != item.group) {
             bar = bar.push(separator(c, TOOLBAR_H));
         }
-        for (key, fallback, tip, action) in group.iter() {
-            let content: Element<'_, Msg> = match state.icon_set().get(*key) {
-                Some(handle) => image(handle.clone())
-                    .width(Length::Fixed(18.0))
-                    .height(Length::Fixed(18.0))
-                    .into(),
-                None => text(*fallback).size(12).color(c.text).into(),
-            };
-            bar = bar.push(flat(
-                content,
-                id,
-                state.tool_hover == Some(id),
-                dark,
-                TOOLBAR_H,
-                Msg::Activate(action.clone()),
-                tip,
-                c,
-            ));
-            id += 1;
+        current_group = Some(item.group);
+        let id = u16::try_from(index).unwrap_or(u16::MAX);
+        let content: Element<'_, Msg> = match state.icon_set().get(item.icon) {
+            Some(handle) => image(handle.clone())
+                .width(Length::Fixed(18.0))
+                .height(Length::Fixed(18.0))
+                .into(),
+            None => text(item.label).size(12).color(c.text).into(),
+        };
+        bar = bar.push(flat(
+            content,
+            id,
+            state.tool_hover == Some(id),
+            dark,
+            TOOLBAR_H,
+            Msg::Activate(item.action),
+            item.tip,
+            c,
+        ));
+    }
+    if state.settings.quick_search() {
+        if current_group.is_some() {
+            bar = bar.push(separator(c, TOOLBAR_H));
         }
+        bar = bar.push(quick_search_bar(state, 80));
     }
     bar_container(bar.into(), c, TOOLBAR_H)
+}
+
+/// Campo della barra di ricerca rapida con i pulsanti occorrenza
+/// precedente/successiva. Riusa il motore di «Trova» (Invio = successiva).
+fn quick_search_bar<'a>(state: &'a State, id: u16) -> Element<'a, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let input = text_input("Cerca… (Invio)", &state.quick_search_query)
+        .id(super::QUICK_SEARCH_INPUT)
+        .on_input(Msg::QuickSearchInput)
+        .on_submit(Msg::QuickSearchSubmit)
+        .size(12)
+        .padding(3)
+        .width(Length::Fixed(210.0));
+    let input = container(input)
+        .height(Length::Fixed(TOOLBAR_H - 6.0))
+        .center_y(Length::Fixed(TOOLBAR_H - 6.0));
+    let previous = flat(
+        text("◀").size(10).color(c.text).into(),
+        id,
+        state.tool_hover == Some(id),
+        dark,
+        TOOLBAR_H,
+        Msg::QuickSearchStep(false),
+        "Occorrenza precedente",
+        c,
+    );
+    let next = flat(
+        text("▶").size(10).color(c.text).into(),
+        id + 1,
+        state.tool_hover == Some(id + 1),
+        dark,
+        TOOLBAR_H,
+        Msg::QuickSearchStep(true),
+        "Occorrenza successiva",
+        c,
+    );
+    row![input, previous, next]
+        .spacing(2)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
 }
 
 fn label_width(label: &str) -> f32 {

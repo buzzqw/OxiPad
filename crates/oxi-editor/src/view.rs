@@ -338,6 +338,18 @@ impl canvas::Program<Message> for Program<'_> {
                     return None;
                 };
                 state.focused = true;
+                // Clic sul margine di piegatura: piega/espande la regione.
+                if editor.show_fold_margin()
+                    && position.x >= editor.fold_margin_left()
+                    && position.x < editor.gutter_width()
+                {
+                    let (line, _) = editor.cell_at(position.x, position.y);
+                    if editor.is_fold_header(line as usize) {
+                        return Some(
+                            canvas::Action::publish(Message::ToggleFold { line }).and_capture(),
+                        );
+                    }
+                }
                 state.dragging = true;
                 let (line, column) = editor.cell_at(position.x, position.y);
                 Some(
@@ -436,6 +448,18 @@ impl canvas::Program<Message> for Program<'_> {
                 editor.visual_line_count().saturating_sub(1)
             }
         };
+        // Le regioni piegabili servono solo se il margine è visibile.
+        let fold_markers = if editor.show_fold_margin() {
+            editor.fold_markers()
+        } else {
+            Vec::new()
+        };
+        let fold_state = |line: u64| {
+            fold_markers
+                .iter()
+                .find(|(header, _)| *header as u64 == line)
+                .map(|(_, folded)| *folded)
+        };
 
         if editor.word_wrap() && editor.wrap_width() > 0 {
             let top = editor.top_line();
@@ -470,6 +494,14 @@ impl canvas::Program<Message> for Program<'_> {
                         y,
                         palette.gutter_text,
                     ));
+                    if let Some(folded) = fold_state(line) {
+                        frame.fill_text(text(
+                            if folded { "▸" } else { "▾" }.to_string(),
+                            editor.fold_margin_left(),
+                            y,
+                            palette.gutter_text,
+                        ));
+                    }
                 }
                 for selection in std::iter::once(editor.selection())
                     .chain(editor.extra_selections().iter().copied())
@@ -615,6 +647,14 @@ impl canvas::Program<Message> for Program<'_> {
                     y,
                     palette.gutter_text,
                 ));
+                if let Some(folded) = fold_state(line) {
+                    frame.fill_text(text(
+                        if folded { "▸" } else { "▾" }.to_string(),
+                        editor.fold_margin_left(),
+                        y,
+                        palette.gutter_text,
+                    ));
+                }
             }
             #[cfg(feature = "highlight")]
             let drawn = if let Some(spans) = highlighted.get((line - top) as usize)
