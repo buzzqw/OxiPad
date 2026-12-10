@@ -1953,11 +1953,20 @@ fn check(
             );
         }
         Action::BuildRecipes => {
-            let (title, body) = state.info.clone().ok_or("nessun riquadro")?;
-            ensure!(title.contains("Ricette"), "{title}");
+            ensure!(state.chooser.is_some(), "elenco ricette non aperto");
+            let position = state
+                .chooser
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .position(|item| item == "LaTeX (pdflatex)")
+                .ok_or("ricetta LaTeX (pdflatex) assente")?;
+            let _ = update(state, Msg::ChooserPick(position));
             ensure!(
-                body.contains("latexmk") && body.contains("xelatex"),
-                "{body}"
+                state.status.contains("Profilo .tex: LaTeX (pdflatex)"),
+                "ricetta non applicata: {:?}",
+                state.status
             );
         }
         Action::Toolchain => {

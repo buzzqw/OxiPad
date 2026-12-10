@@ -1128,64 +1128,6 @@ pub fn insert_command_edit(text: &str, selection: (usize, usize), command: &str)
     }
 }
 
-/// Ricetta di compilazione mostrata nel gestore.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Recipe {
-    pub name: &'static str,
-    pub engine: &'static str,
-    pub command: &'static str,
-}
-
-/// Ricette predefinite (le stesse della documentazione LaTeX).
-pub const RECIPES: &[Recipe] = &[
-    Recipe {
-        name: "latexmk (PDF)",
-        engine: "latexmk",
-        command: "latexmk -pdf -synctex=1 -interaction=nonstopmode <file>",
-    },
-    Recipe {
-        name: "pdfLaTeX",
-        engine: "pdflatex",
-        command: "pdflatex -synctex=1 -interaction=nonstopmode <file>",
-    },
-    Recipe {
-        name: "XeLaTeX",
-        engine: "xelatex",
-        command: "xelatex -synctex=1 -interaction=nonstopmode <file>",
-    },
-    Recipe {
-        name: "LuaLaTeX",
-        engine: "lualatex",
-        command: "lualatex -synctex=1 -interaction=nonstopmode <file>",
-    },
-    Recipe {
-        name: "Tectonic",
-        engine: "tectonic",
-        command: "tectonic --synctex <file>",
-    },
-];
-
-/// Testo del riquadro «Ricette di compilazione».
-#[must_use]
-pub fn recipes_report(active_engine: &str) -> String {
-    let mut lines = vec![format!("Motore attivo: {active_engine}\n")];
-    for recipe in RECIPES {
-        let marker = if recipe.engine == active_engine {
-            "●"
-        } else {
-            "○"
-        };
-        lines.push(format!(
-            "{marker} {}  [{}]\n    {}",
-            recipe.name, recipe.engine, recipe.command
-        ));
-    }
-    lines.push(
-        "\nLa ricetta si applica dal menu Compila › Motore (latexmk o pdflatex).".to_string(),
-    );
-    lines.join("\n")
-}
-
 /// Strumenti esterni riconosciuti dal menu.
 pub const EXTERNAL_TOOLS: &[(&str, &str)] = &[
     ("chktex", "ChkTeX — diagnostica"),
@@ -1319,6 +1261,9 @@ pub struct ProjectOverview {
     pub index: bool,
     pub glossary: bool,
     pub nomenclature: bool,
+    pub sections: usize,
+    pub labels: usize,
+    pub file_names: Vec<String>,
 }
 
 /// Riquadro «Dashboard progetto».
@@ -1336,6 +1281,8 @@ pub fn dashboard_report(overview: &ProjectOverview) -> String {
         format!("Output:        {}", path(&overview.output_dir)),
         format!("PDF:           {}", path(&overview.pdf)),
         format!("Motore:        {}", overview.engine),
+        format!("Sezioni:       {}", overview.sections),
+        format!("Etichette:     {}", overview.labels),
         String::new(),
         "Strumenti ausiliari richiesti".to_string(),
         format!("Bibliografia:  {}", yes_no(overview.bibliography)),
@@ -1345,6 +1292,14 @@ pub fn dashboard_report(overview: &ProjectOverview) -> String {
         String::new(),
         "Toolchain".to_string(),
     ];
+    if !overview.file_names.is_empty() {
+        let shown_count = overview.file_names.len().min(12);
+        let mut joined = overview.file_names[..shown_count].join(", ");
+        if overview.file_names.len() > shown_count {
+            joined.push_str(&format!("… (+{})", overview.file_names.len() - shown_count));
+        }
+        lines.splice(3..3, [format!("File:          {joined}")]);
+    }
     for name in [
         "latexmk",
         "pdflatex",
@@ -1630,9 +1585,6 @@ mod tests {
 
     #[test]
     fn recipes_and_reports_are_real() {
-        let report = recipes_report("latexmk");
-        assert!(report.contains("● latexmk"));
-        assert!(report.contains("xelatex"));
         let overview = ProjectOverview {
             root: Some(PathBuf::from("/tmp/progetto")),
             sources: 3,
@@ -1643,6 +1595,9 @@ mod tests {
             index: false,
             glossary: false,
             nomenclature: false,
+            sections: 4,
+            labels: 7,
+            file_names: vec!["main.tex".to_string(), "capitolo.tex".to_string()],
         };
         let dashboard = dashboard_report(&overview);
         assert!(dashboard.contains("Sorgenti:      3"));

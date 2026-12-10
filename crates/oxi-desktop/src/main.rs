@@ -352,6 +352,11 @@ enum Msg {
     FindInput(String),
     FindStep(bool),
     FindClose,
+    FindToggleRegex,
+    FindToggleCase,
+    FindToggleWhole,
+    FindToggleWrap,
+    FindToggleInSelection,
     OpenPicked(Vec<PathBuf>),
     ComparePicked(Option<PathBuf>),
     WikilinkPicked(Option<PathBuf>),
@@ -654,6 +659,7 @@ enum ChooserKind {
     ExternalTools,
     Recents,
     Shortcuts,
+    Recipe,
 }
 
 /// Stato del gestore «Profili di compilazione…».
@@ -871,6 +877,13 @@ struct State {
     find_query: String,
     find_matches: Vec<(u64, u64)>,
     find_index: usize,
+    /// Opzioni Trova (default NotePadPQ: wrap attivo, resto spento).
+    find_regex: bool,
+    find_case_sensitive: bool,
+    find_whole_word: bool,
+    find_wrap: bool,
+    find_in_selection: bool,
+    find_error: Option<String>,
     readonly: HashSet<TabId>,
     detections: HashMap<TabId, oxi_encoding::Detection>,
     /// Codifica scelta esplicitamente dall'utente (salvataggio).
@@ -1742,6 +1755,12 @@ impl State {
             find_query: String::new(),
             find_matches: Vec::new(),
             find_index: 0,
+            find_regex: false,
+            find_case_sensitive: false,
+            find_whole_word: false,
+            find_wrap: true,
+            find_in_selection: false,
+            find_error: None,
             readonly: HashSet::new(),
             detections: HashMap::new(),
             encodings: HashMap::new(),
@@ -4274,6 +4293,12 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         state.status = "Sessione non trovata".to_string();
                     }
                 }
+                ChooserKind::Recipe => {
+                    let Some(name) = chooser.items.get(index).cloned() else {
+                        return Task::none();
+                    };
+                    return update(state, Msg::Activate(Action::BuildProfile(name)));
+                }
                 ChooserKind::Citation => {
                     let Some(entry) = state.citation_keys.get(index).cloned() else {
                         return Task::none();
@@ -4758,6 +4783,25 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::FindClose => {
             state.find_open = false;
             state.set_editor_keyboard(true);
+        }
+        Msg::FindToggleRegex => {
+            state.find_regex = !state.find_regex;
+            refresh_find(state);
+        }
+        Msg::FindToggleCase => {
+            state.find_case_sensitive = !state.find_case_sensitive;
+            refresh_find(state);
+        }
+        Msg::FindToggleWhole => {
+            state.find_whole_word = !state.find_whole_word;
+            refresh_find(state);
+        }
+        Msg::FindToggleWrap => {
+            state.find_wrap = !state.find_wrap;
+        }
+        Msg::FindToggleInSelection => {
+            state.find_in_selection = !state.find_in_selection;
+            refresh_find(state);
         }
         Msg::OpenPicked(paths) => {
             if !paths.is_empty() {
@@ -9017,6 +9061,15 @@ fn project_dashboard(state: &mut State) {
         index: code.contains("\\makeindex"),
         glossary: code.contains("\\makeglossaries"),
         nomenclature: code.contains("\\makenomenclature"),
+        sections: code.matches("\\section").count() + code.matches("\\subsection").count(),
+        labels: code.matches("\\label{").count(),
+        file_names: files
+            .iter()
+            .filter_map(|file| {
+                file.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+            .collect(),
     };
     state.info = Some((
         "Dashboard progetto".to_string(),
@@ -10230,11 +10283,28 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::ProjectDashboard => project_dashboard(state),
         Action::BuildRecipes => {
-            state.info = Some((
-                "Ricette di compilazione".to_string(),
-                latex_tools::recipes_report(&state.settings.build_engine()),
-            ));
-            state.status = "Ricette di compilazione".to_string();
+            let Some(path) = active_path(state) else {
+                state.status = "Nessun documento attivo".to_string();
+                return Task::none();
+            };
+            let project = project_profiles(&path);
+            let names: Vec<String> = state
+                .profile_store
+                .entries(&project)
+                .iter()
+                .map(|entry| entry.profile.name.clone())
+                .collect();
+            if names.is_empty() {
+                state.status = "Nessun profilo disponibile per questo documento".to_string();
+                return Task::none();
+            }
+            state.chooser = Some(Chooser {
+                title: "Ricette di compilazione".to_string(),
+                items: names,
+                kind: ChooserKind::Recipe,
+                data: Vec::new(),
+            });
+            state.set_editor_keyboard(false);
         }
         Action::Toolchain => {
             state.info = Some((
@@ -11368,21 +11438,87 @@ async fn open_dialog() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+fn find_pattern(query: &str, use_regex: bool, whole_word: bool) -> String {
+    let base = if use_regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    if whole_word {
+        format!(r"(?<!\w)(?:{base})(?!\w)")
+    } else {
+        base
+    }
+}
+
+fn find_range(state: &State, editor: &Editor) -> Option<(usize, usize)> {
+    if !state.find_in_selection {
+        return None;
+    }
+    let selection = editor.selection();
+    let start = selection.anchor.0.min(selection.head.0) as usize;
+    let end = selection.anchor.0.max(selection.head.0) as usize;
+    (start != end).then_some((start, end))
+}
+
+fn compute_find_matches(
+    text: &str,
+    query: &str,
+    use_regex: bool,
+    case_sensitive: bool,
+    whole_word: bool,
+    range: Option<(usize, usize)>,
+) -> Result<Vec<(u64, u64)>, String> {
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (start, end) = range.unwrap_or((0, text.len()));
+    let end = end.min(text.len());
+    let slice = &text[start..end];
+    let flags = oxi_regex::python_compat::Flags {
+        case_insensitive: !case_sensitive,
+        multiline: false,
+        dot_all: false,
+    };
+    let matches = oxi_regex::python_compat::find_all(
+        &find_pattern(query, use_regex, whole_word),
+        slice,
+        flags,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(matches
+        .into_iter()
+        .take(10_000)
+        .map(|found| ((start + found.start) as u64, (start + found.end) as u64))
+        .collect())
+}
+
+fn find_matches_for_state(state: &State, editor: &Editor) -> Result<Vec<(u64, u64)>, String> {
+    compute_find_matches(
+        editor.text(),
+        &state.find_query,
+        state.find_regex,
+        state.find_case_sensitive,
+        state.find_whole_word,
+        find_range(state, editor),
+    )
+}
+
 fn refresh_find(state: &mut State) {
     state.find_matches.clear();
     state.find_index = 0;
+    state.find_error = None;
     let Some(tab) = state.active() else { return };
     let Some(editor) = state.documents.get(&tab) else {
         return;
     };
-    let text = editor.text().to_owned();
-    if state.find_query.is_empty() {
-        return;
+    match find_matches_for_state(state, editor) {
+        Ok(matches) => state.find_matches = matches,
+        Err(error) => {
+            state.find_error = Some(error);
+            return;
+        }
     }
-    state.find_matches = text
-        .match_indices(&state.find_query)
-        .map(|(start, value)| (start as u64, (start + value.len()) as u64))
-        .collect();
     if let Some((start, end)) = state.find_matches.first().copied()
         && let Some(editor) = state.documents.get_mut(&tab)
     {
@@ -11397,11 +11533,8 @@ fn find_matches_are_current(state: &State) -> bool {
     let Some(editor) = state.active_editor() else {
         return false;
     };
-    let text = editor.text();
     !state.find_matches.is_empty()
-        && state.find_matches.iter().all(|(start, end)| {
-            text.get(*start as usize..*end as usize) == Some(state.find_query.as_str())
-        })
+        && find_matches_for_state(state, editor).is_ok_and(|current| current == state.find_matches)
 }
 
 fn find_step(state: &mut State, forward: bool) {
@@ -11409,10 +11542,17 @@ fn find_step(state: &mut State, forward: bool) {
         return;
     }
     let count = state.find_matches.len();
-    state.find_index = if forward {
+    let wrapped = if forward {
         (state.find_index + 1) % count
     } else {
         (state.find_index + count - 1) % count
+    };
+    state.find_index = if state.find_wrap {
+        wrapped
+    } else if forward {
+        (state.find_index + 1).min(count - 1)
+    } else {
+        state.find_index.saturating_sub(1)
     };
     let index = state.find_index;
     let (start, end) = state.find_matches[index];
@@ -11452,6 +11592,30 @@ fn find_overlay(state: &State) -> Element<'_, Msg> {
         .align_y(iced::alignment::Vertical::Center),
     ]
     .spacing(6);
+    let toggle = |label: &str, on: bool, message: Msg| {
+        dynamic_button(
+            c,
+            &format!("{} {label}", if on { "●" } else { "○" }),
+            message,
+        )
+    };
+    body = body.push(
+        row![
+            toggle("Aa", state.find_case_sensitive, Msg::FindToggleCase),
+            toggle(".*", state.find_regex, Msg::FindToggleRegex),
+            toggle("Parola", state.find_whole_word, Msg::FindToggleWhole),
+            toggle(
+                "Selezione",
+                state.find_in_selection,
+                Msg::FindToggleInSelection
+            ),
+            toggle("Avvolge", state.find_wrap, Msg::FindToggleWrap),
+        ]
+        .spacing(4),
+    );
+    if let Some(error) = &state.find_error {
+        body = body.push(text(error.clone()).size(10).color(c.text_dim));
+    }
     if state.replace_open {
         let replace = text_input("Sostituisci con…", &state.replace_text)
             .id(REPLACE_INPUT)
@@ -13345,10 +13509,22 @@ fn quick_search_run(state: &mut State, forward: bool) {
     let text = editor.text().to_owned();
     let selection = editor.selection();
     let (start, end) = (selection.start().0, selection.end().0);
-    let matches: Vec<(u64, u64)> = text
-        .match_indices(&query)
-        .map(|(at, value)| (at as u64, (at + value.len()) as u64))
-        .collect();
+    let matches: Vec<(u64, u64)> = match compute_find_matches(
+        &text,
+        &query,
+        state.find_regex,
+        state.find_case_sensitive,
+        state.find_whole_word,
+        None,
+    ) {
+        Ok(matches) => matches,
+        Err(error) => {
+            state.find_error = Some(error);
+            state.find_matches.clear();
+            state.status = "Espressione di ricerca non valida".to_string();
+            return;
+        }
+    };
     state.find_query = query.clone();
     if matches.is_empty() {
         state.find_matches.clear();
@@ -13380,14 +13556,17 @@ fn refresh_find_from_cursor(state: &mut State, forward: bool) {
         return;
     };
     let cursor = editor.cursor().0;
-    let text = editor.text();
     if state.find_query.is_empty() {
         return;
     }
-    let matches: Vec<(u64, u64)> = text
-        .match_indices(&state.find_query)
-        .map(|(start, value)| (start as u64, (start + value.len()) as u64))
-        .collect();
+    let matches = match find_matches_for_state(state, editor) {
+        Ok(matches) => matches,
+        Err(error) => {
+            state.find_error = Some(error);
+            state.find_matches.clear();
+            return;
+        }
+    };
     let count = matches.len().max(1);
     let next = matches
         .iter()
@@ -13401,22 +13580,52 @@ fn refresh_find_from_cursor(state: &mut State, forward: bool) {
     };
 }
 
+/// Testo da inserire per una occorrenza: in modalità regex il
+/// template di sostituzione è espanso (`\1`, `\g<nome>`) tramite
+/// `oxi-regex`; in letterale è verbatim.
+fn replacement_for_match(state: &State, matched: &str) -> Result<String, String> {
+    if !state.find_regex {
+        return Ok(state.replace_text.clone());
+    }
+    let flags = oxi_regex::python_compat::Flags {
+        case_insensitive: !state.find_case_sensitive,
+        multiline: false,
+        dot_all: false,
+    };
+    let result = oxi_regex::python_compat::sub(
+        &find_pattern(&state.find_query, true, state.find_whole_word),
+        &state.replace_text,
+        matched,
+        flags,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(result.text)
+}
+
 fn replace_current(state: &mut State) {
     if state.find_matches.is_empty() {
         state.status = "Nessuna occorrenza da sostituire".to_string();
         return;
     }
     let (start, end) = state.find_matches[state.find_index];
-    let replacement = state.replace_text.clone();
+    let Some(editor) = state.active_editor() else {
+        return;
+    };
+    let matched = editor.text()[start as usize..end as usize].to_string();
+    let replacement = match replacement_for_match(state, &matched) {
+        Ok(replacement) => replacement,
+        Err(error) => {
+            state.status = format!("Sostituzione non valida: {error}");
+            return;
+        }
+    };
+    let caret = start as usize + replacement.len();
     state.edit_with(|_, _| {
         Some(textops::Edit {
             start: start as usize,
             end: end as usize,
             text: replacement.clone(),
-            selection: (
-                start as usize + replacement.len(),
-                start as usize + replacement.len(),
-            ),
+            selection: (caret, caret),
         })
     });
     refresh_find_from_cursor(state, true);
@@ -13429,19 +13638,44 @@ fn replace_all(state: &mut State) {
     if state.find_query.is_empty() {
         return;
     }
-    let query = state.find_query.clone();
-    let replacement = state.replace_text.clone();
-    let mut count = 0;
-    state.edit_with(|text, _| {
-        count = text.matches(&query).count();
-        (count > 0).then(|| textops::Edit {
+    if !find_matches_are_current(state) {
+        refresh_find(state);
+    }
+    let Some(editor) = state.active_editor() else {
+        return;
+    };
+    let text = editor.text().to_string();
+    let matches = state.find_matches.clone();
+    if matches.is_empty() {
+        state.status = "Nessuna occorrenza da sostituire".to_string();
+        return;
+    }
+    let mut replacements: Vec<String> = Vec::with_capacity(matches.len());
+    for (start, end) in &matches {
+        let matched = &text[*start as usize..*end as usize];
+        match replacement_for_match(state, matched) {
+            Ok(replacement) => replacements.push(replacement),
+            Err(error) => {
+                state.status = format!("Sostituzione non valida: {error}");
+                return;
+            }
+        }
+    }
+    let count = matches.len();
+    state.edit_with(|source, _| {
+        let mut replaced = source.to_string();
+        for ((start, end), replacement) in matches.iter().zip(&replacements).rev() {
+            replaced.replace_range(*start as usize..*end as usize, replacement);
+        }
+        Some(textops::Edit {
             start: 0,
-            end: text.len(),
-            text: text.replace(&query, &replacement),
+            end: source.len(),
+            text: replaced,
             selection: (0, 0),
         })
     });
     state.find_matches.clear();
+    state.find_index = 0;
     state.status = format!("{count} sostituzioni");
 }
 
