@@ -80,7 +80,7 @@
 - [x] Minimap: canvas laterale campionata, toggle persistito in `editor/show_minimap`.
 - [x] Word wrap: indice, rendering, click, selezione, highlight, navigazione verticale, wrap a parole e spazi finali nascosti.
 - [x] Profili build: selezione `latexmk`/`pdflatex` persistita in TOML (`build/engine`) e usata dal pannello Build.
-- [x] Menu: tema, hover top-level e sottomenu, bordi e separatori.
+- [x] Menu: tema, hover, bordi, separatori e pannello Impostazioni ridisegnato.
 
 ### 4. Plugin
 - [x] Runtime WASM firmato con capability (`fs`, `net`, `process` dichiarate;

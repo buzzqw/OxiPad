@@ -4806,12 +4806,76 @@ fn setting_button(label: &'static str, message: Msg) -> Element<'static, Msg> {
     .into()
 }
 
-fn setting_row(label: &str, value: String, minus: Msg, plus: Msg) -> Element<'static, Msg> {
+fn settings_button(c: Chrome, label: &'static str, message: Msg) -> Element<'static, Msg> {
+    mouse_area(
+        container(text(label).size(13).color(c.text))
+            .padding(Padding::from([7.0, 16.0]))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.panel)),
+                border: Border {
+                    color: c.border,
+                    width: 1.0,
+                    radius: 5.0.into(),
+                },
+                ..Default::default()
+            }),
+    )
+    .on_press(message)
+    .into()
+}
+
+fn settings_divider(c: Chrome) -> Element<'static, Msg> {
+    container(Space::new().height(Length::Fixed(1.0)))
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.border)),
+            ..Default::default()
+        })
+        .into()
+}
+
+fn settings_numeric_row(
+    c: Chrome,
+    label: &str,
+    value: String,
+    minus: Msg,
+    plus: Msg,
+) -> Element<'static, Msg> {
     row![
-        text(label.to_string()).size(13).width(Length::Fill),
-        setting_button("−", minus),
-        text(value).size(13).width(Length::Fixed(56.0)),
-        setting_button("+", plus),
+        text(label.to_string())
+            .size(14)
+            .color(c.text)
+            .width(Length::Fill),
+        settings_button(c, "−", minus),
+        text(value)
+            .size(14)
+            .color(c.text)
+            .width(Length::Fixed(52.0)),
+        settings_button(c, "+", plus),
+    ]
+    .spacing(8)
+    .align_y(iced::Alignment::Center)
+    .into()
+}
+
+fn settings_toggle_row(
+    c: Chrome,
+    label: &str,
+    value: bool,
+    kind: SettingKind,
+) -> Element<'static, Msg> {
+    let status = if value { "On" } else { "Off" };
+    row![
+        text(label.to_string())
+            .size(14)
+            .color(c.text)
+            .width(Length::Fill),
+        text(status).size(12).color(c.text_dim),
+        settings_button(
+            c,
+            if value { "Disattiva" } else { "Attiva" },
+            Msg::SettingToggle(kind),
+        ),
     ]
     .spacing(8)
     .align_y(iced::Alignment::Center)
@@ -4820,65 +4884,68 @@ fn setting_row(label: &str, value: String, minus: Msg, plus: Msg) -> Element<'st
 
 fn settings_overlay(state: &State) -> Element<'_, Msg> {
     let settings = &state.settings;
-    let toggle = |label: &str, value: bool, kind: SettingKind| {
-        let state_text = if value { "attivo" } else { "disattivo" };
-        row![
-            text(label.to_string()).size(13).width(Length::Fill),
-            setting_button(state_text, Msg::SettingToggle(kind)),
-        ]
-        .spacing(8)
-        .align_y(iced::Alignment::Center)
-    };
+    let c = chrome(state);
+
     let panel = container(
         column![
-            text("Impostazioni").size(16),
-            setting_row(
+            row![
+                text("Impostazioni").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::SettingsClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            text("Editor").size(12).color(c.text_dim),
+            settings_numeric_row(
+                c,
                 "Dimensione carattere",
                 settings.font_size().to_string(),
                 Msg::SettingsFont(-1),
                 Msg::SettingsFont(1),
             ),
-            setting_row(
+            settings_numeric_row(
+                c,
                 "Larghezza tab",
                 settings.tab_width().to_string(),
                 Msg::SettingsTabWidth(-1),
                 Msg::SettingsTabWidth(1),
             ),
-            toggle("Tema chiaro", !settings.is_dark(), SettingKind::Theme),
-            toggle(
+            settings_toggle_row(
+                c,
                 "Numeri di riga",
                 settings.show_line_numbers(),
                 SettingKind::LineNumbers
             ),
-            toggle("Toolbar", settings.toolbar(), SettingKind::Toolbar),
-            toggle("Statusbar", settings.statusbar(), SettingKind::Statusbar),
-            toggle(
+            settings_toggle_row(c, "Word wrap", settings.word_wrap(), SettingKind::WordWrap),
+            settings_toggle_row(c, "Minimap", settings.show_minimap(), SettingKind::Minimap),
+            settings_divider(c),
+            text("Aspetto").size(12).color(c.text_dim),
+            settings_toggle_row(c, "Tema chiaro", !settings.is_dark(), SettingKind::Theme),
+            settings_toggle_row(c, "Toolbar", settings.toolbar(), SettingKind::Toolbar),
+            settings_toggle_row(c, "Statusbar", settings.statusbar(), SettingKind::Statusbar),
+            settings_divider(c),
+            text("Sessione").size(12).color(c.text_dim),
+            settings_toggle_row(
+                c,
                 "Ripristina sessione",
                 settings.restore_session(),
                 SettingKind::RestoreSession
             ),
-            toggle("Word wrap", settings.word_wrap(), SettingKind::WordWrap),
-            toggle("Minimap", settings.show_minimap(), SettingKind::Minimap),
             text(format!("File: {}", settings.path().display()))
-                .size(10)
-                .style(|_| text::Style {
-                    color: Some(Color::from_rgb(0.55, 0.60, 0.68)),
-                }),
-            row![
-                Space::new().width(Length::Fill),
-                setting_button("Chiudi", Msg::SettingsClose),
-            ],
+                .size(11)
+                .color(c.text_dim),
         ]
-        .spacing(10),
+        .spacing(12),
     )
-    .width(Length::Fixed(520.0))
-    .padding(Padding::from(18))
+    .width(Length::Fixed(640.0))
+    .padding(Padding::from(24))
     .style(move |_| container::Style {
-        background: Some(Background::Color(chrome(state).panel_alt)),
+        background: Some(Background::Color(c.panel_alt)),
         border: Border {
-            color: chrome(state).border,
+            color: c.border,
             width: 1.0,
-            radius: 5.0.into(),
+            radius: 8.0.into(),
         },
         ..Default::default()
     });
