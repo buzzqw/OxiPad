@@ -20,10 +20,10 @@ File › Save All	ok	File › Salva tutto
 File › Reload from Disk	ok	File › Ricarica dal disco
 File › Diff with saved file	ok	File › Confronta con il file salvato
 File › Restore As › Reload from Disk	ok	File › Ricarica dal disco
-File › Restore As › Recent Files	manca	
+File › Restore As › Recent Files	ok	File › Ripristina come › File recenti › Apri file recente…
 File › Properties	ok	File › Proprietà
-File › Page Setup	manca	
-File › Print...	manca	
+File › Page Setup	ok	File › Imposta pagina…
+File › Print...	ok	File › Stampa…
 File › Print Preview	ok	File › Anteprima di stampa
 File › Generate PDF	ok	File › Genera PDF
 File › Export as…	ok	File › Esporta come…
@@ -58,7 +58,7 @@ Text › Convert to table › Markdown	ok	Testo › Converti in tabella › Mark
 Text › Convert to table › LaTeX tabularx	ok	Testo › Converti in tabella › LaTeX tabularx
 Text › Increase Indent	ok	Modifica › Aumenta rientro
 Text › Decrease Indent	ok	Modifica › Riduci rientro
-Text › Smart Indent	manca	
+Text › Smart Indent	ok	Testo › Rientro intelligente
 Text › Trim Trailing Whitespace	ok	Testo › Rimuovi spazi finali
 Text › Convert Tabs to Spaces	ok	Testo › Tabulazioni → spazi
 Text › Convert Spaces to Tabs	ok	Testo › Spazi → tabulazioni (rientro)
@@ -71,7 +71,7 @@ Text › lowercase	ok	Testo › minuscolo
 Text › Title Case	ok	Testo › Iniziali Maiuscole
 Text › iNVERT cASE	ok	Testo › iNVERTI mAIUSCOLE
 Text › Insert Date/Time	ok	Modifica › Inserisci data/ora
-Text › Format Document	manca	
+Text › Format Document	ok	Testo › Formatta documento
 Lines › Sort Lines...	ok	Righe › Ordina righe…
 Lines › Sort Lines Ascending	ok	Righe › Ordina righe crescente
 Lines › Sort Lines Descending	ok	Righe › Ordina righe decrescente
@@ -140,8 +140,8 @@ Document › Auto-indent on Paste	ok	Documento › Auto-indenta su incolla
 Document › Auto-close Brackets/Quotes	ok	Documento › Chiusura automatica parentesi/virgolette
 Document › Spell Check	ok	Documento › Controllo ortografico
 Document › Spelling Review...	ok	Documento › Revisione ortografica…
-Document › Smart typography	manca	
-Document › Paragraph focus	manca	
+Document › Smart typography	ok	Documento › Tipografia intelligente
+Document › Paragraph focus	ok	Documento › Focus paragrafo
 Document › Dictionary Language › Italiano	ok	Documento › Lingua dizionario › Italiano
 Document › Dictionary Language › English	ok	Documento › Lingua dizionario › English
 Document › Dictionary Language › Deutsch	non-applicabile	dizionario hunspell non installato
@@ -153,7 +153,7 @@ Document › Indent Type › Use spaces instead of tabs	ok	Documento › Tipo di
 Document › Indent Width	ok	Documento › Tipo di rientro › Larghezza rientro…
 Document › Read Only	ok	Documento › Sola lettura
 Document › Write Unicode BOM	ok	Documento › Scrivi BOM Unicode
-Document › Follow file (tail -f)	manca	
+Document › Follow file (tail -f)	ok	Documento › Segui file (tail -f)
 Document › Set File Type › Auto	ok	Documento › Linguaggio: LaTeX › Successivo
 Document › Set File Type › Bash/Shell	manca	
 Document › Set File Type › C#	manca	
@@ -206,8 +206,8 @@ Document › Set Line Ending › LF (Unix)	ok	Documento › Fine riga › LF (Un
 Document › Set Line Ending › CRLF (Windows)	ok	Documento › Fine riga › CRLF (Windows)
 Document › Set Line Ending › CR (Mac)	ok	Documento › Fine riga › CR (Mac)
 Document › Clone Document	ok	Documento › Clona documento
-Document › Fold All	manca	
-Document › Unfold All	manca	
+Document › Fold All	ok	Documento › Piega tutto
+Document › Unfold All	ok	Documento › Espandi tutto
 Document › Remove Markers	ok	Documento › Rimuovi marcatori
 Document › Remove Error Indicators	ok	Documento › Rimuovi indicatori di errore
 Document › Toggle task	ok	Documento › Attività (Markdown)
@@ -231,7 +231,7 @@ Tools › Number Converter...	ok	Strumenti › Convertitore numerico…
 Tools › Column Statistics…	ok	Strumenti › Statistiche colonna
 Tools › Insert Placeholder Text (Lorem Ipsum)…	ok	Strumenti › Genera testo segnaposto (Lorem Ipsum)…
 Tools › Convert Text…	ok	Strumenti › Converti testo…
-Tools › Keyboard Shortcuts Editor...	manca	
+Tools › Keyboard Shortcuts Editor...	ok	Strumenti › Editor scorciatoie…
 Tools › Reload Configuration	ok	Strumenti › Ricarica configurazione
 Tools › Preferences...	ok	Strumenti › Preferenze…
 Tools › Open Terminal Here	ok	Strumenti › Apri terminale qui
@@ -460,8 +460,8 @@ LaTeX › Strumenti progetto › Indici e glossari › Esegui makeglossaries	ok	
 LaTeX › Strumenti progetto › Indici e glossari › Esegui nomencl	ok	LaTeX › Strumenti progetto › Indici e glossari › Esegui nomencl
 LaTeX › Strumenti progetto › ○ Fallback Python LaTeX attivo	non-applicabile	indicatore del fallback Python, che in OxiPad non esiste
 Help › Context Help	ok	Compila › Informazioni al cursore (LSP)
-Help › Manual	manca	
+Help › Manual	ok	Aiuto › Manuale
 Help › About NotePadPQ...	ok	Aiuto › Informazioni su OxiPad
 Help › About Qt...	non-applicabile	specifico di Qt, OxiPad non usa Qt
-Help › Check for Updates...	manca	
-Help › Support the Project (PayPal)...	manca	
+Help › Check for Updates...	ok	Aiuto › Controlla aggiornamenti…
+Help › Support the Project (PayPal)...	ok	Aiuto › Sostieni il progetto (PayPal)…

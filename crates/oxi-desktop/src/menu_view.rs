@@ -430,8 +430,8 @@ fn menu_row<'a>(
             icon,
             radio,
             ..
-        } => (label.clone(), *shortcut, *check, *icon, *radio),
-        Entry::Sub { label, .. } => (label.clone(), "", None, None, false),
+        } => (label.clone(), shortcut.clone(), *check, *icon, *radio),
+        Entry::Sub { label, .. } => (label.clone(), "".into(), None, None, false),
         _ => unreachable!(),
     };
     let has_sub = matches!(entry, Entry::Sub { .. });

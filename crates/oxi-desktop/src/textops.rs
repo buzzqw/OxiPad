@@ -914,6 +914,253 @@ pub fn word_count(text: &str) -> (usize, usize, usize) {
     (words, chars, lines)
 }
 
+/// Rientro intelligente di un blocco di righe: segue `{}`, `()`, `[]`,
+/// `\begin`/`\end` e conserva il rientro base della prima riga.
+#[must_use]
+pub fn smart_indent(text: &str, sel: (usize, usize), unit: &str) -> Option<Edit> {
+    let unit = if unit.is_empty() { "    " } else { unit };
+    let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
+    let (start, end) = line_block(text, a, b);
+    let block = &text[start..end];
+    let lines = split_lines(block);
+    let first = lines.first().copied().unwrap_or_default();
+    let first_indent = &first[..first.len() - first.trim_start().len()];
+    let mut base = first_indent.to_string();
+    if starts_with_closer(first.trim_start()) {
+        base = strip_indent(&base, unit);
+    }
+
+    let mut level = 0_i64;
+    let mut out = Vec::with_capacity(lines.len());
+    for line in &lines {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let closing = starts_with_closer(trimmed);
+        if closing {
+            level -= 1;
+        }
+        let indent_level = level.max(0) as usize;
+        out.push(format!("{base}{}{trimmed}", unit.repeat(indent_level)));
+        let mut delta = indent_delta(trimmed);
+        if closing {
+            // Il `}`/`\end` iniziale è già stato scontato prima della riga.
+            delta += 1;
+        }
+        level = (level + delta).max(0);
+    }
+    let replacement = out.join(eol_of(text));
+    if replacement == block {
+        return None;
+    }
+    let new_len = replacement.len();
+    Some(Edit {
+        start,
+        end,
+        text: replacement,
+        selection: (start + new_len.min(end - start), start + new_len),
+    })
+}
+
+fn strip_indent(base: &str, unit: &str) -> String {
+    if let Some(rest) = base.strip_prefix(unit) {
+        return rest.to_string();
+    }
+    let spaces = unit.chars().filter(|c| *c == ' ').count();
+    if spaces > 0 {
+        return base.chars().skip(spaces).collect();
+    }
+    base.strip_prefix('\t').unwrap_or(base).to_string()
+}
+
+fn starts_with_closer(line: &str) -> bool {
+    line.starts_with(['}', ')', ']']) || line.starts_with("\\end{")
+}
+
+/// Aperture meno chiusure di una riga; gli escape `\{` non contano.
+fn indent_delta(line: &str) -> i64 {
+    let mut delta = 0_i64;
+    let mut index = 0;
+    let bytes = line.as_bytes();
+    while index < bytes.len() {
+        let rest = &line[index..];
+        if rest.starts_with("\\begin{") {
+            delta += 1;
+            index += rest.find('}').map_or("\\begin{".len(), |at| at + 1);
+        } else if rest.starts_with("\\end{") {
+            delta -= 1;
+            index += rest.find('}').map_or("\\end{".len(), |at| at + 1);
+        } else {
+            let c = rest.chars().next().unwrap_or_default();
+            let escaped = index > 0 && bytes[index - 1] == b'\\';
+            if !escaped {
+                match c {
+                    '{' | '(' | '[' => delta += 1,
+                    '}' | ')' | ']' => delta -= 1,
+                    _ => {}
+                }
+            }
+            index += c.len_utf8();
+        }
+    }
+    delta
+}
+
+/// Formato riconosciuto da «Formatta documento».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentFormat {
+    Json,
+    Xml,
+}
+
+/// Riconosce JSON o XML dal contenuto (non dall'estensione).
+#[must_use]
+pub fn detect_document_format(text: &str) -> Option<DocumentFormat> {
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('<') {
+        return Some(DocumentFormat::Xml);
+    }
+    if (trimmed.starts_with('{') || trimmed.starts_with('['))
+        && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
+    {
+        return Some(DocumentFormat::Json);
+    }
+    None
+}
+
+/// Pretty-print JSON con due spazi, conservando il newline finale.
+pub fn format_json(text: &str) -> Result<String, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|error| format!("JSON non valido: {error}"))?;
+    let mut out = serde_json::to_string_pretty(&value)
+        .map_err(|error| format!("JSON non serializzabile: {error}"))?;
+    if text.ends_with('\n') {
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// Pretty-print XML con due spazi: un token (tag, commento, testo) per riga.
+pub fn format_xml(text: &str) -> Result<String, String> {
+    if !text.trim_start().starts_with('<') {
+        return Err("XML non valido: manca il primo tag".to_string());
+    }
+    let mut out = String::new();
+    let mut depth: usize = 0;
+    let mut index = 0;
+    let bytes = text.as_bytes();
+    while index < bytes.len() {
+        let rest = &text[index..];
+        if rest.starts_with("<!--") {
+            let end = rest.find("-->").map_or(rest.len(), |at| at + 3);
+            push_xml_line(&mut out, depth, &rest[..end]);
+            index += end;
+        } else if rest.starts_with("<![CDATA[") {
+            let end = rest.find("]]>").map_or(rest.len(), |at| at + 3);
+            push_xml_line(&mut out, depth, &rest[..end]);
+            index += end;
+        } else if rest.starts_with("<?") {
+            let end = rest.find("?>").map_or(rest.len(), |at| at + 2);
+            push_xml_line(&mut out, depth, &rest[..end]);
+            index += end;
+        } else if rest.starts_with("<!") {
+            let end = rest.find('>').map_or(rest.len(), |at| at + 1);
+            push_xml_line(&mut out, depth, &rest[..end]);
+            index += end;
+        } else if rest.starts_with("</") {
+            let end = rest.find('>').map_or(rest.len(), |at| at + 1);
+            depth = depth.saturating_sub(1);
+            push_xml_line(&mut out, depth, &rest[..end]);
+            index += end;
+        } else if rest.starts_with('<') {
+            let end = xml_tag_end(rest);
+            let tag = &rest[..end];
+            push_xml_line(&mut out, depth, tag);
+            let name: String = tag
+                .trim_start_matches('<')
+                .chars()
+                .take_while(|c| !c.is_whitespace() && *c != '/' && *c != '>')
+                .collect();
+            let self_closing = tag.trim_end().ends_with("/>") || is_void_tag(&name);
+            if !self_closing {
+                depth += 1;
+            }
+            index += end;
+        } else {
+            let end = rest.find('<').unwrap_or(rest.len());
+            let content = rest[..end].trim();
+            if !content.is_empty() {
+                push_xml_line(&mut out, depth, content);
+            }
+            index += end;
+        }
+    }
+    Ok(out)
+}
+
+fn push_xml_line(out: &mut String, depth: usize, token: &str) {
+    out.push_str(&"  ".repeat(depth));
+    out.push_str(token);
+    out.push('\n');
+}
+
+fn xml_tag_end(rest: &str) -> usize {
+    let mut quote: Option<char> = None;
+    for (offset, c) in rest.char_indices() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == '>' => return offset + 1,
+            None => {}
+        }
+    }
+    rest.len()
+}
+
+fn is_void_tag(name: &str) -> bool {
+    matches!(
+        name,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    )
+}
+
+/// Sostituisce il documento attivo con la versione formattata.
+pub fn format_document(text: &str) -> Result<Edit, String> {
+    let format = detect_document_format(text).ok_or_else(|| {
+        "Formatta documento: supporta solo JSON e XML; per gli altri linguaggi usa il plugin di formattazione".to_string()
+    })?;
+    let formatted = match format {
+        DocumentFormat::Json => format_json(text)?,
+        DocumentFormat::Xml => format_xml(text)?,
+    };
+    if formatted == text {
+        return Err("Il documento è già formattato".to_string());
+    }
+    let len = formatted.len();
+    Ok(Edit {
+        start: 0,
+        end: text.len(),
+        text: formatted,
+        selection: (len, len),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1133,5 +1380,40 @@ mod tests {
     fn counts_words() {
         assert_eq!(word_count("ciao  mondo\nbello"), (3, 17, 2));
         assert_eq!(word_count(""), (0, 0, 0));
+    }
+
+    #[test]
+    fn smart_indent_follows_braces_and_latex_environments() {
+        let text = "if (x) {\ny();\n}\n";
+        let edit = smart_indent(text, (0, text.len()), "    ").unwrap();
+        assert_eq!(apply(text, &edit), "if (x) {\n    y();\n}\n");
+
+        let text = "\\begin{itemize}\n\\item a\n\\end{itemize}\n";
+        let edit = smart_indent(text, (0, text.len()), "  ").unwrap();
+        assert_eq!(
+            apply(text, &edit),
+            "\\begin{itemize}\n  \\item a\n\\end{itemize}\n"
+        );
+    }
+
+    #[test]
+    fn format_document_recognizes_json_and_xml() {
+        let json = "{\"b\":2,\"a\":[1,2]}";
+        let edit = format_document(json).unwrap();
+        assert_eq!(
+            apply(json, &edit),
+            "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": 2\n}"
+        );
+        assert_eq!(detect_document_format(json), Some(DocumentFormat::Json));
+
+        let xml = "<root><item a=\"1\">testo</item><br/></root>";
+        let edit = format_document(xml).unwrap();
+        assert_eq!(
+            apply(xml, &edit),
+            "<root>\n  <item a=\"1\">\n    testo\n  </item>\n  <br/>\n</root>\n"
+        );
+        assert_eq!(detect_document_format(xml), Some(DocumentFormat::Xml));
+        assert!(format_document("solo testo").is_err());
+        assert!(format_json("{non json").is_err());
     }
 }

@@ -115,6 +115,10 @@ pub const KEYS: &[KeySpec] = &[
     b("editor/fast_typing", true),
     b("editor/show_minimap", false),
     b("editor/vim_mode_enabled", false),
+    b("editor/smart_typography", false),
+    b("editor/paragraph_focus", false),
+    b("editor/follow_file", false),
+    s("editor/shortcut_overrides", "{}"),
     // theme
     s("theme/active", "Dark"),
     // file
@@ -136,6 +140,11 @@ pub const KEYS: &[KeySpec] = &[
     i("file/prefetch_budget_mb", 256),
     i("file/recent_max", 20),
     KeySpec { key: "file/recent_paths", kind: Kind::StringList, default: Default::EmptyList },
+    s("file/page_paper", "A4"),
+    i("file/page_margin_top", 20),
+    i("file/page_margin_bottom", 20),
+    i("file/page_margin_left", 25),
+    i("file/page_margin_right", 25),
     // file_browser, search
     b("file_browser/follow_active_file", true),
     b("search/auto_refresh_results", true),

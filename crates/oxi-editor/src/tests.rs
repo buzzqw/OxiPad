@@ -1,6 +1,6 @@
 //! Test puri (nessuna GPU): movimento, selezione, edit, undo/redo, scroll.
 
-use crate::{ByteOffset, Editor, Key, KeyInput, Message, Selection};
+use crate::{ByteOffset, Editor, HighlightMode, Key, KeyInput, Message, Selection};
 
 fn key(editor: &mut Editor, key: Key) -> bool {
     editor.handle(Message::Key(KeyInput::new(key)))
@@ -570,4 +570,73 @@ fn numeri_incrementali_su_tutti_i_cursori_e_undo() {
     // Con un solo cursore non fa nulla (come NotePadPQ).
     assert!(e.clear_extra_selections());
     assert!(!e.insert_incremental_numbers());
+}
+
+#[test]
+fn tipografia_intelligente_sostituisce_trattini_e_puntini() {
+    let mut e = Editor::from_text("");
+    e.set_smart_typography(true);
+    typed(&mut e, "--");
+    assert_eq!(e.text(), "–");
+
+    let mut e = Editor::from_text("");
+    e.set_smart_typography(true);
+    typed(&mut e, "---");
+    assert_eq!(e.text(), "—");
+
+    let mut e = Editor::from_text("");
+    e.set_smart_typography(true);
+    typed(&mut e, "...");
+    assert_eq!(e.text(), "…");
+
+    let mut e = Editor::from_text("");
+    e.set_smart_typography(true);
+    typed(&mut e, "\"ciao\"");
+    assert_eq!(e.text(), "“ciao”");
+
+    let mut e = Editor::from_text("");
+    e.set_smart_typography(true);
+    typed(&mut e, "l'uomo");
+    assert_eq!(e.text(), "l’uomo");
+}
+
+#[test]
+fn tipografia_intelligente_non_tocca_codice_e_latex() {
+    // Blocco di codice Markdown (quattro spazi) e LaTeX: testo invariato.
+    let mut e = Editor::from_text("    ");
+    e.set_smart_typography(true);
+    key(&mut e, Key::End);
+    typed(&mut e, "--");
+    assert_eq!(e.text(), "    --");
+
+    let mut e = Editor::from_text("");
+    e.set_highlight_mode(HighlightMode::Latex);
+    e.set_smart_typography(true);
+    typed(&mut e, "-- ...");
+    assert_eq!(e.text(), "-- ...");
+}
+
+#[test]
+fn paragrafo_del_cursore_si_ferma_alle_righe_vuote() {
+    let mut e = Editor::from_text("a\nb\n\nc\nd\n");
+    assert_eq!(e.paragraph_bounds(0), (0, 1));
+    assert_eq!(e.paragraph_bounds(2), (2, 2));
+    assert_eq!(e.paragraph_bounds(3), (3, 4));
+    e.set_selection(Selection::caret(at(3)));
+    assert_eq!(e.cursor_paragraph(), (0, 1));
+}
+
+#[test]
+fn folding_per_rientri_e_ambienti_latex() {
+    let mut e = Editor::from_text("a\n  b\n  c\nd\n\\begin{itemize}\n\\item x\n\\end{itemize}\n");
+    let regions = e.fold_regions();
+    assert!(regions.contains(&(0, 2)), "regioni: {regions:?}");
+    assert!(regions.contains(&(4, 6)), "regioni: {regions:?}");
+    assert!(!e.is_line_folded(0));
+    assert_eq!(e.fold_all(), 2);
+    assert!(e.is_line_folded(1));
+    assert!(e.is_line_folded(5));
+    e.unfold_all();
+    assert_eq!(e.folded_count(), 0);
+    assert!(!e.is_line_folded(1));
 }

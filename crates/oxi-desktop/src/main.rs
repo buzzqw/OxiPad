@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use iced::keyboard;
 use iced::keyboard::key::Named;
@@ -518,6 +518,10 @@ enum PromptKind {
     FindOpenDocuments,
     /// «BibTeX Wizard…»: valore del campo corrente di [`State::bib_wizard`].
     BibWizardField,
+    /// «Imposta pagina…»: formato;margini in mm.
+    PageSetup,
+    /// «Editor scorciatoie…»: chord per la voce scelta.
+    ShortcutChord,
 }
 
 /// Elenco di scelte di uno strumento (es. conversioni di testo).
@@ -526,6 +530,8 @@ struct Chooser {
     title: String,
     items: Vec<String>,
     kind: ChooserKind,
+    /// Dati associati alle voci (percorsi, azioni) quando servono.
+    data: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -538,6 +544,8 @@ enum ChooserKind {
     Symbols,
     ExternalTools,
     BuildProfile,
+    Recents,
+    Shortcuts,
 }
 
 /// Tasto registrato in una macro (seriale, per salvataggio su disco).
@@ -664,6 +672,11 @@ struct State {
     /// Macro: registrazione in corso e passi (ultima registrazione caricata).
     macro_recording: bool,
     macro_steps: Vec<MacroStep>,
+    /// Ultimo mtime/len visto per il follow file (per tab).
+    follow_mtimes: HashMap<TabId, (SystemTime, u64)>,
+    /// Voci modificabili dall'editor scorciatoie e bersaglio in corso.
+    shortcut_targets: Vec<(String, String)>,
+    shortcut_edit_target: Option<String>,
     /// Obiettivo di scrittura in parole (0 = nessuno).
     writing_goal: usize,
     replace_open: bool,
@@ -904,6 +917,9 @@ impl State {
             bib_wizard: None,
             macro_recording: false,
             macro_steps: Vec::new(),
+            follow_mtimes: HashMap::new(),
+            shortcut_targets: Vec::new(),
+            shortcut_edit_target: None,
             writing_goal: 0,
             replace_open: false,
             replace_text: String::new(),
@@ -2059,6 +2075,9 @@ impl State {
             auto_indent: self.settings.auto_indent(),
             auto_indent_paste: self.settings.auto_indent_paste(),
             auto_close: self.settings.auto_close(),
+            smart_typography: self.settings.smart_typography(),
+            paragraph_focus: self.settings.paragraph_focus(),
+            follow_file: self.settings.follow_file(),
             eol,
             bom,
             encoding,
@@ -2080,6 +2099,7 @@ impl State {
             build_on_file_change: self.settings.trigger_on_file_change(),
             unified_errors: self.settings.unified_errors(),
             recent: self.settings.recent_files(),
+            shortcut_overrides: self.settings.shortcut_overrides(),
             tabs,
             plugins,
         }
@@ -2416,6 +2436,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             if let Some(task) = project_files_changed(state) {
                 return task;
             }
+            follow_file_tick(state);
         }
         Msg::FileDropped(path) => {
             if path.is_dir() {
@@ -2732,6 +2753,41 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                         }
                     }
                 }
+                PromptKind::PageSetup => {
+                    let raw = prompt.value.trim();
+                    let (paper, rest) = raw.split_once(';').unwrap_or((raw, ""));
+                    let margins: Vec<i64> = rest
+                        .split([',', ';'])
+                        .filter_map(|part| part.trim().parse::<i64>().ok())
+                        .collect();
+                    if !paper.trim().is_empty() && margins.len() == 4 {
+                        let margins = [margins[0], margins[1], margins[2], margins[3]];
+                        state.settings.set_page_setup(paper, margins);
+                        state.status = format!(
+                            "Imposta pagina: {} · margini {} {} {} {} mm",
+                            paper, margins[0], margins[1], margins[2], margins[3]
+                        );
+                    } else {
+                        state.status =
+                            "Imposta pagina: usa «Formato;sup,inf,sin,des» (es. A4;20,20,25,25)"
+                                .to_string();
+                    }
+                }
+                PromptKind::ShortcutChord => {
+                    let Some(target) = state.shortcut_edit_target.take() else {
+                        return Task::none();
+                    };
+                    let chord = prompt.value.trim().to_string();
+                    if chord.is_empty() {
+                        state.settings.clear_shortcut_override(&target);
+                        state.status = format!("Scorciatoia predefinita ripristinata: {target}");
+                    } else if menu::Chord::parse(&chord).is_none() {
+                        state.status = format!("Scorciatoia non valida: {chord}");
+                    } else {
+                        state.settings.set_shortcut_override(&target, &chord);
+                        state.status = format!("Scorciatoia {chord} assegnata a {target}");
+                    }
+                }
             }
             state.set_editor_keyboard(state.prompt.is_none());
         }
@@ -2860,6 +2916,31 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                             ),
                         ));
                     }
+                }
+                ChooserKind::Recents => {
+                    let Some(path) = chooser.data.get(index) else {
+                        return Task::none();
+                    };
+                    let path = PathBuf::from(path);
+                    if path.is_file() {
+                        let events = state.model.apply(Command::OpenPaths(vec![path.clone()]));
+                        state.handle_events(events);
+                        state.status = format!("Ripristinato {}", path.display());
+                    } else {
+                        state.status = format!("{}: file non trovato", path.display());
+                    }
+                }
+                ChooserKind::Shortcuts => {
+                    let Some((path, shortcut)) = state.shortcut_targets.get(index).cloned() else {
+                        return Task::none();
+                    };
+                    state.shortcut_edit_target = Some(path.clone());
+                    state.prompt = Some(Prompt {
+                        title: "Editor scorciatoie".to_string(),
+                        hint: "Nuova scorciatoia (es. Ctrl+Alt+K; vuoto = predefinita)".to_string(),
+                        value: shortcut,
+                        kind: PromptKind::ShortcutChord,
+                    });
                 }
             }
             state.set_editor_keyboard(state.prompt.is_none());
@@ -5954,6 +6035,126 @@ fn active_path(state: &State) -> Option<PathBuf> {
         .and_then(|tab| tab.path.clone())
 }
 
+/// Costanti di aiuto (nessuna rete nei test).
+const OXI_RELEASES_URL: &str = "https://github.com/buzzqw/OxiPad/releases/latest";
+const PAYPAL_URL: &str = "https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=azanzani@gmail.com&item_name=Support+OxiPad+Project";
+
+/// Ricarica il documento attivo quando il file cambia (follow file, tail -f),
+/// conservando il cursore dove possibile.
+fn follow_file_tick(state: &mut State) {
+    if !state.settings.follow_file() {
+        return;
+    }
+    let Some(tab) = state.active() else {
+        return;
+    };
+    let Some(path) = active_path(state) else {
+        return;
+    };
+    let Ok(meta) = fs::metadata(&path) else {
+        return;
+    };
+    let stamp = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    let stamp = (stamp, meta.len());
+    match state.follow_mtimes.get(&tab) {
+        Some(previous) if *previous == stamp => return,
+        None => {
+            state.follow_mtimes.insert(tab, stamp);
+            return;
+        }
+        Some(_) => {}
+    }
+    let selection = state.documents.get(&tab).map(Editor::selection);
+    match Editor::open(&path) {
+        Ok(mut editor) => {
+            let settings = state.settings.clone();
+            settings.apply(&mut editor);
+            editor.set_keyboard_enabled(state.editor_keyboard);
+            if let Some(selection) = selection {
+                editor.set_selection(selection);
+            }
+            state
+                .doc_stats
+                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+            state.documents.insert(tab, editor);
+            state.model.apply(Command::SetModified {
+                tab,
+                modified: false,
+            });
+            state.follow_mtimes.insert(tab, stamp);
+            state.refresh_outline();
+            state.refresh_markdown();
+            state.status = format!("Segui file: ricaricato {}", path.display());
+        }
+        Err(error) => state.status = format!("{}: {error}", path.display()),
+    }
+}
+
+/// Stampa il documento con `lpr` su un file temporaneo. Nei test la stampa è
+/// simulata (`OXIPAD_NO_PRINT`) per non inviare nulla alla stampante.
+fn print_document(name: &str, text: &str) -> Result<String, String> {
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let path =
+        std::env::temp_dir().join(format!("oxipad-print-{}-{stamp}.txt", std::process::id()));
+    fs::write(&path, text).map_err(|error| format!("Stampa: {error}"))?;
+    if std::env::var_os("OXIPAD_NO_PRINT").is_some() {
+        let _ = fs::remove_file(&path);
+        return Ok(format!(
+            "Stampa simulata: {name} ({} righe, lpr non invocato nei test)",
+            text.lines().count()
+        ));
+    }
+    let result = std::process::Command::new("lpr").arg(&path).status();
+    let _ = fs::remove_file(&path);
+    match result {
+        Ok(status) if status.success() => Ok(format!("Stampa inviata: {name}")),
+        Ok(status) => Err(format!("Stampa: lpr è uscito con {status}")),
+        Err(error) => Err(format!(
+            "Stampa non disponibile: lpr non installato ({error})"
+        )),
+    }
+}
+
+/// Apre un URL con `xdg-open`; nei test registra solo l'URL.
+fn open_url(url: &str) -> String {
+    if std::env::var_os("OXIPAD_NO_OPEN").is_some() {
+        return format!("Collegamento: {url}");
+    }
+    match std::process::Command::new("xdg-open").arg(url).status() {
+        Ok(status) if status.success() => format!("Aperto nel browser: {url}"),
+        Ok(status) => format!("xdg-open è uscito con {status}: {url}"),
+        Err(error) => format!("Impossibile aprire il browser ({error}): {url}"),
+    }
+}
+
+fn manual_path() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(path) = std::env::var_os("OXIPAD_MANUAL") {
+        candidates.push(PathBuf::from(path));
+    }
+    candidates.push(PathBuf::from("docs/manuali/panoramica.md"));
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join("docs/manuali/panoramica.md"));
+        candidates.push(dir.join("../../docs/manuali/panoramica.md"));
+    }
+    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/manuali/panoramica.md"));
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+fn open_manual(state: &mut State) {
+    let Some(path) = manual_path() else {
+        state.status = "Manuale non trovato: docs/manuali/panoramica.md".to_string();
+        return;
+    };
+    let events = state.model.apply(Command::OpenPaths(vec![path.clone()]));
+    state.handle_events(events);
+    state.status = format!("Manuale: {}", path.display());
+}
+
 /// Testo selezionato nel documento attivo; se non c'è selezione, tutto il
 /// documento. Il booleano dice se c'era una selezione.
 fn current_text_or_selection(state: &State) -> (String, bool) {
@@ -6367,6 +6568,7 @@ fn choose_citation(state: &mut State) {
         title: "Scegli citazione".to_string(),
         items,
         kind: ChooserKind::Citation,
+        data: Vec::new(),
     });
     state.set_editor_keyboard(false);
 }
@@ -7379,6 +7581,39 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             });
             state.set_editor_keyboard(false);
         }
+        Action::SmartIndent => {
+            let unit = if state.settings.use_tabs() {
+                "\t".to_string()
+            } else {
+                " ".repeat(state.settings.tab_width())
+            };
+            let mut changed = false;
+            state.edit_with(|text, sel| {
+                let edit = textops::smart_indent(text, sel, &unit);
+                changed = edit.is_some();
+                edit
+            });
+            state.status = if changed {
+                "Rientro intelligente applicato".to_string()
+            } else {
+                "Rientro intelligente: nessuna modifica".to_string()
+            };
+        }
+        Action::FormatDocument => {
+            let mut message = String::new();
+            state.edit_with(|text, _| match textops::format_document(text) {
+                Ok(edit) => Some(edit),
+                Err(error) => {
+                    message = error;
+                    None
+                }
+            });
+            if !message.is_empty() {
+                state.status = message;
+            } else {
+                state.status = "Documento formattato".to_string();
+            }
+        }
         Action::WrapEnvironment => {
             state.prompt = Some(Prompt {
                 title: "Avvolgi in ambiente".to_string(),
@@ -7594,6 +7829,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 title: "BibTeX Wizard".to_string(),
                 items,
                 kind: ChooserKind::BibWizard,
+                data: Vec::new(),
             });
             state.set_editor_keyboard(false);
         }
@@ -7638,6 +7874,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 title: "Assistente LaTeX".to_string(),
                 items,
                 kind: ChooserKind::LatexWizard,
+                data: Vec::new(),
             });
             state.set_editor_keyboard(false);
         }
@@ -7650,6 +7887,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 title: "Palette simboli LaTeX".to_string(),
                 items,
                 kind: ChooserKind::Symbols,
+                data: Vec::new(),
             });
             state.set_editor_keyboard(false);
         }
@@ -7694,6 +7932,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 title: "Strumenti LaTeX esterni".to_string(),
                 items,
                 kind: ChooserKind::ExternalTools,
+                data: Vec::new(),
             });
             state.set_editor_keyboard(false);
         }
@@ -7753,6 +7992,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 title: "Sessioni nominate".to_string(),
                 items,
                 kind: ChooserKind::Sessions,
+                data: Vec::new(),
             });
             state.set_editor_keyboard(false);
         }
@@ -7819,6 +8059,28 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                     .map(|(label, _)| (*label).to_string())
                     .collect(),
                 kind: ChooserKind::TextConvert,
+                data: Vec::new(),
+            });
+            state.set_editor_keyboard(false);
+        }
+        Action::ToolsShortcutEditor => {
+            let menus = state.menus();
+            let mut targets = Vec::new();
+            let mut items = Vec::new();
+            for (path, entry) in menu::leaves(&menus) {
+                if let Entry::Item { shortcut, .. } = entry
+                    && !shortcut.is_empty()
+                {
+                    items.push(format!("{shortcut:<18} {path}"));
+                    targets.push((path, shortcut.to_string()));
+                }
+            }
+            state.shortcut_targets = targets;
+            state.chooser = Some(Chooser {
+                title: "Editor scorciatoie: scegli la voce".to_string(),
+                items,
+                kind: ChooserKind::Shortcuts,
+                data: Vec::new(),
             });
             state.set_editor_keyboard(false);
         }
@@ -8060,6 +8322,48 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 if value { "attiva" } else { "disattiva" }
             );
         }
+        Action::ToggleSmartTypography => {
+            let value = state.settings.toggle_smart_typography();
+            state.apply_settings();
+            state.status = format!(
+                "Tipografia intelligente: {}",
+                if value { "attiva" } else { "disattiva" }
+            );
+        }
+        Action::ToggleParagraphFocus => {
+            let value = state.settings.toggle_paragraph_focus();
+            state.apply_settings();
+            state.status = format!(
+                "Focus paragrafo: {}",
+                if value { "attivo" } else { "disattivo" }
+            );
+        }
+        Action::ToggleFollowFile => {
+            let value = state.settings.toggle_follow_file();
+            state.follow_mtimes.clear();
+            if value {
+                if let Some(tab) = state.active()
+                    && let Some(path) = active_path(state)
+                    && let Ok(meta) = fs::metadata(&path)
+                {
+                    let stamp = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                    state.follow_mtimes.insert(tab, (stamp, meta.len()));
+                }
+                state.status = "Segui file attivo: ricarica quando il file cambia".to_string();
+            } else {
+                state.status = "Segui file disattivato".to_string();
+            }
+        }
+        Action::FoldAll => {
+            let count = state.active_editor_mut().map_or(0, Editor::fold_all);
+            state.status = format!("Piegati {count} blocchi");
+        }
+        Action::UnfoldAll => {
+            if let Some(editor) = state.active_editor_mut() {
+                editor.unfold_all();
+            }
+            state.status = "Blocchi espansi".to_string();
+        }
         Action::SetEncoding(choice) => {
             let Some(tab) = state.active() else {
                 return Task::none();
@@ -8263,6 +8567,51 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.build_output.clear();
             state.status = "Indicatori di errore rimossi".to_string();
         }
+        Action::PageSetup => {
+            let (paper, margins) = state.settings.page_setup();
+            state.prompt = Some(Prompt {
+                title: "Imposta pagina".to_string(),
+                hint: "Formato;margini sup,inf,sin,des in mm (es. A4;20,20,25,25)".to_string(),
+                value: format!(
+                    "{paper};{},{},{},{}",
+                    margins[0], margins[1], margins[2], margins[3]
+                ),
+                kind: PromptKind::PageSetup,
+            });
+            state.set_editor_keyboard(false);
+        }
+        Action::Print => {
+            let name = active_name(state);
+            let body = state
+                .active_editor()
+                .map(|editor| editor.text().to_string());
+            match body {
+                Some(text) => match print_document(&name, &text) {
+                    Ok(note) => state.status = note,
+                    Err(error) => state.status = error,
+                },
+                None => state.status = "Nessun documento da stampare".to_string(),
+            }
+        }
+        Action::RestoreRecentPick => {
+            let items: Vec<String> = state
+                .settings
+                .recent_files()
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect();
+            if items.is_empty() {
+                state.status = "Nessun file recente".to_string();
+            } else {
+                state.chooser = Some(Chooser {
+                    title: "Ripristina file recente".to_string(),
+                    data: items.clone(),
+                    items,
+                    kind: ChooserKind::Recents,
+                });
+                state.set_editor_keyboard(false);
+            }
+        }
         Action::PrintPreview => {
             state.panels.right_open = true;
             state.refresh_markdown();
@@ -8305,6 +8654,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 title: "Profili di compilazione".to_string(),
                 items,
                 kind: ChooserKind::BuildProfile,
+                data: Vec::new(),
             });
             state.set_editor_keyboard(false);
             state.status = "Scegli un profilo di compilazione".to_string();
@@ -8438,6 +8788,21 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
             body.push_str("\nCon un menu aperto: ↑ ↓ per scegliere, → ← per sottomenu e menu vicini, Invio per eseguire, Esc per chiudere. F10 apre la barra dei menu.");
             state.info = Some(("Scorciatoie da tastiera".to_string(), body));
+        }
+        Action::Manual => open_manual(state),
+        Action::CheckUpdates => {
+            state.info = Some((
+                "Controlla aggiornamenti".to_string(),
+                format!(
+                    "OxiPad {versione}\n\nQuesto è l'aggiornamento disponibile online:\n{URL}\n\nNessuna connessione è stata aperta: apri il collegamento nel browser.",
+                    versione = env!("CARGO_PKG_VERSION"),
+                    URL = OXI_RELEASES_URL,
+                ),
+            ));
+        }
+        Action::SupportProject => {
+            let status = open_url(PAYPAL_URL);
+            state.status = status;
         }
         Action::About => {
             state.info = Some((
@@ -9027,7 +9392,7 @@ fn confirm_overlay() -> Element<'static, Msg> {
 
 /// Voci della palette: `(percorso, azione, scorciatoia)`. Solo voci attive;
 /// il filtro richiede tutte le parole della ricerca, in qualsiasi ordine.
-fn filtered_actions(state: &State) -> Vec<(String, Action, &'static str)> {
+fn filtered_actions(state: &State) -> Vec<(String, Action, String)> {
     let query = state.palette_query.to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
     let menus = state.menus();
@@ -9044,7 +9409,7 @@ fn filtered_actions(state: &State) -> Vec<(String, Action, &'static str)> {
                 words
                     .iter()
                     .all(|word| haystack.contains(word))
-                    .then(|| (path, action.clone(), *shortcut))
+                    .then(|| (path, action.clone(), shortcut.to_string()))
             }
             _ => None,
         })
@@ -9076,7 +9441,7 @@ fn palette_overlay(state: &State) -> Element<'_, Msg> {
         let row = row![
             text(path.clone()).size(13).color(fg),
             Space::new().width(Length::Fill),
-            text(*shortcut)
+            text(shortcut.clone())
                 .size(12)
                 .color(if selected && dark { fg } else { c.text_dim }),
         ]

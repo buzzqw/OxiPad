@@ -128,6 +128,9 @@ fn isolate_network() {
             std::env::set_var("OXIPAD_LANGUAGETOOL_URL", "http://127.0.0.1:9/v2/check");
             std::env::set_var("OXIPAD_WIKIPEDIA_API", "http://127.0.0.1:9/w/api.php");
             std::env::set_var("OXIPAD_FTP_URL", "ftp://127.0.0.1:9/");
+            // Stampa e browser non devono uscire dalla macchina nei test.
+            std::env::set_var("OXIPAD_NO_PRINT", "1");
+            std::env::set_var("OXIPAD_NO_OPEN", "1");
         }
     });
 }
@@ -773,6 +776,31 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
                 }
             }
         }
+        Action::SmartIndent => {
+            set_text(state, "if (x) {\ny();\n}\n");
+            select_all(state);
+        }
+        Action::FormatDocument => {
+            set_text(state, "{\"b\":2,\"a\":[1,2]}");
+            select_all(state);
+        }
+        Action::FoldAll => {
+            set_text(
+                state,
+                "a\n  b\n  c\nd\n\\begin{itemize}\n\\item x\n\\end{itemize}\n",
+            );
+            select(state, 0, 0);
+        }
+        Action::UnfoldAll => {
+            set_text(
+                state,
+                "a\n  b\n  c\nd\n\\begin{itemize}\n\\item x\n\\end{itemize}\n",
+            );
+            select(state, 0, 0);
+            if let Some(editor) = state.active_editor_mut() {
+                editor.fold_all();
+            }
+        }
         _ => {}
     }
 }
@@ -1223,6 +1251,32 @@ fn check(
             ensure!(text(state) == "uryyb", "ROT13 errato: {:?}", text(state));
             ensure!(undo_once(state) == "hello", "non annullabile in un passo");
         }
+        Action::ToolsShortcutEditor => {
+            ensure!(state.chooser.is_some(), "editor scorciatoie non aperto");
+            let _ = update(state, Msg::ChooserPick(0));
+            ensure!(state.chooser.is_none(), "elenco non chiuso");
+            let target = state
+                .shortcut_edit_target
+                .clone()
+                .ok_or("voce della scorciatoia non scelta")?;
+            ensure!(state.prompt.is_some(), "richiesta chord non aperta");
+            let _ = update(state, Msg::PromptInput("Ctrl+Alt+9".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            let overrides = state.settings.shortcut_overrides();
+            ensure!(
+                overrides.get(&target).map(String::as_str) == Some("Ctrl+Alt+9"),
+                "scorciatoia non salvata per {target}: {overrides:?}"
+            );
+            let menus = state.menus();
+            let entry = find_entry(&menus, &target).ok_or("voce non trovata")?;
+            let Entry::Item { shortcut, .. } = entry else {
+                return Err("voce non è un comando".to_string());
+            };
+            ensure!(
+                shortcut.as_ref() == "Ctrl+Alt+9",
+                "menu non aggiornato: {shortcut}"
+            );
+        }
         Action::ToolsReloadConfig => {
             ensure!(
                 state.status.contains("Configurazione ricaricata"),
@@ -1312,6 +1366,44 @@ fn check(
         }
         Action::PrintPreview => {
             ensure!(state.panels.right_open, "anteprima non aperta");
+        }
+        Action::PageSetup => {
+            ensure!(state.prompt.is_some(), "imposta pagina non aperto");
+            let _ = update(state, Msg::PromptInput("A5;10,10,15,15".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            ensure!(state.prompt.is_none(), "richiesta non chiusa");
+            let (paper, margins) = state.settings.page_setup();
+            ensure!(
+                paper == "A5" && margins == [10, 10, 15, 15],
+                "impostazione non salvata: {paper} {margins:?}"
+            );
+            ensure!(
+                state.status.contains("A5"),
+                "esito non mostrato: {:?}",
+                state.status
+            );
+        }
+        Action::Print => {
+            ensure!(
+                state.status.contains("Stampa"),
+                "stampa non eseguita: {:?}",
+                state.status
+            );
+        }
+        Action::RestoreRecentPick => {
+            ensure!(state.chooser.is_some(), "elenco recenti non aperto");
+            let expected = state
+                .settings
+                .recent_files()
+                .first()
+                .cloned()
+                .ok_or("nessun recente")?;
+            let _ = update(state, Msg::ChooserPick(0));
+            ensure!(state.chooser.is_none(), "elenco non chiuso");
+            ensure!(
+                state.active() == tab_of(state, &expected),
+                "file recente non aperto"
+            );
         }
         Action::ExportAs => {
             let exported = fs::read_to_string(env.file("esportato.txt")).unwrap_or_default();
@@ -1484,6 +1576,23 @@ fn check(
             ensure!(
                 undo_once(state) == "uno due tre quattro cinque sei sette otto\n",
                 "non annullabile in un passo"
+            );
+        }
+        Action::SmartIndent => {
+            ensure!(
+                now == "if (x) {\n    y();\n}\n",
+                "rientro intelligente: {now:?}"
+            );
+            ensure!(undo_once(state) == "if (x) {\ny();\n}\n", "non annullabile");
+        }
+        Action::FormatDocument => {
+            ensure!(
+                now == "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": 2\n}",
+                "JSON formattato: {now:?}"
+            );
+            ensure!(
+                undo_once(state) == "{\"b\":2,\"a\":[1,2]}",
+                "non annullabile"
             );
         }
         Action::InsertDateTime => {
@@ -2007,6 +2116,58 @@ fn check(
                 "chiusura automatica invariata"
             );
         }
+        Action::ToggleSmartTypography => {
+            ensure!(state.settings.smart_typography(), "impostazione non attiva");
+            ensure!(
+                state.active_editor().is_some_and(Editor::smart_typography),
+                "editor non aggiornato"
+            );
+        }
+        Action::ToggleParagraphFocus => {
+            ensure!(state.settings.paragraph_focus(), "impostazione non attiva");
+            ensure!(
+                state.active_editor().is_some_and(Editor::paragraph_focus),
+                "editor non aggiornato"
+            );
+        }
+        Action::ToggleFollowFile => {
+            ensure!(state.settings.follow_file(), "follow file non attivo");
+            let tab = state.active().ok_or("nessun documento")?;
+            ensure!(
+                state.follow_mtimes.contains_key(&tab),
+                "mtime non registrato"
+            );
+            // Il file cambia sul disco: il Tick deve ricaricarlo e tenere il cursore.
+            let grown = format!("{TEX}nuova riga\n");
+            fs::write(env.file("doc.tex"), &grown).unwrap();
+            select(state, 4, 4);
+            let _ = update(state, Msg::Tick);
+            ensure!(
+                text(state) == grown,
+                "file non ricaricato: {:?}",
+                text(state)
+            );
+            ensure!(
+                selection(state) == (4, 4),
+                "cursore perso: {:?}",
+                selection(state)
+            );
+            ensure!(
+                state.status.contains("Segui file"),
+                "esito non mostrato: {:?}",
+                state.status
+            );
+        }
+        Action::FoldAll => {
+            let folded = state.active_editor().map_or(0, Editor::folded_count);
+            ensure!(folded >= 2, "blocchi piegati: {folded}");
+        }
+        Action::UnfoldAll => {
+            ensure!(
+                state.active_editor().is_some_and(|e| e.folded_count() == 0),
+                "blocchi ancora piegati"
+            );
+        }
         Action::SetLineEnding(choice) => {
             let now = text(state);
             let ok = match choice {
@@ -2359,6 +2520,31 @@ fn check(
                 "elenco incompleto"
             );
         }
+        Action::Manual => {
+            ensure!(active_path(state).is_some(), "manual non aperto");
+            let path = active_path(state).unwrap_or_default();
+            ensure!(
+                path.file_name().is_some_and(|name| name == "panoramica.md"),
+                "aperto {:?}",
+                path
+            );
+        }
+        Action::CheckUpdates => {
+            let (title, body) = state.info.clone().ok_or("nessun riquadro")?;
+            ensure!(title.contains("aggiornamenti"), "{title}");
+            ensure!(
+                body.contains(env!("CARGO_PKG_VERSION"))
+                    && body.contains("github.com/buzzqw/OxiPad"),
+                "versione o URL mancanti: {body}"
+            );
+        }
+        Action::SupportProject => {
+            ensure!(
+                state.status.contains("paypal.com"),
+                "URL PayPal non mostrato: {:?}",
+                state.status
+            );
+        }
         Action::About => {
             let (title, _) = state.info.clone().ok_or("nessun riquadro")?;
             ensure!(title.contains("OxiPad"), "{title}");
@@ -2406,6 +2592,8 @@ fn missing_tool(action: &Action) -> Option<&'static str> {
         Action::RunAux(latex_tools::AuxTool::MakeIndex) => &["makeindex"],
         Action::RunAux(latex_tools::AuxTool::MakeGlossaries) => &["makeglossaries"],
         Action::RunAux(latex_tools::AuxTool::Nomencl) => &["nomencl"],
+        Action::Print => &["lpr"],
+        Action::SupportProject => &["xdg-open"],
         Action::Plugin(plugin, command) => match (plugin.as_str(), command.as_str()) {
             ("oxipad.git", _) => &["git"],
             ("oxipad.formatter", "rustfmt") => &["rustfmt"],
@@ -2770,7 +2958,7 @@ fn dropped_files_open() {
 
 /// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
 /// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
-const PARITY_OK_MIN: usize = 403;
+const PARITY_OK_MIN: usize = 417;
 
 fn notepadpq_leaves() -> Vec<String> {
     fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {
