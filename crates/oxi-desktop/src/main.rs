@@ -155,6 +155,8 @@ struct MarkdownCache {
     items: Vec<markdown::Item>,
 }
 
+type PdfRender = Result<(image::Handle, (u64, u64, u64), usize, usize, f32), String>;
+
 struct PdfPreview {
     stamp: (u64, u64, u64),
     page: usize,
