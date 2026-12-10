@@ -66,10 +66,46 @@
   "f <- function(x, y = 1) {\n  z <- x + y\n  `nome strano`(z)\n  return(z)\n}\n# commento\n"
  ],
  "rst": [
-  "Titolo\n======\n\nUn paragrafo con *enfasi* e un `link <https://example.org>`_.\n\n- primo\n- secondo\n\n.. code-block:: python\n\n   def saluta():\n       return \"ciao\"\n"
+  "Titolo\n======\n\nSottotitolo\n-----------\n\nUn paragrafo con *enfasi*, **forte**, ``codice`` e un `link <https://example.org>`_.\n\n- primo\n- secondo\n\n1. uno\n2. due\n\n.. code-block:: python\n\n   def saluta():\n       return \"ciao\"\n",
+  "=========\nTitolo\n=========\n\n.. _etichetta:\n\nTesto con :ref:`ruolo` e :math:`a+b`.\n\n.. note::\n\n   Una nota.\n\n.. |sost| replace:: sostituzione\n\nRiferimento a |sost| e a [1]_.\n\n.. [1] Nota a piè.\n\n:campo: valore\n",
+  "Definizione\n   testo indentato\n   continua\n\n| riga uno\n| riga due\n\n::\n\n   blocco letterale\n   seconda riga\n\n.. commento\n   continuato\n",
+  ".. code:: python\n\n   import os\n\n   def f(x):\n       return os.path.join(x, \"y\")\n\n.. sourcecode:: ruby\n\n   class Punto\n     def initialize(x)\n       @x = x\n     end\n   end\n\n.. code-block:: yaml\n\n   chiave: valore\n   lista:\n     - uno\n\n.. code-block:: go\n\n   package main\n\n   func main() {}\n\n.. code-block:: cpp\n\n   #include <iostream>\n   int main() { return 0; }\n\n.. code-block:: nonesiste\n\n   testo qualsiasi\n",
+  ".. code-block:: ruby\n\n   x = <<~EOS\n     ciao #{nome}\n   EOS\n\n.. code:: yaml\n\n   blocco: |\n     riga\n\n.. code:: python\n\n   a = [x for x in range(3)]\n",
+  ".. rubric:: Titolo\n\n.. image:: immagine.png\n   :alt: testo\n   :width: 100px\n\n.. warning::\n\n   Attenzione **forte**.\n\n.. code::\n\n   senza linguaggio\n\n.. code-block:: text\n\n   solo testo\n",
+  ".. code:: html\n\n   <html><body><p id=\"x\">ciao</p></body></html>\n\n.. code:: css\n\n   body { color: red; }\n\n.. code:: javascript\n\n   const x = 1;\n\n.. code:: json\n\n   {\"a\": [1, 2, 3]}\n",
+  ".. code-block:: ruby\n\n   x = <<~EOS\n     corpo #{x}\n   EOS\n\n.. code-block:: yaml\n\n   a: |\n     blocco\n   b: [1, 2]\n\n.. code-block:: non-esiste\n\n   testo\n   qualsiasi\n",
+  ".. list-table:: Tabella\n   :header-rows: 1\n\n   * - A\n     - B\n   * - 1\n     - 2\n\n.. math::\n\n   a^2 + b^2 = c^2\n\n.. parsed-literal::\n\n   **testo**\n",
+  "Paragraph with ``literal\ncontinues`` and `ref`_ and `target <https://x>`__.\n\n.. _ref:\n\nParagraph.\n\n.. [CIT] Citation\n"
  ],
  "ruby": [
-  "class Punto\n  attr_reader :x\n  def initialize(x)\n    @x = x\n  end\n  def testo\n    \"valore #{@x}\"\n  end\nend\n\n# commento\ns = :simbolo\n"
+  "s = <<~EOS\n  ciao #{nome}\n  seconda\nEOS\nputs s\n",
+  "a = <<-TXT\n  riga\n  TXT\nb = <<~'RAW'\n  raw #{no}\nRAW\n",
+  "x = <<\"DOPPIO\"\ndoppio #{x}\nDOPPIO\ny = <<`CMD`\nls -la\nCMD\nz = <<'SINGOLO'\nsingolo #{x}\nSINGOLO\n",
+  "foo(<<A, <<B)\nprimo\nA\nsecondo\nB\n",
+  "a = <<OUTER\nouter\n#{ <<INNER }\ninner\nINNER\nfine\nOUTER\nb = 1\n",
+  "x = <<MAI\nsenza fine\n",
+  "a = %w[uno due tre]\nb = %W(uno #{x})\nc = %i[simbolo altro]\nd = %q{senza #{interp}}\ne = %Q{con #{interp}}\nf = %x(echo ciao)\ng = %r{a+b}im\nh = %{semplice}\ni = %Q|pipe|\nj = %W<spazi e tab>\n",
+  "re = /uno\ndue/mx\nif x =~ /tre/\n  y = :ok\nend\nr = \"str\".match(/quattro/i)\nz = /cinque/ unless w\n",
+  "a = \"doppio #{1 + 2} #@ivar #@@cvar #$glob \\n \\x41 \\101\"\nb = 'singolo #{no} \\' \\n'\nc = `comando #{x}`\nd = :\"simbolo #{x}\"\ne = :simbolo\nf = :@ivar\ng = :[]\nh = :==\ni = :\"con spazio\"\n",
+  "module A::B\n  class << self\n    def self.metodo(x)\n      x\n    end\n    def []=(chiave, valore)\n      @h[chiave] = valore\n    end\n    def operatore\n      self\n    end\n  end\nend\n",
+  "def initialize(x = 0, *rest, **opts, &block)\n  super\n  yield x if block_given?\nend\ndef saluta!(nome); \"Ciao #{nome}!\"; end\ndef valido?; true; end\n",
+  "n1 = 42\nn2 = 0x1f\nn3 = 0b1010\nn4 = 0o17\nn5 = 1_000_000\nn6 = 3.14e-2\nn7 = 0_7\nn8 = 077\nn9 = 1..2\nn10 = 1...3\n",
+  "#!/usr/bin/env ruby\n# commento di riga\n=begin\ncommento\nmultiriga\n=end\nx = 1 # nota\n__END__\ndati grezzi\nancora\n",
+  "a = ?a\nb = ?\\n\nc = ?\\x41\nd = ?\\101\ne = ?\\C-a\nf = ?\\M-a\ng = \"a\\nb\\tc\\e\"\n",
+  "x = % {} if true\ny = foo %{bar}\nz = ( %|pipe| )\nw = +%Q{piuma}\n",
+  "nome = \"José\"\ncittà = 'Zürich'\nnumero = 42\nclasse = Città\ndef ciao(nome)\n  \"Ciao #{nome}\"\nend\n",
+  "$g = 1\n$! = nil\n$~ = nil\n$-w = true\n@x = 2\n@@y = 3\nCONST = 4\nputs __FILE__\nputs __LINE__\n",
+  ":foo == :bar ? :baz : :qux\nx = :symbol?\ny = :symbol!\nz = :[]\nw = :<<\nv = :`backtick`\n",
+  "x = \"stringa\nmultilinea #{1 + 2}\nfine\"\ny = 'singola\nmultilinea'\nz = `comando\nmultilinea`\n",
+  "a = 1 << 2\nb = 1<<3\nfoo(<<E, 1)\ncorpo\nE\nx = \"non <<E\"\ny = a << b\n",
+  "a = <<~EOS\n    corpo indentato\n\n  riga vuota sopra\n  EOS\nb = <<-FINE\n  con spazi   \n  FINE\n",
+  "a = <<EOS\ncorpo\n   EOS   \ndopo\nEOS\nb = 1\n",
+  "r = %r{(a|b)+}i\ns = %r![a-z]!\nt = %r<\\w+>\nu = %r|pipe|\nv = %r{a#{b}c}x\n",
+  "case x\nwhen /uno/ then 1\nwhen /due/i then 2\nend\ny = x.sub(/a/, \"b\")\nz = x.gsub(/c/) { |m| m }\nw = x.scan(/d/)\nv = x.index(/e/)\n",
+  "def ==(other)\n  true\nend\ndef `(cmd)\n  cmd\nend\ndef [](i)\n  i\nend\ndef +(other)\n  other\nend\nclass << self\n  def nuovo; new; end\nend\n",
+  "x = \"a\\#{non} #{sì} fine\"\ny = \"tab\\tnewline\\nreturn\\r\"\nz = \"\\u00e8 \\x41 \\101\"\nw = \"\\\\\" + \"a\"\n",
+  "=begin non inizio\ntesto\n=end\nx = 1\n=begin\nblocco\n=end\n__END__\ncontenuto\n",
+  "x = ?a\ny = ?( \nz = ?\\s\nw = ?é\n"
  ],
  "rust": [
   "use std::fmt;\n\n#[derive(Debug)]\nstruct Punto { x: i32, y: i32 }\n\nfn main() {\n    let s = r#\"raw \"string\"\"#;\n    let c = 'a';\n    println!(\"{s} {c} {}\", 1.5); // nota\n}\n"
@@ -93,6 +129,29 @@
   "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- commento -->\n<catalogo xmlns=\"urn:demo\">\n  <libro id=\"1\" attivo=\"true\">\n    <titolo>OxiPad</titolo>\n    <descrizione><![CDATA[a < b && c > d]]></descrizione>\n  </libro>\n</catalogo>\n"
  ],
  "yaml": [
-  "# commento\nversione: 2\nservizi:\n  web:\n    image: \"demo:latest\"\n    ports:\n      - 8080:80\n    ambiente: &base\n      DEBUG: true\n  worker:\n    <<: *base\n    comando: |\n      echo ciao\n      exit 0\n"
+  "%YAML 1.2\n%TAG !yaml! tag:yaml.org,2002:\n---\nchiave: valore\n...\n",
+  "lista:\n  - uno\n  - due\n  - tre\nmappa:\n  a: 1\n  b:\n    c: 2\n  d: 3\n",
+  "flow: [1, 2, 3, {a: b, c: [x, y]}]\n'altro': {chiave: \"valore\", numero: 42}\n",
+  "literal: |\n  riga uno\n  riga due\n\nfolded: >\n  parola uno\n  parola due\n\n  paragrafo\n\nkeep: |+\n  tieni\n\nstrip: |-\n  togli\n\nindent: |2\n    quattro spazi\n  due\n",
+  "single: 'testo ''citato'' e # non commento'\ndouble: \"testo \\\"citato\\\" \\n \\x41 \\u0041\"\nmultiline: \"prima\n  seconda\"\nsinglemulti: 'prima\n  seconda'\n",
+  "base: &ancora\n  nome: valore\n  lista: [1, 2]\nalias1: *ancora\ntag: !!str 42\ntag2: !<tag:example.org,2002:foo> bar\nlocal: !custom x\nhandle: !yaml!foo x\n",
+  "plain: una frase\n  continuata su più righe\n  e ancora\nnext: valore\nflowplain: [una\n  frase, due]\n",
+  "? chiave complessa\n: valore\n? [a, b]\n: {c: d}\n",
+  "a:\n  b:\n    c: 1\n  d: 2\ne:\n  f: 3\ng: 4\n",
+  "# commento\n--- \n# altro\na: 1   # inline\n...\n# fine\n",
+  "testo: |\n  tab\tinterna\n  unicode: città\n",
+  "- nome: uno\n  valore: 1\n- nome: due\n  valore: 2\n",
+  "a: |+\n  testo\n\nb: >-\n  piegato\n  ancora\n\nc: |2-\n    esplicito\n",
+  "lista:\n  - nome: uno\n    valore: |\n      contenuto\n      secondo\n  - nome: due\n    valore: >\n      piegato\n",
+  "a:\n  b:\n    c:\n      d: 1\n    e: 2\n  f: 3\ng: 4\n",
+  "flow: {a: [1, 2, {b: c}], d: \"e\", f: 'g'}\ncommento: [1, # nota\n  2, 3]\n",
+  "chiave: valore\n  continuazione plain\n  altra\nfine: sì\n",
+  "%YAML 1.1\n%TAG !e! tag:example.com,2000:\n--- !e!foo\na: 1\n--- \nb: 2\n...\n",
+  "\"singola ''doppia'''\": valore\n\"doppia \\\"escape\\\"\": valore\nmixed: \"a\" 'b'\n",
+  "a: | \n  inizio\n\n  dopo vuoto\nb: |-\n  fine\n",
+  "a:\n  - b\n  - c\n  - d:\n      e: f\n",
+  "a:     # solo commento\nb: 1    # inline\n\n# separatore\nc: |-\n  x\n",
+  "? |\n  chiave\n: valore\n",
+  "testo: >\n  prima riga\n    riga più indentata\n  ultima\n"
  ]
 }

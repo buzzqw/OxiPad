@@ -100,9 +100,10 @@ fn classify_with(pattern: &str, exact_boundaries: bool) -> Result<Classification
                         // matches `\p{M}`.  Spell the Python set out.
                         'w' => out.push_str(r"\p{L}\p{N}_"),
                         's' => out.push_str(r"\t\n\x0b\f\r\x1c-\x1f \x85\p{Z}"),
-                        'W' | 'S' => {
-                            return Err(unsupported("negated class inside a character class"));
-                        }
+                        // A negated set inside a class is a union: Rust's
+                        // nested classes express it directly.
+                        'W' => out.push_str(r"[^\p{L}\p{N}_]"),
+                        'S' => out.push_str(r"[^\t\n\x0b\f\r\x1c-\x1f \x85\p{Z}]"),
                         _ => {
                             out.push('\\');
                             out.push(next);
@@ -515,6 +516,40 @@ impl CompiledRegex {
         Ok(())
     }
 
+    /// First match at or after `pos`, with byte spans.  Python's
+    /// `re.match(text, pos)` sees the text before `pos` in lookarounds, which
+    /// is why the lexer matches the whole prefix and rejects a later start.
+    pub fn find_at(&self, text: &str, pos: usize) -> Result<Option<(usize, usize)>, RegexError> {
+        match &self.compiled {
+            Compiled::Linear(re) => Ok(re.find_at(text, pos).map(|m| (m.start(), m.end()))),
+            Compiled::Fancy(re) => re
+                .find_from_pos(text, pos)
+                .map(|found| found.map(|m| (m.start(), m.end())))
+                .map_err(|e| RegexError::Invalid(e.to_string())),
+        }
+    }
+
+    /// Captures for the first match at or after `pos`, with byte spans.
+    pub fn captures_at(&self, text: &str, pos: usize) -> Result<Option<CaptureSpans>, RegexError> {
+        match &self.compiled {
+            Compiled::Linear(re) => Ok(re.captures_at(text, pos).map(|caps| {
+                (0..caps.len())
+                    .map(|index| caps.get(index).map(|found| (found.start(), found.end())))
+                    .collect::<Vec<_>>()
+            })),
+            Compiled::Fancy(re) => re
+                .captures_from_pos(text, pos)
+                .map(|found| {
+                    found.map(|caps| {
+                        (0..caps.len())
+                            .map(|index| caps.get(index).map(|found| (found.start(), found.end())))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .map_err(|e| RegexError::Invalid(e.to_string())),
+        }
+    }
+
     /// Captures for the first match, with byte spans; `None` for groups that
     /// did not participate.
     pub fn captures(&self, text: &str) -> Result<Option<CaptureSpans>, RegexError> {
@@ -757,6 +792,21 @@ mod tests {
                 "{pattern}"
             );
         }
+    }
+
+    #[test]
+    fn negated_sets_inside_a_class_are_unions() {
+        // Ruby uses `[\W_]` as a delimiter set and YAML `[\S\t ]`; Python
+        // allows negated shorthands inside a class, Rust needs a nested one.
+        let word = CompiledRegex::new(r"[\W_]", flags()).unwrap();
+        assert!(word.is_match("_").unwrap());
+        assert!(word.is_match("-").unwrap());
+        assert!(!word.is_match("a").unwrap());
+        let space = CompiledRegex::new(r"[\S\t ]", flags()).unwrap();
+        assert!(space.is_match("\t").unwrap());
+        assert!(space.is_match(" ").unwrap());
+        assert!(space.is_match("x").unwrap());
+        assert!(!space.is_match("\n").unwrap());
     }
 
     #[test]

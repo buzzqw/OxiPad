@@ -12,6 +12,9 @@ introspection, into deterministic JSON fixtures under ``fixtures/syntax/``:
     structurally (token, ``bygroups``, ``using``, ``default``, ``#push``,
     ``#pop[:n]``, ``combined`` ...).  Patterns built with ``words()`` are
     stored both as the generated regex and as the source word list.
+    ``ExtendedRegexLexer`` lexers are marked ``extended``; the Ruby and YAML
+    callbacks that need a mutable context are exported as structured
+    ``ruby_*``/``yaml_*`` actions instead of opaque callables.
     Lexers that are not ``RegexLexer`` subclasses (``json`` and ``make`` in
     Pygments 2.21) are marked ``manual``; ``make`` additionally exports the
     tables of its ``BaseMakefileLexer``.
@@ -51,6 +54,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 
 import pygments  # noqa: E402
 from pygments.lexer import (  # noqa: E402
+    ExtendedRegexLexer,
     Future,
     Lexer,
     RegexLexer,
@@ -62,7 +66,7 @@ from pygments.lexer import (  # noqa: E402
     words,
 )
 from pygments.lexers import get_lexer_by_name  # noqa: E402
-from pygments.token import _TokenType  # noqa: E402
+from pygments.token import String, _TokenType  # noqa: E402
 
 _OUT_DIR = _ROOT / "fixtures" / "syntax"
 _LEXERS_JSON = _OUT_DIR / "lexers.json"
@@ -148,6 +152,72 @@ def _build_class_aliases() -> None:
 # ─── Actions and state transitions ────────────────────────────────────────────
 
 
+def _describe_known_callback(action, qual: str):
+    """Callbacks the Rust interpreter implements natively.
+
+    Only callbacks whose behaviour is fixed by Pygments 2.21 and that need no
+    arbitrary Python are exported structurally.  Anything else is reported by
+    `_describe_action` as unrepresentable.
+    """
+    if qual == "RubyLexer.heredoc_callback":
+        return {"kind": "ruby_heredoc", "name": qual}
+    if qual.endswith(".intp_regex_callback"):
+        return {
+            "kind": "ruby_interpolated",
+            "name": qual,
+            "begin": _token_name(String.Regex),
+            "end": _token_name(String.Regex),
+            "state": "interpolated-regex",
+        }
+    if qual.endswith(".intp_string_callback"):
+        return {
+            "kind": "ruby_interpolated",
+            "name": qual,
+            "begin": _token_name(String.Other),
+            "end": _token_name(String.Other),
+            "state": "interpolated-string",
+        }
+    yaml_qual = qual.removeprefix("YamlLexer.").removesuffix(".<locals>.callback")
+    if not qual.startswith("YamlLexer.") or yaml_qual == qual:
+        return None
+    env = _closure(action)
+    if yaml_qual == "parse_block_scalar_empty_line":
+        return {
+            "kind": "yaml_block_scalar_empty_line",
+            "name": qual,
+            "indent_token": _token_name(env["indent_token_class"]),
+            "content_token": _token_name(env["content_token_class"]),
+        }
+    if "token_class" not in env:
+        return None
+    token = _token_name(env["token_class"])
+    if yaml_qual == "something":
+        return {"kind": "yaml_something", "name": qual, "token": token}
+    if yaml_qual == "reset_indent":
+        return {"kind": "yaml_reset_indent", "name": qual, "token": token}
+    if yaml_qual == "save_indent":
+        return {
+            "kind": "yaml_save_indent",
+            "name": qual,
+            "token": token,
+            "start": bool(env.get("start", False)),
+        }
+    if yaml_qual == "set_indent":
+        return {
+            "kind": "yaml_set_indent",
+            "name": qual,
+            "token": token,
+            "implicit": bool(env.get("implicit", False)),
+        }
+    if yaml_qual == "set_block_scalar_indent":
+        return {"kind": "yaml_set_block_scalar_indent", "name": qual, "token": token}
+    if yaml_qual == "parse_block_scalar_indent":
+        return {"kind": "yaml_block_scalar_indent", "name": qual, "token": token}
+    if yaml_qual == "parse_plain_scalar_indent":
+        return {"kind": "yaml_plain_scalar_indent", "name": qual, "token": token}
+    return None
+
+
 def _describe_action(action, problems: list[str], where: str):
     """Structural description of the second element of a rule tuple."""
     if action is None:
@@ -156,6 +226,9 @@ def _describe_action(action, problems: list[str], where: str):
         return {"kind": "token", "token": _token_name(action)}
     if callable(action):
         qual = getattr(action, "__qualname__", "")
+        described = _describe_known_callback(action, qual)
+        if described is not None:
+            return described
         if qual == "bygroups.<locals>.callback":
             groups = _closure(action)["args"]
             return {
@@ -329,14 +402,15 @@ def _post_filters(alias: str, cls, lexer, editor_refs) -> list[dict]:
             entry["tables"] = ["lua.functions"]
         elif alias == "yaml":
             entry["rules"] = [
-                "ExtendedRegexLexer with a mutable YamlLexerContext; callbacks "
-                "reset/save/set the indentation stack and block-scalar indentation",
-                "not representable by the current Rust interpreter",
+                "ExtendedRegexLexer with a mutable YamlLexerContext; the callbacks "
+                "reset/save/set the indentation stack and the block-scalar "
+                "indentation and are interpreted natively by oxi-syntax",
             ]
         elif alias == "ruby":
             entry["rules"] = [
-                "heredoc and interpolated-string callbacks recursively lex nested "
-                "contexts and are not representable by the current Rust interpreter",
+                "heredoc and interpolated-string callbacks recursively lex the rest "
+                "of the current line and nested contexts; oxi-syntax implements "
+                "them with an explicit lexer context",
             ]
         elif alias == "rst":
             entry["rules"] = [
@@ -402,6 +476,7 @@ def export_lexer(alias: str, editor_refs: dict) -> tuple[dict, list[str]]:
             "lexer_class": f"{cls.__module__}.{cls.__qualname__}",
             "flags": [],
             "flags_value": 0,
+            "extended": False,
             "initial_stack": ["root"],
             "state_order": [],
             "states": {},
@@ -451,6 +526,7 @@ def export_lexer(alias: str, editor_refs: dict) -> tuple[dict, list[str]]:
         "lexer_class": f"{cls.__module__}.{cls.__qualname__}",
         "flags": _flag_list(flags),
         "flags_value": flags,
+        "extended": isinstance(lexer, ExtendedRegexLexer),
         "initial_stack": _initial_stack(alias),
         "state_order": list(tokendefs),
         "states": states,

@@ -179,7 +179,7 @@ Document › Set File Type › Markdown	ok	Documento › Linguaggio: LaTeX › M
 Document › Set File Type › PHP	ok	Documento › Linguaggio: LaTeX › PHP
 Document › Set File Type › Python	ok	Documento › Linguaggio: LaTeX › Python
 Document › Set File Type › R	ok	Documento › Linguaggio: LaTeX › R
-Document › Set File Type › Ruby	manca	
+Document › Set File Type › Ruby	ok	Documento › Linguaggio: LaTeX › Ruby
 Document › Set File Type › Rust	ok	Documento › Linguaggio: LaTeX › Rust
 Document › Set File Type › SQL	ok	Documento › Linguaggio: LaTeX › SQL
 Document › Set File Type › Scala	ok	Documento › Linguaggio: LaTeX › Scala
@@ -188,7 +188,7 @@ Document › Set File Type › TOML	ok	Documento › Linguaggio: LaTeX › TOML
 Document › Set File Type › Plain Text	ok	Documento › Linguaggio: LaTeX › Testo semplice
 Document › Set File Type › TypeScript	ok	Documento › Linguaggio: LaTeX › TypeScript
 Document › Set File Type › XML	ok	Documento › Linguaggio: LaTeX › XML
-Document › Set File Type › YAML	manca	
+Document › Set File Type › YAML	ok	Documento › Linguaggio: LaTeX › YAML
 Document › Set File Type › reStructuredText	manca	
 Document › Set Encoding › UTF-8	ok	Documento › Codifica › UTF-8
 Document › Set Encoding › UTF-8 BOM	ok	Documento › Codifica › UTF-8 BOM
