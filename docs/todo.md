@@ -3,7 +3,7 @@
 > Aggiornato: **2026-12-10** — checkpoint pannelli/sessione/plugin.
 > Fonte di verità: `docs/stato.md`, `docs/ledger.toml`, `docs/decisioni.md`.
 > Ultima verifica: Rust workspace verde (escluso binario desktop), Python
-> **1767 nativo / 991 fallback**, ledger **52 voci / 0 errori**.
+> **1767 nativo / 991 fallback**, ledger **55 voci / 0 errori**.
 
 ## Fatto
 
@@ -34,6 +34,8 @@
 - [x] Splitter mouse per sidebar e pannello inferiore.
 - [x] File browser ad albero espandibile.
 - [x] Plugin REST client e ricerca Wikipedia.
+- [x] LanguageTool e client LSP con diagnostiche.
+- [x] Spreadsheet CSV/TSV (parser, anteprima, conversioni).
 - [x] Impostazioni TOML collegate alla UI, tema chiaro/scuro, metriche editor.
 - [x] Sessione versionata con tab/cursori/pannelli, backup atomico, modale di
       chiusura globale.
@@ -75,7 +77,8 @@
 - [x] Primi plugin integrati Rust dietro la stessa interfaccia.
 - [x] Pannello Plugins con comandi su selezione e prompt password.
 - [x] Git, hex viewer, compare, formatter, text tools, encrypt, REST, websearch.
-- [ ] Restano AI, database, FTP, spreadsheet, LSP/LanguageTool, richtext.
+- [ ] Restano AI, database, FTP, richtext; LSP completo (completion/hover) e
+      spreadsheet con UI tabellare.
 - [ ] API ABI 2 per fs/net/process con sandbox dei path e rete off.
 - [ ] Pannelli plugin dichiarativi (widget, non pixel).
 

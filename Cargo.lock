@@ -3145,6 +3145,7 @@ dependencies = [
  "oxi-encoding",
  "oxi-latex",
  "oxi-latex-project",
+ "oxi-lsp",
  "oxi-pdf",
  "oxi-plugin",
  "oxi-regex",
@@ -3244,6 +3245,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxi-lsp"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oxi-pdf"
 version = "0.1.0"
 dependencies = [
@@ -3258,6 +3267,7 @@ dependencies = [
  "oxi-build",
  "oxi-crypto",
  "oxi-http",
+ "oxi-spreadsheet",
  "ring",
  "serde",
  "serde_json",
@@ -3308,6 +3318,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "oxi-spreadsheet"
+version = "0.1.0"
 
 [[package]]
 name = "oxi-syntax"

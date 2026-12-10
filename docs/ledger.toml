@@ -628,3 +628,39 @@ requirements = ["C1", "S1"]
 tests = ["crates/oxi-plugin/src/builtin.rs"]
 divergences = []
 notes = "API MediaWiki it.wikipedia, massimo 10 risultati, snippet HTML ripulito. Parsing testato con JSON reale; nessuna richiesta di rete nei test."
+
+[[feature]]
+id = "lsp.client"
+title = "Client LSP one-shot per diagnostiche"
+area = "editor"
+source = ["crates/oxi-lsp/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
+crate = "oxi-lsp"
+state = "port"
+requirements = ["C1", "P2"]
+tests = ["crates/oxi-lsp/src/lib.rs"]
+divergences = []
+notes = "JSON-RPC 2.0 su stdio con framing Content-Length: initialize, initialized, didOpen, attesa publishDiagnostics con timeout, shutdown/exit. Selezione server per estensione (texlab, rust-analyzer, pylsp, gopls, typescript-language-server), override OXIPAD_LSP_COMMAND. Pulsante LSP nel pannello Build; diagnostiche cliccabili. 3 test di framing/parsing/selezione."
+
+[[feature]]
+id = "plugin.languagetool"
+title = "Plugin LanguageTool in Rust"
+area = "plugin"
+source = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-http/src/lib.rs"]
+crate = "oxi-plugin"
+state = "port"
+requirements = ["C1", "S1"]
+tests = ["crates/oxi-plugin/src/builtin.rs"]
+divergences = []
+notes = "POST form a LanguageTool (default 127.0.0.1:8081/v2/check), lingua da OXIPAD_LANGUAGETOOL_LANG, output con offset/regola/suggerimenti. Parsing JSON testato; nessuna rete nei test."
+
+[[feature]]
+id = "plugin.spreadsheet"
+title = "Spreadsheet CSV in Rust"
+area = "plugin"
+source = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-plugin/src/builtin.rs"]
+crate = "oxi-spreadsheet"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-plugin/src/builtin.rs"]
+divergences = []
+notes = "Parser CSV/TSV con virgolette, newline interni, BOM, rilevamento delimitatore; output allineato e conversioni CSV/TSV. Plugin anteprima/converti. 5 test crate + test plugin."

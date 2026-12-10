@@ -1,12 +1,28 @@
-# NotePadPQv2 — da NotePadPQ 2.3.0 a MIRAGGIO
+# OxiPad — editor LaTeX in Rust
 
-Questa cartella è il **punto di partenza della versione 3**: contiene lo snapshot
-completo del codice 2.3.0 (che resta la **specifica eseguibile** e l'**oracolo**) e
-la documentazione di progetto riscritta da zero.
+OxiPad è l'editor della versione 3: il desktop, i kernel e i plugin sono **Rust**.
+La cartella contiene ancora lo snapshot completo di NotePadPQ 2.3.0, che resta la
+**specifica eseguibile** e l'**oracolo dei test**, non il prodotto.
 
-Non c'è ancora codice nuovo. C'è tutto il materiale per decidere *prima* cosa
-costruire, con quali numeri e in che ordine — e per non perdere nulla di ciò che
-esiste.
+## Runtime: solo Rust
+
+- Il binario `oxipad` (`crates/oxi-desktop`) non usa Python: buffer, editor,
+  sintassi, encoding, ricerca, build, PDF, plugin e UI sono Rust.
+- I moduli Python `core/pq_*_native` e i crate `*-py` sono **solo un ponte di
+  test** per il fallback e l'oracolo; il desktop non li collega.
+- `Pygments` è una libreria Python, ma **non gira in OxiPad**: `oxi-syntax` è un
+  interprete Rust delle grammatiche; le tabelle in `fixtures/syntax/lexers.json`
+  sono state esportate una tantum e sono input di build, non un runtime Python.
+- TextMate non è usato: sarebbe un secondo motore di sintassi e non serve alla
+  parità 2.3.0. Resta un'estensione futura per grammatiche VS Code.
+- Il piano per eliminare del tutto il ponte `*-py` e il packaging Python è in
+  [`docs/migrazione-python.md`](docs/migrazione-python.md).
+
+Verifica rapida:
+
+```bash
+cargo tree -p oxi-desktop --edges normal | grep pyo3 && echo "errore: Python nel desktop" || echo "desktop Rust puro"
+```
 
 ## Regola numero zero
 

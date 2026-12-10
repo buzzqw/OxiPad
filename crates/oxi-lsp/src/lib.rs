@@ -1,0 +1,418 @@
+//! Client LSP minimale per OxiPad.
+//!
+//! La sessione è **one-shot**: avvia il server, esegue `initialize`, apre il
+//! documento, attende `textDocument/publishDiagnostics`, chiude. È sufficiente
+//! per le diagnostiche on-demand senza tenere un processo vivo per ogni tab.
+//!
+//! Trasporto: JSON-RPC 2.0 su stdio con framing `Content-Length`.
+
+#![forbid(unsafe_code)]
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LspDiagnostic {
+    pub file: PathBuf,
+    /// 1-based.
+    pub line: u64,
+    /// 1-based.
+    pub column: u64,
+    pub severity: String,
+    pub message: String,
+    pub source: String,
+    pub code: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LspError {
+    NoServer(PathBuf),
+    Spawn(String),
+    Protocol(String),
+    Timeout(String),
+}
+
+impl std::fmt::Display for LspError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoServer(path) => write!(f, "nessun server LSP per {}", path.display()),
+            Self::Spawn(error) => write!(f, "avvio server LSP: {error}"),
+            Self::Protocol(error) => write!(f, "protocollo LSP: {error}"),
+            Self::Timeout(what) => write!(f, "timeout LSP: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for LspError {}
+
+/// Server LSP da usare per un file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LspServer {
+    pub program: String,
+    pub args: Vec<String>,
+    pub language_id: String,
+}
+
+impl LspServer {
+    pub fn for_path(path: &Path) -> Option<Self> {
+        if let Ok(command) = std::env::var("OXIPAD_LSP_COMMAND") {
+            let mut parts = command.split_whitespace();
+            let program = parts.next()?.to_string();
+            return Some(Self {
+                program,
+                args: parts.map(str::to_string).collect(),
+                language_id: language_id(path).to_string(),
+            });
+        }
+        let extension = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let (program, args): (&str, &[&str]) = match extension.as_str() {
+            "tex" | "latex" => ("texlab", &[]),
+            "rs" => ("rust-analyzer", &[]),
+            "py" => ("pylsp", &[]),
+            "go" => ("gopls", &[]),
+            "js" | "mjs" | "cjs" => ("typescript-language-server", &["--stdio"]),
+            "ts" | "tsx" => ("typescript-language-server", &["--stdio"]),
+            _ => return None,
+        };
+        Some(Self {
+            program: program.to_string(),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+            language_id: language_id(path).to_string(),
+        })
+    }
+}
+
+fn language_id(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "tex" | "latex" => "latex",
+        "rs" => "rust",
+        "py" => "python",
+        "go" => "go",
+        "ts" | "tsx" => "typescript",
+        "js" | "mjs" | "cjs" => "javascript",
+        _ => "plaintext",
+    }
+}
+
+/// Esegue una sessione LSP e restituisce le diagnostiche del documento.
+pub fn diagnostics(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    timeout: Duration,
+) -> Result<Vec<LspDiagnostic>, LspError> {
+    let mut child = Command::new(&server.program)
+        .args(&server.args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| LspError::Spawn(error.to_string()))?;
+    let result = run_session(&mut child, server, path, text, timeout);
+    let _ = child.kill();
+    let _ = child.wait();
+    result
+}
+
+fn run_session(
+    child: &mut Child,
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    timeout: Duration,
+) -> Result<Vec<LspDiagnostic>, LspError> {
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| LspError::Spawn("stdin".into()))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| LspError::Spawn("stdout".into()))?;
+    let (sender, receiver) = mpsc::channel::<Value>();
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        while let Ok(Some(message)) = read_message(&mut reader) {
+            if sender.send(message).is_err() {
+                break;
+            }
+        }
+    });
+
+    let file_uri = path_to_uri(path);
+    let root = path.parent().unwrap_or_else(|| Path::new("/"));
+    let root_uri = path_to_uri(root);
+    write_message(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "processId": std::process::id(),
+                "rootUri": root_uri,
+                "capabilities": {
+                    "textDocument": {
+                        "publishDiagnostics": {"relatedInformation": false}
+                    }
+                }
+            }
+        }),
+    )?;
+
+    wait_response(&receiver, 1, timeout)?;
+    write_message(
+        &mut stdin,
+        &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+    )?;
+    write_message(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": file_uri,
+                    "languageId": server.language_id,
+                    "version": 1,
+                    "text": text
+                }
+            }
+        }),
+    )?;
+
+    let deadline = Instant::now() + timeout;
+    let diagnostics = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(LspError::Timeout("publishDiagnostics".into()));
+        }
+        let message = receiver
+            .recv_timeout(remaining)
+            .map_err(|_| LspError::Timeout("publishDiagnostics".into()))?;
+        if message.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics")
+            && let Some(params) = message.get("params")
+        {
+            break parse_diagnostics(params, path);
+        }
+    };
+
+    let _ = write_message(
+        &mut stdin,
+        &json!({"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}),
+    );
+    let _ = write_message(&mut stdin, &json!({"jsonrpc":"2.0","method":"exit"}));
+    Ok(diagnostics)
+}
+
+fn wait_response(
+    receiver: &mpsc::Receiver<Value>,
+    id: i64,
+    timeout: Duration,
+) -> Result<Value, LspError> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(LspError::Timeout(format!("risposta id {id}")));
+        }
+        let message = receiver
+            .recv_timeout(remaining)
+            .map_err(|_| LspError::Timeout(format!("risposta id {id}")))?;
+        if message.get("id").and_then(Value::as_i64) == Some(id) {
+            if let Some(error) = message.get("error") {
+                return Err(LspError::Protocol(error.to_string()));
+            }
+            return Ok(message);
+        }
+    }
+}
+
+fn parse_diagnostics(params: &Value, fallback: &Path) -> Vec<LspDiagnostic> {
+    let uri = params
+        .get("uri")
+        .and_then(Value::as_str)
+        .and_then(uri_to_path)
+        .unwrap_or_else(|| fallback.to_path_buf());
+    let Some(items) = params.get("diagnostics").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .map(|item| {
+            let severity = match item.get("severity").and_then(Value::as_u64) {
+                Some(1) => "error",
+                Some(2) => "warning",
+                Some(3) => "info",
+                _ => "hint",
+            };
+            let start = item.get("range").and_then(|range| range.get("start"));
+            let line = start
+                .and_then(|start| start.get("line"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let character = start
+                .and_then(|start| start.get("character"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            LspDiagnostic {
+                file: uri.clone(),
+                line: line + 1,
+                column: character + 1,
+                severity: severity.to_string(),
+                message: item
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                source: item
+                    .get("source")
+                    .and_then(Value::as_str)
+                    .unwrap_or("lsp")
+                    .to_string(),
+                code: item.get("code").map(|code| code.to_string()),
+            }
+        })
+        .collect()
+}
+
+fn write_message(writer: &mut impl Write, value: &Value) -> Result<(), LspError> {
+    let body = serde_json::to_vec(value).map_err(|error| LspError::Protocol(error.to_string()))?;
+    write!(writer, "Content-Length: {}\r\n\r\n", body.len())
+        .map_err(|error| LspError::Protocol(error.to_string()))?;
+    writer
+        .write_all(&body)
+        .and_then(|()| writer.flush())
+        .map_err(|error| LspError::Protocol(error.to_string()))
+}
+
+fn read_message(reader: &mut impl BufRead) -> Result<Option<Value>, LspError> {
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        let read = reader
+            .read_line(&mut line)
+            .map_err(|error| LspError::Protocol(error.to_string()))?;
+        if read == 0 {
+            return Ok(None);
+        }
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line.is_empty() {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("Content-Length:") {
+            length = value.trim().parse::<usize>().ok();
+        }
+    }
+    let Some(length) = length else {
+        return Err(LspError::Protocol("manca Content-Length".into()));
+    };
+    let mut body = vec![0u8; length];
+    reader
+        .read_exact(&mut body)
+        .map_err(|error| LspError::Protocol(error.to_string()))?;
+    serde_json::from_slice(&body)
+        .map(Some)
+        .map_err(|error| LspError::Protocol(error.to_string()))
+}
+
+fn path_to_uri(path: &Path) -> String {
+    let absolute = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let text = absolute.to_string_lossy().replace('\\', "/");
+    let mut encoded = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'/') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    format!("file://{encoded}")
+}
+
+fn uri_to_path(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    let mut bytes = Vec::new();
+    let mut chars = rest.bytes();
+    while let Some(byte) = chars.next() {
+        if byte == b'%' {
+            let high = chars.next()?;
+            let low = chars.next()?;
+            let value = u8::from_str_radix(&String::from_utf8_lossy(&[high, low]), 16).ok()?;
+            bytes.push(value);
+        } else {
+            bytes.push(byte);
+        }
+    }
+    Some(PathBuf::from(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn framed(value: &Value) -> Vec<u8> {
+        let mut buffer = Vec::new();
+        write_message(&mut buffer, value).unwrap();
+        buffer
+    }
+
+    #[test]
+    fn framing_round_trip() {
+        let value = json!({"jsonrpc":"2.0","id":1,"result":{}});
+        let bytes = framed(&value);
+        let mut cursor = Cursor::new(bytes);
+        assert_eq!(read_message(&mut cursor).unwrap(), Some(value));
+        assert_eq!(read_message(&mut cursor).unwrap(), None);
+    }
+
+    #[test]
+    fn parses_diagnostics_and_uris() {
+        let params = json!({
+            "uri": "file:///tmp/citt%C3%A0.tex",
+            "diagnostics": [{
+                "range": {"start": {"line": 4, "character": 2}, "end": {"line": 4, "character": 5}},
+                "severity": 2,
+                "message": "Undefined reference",
+                "source": "texlab",
+                "code": "LATEX"
+            }]
+        });
+        let diagnostics = parse_diagnostics(&params, Path::new("/tmp/fallback.tex"));
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].file, PathBuf::from("/tmp/città.tex"));
+        assert_eq!(diagnostics[0].line, 5);
+        assert_eq!(diagnostics[0].column, 3);
+        assert_eq!(diagnostics[0].severity, "warning");
+    }
+
+    #[test]
+    fn server_selection_uses_extensions() {
+        assert_eq!(
+            LspServer::for_path(Path::new("a.tex")).unwrap().program,
+            "texlab"
+        );
+        assert_eq!(
+            LspServer::for_path(Path::new("a.rs")).unwrap().program,
+            "rust-analyzer"
+        );
+        assert!(LspServer::for_path(Path::new("a.txt")).is_none());
+    }
+}

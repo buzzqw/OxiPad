@@ -1,0 +1,9 @@
+[package]
+name = "oxi-spreadsheet"
+version = "0.1.0"
+description = "CSV/TSV per OxiPad: parsing tollerante, rilevamento delimitatore, output tabellare."
+edition.workspace = true
+rust-version = "1.88"
+license.workspace = true
+authors.workspace = true
+publish = false

@@ -56,6 +56,44 @@ pub fn get(url: &str, timeout: Duration) -> Result<HttpResponse, HttpError> {
         }
         ureq::Error::Transport(error) => HttpError::Network(error.to_string()),
     })?;
+    read_response(response)
+}
+
+/// POST `application/x-www-form-urlencoded` con timeout e limite del corpo.
+pub fn post_form(
+    url: &str,
+    form: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<HttpResponse, HttpError> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(HttpError::Url(
+            "sono ammessi solo http:// e https://".into(),
+        ));
+    }
+    let body = form
+        .iter()
+        .map(|(key, value)| format!("{}={}", encode_query(key), encode_query(value)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let agent = ureq::AgentBuilder::new()
+        .timeout(timeout)
+        .user_agent(concat!("OxiPad/", env!("CARGO_PKG_VERSION")))
+        .build();
+    let response = agent
+        .post(url)
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .send_string(&body)
+        .map_err(|error| match error {
+            ureq::Error::Status(status, response) => {
+                let body = response.into_string().unwrap_or_default();
+                HttpError::Status(status, body.chars().take(500).collect())
+            }
+            ureq::Error::Transport(error) => HttpError::Network(error.to_string()),
+        })?;
+    read_response(response)
+}
+
+fn read_response(response: ureq::Response) -> Result<HttpResponse, HttpError> {
     let status = response.status();
     let content_type = response
         .header("content-type")
@@ -120,6 +158,48 @@ mod tests {
         assert_eq!(response.content_type, "text/plain");
         assert_eq!(response.body, "ciao da oxi-http");
         assert!(!response.truncated);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn post_form_sends_the_encoded_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_millis(500)))
+                .unwrap();
+            let mut request = String::new();
+            let mut buffer = [0u8; 4096];
+            while !request.contains("text=citt%C3%A0") {
+                let read = stream.read(&mut buffer).unwrap_or(0);
+                if read == 0 {
+                    break;
+                }
+                request.push_str(&String::from_utf8_lossy(&buffer[..read]));
+            }
+            assert!(request.starts_with("POST /check "), "{request}");
+            assert!(request.contains("text=citt%C3%A0"), "{request}");
+            write!(
+                stream,
+                "HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 2
+Connection: close
+
+{{}}"
+            )
+            .unwrap();
+        });
+        let response = post_form(
+            &format!("http://{address}/check"),
+            &[("text", "città")],
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, "{}");
         server.join().unwrap();
     }
 

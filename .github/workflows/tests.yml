@@ -42,6 +42,12 @@ jobs:
         run: |
           cargo build --release --workspace
           python tools/build_wheel.py --no-build
+      - name: Desktop must be pure Rust
+        run: |
+          if cargo tree -p oxi-desktop --edges normal | grep -q pyo3; then
+            echo "Il desktop non deve dipendere da PyO3/Python"
+            exit 1
+          fi
       - name: Test with kernels
         if: matrix.kernels == 'native'
         env:

@@ -33,7 +33,7 @@ pub mod signature;
 
 pub use builtin::{
     BuiltinPlugin, BuiltinRegistry, ComparePlugin, EncryptPlugin, FormatterPlugin, GitPlugin,
-    HexPlugin, RestPlugin, TextToolsPlugin, WebSearchPlugin,
+    HexPlugin, LanguageToolPlugin, RestPlugin, SpreadsheetPlugin, TextToolsPlugin, WebSearchPlugin,
 };
 pub use manifest::{API_VERSION, Capability, Manifest, PluginCommand, PluginPanel, SCHEMA_VERSION};
 pub use runtime::{HostLimits, PluginCall, PluginRuntime};

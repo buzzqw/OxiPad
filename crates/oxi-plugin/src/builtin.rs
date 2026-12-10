@@ -670,6 +670,164 @@ impl BuiltinPlugin for WebSearchPlugin {
     }
 }
 
+/// LanguageTool: correzioni grammaticali via HTTP locale o remoto.
+pub struct LanguageToolPlugin {
+    manifest: Manifest,
+}
+
+impl Default for LanguageToolPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LanguageToolPlugin {
+    pub fn new() -> Self {
+        Self {
+            manifest: Manifest::builtin(
+                "oxipad.languagetool",
+                "LanguageTool",
+                vec![PluginCommand {
+                    id: "check".to_string(),
+                    title: "Controlla la selezione".to_string(),
+                    description: "Errori grammaticali e suggerimenti".to_string(),
+                    takes_selection: true,
+                }],
+                vec![Capability::Net],
+            ),
+        }
+    }
+}
+
+fn parse_languagetool(body: &str) -> Result<String, PluginError> {
+    let value: Value = serde_json::from_str(body)
+        .map_err(|error| PluginError::Protocol(format!("JSON LanguageTool: {error}")))?;
+    let Some(matches) = value.get("matches").and_then(Value::as_array) else {
+        return Ok("Nessun errore segnalato".to_string());
+    };
+    if matches.is_empty() {
+        return Ok("Nessun errore segnalato".to_string());
+    }
+    let mut out = String::new();
+    for item in matches {
+        let message = item.get("message").and_then(Value::as_str).unwrap_or("");
+        let offset = item.get("offset").and_then(Value::as_u64).unwrap_or(0);
+        let length = item.get("length").and_then(Value::as_u64).unwrap_or(0);
+        let rule = item
+            .get("rule")
+            .and_then(|rule| rule.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let replacements: Vec<&str> = item
+            .get("replacements")
+            .and_then(Value::as_array)
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(|value| value.get("value").and_then(Value::as_str))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let suggestion = if replacements.is_empty() {
+            String::new()
+        } else {
+            format!(" → {}", replacements.join(", "))
+        };
+        out.push_str(&format!(
+            "offset {offset} (+{length}) [{rule}] {message}{suggestion}\n"
+        ));
+    }
+    Ok(out)
+}
+
+impl BuiltinPlugin for LanguageToolPlugin {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
+        if command != "check" {
+            return Err(PluginError::Protocol(format!(
+                "comando sconosciuto: {command}"
+            )));
+        }
+        let text = text_arg(args)?;
+        let endpoint = std::env::var("OXIPAD_LANGUAGETOOL_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:8081/v2/check".to_string());
+        let language =
+            std::env::var("OXIPAD_LANGUAGETOOL_LANG").unwrap_or_else(|_| "it".to_string());
+        let response = oxi_http::post_form(
+            &endpoint,
+            &[("text", text), ("language", &language)],
+            std::time::Duration::from_secs(30),
+        )
+        .map_err(|error| PluginError::Protocol(error.to_string()))?;
+        Ok(json!({ "output": parse_languagetool(&response.body)? }))
+    }
+}
+
+/// CSV/TSV: anteprima tabellare e conversioni.
+pub struct SpreadsheetPlugin {
+    manifest: Manifest,
+}
+
+impl Default for SpreadsheetPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SpreadsheetPlugin {
+    pub fn new() -> Self {
+        let command = |id: &str, title: &str| PluginCommand {
+            id: id.to_string(),
+            title: title.to_string(),
+            description: String::new(),
+            takes_selection: true,
+        };
+        Self {
+            manifest: Manifest::builtin(
+                "oxipad.spreadsheet",
+                "Spreadsheet CSV",
+                vec![
+                    command("preview", "Anteprima tabella"),
+                    command("to_tsv", "Converti in TSV"),
+                    command("to_csv", "Converti in CSV"),
+                ],
+                vec![],
+            ),
+        }
+    }
+}
+
+impl BuiltinPlugin for SpreadsheetPlugin {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
+        let text = text_arg(args)?;
+        let table = oxi_spreadsheet::parse(text)
+            .map_err(|error| PluginError::Protocol(error.to_string()))?;
+        match command {
+            "preview" => Ok(json!({
+                "output": format!(
+                    "{} righe × {} colonne (delimitatore {:?})\n\n{}",
+                    table.rows.len(),
+                    table.column_count(),
+                    table.delimiter,
+                    table.to_text()
+                )
+            })),
+            "to_tsv" => Ok(json!({ "replacement": table.to_tsv() })),
+            "to_csv" => Ok(json!({ "replacement": table.to_csv() })),
+            other => Err(PluginError::Protocol(format!(
+                "comando sconosciuto: {other}"
+            ))),
+        }
+    }
+}
+
 /// Registro dei plugin integrati.
 pub struct BuiltinRegistry {
     plugins: Vec<Box<dyn BuiltinPlugin>>,
@@ -693,6 +851,8 @@ impl BuiltinRegistry {
                 Box::new(FormatterPlugin::new()),
                 Box::new(RestPlugin::new()),
                 Box::new(WebSearchPlugin::new()),
+                Box::new(LanguageToolPlugin::new()),
+                Box::new(SpreadsheetPlugin::new()),
             ],
         }
     }
@@ -821,6 +981,28 @@ mod tests {
     }
 
     #[test]
+    fn languagetool_json_is_rendered() {
+        let body = r#"{"matches":[{"message":"Errore di accordo","offset":3,"length":4,"replacements":[{"value":"ciao"}],"rule":{"id":"MOCK"}}]}"#;
+        let output = parse_languagetool(body).unwrap();
+        assert!(output.contains("Errore di accordo"));
+        assert!(output.contains("→ ciao"));
+        assert!(output.contains("MOCK"));
+    }
+
+    #[test]
+    fn spreadsheet_preview_and_conversion() {
+        let plugin = SpreadsheetPlugin::new();
+        let preview = plugin
+            .call("preview", &json!({"text": "a;b\n1;2\n"}))
+            .unwrap();
+        assert!(preview["output"].as_str().unwrap().contains("2 righe"));
+        let csv = plugin
+            .call("to_csv", &json!({"text": "a;b\n1;2\n"}))
+            .unwrap();
+        assert_eq!(csv, json!({"replacement": "a,b\n1,2\n"}));
+    }
+
+    #[test]
     fn formatter_manifest_requires_process_capability() {
         let plugin = FormatterPlugin::new();
         assert!(plugin.manifest().can(Capability::Process));
@@ -838,6 +1020,8 @@ mod tests {
         assert!(registry.find("oxipad.formatter").is_some());
         assert!(registry.find("oxipad.rest").is_some());
         assert!(registry.find("oxipad.websearch").is_some());
+        assert!(registry.find("oxipad.languagetool").is_some());
+        assert!(registry.find("oxipad.spreadsheet").is_some());
         assert!(
             registry
                 .find("oxipad.encrypt")

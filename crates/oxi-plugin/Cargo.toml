@@ -18,4 +18,5 @@ base64 = "0.22"
 oxi-crypto = { path = "../oxi-crypto" }
 oxi-build = { path = "../oxi-build" }
 oxi-http = { path = "../oxi-http" }
+oxi-spreadsheet = { path = "../oxi-spreadsheet" }
 similar = "2.7"

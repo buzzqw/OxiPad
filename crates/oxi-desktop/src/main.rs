@@ -25,6 +25,7 @@ use oxi_build::process::{self, ProcessOutput};
 use oxi_editor::{Editor, HighlightMode, Message as EditorMsg, Palette, Selection};
 use oxi_latex::index::{IndexedSource, LatexIndex};
 use oxi_latex_project::{collect_included_files, resolve_project_root};
+use oxi_lsp::{LspDiagnostic, LspServer};
 use oxi_plugin::{BuiltinRegistry, PluginBundle, PluginRuntime, Verifier};
 use oxi_regex::python_compat::{Flags as RegexFlags, sub as regex_sub};
 use oxi_search::{WalkOptions, Walker, search_text};
@@ -221,6 +222,8 @@ enum Msg {
     OutlineGoto(PathBuf, u64),
     BuildStart,
     BuildDone(Result<ProcessOutput, String>),
+    LspStart,
+    LspDone(Result<Vec<LspDiagnostic>, String>),
     TerminalInput(String),
     TerminalRun,
     TerminalDone(Result<ProcessOutput, String>),
@@ -315,6 +318,7 @@ struct State {
     build_output: String,
     build_diagnostics: Vec<Diagnostic>,
     build_running: bool,
+    lsp_running: bool,
     terminal_input: String,
     terminal_output: String,
     terminal_running: bool,
@@ -466,6 +470,7 @@ impl State {
             build_output: String::new(),
             build_diagnostics: Vec::new(),
             build_running: false,
+            lsp_running: false,
             terminal_input: String::new(),
             terminal_output: String::new(),
             terminal_running: false,
@@ -1928,6 +1933,32 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.paste_clipboard(&text);
             }
         }
+        Msg::LspStart => return start_lsp(state),
+        Msg::LspDone(result) => {
+            state.lsp_running = false;
+            match result {
+                Ok(diagnostics) => {
+                    let count = diagnostics.len();
+                    state.build_diagnostics = diagnostics
+                        .into_iter()
+                        .map(|diagnostic| Diagnostic {
+                            file: Some(diagnostic.file.to_string_lossy().into_owned()),
+                            line: Some(diagnostic.line as usize),
+                            column: Some(diagnostic.column as usize),
+                            message: diagnostic.message,
+                            severity: diagnostic.severity,
+                            source: diagnostic.source,
+                            code: diagnostic.code,
+                        })
+                        .collect();
+                    state.status = format!("LSP: {count} diagnostiche");
+                }
+                Err(error) => {
+                    state.build_diagnostics.clear();
+                    state.status = format!("LSP: {error}");
+                }
+            }
+        }
         Msg::TerminalInput(value) => state.terminal_input = value,
         Msg::TerminalRun => return start_terminal(state),
         Msg::TerminalDone(result) => {
@@ -2171,6 +2202,37 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
             Ok((image::Handle::from_bytes(png), stamp, page, pages, zoom))
         },
         move |result| Msg::PdfRendered(tab, result),
+    )
+}
+
+fn start_lsp(state: &mut State) -> Task<Msg> {
+    if state.lsp_running {
+        state.status = "LSP già in corso".to_string();
+        return Task::none();
+    }
+    let Some(path) = active_path(state) else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    let Some(server) = LspServer::for_path(&path) else {
+        state.status = format!("Nessun server LSP per {}", path.display());
+        return Task::none();
+    };
+    let Some(editor) = state.active().and_then(|tab| state.documents.get(&tab)) else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    let text = editor.text().to_string();
+    state.lsp_running = true;
+    state.panels.bottom_open = true;
+    state.panels.bottom_tab = 0;
+    state.status = format!("LSP: avvio {}", server.program);
+    Task::perform(
+        async move {
+            oxi_lsp::diagnostics(&server, &path, &text, Duration::from_secs(6))
+                .map_err(|error| error.to_string())
+        },
+        Msg::LspDone,
     )
 }
 
@@ -2715,7 +2777,8 @@ fn bottom_panel(state: &State) -> Element<'_, Msg> {
 fn build_view(state: &State) -> Element<'_, Msg> {
     let buttons = row![
         setting_button("Build (F7)", Msg::BuildStart),
-        text(if state.build_running {
+        setting_button("LSP", Msg::LspStart),
+        text(if state.build_running || state.lsp_running {
             "in corso…"
         } else {
             ""

@@ -65,6 +65,9 @@ Ultimo lavoro completato e pushato:
 | Dock resize | desktop | splitter mouse, dimensioni persistite |
 | Albero file | desktop | espansione cartelle, skip diritti di build |
 | Plugin REST/Web | `oxi-http` + `oxi-plugin` | GET e Wikipedia, net su azione esplicita |
+| LanguageTool | `oxi-http` + `oxi-plugin` | POST form, suggerimenti |
+| Client LSP | `oxi-lsp` | JSON-RPC stdio, diagnostiche on-demand |
+| Spreadsheet CSV | `oxi-spreadsheet` | parser CSV/TSV, anteprima, conversioni |
 | Buffer Rust | `oxi-text` | piece table, offset, undo, 10k cursori <16 ms |
 | Encoding Rust | `oxi-encoding` | BOM/UTF-8/chardetng, encode con BOM |
 | Config TOML | `oxi-config` | schema 1 + import QSettings |
@@ -824,3 +827,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | Buffer non salvati persistiti nella sessione (contenuto, cursore, path) e ripristinati come dirty; splitter mouse per sidebar e pannello inferiore con dimensioni salvate. |
 | 2026-12-10 | File browser ad albero espandibile; PDF viewer con pagine/zoom; diagnostiche build cliccabili. |
 | 2026-12-10 | `oxi-http` (ureq) e plugin REST GET / Wikipedia: solo http(s), timeout, cap 2 MiB, capability `net`, azione esplicita. |
+| 2026-12-10 | LanguageTool (POST form), client LSP one-shot (texlab/rust-analyzer/pylsp/gopls/tsserver) con diagnostiche cliccabili, spreadsheet CSV/TSV con parser tollerante. README e CI dichiarano e verificano il desktop Python-free; Pygments resta solo oracolo/fixture, non runtime. |
