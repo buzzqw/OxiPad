@@ -41,6 +41,8 @@ const TXT: &str = "zeta\nalfa\n";
 const RS: &str = "fn main(){println!(\"x\");}\n";
 /// Testo con cui ogni operazione sulle righe cambia qualcosa.
 const BIB: &str = "@book{zeta, title={Z}, year={1990}}\n\n@article{alfa,author={A},year={2020}}\n\n@book{zeta, title={Z2}, year={2001}}\n";
+const TABLE: &str = "\\begin{tabular}{|l|c|}\n\\hline\nA & B \\\\\n\\midrule\nC & D \\\\\n\\hline\n\\end{tabular}\n";
+const IMPORTED_BIB: &str = "@misc{importato,\n  author = {Autore Importato},\n  title  = {Titolo},\n  year   = {2024}\n}\n";
 const LINES: &str = "zeta\n    alfa  \n\tbeta\nzeta\n\n  \nfine";
 
 struct Env {
@@ -95,6 +97,10 @@ impl Env {
             ("altro.txt", TXT),
             ("prova.rs", RS),
             ("extra.txt", "extra\n"),
+            (
+                "refs.bib",
+                "@book{citazione, author={Rossi, Mario}, title={Titolo}, year={2020}}\n",
+            ),
         ] {
             fs::write(self.file(name), body).unwrap();
         }
@@ -657,6 +663,61 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
         }
         Action::BibFormat | Action::BibSort(_) | Action::BibDuplicates => {
             set_text(state, BIB);
+        }
+        Action::ChooseCitation => {
+            set_text(state, &format!("{TEX}\\bibliography{{refs}}\n"));
+            let len = text(state).len();
+            select(state, len, len);
+        }
+        Action::BibWizard => {
+            let len = text(state).len();
+            select(state, len, len);
+        }
+        Action::BibImport => {
+            let path = env.file("imported.bib");
+            let _ = fs::write(&path, IMPORTED_BIB);
+            OPEN_REPLY.with(|reply| *reply.borrow_mut() = vec![path]);
+            let len = text(state).len();
+            select(state, len, len);
+        }
+        Action::Table(_) => {
+            set_text(state, TABLE);
+            let at = text(state).find("C & D").unwrap();
+            select(state, at, at);
+        }
+        Action::LatexWizard | Action::SymbolPalette => {
+            let len = text(state).len();
+            select(state, len, len);
+        }
+        Action::ToggleChktexOnSave => {
+            state.edit_with(|_, _| {
+                Some(textops::Edit {
+                    start: 0,
+                    end: 0,
+                    text: "% chktex\n".into(),
+                    selection: (0, 0),
+                })
+            });
+        }
+        Action::RunAux(tool) => {
+            let stem = env.file("doc");
+            match tool {
+                latex_tools::AuxTool::MakeIndex => {
+                    let _ = fs::write(
+                        stem.with_extension("idx"),
+                        "\\indexentry{alpha}{1}\n\\indexentry{beta}{2}\n",
+                    );
+                }
+                latex_tools::AuxTool::MakeGlossaries => {
+                    let _ = fs::write(
+                        stem.with_extension("glo"),
+                        "\\glossaryentry{foo}{name={Foo},description={x}}\n",
+                    );
+                }
+                latex_tools::AuxTool::Nomencl => {
+                    let _ = fs::write(stem.with_extension("nlo"), "\\nomentry{bar}{Bar}\n");
+                }
+            }
         }
         _ => {}
     }
@@ -1469,6 +1530,197 @@ fn check(
             let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
             ensure!(body.contains("zeta"), "duplicato non trovato: {body}");
         }
+        Action::ChooseCitation => {
+            ensure!(state.chooser.is_some(), "selettore citazioni non aperto");
+            let _ = update(state, Msg::ChooserPick(0));
+            ensure!(state.chooser.is_none(), "selettore non chiuso");
+            let after = text(state);
+            ensure!(
+                after.contains("\\cite{citazione}"),
+                "citazione non inserita: {after:?}"
+            );
+            ensure!(
+                undo_once(state) == before.text,
+                "non annullabile in un passo"
+            );
+        }
+        Action::BibWizard => {
+            ensure!(state.chooser.is_some(), "wizard non aperto");
+            let _ = update(state, Msg::ChooserPick(0));
+            ensure!(state.prompt.is_some(), "primo campo non richiesto");
+            for value in ["audit2024", "Rossi", "Titolo", "Rivista", "2024"] {
+                let _ = update(state, Msg::PromptInput(value.to_string()));
+                let _ = update(state, Msg::PromptSubmit);
+            }
+            ensure!(state.prompt.is_none(), "wizard non concluso");
+            let after = text(state);
+            ensure!(
+                after.contains("@article{audit2024,")
+                    && after.contains("journal        = {Rivista}"),
+                "voce BibTeX non inserita: {after:?}"
+            );
+            ensure!(
+                undo_once(state) == before.text,
+                "non annullabile in un passo"
+            );
+        }
+        Action::BibImport => {
+            ensure!(
+                now.contains("@misc{importato,"),
+                "voci importate assenti: {now:?}"
+            );
+            ensure!(
+                undo_once(state) == before.text,
+                "non annullabile in un passo"
+            );
+        }
+        Action::Table(op) => {
+            let info = latex_tools::detect_table(&now, selection(state).0)
+                .ok_or("tabella non più riconosciuta")?;
+            match op {
+                latex_tools::TableOp::RowAbove => ensure!(
+                    now.contains("\\midrule\n &  \\\\\nC & D"),
+                    "riga sopra errata: {now:?}"
+                ),
+                latex_tools::TableOp::RowBelow => ensure!(
+                    now.contains("C & D \\\\\n &  \\\\\n\\hline"),
+                    "riga sotto errata: {now:?}"
+                ),
+                latex_tools::TableOp::DeleteRow => {
+                    ensure!(!now.contains("C & D"), "riga non eliminata: {now:?}");
+                    ensure!(
+                        now.contains("\\midrule") && now.contains("\\hline"),
+                        "separatori persi: {now:?}"
+                    );
+                }
+                latex_tools::TableOp::ColumnLeft | latex_tools::TableOp::ColumnRight => {
+                    ensure!(
+                        info.col_count == 3,
+                        "colonne: {} invece di 3",
+                        info.col_count
+                    );
+                    ensure!(
+                        now.matches('&').count() == 4,
+                        "celle di riga non aggiornate: {now:?}"
+                    );
+                }
+                latex_tools::TableOp::DeleteColumn => {
+                    ensure!(
+                        info.col_count == 1 && now.contains("\\begin{tabular}{|c|}"),
+                        "specifica non aggiornata: {now:?}"
+                    );
+                    ensure!(!now.contains("A & B"), "celle non eliminate: {now:?}");
+                }
+            }
+            ensure!(
+                undo_once(state) == before.text,
+                "non annullabile in un passo"
+            );
+        }
+        Action::LatexWizard => {
+            ensure!(state.chooser.is_some(), "assistente non aperto");
+            let _ = update(state, Msg::ChooserPick(0));
+            let after = text(state);
+            ensure!(
+                after.contains("\\begin{table}") && after.contains("\\toprule"),
+                "snippet tabella assente: {after:?}"
+            );
+            ensure!(
+                undo_once(state) == before.text,
+                "non annullabile in un passo"
+            );
+        }
+        Action::SymbolPalette => {
+            ensure!(state.chooser.is_some(), "palette non aperta");
+            let _ = update(state, Msg::ChooserPick(0));
+            let after = text(state);
+            ensure!(after.contains("\\alpha"), "simbolo assente: {after:?}");
+            ensure!(
+                undo_once(state) == before.text,
+                "non annullabile in un passo"
+            );
+        }
+        Action::ProjectDashboard => {
+            let (title, body) = state.info.clone().ok_or("nessun riquadro")?;
+            ensure!(title.contains("Dashboard"), "{title}");
+            ensure!(
+                body.contains("Sorgenti:") && body.contains("Toolchain"),
+                "{body}"
+            );
+        }
+        Action::BuildRecipes => {
+            let (title, body) = state.info.clone().ok_or("nessun riquadro")?;
+            ensure!(title.contains("Ricette"), "{title}");
+            ensure!(
+                body.contains("latexmk") && body.contains("xelatex"),
+                "{body}"
+            );
+        }
+        Action::Toolchain => {
+            let (title, body) = state.info.clone().ok_or("nessun riquadro")?;
+            ensure!(title.contains("toolchain"), "{title}");
+            ensure!(
+                body.contains("latexmk") && (body.contains("presente") || body.contains("assente")),
+                "{body}"
+            );
+        }
+        Action::ExternalTools => {
+            ensure!(state.chooser.is_some(), "elenco strumenti non aperto");
+            let index = latex_tools::EXTERNAL_TOOLS
+                .iter()
+                .position(|(tool, _)| {
+                    std::process::Command::new(tool)
+                        .arg("--version")
+                        .output()
+                        .is_ok()
+                })
+                .ok_or("nessuno strumento installato")?;
+            let tool = latex_tools::EXTERNAL_TOOLS[index].0;
+            let _ = update(state, Msg::ChooserPick(index));
+            ensure!(state.chooser.is_none(), "elenco non chiuso");
+            ensure!(
+                state.info.is_some() || state.status.contains(tool),
+                "strumento {tool} senza esito: status={:?}",
+                state.status
+            );
+        }
+        Action::ToggleChktexOnSave => {
+            ensure!(state.settings.chktex_on_save(), "opzione non attivata");
+            ensure!(
+                state.status.contains("ChkTeX"),
+                "status: {:?}",
+                state.status
+            );
+            if std::process::Command::new("chktex")
+                .arg("--version")
+                .output()
+                .is_ok()
+            {
+                let task = run_action(state, Action::Save);
+                drive(state, task, rt);
+                ensure!(
+                    state.status.contains("ChkTeX") && env.file("doc.tex").is_file(),
+                    "ChkTeX non eseguito al salvataggio: {:?}",
+                    state.status
+                );
+            }
+        }
+        Action::RunAux(tool) => {
+            let (title, body) = state.info.clone().ok_or("nessun riquadro")?;
+            ensure!(title.contains(tool.label()), "{title}");
+            ensure!(body.contains(tool.program()), "{body}");
+            if *tool == latex_tools::AuxTool::MakeIndex
+                && std::process::Command::new("makeindex")
+                    .arg("--version")
+                    .output()
+                    .is_ok()
+            {
+                ensure!(
+                    env.file("doc.ind").is_file(),
+                    "makeindex non ha prodotto .ind"
+                );
+            }
+        }
         Action::CopyPath => {
             ensure!(
                 rt.clipboard.ends_with("doc.tex") && rt.clipboard.starts_with('/'),
@@ -1950,6 +2202,16 @@ fn missing_tool(action: &Action) -> Option<&'static str> {
         Action::SyncTexForward => &["latexmk", "synctex"],
         Action::LspDiagnostics | Action::LspComplete | Action::LspHover => &["texlab"],
         Action::ToggleSpellCheck | Action::SpellReview => &["hunspell"],
+        Action::ExternalTools => {
+            if latex_tools::any_external_tool() {
+                &[]
+            } else {
+                &["chktex"]
+            }
+        }
+        Action::RunAux(latex_tools::AuxTool::MakeIndex) => &["makeindex"],
+        Action::RunAux(latex_tools::AuxTool::MakeGlossaries) => &["makeglossaries"],
+        Action::RunAux(latex_tools::AuxTool::Nomencl) => &["nomencl"],
         Action::Plugin(plugin, command) => match (plugin.as_str(), command.as_str()) {
             ("oxipad.git", _) => &["git"],
             ("oxipad.formatter", "rustfmt") => &["rustfmt"],
@@ -2314,7 +2576,7 @@ fn dropped_files_open() {
 
 /// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
 /// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
-const PARITY_OK_MIN: usize = 362;
+const PARITY_OK_MIN: usize = 382;
 
 fn notepadpq_leaves() -> Vec<String> {
     fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {

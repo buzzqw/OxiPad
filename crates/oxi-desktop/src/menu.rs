@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use oxi_editor::HighlightMode;
 use oxi_ui_model::TabId;
 
+use crate::latex_tools::{AuxTool, TableOp};
 use crate::textops::{Case, LineOp};
 
 /// Comandi eseguibili da menu, palette, toolbar e scorciatoie.
@@ -96,6 +97,23 @@ pub enum Action {
     BibFormat,
     BibSort(&'static str),
     BibDuplicates,
+    /// «Scegli citazione…»: elenco delle chiavi `.bib` del progetto.
+    ChooseCitation,
+    /// «BibTeX Wizard…»: voce guidata campo per campo.
+    BibWizard,
+    /// «Importa file BibTeX…»: inserisce/aggiunge un file `.bib`.
+    BibImport,
+    /// «Modifica tabelle»: inserisce/elimina righe e colonne.
+    Table(TableOp),
+    // Strumenti progetto LaTeX
+    LatexWizard,
+    SymbolPalette,
+    ProjectDashboard,
+    BuildRecipes,
+    Toolchain,
+    ExternalTools,
+    ToggleChktexOnSave,
+    RunAux(AuxTool),
     // Cerca
     Find,
     FindNext,
@@ -233,6 +251,8 @@ impl Action {
                 | Self::PromoteSection
                 | Self::DemoteSection
                 | Self::RefLabel(_)
+                | Self::Table(_)
+                | Self::ChooseCitation
         )
     }
 }
@@ -580,6 +600,8 @@ pub struct Context {
     pub encoding: &'static str,
     pub use_tabs: bool,
     pub spell_check: bool,
+    /// «ChkTeX automatico al salvataggio» (`latex/chktex_background`).
+    pub chktex_on_save: bool,
     pub dictionary: String,
     pub build_engine: String,
     pub recent: Vec<PathBuf>,
@@ -731,7 +753,7 @@ pub fn build(ctx: &Context) -> Vec<Menu> {
     match ctx.mode {
         HighlightMode::Latex if ctx.has_doc => menus.push(Menu {
             title: "LaTeX",
-            items: latex_menu(),
+            items: latex_menu(ctx),
         }),
         HighlightMode::Markdown if ctx.has_doc => menus.push(Menu {
             title: "Markdown",
@@ -1788,7 +1810,7 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
 /// Menu LaTeX: stessa struttura, voci e testi di NotePadPQ
 /// (`ui/latex_menu.py`, `_build_menu`).
 #[allow(clippy::too_many_lines)]
-fn latex_menu() -> Vec<Entry> {
+fn latex_menu(ctx: &Context) -> Vec<Entry> {
     let item = |label: &str, action: Action, shortcut: &'static str| Entry::Item {
         label: label.to_string(),
         action,
@@ -2100,6 +2122,7 @@ fn latex_menu() -> Vec<Entry> {
                 Entry::Sep,
                 cmd("\\cite{}", "\\cite{"),
                 caret("\\cite[]{}", "\\cite[]{}", "\\cite[".len()),
+                item("Scegli citazione…", Action::ChooseCitation, ""),
                 cmd("\\nocite{}", "\\nocite{"),
                 Entry::Sep,
                 cmd("\\footnote{}", "\\footnote{"),
@@ -2142,6 +2165,9 @@ fn latex_menu() -> Vec<Entry> {
                     "@unpublished{key,\n    author = {},\n    title  = {},\n    note   = {},\n    year   = {}\n}",
                 ),
                 Entry::Sep,
+                item("BibTeX Wizard…", Action::BibWizard, ""),
+                item("Importa file BibTeX…", Action::BibImport, ""),
+                Entry::Sep,
                 item("Formatta file .bib", Action::BibFormat, ""),
                 item("Ordina per chiave", Action::BibSort("key"), ""),
                 item(
@@ -2150,6 +2176,26 @@ fn latex_menu() -> Vec<Entry> {
                     "",
                 ),
                 item("Controlla chiavi duplicate", Action::BibDuplicates, ""),
+            ],
+        ),
+        sub(
+            "Modifica tabelle",
+            vec![
+                item("Inserisci riga sopra", Action::Table(TableOp::RowAbove), ""),
+                item("Inserisci riga sotto", Action::Table(TableOp::RowBelow), ""),
+                item(
+                    "Inserisci colonna sinistra",
+                    Action::Table(TableOp::ColumnLeft),
+                    "",
+                ),
+                item(
+                    "Inserisci colonna destra",
+                    Action::Table(TableOp::ColumnRight),
+                    "",
+                ),
+                Entry::Sep,
+                item("Elimina riga", Action::Table(TableOp::DeleteRow), ""),
+                item("Elimina colonna", Action::Table(TableOp::DeleteColumn), ""),
             ],
         ),
         Entry::Sep,
@@ -2186,11 +2232,49 @@ fn latex_menu() -> Vec<Entry> {
             .collect(),
         ),
         sub(
-            "Indici e glossari",
+            "Strumenti progetto",
             vec![
-                ins("\\makeindex", "\\makeindex\n"),
-                ins("\\makeglossaries", "\\makeglossaries\n"),
-                ins("\\makenomenclature", "\\makenomenclature\n"),
+                item(
+                    "Assistente tabelle/equazioni/ambienti…",
+                    Action::LatexWizard,
+                    "",
+                ),
+                item("Palette simboli LaTeX…", Action::SymbolPalette, ""),
+                item("Dashboard progetto…", Action::ProjectDashboard, ""),
+                item("Ricette di compilazione…", Action::BuildRecipes, ""),
+                item("Verifica toolchain…", Action::Toolchain, ""),
+                item("Riferimenti globali", Action::GlobalLatexReferences, ""),
+                item(
+                    "ChkTeX / lacheck / latexindent / tex-fmt…",
+                    Action::ExternalTools,
+                    "",
+                ),
+                Entry::Item {
+                    label: "ChkTeX automatico al salvataggio".to_string(),
+                    action: Action::ToggleChktexOnSave,
+                    shortcut: "",
+                    check: Some(ctx.chktex_on_save),
+                    enabled: true,
+                    icon: None,
+                    radio: false,
+                },
+                Entry::Sep,
+                sub(
+                    "Indici e glossari",
+                    vec![
+                        ins("\\makeindex", "\\makeindex\n"),
+                        ins("\\makeglossaries", "\\makeglossaries\n"),
+                        ins("\\makenomenclature", "\\makenomenclature\n"),
+                        Entry::Sep,
+                        item("Esegui makeindex", Action::RunAux(AuxTool::MakeIndex), ""),
+                        item(
+                            "Esegui makeglossaries",
+                            Action::RunAux(AuxTool::MakeGlossaries),
+                            "",
+                        ),
+                        item("Esegui nomencl", Action::RunAux(AuxTool::Nomencl), ""),
+                    ],
+                ),
             ],
         ),
     ]
@@ -2499,6 +2583,7 @@ mod tests {
             encoding: "UTF-8",
             use_tabs: false,
             spell_check: false,
+            chktex_on_save: false,
             dictionary: "it".to_string(),
             build_engine: "latexmk".to_string(),
             recent: vec![PathBuf::from("/tmp/a.tex")],

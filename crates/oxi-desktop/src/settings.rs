@@ -261,6 +261,19 @@ impl AppSettings {
         self.set("view/lang_toolbar", SettingValue::Bool(value))
     }
 
+    /// «ChkTeX automatico al salvataggio» (`latex/chktex_background`).
+    pub fn chktex_on_save(&self) -> bool {
+        self.file
+            .get_bool("latex/chktex_background")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_chktex_on_save(&mut self) -> bool {
+        let value = !self.chktex_on_save();
+        self.set("latex/chktex_background", SettingValue::Bool(value));
+        value
+    }
+
     pub fn toggle_toolbar(&mut self) -> bool {
         let value = !self.toolbar();
         self.set("view/toolbar", SettingValue::Bool(value))

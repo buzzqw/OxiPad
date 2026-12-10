@@ -405,7 +405,7 @@ LaTeX › Cross References › \pageref{}	ok	LaTeX › Riferimenti incrociati �
 LaTeX › Cross References › \eqref{}	ok	LaTeX › Riferimenti incrociati › \eqref{}
 LaTeX › Cross References › \cite{}	ok	LaTeX › Riferimenti incrociati › \cite{}
 LaTeX › Cross References › \cite[]{}	ok	LaTeX › Riferimenti incrociati › \cite[]{}
-LaTeX › Cross References › Scegli citazione...	manca	
+LaTeX › Cross References › Scegli citazione...	ok	LaTeX › Riferimenti incrociati › Scegli citazione…
 LaTeX › Cross References › \nocite{}	ok	LaTeX › Riferimenti incrociati › \nocite{}
 LaTeX › Cross References › \footnote{}	ok	LaTeX › Riferimenti incrociati › \footnote{}
 LaTeX › Cross References › \endnote{}	ok	LaTeX › Riferimenti incrociati › \endnote{}
@@ -417,20 +417,20 @@ LaTeX › Bibliography › @misc	ok	LaTeX › Bibliografia › @misc
 LaTeX › Bibliography › @phdthesis	ok	LaTeX › Bibliografia › @phdthesis
 LaTeX › Bibliography › @techreport	ok	LaTeX › Bibliografia › @techreport
 LaTeX › Bibliography › @unpublished	ok	LaTeX › Bibliografia › @unpublished
-LaTeX › Bibliography › BibTeX Wizard...	manca	
-LaTeX › Bibliography › Importa file BibTeX...	manca	
+LaTeX › Bibliography › BibTeX Wizard...	ok	LaTeX › Bibliografia › BibTeX Wizard…
+LaTeX › Bibliography › Importa file BibTeX...	ok	LaTeX › Bibliografia › Importa file BibTeX…
 LaTeX › Bibliography › Format .bib file	ok	LaTeX › Bibliografia › Formatta file .bib
 LaTeX › Bibliography › Sort by key	ok	LaTeX › Bibliografia › Ordina per chiave
 LaTeX › Bibliography › Sort by year (descending)	ok	LaTeX › Bibliografia › Ordina per anno (decrescente)
 LaTeX › Bibliography › Check duplicate keys	ok	LaTeX › Bibliografia › Controlla chiavi duplicate
 LaTeX › Insert Reference to Next Label	ok	LaTeX › Inserisci riferimento all'etichetta successiva
 LaTeX › Insert Reference to Previous Label	ok	LaTeX › Inserisci riferimento all'etichetta precedente
-LaTeX › Edit Tables › Insert row above	manca	
-LaTeX › Edit Tables › Insert row below	manca	
-LaTeX › Edit Tables › Insert column left	manca	
-LaTeX › Edit Tables › Insert column right	manca	
-LaTeX › Edit Tables › Delete row	manca	
-LaTeX › Edit Tables › Delete column	manca	
+LaTeX › Edit Tables › Insert row above	ok	LaTeX › Modifica tabelle › Inserisci riga sopra
+LaTeX › Edit Tables › Insert row below	ok	LaTeX › Modifica tabelle › Inserisci riga sotto
+LaTeX › Edit Tables › Insert column left	ok	LaTeX › Modifica tabelle › Inserisci colonna sinistra
+LaTeX › Edit Tables › Insert column right	ok	LaTeX › Modifica tabelle › Inserisci colonna destra
+LaTeX › Edit Tables › Delete row	ok	LaTeX › Modifica tabelle › Elimina riga
+LaTeX › Edit Tables › Delete column	ok	LaTeX › Modifica tabelle › Elimina colonna
 LaTeX › Add Magic Comments… › % !TEX root =	ok	LaTeX › Aggiungi commenti magici… › % !TEX root =
 LaTeX › Add Magic Comments… › % !TEX program = pdflatex	ok	LaTeX › Aggiungi commenti magici… › % !TEX program = pdflatex
 LaTeX › Add Magic Comments… › % !TEX program = lualatex	ok	LaTeX › Aggiungi commenti magici… › % !TEX program = lualatex
@@ -444,20 +444,20 @@ LaTeX › Add Magic Comments… › % !BIB program = biber	ok	LaTeX › Aggiungi
 LaTeX › Add Magic Comments… › % !arara: pdflatex	ok	LaTeX › Aggiungi commenti magici… › % !arara: pdflatex
 LaTeX › Add Magic Comments… › % !arara: xelatex	ok	LaTeX › Aggiungi commenti magici… › % !arara: xelatex
 LaTeX › Add Magic Comments… › % !arara: lualatex	ok	LaTeX › Aggiungi commenti magici… › % !arara: lualatex
-LaTeX › Strumenti progetto › Assistente tabelle/equazioni/ambienti…	manca	
-LaTeX › Strumenti progetto › Palette simboli LaTeX…	manca	
-LaTeX › Strumenti progetto › Dashboard progetto…	manca	
-LaTeX › Strumenti progetto › Ricette di compilazione…	manca	
-LaTeX › Strumenti progetto › Verifica toolchain…	manca	
-LaTeX › Strumenti progetto › Riferimenti globali	manca	
-LaTeX › Strumenti progetto › ChkTeX / lacheck / latexindent / tex-fmt…	manca	
-LaTeX › Strumenti progetto › Automatic ChkTeX on save	manca	
-LaTeX › Strumenti progetto › Indici e glossari › \makeindex	ok	LaTeX › Indici e glossari › \makeindex
-LaTeX › Strumenti progetto › Indici e glossari › \makeglossaries	ok	LaTeX › Indici e glossari › \makeglossaries
-LaTeX › Strumenti progetto › Indici e glossari › \makenomenclature	ok	LaTeX › Indici e glossari › \makenomenclature
-LaTeX › Strumenti progetto › Indici e glossari › Esegui makeindex	manca	
-LaTeX › Strumenti progetto › Indici e glossari › Esegui makeglossaries	manca	
-LaTeX › Strumenti progetto › Indici e glossari › Esegui nomencl	manca	
+LaTeX › Strumenti progetto › Assistente tabelle/equazioni/ambienti…	ok	LaTeX › Strumenti progetto › Assistente tabelle/equazioni/ambienti…
+LaTeX › Strumenti progetto › Palette simboli LaTeX…	ok	LaTeX › Strumenti progetto › Palette simboli LaTeX…
+LaTeX › Strumenti progetto › Dashboard progetto…	ok	LaTeX › Strumenti progetto › Dashboard progetto…
+LaTeX › Strumenti progetto › Ricette di compilazione…	ok	LaTeX › Strumenti progetto › Ricette di compilazione…
+LaTeX › Strumenti progetto › Verifica toolchain…	ok	LaTeX › Strumenti progetto › Verifica toolchain…
+LaTeX › Strumenti progetto › Riferimenti globali	ok	LaTeX › Strumenti progetto › Riferimenti globali
+LaTeX › Strumenti progetto › ChkTeX / lacheck / latexindent / tex-fmt…	ok	LaTeX › Strumenti progetto › ChkTeX / lacheck / latexindent / tex-fmt…
+LaTeX › Strumenti progetto › Automatic ChkTeX on save	ok	LaTeX › Strumenti progetto › ChkTeX automatico al salvataggio
+LaTeX › Strumenti progetto › Indici e glossari › \makeindex	ok	LaTeX › Strumenti progetto › Indici e glossari › \makeindex
+LaTeX › Strumenti progetto › Indici e glossari › \makeglossaries	ok	LaTeX › Strumenti progetto › Indici e glossari › \makeglossaries
+LaTeX › Strumenti progetto › Indici e glossari › \makenomenclature	ok	LaTeX › Strumenti progetto › Indici e glossari › \makenomenclature
+LaTeX › Strumenti progetto › Indici e glossari › Esegui makeindex	ok	LaTeX › Strumenti progetto › Indici e glossari › Esegui makeindex
+LaTeX › Strumenti progetto › Indici e glossari › Esegui makeglossaries	ok	LaTeX › Strumenti progetto › Indici e glossari › Esegui makeglossaries
+LaTeX › Strumenti progetto › Indici e glossari › Esegui nomencl	ok	LaTeX › Strumenti progetto › Indici e glossari › Esegui nomencl
 LaTeX › Strumenti progetto › ○ Fallback Python LaTeX attivo	non-applicabile	indicatore del fallback Python, che in OxiPad non esiste
 Help › Context Help	ok	Compila › Informazioni al cursore (LSP)
 Help › Manual	manca	
