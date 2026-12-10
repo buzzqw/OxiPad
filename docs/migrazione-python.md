@@ -10,6 +10,7 @@
 |---|---|---|
 | `crates/oxi-desktop` | binario `oxipad` | **zero Python** |
 | `crates/oxi-*` (kernel) | test Rust e differential | zero Python a runtime |
+| `crates/*-py` | build opt-in per l'oracolo Python | **fuori dalla build predefinita** |
 | `core/pq_*_native` | moduli PyO3 per il fallback/oracolo | ponte temporaneo |
 | `core/`, `editor/`, `ui/`, `plugins/`, `main.py` | applicazione 2.3.0 e test-oracolo | da rimuovere a parità chiusa |
 
@@ -21,7 +22,8 @@
 4. I test differenziali sono migrati a fixture Rust (corpus congelati), non
    eseguiti contro il Python.
 5. `crates/*-py` non più necessari: rimozione dei crate PyO3 e di
-   `tools/build_wheel.py`.
+   `tools/build_wheel.py`. Oggi sono già fuori da `default-members`: una
+   `cargo build`/`cargo test` normale non li compila.
 6. `pyproject.toml`, `setup.py`, `MANIFEST.in` e il packaging Python rimossi.
 
 ## Ordine di lavoro

@@ -68,6 +68,7 @@ Ultimo lavoro completato e pushato:
 | LanguageTool | `oxi-http` + `oxi-plugin` | POST form, suggerimenti |
 | Client LSP | `oxi-lsp` | JSON-RPC stdio, diagnostiche on-demand |
 | Spreadsheet CSV | `oxi-spreadsheet` | parser CSV/TSV, anteprima, conversioni |
+| Plugin AI | `oxi-plugin` + `oxi-http` | endpoint OpenAI-compatibile, chiave da env |
 | Buffer Rust | `oxi-text` | piece table, offset, undo, 10k cursori <16 ms |
 | Encoding Rust | `oxi-encoding` | BOM/UTF-8/chardetng, encode con BOM |
 | Config TOML | `oxi-config` | schema 1 + import QSettings |
@@ -828,3 +829,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | File browser ad albero espandibile; PDF viewer con pagine/zoom; diagnostiche build cliccabili. |
 | 2026-12-10 | `oxi-http` (ureq) e plugin REST GET / Wikipedia: solo http(s), timeout, cap 2 MiB, capability `net`, azione esplicita. |
 | 2026-12-10 | LanguageTool (POST form), client LSP one-shot (texlab/rust-analyzer/pylsp/gopls/tsserver) con diagnostiche cliccabili, spreadsheet CSV/TSV con parser tollerante. README e CI dichiarano e verificano il desktop Python-free; Pygments resta solo oracolo/fixture, non runtime. |
+| 2026-12-10 | Plugin AI OpenAI-compatibile con endpoint/chiave/modello da ambiente. Build predefinita senza crate `*-py`: restano opt-in solo per l'oracolo Python. |

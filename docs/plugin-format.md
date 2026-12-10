@@ -107,6 +107,8 @@ Sono Rust puro e usano la stessa interfaccia (`oxi_plugin::BuiltinPlugin`):
 - **Web search** (`oxipad.websearch`): ricerca Wikipedia.
 - **LanguageTool** (`oxipad.languagetool`): controllo grammaticale via HTTP.
 - **Spreadsheet CSV** (`oxipad.spreadsheet`): anteprima tabella e conversione TSV/CSV.
+- **AI** (`oxipad.ai`): endpoint OpenAI-compatibile; chiave e modello da variabili
+  d'ambiente (`OXIPAD_AI_KEY`, `OXIPAD_AI_MODEL`, `OXIPAD_AI_ENDPOINT`).
 
 I restanti plugin della 2.3.0 (AI, database, FTP, Git, PDF, spreadsheet, ...)
 vanno portati uno alla volta: il contratto è questo, non un'API Qt.

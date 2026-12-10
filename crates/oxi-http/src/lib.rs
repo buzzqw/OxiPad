@@ -93,6 +93,36 @@ pub fn post_form(
     read_response(response)
 }
 
+/// POST JSON con header aggiuntivi.
+pub fn post_json(
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+    timeout: Duration,
+) -> Result<HttpResponse, HttpError> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(HttpError::Url(
+            "sono ammessi solo http:// e https://".into(),
+        ));
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout(timeout)
+        .user_agent(concat!("OxiPad/", env!("CARGO_PKG_VERSION")))
+        .build();
+    let mut request = agent.post(url).set("Content-Type", "application/json");
+    for (name, value) in headers {
+        request = request.set(name, value);
+    }
+    let response = request.send_string(body).map_err(|error| match error {
+        ureq::Error::Status(status, response) => {
+            let body = response.into_string().unwrap_or_default();
+            HttpError::Status(status, body.chars().take(500).collect())
+        }
+        ureq::Error::Transport(error) => HttpError::Network(error.to_string()),
+    })?;
+    read_response(response)
+}
+
 fn read_response(response: ureq::Response) -> Result<HttpResponse, HttpError> {
     let status = response.status();
     let content_type = response

@@ -664,3 +664,15 @@ requirements = ["C1"]
 tests = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-plugin/src/builtin.rs"]
 divergences = []
 notes = "Parser CSV/TSV con virgolette, newline interni, BOM, rilevamento delimitatore; output allineato e conversioni CSV/TSV. Plugin anteprima/converti. 5 test crate + test plugin."
+
+[[feature]]
+id = "plugin.ai"
+title = "Plugin AI OpenAI-compatibile in Rust"
+area = "plugin"
+source = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-http/src/lib.rs"]
+crate = "oxi-plugin"
+state = "port"
+requirements = ["C1", "S1"]
+tests = ["crates/oxi-plugin/src/builtin.rs"]
+divergences = []
+notes = "POST JSON a OXIPAD_AI_ENDPOINT (default OpenAI chat completions), chiave solo da OXIPAD_AI_KEY, modello da OXIPAD_AI_MODEL; output nel pannello. Nessuna chiave incorporata, parsing testato con fixture."

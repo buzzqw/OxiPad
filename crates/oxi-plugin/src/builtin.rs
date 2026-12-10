@@ -828,6 +828,90 @@ impl BuiltinPlugin for SpreadsheetPlugin {
     }
 }
 
+/// Assistente AI su endpoint OpenAI-compatibile, configurato dall'utente.
+pub struct AiPlugin {
+    manifest: Manifest,
+}
+
+impl Default for AiPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AiPlugin {
+    pub fn new() -> Self {
+        Self {
+            manifest: Manifest::builtin(
+                "oxipad.ai",
+                "AI",
+                vec![PluginCommand {
+                    id: "chat".to_string(),
+                    title: "Chiedi all'AI sulla selezione".to_string(),
+                    description: "Endpoint compatibile OpenAI".to_string(),
+                    takes_selection: true,
+                }],
+                vec![Capability::Net],
+            ),
+        }
+    }
+}
+
+fn parse_ai_response(body: &str) -> Result<String, PluginError> {
+    let value: Value = serde_json::from_str(body)
+        .map_err(|error| PluginError::Protocol(format!("JSON AI: {error}")))?;
+    if let Some(content) = value
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|choices| choices.first())
+        .and_then(|choice| choice.get("message"))
+        .and_then(|message| message.get("content"))
+        .and_then(Value::as_str)
+    {
+        return Ok(content.to_string());
+    }
+    if let Some(content) = value.get("response").and_then(Value::as_str) {
+        return Ok(content.to_string());
+    }
+    Err(PluginError::Protocol(
+        "risposta AI senza `choices[0].message.content`".into(),
+    ))
+}
+
+impl BuiltinPlugin for AiPlugin {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
+        if command != "chat" {
+            return Err(PluginError::Protocol(format!(
+                "comando sconosciuto: {command}"
+            )));
+        }
+        let prompt = text_arg(args)?;
+        let endpoint = std::env::var("OXIPAD_AI_ENDPOINT")
+            .unwrap_or_else(|_| "https://api.openai.com/v1/chat/completions".to_string());
+        let key = std::env::var("OXIPAD_AI_KEY").map_err(|_| {
+            PluginError::Protocol("imposta OXIPAD_AI_KEY per usare il plugin AI".into())
+        })?;
+        let model = std::env::var("OXIPAD_AI_MODEL").unwrap_or_else(|_| "gpt-4o-mini".to_string());
+        let request = json!({
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}]
+        });
+        let authorization = format!("Bearer {key}");
+        let response = oxi_http::post_json(
+            &endpoint,
+            &[("Authorization", authorization.as_str())],
+            &request.to_string(),
+            std::time::Duration::from_secs(60),
+        )
+        .map_err(|error| PluginError::Protocol(error.to_string()))?;
+        Ok(json!({ "output": parse_ai_response(&response.body)? }))
+    }
+}
+
 /// Registro dei plugin integrati.
 pub struct BuiltinRegistry {
     plugins: Vec<Box<dyn BuiltinPlugin>>,
@@ -853,6 +937,7 @@ impl BuiltinRegistry {
                 Box::new(WebSearchPlugin::new()),
                 Box::new(LanguageToolPlugin::new()),
                 Box::new(SpreadsheetPlugin::new()),
+                Box::new(AiPlugin::new()),
             ],
         }
     }
@@ -1003,6 +1088,12 @@ mod tests {
     }
 
     #[test]
+    fn ai_response_is_extracted() {
+        let body = r#"{"choices":[{"message":{"content":"risposta"}}]}"#;
+        assert_eq!(parse_ai_response(body).unwrap(), "risposta");
+    }
+
+    #[test]
     fn formatter_manifest_requires_process_capability() {
         let plugin = FormatterPlugin::new();
         assert!(plugin.manifest().can(Capability::Process));
@@ -1022,6 +1113,7 @@ mod tests {
         assert!(registry.find("oxipad.websearch").is_some());
         assert!(registry.find("oxipad.languagetool").is_some());
         assert!(registry.find("oxipad.spreadsheet").is_some());
+        assert!(registry.find("oxipad.ai").is_some());
         assert!(
             registry
                 .find("oxipad.encrypt")
