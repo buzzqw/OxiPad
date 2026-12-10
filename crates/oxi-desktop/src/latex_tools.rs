@@ -73,12 +73,14 @@ impl AuxTool {
         }
     }
 
+    /// Programma realmente eseguito. La nomenclatura non ha un eseguibile
+    /// `nomencl`: si processa con `makeindex -s nomencl.ist`, come fa anche
+    /// la pipeline automatica e NotePadPQ (`nomencl_command`).
     #[must_use]
     pub fn program(self) -> &'static str {
         match self {
-            Self::MakeIndex => "makeindex",
+            Self::MakeIndex | Self::Nomencl => "makeindex",
             Self::MakeGlossaries => "makeglossaries",
-            Self::Nomencl => "nomencl",
         }
     }
 }

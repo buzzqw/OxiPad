@@ -1928,16 +1928,22 @@ fn check(
             let (title, body) = state.info.clone().ok_or("nessun riquadro")?;
             ensure!(title.contains(tool.label()), "{title}");
             ensure!(body.contains(tool.program()), "{body}");
-            if *tool == latex_tools::AuxTool::MakeIndex
-                && std::process::Command::new("makeindex")
-                    .arg("--version")
-                    .output()
-                    .is_ok()
+            if std::process::Command::new("makeindex")
+                .arg("--version")
+                .output()
+                .is_ok()
             {
-                ensure!(
-                    env.file("doc.ind").is_file(),
-                    "makeindex non ha prodotto .ind"
-                );
+                match tool {
+                    latex_tools::AuxTool::MakeIndex => ensure!(
+                        env.file("doc.ind").is_file(),
+                        "makeindex non ha prodotto .ind"
+                    ),
+                    latex_tools::AuxTool::Nomencl => ensure!(
+                        env.file("doc.nls").is_file(),
+                        "makeindex -s nomencl.ist non ha prodotto .nls"
+                    ),
+                    latex_tools::AuxTool::MakeGlossaries => {}
+                }
             }
         }
         Action::CopyPath => {
@@ -2716,7 +2722,7 @@ fn missing_tool(action: &Action) -> Option<&'static str> {
         }
         Action::RunAux(latex_tools::AuxTool::MakeIndex) => &["makeindex"],
         Action::RunAux(latex_tools::AuxTool::MakeGlossaries) => &["makeglossaries"],
-        Action::RunAux(latex_tools::AuxTool::Nomencl) => &["nomencl"],
+        Action::RunAux(latex_tools::AuxTool::Nomencl) => &["makeindex"],
         Action::Print => &["lpr"],
         Action::SupportProject => &["xdg-open"],
         Action::Plugin(plugin, command) => match (plugin.as_str(), command.as_str()) {
@@ -3177,4 +3183,201 @@ fn notepadpq_parity() {
         ok >= PARITY_OK_MIN,
         "voci coperte scese a {ok} (minimo {PARITY_OK_MIN})"
     );
+}
+
+/// «Compila» salva prima il documento modificato: il PDF non deve venire da
+/// una versione obsoleta su disco (NotePadPQ `build/save_before`).
+#[test]
+fn build_saves_unsaved_changes() {
+    isolate_network();
+    let env = Env::new("build-salva");
+    let (mut state, mut rt) = fresh(&env, 1500, Doc::Tex);
+    let body = format!("{TEX}% modifica non ancora salvata\n");
+    set_text(&mut state, &body);
+    let task = run_action(&mut state, Action::Build);
+    drive(&mut state, task, &mut rt);
+    assert!(
+        env.file("doc.pdf").is_file(),
+        "PDF non prodotto: {}",
+        state.status
+    );
+    assert_eq!(
+        fs::read_to_string(env.file("doc.tex")).unwrap(),
+        body,
+        "il documento modificato non è stato salvato prima della build"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Compilando un capitolo con `% !TEX root` deve uscire il PDF del progetto.
+#[test]
+fn build_uses_magic_project_root() {
+    isolate_network();
+    let env = Env::new("build-root");
+    let (mut state, mut rt) = fresh(&env, 1501, Doc::Tex);
+    fs::write(
+        env.file("main.tex"),
+        "\\documentclass{article}\n\\begin{document}\n\\input{chapter}\n\\end{document}\n",
+    )
+    .unwrap();
+    fs::write(
+        env.file("chapter.tex"),
+        "% !TEX root = main.tex\nCapitolo incluso.\n",
+    )
+    .unwrap();
+    let events = state
+        .model
+        .apply(Command::OpenPaths(vec![env.file("chapter.tex")]));
+    state.handle_events(events);
+    let id = tab_of(&state, &env.file("chapter.tex")).unwrap();
+    let _ = update(&mut state, Msg::Tab(id));
+    let task = run_action(&mut state, Action::Build);
+    drive(&mut state, task, &mut rt);
+    assert!(
+        env.file("main.pdf").is_file(),
+        "PDF del root non prodotto: {}",
+        state.status
+    );
+    assert!(
+        !env.file("chapter.pdf").exists(),
+        "compilato il capitolo invece del root"
+    );
+    assert_eq!(
+        project_pdf_path(&state).and_then(|path| path.canonicalize().ok()),
+        env.file("main.pdf").canonicalize().ok(),
+        "anteprima/SyncTeX cercano ancora chapter.pdf"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Il server LSP restituisce percorsi canonici: la rinomina deve aggiornare
+/// il tab anche se è stato aperto through un symlink.
+#[test]
+fn lsp_rename_matches_canonical_path() {
+    isolate_network();
+    let env = Env::new("lsp-rinomina");
+    let (mut state, mut rt) = fresh(&env, 1502, Doc::Tex);
+    let body = "\\documentclass{article}\n\\begin{document}\n\\section{Uno}\nvedi \\ref{sec:uno}\n\\label{sec:uno}\n\\end{document}\n";
+    set_text(&mut state, body);
+    let at = text(&state).rfind("sec:uno").unwrap();
+    select(&mut state, at, at);
+    let link = env.root.join("link-docs");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(env.docs(), &link).unwrap();
+    let tab = state.active().unwrap();
+    state.model.apply(Command::SetPath {
+        tab,
+        path: link.join("doc.tex"),
+    });
+    let task = run_action(&mut state, Action::LspRename);
+    drive(&mut state, task, &mut rt);
+    assert!(state.prompt.is_some(), "richiesta nome assente");
+    let _ = update(&mut state, Msg::PromptInput("sec:due".to_string()));
+    let task = update(&mut state, Msg::PromptSubmit);
+    drive(&mut state, task, &mut rt);
+    let now = text(&state);
+    assert_eq!(
+        now.matches("sec:due").count(),
+        2,
+        "rinomina non applicata al tab: {now:?} (status={:?})",
+        state.status
+    );
+    assert!(!now.contains("sec:uno"), "{now:?}");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Caricare una sessione non deve buttare via modifiche non salvate.
+#[test]
+fn named_session_load_keeps_unsaved_changes() {
+    isolate_network();
+    let env = Env::new("sessioni-protezione");
+    let (mut state, _) = fresh(&env, 1503, Doc::Tex);
+    let name = format!("verify3-{}", std::process::id());
+    save_named_session(&mut state, &name);
+    let path = sessions_dir().join(format!("{name}.json"));
+    assert!(path.is_file(), "sessione non creata");
+    let body = format!("{TEX}% modifica non salvata\n");
+    set_text(&mut state, &body);
+    load_named_session(&mut state, &path);
+    assert!(
+        state.status.contains("non caricata"),
+        "sessione caricata con modifiche pendenti: {:?}",
+        state.status
+    );
+    assert_eq!(text(&state), body, "le modifiche sono state perse");
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// La voce «Esegui nomencl» usa `makeindex -s nomencl.ist`, non un inesistente
+/// eseguibile `nomencl`.
+#[test]
+fn nomencl_menu_runs_makeindex() {
+    isolate_network();
+    if std::process::Command::new("makeindex")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        return;
+    }
+    let env = Env::new("nomencl");
+    let (mut state, mut rt) = fresh(&env, 1504, Doc::Tex);
+    fs::write(
+        env.file("doc.nlo"),
+        "\\nomentry{bar}{Bar}\n\\nomentry{foo}{Foo}\n",
+    )
+    .unwrap();
+    let task = run_action(&mut state, Action::RunAux(latex_tools::AuxTool::Nomencl));
+    drive(&mut state, task, &mut rt);
+    let (title, body) = state.info.clone().expect("nessun resoconto");
+    assert!(title.contains("nomencl"), "{title}");
+    assert!(body.contains("makeindex"), "{body}");
+    assert!(
+        env.file("doc.nls").is_file(),
+        "doc.nls non prodotto: {body}"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// I plugin ricevono il percorso del documento: serve a black/prettier per
+/// scegliere il parser dalla vera estensione.
+#[test]
+fn plugin_arguments_include_document_path() {
+    isolate_network();
+    let env = Env::new("plugin-argomenti");
+    let (state, _) = fresh(&env, 1505, Doc::Tex);
+    let args = state.plugin_args("testo");
+    assert_eq!(
+        args.get("path").and_then(serde_json::Value::as_str),
+        Some(env.file("doc.tex").to_string_lossy().as_ref()),
+        "{args}"
+    );
+    assert_eq!(
+        args.get("directory").and_then(serde_json::Value::as_str),
+        Some(env.docs().to_string_lossy().as_ref()),
+        "{args}"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Il salvataggio atomico non deve cambiare i permessi del file.
+#[cfg(unix)]
+#[test]
+fn save_preserves_file_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    isolate_network();
+    let env = Env::new("permessi");
+    let (mut state, mut rt) = fresh(&env, 1506, Doc::Tex);
+    fs::set_permissions(env.file("doc.tex"), fs::Permissions::from_mode(0o600)).unwrap();
+    set_text(&mut state, &format!("{TEX}% permessi\n"));
+    let task = run_action(&mut state, Action::Save);
+    drive(&mut state, task, &mut rt);
+    let mode = fs::metadata(env.file("doc.tex"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600, "permessi cambiati dal salvataggio");
+    let _ = fs::remove_dir_all(&env.root);
 }
