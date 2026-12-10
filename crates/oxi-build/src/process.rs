@@ -3,7 +3,7 @@
 //! Serve ai pannelli Build e Terminale. I lettori girano in thread separati,
 //! così un comando che scrive molto non riempie la pipe e non blocca il figlio.
 
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -333,6 +333,180 @@ pub fn run_cancellable_with_env(
     })
 }
 
+/// Come [`run_cancellable_with_env`], ma ogni riga di output viene
+/// consegnata a `on_chunk` man mano che arriva (stdout e stderr
+/// mescolati in ordine di arrivo), così la UI può mostrare il build
+/// in tempo reale. Bufferizza comunque l'output completo per
+/// l'esito finale. Bloccante: va eseguita in un thread dedicato.
+pub fn run_streaming_with_env<F>(
+    program: &str,
+    args: &[String],
+    dir: Option<&Path>,
+    timeout: Duration,
+    handle: &CancelHandle,
+    env: &[(String, String)],
+    on_chunk: &mut F,
+) -> io::Result<ProcessOutput>
+where
+    F: FnMut(&str),
+{
+    let started = Instant::now();
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command.spawn()?;
+    let stdout_pipe = child.stdout.take().expect("stdout piped");
+    let stderr_pipe = child.stderr.take().expect("stderr piped");
+    let (sender, receiver) = std::sync::mpsc::channel::<(bool, String)>();
+    let mut readers = vec![
+        spawn_line_reader(stdout_pipe, false, sender.clone()),
+        spawn_line_reader(stderr_pipe, true, sender.clone()),
+    ];
+    drop(sender);
+
+    if let Ok(mut slot) = handle.child.lock() {
+        *slot = Some(child);
+    }
+    let mut stdout_text = String::new();
+    let mut stderr_text = String::new();
+    let mut timed_out = false;
+    let mut cancelled = false;
+    let mut status: Option<std::process::ExitStatus> = None;
+    loop {
+        match receiver.recv_timeout(Duration::from_millis(10)) {
+            Ok((is_stderr, line)) => {
+                if is_stderr {
+                    stderr_text.push_str(&line);
+                } else {
+                    stdout_text.push_str(&line);
+                }
+                on_chunk(&line);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if status.is_none() {
+            let mut slot = handle.child.lock().expect("maniglia build");
+            let Some(child) = slot.as_mut() else {
+                break;
+            };
+            if handle.is_cancelled() {
+                cancelled = true;
+                kill_tree(child);
+                status = child.wait().ok();
+            } else {
+                match child.try_wait() {
+                    Ok(Some(exited)) => status = Some(exited),
+                    Ok(None) => {
+                        if started.elapsed() >= timeout {
+                            timed_out = true;
+                            kill_tree(child);
+                            status = child.wait().ok();
+                        }
+                    }
+                    Err(error) => {
+                        kill_tree(child);
+                        let _ = child.wait();
+                        drop(slot);
+                        for reader in readers.drain(..) {
+                            let _ = reader.join();
+                        }
+                        if let Ok(mut slot) = handle.child.lock() {
+                            *slot = None;
+                        }
+                        return Err(error);
+                    }
+                }
+            }
+        }
+    }
+    if status.is_none() {
+        loop {
+            let mut slot = handle.child.lock().expect("maniglia build");
+            let Some(child) = slot.as_mut() else {
+                break;
+            };
+            match child.try_wait() {
+                Ok(Some(exited)) => {
+                    status = Some(exited);
+                    break;
+                }
+                Ok(None) => {
+                    if started.elapsed() >= timeout {
+                        timed_out = true;
+                        kill_tree(child);
+                        status = child.wait().ok();
+                        break;
+                    }
+                }
+                Err(error) => {
+                    drop(slot);
+                    for reader in readers.drain(..) {
+                        let _ = reader.join();
+                    }
+                    if let Ok(mut slot) = handle.child.lock() {
+                        *slot = None;
+                    }
+                    return Err(error);
+                }
+            }
+            drop(slot);
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    if let Ok(mut slot) = handle.child.lock() {
+        *slot = None;
+    }
+    for reader in readers {
+        let _ = reader.join();
+    }
+    Ok(ProcessOutput {
+        program: program.to_string(),
+        args: args.to_vec(),
+        status: status.and_then(|status| status.code()),
+        stdout: stdout_text,
+        stderr: stderr_text,
+        timed_out,
+        cancelled,
+        duration: started.elapsed(),
+    })
+}
+
+fn spawn_line_reader<R: Read + Send + 'static>(
+    reader: R,
+    is_stderr: bool,
+    sender: std::sync::mpsc::Sender<(bool, String)>,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let mut source = BufReader::new(reader);
+        loop {
+            let mut line = Vec::new();
+            match source.read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if sender
+                        .send((is_stderr, String::from_utf8_lossy(&line).into_owned()))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+    })
+}
+
 fn collect(
     child: &mut std::process::Child,
     started: Instant,
@@ -448,6 +622,32 @@ mod tests {
         assert!(output.cancelled);
         assert!(!output.timed_out);
         assert!(output.duration < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn streaming_delivers_chunks_and_full_output() {
+        let mut chunks: Vec<String> = Vec::new();
+        let output = run_streaming_with_env(
+            "sh",
+            &[
+                "-c".into(),
+                "printf 'uno\\n'; printf 'due\\n' >&2; printf 'tre'".into(),
+            ],
+            None,
+            Duration::from_secs(5),
+            &CancelHandle::new(),
+            &[],
+            &mut |line: &str| chunks.push(line.to_string()),
+        )
+        .unwrap();
+        assert!(output.success(), "{output:?}");
+        assert_eq!(output.stdout, "uno\ntre");
+        assert_eq!(output.stderr, "due\n");
+        // L'ordine fra i due flussi dipende dallo scheduling dei
+        // lettori: conta l'insieme dei chunk, non l'interleaving.
+        let mut sorted = chunks.clone();
+        sorted.sort();
+        assert_eq!(sorted, ["due\n", "tre", "uno\n"]);
     }
 
     #[test]

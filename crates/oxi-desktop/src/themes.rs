@@ -1,0 +1,323 @@
+//! Temi cromatici OxiPad: i 17 temi built-in di NotePadPQ 2.3.0
+//! (dati da `fixtures/ui/themes.json`, esportati da
+//! `config/themes.py`) più i temi importati dall'utente,
+//! persistiti in `themes_custom.json` nella directory config.
+//! Solo dati: la traduzione in palette/chrome sta in `main.rs`.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+use oxi_editor::{HighlightClass, Palette};
+use serde_json::Value;
+
+const BUILTIN_JSON: &str = include_str!("../../../fixtures/ui/themes.json");
+
+#[derive(Debug, Clone)]
+pub struct ThemeDef {
+    pub name: String,
+    pub dark: bool,
+    /// Colori UI (`editor_bg`, `margin_fg`, …) in `#rrggbb`.
+    pub ui: HashMap<String, String>,
+    /// Tonalità per token (`default`, `comment`, …) in `#rrggbb`.
+    pub tokens: HashMap<String, String>,
+    /// Oggetto JSON originale completo (per export/import tondi).
+    pub raw: Value,
+}
+
+fn custom_path() -> PathBuf {
+    crate::paths::config_dir().join("themes_custom.json")
+}
+
+fn parse_def(name: &str, value: &Value) -> Option<ThemeDef> {
+    let meta = value.get("meta")?;
+    let dark = meta.get("dark")?.as_bool().unwrap_or(!matches!(
+        name,
+        "Light" | "Plain Light" | "Solarized Light" | "GitHub Light"
+    ));
+    let string_map = |key: &str| -> HashMap<String, String> {
+        value
+            .get(key)
+            .and_then(Value::as_object)
+            .map(|object| {
+                object
+                    .iter()
+                    .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut tokens = HashMap::new();
+    if let Some(object) = value.get("tokens").and_then(Value::as_object) {
+        for (key, token) in object {
+            if let Some(fg) = token.get("fg").and_then(Value::as_str) {
+                tokens.insert(key.clone(), fg.to_string());
+            }
+        }
+    }
+    Some(ThemeDef {
+        name: name.to_string(),
+        dark,
+        ui: string_map("ui"),
+        tokens,
+        raw: value.clone(),
+    })
+}
+
+fn load_all() -> Vec<ThemeDef> {
+    let mut themes = Vec::new();
+    if let Ok(root) = serde_json::from_str::<Value>(BUILTIN_JSON)
+        && let (Some(order), Some(by_name)) = (
+            root.get("order").and_then(Value::as_array),
+            root.get("themes").and_then(Value::as_object),
+        )
+    {
+        for entry in order {
+            if let Some(name) = entry.as_str()
+                && let Some(value) = by_name.get(name)
+                && let Some(def) = parse_def(name, value)
+            {
+                themes.push(def);
+            }
+        }
+    }
+    // Temi utente: sostituiscono i built-in con lo stesso nome.
+    if let Ok(content) = std::fs::read_to_string(custom_path())
+        && let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&content)
+    {
+        for item in &items {
+            let Some(name) = item
+                .get("meta")
+                .and_then(|meta| meta.get("name"))
+                .and_then(Value::as_str)
+            else {
+                continue;
+            };
+            let Some(def) = parse_def(name, item) else {
+                continue;
+            };
+            if let Some(existing) = themes.iter_mut().find(|t| t.name == def.name) {
+                *existing = def;
+            } else {
+                themes.push(def);
+            }
+        }
+    }
+    themes
+}
+
+fn themes() -> &'static Mutex<Vec<ThemeDef>> {
+    static THEMES: OnceLock<Mutex<Vec<ThemeDef>>> = OnceLock::new();
+    THEMES.get_or_init(|| Mutex::new(load_all()))
+}
+
+/// Tutti i temi disponibili, built-in seguiti dai personalizzati.
+#[must_use]
+pub fn theme_names() -> Vec<String> {
+    themes()
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|theme| theme.name.clone())
+        .collect()
+}
+
+#[must_use]
+pub fn theme_named(name: &str) -> Option<ThemeDef> {
+    themes()
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|theme| theme.name == name)
+        .cloned()
+}
+
+/// Scuro/chiaro dichiarato dal tema; `None` se il nome è ignoto.
+#[must_use]
+pub fn is_dark_name(name: &str) -> Option<bool> {
+    theme_named(name).map(|theme| theme.dark)
+}
+
+/// JSON del tema (formato NotePadPQ) per l'export su file.
+#[must_use]
+pub fn export_theme_json(name: &str) -> Option<String> {
+    let def = theme_named(name)?;
+    serde_json::to_string_pretty(&def.raw).ok()
+}
+
+/// Importa un tema da JSON: lo registra (o sostituisce l'omonimo) e
+/// lo persiste in `themes_custom.json`. Restituisce il nome.
+pub fn import_theme_json(text: &str) -> Result<String, String> {
+    let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let name = value
+        .get("meta")
+        .and_then(|meta| meta.get("name"))
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .ok_or_else(|| "tema senza meta.name".to_string())?
+        .to_string();
+    let def = parse_def(&name, &value).ok_or_else(|| "tema incompleto".to_string())?;
+    {
+        let mut all = themes().lock().unwrap();
+        if let Some(existing) = all.iter_mut().find(|theme| theme.name == def.name) {
+            *existing = def;
+        } else {
+            all.push(def);
+        }
+    }
+    persist_custom()?;
+    Ok(name)
+}
+
+fn persist_custom() -> Result<(), String> {
+    // Solo i temi non presenti nei built-in originali sopravvivono
+    // al riavvio come personalizzati: riscriviamo tutti i temi
+    // correnti che differiscono dal JSON incorporato.
+    let builtin_names: Vec<String> = serde_json::from_str::<Value>(BUILTIN_JSON)
+        .ok()
+        .and_then(|root| {
+            root.get("order")?.as_array().map(|order| {
+                order
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+        })
+        .unwrap_or_default();
+    let builtin_raw: HashMap<String, Value> = serde_json::from_str::<Value>(BUILTIN_JSON)
+        .ok()
+        .and_then(|root| {
+            root.get("themes")?
+                .as_object()
+                .map(|object| object.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        })
+        .unwrap_or_default();
+    let custom: Vec<Value> = themes()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|theme| {
+            !builtin_names.contains(&theme.name) || builtin_raw.get(&theme.name) != Some(&theme.raw)
+        })
+        .map(|theme| theme.raw.clone())
+        .collect();
+    let path = custom_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(&Value::Array(custom)).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())
+}
+
+/// `#rrggbb` (o `#rgb`) -> `(r, g, b)`.
+#[must_use]
+pub fn parse_hex_color(value: &str) -> Option<(u8, u8, u8)> {
+    let hex = value.trim().strip_prefix('#')?;
+    let channels = |pair: &str| u8::from_str_radix(pair, 16).ok();
+    match hex.len() {
+        6 => Some((
+            channels(&hex[0..2])?,
+            channels(&hex[2..4])?,
+            channels(&hex[4..6])?,
+        )),
+        3 => {
+            let mut rgb = [0u8; 3];
+            for (index, ch) in hex.chars().enumerate() {
+                rgb[index] = channels(&ch.to_string().repeat(2))?;
+            }
+            Some((rgb[0], rgb[1], rgb[2]))
+        }
+        _ => None,
+    }
+}
+
+const ALL_CLASSES: [HighlightClass; HighlightClass::COUNT] = [
+    HighlightClass::Default,
+    HighlightClass::Command,
+    HighlightClass::Environment,
+    HighlightClass::MathCommand,
+    HighlightClass::Comment,
+    HighlightClass::Math,
+    HighlightClass::Operator,
+    HighlightClass::Option,
+    HighlightClass::RefArg,
+    HighlightClass::Special,
+    HighlightClass::Verbatim,
+    HighlightClass::Keyword,
+    HighlightClass::KeywordType,
+    HighlightClass::Builtin,
+    HighlightClass::CommentBlock,
+    HighlightClass::String,
+    HighlightClass::Number,
+    HighlightClass::Function,
+    HighlightClass::Class,
+    HighlightClass::Decorator,
+    HighlightClass::Namespace,
+    HighlightClass::Preprocessor,
+    HighlightClass::Escape,
+    HighlightClass::Error,
+    HighlightClass::CommentLine,
+    HighlightClass::Heading,
+    HighlightClass::Bold,
+    HighlightClass::Italic,
+    HighlightClass::Code,
+    HighlightClass::Link,
+    HighlightClass::List,
+    HighlightClass::Quote,
+];
+
+/// Applica un tema alla palette base (dark o light secondo il tema):
+/// colori UI dell'editor e tonalità token dal tema, il resto resta
+/// dalla base (gutter git, selezione di riserva, classi senza token).
+#[must_use]
+pub fn apply_to_palette(def: &ThemeDef, base: &Palette) -> Palette {
+    let ui = |key: &str| def.ui.get(key).and_then(|v| parse_hex_color(v));
+    let color = |rgb: Option<(u8, u8, u8)>, fallback: iced::Color| {
+        rgb.map_or(fallback, |(r, g, b)| iced::Color::from_rgb8(r, g, b))
+    };
+    let mut palette = *base;
+    palette.background = color(ui("editor_bg"), base.background);
+    palette.gutter_background = color(ui("margin_bg"), base.gutter_background);
+    palette.gutter_text = color(ui("margin_fg"), base.gutter_text);
+    palette.text = color(ui("editor_fg"), base.text);
+    palette.selection = color(ui("selection_bg"), base.selection);
+    palette.cursor = color(ui("caret_fg"), base.cursor);
+    palette.dim_text = color(ui("margin_fg"), base.dim_text);
+    palette.subtle = color(ui("whitespace_fg"), base.subtle);
+    {
+        let mut syntax = base.syntax;
+        for class in ALL_CLASSES {
+            if let Some((r, g, b)) = def
+                .tokens
+                .get(class.theme_key())
+                .and_then(|v| parse_hex_color(v))
+            {
+                syntax.set(class, iced::Color::from_rgb8(r, g, b));
+            }
+        }
+        palette.syntax = syntax;
+    }
+    palette
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_themes_load_with_dark_and_light() {
+        let names = theme_names();
+        assert!(names.len() >= 17, "{names:?}");
+        assert_eq!(is_dark_name("Dark"), Some(true));
+        assert_eq!(is_dark_name("Light"), Some(false));
+        assert_eq!(is_dark_name("Solarized Dark"), Some(true));
+        let dark = theme_named("Dark").unwrap();
+        assert_eq!(
+            dark.ui.get("editor_bg").map(String::as_str),
+            Some("#1e1e1e")
+        );
+        assert_eq!(parse_hex_color("#308CC6"), Some((0x30, 0x8c, 0xc6)));
+        assert_eq!(parse_hex_color("#abc"), Some((0xaa, 0xbb, 0xcc)));
+    }
+}

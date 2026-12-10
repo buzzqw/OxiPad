@@ -58,6 +58,7 @@ mod paths;
 mod profiles_panel;
 mod settings;
 mod textops;
+mod themes;
 mod tools;
 use textops::LineOp;
 mod toolbars;
@@ -107,8 +108,22 @@ struct Chrome {
     text_dim: Color,
 }
 
+/// Palette dell'editor per il tema attivo (17 temi NotePadPQ più
+/// eventuali importati); senza tema noto ricade su Dark/Light.
+fn theme_palette(settings: &AppSettings) -> Palette {
+    let base = if settings.is_dark() {
+        Palette::default()
+    } else {
+        Palette::light()
+    };
+    match themes::theme_named(&settings.theme_name()) {
+        Some(def) => themes::apply_to_palette(&def, &base),
+        None => base,
+    }
+}
+
 fn chrome(state: &State) -> Chrome {
-    if state.settings.is_dark() {
+    let mut chrome = if state.settings.is_dark() {
         Chrome {
             bar: Color::from_rgb(0.10, 0.12, 0.15),
             panel: Color::from_rgb(0.09, 0.11, 0.14),
@@ -130,7 +145,24 @@ fn chrome(state: &State) -> Chrome {
             text: Color::from_rgb(0.10, 0.12, 0.14),
             text_dim: Color::from_rgb(0.55, 0.57, 0.60),
         }
+    };
+    if let Some(def) = themes::theme_named(&state.settings.theme_name()) {
+        let ui = |key: &str| def.ui.get(key).and_then(|v| themes::parse_hex_color(v));
+        let apply = |slot: &mut Color, key: &str| {
+            if let Some((r, g, b)) = ui(key) {
+                *slot = Color::from_rgb8(r, g, b);
+            }
+        };
+        apply(&mut chrome.bar, "margin_bg");
+        apply(&mut chrome.panel, "editor_bg");
+        apply(&mut chrome.panel_alt, "caret_line_bg");
+        apply(&mut chrome.tab_active, "caret_line_bg");
+        apply(&mut chrome.tab_idle, "margin_bg");
+        apply(&mut chrome.border, "fold_bg");
+        apply(&mut chrome.text, "editor_fg");
+        apply(&mut chrome.text_dim, "margin_fg");
     }
+    chrome
 }
 
 #[derive(Debug, Clone)]
@@ -292,6 +324,13 @@ struct PendingPlugin {
     text: String,
 }
 
+/// Eventi di un processo eseguito in streaming (build/terminale).
+#[derive(Debug, Clone)]
+enum BuildEvent {
+    Partial(String),
+    Done(Result<ProcessOutput, String>),
+}
+
 #[derive(Debug, Clone)]
 enum Msg {
     ToggleTop(usize),
@@ -375,6 +414,11 @@ enum Msg {
     LtSave,
     LtInput(u8, String),
     TaskDone(String),
+    ThemeChoose,
+    ThemeImport,
+    ThemeExport,
+    ThemeImportPicked(Option<PathBuf>),
+    ThemeExportPicked(Option<PathBuf>),
     SaveAsPicked(Option<PathBuf>),
     ResolveClose(CloseReply),
     ReloadConfirm,
@@ -409,6 +453,8 @@ enum Msg {
     OutlineGoto(PathBuf, u64),
     BuildStart,
     BuildDone(Result<ProcessOutput, String>),
+    BuildStream(BuildEvent),
+    TerminalStream(BuildEvent),
     // Gestore «Profili di compilazione…».
     ProfilesClose,
     ProfilesSelect(usize),
@@ -455,7 +501,6 @@ enum Msg {
     SaveOdtPicked(TabId, Option<PathBuf>),
     TerminalInput(String),
     TerminalRun,
-    TerminalDone(Result<ProcessOutput, String>),
     PdfRendered(TabId, PdfRender),
     PdfPage(i32),
     PdfZoom(f32),
@@ -667,6 +712,7 @@ enum ChooserKind {
     Shortcuts,
     Recipe,
     ProjectTask,
+    Theme,
 }
 
 /// Stato del gestore «Profili di compilazione…».
@@ -943,6 +989,8 @@ struct State {
     confirm_replace: bool,
     p2_bench: Option<P2Bench>,
     build_output: String,
+    /// Righe correnti in `build_output` (tetto `build/output_max_lines`).
+    build_output_lines: usize,
     build_diagnostics: Vec<Diagnostic>,
     build_running: bool,
     /// Profilo usato dall'ultima build (per il parser degli errori).
@@ -1819,6 +1867,7 @@ impl State {
             confirm_replace: false,
             p2_bench: None,
             build_output: String::new(),
+            build_output_lines: 0,
             build_diagnostics: Vec::new(),
             build_running: false,
             build_profile_used: None,
@@ -4392,6 +4441,14 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         Msg::TaskDone,
                     );
                 }
+                ChooserKind::Theme => {
+                    let Some(name) = chooser.items.get(index).cloned() else {
+                        return Task::none();
+                    };
+                    state.settings.set_theme(&name);
+                    state.apply_settings();
+                    state.status = format!("Tema: {name}");
+                }
                 ChooserKind::Citation => {
                     let Some(entry) = state.citation_keys.get(index).cloned() else {
                         return Task::none();
@@ -5205,6 +5262,56 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             state.status = "Attività di progetto completata".to_string();
         }
+        Msg::ThemeChoose => {
+            state.chooser = Some(Chooser {
+                title: "Tema attivo".to_string(),
+                items: themes::theme_names(),
+                kind: ChooserKind::Theme,
+                data: Vec::new(),
+            });
+            state.set_editor_keyboard(false);
+        }
+        Msg::ThemeImport => {
+            return Task::perform(open_dialog(), |paths| {
+                Msg::ThemeImportPicked(paths.into_iter().next())
+            });
+        }
+        Msg::ThemeExport => {
+            let name = format!("{}.json", state.settings.theme_name());
+            return Task::perform(save_as_dialog(name), Msg::ThemeExportPicked);
+        }
+        Msg::ThemeImportPicked(picked) => {
+            let Some(path) = picked else {
+                state.status = "Importazione tema annullata".to_string();
+                return Task::none();
+            };
+            match fs::read_to_string(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|text| themes::import_theme_json(&text))
+            {
+                Ok(name) => state.status = format!("Tema importato: {name}"),
+                Err(error) => state.status = format!("Importazione tema non riuscita: {error}"),
+            }
+        }
+        Msg::ThemeExportPicked(picked) => {
+            let Some(mut path) = picked else {
+                state.status = "Esportazione tema annullata".to_string();
+                return Task::none();
+            };
+            let is_json = path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+            if !is_json {
+                path.set_extension("json");
+            }
+            match themes::export_theme_json(&state.settings.theme_name()) {
+                Some(text) => match fs::write(&path, text) {
+                    Ok(()) => state.status = format!("Tema esportato in {}", path.display()),
+                    Err(error) => state.status = format!("Esportazione tema non riuscita: {error}"),
+                },
+                None => state.status = "Tema attivo sconosciuto".to_string(),
+            }
+        }
         Msg::ToolbarToggleItem(key) => {
             let mut items = state.settings.toolbar_items();
             if let Some(index) = items.iter().position(|item| *item == key) {
@@ -5439,54 +5546,30 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::ProfilesSetActive => profiles_set_active(state, true),
         Msg::ProfilesClearActive => profiles_set_active(state, false),
         Msg::ProfilesMove(delta) => profiles_move(state, delta),
-        Msg::BuildDone(result) => {
-            state.build_running = false;
+        Msg::BuildDone(result) => return finish_build(state, result, false),
+        Msg::BuildStream(BuildEvent::Partial(chunk)) => {
+            append_build_output(state, &chunk);
+        }
+        Msg::BuildStream(BuildEvent::Done(result)) => {
+            return finish_build(state, result, true);
+        }
+        Msg::TerminalStream(BuildEvent::Partial(chunk)) => {
+            state.terminal_output.push_str(&chunk);
+        }
+        Msg::TerminalStream(BuildEvent::Done(result)) => {
+            state.terminal_running = false;
             match result {
                 Ok(output) => {
-                    let text = output.combined();
-                    state.build_output.push_str(&text);
-                    if !text.ends_with('\n') && !text.is_empty() {
-                        state.build_output.push('\n');
-                    }
-                    let default_file = active_path(state).and_then(|path| {
-                        path.file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                    });
-                    state.build_diagnostics = match &state.build_profile_used {
-                        Some(profile) if profile.error_parser.eq_ignore_ascii_case("latex") => {
-                            latex_log_diagnostics(state, profile, &text, default_file.as_deref())
-                        }
-                        Some(profile) if !profile.error_regex.is_empty() => {
-                            parse_profile_diagnostics(
-                                &text,
-                                &profile.name,
-                                default_file.as_deref(),
-                                &profile.error_regex,
-                                profile.error_file_group,
-                                profile.error_line_group,
-                                profile.error_column_group,
-                            )
-                        }
-                        _ => Vec::new(),
-                    };
-                    let verdict = if output.cancelled {
-                        "annullata".to_string()
-                    } else if output.timed_out {
-                        "timeout".to_string()
+                    state.status = if output.success() {
+                        "Comando completato".to_string()
                     } else {
-                        format!("uscita {:?}", output.status)
+                        format!("Comando terminato: {:?}", output.status)
                     };
-                    state.status =
-                        format!("Build {verdict} in {:.1} s", output.duration.as_secs_f64());
                 }
                 Err(error) => {
-                    state.build_output.push_str(&format!("{error}\n"));
-                    state.status = format!("Build non avviata: {error}");
+                    state.terminal_output.push_str(&format!("{error}\n"));
+                    state.status = format!("Comando non avviato: {error}");
                 }
-            }
-            state.refresh_file_browser();
-            if state.panels.right_open {
-                return request_pdf_preview(state);
             }
         }
         Msg::PdfRendered(tab, result) => match result {
@@ -6089,27 +6172,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::TerminalInput(value) => state.terminal_input = value,
         Msg::TerminalRun => return start_terminal(state),
-        Msg::TerminalDone(result) => {
-            state.terminal_running = false;
-            match result {
-                Ok(output) => {
-                    let text = output.combined();
-                    state.terminal_output.push_str(&text);
-                    if !text.ends_with('\n') && !text.is_empty() {
-                        state.terminal_output.push('\n');
-                    }
-                    state.status = if output.success() {
-                        "Comando completato".to_string()
-                    } else {
-                        format!("Comando terminato: {:?}", output.status)
-                    };
-                }
-                Err(error) => {
-                    state.terminal_output.push_str(&format!("{error}\n"));
-                    state.status = format!("Comando non avviato: {error}");
-                }
-            }
-        }
         Msg::RequestClose(id) => {
             if state.has_modified_documents() {
                 state.pending_window_close = Some(id);
@@ -6858,6 +6920,79 @@ fn start_build(state: &mut State) -> Task<Msg> {
     start_build_mode(state, BuildMode::Compile)
 }
 
+/// Accoda output al pannello build mantenendo il tetto
+/// `build/output_max_lines` (le righe più vecchie cadono).
+fn append_build_output(state: &mut State, chunk: &str) {
+    state.build_output.push_str(chunk);
+    state.build_output_lines += chunk.matches('\n').count();
+    let max = state.settings.build_output_max_lines();
+    if state.build_output_lines > max {
+        let excess = state.build_output_lines - max;
+        if let Some((index, _)) = state.build_output.match_indices('\n').nth(excess - 1) {
+            state.build_output.drain(..=index);
+        }
+        state.build_output_lines = max;
+    }
+}
+
+/// Chiusura di una build (streaming o classica): diagnostiche,
+/// verdetto in statusbar e anteprima se il pannello è aperto.
+/// Con `streamed` l'output è già stato mostrato in tempo reale.
+fn finish_build(
+    state: &mut State,
+    result: Result<ProcessOutput, String>,
+    streamed: bool,
+) -> Task<Msg> {
+    state.build_running = false;
+    match result {
+        Ok(output) => {
+            let text = output.combined();
+            if !streamed {
+                append_build_output(state, &text);
+                if !text.ends_with('\n') && !text.is_empty() {
+                    append_build_output(state, "\n");
+                }
+            }
+            let default_file = active_path(state).and_then(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            });
+            state.build_diagnostics = match &state.build_profile_used {
+                Some(profile) if profile.error_parser.eq_ignore_ascii_case("latex") => {
+                    latex_log_diagnostics(state, profile, &text, default_file.as_deref())
+                }
+                Some(profile) if !profile.error_regex.is_empty() => parse_profile_diagnostics(
+                    &text,
+                    &profile.name,
+                    default_file.as_deref(),
+                    &profile.error_regex,
+                    profile.error_file_group,
+                    profile.error_line_group,
+                    profile.error_column_group,
+                ),
+                _ => Vec::new(),
+            };
+            let verdict = if output.cancelled {
+                "annullata".to_string()
+            } else if output.timed_out {
+                "timeout".to_string()
+            } else {
+                format!("uscita {:?}", output.status)
+            };
+            state.status = format!("Build {verdict} in {:.1} s", output.duration.as_secs_f64());
+        }
+        Err(error) => {
+            append_build_output(state, &format!("{error}\n"));
+            state.status = format!("Build non avviata: {error}");
+        }
+    }
+    state.refresh_file_browser();
+    if state.panels.right_open {
+        return request_pdf_preview(state);
+    }
+    Task::none()
+}
+
 fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
     if state.build_running {
         state.status = "Build già in corso".to_string();
@@ -6933,6 +7068,7 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
         let cancel = process::CancelHandle::new();
         state.build_cancel = cancel.clone();
         state.build_output = format!("$ {}\n", plan.display());
+        state.build_output_lines = 1;
         return Task::perform(
             async move {
                 run_build_command(plan, dir, timeout, cancel)
@@ -6989,10 +7125,13 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
     if let Some(hook) = &prepared.post_hook {
         header.push_str(&format!("post-hook: {}\n", hook.display));
     }
+    state.build_output_lines = header.matches('\n').count();
     state.build_output = header;
 
-    Task::perform(
-        async move {
+    use futures::StreamExt as _;
+    let (sender, receiver) = futures::channel::mpsc::unbounded::<BuildEvent>();
+    std::thread::spawn(move || {
+        let result = (|| -> Result<ProcessOutput, String> {
             let PreparedBuild {
                 plan,
                 pipeline,
@@ -7005,6 +7144,21 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                 aux_tools,
                 ..
             } = prepared;
+            let run_one = |launch: LaunchCommand| -> Result<ProcessOutput, String> {
+                let program = launch.program.clone();
+                process::run_streaming_with_env(
+                    &launch.program,
+                    &launch.args,
+                    Some(&dir),
+                    timeout,
+                    &cancel,
+                    &env,
+                    &mut |line: &str| {
+                        let _ = sender.unbounded_send(BuildEvent::Partial(line.to_string()));
+                    },
+                )
+                .map_err(|error| format!("{program}: {error}"))
+            };
             let mut output = ProcessOutput {
                 program: plan.program.clone(),
                 args: plan.args.clone(),
@@ -7016,8 +7170,7 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                 duration: Duration::ZERO,
             };
             if let Some(hook) = pre_hook {
-                let hook_output =
-                    run_launch(hook, dir.clone(), timeout, cancel.clone(), env.clone()).await?;
+                let hook_output = run_one(hook)?;
                 let ok = hook_output.success();
                 append_output(&mut output, hook_output);
                 if !ok {
@@ -7025,28 +7178,14 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                 }
             }
             let main_ok = if pipeline.is_empty() {
-                let main_output = run_launch(
-                    plan.clone(),
-                    dir.clone(),
-                    timeout,
-                    cancel.clone(),
-                    env.clone(),
-                )
-                .await?;
+                let main_output = run_one(plan.clone())?;
                 let ok = main_output.success();
                 append_output(&mut output, main_output);
                 ok
             } else {
                 let mut ok = true;
                 for (step, stop_on_error) in &pipeline {
-                    let step_output = run_launch(
-                        step.clone(),
-                        dir.clone(),
-                        timeout,
-                        cancel.clone(),
-                        env.clone(),
-                    )
-                    .await?;
+                    let step_output = run_one(step.clone())?;
                     let step_ok = step_output.success();
                     append_output(&mut output, step_output);
                     if !step_ok {
@@ -7070,21 +7209,12 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                 };
                 // Un tool assente non deve interrompere la build: la seconda
                 // passata del motore riporta comunque lo stato reale.
-                if let Ok(tool_output) =
-                    run_launch(tool, dir.clone(), timeout, cancel.clone(), env.clone()).await
-                {
+                if let Ok(tool_output) = run_one(tool) {
                     append_output(&mut output, tool_output);
                 }
             }
             if pipeline.is_empty() && !aux_tools.is_empty() {
-                let second = run_launch(
-                    plan.clone(),
-                    dir.clone(),
-                    timeout,
-                    cancel.clone(),
-                    env.clone(),
-                )
-                .await?;
+                let second = run_one(plan.clone())?;
                 append_output(&mut output, second);
             }
             if pipeline.is_empty()
@@ -7094,8 +7224,7 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
             {
                 let removed = oxi_build::aux::clean_stale_aux_files(&base);
                 if !removed.is_empty() {
-                    let retried =
-                        run_launch(plan, dir.clone(), timeout, cancel.clone(), env.clone()).await?;
+                    let retried = run_one(plan)?;
                     let note = format!(
                         "Ausiliari obsoleti rimossi e build ritentata: {}\n",
                         removed.join(", ")
@@ -7113,7 +7242,7 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
             // riuscita, così un hook non può mascherare un fallimento.
             if let Some(hook) = post_hook
                 && output.success()
-                && let Ok(hook_output) = run_launch(hook, dir, timeout, cancel, env).await
+                && let Ok(hook_output) = run_one(hook)
             {
                 append_output(&mut output, hook_output);
             }
@@ -7121,9 +7250,10 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                 oxi_build::aux::clean_aux_files(&base, keep_synctex);
             }
             Ok(output)
-        },
-        Msg::BuildDone,
-    )
+        })();
+        let _ = sender.unbounded_send(BuildEvent::Done(result));
+    });
+    Task::stream(receiver.map(Msg::BuildStream))
 }
 
 fn append_output(total: &mut ProcessOutput, other: ProcessOutput) {
@@ -7175,33 +7305,6 @@ fn finalize_ramdisk(output: &mut ProcessOutput, tmpfs_dir: &Path, final_dir: &Pa
                 .push_str(&format!("RAM disk: copia fallita: {error}\n"));
             output.status = Some(1);
         }
-    }
-}
-
-async fn run_launch(
-    command: LaunchCommand,
-    dir: PathBuf,
-    timeout: Duration,
-    cancel: process::CancelHandle,
-    env: Vec<(String, String)>,
-) -> Result<ProcessOutput, String> {
-    let program = command.program.clone();
-    let (sender, receiver) = futures::channel::oneshot::channel();
-    std::thread::spawn(move || {
-        let result = process::run_cancellable_with_env(
-            &command.program,
-            &command.args,
-            Some(&dir),
-            timeout,
-            &cancel,
-            &env,
-        );
-        let _ = sender.send(result);
-    });
-    match receiver.await {
-        Ok(Ok(output)) => Ok(output),
-        Ok(Err(error)) => Err(format!("{program}: {error}")),
-        Err(_) => Err("build interrotta".to_string()),
     }
 }
 
@@ -7308,17 +7411,28 @@ fn start_terminal(state: &mut State) -> Task<Msg> {
         .unwrap_or_else(|| PathBuf::from("."));
     state.terminal_running = true;
     state.terminal_output.push_str(&format!("$ {command}\n"));
-    Task::perform(
-        async move {
-            #[cfg(windows)]
-            let (program, args) = ("cmd", vec!["/C".to_string(), command]);
-            #[cfg(not(windows))]
-            let (program, args) = ("sh", vec!["-lc".to_string(), command]);
-            process::run(program, &args, Some(&dir), Duration::from_secs(120))
-                .map_err(|error| error.to_string())
-        },
-        Msg::TerminalDone,
-    )
+    use futures::StreamExt as _;
+    let (sender, receiver) = futures::channel::mpsc::unbounded::<BuildEvent>();
+    std::thread::spawn(move || {
+        #[cfg(windows)]
+        let (program, args) = ("cmd", vec!["/C".to_string(), command]);
+        #[cfg(not(windows))]
+        let (program, args) = ("sh", vec!["-lc".to_string(), command]);
+        let result = process::run_streaming_with_env(
+            program,
+            &args,
+            Some(&dir),
+            Duration::from_secs(120),
+            &process::CancelHandle::new(),
+            &[],
+            &mut |line: &str| {
+                let _ = sender.unbounded_send(BuildEvent::Partial(line.to_string()));
+            },
+        )
+        .map_err(|error| error.to_string());
+        let _ = sender.unbounded_send(BuildEvent::Done(result));
+    });
+    Task::stream(receiver.map(Msg::TerminalStream))
 }
 
 fn view(state: &State) -> Element<'_, Msg> {
@@ -8447,16 +8561,8 @@ fn panel_editor_view(state: &State, panel: usize) -> Element<'_, Msg> {
             .size(14)
             .into();
     }
-    let palette = if state.settings.is_dark() {
-        Palette::default()
-    } else {
-        Palette::light()
-    };
-    let background = if state.settings.is_dark() {
-        Color::from_rgb(0.12, 0.14, 0.18)
-    } else {
-        Color::from_rgb(1.0, 1.0, 1.0)
-    };
+    let palette = theme_palette(&state.settings);
+    let background = palette.background;
     let line_color = if state.settings.is_dark() {
         Color::from_rgb(0.38, 0.46, 0.55)
     } else {
@@ -11259,6 +11365,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::RemoveErrors => {
             state.build_diagnostics.clear();
             state.build_output.clear();
+            state.build_output_lines = 0;
             state.status = "Indicatori di errore rimossi".to_string();
         }
         Action::PageSetup => {
@@ -12822,7 +12929,18 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
             settings_toggle_row(c, "Minimap", settings.show_minimap(), SettingKind::Minimap),
             settings_divider(c),
             text("Aspetto").size(12).color(c.text_dim),
-            settings_toggle_row(c, "Tema chiaro", !settings.is_dark(), SettingKind::Theme),
+            row![
+                text("Tema attivo")
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                text(settings.theme_name()).size(12).color(c.text_dim),
+                settings_button(c, "Scegli tema…", Msg::ThemeChoose),
+                settings_button(c, "Importa…", Msg::ThemeImport),
+                settings_button(c, "Esporta…", Msg::ThemeExport),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
             settings_toggle_row(c, "Toolbar", settings.toolbar(), SettingKind::Toolbar),
             settings_toggle_row(c, "Statusbar", settings.statusbar(), SettingKind::Statusbar),
             settings_divider(c),
@@ -14343,16 +14461,8 @@ fn editor_view(state: &State) -> Element<'_, Msg> {
             .size(14)
             .into();
     }
-    let palette = if state.settings.is_dark() {
-        Palette::default()
-    } else {
-        Palette::light()
-    };
-    let background = if state.settings.is_dark() {
-        Color::from_rgb(0.12, 0.14, 0.18)
-    } else {
-        Color::from_rgb(1.0, 1.0, 1.0)
-    };
+    let palette = theme_palette(&state.settings);
+    let background = palette.background;
     let line_color = if state.settings.is_dark() {
         Color::from_rgb(0.38, 0.46, 0.55)
     } else {

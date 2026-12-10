@@ -3878,6 +3878,33 @@ fn lsp_rename_matches_canonical_path() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// Un tema importato da JSON entra nella lista, viene persistito e
+/// la sua palette si applica all'editor.
+#[test]
+fn theme_import_persists_and_applies() {
+    isolate_network();
+    let env = Env::new("tema-import");
+    let (mut state, _rt) = fresh(&env, 1504, Doc::Tex);
+    let custom = env.file("mio-tema.json");
+    fs::write(
+        &custom,
+        r##"{"meta":{"name":"Tema Test","author":"audit","version":"1.0","dark":true},"ui":{"editor_bg":"#112233","editor_fg":"#eeeeee"},"tokens":{"keyword":{"fg":"#ff0000"}}}"##,
+    )
+    .unwrap();
+    let _ = update(&mut state, Msg::ThemeImportPicked(Some(custom)));
+    assert!(
+        state.status.contains("Tema importato: Tema Test"),
+        "{}",
+        state.status
+    );
+    let def = crate::themes::theme_named("Tema Test").expect("tema importato assente");
+    assert_eq!(def.ui.get("editor_bg").map(String::as_str), Some("#112233"));
+    state.settings.set_theme("Tema Test");
+    let palette = theme_palette(&state.settings);
+    assert_eq!(palette.background, iced::Color::from_rgb8(0x11, 0x22, 0x33));
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// Il dialogo LanguageTool persiste endpoint/lingua/limite nelle
 /// impostazioni e si chiude al salvataggio.
 #[test]

@@ -523,6 +523,13 @@ impl AppSettings {
         );
     }
 
+    pub fn build_output_max_lines(&self) -> usize {
+        self.file
+            .get_int("build/output_max_lines")
+            .unwrap_or(10_000)
+            .clamp(100, 100_000) as usize
+    }
+
     pub fn preview_delay_ms(&self) -> u64 {
         self.file
             .get_int("preview/delay_ms")
@@ -545,10 +552,19 @@ impl AppSettings {
     }
 
     pub fn is_dark(&self) -> bool {
-        !matches!(
-            self.theme_name().as_str(),
-            "Light" | "Plain Light" | "Solarized Light" | "GitHub Light"
-        )
+        crate::themes::is_dark_name(&self.theme_name()).unwrap_or_else(|| {
+            !matches!(
+                self.theme_name().as_str(),
+                "Light" | "Plain Light" | "Solarized Light" | "GitHub Light"
+            )
+        })
+    }
+
+    pub fn set_theme(&mut self, name: &str) -> bool {
+        if self.theme_name() == name {
+            return false;
+        }
+        self.set("theme/active", SettingValue::String(name.to_string()))
     }
 
     /// Applica le impostazioni alle metriche del documento.
