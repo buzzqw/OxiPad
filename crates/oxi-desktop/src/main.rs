@@ -188,10 +188,7 @@ enum Msg {
     ToggleTop(usize),
     HoverTop(usize),
     OpenSub(Vec<usize>),
-    HoverItem {
-        path: Vec<usize>,
-        has_sub: bool,
-    },
+    HoverItem { path: Vec<usize>, has_sub: bool },
     Activate(String),
     CloseMenus,
     Tab(TabId),
@@ -225,10 +222,7 @@ enum Msg {
     TerminalInput(String),
     TerminalRun,
     TerminalDone(Result<ProcessOutput, String>),
-    PdfRendered(
-        TabId,
-        Result<(image::Handle, (u64, u64, u64), usize, usize, f32), String>,
-    ),
+    PdfRendered(TabId, PdfRender),
     PdfPage(i32),
     PdfZoom(f32),
     SearchInput(String),
