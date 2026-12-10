@@ -32,7 +32,6 @@ fn main() {
         while text.len() < 8 * 1024 {
             text.push_str(sample(alias));
         }
-        let text = text.repeat(1);
         let start = Instant::now();
         let styles = oxi_syntect::style_bytes(alias, &text).unwrap();
         let elapsed = start.elapsed().as_secs_f64() * 1e3;
