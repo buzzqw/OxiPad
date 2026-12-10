@@ -257,6 +257,9 @@ pub fn key_input(event: &keyboard::Event) -> Option<KeyInput> {
             };
             Some(named(key))
         }
+        // Ctrl+Alt è il prefisso delle scorciatoie applicative (multi-cursore,
+        // data/ora, linguaggio…): non è mai testo da inserire.
+        keyboard::Key::Character(_) if modifiers.control() && modifiers.alt() => None,
         keyboard::Key::Character(c) if modifiers.control() && !modifiers.alt() => {
             // Solo le scorciatoie dell'editor vengono catturate; Ctrl+S/N/W/Q...
             // devono arrivare alla subscription globale dell'applicazione.
@@ -425,13 +428,19 @@ impl canvas::Program<Message> for Program<'_> {
                         palette.gutter_text,
                     ));
                 }
-                if let Some((first, last)) = editor.selection_columns_for_row(line, row_in_line) {
-                    let x0 = column_x(first);
-                    frame.fill_rectangle(
-                        Point::new(x0, y),
-                        Size::new(column_x(last) - x0, row_h),
-                        palette.selection,
-                    );
+                for selection in std::iter::once(editor.selection())
+                    .chain(editor.extra_selections().iter().copied())
+                {
+                    if let Some((first, last)) =
+                        editor.selection_columns_for_row_of(selection, line, row_in_line)
+                    {
+                        let x0 = column_x(first);
+                        frame.fill_rectangle(
+                            Point::new(x0, y),
+                            Size::new(column_x(last) - x0, row_h),
+                            palette.selection,
+                        );
+                    }
                 }
                 let start_column = left.max(editor.visual_row_start(line, row_in_line));
                 #[cfg(feature = "highlight")]
@@ -472,15 +481,18 @@ impl canvas::Program<Message> for Program<'_> {
                 }
             }
 
-            let (line, column) = editor.cursor_position();
-            let visual = editor.visual_row_for_line(line)
-                + editor.visual_row_within_line(line as usize, editor.selection().head.0 as usize);
-            if state.focused && (top..end).contains(&visual) && column >= left {
-                frame.fill_rectangle(
-                    Point::new(column_x(column) - 1.0, (visual - top) as f32 * row_h),
-                    Size::new(2.0, row_h),
-                    palette.cursor,
-                );
+            if state.focused {
+                for selection in editor.all_selections() {
+                    let (_, column) = editor.cursor_position_of(selection.head);
+                    let visual = editor.visual_row_of(selection.head);
+                    if (top..end).contains(&visual) && column >= left {
+                        frame.fill_rectangle(
+                            Point::new(column_x(column) - 1.0, (visual - top) as f32 * row_h),
+                            Size::new(2.0, row_h),
+                            palette.cursor,
+                        );
+                    }
+                }
             }
             return vec![frame.into_geometry()];
         }
@@ -498,15 +510,19 @@ impl canvas::Program<Message> for Program<'_> {
 
         for line in top..end {
             let y = (line - top) as f32 * row_h;
-            if let Some((first, last)) = editor.selection_columns(line)
-                && last > left
+            for selection in
+                std::iter::once(editor.selection()).chain(editor.extra_selections().iter().copied())
             {
-                let x0 = column_x(first);
-                frame.fill_rectangle(
-                    Point::new(x0, y),
-                    Size::new(column_x(last) - x0, row_h),
-                    palette.selection,
-                );
+                if let Some((first, last)) = editor.selection_columns_of(selection, line)
+                    && last > left
+                {
+                    let x0 = column_x(first);
+                    frame.fill_rectangle(
+                        Point::new(x0, y),
+                        Size::new(column_x(last) - x0, row_h),
+                        palette.selection,
+                    );
+                }
             }
             if gutter_w > 0.0 {
                 frame.fill_text(text(
@@ -544,13 +560,17 @@ impl canvas::Program<Message> for Program<'_> {
             }
         }
 
-        let (line, column) = editor.cursor_position();
-        if state.focused && (top..end).contains(&line) && column >= left {
-            frame.fill_rectangle(
-                Point::new(column_x(column) - 1.0, (line - top) as f32 * row_h),
-                Size::new(2.0, row_h),
-                palette.cursor,
-            );
+        if state.focused {
+            for selection in editor.all_selections() {
+                let (line, column) = editor.cursor_position_of(selection.head);
+                if (top..end).contains(&line) && column >= left {
+                    frame.fill_rectangle(
+                        Point::new(column_x(column) - 1.0, (line - top) as f32 * row_h),
+                        Size::new(2.0, row_h),
+                        palette.cursor,
+                    );
+                }
+            }
         }
 
         vec![frame.into_geometry()]

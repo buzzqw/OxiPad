@@ -40,12 +40,12 @@ Edit › Delete	ok	Modifica › Elimina
 Edit › Select All	ok	Modifica › Seleziona tutto
 Edit › Copy File Path	ok	Modifica › Copia percorso del file
 Edit › Copy File Name	ok	Modifica › Copia nome del file
-Edit › 🖊  Multi-cursor › Select Next Occurrence	manca	
-Edit › 🖊  Multi-cursor › Select All Occurrences	manca	
-Edit › 🖊  Multi-cursor › Add Cursor Above	manca	
-Edit › 🖊  Multi-cursor › Add Cursor Below	manca	
-Edit › 🖊  Multi-cursor › Insert Incremental Numbers	manca	
-Edit › 🖊  Multi-cursor › Remove Extra Cursors	manca	
+Edit › 🖊  Multi-cursor › Select Next Occurrence	ok	Modifica › Multicursore › Seleziona prossima occorrenza
+Edit › 🖊  Multi-cursor › Select All Occurrences	ok	Modifica › Multicursore › Seleziona tutte le occorrenze
+Edit › 🖊  Multi-cursor › Add Cursor Above	ok	Modifica › Multicursore › Aggiungi cursore sopra
+Edit › 🖊  Multi-cursor › Add Cursor Below	ok	Modifica › Multicursore › Aggiungi cursore sotto
+Edit › 🖊  Multi-cursor › Insert Incremental Numbers	ok	Modifica › Multicursore › Inserisci numeri incrementali
+Edit › 🖊  Multi-cursor › Remove Extra Cursors	ok	Modifica › Multicursore › Rimuovi cursori extra
 Text › Bold	ok	Testo › Grassetto
 Text › Italic	ok	Testo › Corsivo
 Text › Strikethrough	ok	Testo › Barrato

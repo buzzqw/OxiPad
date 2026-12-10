@@ -46,6 +46,13 @@ pub enum Action {
     Paste,
     SelectAll,
     DeleteSelection,
+    // Modifica › Multicursore
+    SelectNextOccurrence,
+    SelectAllOccurrences,
+    AddCursorAbove,
+    AddCursorBelow,
+    InsertIncrementalNumbers,
+    RemoveExtraCursors,
     Lines(LineOp),
     /// `_build_menu_line` › «Ordina righe…»: dialogo con il criterio.
     SortLinesDialog,
@@ -201,6 +208,12 @@ impl Action {
                 | Self::Copy
                 | Self::Paste
                 | Self::DeleteSelection
+                | Self::SelectNextOccurrence
+                | Self::SelectAllOccurrences
+                | Self::AddCursorAbove
+                | Self::AddCursorBelow
+                | Self::InsertIncrementalNumbers
+                | Self::RemoveExtraCursors
                 | Self::Lines(_)
                 | Self::Case(_)
                 | Self::Markup(_)
@@ -894,6 +907,46 @@ fn edit_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
     let writable = doc && !ctx.read_only;
     let sel = ctx.has_selection;
+    let mut multicursor = Builder::new();
+    multicursor
+        .when(
+            doc,
+            "Seleziona prossima occorrenza",
+            Action::SelectNextOccurrence,
+            "Ctrl+D",
+        )
+        .when(
+            doc,
+            "Seleziona tutte le occorrenze",
+            Action::SelectAllOccurrences,
+            "Ctrl+Shift+D",
+        )
+        .sep()
+        .when(
+            doc,
+            "Aggiungi cursore sopra",
+            Action::AddCursorAbove,
+            "Ctrl+Alt+Up",
+        )
+        .when(
+            doc,
+            "Aggiungi cursore sotto",
+            Action::AddCursorBelow,
+            "Ctrl+Alt+Down",
+        )
+        .sep()
+        .when(
+            writable,
+            "Inserisci numeri incrementali",
+            Action::InsertIncrementalNumbers,
+            "Ctrl+Shift+Alt+C",
+        )
+        .when(
+            doc,
+            "Rimuovi cursori extra",
+            Action::RemoveExtraCursors,
+            "Esc",
+        );
     let mut b = Builder::new();
     b.push(
         "Annulla",
@@ -947,12 +1000,13 @@ fn edit_menu(ctx: &Context) -> Vec<Entry> {
         Some("Edit\x1fSelect All"),
     )
     .when(writable, "Elimina", Action::DeleteSelection, "")
+    .sub("Multicursore", multicursor.build())
     .sep()
     .when(
         writable,
         "Duplica riga",
         Action::Lines(LineOp::Duplicate),
-        "Ctrl+D",
+        "",
     )
     .when(
         writable,

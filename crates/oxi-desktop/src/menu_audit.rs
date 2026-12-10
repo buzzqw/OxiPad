@@ -460,6 +460,30 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             set_text(state, "abc");
             select(state, 0, 1);
         }
+        Action::SelectNextOccurrence | Action::SelectAllOccurrences => {
+            set_text(state, "foo foo foo");
+            // Selezione della prima occorrenza: l'azione aggiunge le altre.
+            select(state, 0, 3);
+        }
+        Action::AddCursorAbove | Action::AddCursorBelow => {
+            set_text(state, "abc\ndef\nghi\n");
+            select(state, 5, 5); // riga 1, colonna 1
+        }
+        Action::InsertIncrementalNumbers => {
+            set_text(state, "a\nb\nc\n");
+            if let Some(editor) = state.active_editor_mut() {
+                editor.set_selection(Selection::caret(ByteOffset(0)));
+                assert!(editor.add_cursor_below());
+                assert!(editor.add_cursor_below());
+            }
+        }
+        Action::RemoveExtraCursors => {
+            set_text(state, "abc\ndef\nghi\n");
+            if let Some(editor) = state.active_editor_mut() {
+                editor.set_selection(Selection::caret(ByteOffset(5)));
+                assert!(editor.add_cursor_below());
+            }
+        }
         Action::Markup(_) => {
             set_text(state, "ciao");
             select_all(state);
@@ -884,6 +908,55 @@ fn check(
             "selezione {:?}",
             selection(state)
         ),
+        Action::SelectNextOccurrence | Action::SelectAllOccurrences => {
+            let expected = if *action == Action::SelectNextOccurrence {
+                vec![(0, 3), (4, 7)]
+            } else {
+                vec![(0, 3), (4, 7), (8, 11)]
+            };
+            let editor = state.active_editor().expect("editor");
+            ensure!(now == "foo foo foo", "testo cambiato: {now:?}");
+            let mut ranges: Vec<(u64, u64)> = std::iter::once(editor.selection())
+                .chain(editor.extra_selections().iter().copied())
+                .map(|selection| (selection.start().0, selection.end().0))
+                .collect();
+            ranges.sort_unstable();
+            ensure!(ranges == expected, "occorrenze {ranges:?}");
+        }
+        Action::AddCursorAbove | Action::AddCursorBelow => {
+            let editor = state.active_editor().expect("editor");
+            ensure!(now == "abc\ndef\nghi\n", "testo cambiato: {now:?}");
+            let mut heads: Vec<u64> = editor
+                .all_selections()
+                .iter()
+                .map(|selection| selection.head.0)
+                .collect();
+            heads.sort_unstable();
+            let expected = if *action == Action::AddCursorAbove {
+                vec![1, 5]
+            } else {
+                vec![5, 9]
+            };
+            ensure!(heads == expected, "cursori {heads:?}");
+        }
+        Action::InsertIncrementalNumbers => {
+            let selections = state
+                .active_editor()
+                .map_or(0, |editor| editor.selection_count());
+            ensure!(now == "1a\n2b\n3c\n", "numeri: {now:?}");
+            ensure!(selections == 1, "restano {selections} cursori");
+            ensure!(
+                undo_once(state) == "a\nb\nc\n",
+                "non annullabile in un passo"
+            );
+        }
+        Action::RemoveExtraCursors => {
+            let selections = state
+                .active_editor()
+                .map_or(0, |editor| editor.selection_count());
+            ensure!(now == "abc\ndef\nghi\n", "testo cambiato: {now:?}");
+            ensure!(selections == 1, "restano {selections} cursori");
+        }
         Action::Lines(op) => {
             let sel = if matches!(
                 op,
@@ -1967,6 +2040,13 @@ fn every_shortcut_reaches_its_item() {
             let Some(chord) = menu::Chord::parse(shortcut) else {
                 continue;
             };
+            // Esc non passa da `dispatch_shortcut`: lo interpreta la catena
+            // degli overlay in `Msg::Key` (chiude prima i pannelli, poi i
+            // cursori extra). Il comportamento è collaudato da
+            // `every_menu_item_works` e dai test dell'editor.
+            if chord.key == "esc" {
+                continue;
+            }
             let key = match chord.key.as_str() {
                 "up" => keyboard::Key::Named(Named::ArrowUp),
                 "down" => keyboard::Key::Named(Named::ArrowDown),
@@ -2200,7 +2280,7 @@ fn dropped_files_open() {
 
 /// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
 /// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
-const PARITY_OK_MIN: usize = 355;
+const PARITY_OK_MIN: usize = 361;
 
 fn notepadpq_leaves() -> Vec<String> {
     fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {
