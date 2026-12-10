@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use oxi_encoding::{Bom, LineEnding, Method, decode_bytes, detect_encoding};
+use oxi_encoding::{Bom, LineEnding, Method, decode_bytes, detect_encoding, encode_text};
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -296,5 +296,50 @@ fn encode_round_trips_every_fixture() {
         let encoded = oxi_encoding::encode_text(&decoded.text, &decoded.detection)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         assert_eq!(&encoded, bytes, "{name}");
+    }
+}
+
+fn lcg(state: &mut u64) -> u64 {
+    *state = state
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
+    *state >> 33
+}
+
+#[test]
+fn deterministic_encodings_round_trip_random_unicode() {
+    let mut state = 0x1234_5678_9abc_def0_u64;
+    let alphabet = [
+        'a', 'Z', '0', ' ', '\t', '\n', 'à', '€', '日', '🙂', '—', 'ß',
+    ];
+    for _ in 0..120 {
+        let len = (lcg(&mut state) as usize) % 80;
+        let text: String = (0..len)
+            .map(|_| alphabet[(lcg(&mut state) as usize) % alphabet.len()])
+            .collect();
+        for (label, bom) in [
+            ("UTF-8", None),
+            ("UTF-8", Some(Bom::Utf8)),
+            ("UTF-16LE", Some(Bom::Utf16Le)),
+            ("UTF-16BE", Some(Bom::Utf16Be)),
+            ("UTF-32LE", Some(Bom::Utf32Le)),
+            ("UTF-32BE", Some(Bom::Utf32Be)),
+        ] {
+            let detection = oxi_encoding::Detection {
+                label,
+                bom,
+                confidence: Some(1.0),
+                method: if bom.is_some() {
+                    Method::Bom
+                } else {
+                    Method::Ascii
+                },
+                needs_review: false,
+                line_ending: LineEnding::Lf,
+            };
+            let bytes = encode_text(&text, &detection).unwrap();
+            let decoded = decode_bytes(&bytes);
+            assert_eq!(decoded.text, text, "{label} bom={bom:?}");
+        }
     }
 }

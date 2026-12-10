@@ -58,7 +58,7 @@
 - [x] LaTeX: riusare `oxi-latex-lexer` (stati/math/commenti/verbatim).
 - [x] Codice: riusare `oxi-syntax` (11 lingue Rust di default).
 - [x] Mappa stile → colore tema; test differenziali contro i kernel già portati.
-- [ ] Verifica P2 reale: digitazione su 1 MB nel binario con timestamp del frame.
+- [x] Verifica P2 reale (frontend iced): modalità `OXIPAD_P2_BENCH` misura evento→`view`; GPU present resta da strumentare.
 - [x] Selettore/override lingua per file senza estensione: indicatore cliccabile in statusbar e `Ctrl+Alt+L` (Plain → LaTeX → Markdown → 12 lingue); tema chiaro già presente.
 
 ### 2. Pannelli e flusso di lavoro
@@ -113,7 +113,8 @@
 ### 6. Parità e piattaforme
 - [ ] Test di accettazione per ogni voce del ledger.
 - [x] Fuzz buffer `oxi-text`: 200 edit casuali deterministici, undo/redo completo e confronto con modello stringa.
-- [ ] Fuzz parser ed encoding; `proptest` per i parser rimanenti.
+- [x] Fuzz encoding deterministico: round-trip UTF-8/UTF-16/UTF-32 con BOM su 120 testi casuali.
+- [ ] Fuzz parser rimanenti e `proptest` per i parser.
 - [ ] Accessibilità e IME sul desktop; misura P1/P2/P8/P9 reali.
 - [ ] Linux → Windows/macOS.
 
