@@ -21,6 +21,7 @@ use oxi_syntax::Style as CodeStyle;
 use oxi_syntax::engine::Lexer;
 use oxi_syntax::languages::{self, Language as CodeLanguage};
 use oxi_syntax::style::style_bytes;
+use typst_syntax::{FileId, RootedPath, Source, SpanKind, SyntaxKind, VirtualPath, VirtualRoot};
 
 /// Numero massimo di righe di contesto prima della finestra visibile.
 const CODE_CONTEXT_LINES: usize = 400;
@@ -164,6 +165,7 @@ pub enum HighlightMode {
     Plain,
     Latex,
     Markdown,
+    Typst,
     Code(&'static CodeLanguage),
 }
 
@@ -172,7 +174,8 @@ impl PartialEq for HighlightMode {
         match (self, other) {
             (Self::Plain, Self::Plain)
             | (Self::Latex, Self::Latex)
-            | (Self::Markdown, Self::Markdown) => true,
+            | (Self::Markdown, Self::Markdown)
+            | (Self::Typst, Self::Typst) => true,
             (Self::Code(a), Self::Code(b)) => a.alias == b.alias,
             _ => false,
         }
@@ -191,6 +194,7 @@ impl HighlightMode {
         match extension.as_str() {
             ".tex" | ".latex" | ".sty" | ".cls" => Self::Latex,
             ".md" | ".markdown" | ".mdown" | ".mkd" => Self::Markdown,
+            ".typ" => Self::Typst,
             _ => languages::by_extension(&extension).map_or(Self::Plain, Self::Code),
         }
     }
@@ -291,6 +295,7 @@ impl Highlighter {
             HighlightMode::Markdown => {
                 self.markdown_fences.insert(0, false);
             }
+            HighlightMode::Typst => {}
             HighlightMode::Code(language) => {
                 match Lexer::from_tables(oxi_syntax::engine::TABLES_JSON, language.alias) {
                     Ok(lexer) => {
@@ -337,6 +342,7 @@ impl Highlighter {
             HighlightMode::Plain => vec![Vec::new(); count],
             HighlightMode::Latex => self.latex_lines(text, line_starts, first, last),
             HighlightMode::Markdown => self.markdown_lines(text, line_starts, first, last),
+            HighlightMode::Typst => typst_lines(text, line_starts, first, last),
             HighlightMode::Code(_) => self.code_lines(text, line_starts, first, last),
         }
     }
@@ -681,6 +687,78 @@ fn markdown_line_text(
     (compress_spans(&classes), false)
 }
 
+fn typst_class(kind: SyntaxKind) -> HighlightClass {
+    use SyntaxKind::*;
+    match kind {
+        LineComment | BlockComment => HighlightClass::CommentLine,
+        Heading | HeadingMarker => HighlightClass::Heading,
+        Strong => HighlightClass::Bold,
+        Emph => HighlightClass::Italic,
+        Raw | RawLang | RawDelim | RawTrimmed | CodeBlock | Code => HighlightClass::Code,
+        Str => HighlightClass::String,
+        Int | Float | Numeric | Bool => HighlightClass::Number,
+        Math | MathText | MathIdent | MathFieldAccess | MathShorthand | MathAlignPoint
+        | MathCall | MathArgs | MathDelimited | MathAttach | MathPrimes | MathFrac | MathRoot
+        | Equation => HighlightClass::Math,
+        Link | Ref | Label => HighlightClass::Link,
+        ListMarker | EnumMarker | TermMarker => HighlightClass::List,
+        Let | Set | Show | If | Else | For | While | In | Import | Include | Return | Context => {
+            HighlightClass::Keyword
+        }
+        _ => HighlightClass::Default,
+    }
+}
+
+fn typst_range(node: &typst_syntax::SyntaxNode, source: &Source) -> Option<std::ops::Range<usize>> {
+    match node.span().get() {
+        SpanKind::Range { range, .. } => Some(range),
+        SpanKind::Number { num, .. } => source.range(num, None),
+        SpanKind::Detached => None,
+    }
+}
+
+fn typst_visit(node: &typst_syntax::SyntaxNode, source: &Source, classes: &mut [HighlightClass]) {
+    if let Some(range) = typst_range(node, source)
+        && range.start < range.end
+        && range.end <= classes.len()
+    {
+        let class = typst_class(node.kind());
+        if class != HighlightClass::Default {
+            for slot in &mut classes[range] {
+                if *slot == HighlightClass::Default {
+                    *slot = class;
+                }
+            }
+        }
+    }
+    for child in node.children() {
+        typst_visit(child, source, classes);
+    }
+}
+
+fn typst_lines(
+    text: &str,
+    line_starts: &[usize],
+    first: usize,
+    last: usize,
+) -> Vec<Vec<HighlightSpan>> {
+    let id = FileId::new(RootedPath::new(
+        VirtualRoot::Project,
+        VirtualPath::new("main.typ").expect("valid typst virtual path"),
+    ));
+    let source = Source::new(id, text.to_string());
+    let mut classes = vec![HighlightClass::Default; text.len()];
+    typst_visit(source.root(), &source, &mut classes);
+
+    (first..=last)
+        .map(|line| {
+            let start = line_starts[line];
+            let end = line_content_end(text, line_starts, line);
+            compress_spans(&classes[start..end])
+        })
+        .collect()
+}
+
 fn compress_spans(classes: &[HighlightClass]) -> Vec<HighlightSpan> {
     if classes.is_empty() {
         return Vec::new();
@@ -844,6 +922,21 @@ mod tests {
             );
         }
         lines
+    }
+
+    #[test]
+    fn typst_highlights_markup_comments_code_and_math() {
+        let text = "= Titolo\n// commento\n#let x = 1\n$ x^2 $\n";
+        let mut editor = Editor::from_text(text);
+        editor.set_highlight_mode(HighlightMode::Typst);
+        let lines = editor.highlight_lines(0, 3);
+        let classes: Vec<Vec<HighlightClass>> = (0..4)
+            .map(|line| expand(editor.line_text(line as u64), &lines[line]))
+            .collect();
+        assert!(classes[0].contains(&HighlightClass::Heading));
+        assert!(classes[1].contains(&HighlightClass::CommentLine));
+        assert!(classes[2].contains(&HighlightClass::Keyword));
+        assert!(classes[3].contains(&HighlightClass::Math));
     }
 
     #[test]

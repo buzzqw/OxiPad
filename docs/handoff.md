@@ -90,7 +90,7 @@ gh workflow enable tests.yml
 2. ~~Filtri glob/esclusi in Find in Files e sostituzione per file~~ (fatto: campi Filtro/Escludi nel pannello Find).
 3. ~~SyncTeX sorgente↔PDF~~ (fatto: `oxi-synctex`, pulsanti `TeX→PDF`/`PDF→TeX`).
    (Albero di progetto con inclusi LaTeX evidenziati: fatto nel file browser.)
-4. ~~Minimap e profili di build~~ (fatti); **word wrap** resta da collegare al renderer (serve il modello righe visuali). Rifinire l'aspetto dei menu.
+4. ~~Minimap, profili build, menu, Typst base e SyncTeX inverso~~ (fatti); **word wrap** resta da collegare al renderer (serve il modello righe visuali).
 5. Client LSP persistente (oggi one-shot) e completion/hover più ricchi.
    (Salvataggio con nome/filtro dal pannello Data: fatto con `Salva come…` CSV/TSV.)
 6. ABI 2 plugin per `fs/net/process` con sandbox; pannelli plugin dichiarativi.

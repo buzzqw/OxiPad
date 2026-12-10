@@ -72,6 +72,8 @@ struct Chrome {
     tab_active: Color,
     tab_idle: Color,
     border: Color,
+    text: Color,
+    text_dim: Color,
 }
 
 fn chrome(state: &State) -> Chrome {
@@ -83,15 +85,19 @@ fn chrome(state: &State) -> Chrome {
             tab_active: Color::from_rgb(0.16, 0.20, 0.27),
             tab_idle: Color::from_rgb(0.12, 0.14, 0.18),
             border: Color::from_rgb(0.20, 0.23, 0.28),
+            text: Color::from_rgb(0.86, 0.88, 0.92),
+            text_dim: Color::from_rgb(0.45, 0.47, 0.50),
         }
     } else {
         Chrome {
             bar: Color::from_rgb(0.93, 0.94, 0.96),
             panel: Color::from_rgb(0.96, 0.97, 0.98),
             panel_alt: Color::from_rgb(0.89, 0.91, 0.94),
-            tab_active: Color::from_rgb(1.0, 1.0, 1.0),
+            tab_active: Color::from_rgb(0.80, 0.85, 0.95),
             tab_idle: Color::from_rgb(0.90, 0.92, 0.95),
             border: Color::from_rgb(0.75, 0.78, 0.82),
+            text: Color::from_rgb(0.10, 0.12, 0.14),
+            text_dim: Color::from_rgb(0.55, 0.57, 0.60),
         }
     }
 }
@@ -304,6 +310,7 @@ enum Msg {
     PdfRendered(TabId, PdfRender),
     PdfPage(i32),
     PdfZoom(f32),
+    PdfClick(usize, f32, f32),
     SyncTexForward,
     SyncTexForwardDone(TabId, Result<TexToPdf, String>),
     SyncTexBackward,
@@ -363,6 +370,7 @@ struct State {
     menus: Vec<Node>,
     open_top: Option<usize>,
     open_path: Vec<usize>,
+    menu_hover: Option<Vec<usize>>,
     status: String,
     model: Model,
     documents: HashMap<TabId, Editor>,
@@ -553,6 +561,7 @@ impl State {
             menus: menubar.menus,
             open_top: None,
             open_path: Vec::new(),
+            menu_hover: None,
             status: "Ready".to_string(),
             model: Model::new(Options::default()),
             documents: HashMap::new(),
@@ -1568,6 +1577,7 @@ impl State {
     fn close_menus(&mut self) {
         self.open_top = None;
         self.open_path.clear();
+        self.menu_hover = None;
     }
 }
 
@@ -1670,6 +1680,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::HoverTop(index) => {
+            state.menu_hover = Some(vec![index]);
             if state.open_top.is_some() && state.open_top != Some(index) {
                 state.open_top = Some(index);
                 state.open_path.clear();
@@ -1679,6 +1690,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             state.open_path = path;
         }
         Msg::HoverItem { path, has_sub } => {
+            state.menu_hover = Some(path.clone());
             if state.open_top.is_some() {
                 if has_sub {
                     state.open_path = path;
@@ -2312,6 +2324,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             state.pdf_views.insert(tab, (page, zoom));
             return request_pdf_preview(state);
         }
+        Msg::PdfClick(page, x, y) => return sync_tex_click(state, page, x, y),
         Msg::PdfZoom(delta) => {
             let Some(tab) = state.active() else {
                 return Task::none();
@@ -2877,6 +2890,7 @@ fn next_highlight_mode(mode: HighlightMode) -> HighlightMode {
     let modes = std::iter::once(HighlightMode::Plain)
         .chain(std::iter::once(HighlightMode::Latex))
         .chain(std::iter::once(HighlightMode::Markdown))
+        .chain(std::iter::once(HighlightMode::Typst))
         .chain(
             oxi_editor::languages::LANGUAGES
                 .iter()
@@ -2895,6 +2909,7 @@ fn highlight_mode_label(mode: HighlightMode) -> &'static str {
         HighlightMode::Plain => "Plain",
         HighlightMode::Latex => "LaTeX",
         HighlightMode::Markdown => "Markdown",
+        HighlightMode::Typst => "Typst",
         HighlightMode::Code(language) => language.display,
     }
 }
@@ -3054,7 +3069,12 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
     let Some(path) = active_path(state) else {
         return Task::none();
     };
-    if path.extension() != Some(OsStr::new("tex")) {
+    let extension = path
+        .extension()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if extension != "tex" && extension != "typ" {
         return Task::none();
     }
     let pdf = path.with_extension("pdf");
@@ -3150,6 +3170,39 @@ fn sync_tex_backward(state: &mut State) -> Task<Msg> {
     )
 }
 
+fn sync_tex_click(state: &mut State, page: usize, x_ratio: f32, y_ratio: f32) -> Task<Msg> {
+    let Some(tab) = state.active() else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    let Some(path) = active_path(state) else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    if path.extension() != Some(OsStr::new("tex")) {
+        state.status = "SyncTeX è disponibile per i file .tex".to_string();
+        return Task::none();
+    }
+    let Some(pdf) = SyncTex::find_pdf_for_tex(&path) else {
+        state.status = format!("PDF non trovato per {}", path.display());
+        return Task::none();
+    };
+    state.status = "SyncTeX: cerco la riga...".to_string();
+    Task::perform(
+        async move {
+            let bytes = fs::read(&pdf).map_err(|error| error.to_string())?;
+            let (width, height) =
+                oxi_pdf::page_dimensions(bytes, page).map_err(|error| error.to_string())?;
+            let x = (x_ratio.clamp(0.0, 1.0) * width).max(0.0);
+            let y = (y_ratio.clamp(0.0, 1.0) * height).max(0.0);
+            SyncTex::new(path, pdf)
+                .pdf_to_tex(page + 1, x, y)
+                .ok_or_else(|| "nessun risultato SyncTeX per questo punto".to_string())
+        },
+        move |result| Msg::SyncTexBackwardDone(tab, result),
+    )
+}
+
 fn lsp_context(state: &State) -> Option<(LspServer, PathBuf, String, u64, u64)> {
     let path = active_path(state)?;
     let server = LspServer::for_path(&path)?;
@@ -3230,8 +3283,13 @@ fn start_build(state: &mut State) -> Task<Msg> {
         state.status = "Nessun documento attivo".to_string();
         return Task::none();
     };
-    if path.extension() != Some(OsStr::new("tex")) {
-        state.status = "La build automatica gestisce per ora i file .tex".to_string();
+    let extension = path
+        .extension()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if extension != "tex" && extension != "typ" {
+        state.status = "La build automatica gestisce i file .tex e .typ".to_string();
         return Task::none();
     }
     let Some(dir) = path.parent().map(Path::to_path_buf) else {
@@ -3242,12 +3300,28 @@ fn start_build(state: &mut State) -> Task<Msg> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let engine = state.settings.build_engine();
-    let use_pdflatex = engine == "pdflatex";
     let timeout = Duration::from_secs(state.settings.build_timeout());
     state.panels.bottom_open = true;
     state.panels.bottom_tab = 0;
     state.build_running = true;
+    if extension == "typ" {
+        let output = path.with_extension("pdf");
+        let output_name = output
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "output.pdf".to_string());
+        state.build_output = format!("$ typst compile {name} {output_name}\n");
+        return Task::perform(
+            async move {
+                let args = vec!["compile".to_string(), name, output_name];
+                process::run("typst", &args, Some(&dir), timeout)
+                    .map_err(|error| format!("typst: {error}"))
+            },
+            Msg::BuildDone,
+        );
+    }
+    let engine = state.settings.build_engine();
+    let use_pdflatex = engine == "pdflatex";
     state.build_output = format!("$ {engine} -interaction=nonstopmode -halt-on-error {name}\n");
     Task::perform(
         async move {
@@ -4055,13 +4129,19 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
             ]
             .spacing(6)
             .padding(Padding::from([2.0, 8.0]));
+            let page = preview.page;
+            let image = image(preview.handle.clone())
+                .content_fit(iced::ContentFit::Contain)
+                .width(Length::Fill);
+            let overlay = Canvas::new(PdfClickProgram { page })
+                .width(Length::Fill)
+                .height(Length::Fill);
             return column![
                 controls,
-                scrollable(
-                    image(preview.handle.clone())
-                        .content_fit(iced::ContentFit::Contain)
-                        .width(Length::Fill),
-                )
+                stack![
+                    scrollable(image).height(Length::Fill).width(Length::Fill),
+                    overlay,
+                ]
                 .height(Length::Fill)
                 .width(Length::Fill),
             ]
@@ -4115,11 +4195,20 @@ fn menubar_view(state: &State) -> Element<'_, Msg> {
         } else {
             Background::Color(c.bar)
         };
-        let item = container(text(menu.text.clone()).size(13))
+        let item = container(text(menu.text.clone()).size(13).color(c.text))
             .width(Length::Fixed(MENU_W))
             .padding(Padding::from([4.0, 8.0]))
             .style(move |_| container::Style {
                 background: Some(background),
+                border: if active {
+                    Border {
+                        color: c.border,
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    }
+                } else {
+                    Border::default()
+                },
                 ..Default::default()
             });
         bar = bar.push(
@@ -4919,6 +5008,52 @@ fn minimap_view(editor: &Editor, background: Color, line: Color) -> Element<'_, 
     .into()
 }
 
+struct PdfClickProgram {
+    page: usize,
+}
+
+impl canvas::Program<Msg> for PdfClickProgram {
+    type State = ();
+
+    fn update(
+        &self,
+        _state: &mut Self::State,
+        event: &iced::Event,
+        bounds: Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Option<canvas::Action<Msg>> {
+        if matches!(
+            event,
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left))
+        ) {
+            let position = cursor.position_in(bounds)?;
+            let x = if bounds.width > 0.0 {
+                position.x / bounds.width
+            } else {
+                0.0
+            };
+            let y = if bounds.height > 0.0 {
+                position.y / bounds.height
+            } else {
+                0.0
+            };
+            return Some(canvas::Action::publish(Msg::PdfClick(self.page, x, y)).and_capture());
+        }
+        None
+    }
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> Vec<Geometry> {
+        vec![Frame::new(renderer, bounds.size()).into_geometry()]
+    }
+}
+
 struct MinimapProgram<'a> {
     editor: &'a Editor,
     background: Color,
@@ -5056,6 +5191,8 @@ fn status_view(state: &State) -> Element<'_, Msg> {
 fn menu_overlay(state: &State) -> Element<'_, Msg> {
     let top = state.open_top.unwrap_or(0);
     let x = top as f32 * MENU_W;
+    let c = chrome(state);
+    let hovered = state.menu_hover.as_deref();
     let mut layers = stack![];
 
     if let Some(menu) = state.menus.get(top) {
@@ -5065,6 +5202,8 @@ fn menu_overlay(state: &State) -> Element<'_, Msg> {
                 &[],
                 std::slice::from_ref(&menu.text),
                 state.icon_set(),
+                c,
+                hovered,
             ),
             x,
             MENU_TOP,
@@ -5089,6 +5228,8 @@ fn menu_overlay(state: &State) -> Element<'_, Msg> {
                     &state.open_path[..=depth],
                     &labels,
                     state.icon_set(),
+                    c,
+                    hovered,
                 ),
                 x + COL_W * (depth as f32 + 1.0),
                 y,
@@ -5141,6 +5282,8 @@ fn menu_column<'a>(
     prefix: &[usize],
     labels: &[String],
     icons: &HashMap<String, image::Handle>,
+    c: Chrome,
+    hovered: Option<&[usize]>,
 ) -> Element<'a, Msg> {
     let mut col = column![].spacing(0);
     for (index, node) in nodes.iter().enumerate() {
@@ -5150,8 +5293,8 @@ fn menu_column<'a>(
         if node.separator {
             let line = container(Space::new().height(Length::Fixed(1.0)))
                 .width(Length::Fill)
-                .style(|_| container::Style {
-                    background: Some(Background::Color(Color::from_rgb(0.30, 0.32, 0.36))),
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(c.border)),
                     ..Default::default()
                 });
             col = col.push(
@@ -5163,6 +5306,7 @@ fn menu_column<'a>(
         }
         let mut path = prefix.to_vec();
         path.push(index);
+        let is_hovered = hovered == Some(path.as_slice());
         let has_sub = !node.items.is_empty();
         let text_label = node.text.replace("🖊  ", "").replace("🖊", "");
         let label = if node.checkable && node.checked {
@@ -5196,16 +5340,13 @@ fn menu_column<'a>(
         if has_sub {
             entries = entries.push(text("  ▸").size(11));
         }
-        let color = if node.enabled {
-            Color::from_rgb(0.86, 0.88, 0.92)
-        } else {
-            Color::from_rgb(0.45, 0.47, 0.50)
-        };
+        let color = if node.enabled { c.text } else { c.text_dim };
+        let item_background = if is_hovered { c.tab_active } else { c.panel };
         let item = container(entries)
             .width(Length::Fill)
             .padding(Padding::from([4.0, 10.0]))
             .style(move |_| container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.14, 0.16, 0.20))),
+                background: Some(Background::Color(item_background)),
                 text_color: Some(color),
                 border: Border::default(),
                 ..Default::default()
@@ -5227,12 +5368,13 @@ fn menu_column<'a>(
     }
     container(col)
         .width(Length::Fixed(COL_W))
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgb(0.14, 0.16, 0.20))),
+        .padding(Padding::from([4.0, 0.0]))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.panel)),
             border: Border {
-                color: Color::from_rgb(0.30, 0.32, 0.36),
+                color: c.border,
                 width: 1.0,
-                radius: 3.0.into(),
+                radius: 6.0.into(),
             },
             ..Default::default()
         })
@@ -5248,19 +5390,20 @@ mod tests {
         let first = HighlightMode::Plain;
         let mut current = first;
         let mut seen = vec![current];
-        for _ in 0..(3 + oxi_editor::languages::LANGUAGES.len()) {
+        for _ in 0..(4 + oxi_editor::languages::LANGUAGES.len()) {
             current = next_highlight_mode(current);
             seen.push(current);
         }
         assert_eq!(current, first);
         assert_eq!(seen[1], HighlightMode::Latex);
         assert_eq!(seen[2], HighlightMode::Markdown);
+        assert_eq!(seen[3], HighlightMode::Typst);
         assert_eq!(
-            seen[3],
+            seen[4],
             HighlightMode::Code(oxi_editor::languages::by_alias("go").unwrap())
         );
         assert_eq!(
-            seen[3 + oxi_editor::languages::LANGUAGES.len() - 1],
+            seen[4 + oxi_editor::languages::LANGUAGES.len() - 1],
             HighlightMode::Code(oxi_editor::languages::by_alias("toml").unwrap())
         );
     }

@@ -471,7 +471,19 @@ state = "port"
 requirements = ["C1"]
 tests = ["crates/oxi-synctex/src/lib.rs", "crates/oxi-synctex/tests/cli.rs", "crates/oxi-desktop/src/main.rs"]
 divergences = []
-notes = "Wrapper del CLI synctex come nella 2.3.0: `view` per tex→pdf e `edit` per pdf→tex, timeout 5 s, parsing dell'output testuale. Nel pannello Preview i pulsanti TeX→PDF e PDF→TeX; il salto inverso usa il centro della pagina corrente (il click preciso resta da collegare). Test parser + integrazione condizionale con TeX Live reale."
+notes = "Wrapper del CLI synctex come nella 2.3.0: `view` per tex→pdf e `edit` per pdf→tex, timeout 5 s, parsing dell'output testuale. Nel pannello Preview i pulsanti TeX→PDF e PDF→TeX; il click sul PDF usa un overlay canvas e converte le coordinate normalizzate in punti PDF. Test parser + integrazione condizionale con TeX Live reale."
+
+[[feature]]
+id = "ui.typst"
+title = "Supporto Typst: highlight e compilazione"
+area = "ui"
+source = ["crates/oxi-editor/src/highlight.rs", "crates/oxi-desktop/src/main.rs"]
+crate = "oxi-desktop"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/oxi-editor/src/highlight.rs", "crates/oxi-desktop/src/main.rs"]
+divergences = []
+notes = "File `.typ` riconosciuti con `HighlightMode::Typst` (parser `typst-syntax`); il pannello Build compila con `typst compile` e l'anteprima PDF riusa `oxi-pdf`. Test highlight Typst dedicato."
 
 [[feature]]
 id = "ui.find-in-files"

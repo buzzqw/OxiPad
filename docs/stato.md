@@ -66,7 +66,7 @@ Ultimo lavoro completato e pushato:
 | Outline progetto | `oxi-latex-project` | sezioni da tutti gli inclusi, click al file |
 | Clipboard | desktop | Ctrl+C/X/V + cronologia nel pannello Clip |
 | Plugin Git/Hex/Compare/Formatter | `oxi-plugin` | comandi Rust su repository/selezione |
-| PDF viewer | `oxi-pdf` | pagine, zoom, cache; SyncTeX avanti/indietro via `oxi-synctex` |
+| PDF viewer | `oxi-pdf` | pagine, zoom, cache; SyncTeX avanti/indietro e click preciso |
 | Diagnostiche build | `oxi-build` + desktop | log parsato, click a file:riga |
 | Buffer non salvati | `oxi-session` | contenuto in sessione, ripristino con dirty |
 | Dock resize | desktop | splitter mouse, dimensioni persistite |
@@ -854,3 +854,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | Fuzz deterministico di `oxi-text`: 200 edit casuali (insert/replace/delete, Unicode e newline) confrontati con un modello `String`, undo completo fino all'originale e redo fino allo stato finale. 8 test buffer verdi. |
 | 2026-12-10 | SyncTeX bidirezionale: nuovo crate `oxi-synctex` (wrapper CLI `synctex view/edit`, parser puri testati), `page_dimensions` in `oxi-pdf`, `source_position` in `oxi-editor`, pulsanti `TeX→PDF`/`PDF→TeX` nel pannello Preview. Test parser + integrazione reale con TeX Live verdi. |
 | 2026-12-10 | Minimap laterale canvas (campiona le righe, colori tema) e toggle persistito `editor/show_minimap`; toggle `editor/word_wrap` persistito ma rendering word wrap ancora da collegare. Nota UI: menu da rifinire esteticamente. |
+| 2026-12-10 | Menu a tema con hover, supporto Typst (highlight `typst-syntax`, build/preview via CLI `typst`), SyncTeX inverso al click sul PDF con overlay canvas. Word wrap resta da collegare al modello righe visuali. |

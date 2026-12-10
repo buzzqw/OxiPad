@@ -80,7 +80,7 @@
 - [x] Minimap: canvas laterale campionata, toggle persistito in `editor/show_minimap`.
 - [ ] Word wrap: toggle persistito in `editor/word_wrap`, ma rendering non ancora collegato; serve il modello righe visuali (work item separato).
 - [x] Profili build: selezione `latexmk`/`pdflatex` persistita in TOML (`build/engine`) e usata dal pannello Build.
-- [ ] Rifinitura menu: aspetto più da menu reale, non voci di testo appiccicate.
+- [x] Menu: tema chiaro/scuro, hover evidenziato, bordi e separatori; resta margine di rifinitura estetica.
 
 ### 4. Plugin
 - [x] Runtime WASM firmato con capability (`fs`, `net`, `process` dichiarate;
@@ -104,8 +104,8 @@
 - [ ] Semplificare la struttura cartelle/file.
 
 ### 6b. Typst e supporti esterni
-- [ ] Highlight Typst con `typst-syntax` (`HighlightMode::Typst`).
-- [ ] Preview/compilazione `.typ` con `typst` (PDF/PNG).
+- [x] Highlight Typst con `typst-syntax` (`HighlightMode::Typst`).
+- [x] Build/preview `.typ` via CLI `typst` (PDF).
 - [ ] Valutare `biblatex` come successore di `oxi-bibtex`.
 - [ ] Valutare `lopdf` per SyncTeX inverso preciso e testo PDF.
 - [ ] Rivalutare tree-sitter LaTeX dopo D-16.
