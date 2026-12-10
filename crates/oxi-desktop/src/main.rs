@@ -11043,6 +11043,25 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 state.status = "Segnalibri rimossi".to_string();
             }
         }
+        Action::MarkWithColor(color) => {
+            let Some(editor) = state.active_editor_mut() else {
+                return Task::none();
+            };
+            if editor.selection().is_empty() {
+                let count = editor.mark_word_at_cursor(color);
+                state.status = format!("Colore {color}: {count} occorrenze evidenziate");
+            } else if editor.mark_selection(color) {
+                state.status = format!("Marcato con colore {color}");
+            } else {
+                state.status = format!("Marchio colore {color} rimosso");
+            }
+        }
+        Action::ClearMarks => {
+            if let Some(editor) = state.active_editor_mut() {
+                editor.clear_marks();
+            }
+            state.status = "Marchi rimossi".to_string();
+        }
         Action::Palette => {
             state.palette_open = true;
             state.palette_query.clear();
@@ -14484,6 +14503,19 @@ fn dispatch_shortcut(
     modifiers: keyboard::Modifiers,
 ) -> Option<Task<Msg>> {
     let pressed = pressed_chord(key, modifiers)?;
+    // Ctrl+0 è Zoom predefinito nel menu, ma nel contesto editor
+    // (come lo QShortcut upstream) cancella i marchi se presenti.
+    if pressed.ctrl
+        && !pressed.shift
+        && !pressed.alt
+        && pressed.key == "0"
+        && state.editor_keyboard
+        && state
+            .active_editor()
+            .is_some_and(|editor| !editor.marks().is_empty())
+    {
+        return Some(run_action(state, Action::ClearMarks));
+    }
     let menus = state.menus();
     // F6 resta un alias storico di Compila (F7).
     let action = menu::action_for(&menus, &pressed).or_else(|| {

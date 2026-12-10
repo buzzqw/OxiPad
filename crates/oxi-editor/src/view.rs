@@ -18,6 +18,18 @@ use iced::{Color, Element, Font, Length, Pixels, Point, Rectangle, Renderer, Siz
 /// Font per la famiglia richiesta (`editor/font_family`); `None`
 /// resta il monospace di sistema. `Family::Name` vuole `&'static str`:
 /// i nomi sono pochi e vengono leakati una sola volta in cache.
+/// Colori dei 5 marchi upstream (sfondo semitrasparente).
+fn mark_color_paint(color: u8) -> Color {
+    let (r, g, b) = match color {
+        1 => (0xff, 0x63, 0x47),
+        2 => (0x3c, 0xb3, 0x71),
+        3 => (0x1e, 0x90, 0xff),
+        4 => (0xff, 0xa5, 0x00),
+        _ => (0xda, 0x70, 0xd6),
+    };
+    Color::from_rgba8(r, g, b, 0.43)
+}
+
 fn font_for_family(family: Option<&str>) -> Font {
     let Some(name) = family.filter(|name| !name.trim().is_empty()) else {
         return Font::MONOSPACE;
@@ -42,7 +54,8 @@ fn font_for_family(family: Option<&str>) -> Font {
     }
 }
 
-use crate::editor::{Editor, GitMarkKind, Key, KeyInput, Message};
+use crate::ByteOffset;
+use crate::editor::{Editor, GitMarkKind, Key, KeyInput, Message, Selection};
 #[cfg(feature = "highlight")]
 use crate::highlight::HighlightClass;
 
@@ -535,6 +548,22 @@ impl canvas::Program<Message> for Program<'_> {
                             y,
                             palette.gutter_text,
                         ));
+                    }
+                }
+                for &(mark_start, mark_end, mark_color) in editor.marks() {
+                    let mark = Selection {
+                        anchor: ByteOffset(mark_start),
+                        head: ByteOffset(mark_end),
+                    };
+                    if let Some((first, last)) =
+                        editor.selection_columns_for_row_of(mark, line, row_in_line)
+                    {
+                        let x0 = column_x(first);
+                        frame.fill_rectangle(
+                            Point::new(x0, y),
+                            Size::new(column_x(last) - x0, row_h),
+                            mark_color_paint(mark_color),
+                        );
                     }
                 }
                 for selection in std::iter::once(editor.selection())

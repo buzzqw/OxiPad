@@ -620,6 +620,15 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             set_text(state, TEX);
             select(state, 0, 0);
         }
+        Action::MarkWithColor(_) => {
+            set_text(state, "foo bar foo\n");
+            select(state, 0, 3);
+        }
+        Action::ClearMarks => {
+            set_text(state, "foo bar foo\n");
+            select(state, 0, 3);
+            state.active_editor_mut().unwrap().mark_selection(1);
+        }
         Action::NextBookmark | Action::PreviousBookmark | Action::ClearBookmarks => {
             set_text(state, TEX);
             let tab = state.active().unwrap();
@@ -2694,6 +2703,18 @@ fn check(
                 state.bookmarks.get(&tab).is_none_or(BTreeSet::is_empty),
                 "segnalibri non rimossi"
             );
+        }
+        Action::MarkWithColor(color) => {
+            let editor = state.active_editor().ok_or("nessun editor")?;
+            ensure!(
+                editor.marks().contains(&(0, 3, *color)),
+                "marchio assente: {:?}",
+                editor.marks()
+            );
+        }
+        Action::ClearMarks => {
+            let editor = state.active_editor().ok_or("nessun editor")?;
+            ensure!(editor.marks().is_empty(), "marchi non rimossi");
         }
         Action::CharacterPanel => {
             let (title, body) = state.info.clone().ok_or("nessun riquadro")?;

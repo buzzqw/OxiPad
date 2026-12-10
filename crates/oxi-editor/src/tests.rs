@@ -25,6 +25,46 @@ fn at(offset: u64) -> ByteOffset {
 }
 
 #[test]
+fn marchi_toggle_e_occorrenze_parola() {
+    let mut e = Editor::from_text("foo bar foo baz foo\n");
+    e.set_selection(Selection {
+        anchor: at(0),
+        head: at(3),
+    });
+    assert!(e.mark_selection(1));
+    assert_eq!(e.marks(), &[(0, 3, 1)]);
+    assert!(!e.mark_selection(1), "secondo tocco rimuove il marchio");
+    assert!(e.marks().is_empty());
+    // Senza selezione: tutte le occorrenze intere della parola.
+    e.set_selection(Selection::caret(at(1)));
+    let count = e.mark_word_at_cursor(2);
+    assert_eq!(count, 3);
+    assert_eq!(e.marks(), &[(0, 3, 2), (8, 11, 2), (16, 19, 2)]);
+    e.clear_marks();
+    assert!(e.marks().is_empty());
+}
+
+#[test]
+fn marchi_slitano_con_le_modifiche() {
+    let mut e = Editor::from_text("hello world\n");
+    e.set_selection(Selection {
+        anchor: at(6),
+        head: at(11),
+    });
+    assert!(e.mark_selection(3));
+    e.set_selection(Selection::caret(at(0)));
+    assert!(e.insert(">> "));
+    assert_eq!(e.marks(), &[(9, 14, 3)]);
+    // Edit dentro il marchio: cade.
+    e.set_selection(Selection {
+        anchor: at(9),
+        head: at(10),
+    });
+    assert!(e.insert("X"));
+    assert!(e.marks().is_empty());
+}
+
+#[test]
 fn frecce_rispettano_i_confini_utf8() {
     let mut e = Editor::from_text("aè日🙂b");
     let mut seen = vec![e.cursor().0];

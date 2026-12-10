@@ -254,6 +254,9 @@ pub struct Editor {
     show_fold_margin: bool,
     show_whitespace: bool,
     show_eol: bool,
+    /// Marchi colorati (`Ctrl+1..5` upstream): intervalli in byte
+    /// con indice colore 1–5, tenuti allineati alle modifiche.
+    marks: Vec<(u64, u64, u8)>,
     /// Fine riga per i testi senza ancora nessun newline (default
     /// `file/default_line_ending` di NotePadPQ).
     default_eol: Option<&'static str>,
@@ -323,6 +326,7 @@ impl Editor {
             show_fold_margin: true,
             show_whitespace: false,
             show_eol: false,
+            marks: Vec::new(),
             default_eol: None,
             typewriter_mode: false,
             show_git_gutter: true,
@@ -744,6 +748,107 @@ impl Editor {
 
     pub fn selection(&self) -> Selection {
         self.selection
+    }
+
+    /// Marchi colorati correnti: `(inizio, fine, colore 1–5)` in byte.
+    #[must_use]
+    pub fn marks(&self) -> &[(u64, u64, u8)] {
+        &self.marks
+    }
+
+    /// Marca/ smarca la selezione col colore dato (toggle, come
+    /// upstream): vero se la selezione è stata marcata.
+    pub fn mark_selection(&mut self, color: u8) -> bool {
+        if !(1..=5).contains(&color) {
+            return false;
+        }
+        let (start, end) = self.selected_range();
+        if start == end {
+            return false;
+        }
+        let existing = self
+            .marks
+            .iter()
+            .position(|(ms, me, c)| *c == color && *ms as usize == start && *me as usize == end);
+        if let Some(index) = existing {
+            self.marks.remove(index);
+            return false;
+        }
+        self.marks
+            .retain(|(ms, me, c)| !(*c == color && (*ms as usize) < end && start < *me as usize));
+        self.marks.push((start as u64, end as u64, color));
+        self.marks.sort_by_key(|(start, _, _)| *start);
+        true
+    }
+
+    /// Marca tutte le occorrenze intere della parola sotto il
+    /// cursore col colore dato; restituisce il conteggio.
+    pub fn mark_word_at_cursor(&mut self, color: u8) -> usize {
+        if !(1..=5).contains(&color) {
+            return 0;
+        }
+        let cursor = self.selection.head.0 as usize;
+        let chars: Vec<(usize, char)> = self.text.char_indices().collect();
+        let at = chars
+            .iter()
+            .position(|(pos, _)| *pos >= cursor)
+            .unwrap_or(chars.len());
+        let word_char = |ch: char| ch.is_alphanumeric() || ch == '_';
+        let mut lo = at;
+        while lo > 0 && word_char(chars[lo - 1].1) {
+            lo -= 1;
+        }
+        let mut hi = at;
+        while hi < chars.len() && word_char(chars[hi].1) {
+            hi += 1;
+        }
+        if lo == hi {
+            // Cursore esattamente a fine parola: guarda indietro.
+            if at == 0 || !word_char(chars[at - 1].1) {
+                return 0;
+            }
+            hi = at;
+            lo = at;
+            while lo > 0 && word_char(chars[lo - 1].1) {
+                lo -= 1;
+            }
+        }
+        let word_start = chars[lo].0;
+        let word_end = if hi < chars.len() {
+            chars[hi].0
+        } else {
+            self.text.len()
+        };
+        let word = &self.text[word_start..word_end];
+        if word.is_empty() {
+            return 0;
+        }
+        self.marks.retain(|(_, _, c)| *c != color);
+        let mut count = 0;
+        let mut index = 0;
+        while let Some(found) = self.text[index..].find(word) {
+            let start = index + found;
+            let end = start + word.len();
+            let before_ok = start == 0
+                || !self.text[..start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(word_char);
+            let after_ok =
+                end == self.text.len() || !self.text[end..].chars().next().is_some_and(word_char);
+            if before_ok && after_ok {
+                self.marks.push((start as u64, end as u64, color));
+                count += 1;
+            }
+            index = start + word.len().max(1);
+        }
+        self.marks.sort_by_key(|(start, _, _)| *start);
+        count
+    }
+
+    /// Rimuove tutti i marchi colorati.
+    pub fn clear_marks(&mut self) {
+        self.marks.clear();
     }
 
     /// Testo selezionato (vuoto se la selezione è vuota).
@@ -1328,6 +1433,9 @@ impl Editor {
     }
 
     fn after_history(&mut self, selection: Option<SelectionSet>) {
+        // Undo/redo ripristinano testi diversi: gli intervalli in
+        // byte dei marchi non sono più affidabili, vanno rimossi.
+        self.marks.clear();
         self.refresh();
         self.revision += 1;
         self.goal_column = None;
@@ -1992,6 +2100,20 @@ impl Editor {
             return false;
         }
         self.refresh_from(start);
+        // Riallinea i marchi: quelli prima dell'edit restano, quelli
+        // dopo slittano del delta, quelli sovrapposti cadono.
+        let delta = text.len() as i64 - (end - start) as i64;
+        self.marks.retain_mut(|(mark_start, mark_end, _)| {
+            if *mark_end as usize <= start {
+                true
+            } else if *mark_start as usize >= end {
+                *mark_start = (*mark_start as i64 + delta) as u64;
+                *mark_end = (*mark_end as i64 + delta) as u64;
+                true
+            } else {
+                false
+            }
+        });
         self.revision += 1;
         self.goal_column = None;
         self.selection = Selection::caret(ByteOffset((start + text.len()) as u64));

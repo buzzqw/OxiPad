@@ -134,6 +134,8 @@ pub enum Action {
     NextBookmark,
     PreviousBookmark,
     ClearBookmarks,
+    MarkWithColor(u8),
+    ClearMarks,
     FindOpenDocuments,
     GotoMatch,
     Palette,
@@ -1593,6 +1595,40 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
         Action::ClearBookmarks,
         "",
     )
+    .when(
+        doc,
+        "Segna con colore 1",
+        Action::MarkWithColor(1),
+        "Ctrl+1",
+    )
+    .when(
+        doc,
+        "Segna con colore 2",
+        Action::MarkWithColor(2),
+        "Ctrl+2",
+    )
+    .when(
+        doc,
+        "Segna con colore 3",
+        Action::MarkWithColor(3),
+        "Ctrl+3",
+    )
+    .when(
+        doc,
+        "Segna con colore 4",
+        Action::MarkWithColor(4),
+        "Ctrl+4",
+    )
+    .when(
+        doc,
+        "Segna con colore 5",
+        Action::MarkWithColor(5),
+        "Ctrl+5",
+    )
+    // Ctrl+0 resta Zoom predefinito nel menu (collisione già in
+    // NotePadPQ): la pulizia marchi da tastiera passa dal dispatcher
+    // solo con l'editor focalizzato e marchi presenti.
+    .when(doc, "Rimuovi tutti i mark", Action::ClearMarks, "")
     .sep()
     .icon(
         "Palette comandi…",
