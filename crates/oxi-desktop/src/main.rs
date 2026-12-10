@@ -321,6 +321,8 @@ enum Msg {
     InfoClose,
     CloseMenus,
     Tab(TabId),
+    PanelTab(usize, TabId),
+    PanelEditor(usize, EditorMsg),
     CloseTab(TabId),
     Editor(EditorMsg),
     Key(keyboard::Event),
@@ -430,6 +432,7 @@ enum Msg {
     StartResizeLeft,
     StartResizeBottom,
     StartResizeRight,
+    StartResizeSplit,
     WindowResized(iced::Size),
     BenchTick,
     /// Timer del ricalcolo differito di outline/anteprima.
@@ -442,6 +445,54 @@ enum ResizeKind {
     Left,
     Bottom,
     Right,
+    Split,
+}
+
+/// Orientamento della vista divisa (due pannelli editor).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SplitOrientation {
+    SideBySide,
+    TopBottom,
+}
+
+impl SplitOrientation {
+    fn top_bottom(self) -> bool {
+        matches!(self, Self::TopBottom)
+    }
+}
+
+/// Stato della vista divisa: due pannelli con tab attivo, zoom e sync.
+#[derive(Debug, Clone)]
+struct SplitView {
+    orientation: SplitOrientation,
+    /// Pannello che riceve clic, spostamenti e chiusure (0 o 1).
+    active_panel: usize,
+    /// Tab attivo di ciascun pannello.
+    panel_tabs: [Option<TabId>; 2],
+    /// Dimensione carattere per pannello (lo zoom sincronizzato le uguaglia).
+    zoom: [i64; 2],
+    sync_cursor: bool,
+    sync_zoom: bool,
+    /// Percentuale del primo pannello (20–80).
+    ratio: u16,
+}
+
+impl SplitView {
+    fn new(orientation: SplitOrientation, first: TabId, second: TabId, font: i64) -> Self {
+        Self {
+            orientation,
+            active_panel: 1,
+            panel_tabs: [Some(first), Some(second)],
+            zoom: [font, font],
+            sync_cursor: false,
+            sync_zoom: false,
+            ratio: 50,
+        }
+    }
+
+    fn other_panel(&self) -> usize {
+        1 - self.active_panel
+    }
 }
 
 /// Criterio del dialogo «Ordina righe…» (NotePadPQ `action_sort_lines_dialog`).
@@ -728,6 +779,9 @@ struct State {
     git_cache: HashMap<TabId, GitCache>,
     git_last_run: Option<Instant>,
     panels: Panels,
+    /// Vista divisa (secondo editor) e pannello di ogni tab (0 = principale).
+    split: Option<SplitView>,
+    panel_of: HashMap<TabId, usize>,
     file_browser_root: PathBuf,
     file_browser_entries: Vec<FileEntry>,
     expanded_dirs: HashSet<PathBuf>,
@@ -974,6 +1028,8 @@ impl State {
             git_cache: HashMap::new(),
             git_last_run: None,
             panels,
+            split: None,
+            panel_of: HashMap::new(),
             file_browser_root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             file_browser_entries: Vec::new(),
             expanded_dirs: HashSet::new(),
@@ -1092,6 +1148,16 @@ impl State {
         }
         state.restore_cursors(workspace.as_ref());
         state.restore_unsaved(workspace.as_ref());
+        if state.panels.split_open && state.split.is_none() {
+            let orientation = if state.panels.split_top_bottom {
+                SplitOrientation::TopBottom
+            } else {
+                SplitOrientation::SideBySide
+            };
+            if !state.open_split(orientation) {
+                state.panels.split_open = false;
+            }
+        }
         state.sync_file_browser_root();
         state.refresh_file_browser();
         state.refresh_outline();
@@ -2223,6 +2289,9 @@ impl State {
             bottom_open: self.panels.bottom_open && !self.focus_mode,
             bottom_tab: self.panels.bottom_tab,
             right_open: self.panels.right_open && !self.focus_mode,
+            split_open: self.split.is_some(),
+            split_sync_cursor: self.split.as_ref().is_some_and(|split| split.sync_cursor),
+            split_sync_zoom: self.split.as_ref().is_some_and(|split| split.sync_zoom),
             auto_indent: self.settings.auto_indent(),
             auto_indent_paste: self.settings.auto_indent_paste(),
             auto_close: self.settings.auto_close(),
@@ -2270,6 +2339,340 @@ impl State {
     fn active_editor_mut(&mut self) -> Option<&mut Editor> {
         let tab = self.active()?;
         self.documents.get_mut(&tab)
+    }
+
+    /// Tab attivo del pannello della vista divisa.
+    fn split_panel_tab(&self, panel: usize) -> Option<TabId> {
+        self.split
+            .as_ref()
+            .and_then(|split| split.panel_tabs.get(panel).copied().flatten())
+    }
+
+    /// Tab che appartengono a un pannello, nell'ordine dei tab.
+    fn split_panel_tabs(&self, panel: usize) -> Vec<TabId> {
+        let snapshot = self.model.snapshot();
+        snapshot
+            .tabs
+            .iter()
+            .filter(|tab| self.panel_of.get(&tab.id).copied().unwrap_or(0) == panel)
+            .map(|tab| tab.id)
+            .collect()
+    }
+
+    /// Apre la vista divisa clonando il documento attivo nel secondo pannello.
+    fn open_split(&mut self, orientation: SplitOrientation) -> bool {
+        let font = self.settings.font_size();
+        if let Some(split) = &mut self.split {
+            split.orientation = orientation;
+            self.panels.split_top_bottom = orientation.top_bottom();
+            self.status = "Vista divisa già aperta: orientamento aggiornato".to_string();
+            return true;
+        }
+        let Some(source_tab) = self.active() else {
+            self.status = "Nessun documento da dividere".to_string();
+            return false;
+        };
+        let Some(source) = self.documents.get(&source_tab) else {
+            self.status = "Nessun documento da dividere".to_string();
+            return false;
+        };
+        let body = source.text().to_string();
+        let selection = source.selection();
+        let mode = source.highlight_mode();
+        let read_only = source.is_read_only();
+        let stats = (source.line_count(), source.buffer().len_bytes());
+        let source_path = self
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|tab| tab.id == source_tab)
+            .and_then(|tab| tab.path.clone());
+        let detection = self.detections.get(&source_tab).cloned();
+        let encoding = self.encodings.get(&source_tab).copied();
+        // I tab già aperti restano nel pannello principale; il clone va a destra.
+        for tab in self.model.snapshot().tabs.iter() {
+            self.panel_of.entry(tab.id).or_insert(0);
+        }
+
+        let events = self.model.apply(Command::NewUntitled);
+        self.handle_events(events);
+        let Some(new_tab) = self.active() else {
+            return false;
+        };
+        let mut editor = Editor::from_text(&body);
+        self.settings.apply(&mut editor);
+        editor.set_highlight_mode(mode);
+        editor.set_read_only(read_only);
+        editor.set_selection(selection);
+        editor.ensure_cursor_visible();
+        self.doc_stats.insert(new_tab, stats);
+        self.documents.insert(new_tab, editor);
+        if read_only {
+            self.readonly.insert(new_tab);
+        }
+        if let Some(detection) = detection {
+            self.detections.insert(new_tab, detection);
+        }
+        if let Some(encoding) = encoding {
+            self.encodings.insert(new_tab, encoding);
+        }
+        if let Some(path) = source_path {
+            self.model.apply(Command::SetPath { tab: new_tab, path });
+        }
+        self.panel_of.insert(source_tab, 0);
+        self.panel_of.insert(new_tab, 1);
+        let mut split = SplitView::new(orientation, source_tab, new_tab, font);
+        split.ratio = self.panels.split_ratio.clamp(20, 80);
+        self.split = Some(split);
+        self.panels.split_open = true;
+        self.panels.split_top_bottom = orientation.top_bottom();
+        self.apply_split_zoom(0);
+        self.apply_split_zoom(1);
+        self.status = "Vista divisa aperta".to_string();
+        true
+    }
+
+    /// Chiude la vista divisa e torna a un solo pannello.
+    fn close_split_view(&mut self) -> bool {
+        let Some(split) = self.split.take() else {
+            self.status = "Nessuna vista divisa".to_string();
+            return false;
+        };
+        let survivor = split.other_panel();
+        let tab = split.panel_tabs[survivor];
+        self.panel_of.clear();
+        if let Some(tab) = tab.or_else(|| self.active()) {
+            self.panel_of.insert(tab, 0);
+            self.model.apply(Command::ActivateTab(tab));
+        }
+        self.panels.split_open = false;
+        self.status = "Vista divisa chiusa".to_string();
+        true
+    }
+
+    /// Chiude il pannello attivo: i suoi tab restano aperti nell'altro.
+    fn close_active_panel(&mut self) -> bool {
+        if self.split.is_none() {
+            self.status = "Nessun pannello da chiudere".to_string();
+            return false;
+        }
+        self.close_split_view()
+    }
+
+    /// Ruota la vista divisa o la apre nell'orientamento dominante.
+    fn rotate_split(&mut self) -> bool {
+        if let Some(split) = &mut self.split {
+            split.orientation = if split.orientation.top_bottom() {
+                SplitOrientation::SideBySide
+            } else {
+                SplitOrientation::TopBottom
+            };
+            self.panels.split_top_bottom = split.orientation.top_bottom();
+            self.status = "Vista divisa ruotata".to_string();
+            return true;
+        }
+        let orientation = if self.window_size.0 >= self.window_size.1 {
+            SplitOrientation::SideBySide
+        } else {
+            SplitOrientation::TopBottom
+        };
+        self.open_split(orientation)
+    }
+
+    /// Sposta il tab attivo nel pannello opposto, creando un tab vuoto se il
+    /// pannello di partenza resterebbe senza documenti.
+    fn move_tab_to_other_panel(&mut self) -> bool {
+        if self.split.is_none() {
+            if !self.open_split(SplitOrientation::SideBySide) {
+                return false;
+            }
+            // Appena aperta, la vista divisa ha il clone attivo: sposta il
+            // documento originale dal primo pannello al secondo.
+            if let Some(split) = &mut self.split {
+                split.active_panel = 0;
+            }
+        }
+        let Some(split) = self.split.clone() else {
+            return false;
+        };
+        let source_panel = split.active_panel;
+        let other_panel = 1 - source_panel;
+        let Some(tab) = split.panel_tabs[source_panel] else {
+            self.status = "Nessun tab da spostare".to_string();
+            return false;
+        };
+        let replacement = self
+            .split_panel_tabs(source_panel)
+            .into_iter()
+            .find(|candidate| *candidate != tab);
+        let replacement = if let Some(replacement) = replacement {
+            replacement
+        } else {
+            let events = self.model.apply(Command::NewUntitled);
+            self.handle_events(events);
+            let Some(new_tab) = self.active() else {
+                return false;
+            };
+            let mut editor = Editor::from_text("");
+            self.settings.apply(&mut editor);
+            self.doc_stats.insert(new_tab, (1, 0));
+            self.documents.insert(new_tab, editor);
+            self.panel_of.insert(new_tab, source_panel);
+            new_tab
+        };
+        let mut split = self.split.take().expect("vista divisa");
+        split.panel_tabs[source_panel] = Some(replacement);
+        split.panel_tabs[other_panel] = Some(tab);
+        split.active_panel = other_panel;
+        self.panel_of.insert(replacement, source_panel);
+        self.panel_of.insert(tab, other_panel);
+        self.split = Some(split);
+        self.model.apply(Command::ActivateTab(tab));
+        self.status = "Tab spostato nell'altro pannello".to_string();
+        true
+    }
+
+    /// Attiva un pannello e il suo tab nel modello globale.
+    fn focus_panel_tab(&mut self, panel: usize) {
+        if let Some(split) = &mut self.split {
+            split.active_panel = panel;
+        }
+        if let Some(tab) = self.split_panel_tab(panel) {
+            self.model.apply(Command::ActivateTab(tab));
+        }
+    }
+
+    fn toggle_split_cursor_sync(&mut self) {
+        let Some(split) = self.split.as_mut() else {
+            self.status = "La sincronizzazione richiede la vista divisa".to_string();
+            return;
+        };
+        split.sync_cursor = !split.sync_cursor;
+        let enabled = split.sync_cursor;
+        if enabled {
+            let panel = split.active_panel;
+            self.sync_cursor_from(panel);
+        }
+        self.status = format!(
+            "Sincronizzazione cursore: {}",
+            if enabled { "attiva" } else { "disattiva" }
+        );
+    }
+
+    fn toggle_split_zoom_sync(&mut self) {
+        let Some(split) = self.split.as_mut() else {
+            self.status = "La sincronizzazione richiede la vista divisa".to_string();
+            return;
+        };
+        split.sync_zoom = !split.sync_zoom;
+        let enabled = split.sync_zoom;
+        if enabled {
+            let panel = split.active_panel;
+            let zoom = split.zoom[panel];
+            split.zoom[1 - panel] = zoom;
+        }
+        self.apply_split_zoom(0);
+        self.apply_split_zoom(1);
+        self.status = format!(
+            "Sincronizzazione zoom: {}",
+            if enabled { "attiva" } else { "disattiva" }
+        );
+    }
+
+    /// Copia il cursore del pannello `panel` nell'altro pannello.
+    fn sync_cursor_from(&mut self, panel: usize) {
+        let Some(split) = self.split.as_ref() else {
+            return;
+        };
+        if !split.sync_cursor {
+            return;
+        }
+        let other = 1 - panel;
+        let Some(source_tab) = split.panel_tabs[panel] else {
+            return;
+        };
+        let Some(target_tab) = split.panel_tabs[other] else {
+            return;
+        };
+        let Some((line, column)) = self.documents.get(&source_tab).map(Editor::cursor_position)
+        else {
+            return;
+        };
+        if let Some(editor) = self.documents.get_mut(&target_tab) {
+            let line = line.min(editor.line_count().saturating_sub(1));
+            let offset = editor.offset_for(line, column);
+            editor.set_selection(Selection::caret(offset));
+            editor.ensure_cursor_visible();
+        }
+    }
+
+    /// Applica lo zoom del pannello al suo editor.
+    fn apply_split_zoom(&mut self, panel: usize) {
+        let Some(size) = self
+            .split
+            .as_ref()
+            .and_then(|split| split.zoom.get(panel))
+            .copied()
+        else {
+            return;
+        };
+        let Some(tab) = self.split_panel_tab(panel) else {
+            return;
+        };
+        if let Some(editor) = self.documents.get_mut(&tab) {
+            let mut metrics = *editor.metrics();
+            metrics.font_size = size as f32;
+            metrics.row_height = (size as f32 * 1.3).max(12.0);
+            metrics.char_width = size as f32 * 0.6;
+            editor.set_metrics(metrics);
+        }
+    }
+
+    /// Riallinea lo stato della vista divisa con il tab attivo del modello.
+    fn reconcile_split(&mut self) {
+        let Some(mut split) = self.split.clone() else {
+            if let Some(tab) = self.active() {
+                self.panel_of.insert(tab, 0);
+            }
+            return;
+        };
+        let snapshot = self.model.snapshot();
+        if let Some(active) = snapshot.active {
+            if let Some(panel) = self.panel_of.get(&active).copied()
+                && panel < 2
+            {
+                split.active_panel = panel;
+            } else {
+                self.panel_of.insert(active, split.active_panel);
+            }
+            split.panel_tabs[split.active_panel] = Some(active);
+        }
+        let ids: HashSet<TabId> = snapshot.tabs.iter().map(|tab| tab.id).collect();
+        for panel in 0..2 {
+            split.panel_tabs[panel] = split.panel_tabs[panel]
+                .filter(|tab| ids.contains(tab))
+                .or_else(|| {
+                    snapshot
+                        .tabs
+                        .iter()
+                        .find(|tab| self.panel_of.get(&tab.id).copied() == Some(panel))
+                        .map(|tab| tab.id)
+                });
+        }
+        self.panel_of.retain(|tab, _| ids.contains(tab));
+        if split.panel_tabs[0].is_none() || split.panel_tabs[1].is_none() {
+            let survivor = if split.panel_tabs[0].is_some() { 0 } else { 1 };
+            let tab = split.panel_tabs[survivor];
+            self.panel_of.clear();
+            self.split = None;
+            self.panels.split_open = false;
+            if let Some(tab) = tab {
+                self.model.apply(Command::ActivateTab(tab));
+            }
+            return;
+        }
+        self.split = Some(split);
     }
 
     /// Applica un [`textops::Edit`] calcolato sul documento attivo.
@@ -2513,6 +2916,12 @@ fn window_title(state: &State) -> String {
 }
 
 fn update(state: &mut State, msg: Msg) -> Task<Msg> {
+    let task = update_inner(state, msg);
+    state.reconcile_split();
+    task
+}
+
+fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
     match msg {
         Msg::ToggleTop(index) => {
             if state.open_top == Some(index) {
@@ -3126,6 +3535,19 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.refresh_spreadsheet();
             }
             state.ensure_git();
+        }
+        Msg::PanelTab(panel, id) => {
+            if let Some(split) = &mut state.split {
+                split.active_panel = panel;
+            }
+            state.panel_of.insert(id, panel);
+            return update(state, Msg::Tab(id));
+        }
+        Msg::PanelEditor(panel, action) => {
+            state.focus_panel_tab(panel);
+            let task = update(state, Msg::Editor(action));
+            state.sync_cursor_from(panel);
+            return task;
         }
         Msg::CloseTab(id) => {
             state.close(Command::CloseTab {
@@ -4455,6 +4877,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::StartResizeLeft => state.resizing = Some(ResizeKind::Left),
         Msg::StartResizeBottom => state.resizing = Some(ResizeKind::Bottom),
         Msg::StartResizeRight => state.resizing = Some(ResizeKind::Right),
+        Msg::StartResizeSplit => state.resizing = Some(ResizeKind::Split),
         Msg::PointerRelease => state.resizing = None,
         Msg::WindowResized(size) => state.window_size = (size.width, size.height),
         Msg::Pointer(position) => match state.resizing {
@@ -4471,6 +4894,24 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 let width = state.window_size.0 - position.x;
                 let max = (state.window_size.0 * 0.7).max(240.0);
                 state.panels.right_width = width.clamp(240.0, max) as u16;
+            }
+            Some(ResizeKind::Split) => {
+                let size = state.window_size;
+                if let Some(split) = &mut state.split {
+                    let extent = if split.orientation.top_bottom() {
+                        size.1
+                    } else {
+                        size.0
+                    };
+                    let position = if split.orientation.top_bottom() {
+                        position.y
+                    } else {
+                        position.x
+                    };
+                    let ratio = (position / extent.max(1.0) * 100.0).round() as u16;
+                    split.ratio = ratio.clamp(20, 80);
+                    state.panels.split_ratio = split.ratio;
+                }
             }
             None => {}
         },
@@ -5342,9 +5783,13 @@ fn view(state: &State) -> Element<'_, Msg> {
 }
 
 fn view_inner(state: &State) -> Element<'_, Msg> {
-    let editor_area: Element<'_, Msg> = column![tabs_view(state), editor_view(state)]
-        .height(Length::Fill)
-        .into();
+    let editor_area: Element<'_, Msg> = if state.split.is_some() {
+        split_editor_area(state)
+    } else {
+        column![tabs_view(state), editor_view(state)]
+            .height(Length::Fill)
+            .into()
+    };
     let splitter_left: Element<'_, Msg> = mouse_area(
         container(Space::new().width(Length::Fixed(5.0)).height(Length::Fill)).style(|_| {
             container::Style {
@@ -6294,6 +6739,163 @@ fn tabs_view(state: &State) -> Element<'_, Msg> {
             ..Default::default()
         })
         .into()
+}
+
+fn panel_tabs_view(state: &State, panel: usize) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let snapshot = state.model.snapshot();
+    let mut tabs = row![
+        container(text(if panel == 0 { "①" } else { "②" }).size(11))
+            .padding(Padding::from([6.0, 6.0])),
+    ]
+    .spacing(1)
+    .height(Length::Fixed(34.0));
+    for tab in snapshot.tabs.iter() {
+        if state.panel_of.get(&tab.id).copied().unwrap_or(0) != panel {
+            continue;
+        }
+        let title = match &tab.title {
+            TabTitle::Untitled => "Untitled".to_string(),
+            TabTitle::Name(name) => name.clone(),
+        };
+        let active = state.split_panel_tab(panel) == Some(tab.id);
+        let label = if tab.modified {
+            format!("* {title}")
+        } else {
+            title
+        };
+        let background = if active {
+            Background::Color(c.tab_active)
+        } else {
+            Background::Color(c.tab_idle)
+        };
+        let item = container(text(label).size(13))
+            .padding(Padding::from([6.0, 14.0]))
+            .style(move |_| container::Style {
+                background: Some(background),
+                ..Default::default()
+            });
+        tabs = tabs.push(mouse_area(item).on_press(Msg::PanelTab(panel, tab.id)));
+        tabs = tabs.push(
+            mouse_area(container(text("×").size(13)).padding(Padding::from([4.0, 6.0])))
+                .on_press(Msg::CloseTab(tab.id)),
+        );
+    }
+    container(tabs)
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.bar)),
+            ..Default::default()
+        })
+        .into()
+}
+
+fn panel_editor_view(state: &State, panel: usize) -> Element<'_, Msg> {
+    let tab = state.split_panel_tab(panel);
+    let readonly = tab.is_some_and(|tab| state.readonly.contains(&tab));
+    if readonly {
+        return text("File non UTF-8: la modifica arriva con D-15")
+            .size(14)
+            .into();
+    }
+    let palette = if state.settings.is_dark() {
+        Palette::default()
+    } else {
+        Palette::light()
+    };
+    let background = if state.settings.is_dark() {
+        Color::from_rgb(0.12, 0.14, 0.18)
+    } else {
+        Color::from_rgb(1.0, 1.0, 1.0)
+    };
+    let line_color = if state.settings.is_dark() {
+        Color::from_rgb(0.38, 0.46, 0.55)
+    } else {
+        Color::from_rgb(0.72, 0.76, 0.80)
+    };
+    let body: Element<'_, Msg> = match tab.and_then(|tab| state.documents.get(&tab)) {
+        Some(editor) => {
+            let editor_element = editor
+                .view_with(palette)
+                .map(move |action| Msg::PanelEditor(panel, action));
+            let mut body = row![
+                container(editor_element)
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+                scrollbar_view_for(editor, state.settings.is_dark(), Some(panel)),
+            ]
+            .height(Length::Fill);
+            if state.settings.show_minimap() {
+                body = body.push(minimap_view(
+                    editor,
+                    background,
+                    line_color,
+                    state.settings.minimap_hover_preview(),
+                ));
+            }
+            body.into()
+        }
+        None => text("Nessun documento").size(14).into(),
+    };
+    container(body)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(background)),
+            ..Default::default()
+        })
+        .into()
+}
+
+/// Editor con striscia dei tab e scrollbar propri, per la vista divisa.
+fn split_panel(state: &State, panel: usize) -> Element<'_, Msg> {
+    column![
+        panel_tabs_view(state, panel),
+        panel_editor_view(state, panel)
+    ]
+    .height(Length::Fill)
+    .into()
+}
+
+fn split_editor_area(state: &State) -> Element<'_, Msg> {
+    let Some(split) = &state.split else {
+        return column![tabs_view(state), editor_view(state)]
+            .height(Length::Fill)
+            .into();
+    };
+    let splitter: Element<'_, Msg> = mouse_area(
+        container(if split.orientation.top_bottom() {
+            Space::new().width(Length::Fill).height(Length::Fixed(5.0))
+        } else {
+            Space::new().width(Length::Fixed(5.0)).height(Length::Fill)
+        })
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgb(0.22, 0.25, 0.30))),
+            ..Default::default()
+        }),
+    )
+    .on_press(Msg::StartResizeSplit)
+    .into();
+    let ratio = split.ratio.clamp(20, 80);
+    let first = Length::FillPortion(ratio);
+    let second = Length::FillPortion(100 - ratio);
+    if split.orientation.top_bottom() {
+        column![
+            container(split_panel(state, 0)).height(first),
+            splitter,
+            container(split_panel(state, 1)).height(second),
+        ]
+        .height(Length::Fill)
+        .into()
+    } else {
+        row![
+            container(split_panel(state, 0)).width(first),
+            splitter,
+            container(split_panel(state, 1)).width(second),
+        ]
+        .height(Length::Fill)
+        .into()
+    }
 }
 
 fn active_path(state: &State) -> Option<PathBuf> {
@@ -8565,6 +9167,24 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::ToggleTheme => return update(state, Msg::SettingToggle(SettingKind::Theme)),
         Action::ZoomIn | Action::ZoomOut | Action::ZoomReset => {
+            if let Some(split) = &mut state.split {
+                let panel = split.active_panel;
+                let size = split.zoom[panel];
+                split.zoom[panel] = match action {
+                    Action::ZoomIn => (size + 1).min(48),
+                    Action::ZoomOut => (size - 1).max(8),
+                    _ => 11,
+                };
+                if split.sync_zoom {
+                    let zoom = split.zoom[panel];
+                    split.zoom[1 - panel] = zoom;
+                }
+                state.apply_split_zoom(0);
+                state.apply_split_zoom(1);
+                let size = state.split.as_ref().map_or(size, |split| split.zoom[panel]);
+                state.status = format!("Dimensione carattere pannello: {size}");
+                return Task::none();
+            }
             let size = state.settings.font_size();
             match action {
                 Action::ZoomIn => state.settings.set_font_size(size + 1),
@@ -8573,6 +9193,26 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             };
             state.apply_settings();
             state.status = format!("Dimensione carattere: {}", state.settings.font_size());
+        }
+        Action::SplitSideBySide => {
+            state.open_split(SplitOrientation::SideBySide);
+        }
+        Action::SplitTopBottom => {
+            state.open_split(SplitOrientation::TopBottom);
+        }
+        Action::RotateSplit => {
+            state.rotate_split();
+        }
+        Action::MoveTabToOtherPanel => {
+            state.move_tab_to_other_panel();
+        }
+        Action::ToggleSyncCursor => state.toggle_split_cursor_sync(),
+        Action::ToggleSyncZoom => state.toggle_split_zoom_sync(),
+        Action::CloseSplitView => {
+            state.close_split_view();
+        }
+        Action::ClosePanel => {
+            state.close_active_panel();
         }
         Action::ToggleLeftPanel => return update(state, Msg::ToggleLeftPanel),
         Action::LeftPanel(index) => return update(state, Msg::LeftTab(index)),
@@ -10620,6 +11260,8 @@ struct ScrollbarProgram {
     track: Color,
     thumb: Color,
     thumb_active: Color,
+    /// Pannello della vista divisa che riceve lo scorrimento.
+    panel: Option<usize>,
 }
 
 impl ScrollbarProgram {
@@ -10643,8 +11285,15 @@ impl ScrollbarProgram {
     fn scroll_to(&self, top: f32) -> Option<canvas::Action<Msg>> {
         let delta = top - self.top;
         (delta.abs() >= 1.0).then(|| {
-            canvas::Action::publish(Msg::Editor(EditorMsg::Scroll { lines: delta })).and_capture()
+            canvas::Action::publish(self.message(EditorMsg::Scroll { lines: delta })).and_capture()
         })
+    }
+
+    fn message(&self, action: EditorMsg) -> Msg {
+        match self.panel {
+            Some(panel) => Msg::PanelEditor(panel, action),
+            None => Msg::Editor(action),
+        }
     }
 }
 
@@ -10688,7 +11337,8 @@ impl canvas::Program<Msg> for ScrollbarProgram {
                     ScrollDelta::Pixels { y, .. } => -y / 18.0,
                 };
                 Some(
-                    canvas::Action::publish(Msg::Editor(EditorMsg::Scroll { lines })).and_capture(),
+                    canvas::Action::publish(self.message(EditorMsg::Scroll { lines }))
+                        .and_capture(),
                 )
             }
             _ => None,
@@ -10736,6 +11386,10 @@ impl canvas::Program<Msg> for ScrollbarProgram {
 }
 
 fn scrollbar_view(editor: &Editor, dark: bool) -> Element<'_, Msg> {
+    scrollbar_view_for(editor, dark, None)
+}
+
+fn scrollbar_view_for(editor: &Editor, dark: bool, panel: Option<usize>) -> Element<'_, Msg> {
     let (track, thumb, thumb_active) = if dark {
         (
             Color::from_rgb(0.11, 0.13, 0.16),
@@ -10756,6 +11410,7 @@ fn scrollbar_view(editor: &Editor, dark: bool) -> Element<'_, Msg> {
         track,
         thumb,
         thumb_active,
+        panel,
     })
     .width(Length::Fixed(14.0))
     .height(Length::Fill)
@@ -11078,6 +11733,7 @@ mod tests {
             track: Color::BLACK,
             thumb: Color::BLACK,
             thumb_active: Color::BLACK,
+            panel: None,
         };
         let (y, size) = bar(0.0).thumb(500.0);
         assert_eq!((y, size), (0.0, 25.0));

@@ -857,6 +857,14 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             state.save_active();
             state.git_cache.clear();
         }
+        Action::RotateSplit
+        | Action::MoveTabToOtherPanel
+        | Action::ToggleSyncCursor
+        | Action::ToggleSyncZoom
+        | Action::CloseSplitView
+        | Action::ClosePanel => {
+            let _ = run_action(state, Action::SplitSideBySide);
+        }
         _ => {}
     }
 }
@@ -2192,6 +2200,96 @@ fn check(
             "font {}",
             state.settings.font_size()
         ),
+        Action::SplitSideBySide => {
+            let split = state.split.as_ref().ok_or("vista divisa non aperta")?;
+            ensure!(
+                split.orientation == SplitOrientation::SideBySide,
+                "orientamento sbagliato"
+            );
+            ensure!(
+                tab_count(state) == before.tabs + 1,
+                "secondo pannello senza documento clonato"
+            );
+            ensure!(
+                split.panel_tabs.iter().all(Option::is_some),
+                "pannello senza tab attivo"
+            );
+            ensure!(
+                split
+                    .panel_tabs
+                    .iter()
+                    .flatten()
+                    .all(|tab| state.documents.contains_key(tab)),
+                "editor del secondo pannello assente"
+            );
+        }
+        Action::SplitTopBottom => {
+            let split = state.split.as_ref().ok_or("vista divisa non aperta")?;
+            ensure!(
+                split.orientation == SplitOrientation::TopBottom,
+                "orientamento sbagliato"
+            );
+            ensure!(
+                tab_count(state) == before.tabs + 1,
+                "secondo pannello senza documento clonato"
+            );
+        }
+        Action::RotateSplit => {
+            let split = state.split.as_ref().ok_or("vista divisa non aperta")?;
+            ensure!(
+                split.orientation == SplitOrientation::TopBottom,
+                "rotazione non applicata"
+            );
+            ensure!(
+                state.panels.split_top_bottom,
+                "orientamento non persistito in sessione"
+            );
+        }
+        Action::MoveTabToOtherPanel => {
+            let split = state.split.as_ref().ok_or("vista divisa chiusa")?;
+            ensure!(split.active_panel == 0, "pannello attivo non aggiornato");
+            ensure!(
+                split.panel_tabs[1].is_some_and(|tab| state.panel_of.get(&tab).copied() == Some(1)),
+                "tab non spostato nel secondo pannello"
+            );
+            ensure!(
+                tab_count(state) >= before.tabs,
+                "tab persi durante lo spostamento"
+            );
+        }
+        Action::ToggleSyncCursor => {
+            let split = state.split.as_ref().ok_or("vista divisa chiusa")?;
+            ensure!(split.sync_cursor, "sincronizzazione cursore spenta");
+        }
+        Action::ToggleSyncZoom => {
+            let split = state.split.as_ref().ok_or("vista divisa chiusa")?;
+            ensure!(split.sync_zoom, "sincronizzazione zoom spenta");
+            ensure!(split.zoom[0] == split.zoom[1], "zoom non allineato");
+            let fonts: Vec<f32> = split
+                .panel_tabs
+                .iter()
+                .flatten()
+                .filter_map(|tab| state.documents.get(tab))
+                .map(|editor| editor.metrics().font_size)
+                .collect();
+            ensure!(
+                fonts.len() == 2 && fonts[0] == fonts[1],
+                "metriche dei pannelli diverse: {fonts:?}"
+            );
+        }
+        Action::CloseSplitView => {
+            ensure!(state.split.is_none(), "vista divisa ancora aperta");
+            ensure!(!state.panels.split_open, "sessione ancora divisa");
+            ensure!(tab_count(state) == before.tabs, "tab chiusi con la vista");
+        }
+        Action::ClosePanel => {
+            ensure!(state.split.is_none(), "pannello ancora aperto");
+            ensure!(!state.panels.split_open, "sessione ancora divisa");
+            ensure!(
+                tab_count(state) == before.tabs,
+                "tab chiusi con il pannello"
+            );
+        }
         Action::ToggleLeftPanel => ensure!(state.panels.left_open != before.left_open, "invariato"),
         Action::LeftPanel(index) => {
             ensure!(
@@ -3064,6 +3162,93 @@ fn every_toolbar_button_works() {
     );
 }
 
+/// La vista divisa ha due pannelli indipendenti: clone, rotazione, zoom e
+/// cursore sincronizzati, spostamento del tab e chiusura senza perdere tab.
+#[test]
+fn split_view_state_transitions() {
+    isolate_network();
+    let env = Env::new("split");
+    let (mut state, _) = fresh(&env, 910, Doc::Tex);
+
+    let _ = run_action(&mut state, Action::SplitSideBySide);
+    let split = state.split.clone().expect("vista divisa aperta");
+    assert_eq!(split.orientation, SplitOrientation::SideBySide);
+    assert_eq!(split.active_panel, 1);
+    assert!(split.panel_tabs.iter().all(Option::is_some));
+    let first = split.panel_tabs[0].unwrap();
+    let second = split.panel_tabs[1].unwrap();
+    assert_ne!(first, second, "il secondo pannello deve avere un editor");
+    assert!(state.documents.contains_key(&first));
+    assert!(state.documents.contains_key(&second));
+
+    // Ogni pannello ha il proprio cursore.
+    if let Some(editor) = state.documents.get_mut(&first) {
+        editor.set_selection(Selection::caret(editor.offset_for(2, 1)));
+    }
+    if let Some(editor) = state.documents.get_mut(&second) {
+        editor.set_selection(Selection::caret(editor.offset_for(4, 0)));
+    }
+    assert_ne!(
+        state.documents[&first].cursor_position(),
+        state.documents[&second].cursor_position(),
+        "i pannelli condividono il cursore"
+    );
+
+    let _ = run_action(&mut state, Action::RotateSplit);
+    assert_eq!(
+        state.split.as_ref().unwrap().orientation,
+        SplitOrientation::TopBottom
+    );
+
+    let _ = run_action(&mut state, Action::ToggleSyncZoom);
+    assert!(state.split.as_ref().unwrap().sync_zoom);
+    let before_zoom = state.split.as_ref().unwrap().zoom[0];
+    let _ = run_action(&mut state, Action::ZoomIn);
+    let split = state.split.as_ref().unwrap();
+    assert_eq!(split.zoom[0], split.zoom[1], "zoom non sincronizzato");
+    assert_eq!(split.zoom[0], before_zoom + 1);
+    let fonts: Vec<f32> = split
+        .panel_tabs
+        .iter()
+        .flatten()
+        .map(|tab| state.documents[tab].metrics().font_size)
+        .collect();
+    assert_eq!(fonts[0], fonts[1], "metriche dei pannelli diverse");
+
+    let _ = run_action(&mut state, Action::ToggleSyncCursor);
+    assert!(state.split.as_ref().unwrap().sync_cursor);
+    let source = state.split.as_ref().unwrap().panel_tabs[0].unwrap();
+    let target = state.split.as_ref().unwrap().panel_tabs[1].unwrap();
+    if let Some(editor) = state.documents.get_mut(&source) {
+        editor.set_selection(Selection::caret(editor.offset_for(3, 1)));
+    }
+    state.sync_cursor_from(0);
+    assert_eq!(state.documents[&target].cursor_position().0, 3);
+
+    // Spostamento reale del tab nel pannello opposto.
+    state.focus_panel_tab(0);
+    let moved = state.split_panel_tab(0).unwrap();
+    let _ = run_action(&mut state, Action::MoveTabToOtherPanel);
+    assert_eq!(state.panel_of.get(&moved), Some(&1));
+    assert_eq!(state.split.as_ref().unwrap().active_panel, 1);
+    assert!(state.documents.contains_key(&moved));
+
+    // Chiusura del pannello attivo: i tab restano aperti.
+    let tabs = tab_count(&state);
+    let _ = run_action(&mut state, Action::ClosePanel);
+    assert!(state.split.is_none(), "pannello non chiuso");
+    assert_eq!(tab_count(&state), tabs, "tab chiusi con il pannello");
+
+    // Riapre e chiude l'intera vista divisa.
+    let _ = run_action(&mut state, Action::SplitTopBottom);
+    assert!(state.split.is_some());
+    let tabs = tab_count(&state);
+    let _ = run_action(&mut state, Action::CloseSplitView);
+    assert!(state.split.is_none(), "vista divisa non chiusa");
+    assert_eq!(tab_count(&state), tabs, "tab chiusi con la vista");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// Trascinare un file sulla finestra lo apre; una cartella diventa la radice
 /// del file browser.
 #[test]
@@ -3092,7 +3277,7 @@ fn dropped_files_open() {
 
 /// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
 /// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
-const PARITY_OK_MIN: usize = 442;
+const PARITY_OK_MIN: usize = 450;
 
 fn notepadpq_leaves() -> Vec<String> {
     fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {

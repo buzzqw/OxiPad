@@ -121,14 +121,14 @@ View › Show/Hide Preview	ok	Compila › Anteprima (PDF/Markdown)
 View › Zoom In	ok	Visualizza › Aumenta zoom
 View › Zoom Out	ok	Visualizza › Riduci zoom
 View › Reset Zoom	ok	Visualizza › Zoom predefinito
-View › Split View › Split View (Left/Right)	manca	
-View › Split View › Split View (Top/Bottom)	manca	
-View › Split View › Rotate Split	manca	
-View › Split View › Move Tab to Other Panel	manca	
-View › Split View › Sync Cursor Between Panels	manca	
-View › Split View › Sync Zoom Between Panels	manca	
-View › Split View › Close Split View	manca	
-View › Split View › Close Panel	manca	
+View › Split View › Split View (Left/Right)	ok	Visualizza › Vista divisa › Dividi vista (sinistra/destra)
+View › Split View › Split View (Top/Bottom)	ok	Visualizza › Vista divisa › Dividi vista (sopra/sotto)
+View › Split View › Rotate Split	ok	Visualizza › Vista divisa › Ruota vista divisa
+View › Split View › Move Tab to Other Panel	ok	Visualizza › Vista divisa › Sposta tab nell'altro pannello
+View › Split View › Sync Cursor Between Panels	ok	Visualizza › Vista divisa › Sincronizza cursore tra pannelli
+View › Split View › Sync Zoom Between Panels	ok	Visualizza › Vista divisa › Sincronizza zoom tra pannelli
+View › Split View › Close Split View	ok	Visualizza › Vista divisa › Chiudi vista divisa
+View › Split View › Close Panel	ok	Visualizza › Vista divisa › Chiudi pannello
 View › Focus Mode (Distraction-Free)	ok	Visualizza › Modalità senza distrazioni
 View › Typewriter Mode (centered line)	ok	Visualizza › Modalità macchina da scrivere
 View › Plain Text Mode	ok	Visualizza › Testo semplice (senza sintassi)
