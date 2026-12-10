@@ -7,34 +7,36 @@
 
 ## Aggiornamento 2026-12-10 (sessione successiva)
 
-- **Parità: 361/464** (8 non applicabili, 95 mancanti). `PARITY_OK_MIN = 361`.
-- Fatto in questa sessione: pannello **anteprima a destra** ridimensionabile e
-  persistito (`Panels::right_open/right_width`); menu **Righe** completo con
-  dialoghi; menu **Strumenti** (macro, sessioni nominate, confronto file,
-  colore, regex, numeri, statistiche colonna, Lorem, converti testo, ricarica
-  configurazione, terminale); Documento (auto-rientro, auto-chiusura,
-  auto-indent su incolla, 12 codifiche verificate byte per byte, EOL, BOM,
-  clone, task Markdown, TOC, wikilink, backlink, frequenza parole, obiettivo,
-  tipo e larghezza del rientro, rimozione marcatori/errori); File (modelli
-  C/C++/JS/report, apri file selezionato, diff col salvato, proprietà); Testo
-  (grassetto/corsivo/barrato, avvolgi in ambiente, inserisci a capo); Cerca
-  (segnalibri); Visualizza (pannello caratteri, riferimenti LaTeX globali).
-- Il working tree è stato committato; il vecchio lavoro parziale in
-  `~/Progetti/oxipad-lavoro-parziale/` resta una base storica: le patch delle
-  aree già chiuse non servono più.
-- **Ancora aperte**: Compila/Run (Stop, profili, errori, pulizia aux, draft,
-  trigger, LSP definizione/riferimenti/riforma, strumenti progetto LaTeX);
-  Documento (spell check, tipografia, focus paragrafo, tipi di file non
-  supportati dal motore sintassi, tail -f, indent type/width); Visualizza
-  (spazi/EOL visibili, folding, minimappa hover, project manager, split view,
-  focus/typewriter/plain, git gutter/blame); File (stampa/PDF/esporta/page
-  setup, ripristina come); Testo (allinea/converti tabella, smart indent,
-  editor a colonne, wrap lines, formatta documento);
-  LaTeX (citazione, BibTeX wizard/import, modifica tabelle, strumenti
-  progetto); Strumenti (editor scorciatoie); Aiuto (manuale, aggiornamenti,
-  PayPal).
-- **Latenza digitazione** non ancora misurata end-to-end: il benchmark P2
-  misura solo `update`. Da strumentare `view()` + rendering.
+- **Parità: 455/464** (8 non applicabili, **1 mancante**: `reStructuredText`).
+  `PARITY_OK_MIN = 455`. La voce RST è documentata: il lexer copre i 32 alias
+  esportati, ma Pygments accetta 927 alias arbitrari nei blocchi `.. code::`.
+- Fatto in questa sessione: menu **Righe** completo; **Strumenti** (macro,
+  sessioni, confronto file, colore, regex, numeri, statistiche, Lorem,
+  converti testo, scorciatoie, terminale); **Documento** (auto-rientro,
+  auto-chiusura, auto-indent su incolla, 12 codifiche verificate byte per byte,
+  EOL/BOM, clone, task, TOC, wikilink, backlink, frequenza, obiettivo, rientro,
+  tipografia, focus paragrafo, tail -f, fold, tipi di file); **File** (modelli,
+  apri selezionato, diff, proprietà, pagina, stampa, PDF, export, recenti);
+  **Testo** (markup, commenti, tabelle, colonne, wrap, smart indent, format);
+  **Cerca** (segnalibri, vai a…, documenti aperti, parentesi); **Visualizza**
+  (anteprima a destra, caratteri, refs LaTeX, whitespace/EOL, focus,
+  typewriter, project manager, minimappa hover, git gutter/blame, split view,
+  toolbar, ricerca rapida, fold margin); **Compila/Run** (build annullabile,
+  profili, aux, draft, trigger, errori, LSP def/refs/rename/format); **LaTeX**
+  (citazioni, BibTeX, tabelle, strumenti progetto); **Edit** (multicursore);
+  **Aiuto**; **tipi di file** +18 linguaggi Pygments.
+- **Prestazioni**: highlighter incrementale, tasto→fine draw **6,04 → 2,39 ms**
+  p50 e **12,09 → 6,33 ms** p99 su LaTeX 1 MiB; outline con debounce
+  **30,9 → 8,4 ms**. Misura e metodo in `docs/bench/typing-latency.md`; harness
+  `tools/bench/bench_ui_latency.py`.
+- **Verifica**: `cargo test --workspace` verde, `clippy --workspace
+  --all-targets -- -D warnings` e `fmt --check` verdi; `every_menu_item_works`
+  esegue ogni foglia con effetti reali; `notepadpq_parity` 455/464. Due
+  verificatori indipendenti (V2 Cerca/Visualizza/Documento e V4 UI trasversale)
+  hanno cercato difetti oltre il collaudo; i fix trovati (ricarica senza
+  conferma, build su root, sessioni, permessi, HTTP, ecc.) sono già uniti.
+- **Ancora aperte**: solo `reStructuredText`; restano da unire gli ultimi fix
+  dei verificatori V2/V4 e poi push su `origin/master`.
 
 ## 1. Obiettivo (richiesta esplicita del maintainer)
 
