@@ -60,6 +60,7 @@ Ultimo lavoro completato e pushato:
 | File browser progetto | `oxi-desktop` | inclusi LaTeX evidenziati (icona piena + sfondo) |
 | Salvataggio foglio | `oxi-desktop` | `Salva come…` CSV/TSV dal pannello Data |
 | Profili build | `oxi-config` + `oxi-desktop` | `build/engine` latexmk/pdflatex persistito |
+| Minimap | `oxi-desktop` | canvas laterale campionata, toggle persistito |
 | Fuzz buffer | `oxi-text` | 200 edit casuali, undo/redo, modello stringa |
 | Replace globale | `oxi-regex` + desktop | conferma, scrittura atomica, dirty saltati |
 | Outline progetto | `oxi-latex-project` | sezioni da tutti gli inclusi, click al file |
@@ -852,3 +853,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | Profili build: chiave `build/engine` (latexmk/pdflatex) nello schema `oxi-config`, pulsanti nel pannello Build e comando eseguito di conseguenza; latexmk mantiene il fallback a pdflatex. Test config/desktop verdi, clippy pulito. |
 | 2026-12-10 | Fuzz deterministico di `oxi-text`: 200 edit casuali (insert/replace/delete, Unicode e newline) confrontati con un modello `String`, undo completo fino all'originale e redo fino allo stato finale. 8 test buffer verdi. |
 | 2026-12-10 | SyncTeX bidirezionale: nuovo crate `oxi-synctex` (wrapper CLI `synctex view/edit`, parser puri testati), `page_dimensions` in `oxi-pdf`, `source_position` in `oxi-editor`, pulsanti `TeX→PDF`/`PDF→TeX` nel pannello Preview. Test parser + integrazione reale con TeX Live verdi. |
+| 2026-12-10 | Minimap laterale canvas (campiona le righe, colori tema) e toggle persistito `editor/show_minimap`; toggle `editor/word_wrap` persistito ma rendering word wrap ancora da collegare. Nota UI: menu da rifinire esteticamente. |

@@ -1959,6 +1959,7 @@ dependencies = [
  "iced_core",
  "log",
  "rustc-hash 2.1.4",
+ "tokio",
  "wasm-bindgen-futures",
  "wasmtimer",
 ]
@@ -3643,10 +3644,12 @@ dependencies = [
  "oxi-search",
  "oxi-session",
  "oxi-spreadsheet",
+ "oxi-synctex",
  "oxi-ui-model",
  "rfd",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -3829,6 +3832,13 @@ name = "oxi-spreadsheet"
 version = "0.1.0"
 dependencies = [
  "calamine",
+]
+
+[[package]]
+name = "oxi-synctex"
+version = "0.1.0"
+dependencies = [
+ "oxi-build",
 ]
 
 [[package]]

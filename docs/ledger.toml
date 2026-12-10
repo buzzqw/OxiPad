@@ -411,7 +411,7 @@ state = "port"
 requirements = ["D1", "D2"]
 tests = ["crates/oxi-desktop/src/settings.rs"]
 divergences = []
-notes = "Font, tab width, numeri di riga, tema Dark/Light, toolbar, statusbar, ripristino sessione, motore build (`build/engine`: latexmk/pdflatex). Salvataggio TOML atomico e import QSettings 2.x una tantum con backup `.toml.bak-2x`; 3 test desktop."
+notes = "Font, tab width, numeri di riga, tema Dark/Light, toolbar, statusbar, ripristino sessione, motore build (`build/engine`: latexmk/pdflatex), minimap (`editor/show_minimap`) e toggle word wrap (`editor/word_wrap`). Salvataggio TOML atomico e import QSettings 2.x una tantum con backup `.toml.bak-2x`; 3 test desktop."
 
 [[feature]]
 id = "build.process"

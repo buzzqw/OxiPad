@@ -92,6 +92,14 @@ impl AppSettings {
             .unwrap_or(true)
     }
 
+    pub fn word_wrap(&self) -> bool {
+        self.file.get_bool("editor/word_wrap").unwrap_or(false)
+    }
+
+    pub fn show_minimap(&self) -> bool {
+        self.file.get_bool("editor/show_minimap").unwrap_or(false)
+    }
+
     pub fn build_timeout(&self) -> u64 {
         self.file
             .get_int("build/timeout_seconds")
@@ -161,6 +169,16 @@ impl AppSettings {
             return false;
         }
         self.set("editor/tab_width", SettingValue::Int(width))
+    }
+
+    pub fn toggle_word_wrap(&mut self) -> bool {
+        let value = !self.word_wrap();
+        self.set("editor/word_wrap", SettingValue::Bool(value))
+    }
+
+    pub fn toggle_minimap(&mut self) -> bool {
+        let value = !self.show_minimap();
+        self.set("editor/show_minimap", SettingValue::Bool(value))
     }
 
     pub fn toggle_line_numbers(&mut self) -> bool {
@@ -254,11 +272,15 @@ mod tests {
         settings.set_tab_width(8);
         settings.toggle_line_numbers();
         settings.set_build_engine("pdflatex");
+        settings.toggle_word_wrap();
+        settings.toggle_minimap();
         let reloaded = AppSettings::load_from(path, None);
         assert_eq!(reloaded.font_size(), 15);
         assert_eq!(reloaded.tab_width(), 8);
         assert!(!reloaded.show_line_numbers());
         assert_eq!(reloaded.build_engine(), "pdflatex");
+        assert!(reloaded.word_wrap());
+        assert!(reloaded.show_minimap());
         fs::remove_dir_all(dir).unwrap();
     }
 

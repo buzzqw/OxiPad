@@ -7,22 +7,28 @@
 //!
 //! Fuori da U3: rendering dell'editor, pannelli, dialoghi e azioni reali.
 
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iced::keyboard;
 use iced::keyboard::key::Named;
+use iced::widget::canvas;
+use iced::widget::canvas::{Canvas, Frame, Geometry};
 use iced::widget::{
     Space, column, container, image, markdown, mouse_area, operation, row, scrollable, stack, text,
     text_input,
 };
-use iced::{Background, Border, Color, Element, Font, Length, Padding, Task, Theme};
+use iced::{
+    Background, Border, Color, Element, Font, Length, Padding, Point, Rectangle, Renderer, Size,
+    Task, Theme,
+};
 use oxi_build::diagnostics::{Diagnostic, parse_latex_diagnostics};
 use oxi_build::process::{self, ProcessOutput};
-use oxi_editor::{Editor, HighlightMode, Message as EditorMsg, Palette, Selection};
+use oxi_editor::{ByteOffset, Editor, HighlightMode, Message as EditorMsg, Palette, Selection};
 use oxi_latex::index::{IndexedSource, LatexIndex};
 use oxi_latex_project::{collect_included_files, resolve_project_root};
 use oxi_lsp::{CompletionItem, LspDiagnostic, LspServer};
@@ -179,6 +185,45 @@ struct SearchHit {
     text: String,
 }
 
+struct P2Bench {
+    samples: RefCell<Vec<f64>>,
+    pending: Cell<Option<Instant>>,
+    keys: Cell<usize>,
+    max_keys: usize,
+}
+
+impl P2Bench {
+    fn new(max_keys: usize) -> Self {
+        Self {
+            samples: RefCell::new(Vec::with_capacity(max_keys)),
+            pending: Cell::new(None),
+            keys: Cell::new(0),
+            max_keys,
+        }
+    }
+
+    fn record_frame(&self) {
+        let Some(started) = self.pending.take() else {
+            return;
+        };
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        self.samples.borrow_mut().push(elapsed_ms);
+        if self.samples.borrow().len() < self.max_keys {
+            return;
+        }
+        let mut samples = self.samples.borrow().clone();
+        samples.sort_by(|a, b| a.total_cmp(b));
+        let p50 = samples[samples.len() / 2];
+        let p99 = samples[((samples.len() as f64) * 0.99) as usize - 1];
+        let max = samples.last().copied().unwrap_or(0.0);
+        println!(
+            "OxiPad P2 reale: campioni {}, p50 {p50:.2} ms, p99 {p99:.2} ms, max {max:.2} ms",
+            samples.len()
+        );
+        std::process::exit(0);
+    }
+}
+
 struct ExternalPlugin {
     manifest: oxi_plugin::Manifest,
     runtime: PluginRuntime,
@@ -293,6 +338,7 @@ enum Msg {
     StartResizeLeft,
     StartResizeBottom,
     WindowResized(iced::Size),
+    BenchTick,
     Nothing,
 }
 
@@ -309,6 +355,8 @@ enum SettingKind {
     Toolbar,
     Statusbar,
     RestoreSession,
+    WordWrap,
+    Minimap,
 }
 
 struct State {
@@ -362,6 +410,7 @@ struct State {
     search_replace: String,
     search_replace_open: bool,
     confirm_replace: bool,
+    p2_bench: Option<P2Bench>,
     build_output: String,
     build_diagnostics: Vec<Diagnostic>,
     build_running: bool,
@@ -469,8 +518,26 @@ fn collect_browser_entries(
     }
 }
 
+fn p2_bench_editor() -> Editor {
+    let mut editor = if let Some(path) = std::env::var_os("OXIPAD_P2_FILE")
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+    {
+        Editor::open(&path).unwrap_or_else(|_| Editor::from_text(""))
+    } else {
+        const TARGET_BYTES: usize = 1024 * 1024;
+        let unit = "\\section{Sezione}\nTesto con $x^2$ e \\textbf{grassetto}.\n\\begin{equation}\n  a = b + c\n\\end{equation}\n";
+        let text = unit.repeat(TARGET_BYTES / unit.len() + 2);
+        Editor::from_text(&text[..TARGET_BYTES])
+    };
+    editor.set_highlight_mode(HighlightMode::Latex);
+    let len = editor.buffer().len_bytes();
+    editor.set_selection(Selection::caret(ByteOffset(len)));
+    editor
+}
+
 impl State {
-    fn new() -> Self {
+    fn new() -> (Self, Task<Msg>) {
         let menubar: Menubar = serde_json::from_str(MENUBAR).expect("menubar fixture");
         let settings = AppSettings::load();
         let initial_note = settings.note.clone();
@@ -533,6 +600,7 @@ impl State {
             search_replace: String::new(),
             search_replace_open: false,
             confirm_replace: false,
+            p2_bench: None,
             build_output: String::new(),
             build_diagnostics: Vec::new(),
             build_running: false,
@@ -629,7 +697,35 @@ impl State {
         if let Some(note) = initial_note {
             state.status = note;
         }
-        state
+        if std::env::var_os("OXIPAD_P2_BENCH").is_some() {
+            state.p2_bench = Some(P2Bench::new(300));
+            let mut editor = p2_bench_editor();
+            state.settings.apply(&mut editor);
+            editor.set_keyboard_enabled(true);
+            state.model.apply(Command::NewUntitled);
+            let Some(tab) = state.model.snapshot().tabs.last().map(|tab| tab.id) else {
+                state.status = "P2 benchmark: impossibile creare il tab".to_string();
+                return (state, Task::none());
+            };
+            state
+                .doc_stats
+                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+            state.documents.insert(tab, editor);
+            state.model.apply(Command::ActivateTab(tab));
+            state.panels.left_open = false;
+            state.panels.bottom_open = false;
+            state.status = "P2 benchmark: attendere...".to_string();
+            return (
+                state,
+                Task::perform(
+                    async {
+                        tokio::time::sleep(Duration::from_millis(16)).await;
+                    },
+                    |_| Msg::BenchTick,
+                ),
+            );
+        }
+        (state, Task::none())
     }
 
     fn icon_set(&self) -> &HashMap<String, image::Handle> {
@@ -1475,7 +1571,45 @@ impl State {
     }
 }
 
+fn run_p2_benchmark() -> iced::Result {
+    let (mut state, _) = State::new();
+    let Some(_) = &state.p2_bench else {
+        eprintln!("[P2] benchmark non inizializzato");
+        return Ok(());
+    };
+    for _ in 0..300 {
+        let Some(bench) = &state.p2_bench else {
+            return Ok(());
+        };
+        bench.pending.set(Some(Instant::now()));
+        if let Some(tab) = state.active()
+            && let Some(editor) = state.documents.get_mut(&tab)
+        {
+            let before = editor.revision();
+            let changed = editor.handle(EditorMsg::Key(oxi_editor::KeyInput::text("a")));
+            if changed {
+                let after = editor.revision();
+                state
+                    .doc_stats
+                    .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+                if after != before {
+                    state.model.apply(Command::SetModified {
+                        tab,
+                        modified: true,
+                    });
+                }
+            }
+        }
+        let _ = view(&state);
+    }
+    eprintln!("[P2] benchmark terminato senza raggiungere il limite");
+    Ok(())
+}
+
 fn main() -> iced::Result {
+    if std::env::var_os("OXIPAD_P2_BENCH").is_some() {
+        return run_p2_benchmark();
+    }
     iced::application(State::new, update, view)
         .title(window_title)
         .theme(theme)
@@ -2010,6 +2144,12 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
                 SettingKind::RestoreSession => {
                     state.settings.toggle_restore_session();
+                }
+                SettingKind::WordWrap => {
+                    state.settings.toggle_word_wrap();
+                }
+                SettingKind::Minimap => {
+                    state.settings.toggle_minimap();
                 }
             }
             state.status = format!("Tema: {}", state.settings.theme_name());
@@ -2675,6 +2815,41 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             None => {}
         },
+        Msg::BenchTick => {
+            let Some(bench) = &state.p2_bench else {
+                return Task::none();
+            };
+            if bench.keys.get() >= bench.max_keys {
+                return Task::none();
+            }
+            let key_index = bench.keys.get();
+            bench.keys.set(key_index + 1);
+            bench.pending.set(Some(Instant::now()));
+            if let Some(tab) = state.active()
+                && let Some(editor) = state.documents.get_mut(&tab)
+            {
+                let before = editor.revision();
+                let changed = editor.handle(EditorMsg::Key(oxi_editor::KeyInput::text("a")));
+                if changed {
+                    let after = editor.revision();
+                    state
+                        .doc_stats
+                        .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+                    if after != before {
+                        state.model.apply(Command::SetModified {
+                            tab,
+                            modified: true,
+                        });
+                    }
+                }
+            }
+            return Task::perform(
+                async {
+                    tokio::time::sleep(Duration::from_millis(16)).await;
+                },
+                |_| Msg::BenchTick,
+            );
+        }
         Msg::Nothing => {}
     }
     Task::none()
@@ -3133,6 +3308,14 @@ fn start_terminal(state: &mut State) -> Task<Msg> {
 }
 
 fn view(state: &State) -> Element<'_, Msg> {
+    let element = view_inner(state);
+    if let Some(bench) = &state.p2_bench {
+        bench.record_frame();
+    }
+    element
+}
+
+fn view_inner(state: &State) -> Element<'_, Msg> {
     let editor_area: Element<'_, Msg> = column![tabs_view(state), editor_view(state)]
         .height(Length::Fill)
         .into();
@@ -4574,6 +4757,8 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 settings.restore_session(),
                 SettingKind::RestoreSession
             ),
+            toggle("Word wrap", settings.word_wrap(), SettingKind::WordWrap),
+            toggle("Minimap", settings.show_minimap(), SettingKind::Minimap),
             text(format!("File: {}", settings.path().display()))
                 .size(10)
                 .style(|_| text::Style {
@@ -4723,6 +4908,58 @@ fn palette_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+fn minimap_view(editor: &Editor, background: Color, line: Color) -> Element<'_, Msg> {
+    Canvas::new(MinimapProgram {
+        editor,
+        background,
+        line,
+    })
+    .width(Length::Fixed(120.0))
+    .height(Length::Fill)
+    .into()
+}
+
+struct MinimapProgram<'a> {
+    editor: &'a Editor,
+    background: Color,
+    line: Color,
+}
+
+impl canvas::Program<Msg> for MinimapProgram<'_> {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        frame.fill_rectangle(Point::ORIGIN, bounds.size(), self.background);
+
+        let line_count = self.editor.line_count().max(1);
+        let row_h = (bounds.height / line_count as f32).max(1.0);
+        let stride = ((line_count as f32 / bounds.height.max(1.0)).ceil() as u64).max(1);
+        let mut y = 0.0_f32;
+        let mut line_index = 0_u64;
+        while line_index < line_count && y < bounds.height {
+            let length = self.editor.line_text(line_index).chars().count().min(160);
+            let width =
+                (4.0 + (length as f32 / 160.0) * (bounds.width - 8.0)).clamp(4.0, bounds.width);
+            frame.fill_rectangle(
+                Point::new(2.0, y),
+                Size::new(width, row_h.min(2.0)),
+                self.line,
+            );
+            line_index += stride;
+            y += row_h;
+        }
+        vec![frame.into_geometry()]
+    }
+}
+
 fn editor_view(state: &State) -> Element<'_, Msg> {
     let tab = state.active();
     let readonly = tab.is_some_and(|tab| state.readonly.contains(&tab));
@@ -4736,14 +4973,33 @@ fn editor_view(state: &State) -> Element<'_, Msg> {
     } else {
         Palette::light()
     };
-    let body: Element<'_, Msg> = match tab.and_then(|tab| state.documents.get(&tab)) {
-        Some(editor) => editor.view_with(palette).map(Msg::Editor),
-        None => text("Nessun documento").size(14).into(),
-    };
     let background = if state.settings.is_dark() {
         Color::from_rgb(0.12, 0.14, 0.18)
     } else {
         Color::from_rgb(1.0, 1.0, 1.0)
+    };
+    let line_color = if state.settings.is_dark() {
+        Color::from_rgb(0.38, 0.46, 0.55)
+    } else {
+        Color::from_rgb(0.72, 0.76, 0.80)
+    };
+    let body: Element<'_, Msg> = match tab.and_then(|tab| state.documents.get(&tab)) {
+        Some(editor) => {
+            let editor_element = editor.view_with(palette).map(Msg::Editor);
+            if state.settings.show_minimap() {
+                row![
+                    container(editor_element)
+                        .width(Length::Fill)
+                        .height(Length::Fill),
+                    minimap_view(editor, background, line_color),
+                ]
+                .height(Length::Fill)
+                .into()
+            } else {
+                editor_element
+            }
+        }
+        None => text("Nessun documento").size(14).into(),
     };
     container(body)
         .width(Length::Fill)
