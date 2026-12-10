@@ -22,8 +22,10 @@ use iced::{
     Background, Border, Color, Element, Font, Length, Padding, Point, Rectangle, Renderer, Size,
     Task, Theme,
 };
-use oxi_build::diagnostics::{Diagnostic, parse_latex_diagnostics};
+use oxi_build::aux;
+use oxi_build::diagnostics::{Diagnostic, merge_diagnostics, parse_latex_diagnostics};
 use oxi_build::process::{self, ProcessOutput};
+use oxi_build::{BuildCommand, latex_build_command};
 use oxi_editor::{ByteOffset, Editor, HighlightMode, Message as EditorMsg, Palette, Selection};
 use oxi_latex::index::{IndexedSource, LatexIndex};
 use oxi_latex_project::{collect_included_files, resolve_project_root};
@@ -349,10 +351,16 @@ enum Msg {
     BuildStart,
     BuildEngine(String),
     BuildDone(Result<ProcessOutput, String>),
+    /// Scadenza del debounce «Compila durante la modifica».
+    BuildEditDebounce(u64),
     LspStart,
     LspDone(Result<Vec<LspDiagnostic>, String>),
     LspCompletionDone(Result<Vec<CompletionItem>, String>),
     LspHoverDone(Result<Option<String>, String>),
+    LspDefinitionDone(Result<Vec<oxi_lsp::LspLocation>, String>),
+    LspReferencesDone(Result<Vec<oxi_lsp::LspLocation>, String>),
+    LspRenameDone(Result<Vec<(PathBuf, Vec<oxi_lsp::TextEdit>)>, String>),
+    LspFormatDone(Result<Vec<oxi_lsp::TextEdit>, String>),
     SpellDone(Result<String, String>),
     CompletionPick(usize),
     CompletionClose,
@@ -498,6 +506,8 @@ enum PromptKind {
     WritingGoal,
     /// «Avvolgi in ambiente…».
     WrapEnvironment,
+    /// «Rinomina simbolo»: nuovo nome, poi richiesta LSP.
+    LspRename,
     /// «Larghezza rientro…».
     IndentWidth,
     /// «Editor a colonne…»: `colonna,testo`.
@@ -527,6 +537,7 @@ enum ChooserKind {
     LatexWizard,
     Symbols,
     ExternalTools,
+    BuildProfile,
 }
 
 /// Tasto registrato in una macro (seriale, per salvataggio su disco).
@@ -712,6 +723,12 @@ struct State {
     build_output: String,
     build_diagnostics: Vec<Diagnostic>,
     build_running: bool,
+    /// Processo di build in corso, annullabile da «Interrompi build».
+    build_cancel: process::CancelHandle,
+    /// Generazione del debounce «Compila durante la modifica».
+    build_edit_generation: u64,
+    /// Ultima modifica vista dei file di progetto (compila al cambio file).
+    project_watch: HashMap<PathBuf, Option<std::time::SystemTime>>,
     lsp_running: bool,
     lsp_completions: Vec<CompletionItem>,
     completion_open: bool,
@@ -941,6 +958,9 @@ impl State {
             build_output: String::new(),
             build_diagnostics: Vec::new(),
             build_running: false,
+            build_cancel: process::CancelHandle::new(),
+            build_edit_generation: 0,
+            project_watch: HashMap::new(),
             lsp_running: false,
             lsp_completions: Vec::new(),
             completion_open: false,
@@ -2047,6 +2067,18 @@ impl State {
             chktex_on_save: self.settings.chktex_on_save(),
             dictionary: self.settings.dictionary_language(),
             build_engine: self.settings.build_engine(),
+            build_running: self.build_running,
+            build_diagnostics: self.build_diagnostics.len(),
+            clean_aux_before: self.settings.clean_aux_before(),
+            clean_aux_after: self.settings.clean_aux_after(),
+            keep_synctex: self.settings.keep_synctex(),
+            draft_mode: self.settings.draft_mode(),
+            auxiliary_auto: self.settings.latex_auxiliary_auto(),
+            auto_clean_retry: self.settings.latex_auto_clean_retry(),
+            build_on_save: self.settings.trigger_on_save(),
+            build_on_edit: self.settings.trigger_on_edit(),
+            build_on_file_change: self.settings.trigger_on_file_change(),
+            unified_errors: self.settings.unified_errors(),
             recent: self.settings.recent_files(),
             tabs,
             plugins,
@@ -2381,6 +2413,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             let (text, sample) = usage::sample(state.cpu_sample);
             state.usage = text;
             state.cpu_sample = sample;
+            if let Some(task) = project_files_changed(state) {
+                return task;
+            }
         }
         Msg::FileDropped(path) => {
             if path.is_dir() {
@@ -2585,6 +2620,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                             .edit_with(|text, sel| Some(textops::wrap(text, sel, &before, &after)));
                     }
                 }
+                PromptKind::LspRename => {
+                    return start_lsp_rename(state, prompt.value.trim().to_string());
+                }
                 PromptKind::IndentWidth => match prompt.value.trim().parse::<i64>() {
                     Ok(width) if (1..=16).contains(&width) => {
                         state.settings.set_tab_width(width);
@@ -2720,6 +2758,14 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                             state.status = format!("Convertito: {label}");
                         }
                         Err(error) => state.status = format!("{label}: {error}"),
+                    }
+                }
+                ChooserKind::BuildProfile => {
+                    if let Some(profile) = oxi_build::LATEX_PROFILES.get(index) {
+                        state.settings.set_build_engine(profile);
+                        state.status = format!("Profilo di compilazione: {profile}");
+                    } else {
+                        state.status = "Profilo non valido".to_string();
                     }
                 }
                 ChooserKind::Sessions => {
@@ -2880,6 +2926,26 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     }
                     if state.panels.right_open {
                         state.refresh_markdown();
+                    }
+                    if after != before && state.settings.trigger_on_edit() {
+                        let latex = state
+                            .model
+                            .snapshot()
+                            .tabs
+                            .iter()
+                            .find(|entry| entry.id == tab)
+                            .and_then(|entry| entry.path.as_deref())
+                            .is_some_and(|path| {
+                                path.extension().and_then(OsStr::to_str) == Some("tex")
+                            });
+                        if latex {
+                            state.build_edit_generation += 1;
+                            let generation = state.build_edit_generation;
+                            return Task::perform(
+                                tokio::time::sleep(Duration::from_millis(900)),
+                                move |()| Msg::BuildEditDebounce(generation),
+                            );
+                        }
                     }
                 }
             }
@@ -3083,6 +3149,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
                 state.model.apply(Command::SetPath { tab, path });
                 state.save_active();
+                if state.settings.trigger_on_save() {
+                    return start_build(state);
+                }
             }
         }
         Msg::ResolveClose(reply) => {
@@ -3432,7 +3501,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     });
                     state.build_diagnostics =
                         parse_latex_diagnostics(&text, "latex", default_file.as_deref());
-                    let verdict = if output.timed_out {
+                    let verdict = if output.cancelled {
+                        "annullata".to_string()
+                    } else if output.timed_out {
                         "timeout".to_string()
                     } else {
                         format!("uscita {:?}", output.status)
@@ -3587,7 +3658,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             match result {
                 Ok(diagnostics) => {
                     let count = diagnostics.len();
-                    state.build_diagnostics = diagnostics
+                    let lsp: Vec<Diagnostic> = diagnostics
                         .into_iter()
                         .map(|diagnostic| Diagnostic {
                             file: Some(diagnostic.file.to_string_lossy().into_owned()),
@@ -3599,6 +3670,11 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                             code: diagnostic.code,
                         })
                         .collect();
+                    state.build_diagnostics = if state.settings.unified_errors() {
+                        merge_diagnostics(&state.build_diagnostics, &lsp)
+                    } else {
+                        lsp
+                    };
                     state.status = format!("LSP: {count} diagnostiche");
                 }
                 Err(error) => {
@@ -3631,6 +3707,100 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
                 Ok(None) => state.status = "LSP: nessun hover".to_string(),
                 Err(error) => state.status = format!("LSP hover: {error}"),
+            }
+        }
+        Msg::LspDefinitionDone(result) => {
+            state.lsp_running = false;
+            match result {
+                Ok(locations) if !locations.is_empty() => {
+                    let first = locations[0].clone();
+                    let body = locations
+                        .iter()
+                        .map(|location| {
+                            format!(
+                                "{}:{}:{}",
+                                location.file.display(),
+                                location.line,
+                                location.column
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    state.info = Some((
+                        format!("LSP: definizione ({} risultati)", locations.len()),
+                        body,
+                    ));
+                    state.open_path_at(first.file, first.line, first.column);
+                    state.status = "LSP: definizione trovata".to_string();
+                }
+                Ok(_) => state.status = "LSP: nessuna definizione".to_string(),
+                Err(error) => state.status = format!("LSP definizione: {error}"),
+            }
+        }
+        Msg::LspReferencesDone(result) => {
+            state.lsp_running = false;
+            match result {
+                Ok(locations) if !locations.is_empty() => {
+                    let body = locations
+                        .iter()
+                        .map(|location| {
+                            format!(
+                                "{}:{}:{}",
+                                location.file.display(),
+                                location.line,
+                                location.column
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    state.info = Some((
+                        format!("LSP: riferimenti ({} risultati)", locations.len()),
+                        body,
+                    ));
+                    state.status = format!("LSP: {} riferimenti", locations.len());
+                }
+                Ok(_) => state.status = "LSP: nessun riferimento".to_string(),
+                Err(error) => state.status = format!("LSP riferimenti: {error}"),
+            }
+        }
+        Msg::LspRenameDone(result) => {
+            state.lsp_running = false;
+            match result {
+                Ok(files) if !files.is_empty() => {
+                    let mut changed = 0usize;
+                    for (path, edits) in &files {
+                        if apply_lsp_edits(state, path, edits) {
+                            changed += 1;
+                        }
+                    }
+                    state.status = format!("LSP: rinominato in {changed} file");
+                }
+                Ok(_) => state.status = "LSP: nessuna modifica da rinomina".to_string(),
+                Err(error) => state.status = format!("LSP rinomina: {error}"),
+            }
+        }
+        Msg::LspFormatDone(result) => {
+            state.lsp_running = false;
+            let Some(path) = active_path(state) else {
+                state.status = "Nessun documento attivo".to_string();
+                return Task::none();
+            };
+            match result {
+                Ok(edits) if !edits.is_empty() => {
+                    if apply_lsp_edits(state, &path, &edits) {
+                        state.status =
+                            format!("LSP: documento formattato ({} modifiche)", edits.len());
+                    } else {
+                        state.status = "LSP: formattazione senza effetto".to_string();
+                    }
+                }
+                Ok(_) => state.status = "LSP: nessuna modifica di formattazione".to_string(),
+                Err(error) => state.status = format!("LSP formattazione: {error}"),
+            }
+        }
+        Msg::BuildEditDebounce(generation) => {
+            if generation == state.build_edit_generation && state.settings.trigger_on_edit() {
+                return start_build(state);
             }
         }
         Msg::SpellDone(result) => match result {
@@ -4437,6 +4607,128 @@ fn start_lsp_hover(state: &mut State) -> Task<Msg> {
     )
 }
 
+fn start_lsp_definition(state: &mut State) -> Task<Msg> {
+    let Some((server, path, text, line, column)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    state.lsp_running = true;
+    state.status = format!("LSP: definizione con {}", server.program);
+    Task::perform(
+        async move {
+            oxi_lsp::definition(&server, &path, &text, line, column, Duration::from_secs(6))
+                .map_err(|error| error.to_string())
+        },
+        Msg::LspDefinitionDone,
+    )
+}
+
+fn start_lsp_references(state: &mut State) -> Task<Msg> {
+    let Some((server, path, text, line, column)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    state.lsp_running = true;
+    state.status = format!("LSP: riferimenti con {}", server.program);
+    Task::perform(
+        async move {
+            oxi_lsp::references(&server, &path, &text, line, column, Duration::from_secs(6))
+                .map_err(|error| error.to_string())
+        },
+        Msg::LspReferencesDone,
+    )
+}
+
+fn start_lsp_format(state: &mut State) -> Task<Msg> {
+    let Some((server, path, text, _, _)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    let tab_size = state.settings.tab_width() as u64;
+    let insert_spaces = !state.settings.use_tabs();
+    state.lsp_running = true;
+    state.status = format!("LSP: formattazione con {}", server.program);
+    Task::perform(
+        async move {
+            oxi_lsp::formatting(
+                &server,
+                &path,
+                &text,
+                tab_size,
+                insert_spaces,
+                Duration::from_secs(6),
+            )
+            .map_err(|error| error.to_string())
+        },
+        Msg::LspFormatDone,
+    )
+}
+
+fn start_lsp_rename(state: &mut State, new_name: String) -> Task<Msg> {
+    if new_name.trim().is_empty() {
+        state.status = "Rinomina: nome vuoto".to_string();
+        return Task::none();
+    }
+    let Some((server, path, text, line, column)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    state.lsp_running = true;
+    state.status = format!("LSP: rinomina in {new_name:?}");
+    Task::perform(
+        async move {
+            oxi_lsp::rename(
+                &server,
+                &path,
+                &text,
+                line,
+                column,
+                &new_name,
+                Duration::from_secs(6),
+            )
+            .map_err(|error| error.to_string())
+        },
+        Msg::LspRenameDone,
+    )
+}
+
+fn apply_lsp_edits(state: &mut State, path: &Path, edits: &[oxi_lsp::TextEdit]) -> bool {
+    let snapshot = state.model.snapshot();
+    if let Some(tab) = snapshot
+        .tabs
+        .iter()
+        .find(|tab| tab.path.as_deref() == Some(path))
+        .map(|tab| tab.id)
+    {
+        if state.active() != Some(tab) {
+            state.model.apply(Command::ActivateTab(tab));
+        }
+        let before = state
+            .documents
+            .get(&tab)
+            .map(|editor| editor.text().to_string())
+            .unwrap_or_default();
+        state.edit_with(|source, _| {
+            Some(textops::Edit {
+                start: 0,
+                end: source.len(),
+                text: oxi_lsp::apply_text_edits(source, edits),
+                selection: (0, 0),
+            })
+        });
+        return state
+            .documents
+            .get(&tab)
+            .is_some_and(|editor| editor.text() != before);
+    }
+    // File non aperto: applica su disco.
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    let updated = oxi_lsp::apply_text_edits(&text, edits);
+    fs::write(path, updated).is_ok()
+}
+
 fn spell_task(state: &mut State) -> Task<Msg> {
     let Some(editor) = state.active_editor() else {
         state.status = "Nessun documento attivo".to_string();
@@ -4508,7 +4800,19 @@ fn start_lsp(state: &mut State) -> Task<Msg> {
     )
 }
 
+/// «Esegui» o «Compila»: il primo usa il motore diretto, il secondo latexmk
+/// (salvo profilo esplicito).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BuildMode {
+    Run,
+    Build,
+}
+
 fn start_build(state: &mut State) -> Task<Msg> {
+    start_build_mode(state, BuildMode::Build)
+}
+
+fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
     if state.build_running {
         state.status = "Build già in corso".to_string();
         return Task::none();
@@ -4535,61 +4839,182 @@ fn start_build(state: &mut State) -> Task<Msg> {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let timeout = Duration::from_secs(state.settings.build_timeout());
+    let keep_synctex = state.settings.keep_synctex();
+    let clean_before = state.settings.clean_aux_before();
+    let clean_after = state.settings.clean_aux_after();
+    let draft = state.settings.draft_mode();
+    let retry = state.settings.latex_auto_clean_retry();
+    let auxiliary_auto = state.settings.latex_auxiliary_auto();
+    let text = state
+        .active_editor()
+        .map(|editor| editor.text().to_string())
+        .unwrap_or_default();
+    let base = aux::auxiliary_base(&path);
+    if clean_before {
+        aux::clean_aux_files(&base, keep_synctex);
+    }
     state.panels.bottom_open = true;
     state.panels.bottom_tab = 0;
     state.build_running = true;
+    let cancel = process::CancelHandle::new();
+    state.build_cancel = cancel.clone();
+
     if extension == "typ" {
         let output = path.with_extension("pdf");
         let output_name = output
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "output.pdf".to_string());
-        state.build_output = format!("$ typst compile {name} {output_name}\n");
+        let plan = BuildCommand {
+            program: "typst".to_string(),
+            args: vec!["compile".to_string(), name, output_name],
+        };
+        state.build_output = format!("$ {}\n", plan.display());
         return Task::perform(
             async move {
-                let args = vec!["compile".to_string(), name, output_name];
-                process::run("typst", &args, Some(&dir), timeout)
+                run_build_command(plan, dir, timeout, cancel)
+                    .await
                     .map_err(|error| format!("typst: {error}"))
             },
             Msg::BuildDone,
         );
     }
+
     let engine = state.settings.build_engine();
-    let use_pdflatex = engine == "pdflatex";
-    state.build_output =
-        format!("$ {engine} -synctex=1 -interaction=nonstopmode -halt-on-error {name}\n");
+    let mut plan = latex_build_command(&engine, &name, draft, mode == BuildMode::Run);
+    if plan.program == "latexmk"
+        && std::process::Command::new("latexmk")
+            .arg("--version")
+            .output()
+            .is_err()
+    {
+        plan = latex_build_command("pdflatex", &name, draft, mode == BuildMode::Run);
+        state.status = "latexmk non installato: uso pdflatex".to_string();
+    }
+    let tools = if auxiliary_auto && mode == BuildMode::Build {
+        oxi_build::diagnostics::detect_latex_auxiliary_tools(&text)
+    } else {
+        Vec::new()
+    };
+    state.build_output = format!("$ {}\n", plan.display());
     Task::perform(
         async move {
-            // -synctex=1: senza, "SyncTeX: mostra nel PDF" e il clic sul PDF
-            // non hanno dati su cui lavorare.
-            let pdflatex_args = vec![
-                "-synctex=1".to_string(),
-                "-interaction=nonstopmode".to_string(),
-                "-halt-on-error".to_string(),
-                name.clone(),
-            ];
-            if use_pdflatex {
-                return process::run("pdflatex", &pdflatex_args, Some(&dir), timeout)
-                    .map_err(|error| format!("pdflatex: {error}"));
+            let mut output =
+                run_build_command(plan.clone(), dir.clone(), timeout, cancel.clone()).await?;
+            for kind in &tools {
+                let Some(tool) = oxi_build::auxiliary_command(kind, &base) else {
+                    continue;
+                };
+                // Un tool assente non deve interrompere la build: la seconda
+                // passata del motore riporta comunque lo stato reale.
+                let _ = run_build_command(tool, dir.clone(), timeout, cancel.clone()).await;
             }
-            let latexmk_args = vec![
-                "-pdf".to_string(),
-                "-synctex=1".to_string(),
-                "-interaction=nonstopmode".to_string(),
-                "-halt-on-error".to_string(),
-                name,
-            ];
-            match process::run("latexmk", &latexmk_args, Some(&dir), timeout) {
-                Ok(output) => Ok(output),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    process::run("pdflatex", &pdflatex_args, Some(&dir), timeout)
-                        .map_err(|error| format!("latexmk/pdflatex: {error}"))
+            if !tools.is_empty() {
+                output =
+                    run_build_command(plan.clone(), dir.clone(), timeout, cancel.clone()).await?;
+            }
+            if retry && !output.success() && oxi_build::aux::is_stale_aux_error(&output.combined())
+            {
+                let removed = oxi_build::aux::clean_stale_aux_files(&base);
+                if !removed.is_empty() {
+                    output = run_build_command(plan, dir.clone(), timeout, cancel.clone()).await?;
+                    let note = format!(
+                        "Ausiliari obsoleti rimossi e build ritentata: {}\n",
+                        removed.join(", ")
+                    );
+                    output.stdout = format!("{note}{}", output.stdout);
                 }
-                Err(error) => Err(format!("latexmk: {error}")),
             }
+            if clean_after {
+                oxi_build::aux::clean_aux_files(&base, keep_synctex);
+            }
+            Ok(output)
         },
         Msg::BuildDone,
     )
+}
+
+async fn run_build_command(
+    command: BuildCommand,
+    dir: PathBuf,
+    timeout: Duration,
+    cancel: process::CancelHandle,
+) -> Result<ProcessOutput, String> {
+    let program = command.program.clone();
+    let (sender, receiver) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let result = process::run_cancellable(
+            &command.program,
+            &command.args,
+            Some(&dir),
+            timeout,
+            &cancel,
+        );
+        let _ = sender.send(result);
+    });
+    match receiver.await {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(error)) => Err(format!("{program}: {error}")),
+        Err(_) => Err("build interrotta".to_string()),
+    }
+}
+
+/// File sorgente/bibliografia del progetto attivo, per «Compila al cambio
+/// dei file di progetto».
+fn project_source_files(path: &Path) -> Vec<PathBuf> {
+    fn walk(directory: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        if depth > 5 {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(directory) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name == "target" || name == "node_modules" {
+                continue;
+            }
+            if path.is_dir() {
+                walk(&path, depth + 1, out);
+            } else if matches!(
+                path.extension().and_then(OsStr::to_str),
+                Some("tex" | "ltx" | "latex" | "bib")
+            ) {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    if let Some(parent) = path.parent() {
+        walk(parent, 0, &mut files);
+    }
+    files
+}
+
+fn project_files_changed(state: &mut State) -> Option<Task<Msg>> {
+    if !state.settings.trigger_on_file_change() || state.build_running {
+        return None;
+    }
+    let path = active_path(state)?;
+    if path.extension().and_then(OsStr::to_str) != Some("tex") {
+        return None;
+    }
+    let files = project_source_files(&path);
+    let mut changed = false;
+    let mut seen = HashSet::new();
+    for file in files {
+        let stamp = fs::metadata(&file).and_then(|meta| meta.modified()).ok();
+        seen.insert(file.clone());
+        match state.project_watch.get(&file) {
+            Some(previous) if *previous == stamp => {}
+            Some(_) => changed = true,
+            None => {}
+        }
+        state.project_watch.insert(file, stamp);
+    }
+    state.project_watch.retain(|file, _| seen.contains(file));
+    changed.then(|| start_build(state))
 }
 
 fn start_terminal(state: &mut State) -> Task<Msg> {
@@ -5277,11 +5702,13 @@ fn right_panel(state: &State) -> Element<'_, Msg> {
 
 fn build_view(state: &State) -> Element<'_, Msg> {
     let buttons = row![
+        setting_button("Esegui (F5)", Msg::Activate(Action::Run)),
         setting_button("Build (F7)", Msg::BuildStart),
+        setting_button("Interrompi", Msg::Activate(Action::StopBuild)),
+        setting_button("Profili", Msg::Activate(Action::BuildProfiles)),
+        setting_button("Pulisci ausiliari", Msg::Activate(Action::CleanAuxNow)),
         setting_button("LSP", Msg::LspStart),
-        setting_button("latexmk", Msg::BuildEngine("latexmk".to_string())),
-        setting_button("pdflatex", Msg::BuildEngine("pdflatex".to_string())),
-        text(format!("motore: {}", state.settings.build_engine())).size(11),
+        text(format!("profilo: {}", state.settings.build_engine())).size(11),
         text(if state.build_running || state.lsp_running {
             "in corso…"
         } else {
@@ -6573,6 +7000,69 @@ fn save_as_task(state: &State) -> Task<Msg> {
     Task::perform(save_as_dialog(active_name(state)), Msg::SaveAsPicked)
 }
 
+fn goto_diagnostic(state: &mut State, forward: bool) -> Task<Msg> {
+    if state.build_diagnostics.is_empty() {
+        state.status = "Nessun errore da navigare".to_string();
+        return Task::none();
+    }
+    let active = active_path(state);
+    let current_line = state
+        .active_editor()
+        .map(|editor| editor.source_position().0 + 1)
+        .unwrap_or(1);
+    let mut entries: Vec<(PathBuf, u64, u64)> = state
+        .build_diagnostics
+        .iter()
+        .filter_map(|diagnostic| {
+            let path = diagnostic
+                .file
+                .as_deref()
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute() || path.is_file())
+                .or_else(|| {
+                    diagnostic.file.as_deref().and_then(|file| {
+                        active
+                            .as_ref()
+                            .and_then(|path| path.parent().map(|parent| parent.join(file)))
+                    })
+                })
+                .or_else(|| active.clone())?;
+            Some((
+                path,
+                diagnostic.line.unwrap_or(1) as u64,
+                diagnostic.column.unwrap_or(1) as u64,
+            ))
+        })
+        .collect();
+    if entries.is_empty() {
+        state.status = "Nessun errore con un file da aprire".to_string();
+        return Task::none();
+    }
+    entries.sort();
+    let same_file = |entry: &(PathBuf, u64, u64)| active.as_deref() == Some(entry.0.as_path());
+    let target = if forward {
+        entries
+            .iter()
+            .find(|entry| same_file(entry) && entry.1 > current_line)
+            .or_else(|| entries.first())
+    } else {
+        entries
+            .iter()
+            .rev()
+            .find(|entry| same_file(entry) && entry.1 < current_line)
+            .or_else(|| entries.last())
+    };
+    let Some((path, line, column)) = target.cloned() else {
+        return Task::none();
+    };
+    if state.open_path_at(path.clone(), line, column) {
+        state.status = format!("Errore: {}:{line}:{column}", path.display());
+    } else {
+        state.status = format!("Impossibile aprire {}", path.display());
+    }
+    Task::none()
+}
+
 fn run_action(state: &mut State, action: Action) -> Task<Msg> {
     state.close_menus();
     match action {
@@ -6625,6 +7115,9 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 return save_as_task(state);
             }
             state.save_active();
+            if state.settings.trigger_on_save() {
+                return start_build(state);
+            }
         }
         Action::SaveAs => {
             if let Some(tab) = state.active() {
@@ -6666,6 +7159,9 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             } else {
                 format!("Salvati {} documenti", tabs.len())
             };
+            if state.settings.trigger_on_save() {
+                return start_build(state);
+            }
         }
         Action::Reload => {
             let Some(tab) = state.active() else {
@@ -7782,6 +8278,117 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             return Task::perform(save_as_dialog(name), Msg::ExportPicked);
         }
         Action::Build => return start_build(state),
+        Action::Run => return start_build_mode(state, BuildMode::Run),
+        Action::BuildAndView => {
+            state.panels.right_open = true;
+            return start_build(state);
+        }
+        Action::StopBuild => {
+            if state.build_running {
+                state.build_cancel.cancel();
+                state.status = "Build annullata".to_string();
+            } else {
+                state.status = "Nessuna build in corso".to_string();
+            }
+        }
+        Action::BuildProfiles => {
+            let mut items = Vec::new();
+            for profile in oxi_build::LATEX_PROFILES {
+                let marker = if *profile == state.settings.build_engine() {
+                    "●"
+                } else {
+                    "○"
+                };
+                items.push(format!("{marker} {profile}"));
+            }
+            state.chooser = Some(Chooser {
+                title: "Profili di compilazione".to_string(),
+                items,
+                kind: ChooserKind::BuildProfile,
+            });
+            state.set_editor_keyboard(false);
+            state.status = "Scegli un profilo di compilazione".to_string();
+        }
+        Action::NextError => return goto_diagnostic(state, true),
+        Action::PreviousError => return goto_diagnostic(state, false),
+        Action::CleanAuxNow => {
+            let Some(path) = active_path(state) else {
+                state.status = "Nessun documento attivo".to_string();
+                return Task::none();
+            };
+            let base = aux::auxiliary_base(&path);
+            let removed = aux::clean_aux_files(&base, state.settings.keep_synctex());
+            state.status = if removed.is_empty() {
+                "Nessun file ausiliario da rimuovere".to_string()
+            } else {
+                format!(
+                    "Rimossi {} file ausiliari: {}",
+                    removed.len(),
+                    removed.join(", ")
+                )
+            };
+        }
+        Action::ToggleCleanAuxBefore => {
+            state.settings.toggle_clean_aux_before();
+            state.status = on_off(
+                "Pulisci ausiliari prima di compilare",
+                state.settings.clean_aux_before(),
+            );
+        }
+        Action::ToggleCleanAuxAfter => {
+            state.settings.toggle_clean_aux_after();
+            state.status = on_off(
+                "Pulisci ausiliari dopo la compilazione",
+                state.settings.clean_aux_after(),
+            );
+        }
+        Action::ToggleKeepSynctex => {
+            state.settings.toggle_keep_synctex();
+            state.status = on_off("Conserva .synctex.gz", state.settings.keep_synctex());
+        }
+        Action::ToggleDraftMode => {
+            state.settings.toggle_draft_mode();
+            state.status = on_off("Modalità bozza (senza PDF)", state.settings.draft_mode());
+        }
+        Action::ToggleAuxiliaryAuto => {
+            state.settings.toggle_latex_auxiliary_auto();
+            state.status = on_off(
+                "Strumenti ausiliari automatici",
+                state.settings.latex_auxiliary_auto(),
+            );
+        }
+        Action::ToggleAutoCleanRetry => {
+            state.settings.toggle_latex_auto_clean_retry();
+            state.status = on_off(
+                "Auto-pulizia ausiliari obsoleti",
+                state.settings.latex_auto_clean_retry(),
+            );
+        }
+        Action::ToggleBuildOnSave => {
+            state.settings.toggle_trigger_on_save();
+            state.status = on_off("Compila al salvataggio", state.settings.trigger_on_save());
+        }
+        Action::ToggleBuildOnEdit => {
+            state.settings.toggle_trigger_on_edit();
+            state.status = on_off(
+                "Compila durante la modifica",
+                state.settings.trigger_on_edit(),
+            );
+        }
+        Action::ToggleBuildOnFileChange => {
+            state.settings.toggle_trigger_on_file_change();
+            state.status = on_off(
+                "Compila al cambio dei file di progetto",
+                state.settings.trigger_on_file_change(),
+            );
+        }
+        Action::ToggleUnifiedErrors => {
+            state.settings.toggle_unified_errors();
+            state.status = on_off(
+                "Errori unificati LSP + Build",
+                state.settings.unified_errors(),
+            );
+        }
         Action::BuildEngine(engine) => {
             return update(state, Msg::BuildEngine(engine.to_string()));
         }
@@ -7794,6 +8401,23 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::LspDiagnostics => return start_lsp(state),
         Action::LspComplete => return start_lsp_completion(state),
         Action::LspHover => return start_lsp_hover(state),
+        Action::LspDefinition => return start_lsp_definition(state),
+        Action::LspReferences => return start_lsp_references(state),
+        Action::LspRename => {
+            let selected = state
+                .active_editor()
+                .map(|editor| editor.selected_text().to_string())
+                .unwrap_or_default();
+            state.prompt = Some(Prompt {
+                title: "Rinomina simbolo".to_string(),
+                hint: "Nuovo nome".to_string(),
+                value: selected,
+                kind: PromptKind::LspRename,
+            });
+            state.set_editor_keyboard(false);
+            state.status = "Rinomina simbolo: inserisci il nuovo nome".to_string();
+        }
+        Action::LspFormat => return start_lsp_format(state),
         Action::Plugin(plugin, command) => return update(state, Msg::RunPlugin(plugin, command)),
         Action::ActivateTab(tab) => return update(state, Msg::Tab(tab)),
         Action::NextTab => {

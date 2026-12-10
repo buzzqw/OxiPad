@@ -628,6 +628,60 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
                 select(state, at, at);
             }
         }
+        Action::StopBuild => {
+            // Un processo reale e annullabile: la voce deve ucciderlo davvero.
+            let handle = state.build_cancel.clone();
+            std::thread::spawn(move || {
+                let _ = process::run_cancellable(
+                    "sh",
+                    &["-c".into(), "sleep 5".into()],
+                    None,
+                    Duration::from_secs(10),
+                    &handle,
+                );
+            });
+            std::thread::sleep(Duration::from_millis(80));
+            state.build_running = true;
+        }
+        Action::NextError | Action::PreviousError => {
+            state.build_diagnostics = vec![
+                Diagnostic {
+                    file: Some("doc.tex".into()),
+                    line: Some(3),
+                    column: Some(1),
+                    message: "primo errore".into(),
+                    severity: "error".into(),
+                    source: "latex".into(),
+                    code: None,
+                },
+                Diagnostic {
+                    file: Some("doc.tex".into()),
+                    line: Some(5),
+                    column: Some(2),
+                    message: "secondo errore".into(),
+                    severity: "warning".into(),
+                    source: "latex".into(),
+                    code: None,
+                },
+            ];
+            let line = if matches!(action, Action::NextError) {
+                1
+            } else {
+                6
+            };
+            let at = textops::offset_of_line(TEX, line, 1);
+            select(state, at, at);
+        }
+        Action::CleanAuxNow => {
+            for name in ["doc.aux", "doc.log", "doc.synctex.gz"] {
+                let _ = fs::write(env.file(name), "x");
+            }
+        }
+        Action::LspDefinition | Action::LspReferences => {
+            set_text(state, &TEX.replace("foo bar foo", "vedi \\ref{sec:uno}"));
+            let at = text(state).find("ref{sec").unwrap() + 6;
+            select(state, at, at);
+        }
         Action::LspComplete => {
             set_text(
                 state,
@@ -2093,6 +2147,137 @@ fn check(
             ensure!(pdf.is_file(), "PDF non prodotto; status={:?}", state.status);
             return Ok(format!("PDF prodotto ({})", state.status));
         }
+        Action::Run => {
+            ensure!(!state.build_running, "run ancora in corso");
+            ensure!(
+                env.file("doc.pdf").is_file(),
+                "PDF non prodotto da Esegui; status={:?}",
+                state.status
+            );
+            return Ok(format!("PDF prodotto ({})", state.status));
+        }
+        Action::BuildAndView => {
+            ensure!(!state.build_running, "build ancora in corso");
+            ensure!(env.file("doc.pdf").is_file(), "PDF non prodotto");
+            ensure!(state.panels.right_open, "anteprima non aperta");
+            let tab = state.active().unwrap();
+            ensure!(
+                state.pdf_previews.contains_key(&tab),
+                "anteprima non generata; status={:?}",
+                state.status
+            );
+            return Ok(state.status.clone());
+        }
+        Action::StopBuild => {
+            ensure!(state.build_cancel.is_cancelled(), "processo non annullato");
+            ensure!(
+                state.status.contains("annullata"),
+                "status={:?}",
+                state.status
+            );
+            state.build_running = false;
+        }
+        Action::BuildProfiles => {
+            let chooser = state.chooser.clone().ok_or("nessun elenco di profili")?;
+            ensure!(
+                chooser.kind == ChooserKind::BuildProfile,
+                "elenco sbagliato"
+            );
+            ensure!(
+                chooser.items.len() == oxi_build::LATEX_PROFILES.len(),
+                "profili mancanti"
+            );
+            ensure!(chooser.title.contains("Profili"), "{}", chooser.title);
+            state.chooser = None;
+        }
+        Action::NextError => {
+            let line = state.active_editor().unwrap().source_position().0;
+            ensure!(line == 2, "errore successivo: riga {line}");
+        }
+        Action::PreviousError => {
+            let line = state.active_editor().unwrap().source_position().0;
+            ensure!(line == 4, "errore precedente: riga {line}");
+        }
+        Action::CleanAuxNow => {
+            for name in ["doc.aux", "doc.log"] {
+                ensure!(!env.file(name).exists(), "{name} non rimosso");
+            }
+            ensure!(
+                env.file("doc.synctex.gz").is_file(),
+                ".synctex.gz rimosso nonostante il toggle"
+            );
+            ensure!(
+                state.status.contains("Rimossi"),
+                "status={:?}",
+                state.status
+            );
+        }
+        Action::ToggleCleanAuxBefore => ensure!(state.settings.clean_aux_before(), "toggle spento"),
+        Action::ToggleCleanAuxAfter => ensure!(state.settings.clean_aux_after(), "toggle spento"),
+        Action::ToggleKeepSynctex => ensure!(!state.settings.keep_synctex(), "toggle invariato"),
+        Action::ToggleDraftMode => ensure!(state.settings.draft_mode(), "toggle spento"),
+        Action::ToggleAuxiliaryAuto => {
+            ensure!(state.settings.latex_auxiliary_auto(), "toggle spento")
+        }
+        Action::ToggleAutoCleanRetry => {
+            ensure!(!state.settings.latex_auto_clean_retry(), "toggle invariato")
+        }
+        Action::ToggleBuildOnSave => ensure!(state.settings.trigger_on_save(), "toggle spento"),
+        Action::ToggleBuildOnEdit => ensure!(state.settings.trigger_on_edit(), "toggle spento"),
+        Action::ToggleBuildOnFileChange => {
+            ensure!(state.settings.trigger_on_file_change(), "toggle spento")
+        }
+        Action::ToggleUnifiedErrors => {
+            ensure!(!state.settings.unified_errors(), "toggle invariato")
+        }
+        Action::LspDefinition => {
+            ensure!(
+                !state.lsp_running && state.status.contains("definizione"),
+                "status={:?}",
+                state.status
+            );
+            let (title, body) = state.info.clone().ok_or("nessun riquadro definizione")?;
+            ensure!(title.contains("definizione"), "{title}");
+            ensure!(!body.trim().is_empty(), "elenco vuoto");
+            return Ok(format!(
+                "{title}: {}",
+                body.lines().next().unwrap_or_default()
+            ));
+        }
+        Action::LspReferences => {
+            ensure!(
+                !state.lsp_running && state.status.contains("riferiment"),
+                "status={:?}",
+                state.status
+            );
+            let (title, body) = state.info.clone().ok_or("nessun riquadro riferimenti")?;
+            ensure!(title.contains("riferimenti"), "{title}");
+            ensure!(!body.trim().is_empty(), "elenco vuoto");
+            return Ok(format!(
+                "{title}: {}",
+                body.lines().next().unwrap_or_default()
+            ));
+        }
+        Action::LspRename => {
+            let prompt = state
+                .prompt
+                .clone()
+                .ok_or("nessun campo per il nuovo nome")?;
+            ensure!(prompt.kind == PromptKind::LspRename, "prompt sbagliato");
+            ensure!(prompt.title.contains("Rinomina"), "{}", prompt.title);
+            state.prompt = None;
+        }
+        Action::LspFormat => {
+            ensure!(!state.lsp_running, "LSP ancora in corso");
+            ensure!(
+                state.status.starts_with("LSP:")
+                    && !state.status.contains("non valid")
+                    && !state.status.contains("errore"),
+                "status={:?}",
+                state.status
+            );
+            return Ok(state.status.clone());
+        }
         Action::BuildEngine(engine) => {
             ensure!(state.settings.build_engine() == *engine, "motore invariato")
         }
@@ -2196,11 +2381,20 @@ fn doc_for(menu: &str, action: &Action) -> Doc {
 /// Programma esterno richiesto dalla voce, se manca sulla macchina.
 fn missing_tool(action: &Action) -> Option<&'static str> {
     let needed: &[&'static str] = match action {
-        Action::Build | Action::Preview | Action::GeneratePdf | Action::PrintPreview => {
-            &["latexmk"]
-        }
+        Action::Build
+        | Action::Run
+        | Action::BuildAndView
+        | Action::Preview
+        | Action::GeneratePdf
+        | Action::PrintPreview => &["latexmk", "pdflatex"],
         Action::SyncTexForward => &["latexmk", "synctex"],
-        Action::LspDiagnostics | Action::LspComplete | Action::LspHover => &["texlab"],
+        Action::LspDiagnostics
+        | Action::LspComplete
+        | Action::LspHover
+        | Action::LspDefinition
+        | Action::LspReferences
+        | Action::LspRename
+        | Action::LspFormat => &["texlab"],
         Action::ToggleSpellCheck | Action::SpellReview => &["hunspell"],
         Action::ExternalTools => {
             if latex_tools::any_external_tool() {
@@ -2576,7 +2770,7 @@ fn dropped_files_open() {
 
 /// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
 /// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
-const PARITY_OK_MIN: usize = 382;
+const PARITY_OK_MIN: usize = 403;
 
 fn notepadpq_leaves() -> Vec<String> {
     fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {
