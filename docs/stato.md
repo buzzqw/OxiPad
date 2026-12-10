@@ -858,3 +858,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | Word wrap prima iterazione: `Editor` espone `set_word_wrap`/`wrap_width`/`visual_line_count`/`line_at_visual_row`; la view disegna righe visuali e il click le mappa. Limiti: in wrap la selezione/highlight/navigazione verticale restano su righe logiche. |
 | 2026-12-10 | Word wrap completato come prima versione: navigazione verticale tra righe visuali, selezione per riga visuale, highlight per riga visuale. Il wrap è ancora a colonne fisse; il wrap a parole è il prossimo miglioramento. |
 | 2026-12-10 | Word wrap a parole: indice `wrap_row_starts`, break sugli spazi, righe visuali inesistenti gestite. Lo spazio che precede il break resta incluso nella riga precedente. |
+| 2026-12-10 | Word wrap: spazi finali nascosti al break; menu top-level con hover e bordo. |

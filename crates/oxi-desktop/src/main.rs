@@ -4190,8 +4190,11 @@ fn menubar_view(state: &State) -> Element<'_, Msg> {
             continue;
         }
         let active = state.open_top == Some(index);
+        let hovered = state.menu_hover.as_deref() == Some(&[index][..]);
         let background = if active {
             Background::Color(c.tab_active)
+        } else if hovered {
+            Background::Color(c.panel_alt)
         } else {
             Background::Color(c.bar)
         };
@@ -4200,7 +4203,7 @@ fn menubar_view(state: &State) -> Element<'_, Msg> {
             .padding(Padding::from([4.0, 8.0]))
             .style(move |_| container::Style {
                 background: Some(background),
-                border: if active {
+                border: if active || hovered {
                     Border {
                         color: c.border,
                         width: 1.0,

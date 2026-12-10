@@ -444,6 +444,31 @@ impl Editor {
         }
     }
 
+    /// Fine del contenuto visibile della riga visuale, senza spazi finali.
+    pub fn visual_row_content_end(&self, line: u64, row: u64) -> u64 {
+        if !self.word_wrap {
+            return self.visual_row_end(line, row);
+        }
+        let start = self.visual_row_start(line, row) as usize;
+        let end = self.visual_row_end(line, row) as usize;
+        if end <= start {
+            return start as u64;
+        }
+        let mut content_end = start;
+        let mut column = 0_usize;
+        for c in self.line_text(line).chars() {
+            let next = self.advance(column, c);
+            if next > end {
+                break;
+            }
+            if !c.is_whitespace() {
+                content_end = next;
+            }
+            column = next;
+        }
+        content_end.max(start) as u64
+    }
+
     /// Riga visuale interna del byte `byte` nella sua riga logica.
     pub fn visual_row_within_line(&self, line: usize, byte: usize) -> u64 {
         if !self.word_wrap || self.wrap_width.get() == 0 {
@@ -1092,7 +1117,7 @@ impl Editor {
         columns: usize,
     ) -> String {
         let row_start = self.visual_row_start(line, row) as usize;
-        let row_end = self.visual_row_end(line, row) as usize;
+        let row_end = self.visual_row_content_end(line, row) as usize;
         let start = left.max(row_start);
         let end = left.saturating_add(columns).min(row_end);
         self.visible_segment_abs(line, start, end)
@@ -1148,7 +1173,7 @@ impl Editor {
         spans: &[HighlightSpan],
     ) -> Vec<StyledRun> {
         let row_start = self.visual_row_start(line, row) as usize;
-        let row_end = self.visual_row_end(line, row) as usize;
+        let row_end = self.visual_row_content_end(line, row) as usize;
         let left = left.max(row_start);
         let right = left.saturating_add(columns).min(row_end);
         self.styled_runs_abs(line, left, right, spans)
@@ -1249,7 +1274,7 @@ impl Editor {
     pub fn selection_columns_for_row(&self, line: u64, row: u64) -> Option<(u64, u64)> {
         let (first, last) = self.selection_columns(line)?;
         let row_start = self.visual_row_start(line, row);
-        let row_end = self.visual_row_end(line, row);
+        let row_end = self.visual_row_content_end(line, row);
         let first = first.max(row_start);
         let last = last.min(row_end);
         (last > first).then_some((first, last))

@@ -411,5 +411,6 @@ fn word_wrap_breaks_on_spaces_instead_of_inside_words() {
     assert_eq!(editor.visual_row_start(0, 1), 4);
     assert_eq!(editor.visual_row_start(0, 2), 8);
     assert_eq!(editor.visual_row_end(0, 0), 4);
-    assert_eq!(editor.visible_segment_for_row(0, 0, 0, 6), "aaa ");
+    assert_eq!(editor.visible_segment_for_row(0, 0, 0, 6), "aaa");
+    assert_eq!(editor.visual_row_content_end(0, 0), 3);
 }
