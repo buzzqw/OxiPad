@@ -9,8 +9,9 @@
 //! differential corpus is ASCII for now; the binding can convert later.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
-use oxi_regex::python_compat::{CompiledRegex, Engine, Flags, RegexError};
+use oxi_regex::python_compat::{CaptureSpans, CompiledRegex, Engine, Flags, RegexError};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -42,13 +43,20 @@ enum GroupAction {
     Token(String),
     /// `using(this)`: re-lex the captured span with the same lexer.
     UsingSelf(Vec<String>),
+    /// `using(OtherLexer)`: re-lex the captured span with another alias.
+    UsingOther(String, Vec<String>),
     Skip,
 }
 
 enum Action {
     None,
     Token(String),
+    UsingSelf(Vec<String>),
+    UsingOther(String, Vec<String>),
     ByGroups(Vec<GroupAction>),
+    /// `RstLexer._handle_sourcecode`, which optionally highlights the body of
+    /// a `.. code:: language` directive with another lexer.
+    RstSourceCode,
 }
 
 struct Rule {
@@ -61,6 +69,9 @@ struct Rule {
     /// Literal prefix required before the first fancy construct.  Checking it
     /// avoids a full `fancy-regex` scan when the rule cannot match.
     prefix: String,
+    /// Leading positive lookbehind with a simple body, checked against the
+    /// text before the current position (Pygments' `re.match(text, pos)`).
+    lookbehind: Option<Regex>,
     /// Linear necessary condition for a match, used to avoid a full
     /// `fancy-regex` scan when a lookaround is present.
     guard: Option<Guard>,
@@ -80,8 +91,13 @@ struct Rule {
 impl Rule {
     /// `re.match` of this rule at the start of `slice`: guards first, then
     /// the regex.  Returns the end of the match.
-    fn match_at_start(&self, slice: &str) -> Option<usize> {
+    fn match_at_start(&self, slice: &str, before: &str) -> Option<usize> {
         if self.never {
+            return None;
+        }
+        if let Some(lookbehind) = &self.lookbehind
+            && !lookbehind.is_match(before)
+        {
             return None;
         }
         let regex = self.regex.as_ref()?;
@@ -122,6 +138,13 @@ impl Guard {
     }
 }
 
+/// Hand-written Pygments lexers that are not `RegexLexer` subclasses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ManualLexer {
+    Json,
+    Makefile,
+}
+
 /// A compiled lexer ready to tokenize.
 pub struct Lexer {
     states: HashMap<String, Vec<Rule>>,
@@ -132,8 +155,19 @@ pub struct Lexer {
     elixir: Option<HashMap<String, String>>,
     /// PHP builtin function names.
     php_functions: Option<HashSet<String>>,
+    /// Lua builtin function names.
+    lua_functions: Option<HashSet<String>>,
     /// `re.MULTILINE` from the Pygments lexer flags.
     multiline: bool,
+    /// Lexers referenced by `using(OtherLexer)` / `using(this)`.
+    nested: HashMap<String, Box<Lexer>>,
+    /// `json` and `make` are not `RegexLexer` subclasses in Pygments.
+    manual: Option<ManualLexer>,
+    /// RST can name any lexer in a `.. code::` directive; keep the table
+    /// sources so the requested lexer can be compiled on demand instead of
+    /// compiling every lexer when RST itself is selected.
+    tables_json: Option<String>,
+    filters_json: Option<String>,
 }
 
 #[derive(Debug)]
@@ -167,6 +201,8 @@ struct LexerJson {
     initial_stack: Vec<String>,
     #[serde(default)]
     states: HashMap<String, Vec<RuleJson>>,
+    #[serde(default)]
+    manual: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -189,6 +225,12 @@ struct ActionJson {
     token: Option<String>,
     #[serde(default)]
     groups: Vec<Option<GroupJson>>,
+    #[serde(default)]
+    lexer: Option<String>,
+    #[serde(default)]
+    stack: Vec<String>,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -197,6 +239,8 @@ struct GroupJson {
     kind: String,
     #[serde(default)]
     token: String,
+    #[serde(default)]
+    lexer: Option<String>,
     #[serde(default)]
     stack: Vec<String>,
 }
@@ -210,24 +254,39 @@ struct StateJson {
     count: usize,
 }
 
+fn group_action_from(group: Option<&GroupJson>) -> GroupAction {
+    let Some(group) = group else {
+        return GroupAction::Skip;
+    };
+    match group.kind.as_str() {
+        "token" => GroupAction::Token(group.token.clone()),
+        "using" => match group.lexer.as_deref() {
+            None | Some("this") => GroupAction::UsingSelf(group.stack.clone()),
+            Some(alias) => GroupAction::UsingOther(alias.to_string(), group.stack.clone()),
+        },
+        _ => GroupAction::Skip,
+    }
+}
+
 fn action_from(json: Option<&ActionJson>) -> Action {
     let Some(json) = json else {
         return Action::None;
     };
     match json.kind.as_str() {
         "token" => Action::Token(json.token.clone().unwrap_or_default()),
+        "using" => match json.lexer.as_deref() {
+            None | Some("this") => Action::UsingSelf(json.stack.clone()),
+            Some(alias) => Action::UsingOther(alias.to_string(), json.stack.clone()),
+        },
         "bygroups" => Action::ByGroups(
             json.groups
                 .iter()
-                .map(|group| match group {
-                    Some(group) if group.kind == "token" => GroupAction::Token(group.token.clone()),
-                    Some(group) if group.kind == "using" => {
-                        GroupAction::UsingSelf(group.stack.clone())
-                    }
-                    _ => GroupAction::Skip,
-                })
+                .map(|group| group_action_from(group.as_ref()))
                 .collect(),
         ),
+        "callback" if json.name.as_deref() == Some("RstLexer._handle_sourcecode") => {
+            Action::RstSourceCode
+        }
         _ => Action::None,
     }
 }
@@ -242,21 +301,54 @@ fn transition_from(json: Option<&StateJson>) -> Option<StateOp> {
     }
 }
 
+/// Drop the backslash before `\<` / `\>`: Python reads them as literal angle
+/// brackets, while Rust's regex crate treats them as word boundaries.  An
+/// escaped backslash (`\\<`) is left alone.
+fn unescape_angle(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\'
+            && let Some(next) = chars.peek().copied()
+        {
+            if matches!(next, '<' | '>') {
+                out.push(next);
+                chars.next();
+            } else {
+                out.push('\\');
+                out.push(next);
+                chars.next();
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 /// Pygments' `[^\\W\\d]` = word characters minus decimal digits.  The generic
 /// translator rejects `\\W` inside a class; this exact set is equivalent.
 fn translate_pattern(pattern: &str) -> String {
     // Python allows escaping a quote inside a character class; Rust rejects
     // the unknown escape.  The escape is semantically a no-op.
-    let pattern = pattern.replace("\\'", "'");
+    let pattern = unescape_angle(&pattern.replace("\\'", "'"));
     pattern
         .replace(r"[^\W\d]", r"[\p{L}\p{Nl}\p{No}_]")
         .replace(r"[^\S\n]", r"[\t\x0b\f\r\x1c-\x1f \x85\p{Z}]")
+        // `[^<&\S]` (XML text) is whitespace: `<` and `&` are not spaces.
+        .replace(r"[^<&\S]", r"[\t\n\x0b\f\r\x1c-\x1f \x85\p{Z}]")
+        .replace(r"[\s\S]", r"(?s:.)")
         .replace(r"[\w\W]", r"(?s:.)")
 }
 
 /// Longest literal prefix that every match must start with.  Stops at the
 /// first metacharacter, group, class or escape that is not a literal.
 fn literal_prefix(pattern: &str) -> String {
+    // `a|b` does not start with `a`: every top-level branch must agree on the
+    // prefix, so only a pattern without top-level alternation is safe.
+    if has_top_level_alternation(pattern.as_bytes()) != Some(false) {
+        return String::new();
+    }
     let mut out = String::new();
     let mut chars = pattern.chars();
     while let Some(ch) = chars.next() {
@@ -530,7 +622,7 @@ fn is_simple_lookbehind_body(body: &str) -> bool {
 /// one always succeeds.  This mirrors what `fancy-regex` does on the slice
 /// today; it is **not** Pygments' semantics (`re.match(text, pos)` sees the
 /// text before `pos`), see `docs/stato.md`.
-fn leading_lookbehind(pattern: &str) -> Option<(bool, &str)> {
+fn leading_lookbehind(pattern: &str) -> Option<(bool, &str, &str)> {
     let positive = if pattern.starts_with("(?<=") {
         true
     } else if pattern.starts_with("(?<!") {
@@ -543,10 +635,11 @@ fn leading_lookbehind(pattern: &str) -> Option<(bool, &str)> {
         return None;
     }
     let close = closing_paren(bytes, 0)?;
-    if !is_simple_lookbehind_body(&pattern[4..close]) {
+    let body = &pattern[4..close];
+    if !is_simple_lookbehind_body(body) {
         return None;
     }
-    Some((positive, &pattern[close + 1..]))
+    Some((positive, body, &pattern[close + 1..]))
 }
 
 /// Inline flag group (`(?i)`, `(?x:...)`) that turns on verbose mode, where
@@ -653,6 +746,27 @@ fn relaxed_guard(pattern: &str, flags: Flags) -> Option<CompiledRegex> {
     (guard.classification().engine == Engine::Linear).then_some(guard)
 }
 
+/// Compile the body of a simple positive lookbehind as `(?:body)\z` so it is
+/// checked against the text before the current position.
+fn lookbehind_regex(body: &str, flags: Flags) -> Option<Regex> {
+    let mut inline = String::new();
+    if flags.case_insensitive {
+        inline.push('i');
+    }
+    if flags.multiline {
+        inline.push('m');
+    }
+    if flags.dot_all {
+        inline.push('s');
+    }
+    let source = if inline.is_empty() {
+        format!(r"(?:{})\z", translate_pattern(body))
+    } else {
+        format!(r"(?{inline})(?:{})\z", translate_pattern(body))
+    };
+    Regex::new(&source).ok()
+}
+
 fn compile_rules(
     name: &str,
     states: &HashMap<String, Vec<RuleJson>>,
@@ -680,6 +794,7 @@ fn compile_rules(
                 default_transition: true,
                 line_start_only: false,
                 prefix: String::new(),
+                lookbehind: None,
                 guard: None,
                 fancy: false,
                 never: false,
@@ -712,12 +827,17 @@ fn compile_rules(
                     false,
                 )
                 .ok();
-                // A leading negative lookbehind always holds at the slice
-                // start and is dropped; a positive one never does.
-                let (pattern, never) = match leading_lookbehind(pattern) {
-                    Some((false, rest)) => (rest, false),
-                    Some((true, _)) => (pattern, true),
-                    None => (pattern, false),
+                // A leading negative lookbehind is dropped (it always holds at
+                // the current position); a positive one with a simple body is
+                // checked against the text before the position, matching
+                // Python's `re.match(text, pos)` semantics.
+                let (pattern, never, lookbehind) = match leading_lookbehind(pattern) {
+                    Some((false, _, rest)) => (rest, false, None),
+                    Some((true, body, rest)) => match lookbehind_regex(body, flags) {
+                        Some(regex) => (rest, false, Some(regex)),
+                        None => (pattern, true, None),
+                    },
+                    None => (pattern, false, None),
                 };
                 let prefix = literal_prefix(pattern);
                 let anchored = format!(r"\A(?:{})", translate_pattern(pattern));
@@ -737,6 +857,7 @@ fn compile_rules(
                     default_transition: false,
                     line_start_only,
                     prefix,
+                    lookbehind,
                     guard,
                     fancy,
                     never,
@@ -820,6 +941,24 @@ fn php_functions(filters_json: &str, alias: &str) -> Option<HashSet<String>> {
     )
 }
 
+fn lua_functions(filters_json: &str, alias: &str) -> Option<HashSet<String>> {
+    if alias != "lua" {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(filters_json).ok()?;
+    let functions = value
+        .get("tables")?
+        .get("lua")?
+        .get("functions")?
+        .as_array()?;
+    Some(
+        functions
+            .iter()
+            .filter_map(|value| value.as_str().map(str::to_string))
+            .collect(),
+    )
+}
+
 impl Lexer {
     /// Parse `fixtures/syntax/lexers.json` and compile one alias.
     pub fn from_tables(json: &str, alias: &str) -> Result<Self, EngineError> {
@@ -834,9 +973,26 @@ impl Lexer {
     ) -> Result<Self, EngineError> {
         let tables: Tables =
             serde_json::from_str(json).map_err(|error| EngineError(error.to_string()))?;
-        let lexer = tables
-            .lexers
-            .into_iter()
+        let mut visiting = HashSet::new();
+        let mut lexer = Self::build(&tables.lexers, filters_json, alias, &mut visiting)?;
+        if alias == "rst" {
+            lexer.tables_json = Some(json.to_string());
+            lexer.filters_json = Some(filters_json.to_string());
+        }
+        Ok(lexer)
+    }
+
+    fn build(
+        lexers: &[LexerJson],
+        filters_json: &str,
+        alias: &str,
+        visiting: &mut HashSet<String>,
+    ) -> Result<Self, EngineError> {
+        if !visiting.insert(alias.to_string()) {
+            return Err(EngineError(format!("cyclic using(): {alias}")));
+        }
+        let lexer = lexers
+            .iter()
             .find(|lexer| lexer.alias == alias)
             .ok_or_else(|| EngineError(format!("unknown lexer: {alias}")))?;
         let flags = Flags {
@@ -852,27 +1008,66 @@ impl Lexer {
                 Ok((name.clone(), compiled))
             })
             .collect::<Result<HashMap<_, _>, EngineError>>()?;
+
+        let mut nested = HashMap::new();
+        for nested_alias in using_aliases(&states) {
+            let nested_lexer = Self::build(lexers, filters_json, &nested_alias, visiting)?;
+            nested.insert(nested_alias, Box::new(nested_lexer));
+        }
+        let manual = match lexer.manual.as_deref() {
+            Some("json") => Some(ManualLexer::Json),
+            Some("makefile") => Some(ManualLexer::Makefile),
+            _ => None,
+        };
+        visiting.remove(alias);
         Ok(Self {
             states,
             initial_stack: if lexer.initial_stack.is_empty() {
                 vec!["root".to_string()]
             } else {
-                lexer.initial_stack
+                lexer.initial_stack.clone()
             },
             cocoa: cocoa_names(filters_json, alias),
             elixir: elixir_relabels(filters_json, alias),
             php_functions: php_functions(filters_json, alias),
+            lua_functions: lua_functions(filters_json, alias),
             multiline: flags.multiline,
+            nested,
+            manual,
+            tables_json: None,
+            filters_json: None,
         })
     }
 
     /// Pygments `get_tokens_unprocessed`, as byte spans.
     pub fn tokenize(&self, text: &str) -> Vec<Token> {
-        let mut tokens = self.tokenize_from(text, self.initial_stack.clone(), 0);
+        match self.manual {
+            Some(ManualLexer::Json) => tokenize_json(text),
+            Some(ManualLexer::Makefile) => tokenize_makefile(self, text),
+            None => self.tokenize_with_stack(text, self.initial_stack.clone()),
+        }
+    }
+
+    fn tokenize_tables(&self, text: &str) -> Vec<Token> {
+        self.tokenize_from(text, self.initial_stack.clone(), 0)
+    }
+
+    fn tokenize_with_stack(&self, text: &str, stack: Vec<String>) -> Vec<Token> {
+        self.tokenize_span(text, stack, 0)
+    }
+
+    fn tokenize_span(&self, text: &str, stack: Vec<String>, base: usize) -> Vec<Token> {
+        let tokens = self.tokenize_from(text, stack, base);
+        self.apply_filters(text, tokens, base)
+    }
+
+    fn apply_filters(&self, text: &str, tokens: Vec<Token>, base: usize) -> Vec<Token> {
+        let mut tokens = tokens;
+        let value = |token: &Token| &text[token.start - base..token.end - base];
         if let Some(cocoa) = &self.cocoa {
             for token in &mut tokens {
                 if (token.token_type == "Token.Name" || token.token_type == "Token.Name.Class")
-                    && cocoa.contains(&text[token.start..token.end])
+                    && cocoa.contains(value(token))
                 {
                     token.token_type = "Token.Name.Builtin.Pseudo".to_string();
                 }
@@ -881,7 +1076,7 @@ impl Lexer {
         if let Some(relabels) = &self.elixir {
             for token in &mut tokens {
                 if token.token_type == "Token.Name"
-                    && let Some(token_type) = relabels.get(&text[token.start..token.end])
+                    && let Some(token_type) = relabels.get(value(token))
                 {
                     token.token_type = token_type.clone();
                 }
@@ -889,12 +1084,44 @@ impl Lexer {
         }
         if let Some(functions) = &self.php_functions {
             for token in &mut tokens {
-                if token.token_type == "Token.Name.Other"
-                    && functions.contains(&text[token.start..token.end])
-                {
+                if token.token_type == "Token.Name.Other" && functions.contains(value(token)) {
                     token.token_type = "Token.Name.Builtin".to_string();
                 }
             }
+        }
+        if let Some(functions) = &self.lua_functions {
+            let mut out = Vec::with_capacity(tokens.len());
+            for token in tokens {
+                if token.token_type != "Token.Name.Builtin" || functions.contains(value(&token)) {
+                    out.push(token);
+                    continue;
+                }
+                let name = value(&token);
+                if let Some((head, _tail)) = name.split_once('.') {
+                    let dot = token.start + head.len();
+                    out.push(Token {
+                        start: token.start,
+                        end: dot,
+                        token_type: "Token.Name".to_string(),
+                    });
+                    out.push(Token {
+                        start: dot,
+                        end: dot + 1,
+                        token_type: "Token.Punctuation".to_string(),
+                    });
+                    out.push(Token {
+                        start: dot + 1,
+                        end: token.end,
+                        token_type: "Token.Name".to_string(),
+                    });
+                } else {
+                    out.push(Token {
+                        token_type: "Token.Name".to_string(),
+                        ..token
+                    });
+                }
+            }
+            tokens = out;
         }
         tokens
     }
@@ -922,10 +1149,11 @@ impl Lexer {
                     continue;
                 }
                 let slice = &text[pos..];
-                let Some(end) = rule.match_at_start(slice) else {
+                let Some(end) = rule.match_at_start(slice, &text[..pos]) else {
                     continue;
                 };
-                let captured = if matches!(rule.action, Action::ByGroups(_)) {
+                let captured = if matches!(rule.action, Action::ByGroups(_) | Action::RstSourceCode)
+                {
                     // The whole remaining slice, not just the consumed span:
                     // a trailing lookahead needs the character after `end`.
                     regex.captures(slice).ok().flatten()
@@ -977,6 +1205,33 @@ impl Lexer {
                     end: base + pos + end,
                     token_type: token_type.clone(),
                 }),
+                Action::UsingSelf(override_stack) => {
+                    let stack = if override_stack.is_empty() {
+                        vec!["root".to_string()]
+                    } else {
+                        override_stack.clone()
+                    };
+                    tokens.extend(self.tokenize_from(&text[pos..pos + end], stack, base + pos));
+                }
+                Action::UsingOther(alias, override_stack) => {
+                    if let Some(nested) = self.nested.get(alias) {
+                        let stack = if override_stack.is_empty() {
+                            vec!["root".to_string()]
+                        } else {
+                            override_stack.clone()
+                        };
+                        tokens.extend(nested.tokenize_span(
+                            &text[pos..pos + end],
+                            stack,
+                            base + pos,
+                        ));
+                    }
+                }
+                Action::RstSourceCode => {
+                    if let Some(captures) = captured {
+                        rst_sourcecode(self, &mut tokens, text, pos, base, &captures);
+                    }
+                }
                 Action::ByGroups(groups) => {
                     if let Some(captures) = captured {
                         for (index, group) in groups.iter().enumerate() {
@@ -1006,6 +1261,20 @@ impl Lexer {
                                         base + pos + start,
                                     ));
                                 }
+                                GroupAction::UsingOther(alias, override_stack) => {
+                                    if let Some(nested) = self.nested.get(alias) {
+                                        let stack = if override_stack.is_empty() {
+                                            vec!["root".to_string()]
+                                        } else {
+                                            override_stack.clone()
+                                        };
+                                        tokens.extend(nested.tokenize_span(
+                                            &text[pos + start..pos + stop],
+                                            stack,
+                                            base + pos + start,
+                                        ));
+                                    }
+                                }
                                 GroupAction::Skip => {}
                             }
                         }
@@ -1014,13 +1283,492 @@ impl Lexer {
                 Action::None => {}
             }
 
+            let stack_before = (end == 0).then(|| stack.clone());
             if let Some(transition) = &rule.transition {
                 apply_transition(&mut stack, &state, transition);
             }
-            pos += end.max(1);
+            if end == 0 {
+                // Pygments does not advance `pos` after a zero-width match;
+                // the state transition (e.g. the `^(?=\\s|/)` rule before a
+                // comment) is what makes progress.  A zero-width match
+                // without a transition would loop forever in Pygments; move
+                // one character to stay safe.
+                if stack_before.as_ref() == Some(&stack) {
+                    pos += text[pos..].chars().next().map_or(1, char::len_utf8);
+                }
+            } else {
+                pos += end;
+            }
         }
         tokens
     }
+}
+
+fn using_aliases(states: &HashMap<String, Vec<Rule>>) -> HashSet<String> {
+    let mut aliases = HashSet::new();
+    for rule in states.values().flatten() {
+        match &rule.action {
+            Action::UsingOther(alias, _) => {
+                aliases.insert(alias.clone());
+            }
+            Action::ByGroups(groups) => {
+                for group in groups {
+                    if let GroupAction::UsingOther(alias, _) = group {
+                        aliases.insert(alias.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    aliases
+}
+
+/// Translation of `pygments.lexers.data.JsonLexer.get_tokens_unprocessed`.
+///
+/// `JsonLexer` is not a `RegexLexer`: a small character state machine delays
+/// strings until the following `:` says whether they are object keys
+/// (`Name.Tag`) or values (`String.Double`).
+fn tokenize_json(text: &str) -> Vec<Token> {
+    fn flush(queue: &mut Vec<(usize, usize, &'static str)>, tokens: &mut Vec<Token>) {
+        for (start, end, token_type) in queue.drain(..) {
+            tokens.push(Token {
+                start,
+                end,
+                token_type: token_type.to_string(),
+            });
+        }
+    }
+
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut tokens = Vec::new();
+    let mut queue: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut start = 0usize;
+
+    let mut in_string = false;
+    let mut in_escape = false;
+    let mut in_unicode_escape = 0u8;
+    let mut in_whitespace = false;
+    let mut in_constant = false;
+    let mut in_number = false;
+    let mut in_float = false;
+    let mut in_punctuation = false;
+    let mut in_comment_single = false;
+    let mut in_comment_multiline = false;
+    let mut expecting_second_comment_opener = false;
+    let mut expecting_second_comment_closer = false;
+
+    for &(byte, character) in &chars {
+        let width = character.len_utf8();
+        if in_string {
+            if in_unicode_escape > 0 {
+                if character.is_ascii_hexdigit() {
+                    in_unicode_escape -= 1;
+                    if in_unicode_escape == 0 {
+                        in_escape = false;
+                    }
+                } else {
+                    in_unicode_escape = 0;
+                    in_escape = false;
+                }
+            } else if in_escape {
+                if character == 'u' {
+                    in_unicode_escape = 4;
+                } else {
+                    in_escape = false;
+                }
+            } else if character == '\\' {
+                in_escape = true;
+            } else if character == '"' {
+                queue.push((start, byte + width, "Token.Literal.String.Double"));
+                in_string = false;
+                in_escape = false;
+                in_unicode_escape = 0;
+            }
+            continue;
+        }
+
+        if in_whitespace {
+            if matches!(character, ' ' | '\n' | '\r' | '\t') {
+                continue;
+            }
+            if !queue.is_empty() {
+                queue.push((start, byte, "Token.Text.Whitespace"));
+            } else {
+                tokens.push(Token {
+                    start,
+                    end: byte,
+                    token_type: "Token.Text.Whitespace".to_string(),
+                });
+            }
+            in_whitespace = false;
+        } else if in_constant {
+            if "truefalsenull".contains(character) {
+                continue;
+            }
+            tokens.push(Token {
+                start,
+                end: byte,
+                token_type: "Token.Keyword.Constant".to_string(),
+            });
+            in_constant = false;
+        } else if in_number {
+            if matches!(character, '-' | '0'..='9') {
+                continue;
+            }
+            if matches!(character, '.' | 'e' | 'E' | '+') {
+                in_float = true;
+                continue;
+            }
+            tokens.push(Token {
+                start,
+                end: byte,
+                token_type: if in_float {
+                    "Token.Literal.Number.Float"
+                } else {
+                    "Token.Literal.Number.Integer"
+                }
+                .to_string(),
+            });
+            in_number = false;
+            in_float = false;
+        } else if in_punctuation {
+            if matches!(character, '{' | '}' | '[' | ']' | ',') {
+                continue;
+            }
+            tokens.push(Token {
+                start,
+                end: byte,
+                token_type: "Token.Punctuation".to_string(),
+            });
+            in_punctuation = false;
+        } else if in_comment_single {
+            if character != '\n' {
+                continue;
+            }
+            if !queue.is_empty() {
+                queue.push((start, byte, "Token.Comment.Single"));
+            } else {
+                tokens.push(Token {
+                    start,
+                    end: byte,
+                    token_type: "Token.Comment.Single".to_string(),
+                });
+            }
+            in_comment_single = false;
+        } else if in_comment_multiline {
+            if character == '*' {
+                expecting_second_comment_closer = true;
+            } else if expecting_second_comment_closer {
+                expecting_second_comment_closer = false;
+                if character == '/' {
+                    if !queue.is_empty() {
+                        queue.push((start, byte + width, "Token.Comment.Multiline"));
+                    } else {
+                        tokens.push(Token {
+                            start,
+                            end: byte + width,
+                            token_type: "Token.Comment.Multiline".to_string(),
+                        });
+                    }
+                    in_comment_multiline = false;
+                }
+            }
+            continue;
+        } else if expecting_second_comment_opener {
+            expecting_second_comment_opener = false;
+            if character == '/' {
+                in_comment_single = true;
+                continue;
+            }
+            if character == '*' {
+                in_comment_multiline = true;
+                continue;
+            }
+            flush(&mut queue, &mut tokens);
+            tokens.push(Token {
+                start,
+                end: byte,
+                token_type: "Token.Error".to_string(),
+            });
+        }
+
+        start = byte;
+        if character == '"' {
+            in_string = true;
+        } else if matches!(character, ' ' | '\n' | '\r' | '\t') {
+            in_whitespace = true;
+        } else if matches!(character, 'f' | 'n' | 't') {
+            flush(&mut queue, &mut tokens);
+            in_constant = true;
+        } else if matches!(character, '-' | '0'..='9') {
+            flush(&mut queue, &mut tokens);
+            in_number = true;
+        } else if character == ':' {
+            for (token_start, token_end, token_type) in queue.drain(..) {
+                tokens.push(Token {
+                    start: token_start,
+                    end: token_end,
+                    token_type: if token_type == "Token.Literal.String.Double" {
+                        "Token.Name.Tag"
+                    } else {
+                        token_type
+                    }
+                    .to_string(),
+                });
+            }
+            in_punctuation = true;
+        } else if matches!(character, '{' | '}' | '[' | ']' | ',') {
+            flush(&mut queue, &mut tokens);
+            in_punctuation = true;
+        } else if character == '/' {
+            expecting_second_comment_opener = true;
+        } else {
+            flush(&mut queue, &mut tokens);
+            tokens.push(Token {
+                start: byte,
+                end: byte + width,
+                token_type: "Token.Error".to_string(),
+            });
+        }
+    }
+
+    flush(&mut queue, &mut tokens);
+    let tail = |token_type: &'static str| Token {
+        start,
+        end: text.len(),
+        token_type: token_type.to_string(),
+    };
+    if in_string {
+        tokens.push(tail("Token.Error"));
+    } else if in_float {
+        tokens.push(tail("Token.Literal.Number.Float"));
+    } else if in_number {
+        tokens.push(tail("Token.Literal.Number.Integer"));
+    } else if in_constant {
+        tokens.push(tail("Token.Keyword.Constant"));
+    } else if in_whitespace {
+        tokens.push(tail("Token.Text.Whitespace"));
+    } else if in_punctuation {
+        tokens.push(tail("Token.Punctuation"));
+    } else if in_comment_single {
+        tokens.push(tail("Token.Comment.Single"));
+    } else if in_comment_multiline || expecting_second_comment_opener {
+        tokens.push(tail("Token.Error"));
+    }
+    tokens
+}
+
+static MAKEFILE_SPECIAL: LazyLock<CompiledRegex> = LazyLock::new(|| {
+    CompiledRegex::new_with(
+        r"^(?:\.\s*(include|undef|error|warning|if|else|elif|endif|for|endfor)|\s*(ifeq|ifneq|ifdef|ifndef|else|endif|-?include|define|endef|:|vpath)|\s*(if|else|endif))(?=\s)",
+        Flags::default(),
+        false,
+    )
+    .expect("valid Makefile r_special")
+});
+
+static MAKEFILE_COMMENT: LazyLock<CompiledRegex> = LazyLock::new(|| {
+    CompiledRegex::new_with(r"^\s*@?#", Flags::default(), false).expect("valid Makefile r_comment")
+});
+
+fn split_lines_keepends(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\n' => {
+                lines.push(&text[start..=index]);
+                index += 1;
+                start = index;
+            }
+            b'\r' => {
+                if bytes.get(index + 1) == Some(&b'\n') {
+                    lines.push(&text[start..=index + 1]);
+                    index += 2;
+                } else {
+                    lines.push(&text[start..=index]);
+                    index += 1;
+                }
+                start = index;
+            }
+            _ => index += 1,
+        }
+    }
+    if start < text.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
+/// Translation of `pygments.lexers.make.MakefileLexer.get_tokens_unprocessed`.
+fn tokenize_makefile(lexer: &Lexer, text: &str) -> Vec<Token> {
+    let mut insertions: Vec<(usize, &'static str, String)> = Vec::new();
+    let mut done = String::new();
+    let mut backslash = false;
+    for line in split_lines_keepends(text) {
+        let special = MAKEFILE_SPECIAL.is_match(line).unwrap_or(false);
+        if special || backslash {
+            insertions.push((done.len(), "Token.Comment.Preproc", line.to_string()));
+            backslash = line.trim().ends_with('\\');
+        } else if MAKEFILE_COMMENT.is_match(line).unwrap_or(false) {
+            insertions.push((done.len(), "Token.Comment", line.to_string()));
+        } else {
+            done.push_str(line);
+        }
+    }
+    do_insertions(insertions, lexer.tokenize_tables(&done))
+}
+
+fn capture(captures: &CaptureSpans, index: usize) -> Option<(usize, usize)> {
+    captures.get(index).copied().flatten()
+}
+
+/// Translation of `RstLexer._handle_sourcecode`.
+fn rst_sourcecode(
+    lexer: &Lexer,
+    tokens: &mut Vec<Token>,
+    text: &str,
+    pos: usize,
+    base: usize,
+    captures: &CaptureSpans,
+) {
+    for (index, token_type) in [
+        (1, "Token.Punctuation"),
+        (2, "Token.Text"),
+        (3, "Token.Operator.Word"),
+        (4, "Token.Punctuation"),
+        (5, "Token.Text"),
+        (6, "Token.Keyword"),
+        (7, "Token.Text"),
+    ] {
+        if let Some((start, end)) = capture(captures, index)
+            && end > start
+        {
+            tokens.push(Token {
+                start: base + pos + start,
+                end: base + pos + end,
+                token_type: token_type.to_string(),
+            });
+        }
+    }
+    let Some((indent_start, indent_end)) = capture(captures, 8) else {
+        return;
+    };
+    let code_start = pos + indent_start;
+    let code_end = capture(captures, 11)
+        .map(|(_, end)| pos + end)
+        .unwrap_or(pos + indent_end);
+    let code = &text[code_start..code_end];
+    let indention = &text[pos + indent_start..pos + indent_end];
+    let indent_size = indention.len();
+
+    let language = capture(captures, 6)
+        .map(|(start, end)| text[pos + start..pos + end].trim())
+        .unwrap_or("");
+    if let Some(nested) = lexer.nested.get(language) {
+        emit_rst_code(nested, tokens, code, indent_size, base + code_start);
+        return;
+    }
+    if let (Some(json), Some(filters)) = (&lexer.tables_json, &lexer.filters_json)
+        && let Ok(nested) = Lexer::from_tables_with_filters(json, filters, language)
+    {
+        emit_rst_code(&nested, tokens, code, indent_size, base + code_start);
+        return;
+    }
+    tokens.push(Token {
+        start: base + code_start,
+        end: base + code_end,
+        token_type: "Token.Literal.String".to_string(),
+    });
+}
+
+fn emit_rst_code(
+    lexer: &Lexer,
+    tokens: &mut Vec<Token>,
+    code: &str,
+    indent_size: usize,
+    code_start: usize,
+) {
+    let mut dedented = String::with_capacity(code.len());
+    let mut insertions: Vec<(usize, &'static str, String)> = Vec::new();
+    for line in split_lines_keepends(code) {
+        if line.len() > indent_size {
+            insertions.push((
+                dedented.len(),
+                "Token.Text",
+                line[..indent_size].to_string(),
+            ));
+            dedented.push_str(&line[indent_size..]);
+        } else {
+            dedented.push_str(line);
+        }
+    }
+    let inner = lexer.tokenize_span(&dedented, vec!["root".to_string()], 0);
+    for mut token in do_insertions(insertions, inner) {
+        token.start += code_start;
+        token.end += code_start;
+        tokens.push(token);
+    }
+}
+
+/// `pygments.lexer.do_insertions`, with byte offsets.
+fn do_insertions(insertions: Vec<(usize, &'static str, String)>, tokens: Vec<Token>) -> Vec<Token> {
+    if insertions.is_empty() {
+        return tokens;
+    }
+    let mut iter = insertions.into_iter().peekable();
+    let mut current = iter.next();
+    let mut out = Vec::new();
+    let mut realpos = 0usize;
+    for token in tokens {
+        let length = token.end - token.start;
+        let mut oldi = 0usize;
+        while let Some((index, token_type, value)) = &current {
+            if token.start + length < *index {
+                break;
+            }
+            let cut = (*index).saturating_sub(token.start).min(length);
+            if cut > oldi {
+                out.push(Token {
+                    start: realpos,
+                    end: realpos + (cut - oldi),
+                    token_type: token.token_type.clone(),
+                });
+                realpos += cut - oldi;
+            }
+            let inserted_len = value.len();
+            out.push(Token {
+                start: realpos,
+                end: realpos + inserted_len,
+                token_type: (*token_type).to_string(),
+            });
+            realpos += inserted_len;
+            oldi = cut.max(oldi);
+            current = iter.next();
+        }
+        if oldi < length {
+            out.push(Token {
+                start: realpos,
+                end: realpos + (length - oldi),
+                token_type: token.token_type.clone(),
+            });
+            realpos += length - oldi;
+        }
+    }
+    while let Some((_, token_type, value)) = current {
+        let inserted_len = value.len();
+        out.push(Token {
+            start: realpos,
+            end: realpos + inserted_len,
+            token_type: token_type.to_string(),
+        });
+        realpos += inserted_len;
+        current = iter.next();
+    }
+    out
 }
 
 fn pop_state(stack: &mut Vec<String>, count: usize) {
@@ -1142,15 +1890,21 @@ mod tests {
 
     #[test]
     fn leading_lookbehind_only_for_simple_bodies_without_alternation() {
-        assert_eq!(leading_lookbehind(r"(?<=[\n;:])x"), Some((true, "x")));
+        assert_eq!(
+            leading_lookbehind(r"(?<=[\n;:])x"),
+            Some((true, r"[\n;:]", "x"))
+        );
         assert_eq!(
             leading_lookbehind(r"(?<![\]):<>\d.])(:a)"),
-            Some((false, "(:a)"))
+            Some((false, r"[\]):<>\d.]", "(:a)"))
         );
-        assert_eq!(leading_lookbehind(r"(?<=::)(\s*)"), Some((true, r"(\s*)")));
+        assert_eq!(
+            leading_lookbehind(r"(?<=::)(\s*)"),
+            Some((true, "::", r"(\s*)"))
+        );
         assert_eq!(
             leading_lookbehind(r"(?<!\.)\b(type)"),
-            Some((false, r"\b(type)"))
+            Some((false, r"\.", r"\b(type)"))
         );
         // Alternation: the lookbehind binds only the first branch.
         assert_eq!(leading_lookbehind(r"(?<=x)a|b"), None);
@@ -1163,13 +1917,19 @@ mod tests {
     }
 
     #[test]
-    fn positive_leading_lookbehind_never_matches_on_the_slice() {
-        // Pins today's behaviour (also fancy-regex's on the slice): Julia's
-        // transpose `x'` is an Error, while Pygments reports an Operator.
-        // Passing the whole text to the rules would change this test.
+    fn positive_leading_lookbehind_sees_the_text_before_the_position() {
+        // Pygments' Julia lexer uses `(?<=::)` for type annotations and
+        // `(?<=[.\w)\]])\''` for transpose.  Both need the text before the
+        // current position, unlike a plain `fancy-regex` on the slice.
         let lexer = Lexer::from_tables(TABLES_JSON, "julia").expect("julia lexer");
-        let tokens = lexer.tokenize("y = x'\n");
-        assert_eq!(tokens[5].token_type, "Token.Error", "{tokens:?}");
+        let tokens = lexer.tokenize("y = x'\nz::T\n");
+        assert_eq!(tokens[5].token_type, "Token.Operator", "{tokens:?}");
+        assert!(
+            tokens
+                .iter()
+                .any(|token| token.token_type == "Token.Keyword.Type"),
+            "{tokens:?}"
+        );
     }
 
     /// Every rule of every lexer, at every char boundary of a mixed corpus:
@@ -1220,6 +1980,7 @@ mod tests {
                     continue;
                 };
                 if !(rule.fancy || rule.never || rule.source.contains("(?<"))
+                    || rule.source.starts_with("(?<=")
                     || !seen.insert(rule.source.clone())
                 {
                     continue;
@@ -1231,7 +1992,7 @@ mod tests {
                         _ => None,
                     };
                     assert_eq!(
-                        rule.match_at_start(slice),
+                        rule.match_at_start(slice, &text[..pos]),
                         expected,
                         "{alias} @{pos}: {}",
                         rule.source.chars().take(120).collect::<String>()

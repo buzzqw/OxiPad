@@ -2950,7 +2950,9 @@ mod tests {
         let menus = build(&context());
         for (path, _) in leaves(&menus) {
             for bad in ["PayPal", "About Qt", "Python", "No results", "  Replace"] {
-                if path.contains("Nuovo da modello") && bad == "Python" {
+                if bad == "Python"
+                    && (path.contains("Nuovo da modello") || path.contains("Linguaggio"))
+                {
                     continue;
                 }
                 if path.contains("Sostieni il progetto") && bad == "PayPal" {

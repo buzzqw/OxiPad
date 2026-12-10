@@ -1,0 +1,98 @@
+{
+ "bash": [
+  "#!/usr/bin/env bash\nset -euo pipefail\n\nnome=${1:-mondo}\nsaluta() {\n  local msg=\"Ciao $nome\"\n  echo \"$msg\" | tr a-z A-Z\n}\nif [[ -n \"$nome\" ]]; then saluta; fi\n"
+ ],
+ "cmake": [
+  "cmake_minimum_required(VERSION 3.20)\nproject(Demo LANGUAGES CXX)\n\nset(SOURCES main.cpp)\nadd_executable(demo ${SOURCES})\nif(CMAKE_BUILD_TYPE STREQUAL \"Debug\")\n  target_compile_definitions(demo PRIVATE DEBUG)\nendif()\n# commento\n"
+ ],
+ "cpp": [
+  "#include <iostream>\n#include <string>\n\nnamespace demo {\ntemplate <typename T>\nclass Punto {\npublic:\n    T x;\n    auto valore() const { return [this] { return x + 1; }(); }\n    std::string s = R\"(raw \"string\")\";\n};\n} // namespace demo\n"
+ ],
+ "csharp": [
+  "using System;\n\nnamespace Demo;\n\n[Obsolete]\npublic class Punto {\n    public int X { get; init; }\n    public string Testo() => $\"valore {X}\";\n    // commento\n}\n"
+ ],
+ "css": [
+  "/* commento */\n:root { --accento: #308cc6; }\nbody > .contenuto {\n  color: var(--accento);\n  margin: 1.5rem auto;\n  font-family: \"Fira Sans\", sans-serif;\n}\n@media (max-width: 40em) {\n  body { font-size: 14px; }\n}\n"
+ ],
+ "dart": [
+  "class Punto {\n  final int x;\n  Punto(this.x);\n  int get doppio => x * 2;\n  String get testo => \"valore $x\";\n}\n"
+ ],
+ "diff": [
+  "diff --git a/nota.txt b/nota.txt\nindex 1234567..89abcde 100644\n--- a/nota.txt\n+++ b/nota.txt\n@@ -1,3 +1,4 @@\n riga uguale\n-riga rimossa\n+riga aggiunta\n+seconda aggiunta\n"
+ ],
+ "elixir": [
+  "defmodule Demo do\n  @moduledoc \"\"\"\n  Documentazione\n  \"\"\"\n  def saluta(nome) when is_binary(nome), do: \"Ciao #{nome}\"\nend\n"
+ ],
+ "go": [
+  "package main\n\nimport \"fmt\"\n\n// comment\nfunc main() {\n\tx := 42\n\tfmt.Println(\"ciao\", x)\n}\n"
+ ],
+ "haskell": [
+  "module Main where\n\n-- commento\nf :: Int -> Int\nf x = x + 1\ng = map f [1, 2, 3]\n"
+ ],
+ "html": [
+  "<!DOCTYPE html>\n<html lang=\"it\">\n<head>\n  <style>body { color: red; }</style>\n  <script>const x = 1; // nota</script>\n</head>\n<body class=\"pagina\">\n  <p id=\"testo\">Ciao &amp; arrivederci</p>\n  <!-- commento -->\n</body>\n</html>\n"
+ ],
+ "ini": [
+  "; commento\n[sezione]\nchiave = valore\nnumero = 42\npercorso = \"C:\\\\Temp\"\n[altra]\nflag = true\n"
+ ],
+ "java": [
+  "package demo;\n\nimport java.util.List;\n\n@Deprecated\npublic class Punto<T> implements Comparable<Punto<T>> {\n    private final int x;\n    public Punto(int x) { this.x = x; }\n    public int compareTo(Punto<T> altro) { return Integer.compare(x, altro.x); }\n    // commento\n}\n"
+ ],
+ "javascript": [
+  "import { readFile } from 'node:fs';\n\n// commento\nconst re = /ab+c/gi;\nfunction saluta(nome) {\n  return `Ciao ${nome.toUpperCase()}`;\n}\nconst doppio = (x) => x * 2;\n"
+ ],
+ "json": [
+  "{\n  \"nome\": \"OxiPad\",\n  \"versione\": 2,\n  \"attivo\": true,\n  \"nulla\": null,\n  \"lista\": [1, 2.5, -3],\n  // commento\n  \"oggetto\": { \"chiave\": \"valore\" }\n}\n"
+ ],
+ "julia": [
+  "mutable struct Punto{T} <: Base\n  x::T\nend\n\nf(x) = x'\ny = 0x1f + 1.5e3\n# commento\n"
+ ],
+ "kotlin": [
+  "package demo\n\n@Deprecated(\"x\")\nclass Punto(val x: Int) : Base() {\n    val s = \"$x ${x + 1}\"\n    fun somma(a: Int) = a + 1\n}\n"
+ ],
+ "lua": [
+  "local M = {}\n\n-- commento\nfunction M.saluta(nome)\n  local msg = \"Ciao \" .. nome\n  print(string.upper(msg), math.pi)\n  return msg\nend\n\nlocal s = [[stringa\nlunga]]\nreturn M\n"
+ ],
+ "make": [
+  "CC = cc\nCFLAGS = -Wall -O2\n\n# commento\nall: demo\n\nifeq ($(DEBUG),1)\nCFLAGS += -g\nendif\n\ndemo: main.o\n\t$(CC) $(CFLAGS) -o $@ $^\n\nclean:\n\t@rm -f demo main.o\n"
+ ],
+ "php": [
+  "<?php\nnamespace Demo;\n\n// commento\nfunction saluta($nome) {\n    $s = <<<EOT\nCiao $nome\nEOT;\n    return $s . '!';\n}\n?>\n"
+ ],
+ "python": [
+  "from dataclasses import dataclass\n\n@dataclass\nclass Punto:\n    x: int\n\n    def testo(self) -> str:\n        return f\"valore {self.x!r}\"\n\n# commento\ndef somma(a, b=1):\n    return [x + b for x in range(a) if x % 2 == 0]\n"
+ ],
+ "r": [
+  "f <- function(x, y = 1) {\n  z <- x + y\n  `nome strano`(z)\n  return(z)\n}\n# commento\n"
+ ],
+ "rst": [
+  "Titolo\n======\n\nUn paragrafo con *enfasi* e un `link <https://example.org>`_.\n\n- primo\n- secondo\n\n.. code-block:: python\n\n   def saluta():\n       return \"ciao\"\n"
+ ],
+ "ruby": [
+  "class Punto\n  attr_reader :x\n  def initialize(x)\n    @x = x\n  end\n  def testo\n    \"valore #{@x}\"\n  end\nend\n\n# commento\ns = :simbolo\n"
+ ],
+ "rust": [
+  "use std::fmt;\n\n#[derive(Debug)]\nstruct Punto { x: i32, y: i32 }\n\nfn main() {\n    let s = r#\"raw \"string\"\"#;\n    let c = 'a';\n    println!(\"{s} {c} {}\", 1.5); // nota\n}\n"
+ ],
+ "scala": [
+  "package demo\n\ncase class Punto(x: Int, y: Int) extends Base with Tratto {\n  val c = 'c'\n  given Ord[Int] = ???\n  extension (x: Int) def doppio = x * 2\n}\n"
+ ],
+ "sql": [
+  "-- commento\nSELECT p.nome, COUNT(*) AS totale\nFROM persone AS p\nJOIN ordini AS o ON o.persona_id = p.id\nWHERE p.attivo = TRUE\nGROUP BY p.nome\nORDER BY totale DESC;\n"
+ ],
+ "swift": [
+  "import Foundation\n\nclass Punto: NSObject {\n    let x: Int\n    init(x: Int) { self.x = x }\n    func testo() -> String { \"valore \\(x)\" }\n}\n"
+ ],
+ "toml": [
+  "title = \"Demo\"\n[catalogo]\ncreato = 1979-05-27T07:32:00Z\nnumeri = [1, 2, 3]\n# commento\n"
+ ],
+ "typescript": [
+  "interface Punto<T> { x: T; y: T }\n\ntype Coppia = [number, number];\n\n@component\nclass Demo {\n  private valore: number = 1;\n  testo(nome: string): string { return `Ciao ${nome}`; }\n}\n// commento\n"
+ ],
+ "xml": [
+  "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- commento -->\n<catalogo xmlns=\"urn:demo\">\n  <libro id=\"1\" attivo=\"true\">\n    <titolo>OxiPad</titolo>\n    <descrizione><![CDATA[a < b && c > d]]></descrizione>\n  </libro>\n</catalogo>\n"
+ ],
+ "yaml": [
+  "# commento\nversione: 2\nservizi:\n  web:\n    image: \"demo:latest\"\n    ports:\n      - 8080:80\n    ambiente: &base\n      DEBUG: true\n  worker:\n    <<: *base\n    comando: |\n      echo ciao\n      exit 0\n"
+ ]
+}

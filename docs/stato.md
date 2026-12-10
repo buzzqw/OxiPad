@@ -18,8 +18,8 @@ dell'encoding, crypto AEAD, impostazioni QSettings, CWL, espansione comandi di
 build e la ricerca su disco di Find in Files (`oxi-search`, walking e matcher).
 Il rilevamento encoding e' ora in Rust (`encoding_rs` + `chardetng`) con
 `needs_review` sui casi ambigui; `chardet` resta solo come oracolo nei test.
-L'editor OxiPad evidenzia LaTeX e 11 linguaggi di codice **solo nelle righe
-visibili**: p99 0,15 ms per frame su OBSSv2 (45.177 righe). OxiPad ha ora i
+L'editor OxiPad evidenzia LaTeX e 29 linguaggi di codice (piu' RST parziale)
+**solo nelle righe visibili**: p99 0,15 ms per frame su OBSSv2 (45.177 righe). OxiPad ha ora i
 pannelli file browser/outline/build/terminale/preview, impostazioni TOML
 collegate alla UI, sessione versionata con ripristino cursori e pannelli, e un
 runtime plugin WASM firmato (Ed25519, capability, fuel) con i primi plugin
@@ -35,7 +35,7 @@ Ultimo lavoro completato e pushato:
 | Root/inclusi/magic comment LaTeX | `oxi-latex-project` | port, differenziale verde |
 | Classificatore label | `oxi-latex::labels` | port, differenziale verde |
 | Checker tabellare e TikZ | `oxi-latex::tabular`/`tikz` | port, 36 differenziali verdi |
-| Motore sintassi + 12 lingue | `oxi-syntax` | U0-U5, token identici; 11 lingue Rust di default |
+| Motore sintassi + 29 lingue | `oxi-syntax` | U0-U5, token identici; 29 lingue + RST parziale |
 | Quickfix ChkTeX | `oxi-latex::quickfix` | port, differenziale verde |
 | Diagnostiche dai log | `oxi-build::diagnostics` | port, differenziale verde |
 | Indice incrementale | `oxi-latex::index` + cache Python | 4,96 ms per file su 4, cold 10 ms |
@@ -56,7 +56,7 @@ Ultimo lavoro completato e pushato:
 | Plugin integrati | `oxi-plugin::builtin` | text tools + encrypt AEAD |
 | Preview Markdown/PDF | `oxi-pdf` + iced markdown | Markdown nativo, PDF con hayro |
 | Find in Files | `oxi-search` + desktop | pannello laterale, filtri glob/esclusioni, 500 risultati, click alla riga |
-| Selettore lingua | `oxi-desktop` | statusbar cliccabile, `Ctrl+Alt+L`, 15 modalità |
+| Selettore lingua | `oxi-desktop` | statusbar cliccabile, `Ctrl+Alt+L`, 34 modalità |
 | File browser progetto | `oxi-desktop` | inclusi LaTeX evidenziati (icona piena + sfondo) |
 | Salvataggio foglio | `oxi-desktop` | `Salva come…` CSV/TSV dal pannello Data |
 | Profili build | `oxi-config` + `oxi-desktop` | `build/engine` latexmk/pdflatex persistito |
@@ -510,11 +510,17 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
   con lo stack indicato, transizioni push/pop/push_current e regola `default`
   che riprocessa lo stesso carattere.
 - Offset interni in byte; il binding li converte in caratteri come Pygments.
-- **Dodici lingue token-identiche** a Pygments: Go, Rust, PHP, Swift, Kotlin,
-  Scala, Dart, R, Haskell, Elixir, Julia, TOML
-  (`tests/test_pq_syntax_languages_native.py`). Inclusi i post-filtri Swift
-  (Cocoa), PHP (`Name.Other` → builtin) ed Elixir (keyword/builtin/costanti),
-  `#pop` dentro le liste di push e le ancore `^` di riga.
+- **Ventinove lingue token-identiche** a Pygments: le dodici storiche (Go,
+  Rust, PHP, Swift, Kotlin, Scala, Dart, R, Haskell, Elixir, Julia, TOML) più i
+  tipi di file di Documento › Linguaggio chiusi il 2026-12-10 (Bash, C#, C++,
+  CMake, CSS, Diff, HTML, INI, JSON, Java, JavaScript, Lua, Makefile, Python,
+  SQL, TypeScript, XML). reStructuredText è supportato, ma i `.. code::`
+  con alias Pygments fuori dai 30 esportati restano testo semplice: la voce
+  resta `manca` in parità. Il differenziale token per token è in
+  `fixtures/syntax/differential.json` + `crates/oxi-syntax/tests/fixture.rs`.
+  Inclusi i post-filtri Swift (Cocoa), PHP (`Name.Other` → builtin), Elixir
+  (keyword/builtin/costanti) e Lua (builtin e nomi puntati), `#pop` dentro le
+  liste di push e le ancore `^` di riga.
 - **U3**: `oxi-syntax::style` produce i byte di stile (buchi → Default,
   troncamento a `span`, newline finale solo per la tokenizzazione) e il binding
   espone `style()` + `tables_json()` con cache del lexer compilato per alias.
@@ -535,16 +541,21 @@ viene aperto e risalvato diversamente. Fino ad allora `chardet` resta.
 
 ## Sintassi: tabelle Pygments (U0)
 
-- `tools/oracle/gen_pygments_tables.py` esporta per introspezione i 12 lexer
-  Pygments in `fixtures/syntax/lexers.json` (859 KB) e le tabelle dei
-  post-filtri in `fixtures/syntax/post_filters.json` (279 KB), con versione
-  Pygments, stati, regole in ordine, azioni strutturate, `words()`, stack
-  iniziale e flag. Output deterministico (`--check`, exit 1 se stale).
-- Copertura: 12 alias, **759 regole `match`**, 119 `include`, 11 `default`.
-- **11 pattern non supportati** da `python_compat` (tutti classi negate con
-  `\W`/`\S`): go 1, kotlin 5, scala 1, dart 3, julia 1. Sono elencati nel
-  fixture; quei lexer resteranno su Pygments finché l'interprete non gestisce
-  le classi negate annidate.
+- `tools/oracle/gen_pygments_tables.py` esporta per introspezione i 32 alias
+  (12 storici + 20 tipi di file) in `fixtures/syntax/lexers.json`, le tabelle
+  dei post-filtri in `fixtures/syntax/post_filters.json` e i token attesi da
+  Pygments in `fixtures/syntax/differential.json`, con versione Pygments,
+  stati, regole in ordine, azioni strutturate, `words()`, stack iniziale e
+  flag. Output deterministico (`--check`, exit 1 se stale).
+- Copertura: 32 alias, **1 725 regole `match`**, 254 `include`, 25 `default`
+  (Pygments 2.21.0). Le regole `combined` sono espanse in stati sintetici dal
+  generatore.
+- **Due limitazioni rimaste**: Ruby (callback heredoc/interpolazione) e YAML
+  (callback di indentazione con `ExtendedRegexLexer`) richiedono stato mutabile
+  non rappresentabile dall'interprete attuale; restano `manca` in
+  `fixtures/ui/parity.tsv`. Le classi negate annidate non più usate dai
+  linguaggi spediti sono tradotte per i casi esatti (`[^\W\d]`, `[^\S\n]`,
+  `[\s\S]`, `[^<&\S]`).
 - Il generatore ha scoperto un bug reale in `python_compat`: una classe che
   inizia con `:` (es. `[:!#$...]`) veniva rifiutata come POSIX. Ora `[` dentro
   una classe è tradotto come letterale, come in Python; `[[:alpha:]]` resta

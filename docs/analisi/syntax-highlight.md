@@ -389,3 +389,22 @@ Copre solo 6 delle 12 lingue 2.3.0 (mancano Swift, Kotlin, Dart, Elixir, Julia,
 TOML) e su 8 KB impiega 10–130 ms contro ≤3,5 ms di `oxi-syntax`.
 Dettagli: [`../bench/syntect.md`](../bench/syntect.md). Non si adotta come
 backend predefinito; resta un'opzione futura per grammatiche VS Code.
+
+---
+
+## Aggiornamento 2026-12-10: tipi di file
+
+`oxi-syntax` ora interpreta **29 linguaggi** con token identici a Pygments
+2.21.0, più reStructuredText con i code-block limitati ai lexer esportati. Oltre ai 12 della 2.3.0 sono coperti Bash, C#, C++, CMake, CSS, Diff,
+HTML (con lexer annidati JavaScript/CSS), INI, JSON (lexer manuale), Java,
+JavaScript, Lua, Makefile (wrapper manuale su `BaseMakefileLexer` + Bash),
+Python, SQL, TypeScript, XML e reStructuredText (code-block con lexer on
+demand). Le tabelle sono in `fixtures/syntax/lexers.json`, il corpus e i token
+attesi in `fixtures/syntax/corpus.json` e `fixtures/syntax/differential.json`;
+il test Rust è `crates/oxi-syntax/tests/fixture.rs`.
+
+Restano fuori **Ruby** (heredoc e interpolazione con callback ricorsivi) e
+**YAML** (`ExtendedRegexLexer` con stack di indentazione mutabile), non
+rappresentabili dall'interprete attuale. Anche **reStructuredText** resta
+`manca` perché ogni direttiva `.. code::` può nominare un alias Pygments non
+presente nel fixture. Le tre voci restano `manca` in `fixtures/ui/parity.tsv`.

@@ -174,7 +174,14 @@ fn classify_with(pattern: &str, exact_boundaries: bool) -> Result<Classification
                     }
                 }
                 if probe.peek() == Some(&'}') && (digits || comma) {
-                    out.push('{');
+                    // Python accepts `{,n}` as `{0,n}`; Rust wants the
+                    // explicit lower bound.
+                    if comma && !digits {
+                        // `{` is followed by the original `,n}` below.
+                        out.push_str("{0");
+                    } else {
+                        out.push('{');
+                    }
                 } else {
                     out.push_str("\\{");
                 }
@@ -763,6 +770,14 @@ mod tests {
     fn escapes_leading_bracket_and_set_operators() {
         assert_eq!(classify(r"[]]").unwrap().translated, r"[\]]");
         assert_eq!(classify(r"[a&&b]").unwrap().translated, r"[a\&&b]");
+    }
+
+    #[test]
+    fn python_open_lower_bound_gets_an_explicit_zero() {
+        // Pygments 2.21 uses `{,16}` (Python allows it, Rust does not).
+        assert_eq!(classify(r"a{,2}").unwrap().translated, r"a{0,2}");
+        // Literal braces stay escaped.
+        assert_eq!(classify(r"a{x}").unwrap().translated, r"a\{x}");
     }
 
     #[test]

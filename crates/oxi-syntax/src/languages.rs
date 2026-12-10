@@ -31,7 +31,9 @@ const fn language(
     }
 }
 
-/// The 12 languages handled by the Pygments lexer.
+/// The languages handled by the Pygments lexer.  The first 12 are the ones
+/// ported from NotePadPQ 2.3.0; the others are the file types exposed by
+/// Documento › Linguaggio.
 pub const LANGUAGES: &[Language] = &[
     language("go", "Go", &[".go"], "//", ("/*", "*/")),
     language("rust", "Rust", &[".rs"], "//", ("/*", "*/")),
@@ -45,6 +47,73 @@ pub const LANGUAGES: &[Language] = &[
     language("elixir", "Elixir", &[".ex", ".exs"], "#", ("#", "")),
     language("julia", "Julia", &[".jl"], "#", ("#=", "=#")),
     language("toml", "TOML", &[".toml"], "#", ("#", "")),
+    language(
+        "bash",
+        "Bash",
+        &[".sh", ".bash", ".zsh", ".ksh", ".ebuild", ".eclass"],
+        "#",
+        ("#", ""),
+    ),
+    language("csharp", "C#", &[".cs"], "//", ("/*", "*/")),
+    language(
+        "cpp",
+        "C++",
+        &[
+            ".c", ".cc", ".cp", ".cpp", ".cxx", ".c++", ".h", ".hh", ".hpp", ".hxx", ".h++",
+            ".inl", ".ipp", ".tpp", ".cppm", ".ixx", ".mxx",
+        ],
+        "//",
+        ("/*", "*/"),
+    ),
+    language("cmake", "CMake", &[".cmake"], "#", ("#[[", "]]")),
+    language("css", "CSS", &[".css"], "", ("/*", "*/")),
+    language("diff", "Diff", &[".diff", ".patch"], "", ("", "")),
+    language(
+        "html",
+        "HTML",
+        &[".html", ".htm", ".xhtml", ".xslt"],
+        "",
+        ("<!--", "-->"),
+    ),
+    language("ini", "INI", &[".ini", ".cfg", ".inf"], ";", (";", "")),
+    language(
+        "json",
+        "JSON",
+        &[".json", ".jsonl", ".ndjson", ".module", ".xc"],
+        "",
+        ("", ""),
+    ),
+    language("java", "Java", &[".java"], "//", ("/*", "*/")),
+    language(
+        "javascript",
+        "JavaScript",
+        &[".js", ".jsm", ".mjs", ".cjs"],
+        "//",
+        ("/*", "*/"),
+    ),
+    language("lua", "Lua", &[".lua", ".wlua"], "--", ("--[[", "]]")),
+    language("make", "Makefile", &[".mk", ".mak"], "#", ("#", "")),
+    language(
+        "python",
+        "Python",
+        &[
+            ".py", ".pyw", ".pyi", ".jy", ".sage", ".sc", ".bzl", ".tac", ".pye",
+        ],
+        "#",
+        ("#", ""),
+    ),
+    language("sql", "SQL", &[".sql"], "--", ("/*", "*/")),
+    language("typescript", "TypeScript", &[".ts"], "//", ("/*", "*/")),
+    language(
+        "xml",
+        "XML",
+        &[
+            ".xml", ".xsl", ".rss", ".xsd", ".wsdl", ".wsf", ".xbrl", ".pom", ".svg",
+        ],
+        "",
+        ("<!--", "-->"),
+    ),
+    language("rst", "reStructuredText", &[".rst", ".rest"], "", ("", "")),
 ];
 
 pub fn by_alias(alias: &str) -> Option<&'static Language> {
@@ -73,13 +142,14 @@ mod tests {
                 assert!(extensions.insert(*extension), "{extension}");
             }
         }
-        assert_eq!(LANGUAGES.len(), 12);
+        assert_eq!(LANGUAGES.len(), 30);
     }
 
     #[test]
     fn lookups_are_case_insensitive() {
         assert_eq!(by_alias("RUST").map(|l| l.display), Some("Rust"));
         assert_eq!(by_extension(".PHTML").map(|l| l.alias), Some("php"));
-        assert_eq!(by_extension(".txt"), None);
+        assert_eq!(by_extension(".TXT"), None);
+        assert_eq!(by_alias("python").map(|l| l.display), Some("Python"));
     }
 }
