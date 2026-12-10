@@ -763,6 +763,9 @@ enum SettingKind {
     Toolbar,
     Statusbar,
     RestoreSession,
+    RestoreUnsaved,
+    SaveBeforeBuild,
+    RespectMagicProgram,
     WordWrap,
     Minimap,
 }
@@ -1891,6 +1894,9 @@ impl State {
     }
 
     fn restore_unsaved(&mut self, workspace: Option<&Workspace>) {
+        if !self.settings.restore_unsaved_buffers() {
+            return;
+        }
         let Some(workspace) = workspace else { return };
         for buffer in &workspace.unsaved {
             let target = buffer.path.as_ref().and_then(|path| {
@@ -2524,7 +2530,11 @@ impl State {
             });
         }
         let mut unsaved = Vec::new();
-        for tab in snapshot.tabs.iter() {
+        for tab in snapshot
+            .tabs
+            .iter()
+            .filter(|_| self.settings.restore_unsaved_buffers())
+        {
             if !tab.modified && tab.path.is_some() {
                 continue;
             }
@@ -4877,6 +4887,15 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::RestoreSession => {
                     state.settings.toggle_restore_session();
                 }
+                SettingKind::RestoreUnsaved => {
+                    state.settings.toggle_restore_unsaved();
+                }
+                SettingKind::SaveBeforeBuild => {
+                    state.settings.toggle_save_before_build();
+                }
+                SettingKind::RespectMagicProgram => {
+                    state.settings.toggle_respect_magic_program();
+                }
                 SettingKind::WordWrap => {
                     state.settings.toggle_word_wrap();
                 }
@@ -4895,6 +4914,18 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::RestoreSession => {
                     on_off("Ripristino sessione", state.settings.restore_session())
                 }
+                SettingKind::RestoreUnsaved => on_off(
+                    "Buffer non salvati in sessione",
+                    state.settings.restore_unsaved_buffers(),
+                ),
+                SettingKind::SaveBeforeBuild => on_off(
+                    "Salva prima di compilare",
+                    state.settings.save_before_build(),
+                ),
+                SettingKind::RespectMagicProgram => on_off(
+                    "Rispetta % !TEX program",
+                    state.settings.respect_magic_program(),
+                ),
                 SettingKind::WordWrap => on_off("A capo automatico", state.settings.word_wrap()),
                 SettingKind::Minimap => on_off("Minimappa", state.settings.show_minimap()),
             };
@@ -11941,6 +11972,26 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 "Ripristina sessione",
                 settings.restore_session(),
                 SettingKind::RestoreSession
+            ),
+            settings_toggle_row(
+                c,
+                "Ripristina buffer non salvati",
+                settings.restore_unsaved_buffers(),
+                SettingKind::RestoreUnsaved
+            ),
+            settings_divider(c),
+            text("Build").size(12).color(c.text_dim),
+            settings_toggle_row(
+                c,
+                "Salva prima di compilare",
+                settings.save_before_build(),
+                SettingKind::SaveBeforeBuild
+            ),
+            settings_toggle_row(
+                c,
+                "Rispetta % !TEX program",
+                settings.respect_magic_program(),
+                SettingKind::RespectMagicProgram
             ),
             text(format!("File: {}", settings.path().display()))
                 .size(11)

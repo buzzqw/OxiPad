@@ -356,6 +356,23 @@ impl AppSettings {
         self.file.get_bool("file/restore_session").unwrap_or(true)
     }
 
+    pub fn restore_unsaved_buffers(&self) -> bool {
+        self.file.get_bool("file/restore_unsaved").unwrap_or(true)
+    }
+
+    pub fn toggle_restore_unsaved(&mut self) -> bool {
+        let value = !self.restore_unsaved_buffers();
+        self.set("file/restore_unsaved", SettingValue::Bool(value))
+    }
+
+    pub fn toggle_save_before_build(&mut self) -> bool {
+        self.toggle_build_flag("build/save_before", true)
+    }
+
+    pub fn toggle_respect_magic_program(&mut self) -> bool {
+        self.toggle_build_flag("build/respect_magic_program", true)
+    }
+
     pub fn toolbar(&self) -> bool {
         self.file.get_bool("view/toolbar").unwrap_or(true)
     }
@@ -751,6 +768,19 @@ mod tests {
         );
         settings.set("build/timeout_seconds", SettingValue::Int(999_999));
         assert_eq!(settings.build_timeout(), 86_400);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn restore_unsaved_defaults_on_and_toggles() {
+        let dir = temp_dir("restore-unsaved");
+        let path = dir.join("settings.toml");
+        let mut settings = AppSettings::load_from(path, None);
+        assert!(settings.restore_unsaved_buffers());
+        assert!(settings.toggle_restore_unsaved());
+        assert!(!settings.restore_unsaved_buffers());
+        assert!(settings.toggle_restore_unsaved());
+        assert!(settings.restore_unsaved_buffers());
         fs::remove_dir_all(dir).unwrap();
     }
 
