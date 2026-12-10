@@ -530,6 +530,53 @@ impl AppSettings {
             .clamp(100, 100_000) as usize
     }
 
+    /// Tipi nascosti nella Function List (`function_list/hidden_kinds`,
+    /// JSON `"{}"` di default): mappa tipo -> nascosto.
+    pub fn hidden_kinds(&self) -> std::collections::HashMap<String, bool> {
+        let raw = self
+            .file
+            .get_str("function_list/hidden_kinds")
+            .unwrap_or_default();
+        let mut kinds = std::collections::HashMap::new();
+        if let Ok(serde_json::Value::Object(object)) =
+            serde_json::from_str::<serde_json::Value>(&raw)
+        {
+            for (kind, value) in object {
+                if let Some(hidden) = value.as_bool() {
+                    kinds.insert(kind, hidden);
+                }
+            }
+        }
+        kinds
+    }
+
+    /// Tipi LaTeX nascosti (`function_list/latex_hidden_kinds`, CSV).
+    pub fn latex_hidden_kinds(&self) -> std::collections::HashSet<String> {
+        self.file
+            .get_str("function_list/latex_hidden_kinds")
+            .unwrap_or_default()
+            .split(',')
+            .map(|kind| kind.trim().to_string())
+            .filter(|kind| !kind.is_empty())
+            .collect()
+    }
+
+    /// Alterna la visibilità di un tipo nella Function List.
+    pub fn toggle_hidden_kind(&mut self, kind: &str) -> bool {
+        let mut kinds = self.hidden_kinds();
+        let next = !kinds.get(kind).copied().unwrap_or(false);
+        kinds.insert(kind.to_string(), next);
+        let text = serde_json::Value::Object(
+            kinds
+                .iter()
+                .map(|(k, v)| (k.clone(), serde_json::Value::Bool(*v)))
+                .collect(),
+        )
+        .to_string();
+        let saved = self.set("function_list/hidden_kinds", SettingValue::String(text));
+        saved && next
+    }
+
     pub fn preview_delay_ms(&self) -> u64 {
         self.file
             .get_int("preview/delay_ms")

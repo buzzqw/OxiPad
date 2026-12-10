@@ -13,6 +13,16 @@ use serde_json::Value;
 
 const BUILTIN_JSON: &str = include_str!("../../../fixtures/ui/themes.json");
 
+/// Chiavi UI modificabili nell'editor temi (in ordine di riga).
+pub const THEME_UI_KEYS: &[&str] = &[
+    "editor_bg",
+    "editor_fg",
+    "margin_bg",
+    "margin_fg",
+    "caret_line_bg",
+    "selection_bg",
+];
+
 #[derive(Debug, Clone)]
 pub struct ThemeDef {
     pub name: String,

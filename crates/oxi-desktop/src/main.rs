@@ -177,6 +177,9 @@ struct FileEntry {
 #[derive(Debug, Clone)]
 struct OutlineItem {
     level: u8,
+    /// Tipo della voce (`section`, `chapter`, …) per i filtri
+    /// Function List (`function_list/hidden_kinds`).
+    kind: String,
     name: String,
     line: u64,
     file: PathBuf,
@@ -185,6 +188,8 @@ struct OutlineItem {
 #[derive(Debug, Clone)]
 struct OutlineCache {
     revision: u64,
+    /// Firma dei filtri Function List attivi al calcolo.
+    filter_sig: u64,
     items: Vec<OutlineItem>,
 }
 
@@ -418,12 +423,17 @@ enum Msg {
     FmtSave,
     FmtInput(u8, String),
     FmtToggleOnSave,
+    FunctionListToggleKind(String),
     TaskDone(String),
     ThemeChoose,
     ThemeImport,
     ThemeExport,
     ThemeImportPicked(Option<PathBuf>),
     ThemeExportPicked(Option<PathBuf>),
+    ThemeEditorOpen,
+    ThemeEditorClose,
+    ThemeEditorSave,
+    ThemeEditorInput(u8, String),
     SaveAsPicked(Option<PathBuf>),
     ResolveClose(CloseReply),
     ReloadConfirm,
@@ -1019,6 +1029,11 @@ struct State {
     terminal_dir: Option<PathBuf>,
     color_picker: Option<ColorPickerState>,
     regex_tester: Option<RegexTesterState>,
+    /// Editor temi: campi UI del tema in modifica (vedi
+    /// `THEME_UI_KEYS` in `themes.rs` via `theme_editor_overlay`).
+    th_editor_open: bool,
+    th_name: String,
+    th_fields: Vec<String>,
     /// Dialogo impostazioni LanguageTool (campi bozza).
     lt_open: bool,
     lt_endpoint: String,
@@ -1897,6 +1912,9 @@ impl State {
             color_picker: None,
             regex_tester: None,
             lt_open: false,
+            th_editor_open: false,
+            th_name: String::new(),
+            th_fields: vec![String::new(); 6],
             lt_endpoint: String::new(),
             lt_command: String::new(),
             lt_language: String::new(),
@@ -2515,10 +2533,11 @@ impl State {
             };
             editor.revision()
         };
+        let filter_sig = function_list_filter_sig(&self.settings);
         if self
             .outline_cache
             .get(&tab)
-            .is_some_and(|cache| cache.revision == revision)
+            .is_some_and(|cache| cache.revision == revision && cache.filter_sig == filter_sig)
         {
             return;
         }
@@ -2529,6 +2548,7 @@ impl State {
                 tab,
                 OutlineCache {
                     revision,
+                    filter_sig,
                     items: Vec::new(),
                 },
             );
@@ -2558,11 +2578,18 @@ impl State {
             sources.push(IndexedSource::new(Some(file), content));
         }
         let index = LatexIndex::build(sources, path.clone());
+        let hidden = self.settings.hidden_kinds();
+        let latex_hidden = self.settings.latex_hidden_kinds();
         let items = index
             .sections
             .iter()
+            .filter(|section| {
+                !hidden.get(&section.kind).copied().unwrap_or(false)
+                    && !latex_hidden.contains(&section.kind)
+            })
             .map(|section| OutlineItem {
                 level: section.level,
+                kind: section.kind.clone(),
                 name: format!("{} {}", section.icon, section.name),
                 line: section.line as u64,
                 file: section
@@ -2572,8 +2599,14 @@ impl State {
                     .unwrap_or_default(),
             })
             .collect();
-        self.outline_cache
-            .insert(tab, OutlineCache { revision, items });
+        self.outline_cache.insert(
+            tab,
+            OutlineCache {
+                revision,
+                filter_sig,
+                items,
+            },
+        );
     }
 
     fn restore_cursors(&mut self, workspace: Option<&Workspace>) {
@@ -5287,6 +5320,77 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(true);
             state.status = "Impostazioni LanguageTool salvate".to_string();
         }
+        Msg::ThemeEditorOpen => {
+            let def = themes::theme_named(&state.settings.theme_name())
+                .unwrap_or_else(|| themes::theme_named("Dark").expect("tema Dark built-in"));
+            state.th_name = format!("{} (copia)", def.name);
+            state.th_fields = themes::THEME_UI_KEYS
+                .iter()
+                .map(|key| def.ui.get(*key).cloned().unwrap_or_default())
+                .collect();
+            state.th_editor_open = true;
+            state.set_editor_keyboard(false);
+        }
+        Msg::ThemeEditorClose => {
+            state.th_editor_open = false;
+            state.set_editor_keyboard(true);
+        }
+        Msg::ThemeEditorInput(field, value) => {
+            if field as usize == themes::THEME_UI_KEYS.len() {
+                state.th_name = value;
+            } else if let Some(slot) = state.th_fields.get_mut(field as usize) {
+                *slot = value;
+            }
+        }
+        Msg::ThemeEditorSave => {
+            let name = state.th_name.trim().to_string();
+            let base = themes::theme_named(&state.settings.theme_name())
+                .unwrap_or_else(|| themes::theme_named("Dark").expect("tema Dark built-in"));
+            let mut raw = base.raw.clone();
+            let mut valid = !name.is_empty();
+            if valid && let Some(object) = raw.as_object_mut() {
+                object
+                    .entry("meta")
+                    .or_insert_with(|| serde_json::json!({}))
+                    .as_object_mut()
+                    .map(|meta| meta.insert("name".to_string(), serde_json::json!(name)));
+                let ui = object.entry("ui").or_insert_with(|| serde_json::json!({}));
+                valid = false;
+                if let Some(ui_object) = ui.as_object_mut() {
+                    valid = true;
+                    for (index, key) in themes::THEME_UI_KEYS.iter().enumerate() {
+                        let value = state
+                            .th_fields
+                            .get(index)
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default();
+                        if value.is_empty() {
+                            continue;
+                        }
+                        if themes::parse_hex_color(&value).is_none() {
+                            valid = false;
+                            break;
+                        }
+                        ui_object.insert((*key).to_string(), serde_json::json!(value));
+                    }
+                }
+            }
+            if !valid {
+                state.status =
+                    "Tema non salvato: nome vuoto o colore non valido (#rrggbb)".to_string();
+                return Task::none();
+            }
+            match themes::import_theme_json(&raw.to_string()) {
+                Ok(saved) => {
+                    state.settings.set_theme(&saved);
+                    state.apply_settings();
+                    state.th_editor_open = false;
+                    state.set_editor_keyboard(true);
+                    state.status = format!("Tema salvato e attivo: {saved}");
+                }
+                Err(error) => state.status = format!("Salvataggio tema non riuscito: {error}"),
+            }
+        }
         Msg::FmtOpen => {
             let loaded = load_formatter_settings();
             state.fmt_commands = formatter_commands_aligned(&loaded);
@@ -5327,6 +5431,15 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             state.fmt_open = false;
             state.set_editor_keyboard(true);
+        }
+        Msg::FunctionListToggleKind(kind) => {
+            let hidden = state.settings.toggle_hidden_kind(&kind);
+            state.outline_cache.clear();
+            state.status = if hidden {
+                format!("Function List: {kind} nascosto")
+            } else {
+                format!("Function List: {kind} mostrato")
+            };
         }
         Msg::TaskDone(message) => {
             state.build_output.push_str(&message);
@@ -7644,6 +7757,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.fmt_open {
         root = root.push(formatter_overlay(state));
     }
+    if state.th_editor_open {
+        root = root.push(theme_editor_overlay(state));
+    }
     if state.profiles_ui.is_some() {
         root = root.push(profiles_overlay(state));
     }
@@ -7914,14 +8030,16 @@ fn outline_view(state: &State) -> Element<'_, Msg> {
     let mut list = column![].spacing(0);
     for item in items {
         let indent = f32::from(item.level.saturating_sub(1)) * 10.0;
-        list = list.push(
+        list = list.push(iced::widget::tooltip(
             mouse_area(
                 container(text(item.name.clone()).size(12).width(Length::Fill))
                     .padding(Padding::from([3.0, 8.0 + indent]))
                     .width(Length::Fill),
             )
             .on_press(Msg::OutlineGoto(item.file.clone(), item.line)),
-        );
+            text(item.kind.clone()),
+            iced::widget::tooltip::Position::Bottom,
+        ));
     }
     if items.is_empty() {
         list = list.push(
@@ -11865,6 +11983,17 @@ fn find_matches_for_state(state: &State, editor: &Editor) -> Result<Vec<(u64, u6
 /// directory output (o accanto al root), lo parsa per intero
 /// (`parse_latex_log`) e lo unisce alle diagnostiche riga-per-riga
 /// dell'output; senza log resta il parser di output.
+/// Tipi della Function List mostrabili/nascondibili (sezioni LaTeX).
+const FUNCTION_LIST_KINDS: &[&str] = &[
+    "part",
+    "chapter",
+    "section",
+    "subsection",
+    "subsubsection",
+    "paragraph",
+    "subparagraph",
+];
+
 /// Linguaggi configurabili nel dialogo formatter (come upstream:
 /// JSON/XML sono built-in e non hanno comando esterno).
 const FORMATTER_LANGS: &[(&str, &str)] = &[
@@ -12032,6 +12161,25 @@ fn format_saved_text(
             .unwrap_or(text),
         Err(_) => text,
     }
+}
+
+/// Firma (hash) dei tipi nascosti nella Function List: la cache
+/// dell'outline si invalida quando cambia.
+fn function_list_filter_sig(settings: &AppSettings) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut kinds: Vec<String> = settings
+        .hidden_kinds()
+        .iter()
+        .filter(|(_, hidden)| **hidden)
+        .map(|(kind, _)| kind.clone())
+        .collect();
+    kinds.extend(settings.latex_hidden_kinds());
+    kinds.sort();
+    kinds.dedup();
+    let mut hasher = DefaultHasher::new();
+    kinds.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn latex_log_diagnostics(
@@ -13200,6 +13348,84 @@ fn formatter_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+/// Overlay «Modifica tema»: colori UI del tema attivo salvati come
+/// tema personalizzato (token e resto invariati dal tema di base).
+fn theme_editor_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let mut rows = column![].spacing(8);
+    for (index, key) in themes::THEME_UI_KEYS.iter().enumerate() {
+        let value = state
+            .th_fields
+            .get(index)
+            .map(String::as_str)
+            .unwrap_or_default();
+        rows = rows.push(
+            row![
+                text(key.to_string())
+                    .size(13)
+                    .color(c.text)
+                    .width(Length::Fixed(150.0)),
+                text_input("#rrggbb", value)
+                    .on_input(move |input| Msg::ThemeEditorInput(index as u8, input))
+                    .padding(Padding::from([6.0, 10.0]))
+                    .width(Length::Fill),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        );
+    }
+    let panel = container(
+        column![
+            row![
+                text("Modifica tema").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::ThemeEditorClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            row![
+                text("Nome")
+                    .size(13)
+                    .color(c.text)
+                    .width(Length::Fixed(150.0)),
+                text_input("Nome del tema", &state.th_name)
+                    .on_input(|value| Msg::ThemeEditorInput(
+                        themes::THEME_UI_KEYS.len() as u8,
+                        value
+                    ))
+                    .padding(Padding::from([6.0, 10.0]))
+                    .width(Length::Fill),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            rows,
+            text("Il salvataggio crea (o sostituisce) un tema personalizzato e lo attiva.")
+                .size(11)
+                .color(c.text_dim),
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "Salva e attiva", Msg::ThemeEditorSave),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(520.0))
+    .padding(Padding::from(24))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(Msg::ThemeEditorClose)
+    .into()
+}
+
 fn settings_overlay(state: &State) -> Element<'_, Msg> {
     let settings = &state.settings;
     let c = chrome(state);
@@ -13264,6 +13490,7 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 settings_button(c, "Scegli tema…", Msg::ThemeChoose),
                 settings_button(c, "Importa…", Msg::ThemeImport),
                 settings_button(c, "Esporta…", Msg::ThemeExport),
+                settings_button(c, "Modifica tema…", Msg::ThemeEditorOpen),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
@@ -13326,6 +13553,18 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            text("Function List").size(12).color(c.text_dim),
+            FUNCTION_LIST_KINDS
+                .iter()
+                .fold(column![].spacing(4), |rows, kind| {
+                    let hidden = settings.hidden_kinds().get(*kind).copied().unwrap_or(false);
+                    rows.push(dynamic_button(
+                        c,
+                        &format!("{} Mostra {}", if hidden { "○" } else { "●" }, kind),
+                        Msg::FunctionListToggleKind((*kind).to_string()),
+                    ))
+                }),
             text(format!("File: {}", settings.path().display()))
                 .size(11)
                 .color(c.text_dim),

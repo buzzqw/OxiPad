@@ -3878,6 +3878,55 @@ fn lsp_rename_matches_canonical_path() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// I tipi nascosti nella Function List spariscono dall'outline
+/// (e la cache si invalida cambiando impostazione).
+#[test]
+fn function_list_hidden_kinds_filter_outline() {
+    isolate_network();
+    let env = Env::new("function-list-filtri");
+    let (mut state, _rt) = fresh(&env, 1506, Doc::Tex);
+    set_text(
+        &mut state,
+        "\\documentclass{article}\n\\begin{document}\n\\section{Uno}\n\\subsection{Due}\n\\end{document}\n",
+    );
+    state.refresh_outline();
+    let tab = state.active().unwrap();
+    let kinds = |state: &State| -> Vec<String> {
+        state
+            .outline_cache
+            .get(&tab)
+            .map(|cache| cache.items.iter().map(|item| item.kind.clone()).collect())
+            .unwrap_or_default()
+    };
+    assert_eq!(kinds(&state), ["section", "subsection"]);
+    assert!(state.settings.toggle_hidden_kind("section"));
+    state.outline_cache.clear();
+    state.refresh_outline();
+    assert_eq!(kinds(&state), ["subsection"]);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// L'editor temi salva una copia personalizzata e l'attiva.
+#[test]
+fn theme_editor_saves_custom_copy_and_applies() {
+    isolate_network();
+    let env = Env::new("tema-editor");
+    let (mut state, _rt) = fresh(&env, 1507, Doc::Tex);
+    let _ = update(&mut state, Msg::ThemeEditorOpen);
+    assert!(state.th_editor_open, "editor temi non aperto");
+    let _ = update(&mut state, Msg::ThemeEditorInput(0, "#102030".to_string()));
+    let _ = update(&mut state, Msg::ThemeEditorSave);
+    assert!(!state.th_editor_open, "editor non chiuso: {}", state.status);
+    assert!(
+        state.settings.theme_name().contains("(copia)"),
+        "attivo: {}",
+        state.settings.theme_name()
+    );
+    let palette = theme_palette(&state.settings);
+    assert_eq!(palette.background, iced::Color::from_rgb8(0x10, 0x20, 0x30));
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// Un tema importato da JSON entra nella lista, viene persistito e
 /// la sua palette si applica all'editor.
 #[test]
