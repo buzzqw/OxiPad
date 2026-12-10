@@ -78,7 +78,7 @@
 - [x] Scrivere la sessione con `oxi-session` (tab, cursore, layout) in formato nuovo.
 - [x] Importatore 2.x una tantum con backup e test di non-perdita.
 - [x] Minimap: canvas laterale campionata, toggle persistito in `editor/show_minimap`.
-- [x] Word wrap: indice, rendering, click, selezione, highlight e navigazione verticale per righe visuali. Resta il wrap a parole invece di colonne fisse.
+- [x] Word wrap: indice, rendering, click, selezione, highlight, navigazione verticale e wrap a parole (lo spazio di fine riga resta visibile).
 - [x] Profili build: selezione `latexmk`/`pdflatex` persistita in TOML (`build/engine`) e usata dal pannello Build.
 - [x] Menu: tema chiaro/scuro, hover evidenziato, bordi e separatori; resta margine di rifinitura estetica.
 

@@ -401,3 +401,15 @@ fn word_wrap_selection_is_split_per_visual_row() {
     assert_eq!(editor.selection_columns_for_row(0, 1), Some((4, 8)));
     assert_eq!(editor.selection_columns_for_row(0, 2), None);
 }
+
+#[test]
+fn word_wrap_breaks_on_spaces_instead_of_inside_words() {
+    let mut editor = Editor::from_text("aaa bbb ccc\n");
+    editor.set_viewport(10, 5);
+    editor.set_word_wrap(true);
+    assert_eq!(editor.visual_row_start(0, 0), 0);
+    assert_eq!(editor.visual_row_start(0, 1), 4);
+    assert_eq!(editor.visual_row_start(0, 2), 8);
+    assert_eq!(editor.visual_row_end(0, 0), 4);
+    assert_eq!(editor.visible_segment_for_row(0, 0, 0, 6), "aaa ");
+}

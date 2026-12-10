@@ -167,6 +167,7 @@ pub struct Editor {
     word_wrap: bool,
     wrap_width: Cell<usize>,
     wrap_prefix: RefCell<Vec<u64>>,
+    wrap_row_starts: RefCell<Vec<usize>>,
     wrap_dirty: Cell<bool>,
     wheel_rest: f32,
     /// `(righe, colonne)` interamente visibili; aggiornato dal widget.
@@ -211,6 +212,7 @@ impl Editor {
             word_wrap: false,
             wrap_width: Cell::new(0),
             wrap_prefix: RefCell::new(Vec::new()),
+            wrap_row_starts: RefCell::new(Vec::new()),
             wrap_dirty: Cell::new(true),
             wheel_rest: 0.0,
             viewport: Cell::new((DEFAULT_ROWS, DEFAULT_COLUMNS)),
@@ -396,13 +398,72 @@ impl Editor {
         }
     }
 
+    /// Prima colonna di visualizzazione della riga visuale `row`.
+    pub fn visual_row_start(&self, line: u64, row: u64) -> u64 {
+        if !self.word_wrap {
+            return row * self.wrap_width.get().max(1) as u64;
+        }
+        self.ensure_wrap_index();
+        let line = self.clamp_line(line);
+        let prefix = self.wrap_prefix.borrow();
+        let starts = self.wrap_row_starts.borrow();
+        let first = prefix.get(line).copied().unwrap_or(0) as usize;
+        let next = prefix
+            .get(line + 1)
+            .copied()
+            .unwrap_or_else(|| *prefix.last().unwrap_or(&0)) as usize;
+        let index = first + row as usize;
+        if index >= next {
+            return self.display_column(line, self.line_end(line)) as u64 + 1;
+        }
+        starts.get(index).copied().unwrap_or(0) as u64
+    }
+
+    /// Prima colonna non inclusa della riga visuale `row`.
+    pub fn visual_row_end(&self, line: u64, row: u64) -> u64 {
+        if !self.word_wrap {
+            return self.visual_row_start(line, row) + self.wrap_width.get().max(1) as u64;
+        }
+        self.ensure_wrap_index();
+        let line = self.clamp_line(line);
+        let prefix = self.wrap_prefix.borrow();
+        let starts = self.wrap_row_starts.borrow();
+        let first = prefix.get(line).copied().unwrap_or(0) as usize;
+        let next = prefix
+            .get(line + 1)
+            .copied()
+            .unwrap_or_else(|| *prefix.last().unwrap_or(&0)) as usize;
+        let index = first + row as usize;
+        if index >= next {
+            return self.display_column(line, self.line_end(line)) as u64 + 1;
+        }
+        if index + 1 < next {
+            starts.get(index + 1).copied().unwrap_or(0) as u64
+        } else {
+            self.display_column(line, self.line_end(line)) as u64 + 1
+        }
+    }
+
     /// Riga visuale interna del byte `byte` nella sua riga logica.
     pub fn visual_row_within_line(&self, line: usize, byte: usize) -> u64 {
-        let width = self.wrap_width.get();
-        if !self.word_wrap || width == 0 {
+        if !self.word_wrap || self.wrap_width.get() == 0 {
             return 0;
         }
-        (self.display_column(line, byte) as u64) / width as u64
+        self.ensure_wrap_index();
+        let column = self.display_column(line, byte);
+        let prefix = self.wrap_prefix.borrow();
+        let starts = self.wrap_row_starts.borrow();
+        let first = prefix.get(line).copied().unwrap_or(0) as usize;
+        let next = prefix
+            .get(line + 1)
+            .copied()
+            .unwrap_or_else(|| *prefix.last().unwrap_or(&0)) as usize;
+        let slice = &starts[first..next];
+        let row = match slice.binary_search(&column) {
+            Ok(index) => index,
+            Err(index) => index.saturating_sub(1),
+        };
+        row as u64
     }
 
     fn ensure_wrap_index(&self) {
@@ -411,17 +472,46 @@ impl Editor {
         }
         let width = self.wrap_width.get().max(1);
         let mut prefix = Vec::with_capacity(self.line_starts.len() + 1);
+        let mut row_starts = Vec::new();
         prefix.push(0);
         let mut total = 0_u64;
         for line in 0..self.line_starts.len() {
-            let end = self.line_end(line);
-            let columns = self.display_column(line, end) as u64;
-            let rows = ((columns + width as u64) / width as u64).max(1);
-            total += rows;
+            let starts = self.word_wrap_starts(line, width);
+            total += starts.len() as u64;
             prefix.push(total);
+            row_starts.extend(starts);
         }
         *self.wrap_prefix.borrow_mut() = prefix;
+        *self.wrap_row_starts.borrow_mut() = row_starts;
         self.wrap_dirty.set(false);
+    }
+
+    /// Colonne di inizio delle righe visuali di una riga logica.
+    fn word_wrap_starts(&self, line: usize, width: usize) -> Vec<usize> {
+        let mut starts = vec![0];
+        let mut column = 0_usize;
+        let mut row_start = 0_usize;
+        let mut last_space: Option<usize> = None;
+        for c in self.line_text(line as u64).chars() {
+            let next = self.advance(column, c);
+            if c == ' ' || c == '\t' {
+                last_space = Some(next);
+            }
+            if next.saturating_sub(row_start) > width {
+                if let Some(space) = last_space
+                    && space > row_start
+                {
+                    starts.push(space);
+                    row_start = space;
+                } else {
+                    starts.push(column);
+                    row_start = column;
+                }
+                last_space = None;
+            }
+            column = next;
+        }
+        starts
     }
 
     /// Riga (0-based) e colonna UTF-16 del cursore, per LSP.
@@ -718,11 +808,10 @@ impl Editor {
         let head = self.selection.head.0 as usize;
         let line = self.line_of(head);
         if self.word_wrap {
-            let width = self.wrap_width.get().max(1);
             let row_in_line = self.visual_row_within_line(line, head);
             let row_column = self
                 .display_column(line, head)
-                .saturating_sub(row_in_line as usize * width);
+                .saturating_sub(self.visual_row_start(line as u64, row_in_line) as usize);
             let goal = self.goal_column.unwrap_or(row_column);
             self.goal_column = Some(goal);
             let current = self.visual_row_for_line(line as u64) + row_in_line;
@@ -931,8 +1020,7 @@ impl Editor {
 
     /// Byte più vicino alla colonna `column` dentro una riga visuale.
     fn byte_at_visual_row_column(&self, line: usize, row: u64, column: usize) -> usize {
-        let width = self.wrap_width.get().max(1);
-        let target = (row as usize * width).saturating_add(column);
+        let target = self.visual_row_start(line as u64, row) as usize + column;
         self.byte_at_column(line, target)
     }
 
@@ -1003,9 +1091,8 @@ impl Editor {
         left: usize,
         columns: usize,
     ) -> String {
-        let width = self.wrap_width.get().max(1);
-        let row_start = row as usize * width;
-        let row_end = row_start + width;
+        let row_start = self.visual_row_start(line, row) as usize;
+        let row_end = self.visual_row_end(line, row) as usize;
         let start = left.max(row_start);
         let end = left.saturating_add(columns).min(row_end);
         self.visible_segment_abs(line, start, end)
@@ -1060,9 +1147,8 @@ impl Editor {
         columns: usize,
         spans: &[HighlightSpan],
     ) -> Vec<StyledRun> {
-        let width = self.wrap_width.get().max(1);
-        let row_start = row as usize * width;
-        let row_end = row_start + width;
+        let row_start = self.visual_row_start(line, row) as usize;
+        let row_end = self.visual_row_end(line, row) as usize;
         let left = left.max(row_start);
         let right = left.saturating_add(columns).min(row_end);
         self.styled_runs_abs(line, left, right, spans)
@@ -1162,9 +1248,8 @@ impl Editor {
     /// Selezione limitata a una singola riga visuale in modalità wrap.
     pub fn selection_columns_for_row(&self, line: u64, row: u64) -> Option<(u64, u64)> {
         let (first, last) = self.selection_columns(line)?;
-        let width = self.wrap_width.get().max(1) as u64;
-        let row_start = row * width;
-        let row_end = row_start + width;
+        let row_start = self.visual_row_start(line, row);
+        let row_end = self.visual_row_end(line, row);
         let first = first.max(row_start);
         let last = last.min(row_end);
         (last > first).then_some((first, last))

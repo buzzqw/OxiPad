@@ -1,7 +1,7 @@
 # Refactoring righe visuali (word wrap)
 
-> Stato: implementati indice, rendering, click, selezione, highlight e navigazione verticale.
-> Resta: wrap a parole invece di colonne fisse.
+> Stato: implementati indice, rendering, click, selezione, highlight, navigazione verticale e wrap a parole.
+> Resta: nascondere lo spazio di fine riga al break e rifiniture.
 
 ## Obiettivo
 

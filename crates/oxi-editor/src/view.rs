@@ -421,8 +421,7 @@ impl canvas::Program<Message> for Program<'_> {
                         palette.selection,
                     );
                 }
-                let start_column =
-                    (left as usize).max(row_in_line as usize * editor.wrap_width()) as u64;
+                let start_column = left.max(editor.visual_row_start(line, row_in_line));
                 #[cfg(feature = "highlight")]
                 let drawn = if let Some(spans) =
                     highlighted.get((line.saturating_sub(first_highlighted_line)) as usize)
