@@ -305,6 +305,7 @@ struct Before {
     auto_indent: bool,
     auto_indent_paste: bool,
     auto_close: bool,
+    spell_check: bool,
     read_only: bool,
 }
 
@@ -330,6 +331,7 @@ impl Before {
             auto_indent: state.settings.auto_indent(),
             auto_indent_paste: state.settings.auto_indent_paste(),
             auto_close: state.settings.auto_close(),
+            spell_check: state.settings.spell_check(),
             read_only: state.active_editor().is_some_and(Editor::is_read_only),
         }
     }
@@ -451,6 +453,9 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
         Action::DiffSaved => {
             set_text(state, "% modifica\n");
         }
+        Action::ExportAs => {
+            SAVE_REPLY.with(|r| *r.borrow_mut() = Some(env.file("esportato.txt")));
+        }
         Action::DeleteSelection => {
             set_text(state, "abc");
             select(state, 0, 1);
@@ -494,6 +499,17 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
         Action::RemoveErrors => {
             state.build_output = "errore\n".to_string();
         }
+        Action::ToggleSpellCheck | Action::SpellReview => {
+            set_text(state, "qwertyuiop ciao\n");
+            select_all(state);
+        }
+        Action::GotoMatch => {
+            set_text(state, "a(b)c");
+            select(state, 1, 1);
+        }
+        Action::FindOpenDocuments => {
+            state.find_query.clear();
+        }
         Action::SetEncoding(choice) => {
             let sample = match choice {
                 menu::EncodingChoice::Latin1 => "Ciao è",
@@ -527,8 +543,24 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             set_text(state, "ciao MONDO bello");
             select_all(state);
         }
-        Action::ToggleComment => {
+        Action::ToggleComment | Action::CommentLines => {
             set_text(state, "uno\ndue");
+            select_all(state);
+        }
+        Action::UncommentLines => {
+            set_text(state, "% uno\n% due");
+            select_all(state);
+        }
+        Action::AlignTable | Action::ConvertTableMarkdown | Action::ConvertTableLatex => {
+            set_text(state, "a | b\n1 | 2\n");
+            select_all(state);
+        }
+        Action::ColumnEditor => {
+            set_text(state, "ab\ncd\n");
+            select_all(state);
+        }
+        Action::WrapLines => {
+            set_text(state, "uno due tre quattro cinque sei sette otto\n");
             select_all(state);
         }
         Action::Wrap(..)
@@ -1086,6 +1118,17 @@ fn check(
             ensure!(title.contains("Confronto"), "{title}");
             ensure!(body.contains("modifica"), "diff vuoto: {body}");
         }
+        Action::GeneratePdf => {
+            ensure!(!state.build_running, "build ancora in corso");
+            ensure!(env.file("doc.pdf").is_file(), "PDF non generato");
+        }
+        Action::PrintPreview => {
+            ensure!(state.panels.right_open, "anteprima non aperta");
+        }
+        Action::ExportAs => {
+            let exported = fs::read_to_string(env.file("esportato.txt")).unwrap_or_default();
+            ensure!(exported == TEX, "contenuto esportato diverso");
+        }
         Action::FileProperties => {
             let (title, body) = state.info.clone().ok_or("nessuna proprietà")?;
             ensure!(title.contains("Proprietà"), "{title}");
@@ -1192,7 +1235,69 @@ fn check(
             };
             ensure!(now == expected, "ottenuto {now:?}");
         }
-        Action::ToggleComment => ensure!(now == "% uno\n% due", "ottenuto {now:?}"),
+        Action::ToggleComment | Action::CommentLines => {
+            ensure!(now == "% uno\n% due", "ottenuto {now:?}")
+        }
+        Action::UncommentLines => {
+            ensure!(now == "uno\ndue", "ottenuto {now:?}");
+            ensure!(
+                undo_once(state) == "% uno\n% due",
+                "non annullabile in un passo"
+            );
+        }
+        Action::AlignTable => {
+            ensure!(now.contains("| a | b |"), "{now:?}");
+            ensure!(now.contains("| 1 | 2 |"), "{now:?}");
+            ensure!(
+                undo_once(state) == "a | b\n1 | 2\n",
+                "non annullabile in un passo"
+            );
+        }
+        Action::ConvertTableMarkdown => {
+            ensure!(now.starts_with("| a | b |"), "{now:?}");
+            ensure!(now.contains("| --- | --- |"), "{now:?}");
+            ensure!(
+                undo_once(state) == "a | b\n1 | 2\n",
+                "non annullabile in un passo"
+            );
+        }
+        Action::ConvertTableLatex => {
+            ensure!(now.contains("\\begin{tabularx}"), "{now:?}");
+            ensure!(now.contains("a & b \\\\"), "{now:?}");
+            ensure!(
+                undo_once(state) == "a | b\n1 | 2\n",
+                "non annullabile in un passo"
+            );
+        }
+        Action::ColumnEditor => {
+            ensure!(state.prompt.is_some(), "editor colonne non aperto");
+            let _ = update(state, Msg::PromptInput("2,X".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            let now = text(state);
+            ensure!(now == "aXb\ncXd\n", "colonne: {now:?}");
+            ensure!(
+                undo_once(state) == "ab\ncd\n",
+                "non annullabile in un passo"
+            );
+        }
+        Action::WrapLines => {
+            ensure!(state.prompt.is_some(), "richiesta larghezza non aperta");
+            let _ = update(state, Msg::PromptInput("20".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            let now = text(state);
+            ensure!(
+                now.lines().all(|line| line.chars().count() <= 20),
+                "{now:?}"
+            );
+            ensure!(
+                now != "uno due tre quattro cinque sei sette otto\n",
+                "testo non spezzato"
+            );
+            ensure!(
+                undo_once(state) == "uno due tre quattro cinque sei sette otto\n",
+                "non annullabile in un passo"
+            );
+        }
         Action::InsertDateTime => {
             let added = &now[before.text.len()..];
             let ok = added.len() == 16
@@ -1534,6 +1639,44 @@ fn check(
             };
             ensure!(ok, "salvataggio {:?}: {:02x?}", choice, bytes);
         }
+        Action::ToggleSpellCheck => {
+            ensure!(
+                state.settings.spell_check() != before.spell_check,
+                "ortografia invariata"
+            );
+            if state.settings.spell_check() {
+                let (_, body) = state.info.clone().ok_or("nessun risultato ortografico")?;
+                ensure!(body.contains("qwertyuiop"), "{body}");
+            }
+        }
+        Action::SpellReview => {
+            let (_, body) = state.info.clone().ok_or("nessun risultato ortografico")?;
+            ensure!(body.contains("qwertyuiop"), "{body}");
+        }
+        Action::SetDictionary(code) => {
+            ensure!(
+                state.settings.dictionary_language() == *code,
+                "lingua non impostata"
+            );
+        }
+        Action::FindOpenDocuments => {
+            ensure!(state.prompt.is_some(), "ricerca nei documenti non aperta");
+            let _ = update(state, Msg::PromptInput("foo".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            let (_, body) = state.info.clone().ok_or("nessun risultato")?;
+            ensure!(body.contains("doc.tex"), "{body}");
+            ensure!(body.contains("occorrenze"), "{body}");
+        }
+        Action::GotoMatch => {
+            let line = state.active_editor().unwrap().cursor_position();
+            ensure!(line.0 == 0 && line.1 == 3, "parentesi: {line:?}");
+        }
+        Action::TogglePlainTextMode => {
+            ensure!(
+                state.active_editor().unwrap().highlight_mode() == HighlightMode::Plain,
+                "testo semplice non attivo"
+            );
+        }
         Action::SetIndentTabs(use_tabs) => {
             ensure!(
                 state.settings.use_tabs() == *use_tabs,
@@ -1694,9 +1837,12 @@ fn doc_for(menu: &str, action: &Action) -> Doc {
 /// Programma esterno richiesto dalla voce, se manca sulla macchina.
 fn missing_tool(action: &Action) -> Option<&'static str> {
     let needed: &[&'static str] = match action {
-        Action::Build | Action::Preview => &["latexmk"],
+        Action::Build | Action::Preview | Action::GeneratePdf | Action::PrintPreview => {
+            &["latexmk"]
+        }
         Action::SyncTexForward => &["latexmk", "synctex"],
         Action::LspDiagnostics | Action::LspComplete | Action::LspHover => &["texlab"],
+        Action::ToggleSpellCheck | Action::SpellReview => &["hunspell"],
         Action::Plugin(plugin, command) => match (plugin.as_str(), command.as_str()) {
             ("oxipad.git", _) => &["git"],
             ("oxipad.formatter", "rustfmt") => &["rustfmt"],
@@ -2054,7 +2200,7 @@ fn dropped_files_open() {
 
 /// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
 /// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
-const PARITY_OK_MIN: usize = 338;
+const PARITY_OK_MIN: usize = 355;
 
 fn notepadpq_leaves() -> Vec<String> {
     fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {

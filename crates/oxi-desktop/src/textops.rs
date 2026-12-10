@@ -705,6 +705,88 @@ pub fn toggle_checklist(text: &str, sel: (usize, usize)) -> Option<Edit> {
     })
 }
 
+/// Commenta (o decommenta) esplicitamente le righe selezionate, come
+/// `core.text_tools.comment_lines`: prefisso dopo il rientro, spazio incluso,
+/// righe vuote lasciate intatte.
+#[must_use]
+pub fn comment_lines(
+    text: &str,
+    sel: (usize, usize),
+    prefix: &str,
+    uncomment: bool,
+) -> Option<Edit> {
+    let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
+    let (start, end) = line_block(text, a, b);
+    let block = &text[start..end];
+    let mut changed = false;
+    let replaced = split_lines(block)
+        .into_iter()
+        .map(|line| {
+            let stripped = line.trim_start();
+            let indent = &line[..line.len() - stripped.len()];
+            if uncomment {
+                if let Some(rest) = stripped.strip_prefix(prefix) {
+                    changed = true;
+                    format!("{indent}{}", rest.strip_prefix(' ').unwrap_or(rest))
+                } else {
+                    line.to_string()
+                }
+            } else if stripped.is_empty() {
+                line.to_string()
+            } else {
+                changed = true;
+                format!("{indent}{prefix} {stripped}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(eol_of(text));
+    changed.then_some(Edit {
+        start,
+        end,
+        text: replaced,
+        selection: (start, start),
+    })
+}
+
+/// Inserisce `inserted` alla colonna `column` (1-based, in caratteri) di ogni
+/// riga del blocco selezionato (o della riga del cursore). Righe più corte
+/// vengono riempite con spazi.
+#[must_use]
+pub fn column_insert(
+    text: &str,
+    sel: (usize, usize),
+    column: usize,
+    inserted: &str,
+) -> Option<Edit> {
+    let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
+    let (start, end) = line_block(text, a, b);
+    let block = &text[start..end];
+    let target = column.max(1) - 1;
+    let mut changed = false;
+    let replaced = split_lines(block)
+        .into_iter()
+        .map(|line| {
+            let mut chars: Vec<char> = line.chars().collect();
+            while chars.len() < target {
+                chars.push(' ');
+            }
+            let at = target.min(chars.len());
+            let mut out: String = chars[..at].iter().collect();
+            out.push_str(inserted);
+            out.extend(chars[at..].iter());
+            changed = true;
+            out
+        })
+        .collect::<Vec<_>>()
+        .join(eol_of(text));
+    changed.then_some(Edit {
+        start,
+        end,
+        text: replaced,
+        selection: (start, start),
+    })
+}
+
 /// `_insert_magic_comment`: riga in cima al file (con a capo), cursore
 /// spostato di conseguenza.
 #[must_use]

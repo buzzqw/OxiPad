@@ -24,9 +24,9 @@ File › Restore As › Recent Files	manca
 File › Properties	ok	File › Proprietà
 File › Page Setup	manca	
 File › Print...	manca	
-File › Print Preview	manca	
-File › Generate PDF	manca	
-File › Export as…	manca	
+File › Print Preview	ok	File › Anteprima di stampa
+File › Generate PDF	ok	File › Genera PDF
+File › Export as…	ok	File › Esporta come…
 File › Close	ok	File › Chiudi
 File › Close Others	ok	File › Chiudi gli altri
 File › Close All	ok	File › Chiudi tutti
@@ -51,21 +51,21 @@ Text › Italic	ok	Testo › Corsivo
 Text › Strikethrough	ok	Testo › Barrato
 Text › Wrap in Environment...	ok	Testo › Avvolgi in ambiente…
 Text › Toggle Comment	ok	Modifica › Commenta/decommenta
-Text › Comment Line(s)	manca	
-Text › Uncomment Line(s)	manca	
-Text › Align Table	manca	
-Text › Convert to table › Markdown	manca	
-Text › Convert to table › LaTeX tabularx	manca	
+Text › Comment Line(s)	ok	Testo › Commenta righe
+Text › Uncomment Line(s)	ok	Testo › Decommenta righe
+Text › Align Table	ok	Testo › Allinea tabella
+Text › Convert to table › Markdown	ok	Testo › Converti in tabella › Markdown
+Text › Convert to table › LaTeX tabularx	ok	Testo › Converti in tabella › LaTeX tabularx
 Text › Increase Indent	ok	Modifica › Aumenta rientro
 Text › Decrease Indent	ok	Modifica › Riduci rientro
 Text › Smart Indent	manca	
 Text › Trim Trailing Whitespace	ok	Testo › Rimuovi spazi finali
 Text › Convert Tabs to Spaces	ok	Testo › Tabulazioni → spazi
 Text › Convert Spaces to Tabs	ok	Testo › Spazi → tabulazioni (rientro)
-Text › Column Editor…	manca	
+Text › Column Editor…	ok	Testo › Editor a colonne…
 Text › Join Lines	ok	Modifica › Unisci righe
 Text › Insert Line Break	ok	Testo › Inserisci a capo
-Text › Wrap Lines/Block	manca	
+Text › Wrap Lines/Block	ok	Testo › A capo righe/blocco…
 Text › UPPERCASE	ok	Testo › MAIUSCOLO
 Text › lowercase	ok	Testo › minuscolo
 Text › Title Case	ok	Testo › Iniziali Maiuscole
@@ -93,9 +93,9 @@ Search › Find Next	ok	Cerca › Trova successivo
 Search › Find Previous	ok	Cerca › Trova precedente
 Search › Replace...	ok	Cerca › Sostituisci…
 Search › Find  Replace in Directory...	ok	Cerca › Sostituisci nei file…
-Search › Find  Replace in Open Documents	manca	
+Search › Find  Replace in Open Documents	ok	Cerca › Cerca nei documenti aperti…
 Search › Go to Line...	ok	Cerca › Vai alla riga…
-Search › Go to Match (bracket/environment)	manca	
+Search › Go to Match (bracket/environment)	ok	Cerca › Vai a parentesi/ambiente corrispondente
 Search › Toggle Bookmark	ok	Cerca › Attiva/disattiva segnalibro
 Search › Next Bookmark	ok	Cerca › Segnalibro successivo
 Search › Previous Bookmark	ok	Cerca › Segnalibro precedente
@@ -131,23 +131,23 @@ View › Split View › Close Split View	manca
 View › Split View › Close Panel	manca	
 View › Focus Mode (Distraction-Free)	manca	
 View › Typewriter Mode (centered line)	manca	
-View › Plain Text Mode	manca	
+View › Plain Text Mode	ok	Visualizza › Testo semplice (senza sintassi)
 View › Git Changes in Margin (gutter)	manca	
 View › Git Blame Inline (author per line)	manca	
 Document › Word Wrap	ok	Visualizza › A capo automatico
 Document › Auto Indent	ok	Documento › Rientro automatico
 Document › Auto-indent on Paste	ok	Documento › Auto-indenta su incolla
 Document › Auto-close Brackets/Quotes	ok	Documento › Chiusura automatica parentesi/virgolette
-Document › Spell Check	manca	
-Document › Spelling Review...	manca	
+Document › Spell Check	ok	Documento › Controllo ortografico
+Document › Spelling Review...	ok	Documento › Revisione ortografica…
 Document › Smart typography	manca	
 Document › Paragraph focus	manca	
-Document › Dictionary Language › Italiano	manca	
-Document › Dictionary Language › English	manca	
-Document › Dictionary Language › Deutsch	manca	
-Document › Dictionary Language › Français	manca	
-Document › Dictionary Language › Español	manca	
-Document › Dictionary Language › Polski	manca	
+Document › Dictionary Language › Italiano	ok	Documento › Lingua dizionario › Italiano
+Document › Dictionary Language › English	ok	Documento › Lingua dizionario › English
+Document › Dictionary Language › Deutsch	non-applicabile	dizionario hunspell non installato
+Document › Dictionary Language › Français	non-applicabile	dizionario hunspell non installato
+Document › Dictionary Language › Español	non-applicabile	dizionario hunspell non installato
+Document › Dictionary Language › Polski	non-applicabile	dizionario hunspell non installato
 Document › Indent Type › Tab size (Tab)	ok	Documento › Tipo di rientro › Tab size (Tab)
 Document › Indent Type › Use spaces instead of tabs	ok	Documento › Tipo di rientro › Usa spazi invece di tab
 Document › Indent Width	ok	Documento › Tipo di rientro › Larghezza rientro…

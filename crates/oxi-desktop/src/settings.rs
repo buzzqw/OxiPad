@@ -195,6 +195,31 @@ impl AppSettings {
         self.set("editor/auto_indent", SettingValue::Bool(value))
     }
 
+    pub fn spell_check(&self) -> bool {
+        self.file.get_bool("spellcheck/enabled").unwrap_or(false)
+    }
+
+    pub fn toggle_spell_check(&mut self) -> bool {
+        let value = !self.spell_check();
+        self.set("spellcheck/enabled", SettingValue::Bool(value))
+    }
+
+    pub fn dictionary_language(&self) -> String {
+        self.file
+            .get_str("spellcheck/language")
+            .unwrap_or_else(|| "it".to_string())
+    }
+
+    pub fn set_dictionary_language(&mut self, language: &str) -> bool {
+        if language == self.dictionary_language() {
+            return false;
+        }
+        self.set(
+            "spellcheck/language",
+            SettingValue::String(language.to_string()),
+        )
+    }
+
     pub fn use_tabs(&self) -> bool {
         self.file.get_bool("editor/use_tabs").unwrap_or(false)
     }

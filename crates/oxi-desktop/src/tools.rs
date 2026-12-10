@@ -551,6 +551,288 @@ pub fn markdown_toc(text: &str, cursor: usize) -> crate::textops::Edit {
     }
 }
 
+/// Allinea le colonne di una tabella Markdown (`|`), LaTeX (`&`) o a tab.
+#[must_use]
+pub fn align_table(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let separator = if lines.iter().any(|line| line.contains('|')) {
+        '|'
+    } else if lines.iter().any(|line| line.contains('&')) {
+        '&'
+    } else if lines.iter().any(|line| line.contains('\t')) {
+        '\t'
+    } else {
+        return None;
+    };
+    let mut rows: Vec<Option<(Vec<String>, bool)>> = Vec::new();
+    let mut widths: Vec<usize> = Vec::new();
+    for line in &lines {
+        let trimmed = line.trim();
+        let data = match separator {
+            '|' => {
+                if !trimmed.contains('|') {
+                    rows.push(None);
+                    continue;
+                }
+                let inner = trimmed.trim_start_matches('|').trim_end_matches('|');
+                inner
+                    .split('|')
+                    .map(|cell| cell.trim().to_string())
+                    .collect::<Vec<_>>()
+            }
+            '&' => {
+                if !trimmed.contains('&') {
+                    // Comandi come \hline passano intatti.
+                    rows.push(None);
+                    continue;
+                }
+                let suffix = trimmed.ends_with("\\\\");
+                let body = trimmed.trim_end_matches('\\').trim_end();
+                let cells = body
+                    .split('&')
+                    .map(|cell| cell.trim().to_string())
+                    .collect::<Vec<_>>();
+                rows.push(Some((cells.clone(), suffix)));
+                for (index, cell) in cells.iter().enumerate() {
+                    let width = cell.chars().count();
+                    if widths.len() <= index {
+                        widths.push(width);
+                    } else {
+                        widths[index] = widths[index].max(width);
+                    }
+                }
+                continue;
+            }
+            _ => {
+                if !trimmed.contains('\t') {
+                    rows.push(None);
+                    continue;
+                }
+                trimmed.split('\t').map(str::to_string).collect::<Vec<_>>()
+            }
+        };
+        for (index, cell) in data.iter().enumerate() {
+            let width = cell.chars().count();
+            if widths.len() <= index {
+                widths.push(width);
+            } else {
+                widths[index] = widths[index].max(width);
+            }
+        }
+        rows.push(Some((data, false)));
+    }
+    if widths.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(rows.len());
+    for (row, original) in rows.into_iter().zip(lines.iter()) {
+        let Some((cells, latex_suffix)) = row else {
+            out.push((*original).to_string());
+            continue;
+        };
+        let is_markdown_separator = cells
+            .iter()
+            .all(|cell| cell.chars().all(|c| matches!(c, '-' | ':')));
+        let padded = cells
+            .iter()
+            .enumerate()
+            .map(|(index, cell)| {
+                if is_markdown_separator {
+                    "---".to_string()
+                } else {
+                    let width = widths.get(index).copied().unwrap_or(0);
+                    format!("{cell:<width$}")
+                }
+            })
+            .collect::<Vec<_>>();
+        let line = match separator {
+            '|' => format!("| {} |", padded.join(" | ")),
+            '&' => {
+                let body = padded.join(" & ");
+                if latex_suffix {
+                    format!("{body} \\\\")
+                } else {
+                    body
+                }
+            }
+            _ => padded.join("\t"),
+        };
+        out.push(line);
+    }
+    Some(out.join("\n"))
+}
+
+fn table_rows(text: &str) -> Option<Vec<Vec<String>>> {
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
+            continue;
+        }
+        let cells: Vec<String> = if trimmed.contains('|') {
+            trimmed
+                .trim_start_matches('|')
+                .trim_end_matches('|')
+                .split('|')
+                .map(|cell| cell.trim().to_string())
+                .collect()
+        } else if trimmed.contains('\t') {
+            trimmed
+                .split('\t')
+                .map(|cell| cell.trim().to_string())
+                .collect()
+        } else if trimmed.contains('&') {
+            trimmed
+                .trim_end_matches("\\\\")
+                .trim()
+                .split('&')
+                .map(|cell| cell.trim().to_string())
+                .collect()
+        } else if trimmed.contains(',') {
+            trimmed
+                .split(',')
+                .map(|cell| cell.trim().to_string())
+                .collect()
+        } else {
+            continue;
+        };
+        if cells.len() >= 2 {
+            rows.push(cells);
+        }
+    }
+    (!rows.is_empty()).then_some(rows)
+}
+
+/// Converte una tabella ASCII/Markdown/CSV in una tabella Markdown.
+#[must_use]
+pub fn table_to_markdown(text: &str) -> Option<String> {
+    let rows = table_rows(text)?;
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let mut out = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        let mut cells = row.clone();
+        cells.resize(columns, String::new());
+        out.push(format!("| {} |", cells.join(" | ")));
+        if index == 0 {
+            out.push(format!("| {} |", vec!["---"; columns].join(" | ")));
+        }
+    }
+    Some(out.join("\n"))
+}
+
+fn latex_escape(cell: &str) -> String {
+    let mut out = String::with_capacity(cell.len());
+    for c in cell.chars() {
+        match c {
+            '&' => out.push_str("\\&"),
+            '%' => out.push_str("\\%"),
+            '_' => out.push_str("\\_"),
+            '#' => out.push_str("\\#"),
+            '$' => out.push_str("\\$"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            '^' => out.push_str("\\^{}"),
+            '~' => out.push_str("\\textasciitilde{}"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Converte una tabella ASCII/Markdown/CSV in `tabularx`.
+#[must_use]
+pub fn table_to_latex(text: &str) -> Option<String> {
+    let rows = table_rows(text)?;
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let numeric = (0..columns).map(|index| {
+        if index == 0 {
+            return false;
+        }
+        let values = rows
+            .iter()
+            .skip(1)
+            .map(|row| row.get(index).map_or("", String::as_str).trim());
+        let mut seen = false;
+        for value in values {
+            if value.is_empty() {
+                continue;
+            }
+            seen = true;
+            if value.parse::<f64>().is_err() {
+                return false;
+            }
+        }
+        seen
+    });
+    let spec: String = numeric
+        .map(|is_numeric| if is_numeric { 'r' } else { 'l' })
+        .collect();
+    let mut out = vec![
+        format!("\\begin{{tabularx}}{{\\linewidth}}{{{spec}}}"),
+        "\\toprule".to_string(),
+    ];
+    for (index, row) in rows.iter().enumerate() {
+        let mut cells = row.clone();
+        cells.resize(columns, String::new());
+        out.push(
+            cells
+                .iter()
+                .map(|cell| latex_escape(cell))
+                .collect::<Vec<_>>()
+                .join(" & ")
+                + " \\\\",
+        );
+        if index == 0 {
+            out.push("\\midrule".to_string());
+        }
+    }
+    out.push("\\bottomrule".to_string());
+    out.push("\\end{tabularx}".to_string());
+    Some(out.join("\n"))
+}
+
+/// Spezza in righe di al massimo `width` colonne, preservando i paragrafi
+/// (righe vuote) e le parole.
+#[must_use]
+pub fn wrap_text(text: &str, width: usize) -> String {
+    let width = width.max(10);
+    let mut out: Vec<String> = Vec::new();
+    let mut paragraph: Vec<&str> = Vec::new();
+    let flush = |paragraph: &mut Vec<&str>, out: &mut Vec<String>| {
+        if paragraph.is_empty() {
+            return;
+        }
+        let mut line = String::new();
+        for word in paragraph.drain(..) {
+            if line.is_empty() {
+                line.push_str(word);
+            } else if line.chars().count() + 1 + word.chars().count() <= width {
+                line.push(' ');
+                line.push_str(word);
+            } else {
+                out.push(std::mem::take(&mut line));
+                line.push_str(word);
+            }
+        }
+        if !line.is_empty() {
+            out.push(line);
+        }
+    };
+    for line in text.split('\n') {
+        if line.trim().is_empty() {
+            flush(&mut paragraph, &mut out);
+            out.push(String::new());
+        } else {
+            paragraph.extend(line.split_whitespace());
+        }
+    }
+    flush(&mut paragraph, &mut out);
+    out.join("\n")
+}
+
 /// Testo segnaposto in italiano, come il generatore di NotePadPQ.
 #[must_use]
 pub fn lorem(paragraphs: usize) -> String {
@@ -626,5 +908,32 @@ mod tests {
         assert!(report.contains("2 corrispondenze"));
         assert!(report.contains("riga 1, colonna 1"));
         assert!(report.contains("riga 2, colonna 1"));
+    }
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+
+    #[test]
+    fn aligns_pipe_and_latex_tables() {
+        let md = align_table("a | b\n1 | 22").unwrap();
+        assert_eq!(md, "| a | b  |\n| 1 | 22 |");
+        let tex = align_table("a & b \\\\\n1 & 22 \\\\").unwrap();
+        assert_eq!(tex, "a & b  \\\\\n1 & 22 \\\\");
+    }
+
+    #[test]
+    fn converts_to_markdown_and_latex() {
+        let md = table_to_markdown("a\tb\n1\t2").unwrap();
+        assert_eq!(md, "| a | b |\n| --- | --- |\n| 1 | 2 |");
+        let tex = table_to_latex("a\tb\n1\t2").unwrap();
+        assert!(tex.contains("\\begin{tabularx}{\\linewidth}{lr}"), "{tex}");
+        assert!(tex.contains("a & b \\\\"), "{tex}");
+    }
+
+    #[test]
+    fn wraps_at_word_boundaries() {
+        assert_eq!(wrap_text("uno due tre quattro", 9), "uno due\ntre\nquattro");
     }
 }

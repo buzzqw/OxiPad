@@ -31,6 +31,9 @@ pub enum Action {
     DiffSaved,
     FileProperties,
     CloneDocument,
+    GeneratePdf,
+    PrintPreview,
+    ExportAs,
     Close,
     CloseOthers,
     CloseAll,
@@ -57,6 +60,13 @@ pub enum Action {
     Preferences,
     // Inserimenti LaTeX/Markdown
     Markup(Markup),
+    CommentLines,
+    UncommentLines,
+    AlignTable,
+    ConvertTableMarkdown,
+    ConvertTableLatex,
+    ColumnEditor,
+    WrapLines,
     WrapEnvironment,
     InsertLineBreak,
     Wrap(&'static str, &'static str),
@@ -91,6 +101,8 @@ pub enum Action {
     NextBookmark,
     PreviousBookmark,
     ClearBookmarks,
+    FindOpenDocuments,
+    GotoMatch,
     Palette,
     // Visualizza
     ToggleToolbar,
@@ -111,6 +123,7 @@ pub enum Action {
     ToggleRightPanel,
     CharacterPanel,
     GlobalLatexReferences,
+    TogglePlainTextMode,
     // Documento
     SetLanguage(HighlightMode),
     NextLanguage,
@@ -122,6 +135,9 @@ pub enum Action {
     SetEncoding(EncodingChoice),
     SetIndentTabs(bool),
     IndentWidth,
+    ToggleSpellCheck,
+    SpellReview,
+    SetDictionary(&'static str),
     ToggleBom,
     WordCount,
     WordFrequency,
@@ -549,6 +565,8 @@ pub struct Context {
     pub bom: bool,
     pub encoding: &'static str,
     pub use_tabs: bool,
+    pub spell_check: bool,
+    pub dictionary: String,
     pub build_engine: String,
     pub recent: Vec<PathBuf>,
     /// `(id, titolo, attivo, modificato)`.
@@ -834,6 +852,15 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
     .sep()
     .when(doc, "Proprietà", Action::FileProperties, "")
     .sep()
+    .when(doc, "Anteprima di stampa", Action::PrintPreview, "")
+    .when(
+        doc && ctx.mode == HighlightMode::Latex,
+        "Genera PDF",
+        Action::GeneratePdf,
+        "",
+    )
+    .when(doc, "Esporta come…", Action::ExportAs, "")
+    .sep()
     .push(
         "Chiudi",
         Action::Close,
@@ -1044,6 +1071,75 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
         markup("Barrato", Markup::Strike, "Ctrl+Shift+X"),
         Entry::Sep,
         Entry::Item {
+            label: "Commenta righe".to_string(),
+            action: Action::CommentLines,
+            shortcut: "",
+            check: None,
+            enabled: writable && comment_prefix(ctx.mode).is_some(),
+            icon: None,
+            radio: false,
+        },
+        Entry::Item {
+            label: "Decommenta righe".to_string(),
+            action: Action::UncommentLines,
+            shortcut: "",
+            check: None,
+            enabled: writable && comment_prefix(ctx.mode).is_some(),
+            icon: None,
+            radio: false,
+        },
+        Entry::Sep,
+        Entry::Item {
+            label: "Allinea tabella".to_string(),
+            action: Action::AlignTable,
+            shortcut: "Alt+T",
+            check: None,
+            enabled: writable,
+            icon: None,
+            radio: false,
+        },
+        Entry::Sub {
+            label: "Converti in tabella".to_string(),
+            items: vec![
+                Entry::Item {
+                    label: "Markdown".to_string(),
+                    action: Action::ConvertTableMarkdown,
+                    shortcut: "Ctrl+Alt+T",
+                    check: None,
+                    enabled: writable,
+                    icon: None,
+                    radio: false,
+                },
+                Entry::Item {
+                    label: "LaTeX tabularx".to_string(),
+                    action: Action::ConvertTableLatex,
+                    shortcut: "",
+                    check: None,
+                    enabled: writable,
+                    icon: None,
+                    radio: false,
+                },
+            ],
+        },
+        Entry::Item {
+            label: "Editor a colonne…".to_string(),
+            action: Action::ColumnEditor,
+            shortcut: "Alt+C",
+            check: None,
+            enabled: writable,
+            icon: None,
+            radio: false,
+        },
+        Entry::Item {
+            label: "A capo righe/blocco…".to_string(),
+            action: Action::WrapLines,
+            shortcut: "",
+            check: None,
+            enabled: writable,
+            icon: None,
+            radio: false,
+        },
+        Entry::Item {
             label: "Avvolgi in ambiente…".to_string(),
             action: Action::WrapEnvironment,
             shortcut: "Alt+E",
@@ -1170,6 +1266,12 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
         Action::ReplaceInFiles,
         "Ctrl+Shift+H",
     )
+    .when(
+        doc,
+        "Cerca nei documenti aperti…",
+        Action::FindOpenDocuments,
+        "",
+    )
     .sep()
     .push(
         "Vai alla riga…",
@@ -1178,6 +1280,13 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
         None,
         doc,
         Some("Search\x1fGo to Line..."),
+    )
+    .sep()
+    .when(
+        doc,
+        "Vai a parentesi/ambiente corrispondente",
+        Action::GotoMatch,
+        "Ctrl+]",
     )
     .sep()
     .when(
@@ -1300,6 +1409,12 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         ctx.right_open,
     )
     .sep()
+    .check(
+        "Testo semplice (senza sintassi)",
+        Action::TogglePlainTextMode,
+        "",
+        ctx.mode == HighlightMode::Plain,
+    )
     .when(
         ctx.has_doc,
         "Pannello caratteri",
@@ -1473,6 +1588,31 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
         .sep()
         .item("Larghezza rientro…", Action::IndentWidth, "");
     b.sub("Tipo di rientro", indent.build())
+        .sep()
+        .check(
+            "Controllo ortografico",
+            Action::ToggleSpellCheck,
+            "F4",
+            ctx.spell_check,
+        )
+        .when(
+            ctx.has_doc,
+            "Revisione ortografica…",
+            Action::SpellReview,
+            "Shift+F4",
+        )
+        .sep();
+    let mut dictionary = Builder::new();
+    for (code, label) in [("it", "Italiano"), ("en", "English")] {
+        dictionary.radio(
+            label,
+            Action::SetDictionary(code),
+            "",
+            ctx.dictionary == code,
+            true,
+        );
+    }
+    b.sub("Lingua dizionario", dictionary.build())
         .sep()
         .sub(
             &format!("Linguaggio: {}", language_label(ctx.mode)),
@@ -2295,6 +2435,8 @@ mod tests {
             bom: false,
             encoding: "UTF-8",
             use_tabs: false,
+            spell_check: false,
+            dictionary: "it".to_string(),
             build_engine: "latexmk".to_string(),
             recent: vec![PathBuf::from("/tmp/a.tex")],
             tabs: Vec::new(),
