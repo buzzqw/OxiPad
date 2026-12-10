@@ -861,3 +861,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | Word wrap: spazi finali nascosti al break; menu top-level con hover e bordo. |
 | 2026-12-10 | Fuzz encoding deterministico per round-trip con BOM; TODO P2 aggiornato a misura frontend iced (GPU present da strumentare). |
 | 2026-12-10 | Aggiunto `tools/ledger_acceptance.py`; valutazioni `biblatex`/`lopdf`/tree-sitter registrate nel TODO. |
+| 2026-12-10 | Fuzz deterministico di `oxi-bibtex` (800 input casuali, no panico, invarianti chiavi/entry). |

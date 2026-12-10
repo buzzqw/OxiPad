@@ -337,6 +337,40 @@ mod tests {
         assert_eq!(entries[1].1.title, r#"The 5\" disk"#);
     }
 
+    fn lcg(state: &mut u64) -> u64 {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *state >> 33
+    }
+
+    #[test]
+    fn random_text_never_panics() {
+        let mut state = 0x0bad_5eed_1234_5678_u64;
+        let alphabet = [
+            '@', '{', '}', '(', ')', ',', '=', '"', '%', '\\', '\n', '\t', ' ', 'a', 'Z', '0', 'à',
+            '日',
+        ];
+        for _ in 0..800 {
+            let len = (lcg(&mut state) as usize) % 120;
+            let text: String = (0..len)
+                .map(|_| alphabet[(lcg(&mut state) as usize) % alphabet.len()])
+                .collect();
+            let _ = strip_bib_comments(&text);
+            assert!(!split_bibtex_items(&text).is_empty());
+            for (index, _) in text.match_indices('@') {
+                let _ = find_bibtex_entry_end(&text, index, '{');
+                let _ = find_bibtex_entry_end(&text, index, '(');
+            }
+            for key in find_bibtex_keys(&text) {
+                assert!(!key.is_empty());
+            }
+            for (key, _) in parse_bibtex_entries(&text) {
+                assert!(!key.is_empty());
+            }
+        }
+    }
+
     #[test]
     fn keys_skip_metadata_entries() {
         let text = "@string{x = {y}}\n@comment{c}\n@article{a1, title={t}}\n@preamble{p}";

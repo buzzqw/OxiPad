@@ -114,7 +114,8 @@
 - [x] Smoke test di accettazione ledger: `tools/ledger_acceptance.py` (67 voci, 0 errori).
 - [x] Fuzz buffer `oxi-text`: 200 edit casuali deterministici, undo/redo completo e confronto con modello stringa.
 - [x] Fuzz encoding deterministico: round-trip UTF-8/UTF-16/UTF-32 con BOM su 120 testi casuali.
-- [ ] Fuzz parser rimanenti e `proptest` per i parser.
+- [x] Fuzz `oxi-bibtex`: 800 input casuali senza panico e invarianti su chiavi/entry.
+- [ ] `proptest` per i parser rimanenti (regex, LaTeX, CWL).
 - [ ] Accessibilità e IME sul desktop; misura P1/P2/P8/P9 reali.
 - [ ] Linux → Windows/macOS.
 
