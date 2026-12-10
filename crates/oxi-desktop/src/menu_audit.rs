@@ -405,9 +405,9 @@ macro_rules! ensure {
 fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
     match action {
         Action::BuildProfileAuto => {
-            if active_path(state).is_some() {
-                let _ = state.profile_store.set_profile_override(".tex", "Python");
-            }
+            // Nessun setup: cambiare l'override farebbe cambiare l'etichetta
+            // del sottomenu e la voce non sarebbe più trovabile. La verifica
+            // del ripristino è nel test `profile_actions_change_overrides`.
         }
         Action::Cut | Action::Copy => {
             let at = text(state).find("foo").unwrap();
@@ -2673,23 +2673,30 @@ fn check(
             return Ok(format!("{count} profili nel gestore"));
         }
         Action::BuildProfile(name) => {
-            eprintln!(
-                "DEBUG BuildProfile {name}: status={:?} overrides={:?}",
-                state.status,
-                state.profile_store.overrides()
-            );
+            let extension = active_path(state)
+                .as_deref()
+                .map(profile_extension)
+                .unwrap_or_default();
             ensure!(
-                state.profile_store.overrides().get(".tex").map(String::as_str)
+                state
+                    .profile_store
+                    .overrides()
+                    .get(&extension)
+                    .map(String::as_str)
                     == Some(name.as_str()),
-                "override .tex = {:?}",
-                state.profile_store.overrides().get(".tex")
+                "override {extension} = {:?}",
+                state.profile_store.overrides().get(&extension)
             );
-            return Ok(format!("profilo .tex: {name}"));
+            return Ok(format!("profilo {extension}: {name}"));
         }
         Action::BuildProfileAuto => {
+            let extension = active_path(state)
+                .as_deref()
+                .map(profile_extension)
+                .unwrap_or_default();
             ensure!(
-                !state.profile_store.overrides().contains_key(".tex"),
-                "override .tex ancora presente"
+                !state.profile_store.overrides().contains_key(&extension),
+                "override {extension} ancora presente"
             );
             return Ok("profilo automatico".into());
         }
@@ -2956,7 +2963,7 @@ fn find_entry<'a>(menus: &'a [menu::Menu], path: &str) -> Option<&'a Entry> {
 }
 
 #[test]
-fn profile_override_action_sets_override() {
+fn profile_actions_change_overrides() {
     isolate_network();
     let env = Env::new("override");
     for (index, name) in [
@@ -2972,20 +2979,21 @@ fn profile_override_action_sets_override() {
     .enumerate()
     {
         let (mut state, rt) = fresh(&env, index + 10, Doc::Tex);
+        let _ = rt;
         let _ = update(
             &mut state,
             Msg::Activate(Action::BuildProfile(name.to_string())),
         );
-        eprintln!(
-            "{name}: status={:?} overrides={:?}",
-            state.status,
-            state.profile_store.overrides()
-        );
         assert_eq!(
             state.profile_store.overrides().get(".tex").map(String::as_str),
-            Some(name)
+            Some(name),
+            "{name}"
         );
-        let _ = rt;
+        let _ = update(&mut state, Msg::Activate(Action::BuildProfileAuto));
+        assert!(
+            !state.profile_store.overrides().contains_key(".tex"),
+            "{name}: override non rimosso"
+        );
     }
     let _ = fs::remove_dir_all(&env.root);
 }
