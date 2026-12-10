@@ -225,6 +225,9 @@ fn fresh(env: &Env, index: usize, active: Doc) -> (State, Runtime) {
     env.reset_files();
     let config = env.root.join(format!("cfg-{index}"));
     let _ = fs::remove_dir_all(&config);
+    // Ogni voce parte da profili puliti: un override impostato da una voce
+    // precedente non deve influenzare le successive.
+    let _ = fs::remove_file(paths::config_dir().join("build_profiles.json"));
     let mut settings = AppSettings::load_from(config.join("settings.toml"), None);
     settings.push_recent(&env.file("extra.txt"));
     let files = vec![
@@ -401,6 +404,11 @@ macro_rules! ensure {
 /// Prepara lo stato perché la voce abbia qualcosa su cui agire.
 fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
     match action {
+        Action::BuildProfileAuto => {
+            // Nessun setup: cambiare l'override farebbe cambiare l'etichetta
+            // del sottomenu e la voce non sarebbe più trovabile. La verifica
+            // del ripristino è nel test `profile_actions_change_overrides`.
+        }
         Action::Cut | Action::Copy => {
             let at = text(state).find("foo").unwrap();
             select(state, at, at + 3);
@@ -2667,17 +2675,53 @@ fn check(
             state.build_running = false;
         }
         Action::BuildProfiles => {
-            let chooser = state.chooser.clone().ok_or("nessun elenco di profili")?;
+            let ui = state
+                .profiles_ui
+                .as_ref()
+                .ok_or("gestore profili non aperto")?;
             ensure!(
-                chooser.kind == ChooserKind::BuildProfile,
-                "elenco sbagliato"
+                ui.entries.len() >= 14,
+                "profili mancanti: {}",
+                ui.entries.len()
             );
+            ensure!(!ui.draft.name.is_empty(), "dettaglio vuoto");
             ensure!(
-                chooser.items.len() == oxi_build::LATEX_PROFILES.len(),
-                "profili mancanti"
+                ui.entries
+                    .iter()
+                    .any(|entry| entry.source == ProfileSource::Default),
+                "nessun profilo predefinito"
             );
-            ensure!(chooser.title.contains("Profili"), "{}", chooser.title);
-            state.chooser = None;
+            let count = ui.entries.len();
+            state.profiles_ui = None;
+            return Ok(format!("{count} profili nel gestore"));
+        }
+        Action::BuildProfile(name) => {
+            let extension = active_path(state)
+                .as_deref()
+                .map(profile_extension)
+                .unwrap_or_default();
+            ensure!(
+                state
+                    .profile_store
+                    .overrides()
+                    .get(&extension)
+                    .map(String::as_str)
+                    == Some(name.as_str()),
+                "override {extension} = {:?}",
+                state.profile_store.overrides().get(&extension)
+            );
+            return Ok(format!("profilo {extension}: {name}"));
+        }
+        Action::BuildProfileAuto => {
+            let extension = active_path(state)
+                .as_deref()
+                .map(profile_extension)
+                .unwrap_or_default();
+            ensure!(
+                !state.profile_store.overrides().contains_key(&extension),
+                "override {extension} ancora presente"
+            );
+            return Ok("profilo automatico".into());
         }
         Action::NextError => {
             let line = state.active_editor().unwrap().source_position().0;
@@ -2766,9 +2810,6 @@ fn check(
                 state.status
             );
             return Ok(state.status.clone());
-        }
-        Action::BuildEngine(engine) => {
-            ensure!(state.settings.build_engine() == *engine, "motore invariato")
         }
         Action::Preview => {
             ensure!(state.panels.right_open, "pannello anteprima non aperto");
@@ -2942,6 +2983,42 @@ fn find_entry<'a>(menus: &'a [menu::Menu], path: &str) -> Option<&'a Entry> {
         .into_iter()
         .find(|(p, _)| p == path)
         .map(|(_, entry)| entry)
+}
+
+#[test]
+fn profile_actions_change_overrides() {
+    isolate_network();
+    let env = Env::new("override");
+    for (index, name) in [
+        "Python",
+        "Python (uv)",
+        "C (gcc)",
+        "C++ (g++)",
+        "LaTeX (pdflatex)",
+        "Make",
+        "Go",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (mut state, rt) = fresh(&env, index + 10, Doc::Tex);
+        let _ = rt;
+        let _ = update(
+            &mut state,
+            Msg::Activate(Action::BuildProfile(name.to_string())),
+        );
+        assert_eq!(
+            state.profile_store.overrides().get(".tex").map(String::as_str),
+            Some(name),
+            "{name}"
+        );
+        let _ = update(&mut state, Msg::Activate(Action::BuildProfileAuto));
+        assert!(
+            !state.profile_store.overrides().contains_key(".tex"),
+            "{name}: override non rimosso"
+        );
+    }
+    let _ = fs::remove_dir_all(&env.root);
 }
 
 #[test]

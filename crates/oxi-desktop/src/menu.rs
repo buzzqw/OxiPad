@@ -212,6 +212,8 @@ pub enum Action {
     BuildAndView,
     StopBuild,
     BuildProfiles,
+    BuildProfile(String),
+    BuildProfileAuto,
     NextError,
     PreviousError,
     CleanAuxNow,
@@ -225,7 +227,6 @@ pub enum Action {
     ToggleBuildOnEdit,
     ToggleBuildOnFileChange,
     ToggleUnifiedErrors,
-    BuildEngine(&'static str),
     Preview,
     SyncTexForward,
     LspDiagnostics,
@@ -680,7 +681,8 @@ pub struct Context {
     /// «ChkTeX automatico al salvataggio» (`latex/chktex_background`).
     pub chktex_on_save: bool,
     pub dictionary: String,
-    pub build_engine: String,
+    pub build_profiles: Vec<String>,
+    pub active_profile: String,
     pub build_running: bool,
     pub build_diagnostics: usize,
     pub clean_aux_before: bool,
@@ -2630,12 +2632,19 @@ fn markdown_menu() -> Vec<Entry> {
 fn build_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
     let mut engines = Builder::new();
-    for engine in oxi_build::LATEX_PROFILES {
+    engines.radio(
+        "Automatico (per estensione)",
+        Action::BuildProfileAuto,
+        "",
+        ctx.active_profile.is_empty(),
+        true,
+    );
+    for profile in &ctx.build_profiles {
         engines.radio(
-            engine,
-            Action::BuildEngine(engine),
+            profile,
+            Action::BuildProfile(profile.clone()),
             "",
-            ctx.build_engine == *engine,
+            ctx.active_profile == *profile,
             true,
         );
     }
@@ -2725,7 +2734,14 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
         )
         .sep()
         .sub(
-            &format!("Motore LaTeX: {}", ctx.build_engine),
+            &format!(
+                "Profilo attivo: {}",
+                if ctx.active_profile.is_empty() {
+                    "automatico"
+                } else {
+                    &ctx.active_profile
+                }
+            ),
             engines.build(),
         )
         .when(doc, "Anteprima (PDF/Markdown)", Action::Preview, "F12")
@@ -2993,7 +3009,8 @@ mod tests {
             spell_check: false,
             chktex_on_save: false,
             dictionary: "it".to_string(),
-            build_engine: "latexmk".to_string(),
+            build_profiles: vec!["LaTeX (pdflatex)".to_string()],
+            active_profile: "LaTeX (pdflatex)".to_string(),
             build_running: false,
             build_diagnostics: 0,
             clean_aux_before: false,

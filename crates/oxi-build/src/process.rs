@@ -219,6 +219,157 @@ pub fn run_cancellable(
     })
 }
 
+/// Come [`run`], ma con variabili d'ambiente aggiuntive (env del profilo).
+pub fn run_with_env(
+    program: &str,
+    args: &[String],
+    dir: Option<&Path>,
+    timeout: Duration,
+    env: &[(String, String)],
+) -> io::Result<ProcessOutput> {
+    let started = Instant::now();
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command.spawn()?;
+    let mut output = collect(&mut child, started, timeout)?;
+    output.program = program.to_string();
+    output.args = args.to_vec();
+    Ok(output)
+}
+
+/// Come [`run_cancellable`], ma con variabili d'ambiente aggiuntive.
+pub fn run_cancellable_with_env(
+    program: &str,
+    args: &[String],
+    dir: Option<&Path>,
+    timeout: Duration,
+    handle: &CancelHandle,
+    env: &[(String, String)],
+) -> io::Result<ProcessOutput> {
+    let started = Instant::now();
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command.spawn()?;
+    let stdout = child.stdout.take().expect("stdout piped");
+    let stderr = child.stderr.take().expect("stderr piped");
+    let stdout_reader = thread::spawn(move || read_all(stdout));
+    let stderr_reader = thread::spawn(move || read_all(stderr));
+
+    let mut timed_out = false;
+    let mut cancelled = false;
+    if let Ok(mut slot) = handle.child.lock() {
+        *slot = Some(child);
+    }
+    let status = loop {
+        let mut slot = handle.child.lock().expect("maniglia build");
+        let Some(child) = slot.as_mut() else {
+            break None;
+        };
+        if handle.is_cancelled() {
+            cancelled = true;
+            kill_tree(child);
+            break child.wait().ok();
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(error) => {
+                kill_tree(child);
+                let _ = child.wait();
+                drop(slot);
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                let _ = handle.child.lock().map(|mut slot| slot.take());
+                return Err(error);
+            }
+        }
+        if started.elapsed() >= timeout {
+            timed_out = true;
+            kill_tree(child);
+            break child.wait().ok();
+        }
+        drop(slot);
+        thread::sleep(Duration::from_millis(20));
+    };
+    if let Ok(mut slot) = handle.child.lock() {
+        *slot = None;
+    }
+
+    let stdout = stdout_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
+    let stderr = stderr_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
+    Ok(ProcessOutput {
+        program: program.to_string(),
+        args: args.to_vec(),
+        status: status.and_then(|status| status.code()),
+        stdout,
+        stderr,
+        timed_out,
+        cancelled,
+        duration: started.elapsed(),
+    })
+}
+
+fn collect(
+    child: &mut std::process::Child,
+    started: Instant,
+    timeout: Duration,
+) -> io::Result<ProcessOutput> {
+    let stdout = child.stdout.take().expect("stdout piped");
+    let stderr = child.stderr.take().expect("stderr piped");
+    let stdout_reader = thread::spawn(move || read_all(stdout));
+    let stderr_reader = thread::spawn(move || read_all(stderr));
+
+    let mut timed_out = false;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+        if started.elapsed() >= timeout {
+            timed_out = true;
+            kill_tree(child);
+            break child.wait().ok();
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+
+    let stdout = stdout_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
+    let stderr = stderr_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
+    Ok(ProcessOutput {
+        program: String::new(),
+        args: Vec::new(),
+        status: status.and_then(|status| status.code()),
+        stdout,
+        stderr,
+        timed_out,
+        cancelled: false,
+        duration: started.elapsed(),
+    })
+}
+
 fn kill_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     {
@@ -310,5 +461,18 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn extra_environment_is_forwarded() {
+        let output = run_with_env(
+            "sh",
+            &["-c".into(), "printf '%s' \"$OXIPAD_TEST\"".into()],
+            None,
+            Duration::from_secs(5),
+            &[("OXIPAD_TEST".into(), "ciao".into())],
+        )
+        .unwrap();
+        assert_eq!(output.stdout, "ciao");
     }
 }

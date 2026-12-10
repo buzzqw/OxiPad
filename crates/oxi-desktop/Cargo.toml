@@ -40,6 +40,7 @@ oxi-synctex = { path = "../oxi-synctex" }
 oxi-odf = { path = "../oxi-odf" }
 oxi-search = { path = "../oxi-search" }
 oxi-regex = { path = "../oxi-regex" }
+regex = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
