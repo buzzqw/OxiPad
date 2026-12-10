@@ -2710,6 +2710,22 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.pending_quit = false;
                     return Task::none();
                 }
+                // Esc collassa il multi-cursore, ma solo se nessun overlay
+                // (trova, palette, menu) sta intercettando il tasto.
+                if state.editor_keyboard
+                    && state.open_top.is_none()
+                    && !state.find_open
+                    && !state.palette_open
+                    && matches!(key, keyboard::Key::Named(Named::Escape))
+                {
+                    let changed = state
+                        .active_editor_mut()
+                        .is_some_and(|editor| editor.clear_extra_selections());
+                    if changed {
+                        state.status = "Cursori extra rimossi".to_string();
+                        return Task::none();
+                    }
+                }
                 if state.find_open {
                     match key {
                         keyboard::Key::Named(Named::Escape) => {
@@ -6127,6 +6143,76 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                     anchor: ByteOffset(0),
                     head: ByteOffset(len),
                 });
+            }
+        }
+        Action::SelectNextOccurrence => {
+            let changed = state
+                .active_editor_mut()
+                .is_some_and(|editor| editor.select_next_occurrence());
+            if !changed {
+                state.status = "Nessuna occorrenza successiva".to_string();
+            }
+        }
+        Action::SelectAllOccurrences => {
+            let changed = state
+                .active_editor_mut()
+                .is_some_and(|editor| editor.select_all_occurrences());
+            if !changed {
+                state.status = "Nessuna occorrenza da selezionare".to_string();
+            }
+        }
+        Action::AddCursorAbove => {
+            let changed = state
+                .active_editor_mut()
+                .is_some_and(|editor| editor.add_cursor_above());
+            if !changed {
+                state.status = "Nessuna riga sopra per un cursore".to_string();
+            }
+        }
+        Action::AddCursorBelow => {
+            let changed = state
+                .active_editor_mut()
+                .is_some_and(|editor| editor.add_cursor_below());
+            if !changed {
+                state.status = "Nessuna riga sotto per un cursore".to_string();
+            }
+        }
+        Action::InsertIncrementalNumbers => {
+            let Some(tab) = state.active() else {
+                return Task::none();
+            };
+            let mut stats = None;
+            {
+                let Some(editor) = state.documents.get_mut(&tab) else {
+                    return Task::none();
+                };
+                if !editor.is_read_only() && editor.insert_incremental_numbers() {
+                    stats = Some((editor.line_count(), editor.buffer().len_bytes()));
+                }
+            }
+            if let Some(stats) = stats {
+                state.doc_stats.insert(tab, stats);
+                state.model.apply(Command::SetModified {
+                    tab,
+                    modified: true,
+                });
+                state.status = "Numeri incrementali inseriti".to_string();
+                if state.panels.left_open && state.panels.left_tab == 1 {
+                    state.refresh_outline();
+                }
+                if state.panels.right_open {
+                    state.refresh_markdown();
+                }
+            } else {
+                state.status = "Servono almeno due cursori".to_string();
+            }
+        }
+        Action::RemoveExtraCursors => {
+            let changed = state
+                .active_editor_mut()
+                .is_some_and(|editor| editor.clear_extra_selections());
+            if changed {
+                state.status = "Cursori extra rimossi".to_string();
             }
         }
         Action::DeleteSelection => {

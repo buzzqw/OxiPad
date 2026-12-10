@@ -471,3 +471,103 @@ fn tab_usa_spazi_o_tabulazione_secondo_impostazione() {
     key(&mut e, Key::Tab);
     assert_eq!(e.text(), "    \t");
 }
+
+#[test]
+fn select_next_occurrence_dalla_selezione_e_digita_su_tutte() {
+    let mut e = Editor::from_text("foo foo foo");
+    e.set_selection(Selection {
+        anchor: at(0),
+        head: at(3),
+    });
+    assert!(e.select_next_occurrence());
+    assert_eq!(e.selection_count(), 2);
+    assert!(e.select_next_occurrence());
+    assert_eq!(e.selection_count(), 3);
+    typed(&mut e, "x");
+    assert_eq!(e.text(), "x x x");
+    // Undo in un solo passo: testo e multi-cursore tornano com'erano.
+    assert!(e.undo());
+    assert_eq!(e.text(), "foo foo foo");
+    assert_eq!(e.selection_count(), 3);
+}
+
+#[test]
+fn select_next_occurrence_parte_dalla_parola_sotto_il_cursore() {
+    let mut e = Editor::from_text("foo bar foo");
+    e.set_selection(Selection::caret(at(5)));
+    assert!(e.select_next_occurrence());
+    assert_eq!(e.selected_text(), "bar");
+    assert_eq!(e.selection_count(), 1);
+    // Non ci sono altre occorrenze di "bar".
+    assert!(!e.select_next_occurrence());
+}
+
+#[test]
+fn select_all_occurrences_dalla_parola_sotto_il_cursore() {
+    let mut e = Editor::from_text("foo bar foo foo");
+    e.set_selection(Selection::caret(at(1)));
+    assert!(e.select_all_occurrences());
+    assert_eq!(e.selection_count(), 3);
+    typed(&mut e, "z");
+    assert_eq!(e.text(), "z bar z z");
+    assert!(e.undo());
+    assert_eq!(e.text(), "foo bar foo foo");
+}
+
+#[test]
+fn cursori_sopra_sotto_e_cancellazione_su_tutti() {
+    let mut e = Editor::from_text("abc\ndef\nghi");
+    e.set_selection(Selection::caret(at(5)));
+    assert!(e.add_cursor_above());
+    assert_eq!(e.selection_count(), 2);
+    assert_eq!(e.cursor(), at(1));
+    typed(&mut e, "X");
+    assert_eq!(e.text(), "aXbc\ndXef\nghi");
+    assert!(e.undo());
+    assert_eq!(e.text(), "abc\ndef\nghi");
+
+    e.set_selection(Selection::caret(at(1)));
+    assert!(e.add_cursor_below());
+    assert!(e.add_cursor_below());
+    assert_eq!(e.selection_count(), 3);
+    key(&mut e, Key::Delete);
+    assert_eq!(e.text(), "ac\ndf\ngi");
+    // Esc (gestito dall'app) torna al cursore primario.
+    assert!(e.clear_extra_selections());
+    assert_eq!(e.selection_count(), 1);
+}
+
+#[test]
+fn su_e_giu_muovono_tutti_i_cursori() {
+    let mut e = Editor::from_text("abc\ndef\nghi");
+    e.set_selection(Selection::caret(at(1)));
+    assert!(e.add_cursor_below());
+    assert_eq!(e.selection_count(), 2);
+    key(&mut e, Key::Down);
+    let mut heads: Vec<u64> = e
+        .all_selections()
+        .iter()
+        .map(|selection| selection.head.0)
+        .collect();
+    heads.sort_unstable();
+    assert_eq!(heads, [5, 9]);
+}
+
+#[test]
+fn numeri_incrementali_su_tutti_i_cursori_e_undo() {
+    let mut e = Editor::from_text("a\nb\nc\n");
+    e.set_selection(Selection::caret(at(0)));
+    assert!(e.add_cursor_below());
+    assert!(e.add_cursor_below());
+    assert_eq!(e.selection_count(), 3);
+    assert!(e.insert_incremental_numbers());
+    // I cursori sono vuoti: i numeri si inseriscono davanti alla riga.
+    assert_eq!(e.text(), "1a\n2b\n3c\n");
+    assert_eq!(e.selection_count(), 1);
+    assert!(e.undo());
+    assert_eq!(e.text(), "a\nb\nc\n");
+    assert_eq!(e.selection_count(), 3);
+    // Con un solo cursore non fa nulla (come NotePadPQ).
+    assert!(e.clear_extra_selections());
+    assert!(!e.insert_incremental_numbers());
+}

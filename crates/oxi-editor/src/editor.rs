@@ -51,6 +51,16 @@ impl Selection {
     }
 }
 
+/// Insieme delle selezioni dell'editor: una primaria e zero o più extra.
+///
+/// Serve come istantanea per l'undo: una transazione ripristina testo e
+/// cursori (multi-cursore compreso) in un solo passo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SelectionSet {
+    primary: Selection,
+    extras: Vec<Selection>,
+}
+
 /// Tasto già interpretato (indipendente da iced).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Key {
@@ -173,6 +183,9 @@ pub struct Editor {
     /// Inizio (byte) di ogni riga logica.
     line_starts: Vec<usize>,
     selection: Selection,
+    /// Cursori/selezioni aggiuntive del multi-cursore (la primaria è
+    /// [`Editor::selection`]).
+    extra_selections: Vec<Selection>,
     /// Colonna desiderata per Su/Giù/PagSu/PagGiù.
     goal_column: Option<usize>,
     top_line: usize,
@@ -187,9 +200,9 @@ pub struct Editor {
     viewport: Cell<(usize, usize)>,
     metrics: Metrics,
     /// Selezioni `(prima, dopo)` di ogni transazione, parallele allo stack
-    /// di undo/redo di `oxi-text`.
-    undo_selections: Vec<(Selection, Selection)>,
-    redo_selections: Vec<(Selection, Selection)>,
+    /// di undo/redo di `oxi-text`. Ogni istantanea include i cursori extra.
+    undo_selections: Vec<(SelectionSet, SelectionSet)>,
+    redo_selections: Vec<(SelectionSet, SelectionSet)>,
     revision: u64,
     read_only: bool,
     show_line_numbers: bool,
@@ -225,6 +238,7 @@ impl Editor {
             text: String::new(),
             line_starts: vec![0],
             selection: Selection::default(),
+            extra_selections: Vec::new(),
             goal_column: None,
             top_line: 0,
             left_column: 0,
@@ -379,6 +393,195 @@ impl Editor {
     /// Testo selezionato (vuoto se la selezione è vuota).
     pub fn selected_text(&self) -> &str {
         &self.text[self.selection.start().0 as usize..self.selection.end().0 as usize]
+    }
+
+    /// Cursori/selezioni aggiuntive oltre alla primaria.
+    pub fn extra_selections(&self) -> &[Selection] {
+        &self.extra_selections
+    }
+
+    /// Numero totale di selezioni (primaria inclusa).
+    pub fn selection_count(&self) -> usize {
+        1 + self.extra_selections.len()
+    }
+
+    /// Istantanea di tutte le selezioni, primaria per prima.
+    pub fn all_selections(&self) -> Vec<Selection> {
+        let mut out = Vec::with_capacity(self.selection_count());
+        out.push(self.selection);
+        out.extend(self.extra_selections.iter().copied());
+        out
+    }
+
+    /// Rimuove i cursori extra (Esc), mantenendo la selezione primaria.
+    /// Restituisce `true` se c'era qualcosa da rimuovere.
+    pub fn clear_extra_selections(&mut self) -> bool {
+        if self.extra_selections.is_empty() {
+            return false;
+        }
+        self.extra_selections.clear();
+        self.goal_column = None;
+        true
+    }
+
+    /// Ctrl+D: se la selezione è vuota sceglie la parola sotto il cursore;
+    /// poi aggiunge l'occorrenza successiva come selezione extra.
+    pub fn select_next_occurrence(&mut self) -> bool {
+        if self.selection.is_empty() {
+            let head = self.selection.head.0 as usize;
+            let Some((start, end)) = self.word_range_at(head) else {
+                return false;
+            };
+            self.selection = Selection {
+                anchor: ByteOffset(start as u64),
+                head: ByteOffset(end as u64),
+            };
+            self.goal_column = None;
+            return true;
+        }
+        let needle = self.selected_text().to_string();
+        if needle.is_empty() {
+            return false;
+        }
+        let ranges = self.selection_ranges();
+        let max_end = ranges.iter().map(|(_, end)| *end).max().unwrap_or(0);
+        let matches = self.occurrences(&needle);
+        let candidate = matches
+            .iter()
+            .copied()
+            .find(|(start, end)| *start >= max_end && !ranges.contains(&(*start, *end)))
+            .or_else(|| {
+                matches
+                    .iter()
+                    .copied()
+                    .find(|range| !ranges.contains(range))
+            });
+        let Some((start, end)) = candidate else {
+            return false;
+        };
+        self.extra_selections.push(Selection {
+            anchor: ByteOffset(start as u64),
+            head: ByteOffset(end as u64),
+        });
+        self.goal_column = None;
+        true
+    }
+
+    /// Ctrl+Shift+D: seleziona tutte le occorrenze della parola o della
+    /// selezione corrente.
+    pub fn select_all_occurrences(&mut self) -> bool {
+        if self.selection.is_empty() {
+            let head = self.selection.head.0 as usize;
+            let Some((start, end)) = self.word_range_at(head) else {
+                return false;
+            };
+            self.selection = Selection {
+                anchor: ByteOffset(start as u64),
+                head: ByteOffset(end as u64),
+            };
+        }
+        let needle = self.selected_text().to_string();
+        if needle.is_empty() {
+            return false;
+        }
+        let primary = self.selection;
+        let matches = self.occurrences(&needle);
+        let mut extras = Vec::new();
+        for (start, end) in matches {
+            let selection = Selection {
+                anchor: ByteOffset(start as u64),
+                head: ByteOffset(end as u64),
+            };
+            if selection != primary {
+                extras.push(selection);
+            }
+        }
+        let changed = extras != self.extra_selections;
+        self.extra_selections = extras;
+        self.goal_column = None;
+        changed
+    }
+
+    /// Ctrl+Alt+Su: aggiunge un cursore sulla riga sopra il cursore più in
+    /// alto, alla stessa colonna. Il nuovo cursore diventa il primario.
+    pub fn add_cursor_above(&mut self) -> bool {
+        self.add_cursor_vertical(-1)
+    }
+
+    /// Ctrl+Alt+Giù: aggiunge un cursore sulla riga sotto il cursore più in
+    /// basso, alla stessa colonna. Il nuovo cursore diventa il primario.
+    pub fn add_cursor_below(&mut self) -> bool {
+        self.add_cursor_vertical(1)
+    }
+
+    fn add_cursor_vertical(&mut self, delta: isize) -> bool {
+        let heads: Vec<usize> = self
+            .all_selections()
+            .iter()
+            .map(|selection| selection.head.0 as usize)
+            .collect();
+        let reference = if delta < 0 {
+            heads.iter().copied().min().unwrap_or(0)
+        } else {
+            heads.iter().copied().max().unwrap_or(0)
+        };
+        let line = self.line_of(reference);
+        let goal = self.display_column(line, reference);
+        let target_line = line.saturating_add_signed(delta);
+        if target_line == line {
+            return false;
+        }
+        let target = self.byte_at_column(target_line, goal);
+        if heads.contains(&target) {
+            return false;
+        }
+        let previous = self.selection;
+        self.selection = Selection::caret(ByteOffset(target as u64));
+        self.extra_selections.push(previous);
+        self.goal_column = None;
+        true
+    }
+
+    /// Ctrl+Shift+Alt+C: sostituisce ogni selezione (dall'alto in basso) con
+    /// i numeri 1, 2, 3… in un'unica transazione, poi torna a un solo cursore.
+    pub fn insert_incremental_numbers(&mut self) -> bool {
+        if self.selection_count() <= 1 {
+            return false;
+        }
+        let mut ordered: Vec<(usize, usize, usize)> = self
+            .all_selections()
+            .iter()
+            .enumerate()
+            .map(|(index, selection)| {
+                (
+                    selection.start().0 as usize,
+                    selection.end().0 as usize,
+                    index,
+                )
+            })
+            .collect();
+        ordered.sort_unstable_by_key(|(start, end, _)| (*start, *end));
+        let top_index = ordered[0].2;
+        let mut entries = Vec::with_capacity(ordered.len());
+        for (rank, (start, end, index)) in ordered.into_iter().enumerate() {
+            entries.push((start, end, index, (rank + 1).to_string()));
+        }
+        if !self.apply_entries(entries) {
+            return false;
+        }
+        let caret = self
+            .all_selections()
+            .get(top_index)
+            .copied()
+            .unwrap_or(self.selection);
+        self.selection = Selection::caret(caret.head);
+        self.extra_selections.clear();
+        // L'undo deve riportare anche allo stato a un solo cursore.
+        let after = self.selections_state();
+        if let Some((_, saved)) = self.undo_selections.last_mut() {
+            *saved = after;
+        }
+        true
     }
 
     /// Cresce a ogni modifica, undo o redo: il guscio lo usa per "modificato".
@@ -605,9 +808,25 @@ impl Editor {
 
     /// Riga (0-based) e colonna di visualizzazione del cursore.
     pub fn cursor_position(&self) -> (u64, u64) {
-        let head = self.selection.head.0 as usize;
+        self.cursor_position_of(self.selection.head)
+    }
+
+    /// Riga e colonna di visualizzazione di un offset qualsiasi.
+    pub fn cursor_position_of(&self, offset: ByteOffset) -> (u64, u64) {
+        let head = self.clamp_offset(offset.0 as usize);
         let line = self.line_of(head);
         (line as u64, self.display_column(line, head) as u64)
+    }
+
+    /// Riga visuale (wrap compreso) di un offset qualsiasi.
+    pub fn visual_row_of(&self, offset: ByteOffset) -> u64 {
+        let head = self.clamp_offset(offset.0 as usize);
+        let line = self.line_of(head);
+        if self.word_wrap {
+            self.visual_row_for_line(line as u64) + self.visual_row_within_line(line, head)
+        } else {
+            line as u64
+        }
     }
 
     /// Prima riga visibile (0-based).
@@ -685,6 +904,7 @@ impl Editor {
             } => {
                 let at = self.byte_at_column(self.clamp_line(line), column as usize);
                 self.goal_column = None;
+                self.extra_selections.clear();
                 self.move_head(at, extend);
                 true
             }
@@ -707,8 +927,10 @@ impl Editor {
         }
     }
 
-    /// Imposta la selezione (gli estremi vengono riportati su confini validi).
+    /// Imposta la selezione primaria (gli estremi vengono riportati su
+    /// confini validi) e rimuove gli eventuali cursori extra.
     pub fn set_selection(&mut self, selection: Selection) {
+        self.extra_selections.clear();
         self.selection = Selection {
             anchor: ByteOffset(self.clamp_offset(selection.anchor.0 as usize) as u64),
             head: ByteOffset(self.clamp_offset(selection.head.0 as usize) as u64),
@@ -728,7 +950,7 @@ impl Editor {
             return false;
         }
         let pair = self.undo_selections.pop();
-        if let Some(pair) = pair {
+        if let Some(pair) = pair.clone() {
             self.redo_selections.push(pair);
         }
         self.after_history(pair.map(|(before, _)| before));
@@ -740,19 +962,19 @@ impl Editor {
             return false;
         }
         let pair = self.redo_selections.pop();
-        if let Some(pair) = pair {
+        if let Some(pair) = pair.clone() {
             self.undo_selections.push(pair);
         }
         self.after_history(pair.map(|(_, after)| after));
         true
     }
 
-    fn after_history(&mut self, selection: Option<Selection>) {
+    fn after_history(&mut self, selection: Option<SelectionSet>) {
         self.refresh();
         self.revision += 1;
         self.goal_column = None;
-        let selection = selection.unwrap_or_else(|| Selection::caret(self.selection.head));
-        self.set_selection(selection);
+        let selection = selection.unwrap_or_else(|| self.selections_state());
+        self.restore_selections(selection);
     }
 
     fn key(&mut self, input: KeyInput) -> bool {
@@ -784,6 +1006,10 @@ impl Editor {
                 let text: String = text.chars().filter(|c| !c.is_control()).collect();
                 if text.is_empty() {
                     return false;
+                }
+                if !self.extra_selections.is_empty() {
+                    let texts = vec![text.clone(); self.selection_count()];
+                    return self.replace_selections_with(&texts);
                 }
                 if self.auto_close && text.chars().count() == 1 {
                     let open = text.chars().next().unwrap_or_default();
@@ -824,6 +1050,24 @@ impl Editor {
             }
             Key::Enter => {
                 let eol = self.line_ending();
+                if !self.extra_selections.is_empty() {
+                    let mut texts = Vec::with_capacity(self.selection_count());
+                    for selection in self.all_selections() {
+                        if self.auto_indent {
+                            let head = selection.head.0 as usize;
+                            let line = self.line_of(head);
+                            let start = self.line_starts[line];
+                            let indent: String = self.text[start..head]
+                                .chars()
+                                .take_while(|c| *c == ' ' || *c == '\t')
+                                .collect();
+                            texts.push(format!("{eol}{indent}"));
+                        } else {
+                            texts.push(eol.to_string());
+                        }
+                    }
+                    return self.replace_selections_with(&texts);
+                }
                 if self.auto_indent {
                     let head = self.selection.head.0 as usize;
                     let line = self.line_of(head);
@@ -838,6 +1082,15 @@ impl Editor {
                 }
             }
             Key::Tab => {
+                if !self.extra_selections.is_empty() {
+                    let text = if self.use_tabs {
+                        "\t".to_string()
+                    } else {
+                        " ".repeat(self.metrics.tab_width.max(1))
+                    };
+                    let texts = vec![text; self.selection_count()];
+                    return self.replace_selections_with(&texts);
+                }
                 if self.use_tabs {
                     self.insert("\t")
                 } else {
@@ -845,6 +1098,9 @@ impl Editor {
                 }
             }
             Key::Backspace => {
+                if !self.extra_selections.is_empty() {
+                    return self.delete_selections_multi(true);
+                }
                 let (start, end) = self.selected_range();
                 if start != end {
                     self.replace(start, end, "")
@@ -855,6 +1111,9 @@ impl Editor {
                 }
             }
             Key::Delete => {
+                if !self.extra_selections.is_empty() {
+                    return self.delete_selections_multi(false);
+                }
                 let (start, end) = self.selected_range();
                 if start != end {
                     self.replace(start, end, "")
@@ -866,53 +1125,75 @@ impl Editor {
             }
             Key::Left => {
                 self.goal_column = None;
-                let (start, _) = self.selected_range();
-                let at = if !shift && !self.selection.is_empty() {
-                    start
-                } else {
-                    self.prev_boundary(self.selection.head.0 as usize)
-                };
-                self.move_head(at, shift)
+                let targets: Vec<usize> = self
+                    .all_selections()
+                    .iter()
+                    .map(|selection| {
+                        if !shift && !selection.is_empty() {
+                            selection.start().0 as usize
+                        } else {
+                            self.prev_boundary(selection.head.0 as usize)
+                        }
+                    })
+                    .collect();
+                self.move_selections(targets, shift)
             }
             Key::Right => {
                 self.goal_column = None;
-                let (_, end) = self.selected_range();
-                let at = if !shift && !self.selection.is_empty() {
-                    end
-                } else {
-                    self.next_boundary(self.selection.head.0 as usize)
-                };
-                self.move_head(at, shift)
+                let targets: Vec<usize> = self
+                    .all_selections()
+                    .iter()
+                    .map(|selection| {
+                        if !shift && !selection.is_empty() {
+                            selection.end().0 as usize
+                        } else {
+                            self.next_boundary(selection.head.0 as usize)
+                        }
+                    })
+                    .collect();
+                self.move_selections(targets, shift)
             }
-            Key::Up => self.move_vertical(-1, shift),
-            Key::Down => self.move_vertical(1, shift),
+            Key::Up => self.move_vertical_any(-1, shift),
+            Key::Down => self.move_vertical_any(1, shift),
             Key::PageUp => {
                 let page = self.page();
                 self.top_line = self.top_line.saturating_sub(page);
-                self.move_vertical(-(page as isize), shift)
+                self.move_vertical_any(-(page as isize), shift)
             }
             Key::PageDown => {
                 let page = self.page();
                 self.top_line = (self.top_line + page).min(self.max_top_line());
-                self.move_vertical(page as isize, shift)
+                self.move_vertical_any(page as isize, shift)
             }
             Key::Home => {
                 self.goal_column = None;
-                let at = if ctrl {
-                    0
-                } else {
-                    self.line_starts[self.line_of(self.selection.head.0 as usize)]
-                };
-                self.move_head(at, shift)
+                let targets: Vec<usize> = self
+                    .all_selections()
+                    .iter()
+                    .map(|selection| {
+                        if ctrl {
+                            0
+                        } else {
+                            self.line_starts[self.line_of(selection.head.0 as usize)]
+                        }
+                    })
+                    .collect();
+                self.move_selections(targets, shift)
             }
             Key::End => {
                 self.goal_column = None;
-                let at = if ctrl {
-                    self.clamp_offset(self.text.len())
-                } else {
-                    self.line_end(self.line_of(self.selection.head.0 as usize))
-                };
-                self.move_head(at, shift)
+                let targets: Vec<usize> = self
+                    .all_selections()
+                    .iter()
+                    .map(|selection| {
+                        if ctrl {
+                            self.clamp_offset(self.text.len())
+                        } else {
+                            self.line_end(self.line_of(selection.head.0 as usize))
+                        }
+                    })
+                    .collect();
+                self.move_selections(targets, shift)
             }
         }
     }
@@ -930,41 +1211,292 @@ impl Editor {
         self.selection != before
     }
 
+    /// Applica nuovi `head` (uno per selezione, primaria per prima). Con
+    /// `extend` gli ancoraggi restano fermi (Shift); altrimenti la selezione
+    /// collassa sul cursore.
+    fn move_selections(&mut self, targets: Vec<usize>, extend: bool) -> bool {
+        if targets.len() != self.selection_count() {
+            return false;
+        }
+        let mut changed = false;
+        let mut all = self.all_selections();
+        for (selection, at) in all.iter_mut().zip(targets) {
+            let new = if extend {
+                Selection {
+                    anchor: selection.anchor,
+                    head: ByteOffset(at as u64),
+                }
+            } else {
+                Selection::caret(ByteOffset(at as u64))
+            };
+            if new != *selection {
+                changed = true;
+            }
+            *selection = new;
+        }
+        self.selection = all.remove(0);
+        self.extra_selections = all;
+        self.goal_column = None;
+        changed
+    }
+
+    /// Colonne desiderate: la primaria conserva `goal_column` tra un tasto e
+    /// l'altro; gli extra ripartono dalla loro colonna corrente.
+    fn move_vertical_any(&mut self, delta: isize, extend: bool) -> bool {
+        if self.extra_selections.is_empty() {
+            return self.move_vertical(delta, extend);
+        }
+        let mut changed = self.move_vertical(delta, extend);
+        let extras = self.extra_selections.clone();
+        let mut new_extras = Vec::with_capacity(extras.len());
+        for selection in extras {
+            let target = self.vertical_target(selection.head.0 as usize, delta, None);
+            let new = if extend {
+                Selection {
+                    anchor: selection.anchor,
+                    head: ByteOffset(target as u64),
+                }
+            } else {
+                Selection::caret(ByteOffset(target as u64))
+            };
+            if new != selection {
+                changed = true;
+            }
+            new_extras.push(new);
+        }
+        self.extra_selections = new_extras;
+        changed
+    }
+
     fn move_vertical(&mut self, delta: isize, extend: bool) -> bool {
         let head = self.selection.head.0 as usize;
+        let line = self.line_of(head);
+        let goal = self.goal_column.unwrap_or_else(|| {
+            if self.word_wrap {
+                let row_in_line = self.visual_row_within_line(line, head);
+                self.display_column(line, head)
+                    .saturating_sub(self.visual_row_start(line as u64, row_in_line) as usize)
+            } else {
+                self.display_column(line, head)
+            }
+        });
+        self.goal_column = Some(goal);
+        let at = self.vertical_target(head, delta, Some(goal));
+        self.move_head(at, extend)
+    }
+
+    /// Byte destinazione spostandosi di `delta` righe da `head`.
+    fn vertical_target(&self, head: usize, delta: isize, goal: Option<usize>) -> usize {
+        let head = self.clamp_offset(head);
         let line = self.line_of(head);
         if self.word_wrap {
             let row_in_line = self.visual_row_within_line(line, head);
             let row_column = self
                 .display_column(line, head)
                 .saturating_sub(self.visual_row_start(line as u64, row_in_line) as usize);
-            let goal = self.goal_column.unwrap_or(row_column);
-            self.goal_column = Some(goal);
+            let goal = goal.unwrap_or(row_column);
             let current = self.visual_row_for_line(line as u64) + row_in_line;
             let total = self.visual_line_count().saturating_sub(1);
             let target_visual = current.saturating_add_signed(delta as i64).min(total);
             let (target_line, target_row) = self.line_at_visual_row(target_visual);
-            let at = if target_line == line as u64 && target_row == row_in_line {
-                head
-            } else {
-                self.byte_at_visual_row_column(target_line as usize, target_row, goal)
-            };
-            return self.move_head(at, extend);
+            if target_line == line as u64 && target_row == row_in_line {
+                return head;
+            }
+            return self.byte_at_visual_row_column(target_line as usize, target_row, goal);
         }
-        let goal = match self.goal_column {
-            Some(goal) => goal,
-            None => self.display_column(line, head),
-        };
-        self.goal_column = Some(goal);
+        let goal = goal.unwrap_or_else(|| self.display_column(line, head));
         let target = line
             .saturating_add_signed(delta)
             .min(self.line_starts.len() - 1);
-        let at = if target == line {
+        if target == line {
             head
         } else {
             self.byte_at_column(target, goal)
+        }
+    }
+
+    // ----- multi-cursore: testo ------------------------------------------
+
+    fn selections_state(&self) -> SelectionSet {
+        SelectionSet {
+            primary: self.selection,
+            extras: self.extra_selections.clone(),
+        }
+    }
+
+    fn restore_selections(&mut self, set: SelectionSet) {
+        let primary = Selection {
+            anchor: ByteOffset(self.clamp_offset(set.primary.anchor.0 as usize) as u64),
+            head: ByteOffset(self.clamp_offset(set.primary.head.0 as usize) as u64),
         };
-        self.move_head(at, extend)
+        let extras = set
+            .extras
+            .into_iter()
+            .map(|selection| Selection {
+                anchor: ByteOffset(self.clamp_offset(selection.anchor.0 as usize) as u64),
+                head: ByteOffset(self.clamp_offset(selection.head.0 as usize) as u64),
+            })
+            .collect();
+        self.selection = primary;
+        self.extra_selections = extras;
+        self.goal_column = None;
+    }
+
+    /// Sostituisce ogni selezione con il testo corrispondente, in una sola
+    /// transazione. Usa la posizione di ogni selezione per ricalcolare i
+    /// cursori dopo le modifiche.
+    fn replace_selections_with(&mut self, texts: &[String]) -> bool {
+        if texts.len() != self.selection_count() {
+            return false;
+        }
+        let entries: Vec<(usize, usize, usize, String)> = self
+            .all_selections()
+            .iter()
+            .enumerate()
+            .map(|(index, selection)| {
+                (
+                    selection.start().0 as usize,
+                    selection.end().0 as usize,
+                    index,
+                    texts[index].clone(),
+                )
+            })
+            .collect();
+        self.apply_entries(entries)
+    }
+
+    fn delete_selections_multi(&mut self, backspace: bool) -> bool {
+        let len = self.text.len();
+        let mut entries = Vec::with_capacity(self.selection_count());
+        let mut changed = false;
+        for (index, selection) in self.all_selections().iter().enumerate() {
+            let (start, end) = (selection.start().0 as usize, selection.end().0 as usize);
+            let (from, to) = if start != end {
+                changed = true;
+                (start, end)
+            } else if backspace {
+                if start == 0 {
+                    (start, start)
+                } else {
+                    changed = true;
+                    (self.prev_boundary(start), start)
+                }
+            } else if end < len {
+                changed = true;
+                (end, self.next_boundary(end))
+            } else {
+                (end, end)
+            };
+            entries.push((from, to, index, String::new()));
+        }
+        if !changed {
+            return false;
+        }
+        self.apply_entries(entries)
+    }
+
+    fn apply_entries(&mut self, mut entries: Vec<(usize, usize, usize, String)>) -> bool {
+        entries.sort_unstable_by_key(|(start, end, _, _)| (*start, *end));
+        let mut previous_end = 0usize;
+        for (start, end, _, _) in &entries {
+            if start > end
+                || *end > self.text.len()
+                || *start < previous_end
+                || !self.text.is_char_boundary(*start)
+                || !self.text.is_char_boundary(*end)
+            {
+                return false;
+            }
+            previous_end = *end;
+        }
+        if !entries
+            .iter()
+            .any(|(start, end, _, text)| start != end || !text.is_empty())
+        {
+            return false;
+        }
+        let before = self.selections_state();
+        let edits: Vec<Edit> = entries
+            .iter()
+            .map(|(start, end, _, text)| {
+                Edit::replace(ByteOffset(*start as u64), ByteOffset(*end as u64), text)
+            })
+            .collect();
+        let mut carets = vec![0usize; entries.len()];
+        let mut delta: i64 = 0;
+        for (start, end, index, text) in &entries {
+            let post_start = (*start as i64 + delta) as usize;
+            carets[*index] = post_start + text.len();
+            delta += text.len() as i64 - (*end - *start) as i64;
+        }
+        if self.buffer.apply(edits).is_err() {
+            return false;
+        }
+        self.refresh();
+        self.revision += 1;
+        self.goal_column = None;
+        let mut selections: Vec<Selection> = carets
+            .into_iter()
+            .map(|offset| Selection::caret(ByteOffset(self.clamp_offset(offset) as u64)))
+            .collect();
+        self.selection = selections.remove(0);
+        self.extra_selections = selections;
+        let after = self.selections_state();
+        self.undo_selections.push((before, after));
+        if self.undo_selections.len() > MAX_HISTORY {
+            self.undo_selections.remove(0);
+        }
+        self.redo_selections.clear();
+        true
+    }
+
+    /// Intervalli `(start, end)` di tutte le selezioni.
+    fn selection_ranges(&self) -> Vec<(usize, usize)> {
+        self.all_selections()
+            .iter()
+            .map(|selection| (selection.start().0 as usize, selection.end().0 as usize))
+            .collect()
+    }
+
+    fn occurrences(&self, needle: &str) -> Vec<(usize, usize)> {
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        self.text
+            .match_indices(needle)
+            .map(|(start, value)| (start, start + value.len()))
+            .collect()
+    }
+
+    /// Intervallo della parola (lettere, cifre, `_`) attorno a `head`.
+    fn word_range_at(&self, head: usize) -> Option<(usize, usize)> {
+        let head = self.clamp_offset(head);
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut start = head;
+        while start > 0 {
+            let previous = self.prev_boundary(start);
+            let Some(c) = self.text[previous..start].chars().next() else {
+                break;
+            };
+            if is_word(c) {
+                start = previous;
+            } else {
+                break;
+            }
+        }
+        let mut end = head;
+        while end < self.text.len() {
+            let next = self.next_boundary(end);
+            let Some(c) = self.text[end..next].chars().next() else {
+                break;
+            };
+            if is_word(c) {
+                end = next;
+            } else {
+                break;
+            }
+        }
+        (start < end).then_some((start, end))
     }
 
     fn scroll(&mut self, lines: f32) -> bool {
@@ -1019,7 +1551,7 @@ impl Editor {
         if start == end && text.is_empty() {
             return false;
         }
-        let before = self.selection;
+        let before = self.selections_state();
         let edit = Edit::replace(ByteOffset(start as u64), ByteOffset(end as u64), text);
         if self.buffer.apply(vec![edit]).is_err() {
             return false;
@@ -1028,7 +1560,9 @@ impl Editor {
         self.revision += 1;
         self.goal_column = None;
         self.selection = Selection::caret(ByteOffset((start + text.len()) as u64));
-        self.undo_selections.push((before, self.selection));
+        self.extra_selections.clear();
+        let after = self.selections_state();
+        self.undo_selections.push((before, after));
         if self.undo_selections.len() > MAX_HISTORY {
             self.undo_selections.remove(0);
         }
@@ -1340,14 +1874,20 @@ impl Editor {
         self.line_starts.clone()
     }
 
-    /// Colonne `[inizio, fine)` della selezione sulla riga `line`; la fine
-    /// include una cella in più se la selezione copre il terminatore.
+    /// Colonne `[inizio, fine)` della selezione primaria sulla riga `line`;
+    /// la fine include una cella in più se la selezione copre il terminatore.
     pub fn selection_columns(&self, line: u64) -> Option<(u64, u64)> {
-        if self.selection.is_empty() {
+        self.selection_columns_of(self.selection, line)
+    }
+
+    /// Come [`Editor::selection_columns`], per una selezione qualsiasi
+    /// (serve a disegnare i cursori extra).
+    pub fn selection_columns_of(&self, selection: Selection, line: u64) -> Option<(u64, u64)> {
+        if selection.is_empty() {
             return None;
         }
         let line = self.clamp_line(line);
-        let (start, end) = self.selected_range();
+        let (start, end) = (selection.start().0 as usize, selection.end().0 as usize);
         let line_start = self.line_starts[line];
         let content_end = self.line_end(line);
         let next = self
@@ -1373,7 +1913,17 @@ impl Editor {
 
     /// Selezione limitata a una singola riga visuale in modalità wrap.
     pub fn selection_columns_for_row(&self, line: u64, row: u64) -> Option<(u64, u64)> {
-        let (first, last) = self.selection_columns(line)?;
+        self.selection_columns_for_row_of(self.selection, line, row)
+    }
+
+    /// Come [`Editor::selection_columns_for_row`], per una selezione qualsiasi.
+    pub fn selection_columns_for_row_of(
+        &self,
+        selection: Selection,
+        line: u64,
+        row: u64,
+    ) -> Option<(u64, u64)> {
+        let (first, last) = self.selection_columns_of(selection, line)?;
         let row_start = self.visual_row_start(line, row);
         let row_end = self.visual_row_content_end(line, row);
         let first = first.max(row_start);

@@ -7,7 +7,7 @@
 
 ## Aggiornamento 2026-12-10 (sessione successiva)
 
-- **Parità: 355/464** (8 non applicabili, 101 mancanti). `PARITY_OK_MIN = 355`.
+- **Parità: 361/464** (8 non applicabili, 95 mancanti). `PARITY_OK_MIN = 361`.
 - Fatto in questa sessione: pannello **anteprima a destra** ridimensionabile e
   persistito (`Panels::right_open/right_width`); menu **Righe** completo con
   dialoghi; menu **Strumenti** (macro, sessioni nominate, confronto file,
@@ -29,7 +29,7 @@
   (spazi/EOL visibili, folding, minimappa hover, project manager, split view,
   focus/typewriter/plain, git gutter/blame); File (stampa/PDF/esporta/page
   setup, ripristina come); Testo (allinea/converti tabella, smart indent,
-  editor a colonne, wrap lines, formatta documento); Edit (multicursore);
+  editor a colonne, wrap lines, formatta documento);
   LaTeX (citazione, BibTeX wizard/import, modifica tabelle, strumenti
   progetto); Strumenti (editor scorciatoie); Aiuto (manuale, aggiornamenti,
   PayPal).
@@ -105,7 +105,7 @@ tabular), `oxi-bibtex`, `oxi-build`, `oxi-lsp`, `oxi-encoding`, `oxi-search`,
   (`voce NotePadPQ \t ok|manca|non-applicabile \t voce OxiPad o motivo`);
   ogni voce ha una riga, ogni `ok` esiste nel menu OxiPad; stampa le mancanti
   (`cargo test -p oxi-desktop notepadpq_parity -- --nocapture`).
-  `PARITY_OK_MIN` (oggi 268) può solo salire: aggiornalo quando chiudi voci.
+  `PARITY_OK_MIN` (oggi 361) può solo salire: aggiornalo quando chiudi voci.
 - Niente rete nei test (porte locali chiuse), niente dati utente: per prove
   manuali `OXIPAD_HOME=/tmp/...` + `Xvfb :99` + `xdotool` (serve
   `xdotool windowfocus` prima dei clic; gli screenshot sono un frame in
@@ -137,7 +137,7 @@ dal test di parità. Per area:
   voci (casuale, duplicati ordinati, righe uniche, ogni N-esima, dialogo).
 - **File/Modifica/Testo/Aiuto**: modelli C/C++, JavaScript, LaTeX report; apri
   file selezionato; diff col salvato; proprietà; stampa/PDF/esporta;
-  multicursore (6); grassetto/corsivo/barrato per linguaggio; avvolgi in
+  grassetto/corsivo/barrato per linguaggio; avvolgi in
   ambiente; allinea/converti tabella; rientro intelligente; editor a colonne;
   a capo righe; formatta documento; manuale; aggiornamenti; PayPal.
 - **Cerca/Visualizza**: go to anything, cerca nei documenti aperti, parentesi
