@@ -522,19 +522,26 @@ pub fn toggle_comment(text: &str, sel: (usize, usize), prefix: &str) -> Option<E
 }
 
 fn title_case(s: &str) -> String {
+    // Come `str.title()` di Python (NotePadPQ): una lettera è maiuscola solo
+    // dopo un carattere senza distinzione di caso; cifre, apostrofi e
+    // punteggiatura azzerano lo stato. `is_cased` riconosce anche i caratteri
+    // con mapping di caso non ASCII.
+    fn is_cased(c: char) -> bool {
+        c.to_lowercase().ne(c.to_uppercase())
+    }
     let mut out = String::with_capacity(s.len());
-    let mut start = true;
+    let mut previous_cased = false;
     for c in s.chars() {
-        if c.is_alphanumeric() {
-            if start {
-                out.extend(c.to_uppercase());
-            } else {
+        if is_cased(c) {
+            if previous_cased {
                 out.extend(c.to_lowercase());
+            } else {
+                out.extend(c.to_uppercase());
             }
-            start = false;
+            previous_cased = true;
         } else {
             out.push(c);
-            start = c != '\'' && c != '’';
+            previous_cased = false;
         }
     }
     out
@@ -1318,6 +1325,23 @@ mod tests {
         assert_eq!(e.text, "CIAO mondo");
         let e = change_case(text, (2, 2), Case::Upper).unwrap();
         assert_eq!(e.text, "CIAO MONDO");
+    }
+
+    #[test]
+    fn title_case_matches_python_str_title() {
+        // Attese di `str.title()` (NotePadPQ): le cifre e gli apostrofi non
+        // sono "cased", quindi la lettera successiva torna maiuscola.
+        for (input, expected) in [
+            ("abc123def", "Abc123Def"),
+            ("1abc", "1Abc"),
+            ("d'angelo", "D'Angelo"),
+            ("o’neil", "O’Neil"),
+            ("a_b", "A_B"),
+            ("école déjà", "École Déjà"),
+        ] {
+            let edit = change_case(input, (0, input.len()), Case::Title).unwrap();
+            assert_eq!(edit.text, expected, "titolo di {input:?}");
+        }
     }
 
     #[test]

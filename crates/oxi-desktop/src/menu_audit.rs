@@ -1066,7 +1066,15 @@ fn check(
             }
         }
         Action::Reload => {
-            ensure!(now == TEX, "testo non ricaricato");
+            // Con modifiche non salvate la voce chiede conferma prima di
+            // scartare il buffer (come NotePadPQ).
+            if state.confirm_reload {
+                let task = update(state, Msg::ReloadConfirm);
+                drive(state, task, rt);
+            }
+            ensure!(!state.confirm_reload, "conferma ancora aperta");
+            let reloaded = text(state);
+            ensure!(reloaded == TEX, "testo non ricaricato");
             ensure!(
                 !modified(state, state.active().unwrap()),
                 "ancora modificato"
@@ -1653,10 +1661,11 @@ fn check(
         }
         Action::InsertDateTime => {
             let added = &now[before.text.len()..];
-            let ok = added.len() == 16
+            let ok = added.len() == 19
                 && added.as_bytes()[4] == b'-'
                 && added.as_bytes()[10] == b' '
-                && added.as_bytes()[13] == b':';
+                && added.as_bytes()[13] == b':'
+                && added.as_bytes()[16] == b':';
             ensure!(ok, "data/ora: {added:?}");
         }
         Action::Wrap(open, close) => {
@@ -3177,4 +3186,146 @@ fn notepadpq_parity() {
         ok >= PARITY_OK_MIN,
         "voci coperte scese a {ok} (minimo {PARITY_OK_MIN})"
     );
+}
+
+#[test]
+fn reload_asks_before_discarding_unsaved_changes() {
+    isolate_network();
+    let env = Env::new("ricarica-conferma");
+    let (mut state, mut rt) = fresh(&env, 990, Doc::Tex);
+    set_text(&mut state, "% modifica\n");
+    let tab = state.active().unwrap();
+    assert!(modified(&state, tab), "la modifica non ha sporcato il tab");
+
+    let task = run_action(&mut state, Action::Reload);
+    drive(&mut state, task, &mut rt);
+    assert!(
+        state.confirm_reload,
+        "manca la conferma prima di ricaricare"
+    );
+    assert_eq!(
+        text(&state),
+        "% modifica\n",
+        "il buffer è stato scartato senza conferma"
+    );
+
+    let task = update(&mut state, Msg::ReloadCancel);
+    drive(&mut state, task, &mut rt);
+    assert!(!state.confirm_reload, "Annulla non chiude la conferma");
+    assert_eq!(
+        text(&state),
+        "% modifica\n",
+        "Annulla ha modificato il testo"
+    );
+    assert!(modified(&state, tab), "Annulla ha perso la modifica");
+
+    let task = run_action(&mut state, Action::Reload);
+    drive(&mut state, task, &mut rt);
+    assert!(state.confirm_reload);
+    let task = update(&mut state, Msg::ReloadConfirm);
+    drive(&mut state, task, &mut rt);
+    assert!(!state.confirm_reload);
+    assert_eq!(text(&state), TEX, "conferma non ricarica il disco");
+    assert!(!modified(&state, tab), "il tab resta modificato");
+
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn file_properties_reports_the_detected_encoding() {
+    isolate_network();
+    let env = Env::new("proprieta-encoding");
+    let (mut state, mut rt) = fresh(&env, 991, Doc::Tex);
+    let tab = state.active().unwrap();
+
+    let mut detection = oxi_encoding::Detection {
+        label: "ISO-8859-1",
+        bom: None,
+        confidence: Some(1.0),
+        method: oxi_encoding::Method::Guess,
+        needs_review: false,
+        line_ending: oxi_encoding::LineEnding::Lf,
+    };
+    state.detections.insert(tab, detection.clone());
+    let task = run_action(&mut state, Action::FileProperties);
+    drive(&mut state, task, &mut rt);
+    let (_, body) = state.info.clone().expect("proprietà");
+    assert!(
+        body.contains("Codifica: ISO-8859-1"),
+        "codifica rilevata ignorata: {body}"
+    );
+
+    detection.label = "UTF-8";
+    detection.bom = Some(oxi_encoding::Bom::Utf8);
+    state.detections.insert(tab, detection);
+    let task = run_action(&mut state, Action::FileProperties);
+    drive(&mut state, task, &mut rt);
+    let (_, body) = state.info.clone().expect("proprietà");
+    assert!(
+        body.contains("Codifica: UTF-8 con BOM"),
+        "BOM non mostrato: {body}"
+    );
+
+    // File UTF-8 con BOM aperto dal percorso mmap: nessun rilevamento
+    // salvato, ma il BOM nel testo va comunque dichiarato.
+    state.detections.remove(&tab);
+    set_text(&mut state, "\u{feff}ciao");
+    let task = run_action(&mut state, Action::FileProperties);
+    drive(&mut state, task, &mut rt);
+    let (_, body) = state.info.clone().expect("proprietà");
+    assert!(
+        body.contains("Codifica: UTF-8 con BOM"),
+        "BOM nel testo non mostrato: {body}"
+    );
+
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn insert_line_break_preserves_crlf_files() {
+    isolate_network();
+    let env = Env::new("a-capo-crlf");
+    let (mut state, mut rt) = fresh(&env, 993, Doc::Tex);
+    set_text(&mut state, "a\r\nb");
+    select(&mut state, 3, 3); // inizio della seconda riga
+
+    let task = run_action(&mut state, Action::InsertLineBreak);
+    drive(&mut state, task, &mut rt);
+    assert_eq!(text(&state), "a\r\n\r\nb", "fine riga misto");
+    let without_crlf = text(&state).replace("\r\n", "");
+    assert!(
+        !without_crlf.contains('\n'),
+        "inserito un LF in un file CRLF: {:?}",
+        text(&state)
+    );
+
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn insert_datetime_replaces_selection_and_leaves_the_caret_after_it() {
+    isolate_network();
+    let env = Env::new("data-ora");
+    let (mut state, mut rt) = fresh(&env, 992, Doc::Tex);
+    set_text(&mut state, "abc");
+    select_all(&mut state);
+
+    let task = run_action(&mut state, Action::InsertDateTime);
+    drive(&mut state, task, &mut rt);
+    let now = text(&state);
+    assert_eq!(now.len(), 19, "formato data/ora: {now:?}");
+    assert!(
+        now.as_bytes().get(4) == Some(&b'-')
+            && now.as_bytes().get(10) == Some(&b' ')
+            && now.as_bytes().get(13) == Some(&b':')
+            && now.as_bytes().get(16) == Some(&b':'),
+        "formato data/ora: {now:?}"
+    );
+    assert_eq!(
+        selection(&state),
+        (19, 19),
+        "il cursore deve stare dopo la data"
+    );
+
+    let _ = fs::remove_dir_all(&env.root);
 }
