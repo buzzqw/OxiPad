@@ -1,6 +1,7 @@
 //! Impostazioni OxiPad: TOML versionato (`oxi-config`), import 2.x una tantum
 //! e applicazione alle metriche dell'editor.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use oxi_config::{SettingValue, SettingsFile, import_qsettings_ini};
@@ -251,6 +252,108 @@ impl AppSettings {
         self.set("editor/auto_close", SettingValue::Bool(value))
     }
 
+    pub fn smart_typography(&self) -> bool {
+        self.file
+            .get_bool("editor/smart_typography")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_smart_typography(&mut self) -> bool {
+        let value = !self.smart_typography();
+        self.set("editor/smart_typography", SettingValue::Bool(value))
+    }
+
+    pub fn paragraph_focus(&self) -> bool {
+        self.file
+            .get_bool("editor/paragraph_focus")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_paragraph_focus(&mut self) -> bool {
+        let value = !self.paragraph_focus();
+        self.set("editor/paragraph_focus", SettingValue::Bool(value))
+    }
+
+    pub fn follow_file(&self) -> bool {
+        self.file.get_bool("editor/follow_file").unwrap_or(false)
+    }
+
+    pub fn toggle_follow_file(&mut self) -> bool {
+        let value = !self.follow_file();
+        self.set("editor/follow_file", SettingValue::Bool(value))
+    }
+
+    /// Formato e margini (mm) dell'impostazione di pagina.
+    pub fn page_setup(&self) -> (String, [i64; 4]) {
+        let paper = self
+            .file
+            .get_str("file/page_paper")
+            .unwrap_or_else(|| "A4".to_string());
+        let margin =
+            |key: &str, default: i64| self.file.get_int(key).unwrap_or(default).clamp(0, 100);
+        (
+            paper,
+            [
+                margin("file/page_margin_top", 20),
+                margin("file/page_margin_bottom", 20),
+                margin("file/page_margin_left", 25),
+                margin("file/page_margin_right", 25),
+            ],
+        )
+    }
+
+    pub fn set_page_setup(&mut self, paper: &str, margins: [i64; 4]) -> bool {
+        let paper = paper.trim();
+        if paper.is_empty() {
+            return false;
+        }
+        let margins = margins.map(|value| value.clamp(0, 100));
+        let changed = self.page_setup() != (paper.to_string(), margins);
+        if changed {
+            self.set("file/page_paper", SettingValue::String(paper.to_string()));
+            for (key, value) in [
+                ("file/page_margin_top", margins[0]),
+                ("file/page_margin_bottom", margins[1]),
+                ("file/page_margin_left", margins[2]),
+                ("file/page_margin_right", margins[3]),
+            ] {
+                self.set(key, SettingValue::Int(value));
+            }
+        }
+        changed
+    }
+
+    /// Scorciatoie personalizzate: percorso di menu (`File › Salva`) → chord.
+    pub fn shortcut_overrides(&self) -> BTreeMap<String, String> {
+        self.file
+            .get_str("editor/shortcut_overrides")
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn set_shortcut_override(&mut self, path: &str, chord: &str) -> bool {
+        let mut map = self.shortcut_overrides();
+        let previous = map.insert(path.to_string(), chord.to_string());
+        if previous.as_deref() == Some(chord) {
+            return false;
+        }
+        self.set(
+            "editor/shortcut_overrides",
+            SettingValue::String(serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string())),
+        )
+    }
+
+    pub fn clear_shortcut_override(&mut self, path: &str) -> bool {
+        let mut map = self.shortcut_overrides();
+        if map.remove(path).is_none() {
+            return false;
+        }
+        self.set(
+            "editor/shortcut_overrides",
+            SettingValue::String(serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string())),
+        )
+    }
+
     /// Barra di formattazione LaTeX/Markdown (`view/lang_toolbar` della 2.x).
     pub fn lang_toolbar(&self) -> bool {
         self.file.get_bool("view/lang_toolbar").unwrap_or(true)
@@ -350,6 +453,8 @@ fn apply_metrics(settings: &AppSettings, editor: &mut Editor) {
     editor.set_auto_indent(settings.auto_indent());
     editor.set_auto_close(settings.auto_close());
     editor.set_use_tabs(settings.use_tabs());
+    editor.set_smart_typography(settings.smart_typography());
+    editor.set_paragraph_focus(settings.paragraph_focus());
 }
 
 #[cfg(test)]

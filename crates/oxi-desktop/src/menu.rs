@@ -7,6 +7,8 @@
 //! le scorciatoie mostrate sono le stesse usate dal dispatcher da tastiera
 //! (unica fonte: [`Entry::Item::shortcut`]). Vedi `docs/decisioni.md`, D-UI-1.
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use oxi_editor::HighlightMode;
@@ -33,6 +35,9 @@ pub enum Action {
     CloneDocument,
     GeneratePdf,
     PrintPreview,
+    Print,
+    PageSetup,
+    RestoreRecentPick,
     ExportAs,
     Close,
     CloseOthers,
@@ -67,6 +72,8 @@ pub enum Action {
     ConvertTableLatex,
     ColumnEditor,
     WrapLines,
+    SmartIndent,
+    FormatDocument,
     WrapEnvironment,
     InsertLineBreak,
     Wrap(&'static str, &'static str),
@@ -131,6 +138,11 @@ pub enum Action {
     ToggleAutoIndent,
     ToggleAutoIndentPaste,
     ToggleAutoClose,
+    ToggleSmartTypography,
+    ToggleParagraphFocus,
+    ToggleFollowFile,
+    FoldAll,
+    UnfoldAll,
     SetLineEnding(LineEndingChoice),
     SetEncoding(EncodingChoice),
     SetIndentTabs(bool),
@@ -173,6 +185,7 @@ pub enum Action {
     ToolsColumnStats,
     ToolsLoremIpsum,
     ToolsTextConverter,
+    ToolsShortcutEditor,
     ToolsReloadConfig,
     ToolsOpenTerminal,
     // Finestre
@@ -180,6 +193,9 @@ pub enum Action {
     NextTab,
     // Aiuto
     Shortcuts,
+    Manual,
+    CheckUpdates,
+    SupportProject,
     About,
 }
 
@@ -209,6 +225,8 @@ impl Action {
                 | Self::MarkdownToc
                 | Self::ToggleComment
                 | Self::InsertDateTime
+                | Self::SmartIndent
+                | Self::FormatDocument
                 | Self::Wrap(..)
                 | Self::Insert(_)
                 | Self::InsertCaret(..)
@@ -488,7 +506,7 @@ pub enum Entry {
     Item {
         label: String,
         action: Action,
-        shortcut: &'static str,
+        shortcut: Cow<'static, str>,
         /// `Some(stato)` per le voci con spunta.
         check: Option<bool>,
         /// Scelta esclusiva nel gruppo (pallino radio invece della casella).
@@ -561,6 +579,9 @@ pub struct Context {
     pub auto_indent: bool,
     pub auto_indent_paste: bool,
     pub auto_close: bool,
+    pub smart_typography: bool,
+    pub paragraph_focus: bool,
+    pub follow_file: bool,
     pub eol: &'static str,
     pub bom: bool,
     pub encoding: &'static str,
@@ -569,6 +590,8 @@ pub struct Context {
     pub dictionary: String,
     pub build_engine: String,
     pub recent: Vec<PathBuf>,
+    /// Scorciatoie personalizzate (`percorso › voce` → chord).
+    pub shortcut_overrides: BTreeMap<String, String>,
     /// `(id, titolo, attivo, modificato)`.
     pub tabs: Vec<(TabId, String, bool, bool)>,
     pub plugins: Vec<PluginMenu>,
@@ -629,7 +652,7 @@ impl Builder {
         self.items.push(Entry::Item {
             label: label.to_string(),
             action,
-            shortcut,
+            shortcut: Cow::Borrowed(shortcut),
             check,
             enabled,
             icon,
@@ -741,7 +764,33 @@ pub fn build(ctx: &Context) -> Vec<Menu> {
         title: "Aiuto",
         items: help_menu(),
     });
+    apply_shortcut_overrides(&mut menus, &ctx.shortcut_overrides);
     menus
+}
+
+/// Sostituisce le scorciatoie mostrate con quelle personalizzate.
+fn apply_shortcut_overrides(menus: &mut [Menu], overrides: &BTreeMap<String, String>) {
+    fn walk(prefix: &str, items: &mut [Entry], overrides: &BTreeMap<String, String>) {
+        for entry in items {
+            match entry {
+                Entry::Item {
+                    label, shortcut, ..
+                } => {
+                    let path = format!("{prefix} › {label}");
+                    if let Some(chord) = overrides.get(&path) {
+                        *shortcut = Cow::Owned(chord.clone());
+                    }
+                }
+                Entry::Sub { label, items } => {
+                    walk(&format!("{prefix} › {label}"), items, overrides);
+                }
+                Entry::Note(_) | Entry::Sep => {}
+            }
+        }
+    }
+    for menu in menus {
+        walk(menu.title, &mut menu.items, overrides);
+    }
 }
 
 fn file_menu(ctx: &Context) -> Vec<Entry> {
@@ -799,6 +848,30 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
         recent.sep().item("Svuota elenco", Action::ClearRecent, "");
     }
 
+    let mut restore_recent = Builder::new();
+    if ctx.recent.is_empty() {
+        restore_recent.note("Nessun file recente");
+    }
+    for (index, path) in ctx.recent.iter().take(15).enumerate() {
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        restore_recent.item(
+            &format!("{}  {name}", index + 1),
+            Action::OpenRecent(path.clone()),
+            "",
+        );
+    }
+    restore_recent
+        .sep()
+        .item("Apri file recente…", Action::RestoreRecentPick, "");
+    let restore = {
+        let mut b = Builder::new();
+        b.sub("File recenti", restore_recent.build());
+        b.build()
+    };
+
     let mut b = Builder::new();
     b.icon("Nuovo", Action::New, "Ctrl+N", "File\x1fNew")
         .sub("Nuovo da modello", templates.build())
@@ -810,6 +883,7 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
             "Shift+Ctrl+O",
         )
         .sub("File recenti", recent.build())
+        .sub("Ripristina come", restore)
         .sep();
     b.push(
         "Salva",
@@ -851,8 +925,10 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
     )
     .sep()
     .when(doc, "Proprietà", Action::FileProperties, "")
+    .when(doc, "Imposta pagina…", Action::PageSetup, "")
     .sep()
     .when(doc, "Anteprima di stampa", Action::PrintPreview, "")
+    .when(doc, "Stampa…", Action::Print, "Ctrl+P")
     .when(
         doc && ctx.mode == HighlightMode::Latex,
         "Genera PDF",
@@ -1036,7 +1112,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
     let line = |label: &str, op: LineOp| Entry::Item {
         label: label.to_string(),
         action: Action::Lines(op),
-        shortcut: "",
+        shortcut: "".into(),
         check: None,
         enabled: writable,
         icon: None,
@@ -1045,7 +1121,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
     let case = |label: &str, case: Case, shortcut: &'static str| Entry::Item {
         label: label.to_string(),
         action: Action::Case(case),
-        shortcut,
+        shortcut: shortcut.into(),
         check: None,
         enabled: writable,
         icon: None,
@@ -1054,7 +1130,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
     let markup = |label: &str, style: Markup, shortcut: &'static str| Entry::Item {
         label: label.to_string(),
         action: Action::Markup(style),
-        shortcut,
+        shortcut: shortcut.into(),
         check: None,
         enabled: writable && markup_available(ctx.mode, style),
         icon: None,
@@ -1073,7 +1149,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
         Entry::Item {
             label: "Commenta righe".to_string(),
             action: Action::CommentLines,
-            shortcut: "",
+            shortcut: "".into(),
             check: None,
             enabled: writable && comment_prefix(ctx.mode).is_some(),
             icon: None,
@@ -1082,7 +1158,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
         Entry::Item {
             label: "Decommenta righe".to_string(),
             action: Action::UncommentLines,
-            shortcut: "",
+            shortcut: "".into(),
             check: None,
             enabled: writable && comment_prefix(ctx.mode).is_some(),
             icon: None,
@@ -1092,7 +1168,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
         Entry::Item {
             label: "Allinea tabella".to_string(),
             action: Action::AlignTable,
-            shortcut: "Alt+T",
+            shortcut: "Alt+T".into(),
             check: None,
             enabled: writable,
             icon: None,
@@ -1104,7 +1180,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
                 Entry::Item {
                     label: "Markdown".to_string(),
                     action: Action::ConvertTableMarkdown,
-                    shortcut: "Ctrl+Alt+T",
+                    shortcut: "Ctrl+Alt+T".into(),
                     check: None,
                     enabled: writable,
                     icon: None,
@@ -1113,7 +1189,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
                 Entry::Item {
                     label: "LaTeX tabularx".to_string(),
                     action: Action::ConvertTableLatex,
-                    shortcut: "",
+                    shortcut: "".into(),
                     check: None,
                     enabled: writable,
                     icon: None,
@@ -1124,7 +1200,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
         Entry::Item {
             label: "Editor a colonne…".to_string(),
             action: Action::ColumnEditor,
-            shortcut: "Alt+C",
+            shortcut: "Alt+C".into(),
             check: None,
             enabled: writable,
             icon: None,
@@ -1133,7 +1209,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
         Entry::Item {
             label: "A capo righe/blocco…".to_string(),
             action: Action::WrapLines,
-            shortcut: "",
+            shortcut: "".into(),
             check: None,
             enabled: writable,
             icon: None,
@@ -1142,7 +1218,25 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
         Entry::Item {
             label: "Avvolgi in ambiente…".to_string(),
             action: Action::WrapEnvironment,
-            shortcut: "Alt+E",
+            shortcut: "Alt+E".into(),
+            check: None,
+            enabled: writable,
+            icon: None,
+            radio: false,
+        },
+        Entry::Item {
+            label: "Rientro intelligente".to_string(),
+            action: Action::SmartIndent,
+            shortcut: "".into(),
+            check: None,
+            enabled: writable,
+            icon: None,
+            radio: false,
+        },
+        Entry::Item {
+            label: "Formatta documento".to_string(),
+            action: Action::FormatDocument,
+            shortcut: "".into(),
             check: None,
             enabled: writable,
             icon: None,
@@ -1151,7 +1245,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
         Entry::Item {
             label: "Inserisci a capo".to_string(),
             action: Action::InsertLineBreak,
-            shortcut: "",
+            shortcut: "".into(),
             check: None,
             enabled: writable,
             icon: None,
@@ -1176,7 +1270,7 @@ fn line_menu(ctx: &Context) -> Vec<Entry> {
     let line = |label: &str, op: LineOp| Entry::Item {
         label: label.to_string(),
         action: Action::Lines(op),
-        shortcut: "",
+        shortcut: "".into(),
         check: None,
         enabled: writable,
         icon: None,
@@ -1186,7 +1280,7 @@ fn line_menu(ctx: &Context) -> Vec<Entry> {
         Entry::Item {
             label: "Ordina righe…".to_string(),
             action: Action::SortLinesDialog,
-            shortcut: "",
+            shortcut: "".into(),
             check: None,
             enabled: writable,
             icon: None,
@@ -1210,7 +1304,7 @@ fn line_menu(ctx: &Context) -> Vec<Entry> {
         Entry::Item {
             label: "Rimuovi ogni N-esima riga…".to_string(),
             action: Action::RemoveEveryNthDialog,
-            shortcut: "",
+            shortcut: "".into(),
             check: None,
             enabled: writable,
             icon: None,
@@ -1516,6 +1610,28 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
         "",
         ctx.auto_close,
     )
+    .check(
+        "Tipografia intelligente",
+        Action::ToggleSmartTypography,
+        "",
+        ctx.smart_typography,
+    )
+    .check(
+        "Focus paragrafo",
+        Action::ToggleParagraphFocus,
+        "",
+        ctx.paragraph_focus,
+    )
+    .push(
+        "Segui file (tail -f)",
+        Action::ToggleFollowFile,
+        "",
+        Some(ctx.follow_file),
+        ctx.has_path,
+        None,
+    )
+    .when(doc, "Piega tutto", Action::FoldAll, "")
+    .when(doc, "Espandi tutto", Action::UnfoldAll, "")
     .sep();
     let mut endings = Builder::new();
     for choice in [
@@ -1713,6 +1829,7 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
         "",
     )
     .when(writable, "Converti testo…", Action::ToolsTextConverter, "")
+    .when(doc, "Editor scorciatoie…", Action::ToolsShortcutEditor, "")
     .sep()
     .item("Ricarica configurazione", Action::ToolsReloadConfig, "")
     .sep()
@@ -1729,7 +1846,7 @@ fn latex_menu() -> Vec<Entry> {
     let item = |label: &str, action: Action, shortcut: &'static str| Entry::Item {
         label: label.to_string(),
         action,
-        shortcut,
+        shortcut: shortcut.into(),
         check: None,
         enabled: true,
         icon: None,
@@ -2138,7 +2255,7 @@ fn markdown_menu() -> Vec<Entry> {
         Entry::Item {
             label: label.to_string(),
             action: Action::Wrap(before, after),
-            shortcut,
+            shortcut: shortcut.into(),
             check: None,
             enabled: true,
             icon: None,
@@ -2228,7 +2345,7 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
             .map(|(id, command, title)| Entry::Item {
                 label: title.clone(),
                 action: Action::Plugin(id.clone(), command.clone()),
-                shortcut: "",
+                shortcut: "".into(),
                 check: None,
                 enabled: ctx.has_doc,
                 icon: None,
@@ -2290,6 +2407,10 @@ fn help_menu() -> Vec<Entry> {
     let mut b = Builder::new();
     b.item("Scorciatoie da tastiera", Action::Shortcuts, "")
         .item("Palette comandi…", Action::Palette, "Ctrl+Shift+P")
+        .item("Manuale", Action::Manual, "")
+        .sep()
+        .item("Controlla aggiornamenti…", Action::CheckUpdates, "")
+        .item("Sostieni il progetto (PayPal)…", Action::SupportProject, "")
         .sep()
         .item("Informazioni su OxiPad", Action::About, "");
     b.build()
@@ -2302,7 +2423,7 @@ pub fn wrap_item(label: &str, before: &'static str, after: &'static str) -> Entr
     Entry::Item {
         label: label.to_string(),
         action: Action::Wrap(before, after),
-        shortcut: "",
+        shortcut: "".into(),
         check: None,
         enabled: true,
         icon: None,
@@ -2397,7 +2518,9 @@ pub fn action_for(menus: &[Menu], pressed: &Chord) -> Option<Action> {
                 shortcut,
                 enabled,
                 ..
-            } if *enabled && Chord::parse(shortcut).is_some_and(|chord| chord.matches(pressed)) => {
+            } if *enabled
+                && Chord::parse(shortcut.as_ref()).is_some_and(|chord| chord.matches(pressed)) =>
+            {
                 Some(action.clone())
             }
             _ => None,
@@ -2431,6 +2554,9 @@ mod tests {
             auto_indent: true,
             auto_indent_paste: false,
             auto_close: true,
+            smart_typography: false,
+            paragraph_focus: false,
+            follow_file: false,
             eol: "LF",
             bom: false,
             encoding: "UTF-8",
@@ -2439,6 +2565,7 @@ mod tests {
             dictionary: "it".to_string(),
             build_engine: "latexmk".to_string(),
             recent: vec![PathBuf::from("/tmp/a.tex")],
+            shortcut_overrides: BTreeMap::new(),
             tabs: Vec::new(),
             plugins: vec![PluginMenu {
                 name: "Testo".to_string(),
@@ -2461,12 +2588,15 @@ mod tests {
             if shortcut.is_empty() {
                 continue;
             }
-            assert!(Chord::parse(shortcut).is_some(), "{path}: {shortcut}");
-            if let Some((other, other_action)) = seen.get(*shortcut) {
+            assert!(
+                Chord::parse(shortcut.as_ref()).is_some(),
+                "{path}: {shortcut}"
+            );
+            if let Some((other, other_action)) = seen.get(shortcut.as_ref()) {
                 // La stessa azione può comparire in due menu (es. Palette).
                 assert_eq!(other_action, action, "{shortcut}: {path} e {other}");
             }
-            seen.insert((*shortcut).to_string(), (path, action.clone()));
+            seen.insert(shortcut.to_string(), (path, action.clone()));
         }
     }
 
@@ -2476,6 +2606,9 @@ mod tests {
         for (path, _) in leaves(&menus) {
             for bad in ["PayPal", "About Qt", "Python", "No results", "  Replace"] {
                 if path.contains("Nuovo da modello") && bad == "Python" {
+                    continue;
+                }
+                if path.contains("Sostieni il progetto") && bad == "PayPal" {
                     continue;
                 }
                 assert!(!path.contains(bad), "{path}");

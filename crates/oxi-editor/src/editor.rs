@@ -200,6 +200,13 @@ pub struct Editor {
     auto_close: bool,
     /// Tab con tabulazione (true) o con spazi (false).
     use_tabs: bool,
+    /// Sostituisce `--`, `---`, `...` e virgolette dritte con caratteri
+    /// tipografici (escluso codice e LaTeX).
+    smart_typography: bool,
+    /// Attenua le righe fuori dal paragrafo del cursore.
+    paragraph_focus: bool,
+    /// Intervalli di righe piegati `(intestazione, ultima riga)`, inclusivi.
+    folded: Vec<(usize, usize)>,
     #[cfg(feature = "highlight")]
     highlighter: RefCell<Highlighter>,
 }
@@ -245,6 +252,9 @@ impl Editor {
             auto_indent: true,
             auto_close: true,
             use_tabs: false,
+            smart_typography: false,
+            paragraph_focus: false,
+            folded: Vec::new(),
             #[cfg(feature = "highlight")]
             highlighter: RefCell::new(Highlighter::new(HighlightMode::Plain)),
         };
@@ -352,6 +362,140 @@ impl Editor {
 
     pub fn use_tabs(&self) -> bool {
         self.use_tabs
+    }
+
+    pub fn set_smart_typography(&mut self, enabled: bool) {
+        self.smart_typography = enabled;
+    }
+
+    pub fn smart_typography(&self) -> bool {
+        self.smart_typography
+    }
+
+    pub fn set_paragraph_focus(&mut self, enabled: bool) {
+        self.paragraph_focus = enabled;
+    }
+
+    pub fn paragraph_focus(&self) -> bool {
+        self.paragraph_focus
+    }
+
+    // ----- folding ---------------------------------------------------------
+
+    /// Intervalli piegabili: blocchi per rientro e ambienti `\begin`/`\end`.
+    /// Righe 0-based, `(intestazione, ultima riga)` inclusi.
+    #[must_use]
+    pub fn fold_regions(&self) -> Vec<(usize, usize)> {
+        let line_count = self.line_starts.len();
+        let mut regions: Vec<(usize, usize)> = Vec::new();
+
+        // Rientro: un blocco parte quando la riga seguente è più rientrata.
+        let indent = |line: usize| -> usize {
+            self.line_text(line as u64)
+                .chars()
+                .take_while(|c| *c == ' ' || *c == '\t')
+                .map(|c| if c == '\t' { 4 } else { 1 })
+                .sum()
+        };
+        let mut line = 0;
+        while line + 1 < line_count {
+            let current = indent(line);
+            let next = indent(line + 1);
+            let blank = self.line_text((line + 1) as u64).trim().is_empty();
+            if next > current && !blank {
+                let mut end = line + 1;
+                while end + 1 < line_count
+                    && (indent(end + 1) > current
+                        || self.line_text((end + 1) as u64).trim().is_empty())
+                {
+                    end += 1;
+                }
+                // Non piegare una riga sola senza contenuto.
+                if end > line {
+                    regions.push((line, end));
+                }
+                line = end + 1;
+            } else {
+                line += 1;
+            }
+        }
+
+        // Ambienti LaTeX: `\begin{env}` … `\end{env}` con annidamento.
+        let mut stack: Vec<(usize, String)> = Vec::new();
+        for line in 0..line_count {
+            let text = self.line_text(line as u64);
+            let mut rest = text;
+            while let Some(at) = rest.find('\\') {
+                let tail = &rest[at..];
+                if let Some(name) = tail.strip_prefix("\\begin{") {
+                    let env: String = name.chars().take_while(|c| *c != '}').collect();
+                    stack.push((line, env));
+                } else if let Some(name) = tail.strip_prefix("\\end{") {
+                    let env: String = name.chars().take_while(|c| *c != '}').collect();
+                    if let Some(pos) = stack.iter().rposition(|(_, open)| *open == env) {
+                        let (start, _) = stack.remove(pos);
+                        if line > start {
+                            regions.push((start, line));
+                        }
+                        stack.truncate(pos);
+                    }
+                }
+                rest = &tail[1..];
+            }
+        }
+
+        regions.sort_unstable();
+        regions.dedup();
+        regions
+    }
+
+    /// Piega tutti i blocchi. Restituisce il numero di intervalli.
+    pub fn fold_all(&mut self) -> usize {
+        self.folded = self.fold_regions();
+        self.folded.len()
+    }
+
+    /// Espande tutto.
+    pub fn unfold_all(&mut self) {
+        self.folded.clear();
+    }
+
+    pub fn folded_count(&self) -> usize {
+        self.folded.len()
+    }
+
+    /// True per le righe nascoste da un blocco piegato (l'intestazione resta).
+    #[must_use]
+    pub fn is_line_folded(&self, line: usize) -> bool {
+        self.folded
+            .iter()
+            .any(|(start, end)| line > *start && line <= *end)
+    }
+
+    /// Paragrafo della riga `line`: righe consecutive non vuote, inclusi gli
+    /// estremi. Una riga vuota è un paragrafo di una riga sola.
+    #[must_use]
+    pub fn paragraph_bounds(&self, line: usize) -> (usize, usize) {
+        let last = self.line_starts.len().saturating_sub(1);
+        let line = line.min(last);
+        if self.line_text(line as u64).trim().is_empty() {
+            return (line, line);
+        }
+        let mut start = line;
+        while start > 0 && !self.line_text((start - 1) as u64).trim().is_empty() {
+            start -= 1;
+        }
+        let mut end = line;
+        while end < last && !self.line_text((end + 1) as u64).trim().is_empty() {
+            end += 1;
+        }
+        (start, end)
+    }
+
+    /// Paragrafo del cursore.
+    #[must_use]
+    pub fn cursor_paragraph(&self) -> (usize, usize) {
+        self.paragraph_bounds(self.line_of(self.selection.head.0 as usize))
     }
 
     pub fn set_show_line_numbers(&mut self, show: bool) {
@@ -785,6 +929,12 @@ impl Editor {
                 if text.is_empty() {
                     return false;
                 }
+                if self.smart_typography && text.chars().count() == 1 {
+                    let c = text.chars().next().unwrap_or_default();
+                    if let Some(changed) = self.smart_typo(c) {
+                        return changed;
+                    }
+                }
                 if self.auto_close && text.chars().count() == 1 {
                     let open = text.chars().next().unwrap_or_default();
                     if matches!(open, ')' | ']' | '}') {
@@ -921,6 +1071,73 @@ impl Editor {
         self.viewport.get().0.saturating_sub(1).max(1)
     }
 
+    /// Applica la tipografia intelligente al carattere appena digitato.
+    /// `None` = il carattere va inserito normalmente. Salta codice e LaTeX.
+    fn smart_typo(&mut self, c: char) -> Option<bool> {
+        if !matches!(c, '-' | '.' | '"' | '\'') {
+            return None;
+        }
+        let head = self.selection.head.0 as usize;
+        let line = self.line_of(head);
+        let start = self.line_starts[line];
+        let prefix = &self.text[start..head];
+        let stripped = self.line_text(line as u64).trim_start();
+        // Blocchi di codice Markdown o righe rientrate a mano.
+        if stripped.starts_with("```") || prefix.starts_with('\t') || prefix.starts_with("    ") {
+            return None;
+        }
+        // In LaTeX sorgente non si toccano virgolette, trattini e puntini:
+        // sono sintassi (`--`, `...`, `"` nei pacchetti babel) e non prosa.
+        #[cfg(feature = "highlight")]
+        if self.highlight_mode() == HighlightMode::Latex {
+            return None;
+        }
+        let before = |n: usize| -> Option<char> {
+            let slice = &prefix[..prefix.len().saturating_sub(n)];
+            slice.chars().next_back()
+        };
+        match c {
+            '-' => {
+                let last = before(0)?;
+                if last == '–' {
+                    let from = head.saturating_sub('–'.len_utf8());
+                    return Some(self.replace(from, head, "—"));
+                }
+                if last == '-' {
+                    let from = head.saturating_sub(1);
+                    return Some(self.replace(from, head, "–"));
+                }
+                if prefix.ends_with("--") {
+                    let from = head.saturating_sub(2);
+                    return Some(self.replace(from, head, "—"));
+                }
+                None
+            }
+            '.' => {
+                if prefix.ends_with("..") {
+                    let from = head.saturating_sub(2);
+                    return Some(self.replace(from, head, "…"));
+                }
+                None
+            }
+            '"' => {
+                let close = before(0).is_some_and(|p| {
+                    p.is_alphanumeric() || matches!(p, '.' | '!' | '?' | ',' | ';' | '\'' | '’')
+                });
+                let quote = if close { "”" } else { "“" };
+                Some(self.replace(head, head, quote))
+            }
+            '\'' => {
+                let close = before(0).is_some_and(|p| {
+                    p.is_alphanumeric() || matches!(p, '.' | '!' | '?' | ',' | ';' | '”' | '’')
+                });
+                let quote = if close { "’" } else { "‘" };
+                Some(self.replace(head, head, quote))
+            }
+            _ => None,
+        }
+    }
+
     fn move_head(&mut self, at: usize, extend: bool) -> bool {
         let before = self.selection;
         self.selection.head = ByteOffset(at as u64);
@@ -1052,6 +1269,8 @@ impl Editor {
                 .map(|(index, _)| index + 1),
         );
         self.wrap_dirty.set(true);
+        // Gli intervalli piegati sono validi finché il testo non cambia.
+        self.folded.clear();
     }
 
     fn selected_range(&self) -> (usize, usize) {

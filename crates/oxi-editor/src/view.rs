@@ -31,6 +31,8 @@ pub struct Palette {
     pub text: Color,
     pub selection: Color,
     pub cursor: Color,
+    /// Testo fuori dal paragrafo del cursore (focus paragrafo).
+    pub dim_text: Color,
     /// Colori dei token (tema Dark 2.3.0); usato dall'highlighter.
     #[cfg(feature = "highlight")]
     pub syntax: SyntaxPalette,
@@ -162,6 +164,7 @@ impl Default for Palette {
             text: Color::from_rgb(0.86, 0.88, 0.92),
             selection: Color::from_rgb(0.22, 0.32, 0.48),
             cursor: Color::from_rgb(0.95, 0.80, 0.30),
+            dim_text: Color::from_rgb(0.42, 0.44, 0.48),
             #[cfg(feature = "highlight")]
             syntax: SyntaxPalette::dark(),
         }
@@ -178,6 +181,7 @@ impl Palette {
             text: Color::from_rgb8(0x00, 0x00, 0x00),
             selection: Color::from_rgb8(0x33, 0x99, 0xff),
             cursor: Color::from_rgb8(0x00, 0x00, 0x00),
+            dim_text: Color::from_rgb8(0xb9, 0xb9, 0xb9),
             #[cfg(feature = "highlight")]
             syntax: SyntaxPalette::light(),
         }
@@ -372,6 +376,7 @@ impl canvas::Program<Message> for Program<'_> {
         let cell_w = metrics.char_width;
         let gutter_w = editor.gutter_width();
         let text_x = editor.text_origin_x();
+        let dim_range = editor.paragraph_focus().then(|| editor.cursor_paragraph());
 
         let rows = (bounds.height / row_h).floor() as usize;
         let columns = ((bounds.width - text_x).max(0.0) / cell_w).floor() as usize;
@@ -496,8 +501,16 @@ impl canvas::Program<Message> for Program<'_> {
             Vec::new()
         };
 
+        let mut drawn_rows = 0usize;
         for line in top..end {
-            let y = (line - top) as f32 * row_h;
+            if editor.is_line_folded(line as usize) {
+                continue;
+            }
+            let y = drawn_rows as f32 * row_h;
+            drawn_rows += 1;
+            let dim =
+                dim_range.is_some_and(|(first, last)| line < first as u64 || line > last as u64);
+            let text_color = if dim { palette.dim_text } else { palette.text };
             if let Some((first, last)) = editor.selection_columns(line)
                 && last > left
             {
@@ -525,7 +538,11 @@ impl canvas::Program<Message> for Program<'_> {
                         run.text,
                         column_x(run.column),
                         y,
-                        palette.syntax.color(run.class),
+                        if dim {
+                            palette.dim_text
+                        } else {
+                            palette.syntax.color(run.class)
+                        },
                     ));
                 }
                 true
@@ -539,15 +556,23 @@ impl canvas::Program<Message> for Program<'_> {
                     editor.visible_segment(line, left as usize, columns + 1),
                     text_x,
                     y,
-                    palette.text,
+                    text_color,
                 ));
             }
         }
 
         let (line, column) = editor.cursor_position();
-        if state.focused && (top..end).contains(&line) && column >= left {
+        if state.focused
+            && (top..end).contains(&line)
+            && !editor.is_line_folded(line as usize)
+            && column >= left
+        {
+            let cursor_y = (top..line)
+                .filter(|row| !editor.is_line_folded(*row as usize))
+                .count() as f32
+                * row_h;
             frame.fill_rectangle(
-                Point::new(column_x(column) - 1.0, (line - top) as f32 * row_h),
+                Point::new(column_x(column) - 1.0, cursor_y),
                 Size::new(2.0, row_h),
                 palette.cursor,
             );
