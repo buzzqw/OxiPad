@@ -413,6 +413,11 @@ enum Msg {
     LtClose,
     LtSave,
     LtInput(u8, String),
+    FmtOpen,
+    FmtClose,
+    FmtSave,
+    FmtInput(u8, String),
+    FmtToggleOnSave,
     TaskDone(String),
     ThemeChoose,
     ThemeImport,
@@ -1020,6 +1025,13 @@ struct State {
     lt_command: String,
     lt_language: String,
     lt_max_chars: String,
+    /// Dialogo formatter: bozze (allineate a `FORMATTER_LANGS`).
+    fmt_open: bool,
+    fmt_commands: Vec<String>,
+    fmt_draft_on_save: bool,
+    /// Valori salvati: format-on-save attivo e comandi per linguaggio.
+    fmt_saved_on_save: bool,
+    fmt_saved_commands: std::collections::HashMap<String, String>,
     terminal_output: String,
     terminal_running: bool,
     plugins: BuiltinRegistry,
@@ -1771,6 +1783,7 @@ impl State {
         if panels.bottom_tab == 2 {
             panels.bottom_tab = 0;
         }
+        let formatter_settings = load_formatter_settings();
         let mut state = Self {
             open_top: None,
             open_path: Vec::new(),
@@ -1888,6 +1901,11 @@ impl State {
             lt_command: String::new(),
             lt_language: String::new(),
             lt_max_chars: String::new(),
+            fmt_open: false,
+            fmt_commands: formatter_commands_aligned(&formatter_settings),
+            fmt_draft_on_save: formatter_settings.format_on_save,
+            fmt_saved_on_save: formatter_settings.format_on_save,
+            fmt_saved_commands: formatter_settings.commands.clone(),
             terminal_output: String::new(),
             terminal_running: false,
             plugins: BuiltinRegistry::new(),
@@ -3662,6 +3680,20 @@ impl State {
             }
             formatted
         };
+        let formatted = if self.fmt_saved_on_save {
+            match formatter_language(&editor.highlight_mode(), &path) {
+                Some(language) => format_saved_text(
+                    &self.plugins,
+                    &self.fmt_saved_commands,
+                    &language,
+                    formatted,
+                    &path,
+                ),
+                None => formatted,
+            }
+        } else {
+            formatted
+        };
         if formatted != editor.text() {
             let (line, column) = editor.cursor_position();
             let mode = editor.highlight_mode();
@@ -5254,6 +5286,47 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.lt_open = false;
             state.set_editor_keyboard(true);
             state.status = "Impostazioni LanguageTool salvate".to_string();
+        }
+        Msg::FmtOpen => {
+            let loaded = load_formatter_settings();
+            state.fmt_commands = formatter_commands_aligned(&loaded);
+            state.fmt_draft_on_save = loaded.format_on_save;
+            state.fmt_open = true;
+            state.set_editor_keyboard(false);
+        }
+        Msg::FmtClose => {
+            state.fmt_open = false;
+            state.set_editor_keyboard(true);
+        }
+        Msg::FmtInput(index, value) => {
+            if let Some(slot) = state.fmt_commands.get_mut(index as usize) {
+                *slot = value;
+            }
+        }
+        Msg::FmtToggleOnSave => {
+            state.fmt_draft_on_save = !state.fmt_draft_on_save;
+        }
+        Msg::FmtSave => {
+            let mut commands = std::collections::HashMap::new();
+            for ((lang, _), value) in FORMATTER_LANGS.iter().zip(state.fmt_commands.iter()) {
+                if !value.trim().is_empty() {
+                    commands.insert((*lang).to_string(), value.trim().to_string());
+                }
+            }
+            let settings = FormatterSettings {
+                commands: commands.clone(),
+                format_on_save: state.fmt_draft_on_save,
+            };
+            match save_formatter_settings(&settings) {
+                Ok(()) => {
+                    state.fmt_saved_commands = commands;
+                    state.fmt_saved_on_save = state.fmt_draft_on_save;
+                    state.status = "Impostazioni formatter salvate".to_string();
+                }
+                Err(error) => state.status = format!("Formatter non salvato: {error}"),
+            }
+            state.fmt_open = false;
+            state.set_editor_keyboard(true);
         }
         Msg::TaskDone(message) => {
             state.build_output.push_str(&message);
@@ -7567,6 +7640,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
     if state.lt_open {
         root = root.push(languagetool_overlay(state));
+    }
+    if state.fmt_open {
+        root = root.push(formatter_overlay(state));
     }
     if state.profiles_ui.is_some() {
         root = root.push(profiles_overlay(state));
@@ -11789,6 +11865,175 @@ fn find_matches_for_state(state: &State, editor: &Editor) -> Result<Vec<(u64, u6
 /// directory output (o accanto al root), lo parsa per intero
 /// (`parse_latex_log`) e lo unisce alle diagnostiche riga-per-riga
 /// dell'output; senza log resta il parser di output.
+/// Linguaggi configurabili nel dialogo formatter (come upstream:
+/// JSON/XML sono built-in e non hanno comando esterno).
+const FORMATTER_LANGS: &[(&str, &str)] = &[
+    ("python", "black --quiet -"),
+    ("javascript", "prettier --stdin-filepath file.js"),
+    ("typescript", "prettier --stdin-filepath file.ts"),
+    ("css", "prettier --stdin-filepath file.css"),
+    ("html", "prettier --stdin-filepath file.html"),
+    ("c", "clang-format"),
+    ("cpp", "clang-format"),
+    ("rust", "rustfmt"),
+    ("go", "gofmt"),
+    ("latex", "latexindent -"),
+];
+
+#[derive(Debug, Clone, Default)]
+struct FormatterSettings {
+    commands: std::collections::HashMap<String, String>,
+    format_on_save: bool,
+}
+
+fn formatter_settings_path() -> PathBuf {
+    paths::config_dir().join("code_formatter_settings.json")
+}
+
+fn load_formatter_settings() -> FormatterSettings {
+    let mut settings = FormatterSettings::default();
+    if let Ok(text) = fs::read_to_string(formatter_settings_path())
+        && let Ok(serde_json::Value::Object(object)) =
+            serde_json::from_str::<serde_json::Value>(&text)
+    {
+        for (lang, _) in FORMATTER_LANGS {
+            if let Some(command) = object
+                .get(&format!("cmd_{lang}"))
+                .and_then(serde_json::Value::as_str)
+                .filter(|command| !command.trim().is_empty())
+            {
+                settings
+                    .commands
+                    .insert((*lang).to_string(), command.to_string());
+            }
+        }
+        settings.format_on_save = object
+            .get("format_on_save")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+    }
+    settings
+}
+
+fn save_formatter_settings(settings: &FormatterSettings) -> Result<(), String> {
+    let mut object = serde_json::Map::new();
+    for (lang, _) in FORMATTER_LANGS {
+        if let Some(command) = settings.commands.get(*lang) {
+            object.insert(
+                format!("cmd_{lang}"),
+                serde_json::Value::String(command.clone()),
+            );
+        }
+    }
+    object.insert(
+        "format_on_save".to_string(),
+        serde_json::Value::Bool(settings.format_on_save),
+    );
+    let path = formatter_settings_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(&serde_json::Value::Object(object))
+        .map_err(|e| e.to_string())?;
+    fs::write(&path, text).map_err(|e| e.to_string())
+}
+
+fn formatter_commands_aligned(loaded: &FormatterSettings) -> Vec<String> {
+    FORMATTER_LANGS
+        .iter()
+        .map(|(lang, default)| {
+            loaded
+                .commands
+                .get(*lang)
+                .cloned()
+                .unwrap_or_else(|| (*default).to_string())
+        })
+        .collect()
+}
+
+fn default_formatter_command(language: &str) -> &'static str {
+    FORMATTER_LANGS
+        .iter()
+        .find(|(lang, _)| *lang == language)
+        .map_or("", |(_, default)| default)
+}
+
+/// Chiave linguaggio del formatter per un documento (come la mappa
+/// lexer upstream più il fallback per estensione).
+fn formatter_language(mode: &HighlightMode, path: &Path) -> Option<String> {
+    fn from_alias(alias: &str) -> &str {
+        match alias {
+            "c++" => "cpp",
+            "js" => "javascript",
+            "ts" => "typescript",
+            other => other,
+        }
+    }
+    match mode {
+        HighlightMode::Latex => Some("latex".to_string()),
+        HighlightMode::Code(language) => Some(from_alias(language.alias).to_string()),
+        _ => {
+            let ext = path
+                .extension()
+                .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            let by_ext = match ext.as_str() {
+                "py" | "pyw" => "python",
+                "rs" => "rust",
+                "js" | "mjs" => "javascript",
+                "ts" => "typescript",
+                "c" | "h" => "c",
+                "cpp" | "cc" | "cxx" | "hpp" | "hh" => "cpp",
+                "go" => "go",
+                "css" => "css",
+                "html" | "htm" => "html",
+                "json" => "json",
+                "xml" => "xml",
+                "tex" | "ltx" | "latex" | "sty" => "latex",
+                _ => return None,
+            };
+            Some(by_ext.to_string())
+        }
+    }
+}
+
+/// Formatta `text` con il builtin `format` (comando configurato o
+/// nativo JSON/XML); in caso di errore restituisce il testo intatto.
+fn format_saved_text(
+    plugins: &BuiltinRegistry,
+    saved_commands: &std::collections::HashMap<String, String>,
+    language: &str,
+    text: String,
+    path: &Path,
+) -> String {
+    let command = if matches!(language, "json" | "xml") {
+        String::new()
+    } else {
+        saved_commands
+            .get(language)
+            .filter(|command| !command.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| default_formatter_command(language).to_string())
+    };
+    let Some(plugin) = plugins.find("oxipad.formatter") else {
+        return text;
+    };
+    let args = serde_json::json!({
+        "text": text,
+        "language": language,
+        "formatter_command": command,
+        "path": path.to_string_lossy(),
+    });
+    match plugin.call("format", &args) {
+        Ok(value) => value
+            .get("replacement")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .unwrap_or(text),
+        Err(_) => text,
+    }
+}
+
 fn latex_log_diagnostics(
     state: &State,
     profile: &BuildProfile,
@@ -12874,6 +13119,87 @@ fn languagetool_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+/// Overlay «Preferenze Formatter» (come upstream): un comando per
+/// linguaggio, stato di disponibilità nel PATH e format-on-save.
+fn formatter_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let mut rows = column![].spacing(8);
+    for (index, (lang, _)) in FORMATTER_LANGS.iter().enumerate() {
+        let command = state
+            .fmt_commands
+            .get(index)
+            .map(String::as_str)
+            .unwrap_or_default();
+        let exe = command.split_whitespace().next().unwrap_or_default();
+        let status = match latex_tools::resolve_in_path(exe) {
+            Some(path) => format!("trovato: {}", path.display()),
+            None => "non trovato nel PATH".to_string(),
+        };
+        rows = rows.push(
+            row![
+                text(lang.to_string())
+                    .size(13)
+                    .color(c.text)
+                    .width(Length::Fixed(95.0)),
+                text_input("", command)
+                    .on_input(move |value| Msg::FmtInput(index as u8, value))
+                    .padding(Padding::from([5.0, 8.0]))
+                    .width(Length::Fill),
+                text(status)
+                    .size(11)
+                    .color(c.text_dim)
+                    .width(Length::Fixed(190.0)),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        );
+    }
+    let panel =
+        container(
+            column![
+            row![
+                text("Preferenze Formatter").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::FmtClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            text("Comando per linguaggio (vuoto = default). `{stdin}` o `-` = stdin del formatter.")
+                .size(11)
+                .color(c.text_dim),
+            rows,
+            dynamic_button(
+                c,
+                &format!(
+                    "{} Formatta automaticamente al salvataggio",
+                    if state.fmt_draft_on_save { "●" } else { "○" }
+                ),
+                Msg::FmtToggleOnSave,
+            ),
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "Salva", Msg::FmtSave),
+            ]
+            .spacing(8),
+        ]
+            .spacing(12),
+        )
+        .width(Length::Fixed(640.0))
+        .padding(Padding::from(24))
+        .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(Msg::FmtClose)
+    .into()
+}
+
 fn settings_overlay(state: &State) -> Element<'_, Msg> {
     let settings = &state.settings;
     let c = chrome(state);
@@ -12988,6 +13314,14 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
             ),
             row![
                 settings_button(c, "Impostazioni LanguageTool…", Msg::LtOpen),
+                Space::new().width(Length::Fill),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            text("Formatter").size(12).color(c.text_dim),
+            row![
+                settings_button(c, "Impostazioni formatter…", Msg::FmtOpen),
                 Space::new().width(Length::Fill),
             ]
             .spacing(8)

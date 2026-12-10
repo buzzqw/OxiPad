@@ -438,6 +438,7 @@ impl FormatterPlugin {
                     command("rustfmt", "Formatta con rustfmt"),
                     command("black", "Formatta con black"),
                     command("prettier", "Formatta con prettier"),
+                    command("format", "Formatta (comando configurato)"),
                 ],
                 vec![Capability::Process],
             ),
@@ -454,6 +455,9 @@ impl BuiltinPlugin for FormatterPlugin {
         use oxi_build::process;
         use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+        if command == "format" {
+            return format_generic(args);
+        }
         let text = text_arg(args)?;
         let original = args
             .get("path")
@@ -520,6 +524,82 @@ impl BuiltinPlugin for FormatterPlugin {
         let _ = std::fs::remove_file(&temporary);
         Ok(json!({ "replacement": replacement }))
     }
+}
+
+/// Comando `format` generico: comando configurato per linguaggio
+/// (default stdin, placeholder `{stdin}`/`-`) oppure formattazione
+/// nativa JSON/XML quando il comando è vuoto.
+fn format_generic(args: &Value) -> Result<Value, PluginError> {
+    use std::time::Duration;
+    let text = text_arg(args)?.to_string();
+    let language = args
+        .get("language")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let cmd_str = args
+        .get("formatter_command")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if cmd_str.is_empty() {
+        return match language.as_str() {
+            "json" => serde_json::from_str::<Value>(&text)
+                .map(|value| {
+                    json!({
+                        "replacement":
+                            serde_json::to_string_pretty(&value).unwrap_or_default()
+                    })
+                })
+                .map_err(|error| PluginError::Protocol(format!("json: {error}"))),
+            "xml" => format_xml(&text).map(|formatted| json!({ "replacement": formatted })),
+            _ => Err(PluginError::Protocol(format!(
+                "comando formatter non configurato per {language}"
+            ))),
+        };
+    }
+    let mut tokens = oxi_build::profiles::split_tokens(&cmd_str)
+        .ok_or_else(|| PluginError::Protocol("comando formatter non valido".to_string()))?;
+    if tokens.is_empty() {
+        return Err(PluginError::Protocol("comando formatter vuoto".to_string()));
+    }
+    for token in &mut tokens {
+        if token == "{stdin}" {
+            *token = "-".to_string();
+        }
+    }
+    let (program, argv) = tokens.split_first().expect("non vuoto");
+    let output = oxi_build::process::run_with_stdin(program, argv, &text, Duration::from_secs(30))
+        .map_err(|error| PluginError::Protocol(format!("{program}: {error}")))?;
+    if output.success() {
+        Ok(json!({ "replacement": output.stdout }))
+    } else {
+        Err(PluginError::Protocol(format!(
+            "{program}: {}",
+            output.combined().trim()
+        )))
+    }
+}
+
+/// Pretty-print XML con indentazione a 4 spazi (quick-xml).
+fn format_xml(text: &str) -> Result<String, PluginError> {
+    use quick_xml::{Reader, Writer, events::Event};
+    use std::io::Cursor;
+    let mut reader = Reader::from_str(text);
+    reader.config_mut().trim_text(false);
+    let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), b' ', 4);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(event) => writer
+                .write_event(event)
+                .map_err(|error| PluginError::Protocol(format!("xml: {error}")))?,
+            Err(error) => return Err(PluginError::Protocol(format!("xml: {error}"))),
+        }
+    }
+    let bytes = writer.into_inner().into_inner();
+    String::from_utf8(bytes).map_err(|error| PluginError::Protocol(format!("xml: {error}")))
 }
 
 /// Client REST minimale: GET dell'URL nella selezione.
@@ -1473,7 +1553,7 @@ mod tests {
     fn formatter_manifest_requires_process_capability() {
         let plugin = FormatterPlugin::new();
         assert!(plugin.manifest().can(Capability::Process));
-        assert_eq!(plugin.manifest().commands.len(), 3);
+        assert_eq!(plugin.manifest().commands.len(), 4);
     }
 
     #[test]

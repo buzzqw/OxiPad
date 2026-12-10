@@ -3905,6 +3905,43 @@ fn theme_import_persists_and_applies() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// Il dialogo Formatter persiste i comandi e format-on-save
+/// formatta davvero il documento al salvataggio (rustfmt).
+#[test]
+fn formatter_dialog_persists_and_formats_on_save() {
+    isolate_network();
+    let env = Env::new("formatter-dialog");
+    let (mut state, _rt) = fresh(&env, 1505, Doc::Rs);
+    let _ = update(&mut state, Msg::FmtOpen);
+    assert!(state.fmt_open, "dialogo formatter non aperto");
+    let _ = update(&mut state, Msg::FmtToggleOnSave);
+    let _ = update(&mut state, Msg::FmtSave);
+    assert!(!state.fmt_open, "dialogo non chiuso dopo il salvataggio");
+    assert!(state.fmt_saved_on_save, "format-on-save non salvato");
+    assert!(
+        crate::formatter_settings_path().is_file(),
+        "code_formatter_settings.json non scritto"
+    );
+    if std::process::Command::new("rustfmt")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("SKIP: rustfmt assente per il format-on-save");
+        let _ = fs::remove_dir_all(&env.root);
+        return;
+    }
+    set_text(&mut state, "fn  main( ){let x=1;}\n");
+    let tab = state.active().unwrap();
+    state.save_tab(tab);
+    let content = fs::read_to_string(env.file("prova.rs")).unwrap();
+    assert!(
+        content.contains("fn main() {"),
+        "rustfmt non applicato al salvataggio: {content}"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// Il dialogo LanguageTool persiste endpoint/lingua/limite nelle
 /// impostazioni e si chiude al salvataggio.
 #[test]

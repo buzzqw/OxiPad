@@ -3908,6 +3908,7 @@ dependencies = [
  "oxi-http",
  "oxi-spreadsheet",
  "pulldown-cmark 0.13.6",
+ "quick-xml",
  "ring",
  "serde",
  "serde_json",

@@ -507,6 +507,64 @@ fn spawn_line_reader<R: Read + Send + 'static>(
     })
 }
 
+/// Come [`run`], ma alimenta lo stdin del figlio con `input` da un
+/// thread dedicato (per i formatter stile `black -`/`latexindent -`):
+/// i lettori di stdout/stderr girano in parallelo, niente deadlock
+/// su pipe piene. Bloccante, timeout incluso.
+pub fn run_with_stdin(
+    program: &str,
+    args: &[String],
+    input: &str,
+    timeout: Duration,
+) -> io::Result<ProcessOutput> {
+    let started = Instant::now();
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command.spawn()?;
+    let mut stdin = child.stdin.take().expect("stdin piped");
+    let input_owned = input.to_string();
+    let writer = thread::spawn(move || {
+        use std::io::Write;
+        let _ = stdin.write_all(input_owned.as_bytes());
+    });
+    let stdout_pipe = child.stdout.take().expect("stdout piped");
+    let stderr_pipe = child.stderr.take().expect("stderr piped");
+    let stdout_reader = thread::spawn(move || read_all(stdout_pipe));
+    let stderr_reader = thread::spawn(move || read_all(stderr_pipe));
+
+    let mut timed_out = false;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+        if started.elapsed() >= timeout {
+            timed_out = true;
+            kill_tree(&mut child);
+            break child.wait().ok();
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let _ = writer.join();
+    let stdout = stdout_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
+    let stderr = stderr_reader.join().unwrap_or_else(|_| Ok(String::new()))?;
+    Ok(ProcessOutput {
+        program: program.to_string(),
+        args: args.to_vec(),
+        status: status.and_then(|status| status.code()),
+        stdout,
+        stderr,
+        timed_out,
+        cancelled: false,
+        duration: started.elapsed(),
+    })
+}
+
 fn collect(
     child: &mut std::process::Child,
     started: Instant,
@@ -661,6 +719,19 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn stdin_is_fed_to_child() {
+        let output = run_with_stdin(
+            "sh",
+            &["-c".into(), "tr a-z A-Z".into()],
+            "ciao mondo\n",
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert!(output.success(), "{output:?}");
+        assert_eq!(output.stdout, "CIAO MONDO\n");
     }
 
     #[test]
