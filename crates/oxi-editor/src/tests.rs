@@ -376,3 +376,28 @@ fn disabling_word_wrap_restores_one_visual_row_per_logical_line() {
     assert_eq!(editor.visual_line_count(), 2);
     assert_eq!(editor.visual_row_for_line(0), 0);
 }
+
+#[test]
+fn word_wrap_vertical_navigation_moves_between_visual_rows() {
+    let mut editor = Editor::from_text("abcdefgh\n");
+    editor.set_viewport(10, 4);
+    editor.set_word_wrap(true);
+    editor.set_selection(Selection::caret(ByteOffset(2)));
+    assert!(key(&mut editor, Key::Down));
+    assert_eq!(editor.selection().head, ByteOffset(6));
+    assert_eq!(editor.cursor_position(), (0, 6));
+}
+
+#[test]
+fn word_wrap_selection_is_split_per_visual_row() {
+    let mut editor = Editor::from_text("abcdefgh\n");
+    editor.set_viewport(10, 4);
+    editor.set_word_wrap(true);
+    editor.set_selection(Selection {
+        anchor: ByteOffset(0),
+        head: ByteOffset(8),
+    });
+    assert_eq!(editor.selection_columns_for_row(0, 0), Some((0, 4)));
+    assert_eq!(editor.selection_columns_for_row(0, 1), Some((4, 8)));
+    assert_eq!(editor.selection_columns_for_row(0, 2), None);
+}

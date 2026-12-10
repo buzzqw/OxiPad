@@ -717,6 +717,25 @@ impl Editor {
     fn move_vertical(&mut self, delta: isize, extend: bool) -> bool {
         let head = self.selection.head.0 as usize;
         let line = self.line_of(head);
+        if self.word_wrap {
+            let width = self.wrap_width.get().max(1);
+            let row_in_line = self.visual_row_within_line(line, head);
+            let row_column = self
+                .display_column(line, head)
+                .saturating_sub(row_in_line as usize * width);
+            let goal = self.goal_column.unwrap_or(row_column);
+            self.goal_column = Some(goal);
+            let current = self.visual_row_for_line(line as u64) + row_in_line;
+            let total = self.visual_line_count().saturating_sub(1);
+            let target_visual = current.saturating_add_signed(delta as i64).min(total);
+            let (target_line, target_row) = self.line_at_visual_row(target_visual);
+            let at = if target_line == line as u64 && target_row == row_in_line {
+                head
+            } else {
+                self.byte_at_visual_row_column(target_line as usize, target_row, goal)
+            };
+            return self.move_head(at, extend);
+        }
         let goal = match self.goal_column {
             Some(goal) => goal,
             None => self.display_column(line, head),
@@ -910,6 +929,13 @@ impl Editor {
             .fold(0, |column, c| self.advance(column, c))
     }
 
+    /// Byte più vicino alla colonna `column` dentro una riga visuale.
+    fn byte_at_visual_row_column(&self, line: usize, row: u64, column: usize) -> usize {
+        let width = self.wrap_width.get().max(1);
+        let target = (row as usize * width).saturating_add(column);
+        self.byte_at_column(line, target)
+    }
+
     /// Byte più vicino alla colonna di visualizzazione `target`.
     fn byte_at_column(&self, line: usize, target: usize) -> usize {
         let start = self.line_starts[line];
@@ -1022,7 +1048,33 @@ impl Editor {
         columns: usize,
         spans: &[HighlightSpan],
     ) -> Vec<StyledRun> {
-        let right = left.saturating_add(columns);
+        self.styled_runs_abs(line, left, left.saturating_add(columns), spans)
+    }
+
+    /// Tratti visibili di una singola riga visuale in modalità wrap.
+    pub fn styled_runs_for_row(
+        &self,
+        line: u64,
+        row: u64,
+        left: usize,
+        columns: usize,
+        spans: &[HighlightSpan],
+    ) -> Vec<StyledRun> {
+        let width = self.wrap_width.get().max(1);
+        let row_start = row as usize * width;
+        let row_end = row_start + width;
+        let left = left.max(row_start);
+        let right = left.saturating_add(columns).min(row_end);
+        self.styled_runs_abs(line, left, right, spans)
+    }
+
+    fn styled_runs_abs(
+        &self,
+        line: u64,
+        left: usize,
+        right: usize,
+        spans: &[HighlightSpan],
+    ) -> Vec<StyledRun> {
         let mut pieces: Vec<(usize, HighlightClass, String)> = Vec::new();
         let mut column = 0usize;
         let mut span_index = 0usize;
@@ -1105,5 +1157,16 @@ impl Editor {
             self.display_column(line, end)
         };
         (last > first).then_some((first as u64, last as u64))
+    }
+
+    /// Selezione limitata a una singola riga visuale in modalità wrap.
+    pub fn selection_columns_for_row(&self, line: u64, row: u64) -> Option<(u64, u64)> {
+        let (first, last) = self.selection_columns(line)?;
+        let width = self.wrap_width.get().max(1) as u64;
+        let row_start = row * width;
+        let row_end = row_start + width;
+        let first = first.max(row_start);
+        let last = last.min(row_end);
+        (last > first).then_some((first, last))
     }
 }

@@ -393,6 +393,15 @@ impl canvas::Program<Message> for Program<'_> {
             let total = editor.visual_line_count();
             let end = (top + rows as u64 + 1).min(total);
             let digits = editor.gutter_digits();
+            #[cfg(feature = "highlight")]
+            let highlighted = if end > top {
+                let first_line = editor.top_logical_line();
+                let last_line = editor.line_at_visual_row(end.saturating_sub(1)).0;
+                editor.highlight_lines(first_line, last_line)
+            } else {
+                Vec::new()
+            };
+            let first_highlighted_line = editor.top_logical_line();
             for visual in top..end {
                 let (line, row_in_line) = editor.line_at_visual_row(visual);
                 let y = (visual - top) as f32 * row_h;
@@ -404,12 +413,51 @@ impl canvas::Program<Message> for Program<'_> {
                         palette.gutter_text,
                     ));
                 }
+                if let Some((first, last)) = editor.selection_columns_for_row(line, row_in_line) {
+                    let x0 = column_x(first);
+                    frame.fill_rectangle(
+                        Point::new(x0, y),
+                        Size::new(column_x(last) - x0, row_h),
+                        palette.selection,
+                    );
+                }
                 let start_column =
                     (left as usize).max(row_in_line as usize * editor.wrap_width()) as u64;
-                let content =
-                    editor.visible_segment_for_row(line, row_in_line, left as usize, columns + 1);
-                if !content.is_empty() {
-                    frame.fill_text(text(content, column_x(start_column), y, palette.text));
+                #[cfg(feature = "highlight")]
+                let drawn = if let Some(spans) =
+                    highlighted.get((line.saturating_sub(first_highlighted_line)) as usize)
+                    && !spans.is_empty()
+                {
+                    for run in editor.styled_runs_for_row(
+                        line,
+                        row_in_line,
+                        left as usize,
+                        columns + 1,
+                        spans,
+                    ) {
+                        frame.fill_text(text(
+                            run.text,
+                            column_x(run.column),
+                            y,
+                            palette.syntax.color(run.class),
+                        ));
+                    }
+                    true
+                } else {
+                    false
+                };
+                #[cfg(not(feature = "highlight"))]
+                let drawn = false;
+                if !drawn {
+                    let content = editor.visible_segment_for_row(
+                        line,
+                        row_in_line,
+                        left as usize,
+                        columns + 1,
+                    );
+                    if !content.is_empty() {
+                        frame.fill_text(text(content, column_x(start_column), y, palette.text));
+                    }
                 }
             }
 

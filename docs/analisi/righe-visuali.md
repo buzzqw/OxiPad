@@ -1,7 +1,7 @@
 # Refactoring righe visuali (word wrap)
 
-> Stato: prima iterazione implementata il 2026-12-10 (indice, rendering e click).
-> Restano: selezione, highlight e navigazione verticale per righe visuali.
+> Stato: implementati indice, rendering, click, selezione, highlight e navigazione verticale.
+> Resta: wrap a parole invece di colonne fisse.
 
 ## Obiettivo
 
