@@ -103,7 +103,8 @@
 
 ### 6. Parità e piattaforme
 - [ ] Test di accettazione per ogni voce del ledger.
-- [ ] Fuzz parser, buffer, encoding; `proptest` edit/undo.
+- [x] Fuzz buffer `oxi-text`: 200 edit casuali deterministici, undo/redo completo e confronto con modello stringa.
+- [ ] Fuzz parser ed encoding; `proptest` per i parser rimanenti.
 - [ ] Accessibilità e IME sul desktop; misura P1/P2/P8/P9 reali.
 - [ ] Linux → Windows/macOS.
 

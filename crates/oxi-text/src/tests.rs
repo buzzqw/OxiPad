@@ -81,3 +81,68 @@ fn overlapping_edits_are_rejected() {
 fn invalid_utf8_is_rejected() {
     assert!(TextBuffer::from_bytes(vec![0xff, 0xfe]).is_err());
 }
+
+fn byte_index_at_char(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map(|(byte, _)| byte)
+        .unwrap_or(text.len())
+}
+
+fn lcg(state: &mut u64) -> u64 {
+    *state = state
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
+    *state >> 33
+}
+
+#[test]
+fn random_edits_undo_redo_match_a_string_model() {
+    let original = "αβγ\nhello 😀 world\nfine";
+    let mut buffer = TextBuffer::from_bytes(original).unwrap();
+    let mut model = original.to_string();
+    let mut snapshots = vec![model.clone()];
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+
+    for _ in 0..200 {
+        let character_count = model.chars().count();
+        let operation = (lcg(&mut state) % 3) as usize;
+        let inserted = ["a", "é", "😀", "\n", "xyz"][(lcg(&mut state) as usize) % 5];
+
+        if operation == 0 || character_count == 0 {
+            let position = (lcg(&mut state) as usize) % (character_count + 1);
+            let byte = byte_index_at_char(&model, position);
+            model.insert_str(byte, inserted);
+            buffer
+                .apply(vec![Edit::insert(ByteOffset(byte as u64), inserted)])
+                .unwrap();
+        } else {
+            let start = (lcg(&mut state) as usize) % (character_count + 1);
+            let remaining = character_count - start;
+            let end = start + (lcg(&mut state) as usize) % (remaining + 1);
+            let start_byte = byte_index_at_char(&model, start);
+            let end_byte = byte_index_at_char(&model, end);
+            let replacement = if operation == 1 { inserted } else { "" };
+            model.replace_range(start_byte..end_byte, replacement);
+            buffer
+                .apply(vec![Edit::replace(
+                    ByteOffset(start_byte as u64),
+                    ByteOffset(end_byte as u64),
+                    replacement,
+                )])
+                .unwrap();
+        }
+        snapshots.push(model.clone());
+        assert_eq!(buffer.text(), model);
+    }
+
+    let edits = snapshots.len() - 1;
+    for _ in 0..edits {
+        assert!(buffer.undo());
+    }
+    assert_eq!(buffer.text(), original);
+    for _ in 0..edits {
+        assert!(buffer.redo());
+    }
+    assert_eq!(buffer.text().as_str(), snapshots.last().unwrap().as_str());
+}
