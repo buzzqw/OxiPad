@@ -32,6 +32,11 @@ impl Table {
         self.rows.iter().map(Vec::len).max().unwrap_or(0)
     }
 
+    /// Serializza con il delimitatore della tabella.
+    pub fn to_delimited(&self) -> String {
+        self.render(self.delimiter)
+    }
+
     pub fn to_csv(&self) -> String {
         self.render(',')
     }
@@ -185,6 +190,7 @@ mod tests {
         assert_eq!(table.delimiter, '\t');
         assert_eq!(table.to_tsv(), "a\tb\n1\t2\n");
         assert_eq!(table.to_csv(), "a,b\n1,2\n");
+        assert_eq!(table.to_delimited(), "a\tb\n1\t2\n");
     }
 
     #[test]

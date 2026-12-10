@@ -842,10 +842,7 @@ impl State {
         let Some((_, table)) = self.spreadsheet_cache.get(&tab).cloned() else {
             return Err("nessuna tabella attiva".to_string());
         };
-        let text = match table.delimiter {
-            '\t' => table.to_tsv(),
-            _ => table.to_csv(),
-        };
+        let text = table.to_delimited();
         let Some(editor) = self.documents.get_mut(&tab) else {
             return Err("nessun documento attivo".to_string());
         };
