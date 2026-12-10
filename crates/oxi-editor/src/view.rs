@@ -15,7 +15,7 @@ use iced::widget::canvas::{self, Canvas, Frame, Geometry, Text};
 use iced::widget::text::{LineHeight, Shaping};
 use iced::{Color, Element, Font, Length, Pixels, Point, Rectangle, Renderer, Size, Task, Theme};
 
-use crate::editor::{Editor, Key, KeyInput, Message};
+use crate::editor::{Editor, GitMarkKind, Key, KeyInput, Message};
 #[cfg(feature = "highlight")]
 use crate::highlight::HighlightClass;
 
@@ -33,6 +33,12 @@ pub struct Palette {
     pub cursor: Color,
     /// Testo fuori dal paragrafo del cursore (focus paragrafo).
     pub dim_text: Color,
+    /// Indicatori git nel gutter: aggiunta, modifica, cancellazione.
+    pub git_added: Color,
+    pub git_modified: Color,
+    pub git_deleted: Color,
+    /// Testo secondario (autore del blame, marker EOL).
+    pub subtle: Color,
     /// Colori dei token (tema Dark 2.3.0); usato dall'highlighter.
     #[cfg(feature = "highlight")]
     pub syntax: SyntaxPalette,
@@ -165,6 +171,10 @@ impl Default for Palette {
             selection: Color::from_rgb(0.22, 0.32, 0.48),
             cursor: Color::from_rgb(0.95, 0.80, 0.30),
             dim_text: Color::from_rgb(0.42, 0.44, 0.48),
+            git_added: Color::from_rgb8(0x3f, 0xb9, 0x50),
+            git_modified: Color::from_rgb8(0xd7, 0xa0, 0x43),
+            git_deleted: Color::from_rgb8(0xe0, 0x5a, 0x5a),
+            subtle: Color::from_rgb(0.52, 0.56, 0.63),
             #[cfg(feature = "highlight")]
             syntax: SyntaxPalette::dark(),
         }
@@ -182,6 +192,10 @@ impl Palette {
             selection: Color::from_rgb8(0x33, 0x99, 0xff),
             cursor: Color::from_rgb8(0x00, 0x00, 0x00),
             dim_text: Color::from_rgb8(0xb9, 0xb9, 0xb9),
+            git_added: Color::from_rgb8(0x1a, 0x7f, 0x37),
+            git_modified: Color::from_rgb8(0xb5, 0x7f, 0x00),
+            git_deleted: Color::from_rgb8(0xc0, 0x39, 0x2b),
+            subtle: Color::from_rgb8(0x80, 0x80, 0x80),
             #[cfg(feature = "highlight")]
             syntax: SyntaxPalette::light(),
         }
@@ -407,6 +421,21 @@ impl canvas::Program<Message> for Program<'_> {
             ..Text::default()
         };
         let column_x = |column: u64| text_x + column.saturating_sub(left) as f32 * cell_w;
+        let git_color = |kind: GitMarkKind| match kind {
+            GitMarkKind::Added => palette.git_added,
+            GitMarkKind::Modified => palette.git_modified,
+            GitMarkKind::Deleted => palette.git_deleted,
+        };
+        let last_visual_row = |line: u64| {
+            if !editor.word_wrap() {
+                return line;
+            }
+            if line + 1 < editor.line_count() {
+                editor.visual_row_for_line(line + 1).saturating_sub(1)
+            } else {
+                editor.visual_line_count().saturating_sub(1)
+            }
+        };
 
         if editor.word_wrap() && editor.wrap_width() > 0 {
             let top = editor.top_line();
@@ -426,6 +455,15 @@ impl canvas::Program<Message> for Program<'_> {
                 let (line, row_in_line) = editor.line_at_visual_row(visual);
                 let y = (visual - top) as f32 * row_h;
                 if row_in_line == 0 && gutter_w > 0.0 {
+                    if editor.show_git_gutter()
+                        && let Some(kind) = editor.git_marks().kind(line)
+                    {
+                        frame.fill_rectangle(
+                            Point::new(2.0, y + 2.0),
+                            Size::new(3.0, row_h - 4.0),
+                            git_color(kind),
+                        );
+                    }
                     frame.fill_text(text(
                         format!("{:>digits$}", line + 1),
                         metrics.padding,
@@ -484,6 +522,30 @@ impl canvas::Program<Message> for Program<'_> {
                         frame.fill_text(text(content, column_x(start_column), y, palette.text));
                     }
                 }
+                if visual == last_visual_row(line) {
+                    let content_end = editor.line_content_columns(line);
+                    if editor.show_eol()
+                        && content_end >= left
+                        && content_end < left + columns as u64
+                    {
+                        frame.fill_text(text(
+                            "¶".to_string(),
+                            column_x(content_end),
+                            y,
+                            palette.subtle,
+                        ));
+                    }
+                    if editor.show_git_blame()
+                        && let Some(author) = editor.blame_author(line)
+                    {
+                        frame.fill_text(text(
+                            author.to_string(),
+                            column_x(content_end + 2),
+                            y,
+                            palette.subtle,
+                        ));
+                    }
+                }
             }
 
             if state.focused {
@@ -538,6 +600,15 @@ impl canvas::Program<Message> for Program<'_> {
                 }
             }
             if gutter_w > 0.0 {
+                if editor.show_git_gutter()
+                    && let Some(kind) = editor.git_marks().kind(line)
+                {
+                    frame.fill_rectangle(
+                        Point::new(2.0, y + 2.0),
+                        Size::new(3.0, row_h - 4.0),
+                        git_color(kind),
+                    );
+                }
                 frame.fill_text(text(
                     format!("{:>digits$}", line + 1),
                     metrics.padding,
@@ -573,6 +644,25 @@ impl canvas::Program<Message> for Program<'_> {
                     text_x,
                     y,
                     text_color,
+                ));
+            }
+            let content_end = editor.line_content_columns(line);
+            if editor.show_eol() && content_end >= left && content_end < left + columns as u64 {
+                frame.fill_text(text(
+                    "¶".to_string(),
+                    column_x(content_end),
+                    y,
+                    palette.subtle,
+                ));
+            }
+            if editor.show_git_blame()
+                && let Some(author) = editor.blame_author(line)
+            {
+                frame.fill_text(text(
+                    author.to_string(),
+                    column_x(content_end + 2),
+                    y,
+                    palette.subtle,
                 ));
             }
         }

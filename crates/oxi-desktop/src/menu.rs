@@ -144,6 +144,7 @@ pub enum Action {
     ToggleLineNumbers,
     ToggleWordWrap,
     ToggleMinimap,
+    ToggleMinimapHover,
     ToggleTheme,
     ZoomIn,
     ZoomOut,
@@ -154,6 +155,13 @@ pub enum Action {
     BottomPanel(usize),
     /// Anteprima PDF/Markdown nel pannello a destra.
     ToggleRightPanel,
+    ToggleProjectManager,
+    ToggleShowWhitespace,
+    ToggleShowEol,
+    ToggleFocusMode,
+    ToggleTypewriterMode,
+    ToggleGitGutter,
+    ToggleGitBlame,
     CharacterPanel,
     GlobalLatexReferences,
     TogglePlainTextMode,
@@ -625,6 +633,13 @@ pub struct Context {
     pub line_numbers: bool,
     pub word_wrap: bool,
     pub minimap: bool,
+    pub minimap_hover: bool,
+    pub show_whitespace: bool,
+    pub show_eol: bool,
+    pub focus_mode: bool,
+    pub typewriter_mode: bool,
+    pub git_gutter: bool,
+    pub git_blame: bool,
     pub dark: bool,
     pub left_open: bool,
     pub left_tab: usize,
@@ -1530,7 +1545,7 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
     b.build()
 }
 
-const LEFT_TABS: [&str; 4] = ["File", "Struttura", "Plugin", "Cerca nei file"];
+const LEFT_TABS: [&str; 5] = ["File", "Struttura", "Plugin", "Cerca nei file", "Progetto"];
 /// Scheda inferiore: `(indice, nome)`. L'indice 2 resta libero (era Anteprima,
 /// ora nel pannello a destra) per non rinumerare le schede salvate.
 const BOTTOM_TABS: [(usize, &str); 4] = [
@@ -1604,12 +1619,25 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         ctx.line_numbers,
     )
     .check(
+        "Mostra spazi e tabulazioni",
+        Action::ToggleShowWhitespace,
+        "",
+        ctx.show_whitespace,
+    )
+    .check("Mostra fine riga", Action::ToggleShowEol, "", ctx.show_eol)
+    .check(
         "A capo automatico",
         Action::ToggleWordWrap,
         "Alt+Z",
         ctx.word_wrap,
     )
     .check("Minimappa", Action::ToggleMinimap, "", ctx.minimap)
+    .check(
+        "Anteprima minimappa al passaggio del mouse",
+        Action::ToggleMinimapHover,
+        "",
+        ctx.minimap_hover,
+    )
     .check("Tema scuro", Action::ToggleTheme, "", ctx.dark)
     .sep()
     .sub("Pannello laterale", left.build())
@@ -1619,6 +1647,38 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         Action::ToggleRightPanel,
         "",
         ctx.right_open,
+    )
+    .check(
+        "Project Manager",
+        Action::ToggleProjectManager,
+        "",
+        ctx.left_open && ctx.left_tab == 4,
+    )
+    .sep()
+    .check(
+        "Modalità senza distrazioni",
+        Action::ToggleFocusMode,
+        "F11",
+        ctx.focus_mode,
+    )
+    .check(
+        "Modalità macchina da scrivere",
+        Action::ToggleTypewriterMode,
+        "",
+        ctx.typewriter_mode,
+    )
+    .sep()
+    .check(
+        "Variazioni Git nel margine",
+        Action::ToggleGitGutter,
+        "",
+        ctx.git_gutter,
+    )
+    .check(
+        "Git Blame per riga",
+        Action::ToggleGitBlame,
+        "",
+        ctx.git_blame,
     )
     .sep()
     .check(
@@ -2810,6 +2870,13 @@ mod tests {
             line_numbers: true,
             word_wrap: false,
             minimap: false,
+            minimap_hover: false,
+            show_whitespace: false,
+            show_eol: false,
+            focus_mode: false,
+            typewriter_mode: false,
+            git_gutter: true,
+            git_blame: false,
             dark: true,
             left_open: false,
             left_tab: 0,

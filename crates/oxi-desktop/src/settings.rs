@@ -101,6 +101,79 @@ impl AppSettings {
         self.file.get_bool("editor/show_minimap").unwrap_or(false)
     }
 
+    pub fn minimap_hover_preview(&self) -> bool {
+        self.file
+            .get_bool("editor/minimap_hover_preview")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_minimap_hover_preview(&mut self) -> bool {
+        let value = !self.minimap_hover_preview();
+        self.set("editor/minimap_hover_preview", SettingValue::Bool(value))
+    }
+
+    pub fn show_whitespace(&self) -> bool {
+        self.file
+            .get_bool("editor/show_whitespace")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_show_whitespace(&mut self) -> bool {
+        let value = !self.show_whitespace();
+        self.set("editor/show_whitespace", SettingValue::Bool(value))
+    }
+
+    pub fn show_eol(&self) -> bool {
+        self.file.get_bool("editor/show_eol").unwrap_or(false)
+    }
+
+    pub fn toggle_show_eol(&mut self) -> bool {
+        let value = !self.show_eol();
+        self.set("editor/show_eol", SettingValue::Bool(value))
+    }
+
+    pub fn typewriter_mode(&self) -> bool {
+        self.file
+            .get_bool("editor/typewriter_mode")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_typewriter_mode(&mut self) -> bool {
+        let value = !self.typewriter_mode();
+        self.set("editor/typewriter_mode", SettingValue::Bool(value))
+    }
+
+    pub fn focus_mode(&self) -> bool {
+        self.file.get_bool("view/focus_mode").unwrap_or(false)
+    }
+
+    pub fn set_focus_mode(&mut self, enabled: bool) -> bool {
+        if enabled == self.focus_mode() {
+            return false;
+        }
+        self.set("view/focus_mode", SettingValue::Bool(enabled))
+    }
+
+    pub fn git_gutter(&self) -> bool {
+        self.file.get_bool("editor/git_gutter").unwrap_or(true)
+    }
+
+    pub fn toggle_git_gutter(&mut self) -> bool {
+        let value = !self.git_gutter();
+        self.set("editor/git_gutter", SettingValue::Bool(value))
+    }
+
+    pub fn git_blame_inline(&self) -> bool {
+        self.file
+            .get_bool("editor/git_blame_inline")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_git_blame_inline(&mut self) -> bool {
+        let value = !self.git_blame_inline();
+        self.set("editor/git_blame_inline", SettingValue::Bool(value))
+    }
+
     pub fn build_timeout(&self) -> u64 {
         self.file
             .get_int("build/timeout_seconds")
@@ -547,6 +620,11 @@ fn apply_metrics(settings: &AppSettings, editor: &mut Editor) {
     metrics.tab_width = settings.tab_width();
     editor.set_metrics(metrics);
     editor.set_show_line_numbers(settings.show_line_numbers());
+    editor.set_show_whitespace(settings.show_whitespace());
+    editor.set_show_eol(settings.show_eol());
+    editor.set_typewriter_mode(settings.typewriter_mode());
+    editor.set_show_git_gutter(settings.git_gutter());
+    editor.set_show_git_blame(settings.git_blame_inline());
     editor.set_word_wrap(settings.word_wrap());
     editor.set_auto_indent(settings.auto_indent());
     editor.set_auto_close(settings.auto_close());
@@ -601,6 +679,12 @@ mod tests {
         settings.set_build_engine("pdflatex");
         settings.toggle_word_wrap();
         settings.toggle_minimap();
+        settings.toggle_show_whitespace();
+        settings.toggle_show_eol();
+        settings.toggle_typewriter_mode();
+        settings.toggle_minimap_hover_preview();
+        settings.set_focus_mode(true);
+        settings.toggle_git_blame_inline();
         let reloaded = AppSettings::load_from(path, None);
         assert_eq!(reloaded.font_size(), 15);
         assert_eq!(reloaded.tab_width(), 8);
@@ -608,6 +692,12 @@ mod tests {
         assert_eq!(reloaded.build_engine(), "pdflatex");
         assert!(reloaded.word_wrap());
         assert!(reloaded.show_minimap());
+        assert!(reloaded.show_whitespace());
+        assert!(reloaded.show_eol());
+        assert!(reloaded.typewriter_mode());
+        assert!(reloaded.minimap_hover_preview());
+        assert!(reloaded.focus_mode());
+        assert!(reloaded.git_blame_inline());
         fs::remove_dir_all(dir).unwrap();
     }
 

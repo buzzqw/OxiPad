@@ -5,6 +5,7 @@
 //! girano senza GPU né finestra.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
@@ -59,6 +60,42 @@ impl Selection {
 struct SelectionSet {
     primary: Selection,
     extras: Vec<Selection>,
+}
+
+/// Tipo di modifica git per una riga (indice 0-based).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitMarkKind {
+    Added,
+    Modified,
+    Deleted,
+}
+
+/// Righe modificate rispetto a HEAD, come le calcola `git diff --unified=0`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GitMarks {
+    pub added: BTreeSet<u64>,
+    pub modified: BTreeSet<u64>,
+    pub deleted: BTreeSet<u64>,
+}
+
+impl GitMarks {
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.modified.is_empty() && self.deleted.is_empty()
+    }
+
+    /// Tipo di marcatore della riga; le modifiche vincono sulle aggiunte e
+    /// una cancellazione sullo stesso indice resta visibile in rosso.
+    pub fn kind(&self, line: u64) -> Option<GitMarkKind> {
+        if self.deleted.contains(&line) {
+            Some(GitMarkKind::Deleted)
+        } else if self.modified.contains(&line) {
+            Some(GitMarkKind::Modified)
+        } else if self.added.contains(&line) {
+            Some(GitMarkKind::Added)
+        } else {
+            None
+        }
+    }
 }
 
 /// Tasto già interpretato (indipendente da iced).
@@ -206,6 +243,13 @@ pub struct Editor {
     revision: u64,
     read_only: bool,
     show_line_numbers: bool,
+    show_whitespace: bool,
+    show_eol: bool,
+    typewriter_mode: bool,
+    show_git_gutter: bool,
+    show_git_blame: bool,
+    git_marks: GitMarks,
+    git_blame: BTreeMap<u64, String>,
     keyboard_enabled: bool,
     /// Invio mantiene il rientro della riga corrente.
     auto_indent: bool,
@@ -262,6 +306,13 @@ impl Editor {
             revision: 0,
             read_only: false,
             show_line_numbers: true,
+            show_whitespace: false,
+            show_eol: false,
+            typewriter_mode: false,
+            show_git_gutter: true,
+            show_git_blame: false,
+            git_marks: GitMarks::default(),
+            git_blame: BTreeMap::new(),
             keyboard_enabled: true,
             auto_indent: true,
             auto_close: true,
@@ -518,6 +569,75 @@ impl Editor {
 
     pub fn show_line_numbers(&self) -> bool {
         self.show_line_numbers
+    }
+
+    /// Marker `·` per gli spazi e `→` per le tabulazioni.
+    pub fn set_show_whitespace(&mut self, show: bool) {
+        self.show_whitespace = show;
+    }
+
+    pub fn show_whitespace(&self) -> bool {
+        self.show_whitespace
+    }
+
+    /// `¶` alla fine di ogni riga visibile.
+    pub fn set_show_eol(&mut self, show: bool) {
+        self.show_eol = show;
+    }
+
+    pub fn show_eol(&self) -> bool {
+        self.show_eol
+    }
+
+    /// Mantiene la riga del cursore al centro del viewport.
+    pub fn set_typewriter_mode(&mut self, enabled: bool) {
+        self.typewriter_mode = enabled;
+        if enabled {
+            self.ensure_cursor_visible();
+        }
+    }
+
+    pub fn typewriter_mode(&self) -> bool {
+        self.typewriter_mode
+    }
+
+    pub fn set_show_git_gutter(&mut self, show: bool) {
+        self.show_git_gutter = show;
+    }
+
+    pub fn show_git_gutter(&self) -> bool {
+        self.show_git_gutter
+    }
+
+    pub fn set_show_git_blame(&mut self, show: bool) {
+        self.show_git_blame = show;
+    }
+
+    pub fn show_git_blame(&self) -> bool {
+        self.show_git_blame
+    }
+
+    /// Sostituisce i marcatori git (righe 0-based).
+    pub fn set_git_marks(&mut self, marks: GitMarks) {
+        self.git_marks = marks;
+    }
+
+    pub fn git_marks(&self) -> &GitMarks {
+        &self.git_marks
+    }
+
+    /// Autore per riga (0-based) del blame git.
+    pub fn set_git_blame(&mut self, blame: BTreeMap<u64, String>) {
+        self.git_blame = blame;
+    }
+
+    pub fn git_blame(&self) -> &BTreeMap<u64, String> {
+        &self.git_blame
+    }
+
+    /// Autore della riga, se il blame è noto.
+    pub fn blame_author(&self, line: u64) -> Option<&str> {
+        self.git_blame.get(&line).map(String::as_str)
     }
 
     /// Offset di byte corrispondente a riga e colonna di visualizzazione
@@ -1050,6 +1170,7 @@ impl Editor {
                 self.goal_column = None;
                 self.extra_selections.clear();
                 self.move_head(at, extend);
+                self.ensure_cursor_visible();
                 true
             }
             Message::Drag { line, column } => {
@@ -1755,6 +1876,10 @@ impl Editor {
         } else if visual >= self.top_line as u64 + rows as u64 {
             self.top_line = (visual + 1).saturating_sub(rows as u64) as usize;
         }
+        if self.typewriter_mode {
+            let centered = visual.saturating_sub(rows as u64 / 2);
+            self.top_line = centered.min(self.max_top_line() as u64) as usize;
+        }
         let column = self.display_column(line, head);
         if column < self.left_column {
             self.left_column = column;
@@ -1987,7 +2112,16 @@ impl Editor {
             let next = self.advance(column, c);
             if next > left {
                 if c == '\t' {
-                    out.extend(std::iter::repeat_n(' ', next.min(right) - column.max(left)));
+                    let start = column.max(left);
+                    let end = next.min(right);
+                    if self.show_whitespace && column >= left {
+                        out.push('→');
+                        out.extend(std::iter::repeat_n(' ', end - start - 1));
+                    } else {
+                        out.extend(std::iter::repeat_n(' ', end - start));
+                    }
+                } else if c == ' ' && self.show_whitespace {
+                    out.push('·');
                 } else if c.is_control() {
                     out.push('\u{FFFD}');
                 } else {
@@ -2000,6 +2134,12 @@ impl Editor {
             }
         }
         out
+    }
+
+    /// Colonna di fine del contenuto della riga (senza terminatore).
+    pub fn line_content_columns(&self, line: u64) -> u64 {
+        let line = self.clamp_line(line);
+        self.display_column(line, self.line_end(line)) as u64
     }
 
     /// Tratti visibili della riga con la classe di sintassi, tab espansi.
@@ -2056,7 +2196,15 @@ impl Editor {
                 let start = column.max(left);
                 let end = next.min(right);
                 let text = if c == '\t' {
-                    " ".repeat(end - start)
+                    if self.show_whitespace && column >= left {
+                        let mut marker = String::from("→");
+                        marker.push_str(&" ".repeat(end - start - 1));
+                        marker
+                    } else {
+                        " ".repeat(end - start)
+                    }
+                } else if c == ' ' && self.show_whitespace {
+                    "·".to_string()
                 } else if c.is_control() {
                     "\u{FFFD}".to_string()
                 } else {
