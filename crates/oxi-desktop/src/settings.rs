@@ -186,6 +186,16 @@ impl AppSettings {
         self.set("editor/show_line_numbers", SettingValue::Bool(value))
     }
 
+    /// Barra di formattazione LaTeX/Markdown (`view/lang_toolbar` della 2.x).
+    pub fn lang_toolbar(&self) -> bool {
+        self.file.get_bool("view/lang_toolbar").unwrap_or(true)
+    }
+
+    pub fn toggle_lang_toolbar(&mut self) -> bool {
+        let value = !self.lang_toolbar();
+        self.set("view/lang_toolbar", SettingValue::Bool(value))
+    }
+
     pub fn toggle_toolbar(&mut self) -> bool {
         let value = !self.toolbar();
         self.set("view/toolbar", SettingValue::Bool(value))
@@ -204,6 +214,51 @@ impl AppSettings {
     pub fn toggle_restore_session(&mut self) -> bool {
         let value = !self.restore_session();
         self.set("file/restore_session", SettingValue::Bool(value))
+    }
+
+    /// File aperti di recente, dal più recente.
+    pub fn recent_files(&self) -> Vec<PathBuf> {
+        match self.file.get("file/recent_paths") {
+            Some(SettingValue::StringList(list)) => list.into_iter().map(PathBuf::from).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn push_recent(&mut self, path: &Path) {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let text = path.to_string_lossy().into_owned();
+        let max = self
+            .file
+            .get_int("file/recent_max")
+            .unwrap_or(20)
+            .clamp(1, 100) as usize;
+        let mut list: Vec<String> = self
+            .recent_files()
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .filter(|p| *p != text)
+            .collect();
+        list.insert(0, text);
+        list.truncate(max);
+        self.set("file/recent_paths", SettingValue::StringList(list));
+    }
+
+    pub fn remove_recent(&mut self, path: &Path) {
+        let list: Vec<String> = self
+            .recent_files()
+            .into_iter()
+            .filter(|p| p != path)
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        self.set("file/recent_paths", SettingValue::StringList(list));
+    }
+
+    pub fn clear_recent(&mut self) {
+        self.set("file/recent_paths", SettingValue::StringList(Vec::new()));
+    }
+
+    pub fn reset_font_size(&mut self) -> bool {
+        self.set_font_size(11)
     }
 
     fn set(&mut self, key: &str, value: SettingValue) -> bool {

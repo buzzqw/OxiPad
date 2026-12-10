@@ -45,7 +45,7 @@ Ultimo lavoro completato e pushato:
 | P2 (proxy) | `tools/bench/bench_typing.py` | p99 9,42 ms su 1 MB |
 | UI: test-oracolo U0 + modello U1 | `oxi-ui-model` | 35 test Python + 18 test Rust |
 | UI: fixture U2 | `fixtures/ui/` | 193 azioni, 17 temi, mappa stili |
-| UI: guscio U3 | `crates/oxi-desktop` | iced 0.14, menubar 2.3.0 (13 menu, 494 voci, icone reali), tab/statusbar |
+| UI: guscio U3 | `crates/oxi-desktop` | iced 0.14, menubar nativa (ADR-0013, `menu.rs`), tab/statusbar |
 | UI: viewport U5 | `oxi-editor-view` | mmap, 100k righe/4 GB, sola lettura |
 | UI: highlight visibile | `oxi-editor::highlight` | LaTeX con stato + codice, p99 0,15 ms/frame |
 | UI: pannelli | `crates/oxi-desktop` | file browser, outline, build, terminale, preview |
@@ -863,3 +863,6 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | Aggiunto `tools/ledger_acceptance.py`; valutazioni `biblatex`/`lopdf`/tree-sitter registrate nel TODO. |
 | 2026-12-10 | Fuzz deterministico di `oxi-bibtex` (800 input casuali, no panico, invarianti chiavi/entry). |
 | 2026-12-10 | UI: menubar e dropdown più curati (altezza, padding, hover, shortcut attenuati); pannello Impostazioni ridisegnato con helper tipizzate, sezioni e pulsanti tema-aware. |
+| 2026-12-10 | Menubar rifatta (ADR-0013): modello `menu.rs` con azioni reali (≈150 voci, tutte funzionanti), scorciatoie unica fonte per menu e tastiera, palette dalle stesse voci, menu LaTeX/Markdown contestuale, Plugin dinamico, Finestre, file recenti, Vai alla riga, Sostituisci nel file, operazioni su righe/maiuscole (`textops.rs`). Resa nuova (`menu_view.rs`): colonne allineate, larghezze dal contenuto, sottomenu dentro la finestra, navigazione F10/frecce/Invio/Esc. 375 test workspace verdi. Analisi: `docs/analisi/menu.md`. |
+| 2026-12-10 | Menu in stile Qt Fusion come NotePadPQ (barra piatta, angoli vivi, caselle ☑/☐ e radio). Collaudo `menu_audit.rs`: 240/240 voci eseguite davvero (latexmk, synctex, texlab, git, rustfmt) con verifica dell'effetto, scorciatoie e navigazione da tastiera. Corretti 5 difetti preesistenti: plugin con `output` rifiutati, Git senza cartella, rustfmt con intestazione, build senza `-synctex=1`, Trova precedente. Workspace 378 test verdi. |
+| 2026-12-10 | Profilo `fast` (opt-level 3, niente LTO, 16 codegen-units, incrementale): ricompilazione dopo una modifica 2,6 s contro 4 min 52 s della release; P2 p50 1,46 ms contro 0,47 ms (sotto il budget). `install.sh` usa `fast`, `PROFILE=release` per la build piena. mold provato: nessun guadagno (Rust 1.97 usa già lld). |

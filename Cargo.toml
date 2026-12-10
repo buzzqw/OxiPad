@@ -79,3 +79,12 @@ homepage = "https://github.com/buzzqw/NotePadPQ"
 [profile.release]
 lto = true
 codegen-units = 1
+
+# Build ottimizzata per l'uso quotidiano e per install.sh: stessa
+# ottimizzazione della release (opt-level 3) ma senza LTO completa, con
+# parallelismo e incrementale. La release piena resta per la distribuzione.
+[profile.fast]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true

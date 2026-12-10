@@ -11,6 +11,7 @@ di build sono in Rust; il repository non contiene più l'applicazione Python
 ## Ordine di lettura
 
 1. [`docs/stato.md`](docs/stato.md) — dove siamo e cosa è bloccato
+   - lavoro in corso sui menu: [`docs/handoff-menu.md`](docs/handoff-menu.md)
 2. [`docs/requisiti.md`](docs/requisiti.md) — cosa significa "fatto"
 3. [`docs/decisioni.md`](docs/decisioni.md) — decisioni da non prendere da soli
 4. [`docs/percorso.md`](docs/percorso.md) — fasi e gate
@@ -32,8 +33,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 python3 tools/ledger_check.py --strict
 python3 tools/ledger_acceptance.py
-./install.sh
+./install.sh                    # profilo `fast`: ricompila in pochi secondi
+PROFILE=release ./install.sh    # LTO completa, ~5 min: solo per distribuire
 ```
+
+Eseguibili: `target/debug/oxipad`, `target/fast/oxipad`, `target/release/oxipad`;
+`install.sh` copia quello del profilo scelto in `~/.local/bin/oxipad`.
 
 ## Struttura
 

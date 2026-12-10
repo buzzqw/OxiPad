@@ -226,6 +226,18 @@ pub fn key_input(event: &keyboard::Event) -> Option<KeyInput> {
         ctrl: modifiers.control(),
     };
     match key {
+        // Alt+Su/Giù sono scorciatoie dell'applicazione (sposta riga).
+        keyboard::Key::Named(Named::ArrowUp | Named::ArrowDown) if modifiers.alt() => None,
+        // Alt+lettera/cifra (es. Alt+Z): scorciatoia, non testo. AltGr produce
+        // simboli (`[`, `@`, `€`) e passa.
+        keyboard::Key::Character(c)
+            if modifiers.alt()
+                && !modifiers.control()
+                && c.chars().count() == 1
+                && c.chars().all(|ch| ch.is_ascii_alphanumeric()) =>
+        {
+            None
+        }
         keyboard::Key::Named(name) => {
             let key = match name {
                 Named::Enter => Key::Enter,

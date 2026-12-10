@@ -1,0 +1,1602 @@
+//! Collaudo di tutte le voci di menu.
+//!
+//! Per ogni voce foglia della menubar costruisce uno stato nuovo con documenti
+//! veri in una home temporanea, controlla che la voce sia abilitata, la esegue
+//! con un mini-runtime che esegue davvero i task (processi esterni come
+//! latexmk e texlab, appunti e dialoghi simulati) e verifica l'effetto
+//! atteso. Il `match` su [`Action`] in [`check`] è esaustivo: una voce nuova
+//! senza verifica non compila.
+//!
+//! Nessun dato esce dalla macchina: i plugin di rete puntano a indirizzi
+//! locali chiusi e la chiave AI viene rimossa dall'ambiente del test.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::sync::Once;
+
+use futures::StreamExt;
+use iced_runtime::Action as RtAction;
+
+use super::*;
+use crate::textops::{Case, LineOp};
+
+thread_local! {
+    static OPEN_REPLY: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+    static SAVE_REPLY: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+/// Dialogo "Apri" simulato.
+pub(crate) fn dialog_open() -> Vec<PathBuf> {
+    OPEN_REPLY.with(|reply| reply.borrow().clone())
+}
+
+/// Dialogo "Salva con nome" simulato.
+pub(crate) fn dialog_save(_name: &str) -> Option<PathBuf> {
+    SAVE_REPLY.with(|reply| reply.borrow().clone())
+}
+
+const TEX: &str = "\\documentclass{article}\n\\begin{document}\n\\section{Uno}\nfoo bar foo\n\\label{sec:uno}\n\\end{document}\n";
+const MD: &str = "# Titolo\n\nfoo e bar\n";
+const TXT: &str = "zeta\nalfa\n";
+const RS: &str = "fn main(){println!(\"x\");}\n";
+/// Testo con cui ogni operazione sulle righe cambia qualcosa.
+const BIB: &str = "@book{zeta, title={Z}, year={1990}}\n\n@article{alfa,author={A},year={2020}}\n\n@book{zeta, title={Z2}, year={2001}}\n";
+const LINES: &str = "zeta\n    alfa  \n\tbeta\nzeta\n\n  \nfine";
+
+struct Env {
+    root: PathBuf,
+}
+
+impl Env {
+    fn new(tag: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("oxipad-audit-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("docs")).unwrap();
+        *paths::TEST_HOME.lock().unwrap() = Some(audit_home());
+        // Repository git di prova per le voci del plugin Git.
+        let docs = root.join("docs");
+        for args in [
+            vec!["init", "-q"],
+            vec![
+                "-c",
+                "user.name=audit",
+                "-c",
+                "user.email=audit@localhost",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "inizio",
+            ],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(&args)
+                .current_dir(&docs)
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?}");
+        }
+        Self { root }
+    }
+
+    fn docs(&self) -> PathBuf {
+        self.root.join("docs")
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.docs().join(name)
+    }
+
+    /// Riscrive i documenti di prova (le voci Salva li modificano).
+    fn reset_files(&self) {
+        for (name, body) in [
+            ("doc.tex", TEX),
+            ("note.md", MD),
+            ("altro.txt", TXT),
+            ("prova.rs", RS),
+            ("extra.txt", "extra\n"),
+        ] {
+            fs::write(self.file(name), body).unwrap();
+        }
+        let _ = fs::remove_file(self.file("salvato-come.tex"));
+    }
+}
+
+/// Home condivisa dai test (sessione scritta da Esci, database del plugin
+/// db); la rimuove `every_menu_item_works`, l'unico test che la usa.
+fn audit_home() -> PathBuf {
+    std::env::temp_dir().join(format!("oxipad-audit-home-{}", std::process::id()))
+}
+
+/// Fa sì che i plugin di rete non escano dalla macchina.
+fn isolate_network() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: eseguito una volta, prima di qualsiasi lettura di queste
+        // variabili da parte dei plugin; gli altri test non le usano.
+        unsafe {
+            // Chiave finta: la richiesta parte davvero, ma verso una porta
+            // locale chiusa.
+            std::env::set_var("OXIPAD_AI_KEY", "chiave-di-test");
+            std::env::set_var("OXIPAD_AI_ENDPOINT", "http://127.0.0.1:9/v1/chat");
+            std::env::set_var("OXIPAD_LANGUAGETOOL_URL", "http://127.0.0.1:9/v2/check");
+            std::env::set_var("OXIPAD_WIKIPEDIA_API", "http://127.0.0.1:9/w/api.php");
+            std::env::set_var("OXIPAD_FTP_URL", "ftp://127.0.0.1:9/");
+        }
+    });
+}
+
+#[derive(Default)]
+struct Runtime {
+    clipboard: String,
+    exited: bool,
+    focus_ops: usize,
+    /// Messaggi elaborati (Debug, troncati), per le verifiche asincrone.
+    messages: Vec<String>,
+}
+
+/// Esegue un task fino in fondo, come il runtime di iced: i messaggi tornano
+/// in `update`, gli appunti sono simulati, le operazioni sui widget contate.
+fn drive(state: &mut State, task: Task<Msg>, rt: &mut Runtime) {
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut queue = VecDeque::from([task]);
+    let mut steps = 0;
+    while let Some(task) = queue.pop_front() {
+        steps += 1;
+        assert!(steps < 500, "troppi task a catena");
+        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+            continue;
+        };
+        let mut produced = Vec::new();
+        executor.block_on(async {
+            while let Some(action) = stream.next().await {
+                match action {
+                    RtAction::Output(msg) => produced.push(msg),
+                    RtAction::Clipboard(iced_runtime::clipboard::Action::Read {
+                        channel, ..
+                    }) => {
+                        let _ = channel.send(Some(rt.clipboard.clone()));
+                    }
+                    RtAction::Clipboard(iced_runtime::clipboard::Action::Write {
+                        contents,
+                        ..
+                    }) => rt.clipboard = contents,
+                    RtAction::Widget(_) => rt.focus_ops += 1,
+                    RtAction::Exit => rt.exited = true,
+                    _ => {}
+                }
+            }
+        });
+        for msg in produced {
+            let mut name = format!("{msg:?}");
+            name.truncate(160);
+            rt.messages.push(name);
+            queue.push_back(update(state, msg));
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Doc {
+    Tex,
+    Md,
+    Rs,
+}
+
+fn fresh(env: &Env, index: usize, active: Doc) -> (State, Runtime) {
+    env.reset_files();
+    let config = env.root.join(format!("cfg-{index}"));
+    let _ = fs::remove_dir_all(&config);
+    let mut settings = AppSettings::load_from(config.join("settings.toml"), None);
+    settings.push_recent(&env.file("extra.txt"));
+    let files = vec![
+        env.file("doc.tex"),
+        env.file("note.md"),
+        env.file("altro.txt"),
+        env.file("prova.rs"),
+    ];
+    let (mut state, task) = State::create(settings, None, files, false);
+    let mut rt = Runtime::default();
+    drive(&mut state, task, &mut rt);
+    let name = match active {
+        Doc::Tex => "doc.tex",
+        Doc::Md => "note.md",
+        Doc::Rs => "prova.rs",
+    };
+    let id = tab_of(&state, &env.file(name)).expect("documento di prova aperto");
+    let _ = update(&mut state, Msg::Tab(id));
+    state.status.clear();
+    (state, rt)
+}
+
+fn tab_of(state: &State, path: &Path) -> Option<TabId> {
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .find(|tab| {
+            tab.path
+                .as_ref()
+                .is_some_and(|p| p.canonicalize().unwrap_or_else(|_| p.clone()) == path)
+        })
+        .map(|tab| tab.id)
+}
+
+fn text(state: &State) -> String {
+    state
+        .active_editor()
+        .map(|e| e.text().to_string())
+        .unwrap_or_default()
+}
+
+fn selection(state: &State) -> (usize, usize) {
+    state.active_editor().map_or((0, 0), |e| {
+        let s = e.selection();
+        (s.anchor.0 as usize, s.head.0 as usize)
+    })
+}
+
+fn select(state: &mut State, a: usize, b: usize) {
+    if let Some(editor) = state.active_editor_mut() {
+        editor.set_selection(Selection {
+            anchor: ByteOffset(a as u64),
+            head: ByteOffset(b as u64),
+        });
+    }
+}
+
+fn select_all(state: &mut State) {
+    let len = text(state).len();
+    select(state, 0, len);
+}
+
+/// Sostituisce il testo del documento attivo (come una digitazione).
+fn set_text(state: &mut State, body: &str) {
+    select_all(state);
+    state.edit_with(|t, _| {
+        Some(textops::Edit {
+            start: 0,
+            end: t.len(),
+            text: body.to_string(),
+            selection: (0, 0),
+        })
+    });
+}
+
+fn tab_count(state: &State) -> usize {
+    state.model.snapshot().tabs.len()
+}
+
+fn modified(state: &State, id: TabId) -> bool {
+    state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .any(|tab| tab.id == id && tab.modified)
+}
+
+fn undo_once(state: &mut State) -> String {
+    let _ = run_action(state, Action::Undo);
+    text(state)
+}
+
+/// Stato prima dell'azione, per i confronti.
+struct Before {
+    text: String,
+    tabs: usize,
+    mode: HighlightMode,
+    font: i64,
+    toolbar: bool,
+    lang_toolbar: bool,
+    statusbar: bool,
+    line_numbers: bool,
+    word_wrap: bool,
+    minimap: bool,
+    dark: bool,
+    left_open: bool,
+    bottom_open: bool,
+    read_only: bool,
+}
+
+impl Before {
+    fn of(state: &State) -> Self {
+        Self {
+            text: text(state),
+            tabs: tab_count(state),
+            mode: state
+                .active_editor()
+                .map_or(HighlightMode::Plain, Editor::highlight_mode),
+            font: state.settings.font_size(),
+            toolbar: state.settings.toolbar(),
+            lang_toolbar: state.settings.lang_toolbar(),
+            statusbar: state.settings.statusbar(),
+            line_numbers: state.settings.show_line_numbers(),
+            word_wrap: state.settings.word_wrap(),
+            minimap: state.settings.show_minimap(),
+            dark: state.settings.is_dark(),
+            left_open: state.panels.left_open,
+            bottom_open: state.panels.bottom_open,
+            read_only: state.active_editor().is_some_and(Editor::is_read_only),
+        }
+    }
+}
+
+macro_rules! ensure {
+    ($cond:expr, $($arg:tt)*) => {
+        if !$cond {
+            return Err(format!($($arg)*));
+        }
+    };
+}
+
+/// Prepara lo stato perché la voce abbia qualcosa su cui agire.
+fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
+    match action {
+        Action::Cut | Action::Copy => {
+            let at = text(state).find("foo").unwrap();
+            select(state, at, at + 3);
+        }
+        Action::Paste => rt.clipboard = "INCOLLATO".to_string(),
+        Action::Save | Action::Reload | Action::Undo => {
+            state.edit_with(|_, _| {
+                Some(textops::Edit {
+                    start: 0,
+                    end: 0,
+                    text: "% modifica\n".into(),
+                    selection: (0, 0),
+                })
+            });
+        }
+        Action::Redo => {
+            state.edit_with(|_, _| {
+                Some(textops::Edit {
+                    start: 0,
+                    end: 0,
+                    text: "% modifica\n".into(),
+                    selection: (0, 0),
+                })
+            });
+            let _ = run_action(state, Action::Undo);
+        }
+        Action::SaveAll => {
+            for name in ["doc.tex", "note.md", "altro.txt"] {
+                let id = tab_of(state, &env.file(name)).unwrap();
+                let _ = update(state, Msg::Tab(id));
+                state.edit_with(|_, _| {
+                    Some(textops::Edit {
+                        start: 0,
+                        end: 0,
+                        text: "X".into(),
+                        selection: (0, 0),
+                    })
+                });
+            }
+        }
+        Action::Open => OPEN_REPLY.with(|r| *r.borrow_mut() = vec![env.file("extra.txt")]),
+        Action::SaveAs => {
+            SAVE_REPLY.with(|r| *r.borrow_mut() = Some(env.file("salvato-come.tex")));
+        }
+        Action::Lines(op) => {
+            set_text(state, LINES);
+            if matches!(
+                op,
+                LineOp::MoveUp
+                    | LineOp::MoveDown
+                    | LineOp::Duplicate
+                    | LineOp::Delete
+                    | LineOp::Join
+            ) {
+                select(state, 6, 6); // riga 2, senza selezione
+            } else {
+                select_all(state);
+            }
+        }
+        Action::Case(_) => {
+            set_text(state, "ciao MONDO bello");
+            select_all(state);
+        }
+        Action::ToggleComment => {
+            set_text(state, "uno\ndue");
+            select_all(state);
+        }
+        Action::Wrap(..)
+        | Action::InsertDateTime
+        | Action::Insert(_)
+        | Action::InsertCaret(..)
+        | Action::Env(..)
+        | Action::MagicComment(_) => {
+            let len = text(state).len();
+            select(state, len, len);
+        }
+        Action::Find => {
+            let at = text(state).find("foo").unwrap();
+            select(state, at, at + 3);
+        }
+        Action::FindNext => {
+            state.find_query = "foo".into();
+            select(state, 0, 0);
+        }
+        Action::FindPrevious => {
+            state.find_query = "foo".into();
+            let len = text(state).len();
+            select(state, len, len);
+        }
+        Action::NextTab => {
+            // MRU: attiva un secondo documento, poi Ctrl+Tab deve tornare al primo.
+            let id = tab_of(state, &env.file("altro.txt")).unwrap();
+            let _ = update(state, Msg::Tab(id));
+        }
+        Action::SyncTexForward | Action::Preview => {
+            if state.active_editor().map(Editor::highlight_mode) == Some(HighlightMode::Latex) {
+                let task = start_build(state);
+                drive(state, task, rt);
+                let at = text(state).find("foo").unwrap();
+                select(state, at, at);
+            }
+        }
+        Action::LspComplete => {
+            set_text(
+                state,
+                "\\documentclass{article}\n\\begin{document}\n\\sec\n\\end{document}\n",
+            );
+            let at = text(state).find("\\sec").unwrap() + 4;
+            select(state, at, at);
+        }
+        Action::LspHover => {
+            set_text(state, &TEX.replace("foo bar foo", "vedi \\ref{sec:uno}"));
+            let at = text(state).find("ref{sec").unwrap() + 6;
+            select(state, at, at);
+        }
+        Action::Plugin(plugin, command) => setup_plugin(state, rt, plugin, command),
+        Action::SurroundEnv(_) | Action::PromoteSection | Action::DemoteSection => {
+            let at = text(state).find("foo bar").unwrap();
+            let at = if matches!(action, Action::SurroundEnv(_)) {
+                at
+            } else {
+                text(state).find("\\section").unwrap()
+            };
+            select(state, at, at);
+        }
+        Action::ToggleMath => {
+            set_text(state, "prima $x+1$ dopo");
+            select(state, 8, 8);
+        }
+        Action::RefLabel(_) => select(state, 0, 0),
+        Action::InsertImage => {
+            OPEN_REPLY.with(|r| *r.borrow_mut() = vec![env.file("figura.png")]);
+            let len = text(state).len();
+            select(state, len, len);
+        }
+        Action::BibFormat | Action::BibSort(_) | Action::BibDuplicates => {
+            set_text(state, BIB);
+        }
+        _ => {}
+    }
+}
+
+fn setup_plugin(state: &mut State, rt: &mut Runtime, plugin: &str, command: &str) {
+    let body = match (plugin, command) {
+        ("oxipad.hex", "hex_decode") => "6369616f",
+        ("oxipad.rest", _) => "http://127.0.0.1:9/",
+        ("oxipad.ftp", _) => "ftp://127.0.0.1:9/",
+        ("oxipad.db", _) => "SELECT 1 AS uno",
+        ("oxipad.spreadsheet", "to_csv") => "a\tb\n1\t2\n",
+        ("oxipad.spreadsheet", _) => "a,b\n1,2\n",
+        ("oxipad.text", "base64_decode") => "Y2lhbw==",
+        ("oxipad.richtext", _) => "# Titolo\n\n**grassetto**\n",
+        ("oxipad.formatter", "rustfmt") => RS,
+        ("oxipad.compare", _) => {
+            rt.clipboard = "riga uno\nriga DUE\n".into();
+            "riga uno\nriga due\n"
+        }
+        _ => "Zeta\nalfa\nZeta\n  spazi  \n",
+    };
+    set_text(state, body);
+    select_all(state);
+    if plugin == "oxipad.db" {
+        let db = audit_home().join("audit.db");
+        let _ = fs::create_dir_all(audit_home());
+        // SAFETY: vedi `isolate_network`; variabile letta solo dal plugin db.
+        unsafe { std::env::set_var("OXIPAD_DB_PATH", db) };
+    }
+}
+
+/// Esito di un plugin che dipende dalla rete o da un programma assente: deve
+/// fallire con un messaggio comprensibile, non in silenzio.
+fn graceful_error(state: &State, what: &str) -> Result<(), String> {
+    ensure!(
+        !state.status.is_empty() && state.info.is_none(),
+        "{what}: atteso un errore spiegato, status={:?}",
+        state.status
+    );
+    Ok(())
+}
+
+fn check_plugin(
+    state: &mut State,
+    rt: &mut Runtime,
+    before: &Before,
+    plugin: &str,
+    command: &str,
+) -> Result<String, String> {
+    let info = state.info.clone();
+    let changed = text(state) != before.text;
+    let status = state.status.clone();
+    match (plugin, command) {
+        ("oxipad.text" | "oxipad.richtext" | "oxipad.spreadsheet", "to_html" | "preview")
+        | ("oxipad.hex", "hex_dump")
+        | ("oxipad.git", _)
+        | ("oxipad.db", _)
+        | ("oxipad.compare", _) => {
+            let (_, body) = info.ok_or(format!("nessun resoconto mostrato; status={status:?}"))?;
+            ensure!(
+                !body.trim().is_empty() || plugin == "oxipad.git",
+                "resoconto vuoto"
+            );
+            if plugin == "oxipad.db" {
+                ensure!(
+                    body.contains("uno") && body.contains('1'),
+                    "query: {body:?}"
+                );
+            }
+            if plugin == "oxipad.compare" {
+                ensure!(
+                    body.contains("DUE"),
+                    "diff senza la riga cambiata: {body:?}"
+                );
+            }
+            if plugin == "oxipad.hex" {
+                ensure!(
+                    body.to_lowercase().contains("5a"),
+                    "dump senza 'Z' (5a): {body:?}"
+                );
+            }
+            Ok(format!("resoconto di {} caratteri", body.len()))
+        }
+        ("oxipad.encrypt", "encrypt") => {
+            ensure!(state.pending_plugin.is_some(), "password non richiesta");
+            let _ = update(state, Msg::PluginPassword("segreta".into()));
+            let task = update(state, Msg::PluginPasswordSubmit);
+            drive(state, task, rt);
+            let cipher = text(state);
+            ensure!(cipher != before.text, "testo non cifrato");
+            select_all(state);
+            let task = update(
+                state,
+                Msg::RunPlugin("oxipad.encrypt".into(), "decrypt".into()),
+            );
+            drive(state, task, rt);
+            let _ = update(state, Msg::PluginPassword("segreta".into()));
+            let task = update(state, Msg::PluginPasswordSubmit);
+            drive(state, task, rt);
+            ensure!(
+                text(state) == before.text,
+                "decifratura non restituisce l'originale"
+            );
+            Ok("cifra e decifra con la stessa password".into())
+        }
+        ("oxipad.encrypt", "decrypt") => {
+            ensure!(state.pending_plugin.is_some(), "password non richiesta");
+            let _ = update(state, Msg::PluginPassword("x".into()));
+            let task = update(state, Msg::PluginPasswordSubmit);
+            drive(state, task, rt);
+            ensure!(
+                text(state) == before.text && !state.status.is_empty(),
+                "testo in chiaro: atteso errore spiegato senza modifiche"
+            );
+            Ok(format!("su testo non cifrato: {}", state.status))
+        }
+        ("oxipad.formatter", "rustfmt") => {
+            ensure!(
+                text(state) == "fn main() {\n    println!(\"x\");\n}\n",
+                "rustfmt: {:?}",
+                text(state)
+            );
+            Ok("codice formattato".into())
+        }
+        ("oxipad.formatter", _) => {
+            graceful_error(state, command)?;
+            Ok(format!("programma assente: {status}"))
+        }
+        (
+            "oxipad.rest" | "oxipad.websearch" | "oxipad.languagetool" | "oxipad.ai" | "oxipad.ftp",
+            _,
+        ) => {
+            graceful_error(state, plugin)?;
+            Ok(format!("rete simulata chiusa: {status}"))
+        }
+        ("oxipad.text", "base64_decode") => {
+            ensure!(text(state) == "ciao", "base64: {:?}", text(state));
+            Ok("decodificato".into())
+        }
+        ("oxipad.hex", "hex_decode") => {
+            ensure!(text(state) == "ciao", "hex: {:?}", text(state));
+            Ok("decodificato".into())
+        }
+        _ => {
+            ensure!(changed, "testo invariato; status={status:?}");
+            Ok("testo trasformato".into())
+        }
+    }
+}
+
+/// Verifica l'effetto dell'azione. `Ok` porta una nota per il resoconto.
+#[allow(clippy::too_many_lines)]
+fn check(
+    env: &Env,
+    state: &mut State,
+    rt: &mut Runtime,
+    before: &Before,
+    action: &Action,
+) -> Result<String, String> {
+    let now = text(state);
+    match action {
+        Action::New => {
+            ensure!(
+                tab_count(state) == before.tabs + 1 && now.is_empty(),
+                "nessun tab nuovo"
+            );
+        }
+        Action::NewFromTemplate(template) => {
+            ensure!(tab_count(state) == before.tabs + 1, "nessun tab nuovo");
+            ensure!(now == template.body(), "contenuto diverso dal modello");
+        }
+        Action::Open => {
+            ensure!(
+                state.active() == tab_of(state, &env.file("extra.txt")),
+                "file scelto non aperto"
+            );
+        }
+        Action::OpenRecent(path) => {
+            ensure!(state.active() == tab_of(state, path), "recente non aperto");
+        }
+        Action::ClearRecent => {
+            ensure!(state.settings.recent_files().is_empty(), "elenco non vuoto")
+        }
+        Action::Save => {
+            let disk = fs::read_to_string(env.file("doc.tex")).unwrap();
+            ensure!(
+                disk == now && disk.starts_with("% modifica"),
+                "file non salvato"
+            );
+            ensure!(
+                !modified(state, state.active().unwrap()),
+                "ancora modificato"
+            );
+        }
+        Action::SaveAs => {
+            let target = env.file("salvato-come.tex");
+            ensure!(
+                fs::read_to_string(&target).ok().as_deref() == Some(now.as_str()),
+                "file non scritto"
+            );
+            ensure!(active_path(state) == Some(target), "tab non rinominato");
+        }
+        Action::SaveAll => {
+            for name in ["doc.tex", "note.md", "altro.txt"] {
+                let disk = fs::read_to_string(env.file(name)).unwrap();
+                ensure!(disk.starts_with('X'), "{name} non salvato");
+            }
+        }
+        Action::Reload => {
+            ensure!(now == TEX, "testo non ricaricato");
+            ensure!(
+                !modified(state, state.active().unwrap()),
+                "ancora modificato"
+            );
+        }
+        Action::Close => ensure!(tab_count(state) == before.tabs - 1, "tab non chiuso"),
+        Action::CloseOthers => ensure!(tab_count(state) == 1, "restano {} tab", tab_count(state)),
+        Action::CloseAll => {
+            // Contratto del modello (2.3.0): chiuso l'ultimo, resta un tab vuoto.
+            let snapshot = state.model.snapshot();
+            ensure!(
+                snapshot.tabs.len() == 1 && snapshot.tabs[0].path.is_none(),
+                "restano {} tab",
+                snapshot.tabs.len()
+            );
+            ensure!(
+                state.active_editor().is_some_and(|e| e.text().is_empty()),
+                "tab vuoto senza editor"
+            );
+        }
+        Action::Quit => ensure!(rt.exited, "l'applicazione non esce"),
+        Action::Undo => ensure!(now == TEX, "modifica non annullata"),
+        Action::Redo => ensure!(now.starts_with("% modifica"), "modifica non ripristinata"),
+        Action::Cut => {
+            ensure!(rt.clipboard == "foo", "appunti: {:?}", rt.clipboard);
+            ensure!(now.len() == before.text.len() - 3, "testo non tagliato");
+        }
+        Action::Copy => {
+            ensure!(
+                rt.clipboard == "foo" && now == before.text,
+                "appunti: {:?}",
+                rt.clipboard
+            );
+        }
+        Action::Paste => ensure!(now.contains("INCOLLATO"), "testo non incollato"),
+        Action::SelectAll => ensure!(
+            selection(state) == (0, now.len()),
+            "selezione {:?}",
+            selection(state)
+        ),
+        Action::Lines(op) => {
+            let sel = if matches!(
+                op,
+                LineOp::MoveUp
+                    | LineOp::MoveDown
+                    | LineOp::Duplicate
+                    | LineOp::Delete
+                    | LineOp::Join
+            ) {
+                (6, 6)
+            } else {
+                (0, LINES.len())
+            };
+            let edit = textops::line_op(LINES, sel, *op, state.settings.tab_width()).unwrap();
+            let expected = format!(
+                "{}{}{}",
+                &LINES[..edit.start],
+                edit.text,
+                &LINES[edit.end..]
+            );
+            ensure!(now == expected, "atteso {expected:?}, ottenuto {now:?}");
+            ensure!(now != LINES, "nessun cambiamento");
+            ensure!(undo_once(state) == LINES, "non annullabile in un passo");
+        }
+        Action::Case(case) => {
+            let expected = match case {
+                Case::Upper => "CIAO MONDO BELLO",
+                Case::Lower => "ciao mondo bello",
+                Case::Title => "Ciao Mondo Bello",
+                Case::Invert => "CIAO mondo BELLO",
+            };
+            ensure!(now == expected, "ottenuto {now:?}");
+        }
+        Action::ToggleComment => ensure!(now == "% uno\n% due", "ottenuto {now:?}"),
+        Action::InsertDateTime => {
+            let added = &now[before.text.len()..];
+            let ok = added.len() == 16
+                && added.as_bytes()[4] == b'-'
+                && added.as_bytes()[10] == b' '
+                && added.as_bytes()[13] == b':';
+            ensure!(ok, "data/ora: {added:?}");
+        }
+        Action::Wrap(open, close) => {
+            ensure!(
+                now == format!("{}{open}{close}", before.text),
+                "inserimento errato"
+            );
+            let caret = before.text.len() + open.len();
+            ensure!(
+                selection(state) == (caret, caret),
+                "cursore non tra i delimitatori"
+            );
+        }
+        Action::Insert(inserted) => {
+            ensure!(
+                now == format!("{}{inserted}", before.text),
+                "inserimento errato"
+            );
+            let end = now.len();
+            ensure!(selection(state) == (end, end), "cursore non in fondo");
+        }
+        Action::InsertCaret(inserted, at) => {
+            ensure!(
+                now == format!("{}{inserted}", before.text),
+                "inserimento errato"
+            );
+            let caret = before.text.len() + at;
+            ensure!(
+                selection(state) == (caret, caret),
+                "cursore {:?}, atteso {caret}",
+                selection(state)
+            );
+        }
+        Action::Env(name, options) => {
+            let body = format!("\\begin{{{name}}}{options}\n    \n\\end{{{name}}}");
+            ensure!(
+                now == format!("{}{body}", before.text),
+                "ambiente: {:?}",
+                &now[before.text.len()..]
+            );
+            let caret = before.text.len() + format!("\\begin{{{name}}}{options}\n    ").len();
+            ensure!(
+                selection(state) == (caret, caret),
+                "cursore {:?}",
+                selection(state)
+            );
+        }
+        Action::MagicComment(line) => {
+            let line = if line.ends_with('\n') {
+                (*line).to_string()
+            } else {
+                format!("{line}\n")
+            };
+            ensure!(
+                now == format!("{line}{}", before.text),
+                "commento non in cima"
+            );
+        }
+        Action::SurroundEnv(name) => {
+            let expected = format!("\\begin{{{name}}}\nfoo bar foo\n\\end{{{name}}}");
+            ensure!(now.contains(&expected), "riga non avvolta: {now:?}");
+        }
+        Action::ToggleMath => ensure!(now == "prima \\(x+1\\) dopo", "ottenuto {now:?}"),
+        Action::PromoteSection => ensure!(now.contains("\\chapter{Uno}"), "ottenuto {now:?}"),
+        Action::DemoteSection => ensure!(now.contains("\\subsection{Uno}"), "ottenuto {now:?}"),
+        Action::RefLabel(_) => ensure!(now.starts_with("\\ref{sec:uno}"), "ottenuto {now:?}"),
+        Action::InsertImage => {
+            ensure!(
+                now.contains("\\includegraphics[width=0.8\\linewidth]{figura.png}"),
+                "figura: {:?}",
+                &now[before.text.len()..]
+            );
+        }
+        Action::BibFormat => {
+            ensure!(
+                now != BIB && now.contains("author = {A}"),
+                "formato: {now:?}"
+            );
+        }
+        Action::BibSort(by) => {
+            let alfa = now.find("alfa").ok_or("voce persa")?;
+            let zeta = now.find("zeta").ok_or("voce persa")?;
+            let ok = match *by {
+                "key" => alfa < zeta,
+                _ => alfa < zeta, // year-desc: 2020 prima di 2001/1990
+            };
+            ensure!(ok && now != BIB, "ordine: {now:?}");
+        }
+        Action::BibDuplicates => {
+            let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
+            ensure!(body.contains("zeta"), "duplicato non trovato: {body}");
+        }
+        Action::CopyPath => {
+            ensure!(
+                rt.clipboard.ends_with("doc.tex") && rt.clipboard.starts_with('/'),
+                "{:?}",
+                rt.clipboard
+            );
+        }
+        Action::CopyName => ensure!(rt.clipboard == "doc.tex", "{:?}", rt.clipboard),
+        Action::ClipboardHistory => {
+            ensure!(
+                state.panels.bottom_open && state.panels.bottom_tab == 3,
+                "pannello non aperto"
+            );
+        }
+        Action::Preferences => ensure!(state.settings_open, "impostazioni non aperte"),
+        Action::Find => {
+            ensure!(
+                state.find_open && state.find_query == "foo",
+                "ricerca non precompilata"
+            );
+            ensure!(
+                state.find_matches.len() == 2,
+                "occorrenze: {}",
+                state.find_matches.len()
+            );
+            ensure!(rt.focus_ops > 0, "fuoco non dato al campo");
+        }
+        Action::FindNext => {
+            let first = now.find("foo").unwrap();
+            ensure!(
+                selection(state) == (first, first + 3),
+                "selezione {:?}",
+                selection(state)
+            );
+        }
+        Action::FindPrevious => {
+            let last = now.rfind("foo").unwrap();
+            ensure!(
+                selection(state) == (last, last + 3),
+                "selezione {:?}",
+                selection(state)
+            );
+        }
+        Action::Replace => {
+            ensure!(
+                state.find_open && state.replace_open,
+                "riquadro sostituisci non aperto"
+            );
+            let _ = update(state, Msg::FindInput("foo".into()));
+            let _ = update(state, Msg::ReplaceInput("BAZ".into()));
+            let _ = update(state, Msg::ReplaceOne);
+            ensure!(
+                text(state).matches("BAZ").count() == 1,
+                "Sostituisci non ha agito"
+            );
+            let _ = update(state, Msg::ReplaceAll);
+            let after = text(state);
+            ensure!(
+                !after.contains("foo") && after.matches("BAZ").count() == 2,
+                "Tutti: {after:?}"
+            );
+        }
+        Action::FindInFiles | Action::ReplaceInFiles => {
+            ensure!(
+                state.panels.left_open && state.panels.left_tab == 3,
+                "pannello non aperto"
+            );
+            ensure!(
+                state.search_replace_open == (*action == Action::ReplaceInFiles),
+                "modalità sostituzione errata"
+            );
+            let _ = update(state, Msg::SearchInput("foo".into()));
+            let task = update(state, Msg::SearchRun);
+            drive(state, task, rt);
+            ensure!(!state.search_results.is_empty(), "ricerca senza risultati");
+            return Ok(format!("{} risultati su disco", state.search_results.len()));
+        }
+        Action::GotoLine => {
+            ensure!(state.goto_open, "riquadro non aperto");
+            let _ = update(state, Msg::GotoInput("4:5".into()));
+            let _ = update(state, Msg::GotoSubmit);
+            let pos = state.active_editor().unwrap().cursor_position();
+            ensure!(pos == (3, 4) && !state.goto_open, "cursore {pos:?}");
+        }
+        Action::Palette => {
+            ensure!(state.palette_open, "palette non aperta");
+            let _ = update(state, Msg::PaletteInput("salva tutto".into()));
+            let first = filtered_actions(state).first().map(|(_, a, _)| a.clone());
+            ensure!(first == Some(Action::SaveAll), "ricerca palette: {first:?}");
+        }
+        Action::ToggleToolbar => ensure!(state.settings.toolbar() != before.toolbar, "invariato"),
+        Action::ToggleLangToolbar => {
+            ensure!(
+                state.settings.lang_toolbar() != before.lang_toolbar,
+                "invariato"
+            );
+            let shown = toolbars::lang_toolbar_view(state).is_some();
+            ensure!(
+                shown == state.settings.lang_toolbar(),
+                "barra non aggiornata"
+            );
+        }
+        Action::ToggleStatusbar => {
+            ensure!(state.settings.statusbar() != before.statusbar, "invariato")
+        }
+        Action::ToggleLineNumbers => {
+            ensure!(
+                state.settings.show_line_numbers() != before.line_numbers,
+                "invariato"
+            );
+            let shown = state.active_editor().unwrap().show_line_numbers();
+            ensure!(
+                shown == state.settings.show_line_numbers(),
+                "editor non aggiornato"
+            );
+        }
+        Action::ToggleWordWrap => {
+            ensure!(state.settings.word_wrap() != before.word_wrap, "invariato");
+            let wrap = state.active_editor().unwrap().word_wrap();
+            ensure!(wrap == state.settings.word_wrap(), "editor non aggiornato");
+        }
+        Action::ToggleMinimap => {
+            ensure!(state.settings.show_minimap() != before.minimap, "invariato")
+        }
+        Action::ToggleTheme => ensure!(state.settings.is_dark() != before.dark, "invariato"),
+        Action::ZoomIn => ensure!(
+            state.settings.font_size() == before.font + 1,
+            "font {}",
+            state.settings.font_size()
+        ),
+        Action::ZoomOut => ensure!(
+            state.settings.font_size() == before.font - 1,
+            "font {}",
+            state.settings.font_size()
+        ),
+        Action::ZoomReset => ensure!(
+            state.settings.font_size() == 11,
+            "font {}",
+            state.settings.font_size()
+        ),
+        Action::ToggleLeftPanel => ensure!(state.panels.left_open != before.left_open, "invariato"),
+        Action::LeftPanel(index) => {
+            ensure!(
+                state.panels.left_open && state.panels.left_tab == *index,
+                "scheda non attiva"
+            );
+        }
+        Action::ToggleBottomPanel => {
+            ensure!(state.panels.bottom_open != before.bottom_open, "invariato")
+        }
+        Action::BottomPanel(index) => {
+            ensure!(
+                state.panels.bottom_open && state.panels.bottom_tab == *index,
+                "scheda non attiva"
+            );
+        }
+        Action::SetLanguage(mode) => {
+            ensure!(
+                state.active_editor().unwrap().highlight_mode() == *mode,
+                "linguaggio invariato"
+            );
+        }
+        Action::NextLanguage => {
+            ensure!(
+                state.active_editor().unwrap().highlight_mode() != before.mode,
+                "linguaggio invariato"
+            );
+        }
+        Action::ToggleReadOnly => {
+            ensure!(
+                state.active_editor().unwrap().is_read_only() != before.read_only,
+                "invariato"
+            );
+            let editor = state.active_editor_mut().unwrap();
+            editor.handle(EditorMsg::Key(oxi_editor::KeyInput::text("z")));
+            ensure!(text(state) == before.text, "si scrive in sola lettura");
+        }
+        Action::WordCount => {
+            let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
+            let words = before.text.split_whitespace().count();
+            ensure!(body.contains(&format!("Parole: {words}\n")), "{body}");
+        }
+        Action::Build => {
+            ensure!(!state.build_running, "build ancora in corso");
+            let pdf = env.file("doc.pdf");
+            ensure!(pdf.is_file(), "PDF non prodotto; status={:?}", state.status);
+            return Ok(format!("PDF prodotto ({})", state.status));
+        }
+        Action::BuildEngine(engine) => {
+            ensure!(state.settings.build_engine() == *engine, "motore invariato")
+        }
+        Action::Preview => {
+            ensure!(
+                state.panels.bottom_open && state.panels.bottom_tab == 2,
+                "pannello non aperto"
+            );
+            let tab = state.active().unwrap();
+            let shown =
+                state.pdf_previews.contains_key(&tab) || state.markdown_cache.contains_key(&tab);
+            ensure!(shown, "anteprima non generata; status={:?}", state.status);
+            return Ok(state.status.clone());
+        }
+        Action::SyncTexForward => {
+            ensure!(
+                env.file("doc.synctex.gz").is_file(),
+                "compilazione senza dati SyncTeX"
+            );
+            let hit = rt
+                .messages
+                .iter()
+                .find(|m| m.starts_with("SyncTexForwardDone"))
+                .cloned()
+                .unwrap_or_default();
+            ensure!(
+                hit.contains("Ok(TexToPdf"),
+                "SyncTeX: {hit:?}; status={:?}",
+                state.status
+            );
+            let tab = state.active().unwrap();
+            ensure!(state.pdf_previews.contains_key(&tab), "PDF non mostrato");
+            return Ok("salto al PDF eseguito".into());
+        }
+        Action::LspDiagnostics => {
+            ensure!(
+                !state.lsp_running
+                    && state.status.starts_with("LSP: ")
+                    && !state.status.contains("rror"),
+                "status={:?}",
+                state.status
+            );
+            return Ok(state.status.clone());
+        }
+        Action::LspComplete => {
+            ensure!(state.completion_open, "status={:?}", state.status);
+            let section = state
+                .lsp_completions
+                .iter()
+                .any(|c| c.label.contains("section"));
+            ensure!(section, "\\section non proposto");
+            return Ok(state.status.clone());
+        }
+        Action::LspHover => {
+            ensure!(
+                !state.lsp_running && state.status.starts_with("LSP: hover"),
+                "status={:?}",
+                state.status
+            );
+            ensure!(
+                state.plugin_output.contains("Uno"),
+                "hover: {:?}",
+                state.plugin_output
+            );
+            return Ok(format!(
+                "hover: {:?}",
+                state.plugin_output.lines().next().unwrap_or_default()
+            ));
+        }
+        Action::Plugin(plugin, command) => return check_plugin(state, rt, before, plugin, command),
+        Action::ActivateTab(id) => ensure!(state.active() == Some(*id), "tab non attivato"),
+        Action::NextTab => {
+            ensure!(
+                state.active() == tab_of(state, &env.file("doc.tex")),
+                "MRU non rispettato"
+            );
+        }
+        Action::Shortcuts => {
+            let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
+            ensure!(
+                body.contains("Ctrl+S") && body.contains("F10"),
+                "elenco incompleto"
+            );
+        }
+        Action::About => {
+            let (title, _) = state.info.clone().ok_or("nessun riquadro")?;
+            ensure!(title.contains("OxiPad"), "{title}");
+        }
+    }
+    Ok(String::new())
+}
+
+/// Documento da rendere attivo perché la voce sia sensata.
+fn doc_for(menu: &str, action: &Action) -> Doc {
+    match action {
+        Action::Plugin(plugin, command) if plugin == "oxipad.formatter" && command == "rustfmt" => {
+            Doc::Rs
+        }
+        _ if menu == "Markdown" => Doc::Md,
+        _ => Doc::Tex,
+    }
+}
+
+/// Programma esterno richiesto dalla voce, se manca sulla macchina.
+fn missing_tool(action: &Action) -> Option<&'static str> {
+    let needed: &[&'static str] = match action {
+        Action::Build | Action::Preview => &["latexmk"],
+        Action::SyncTexForward => &["latexmk", "synctex"],
+        Action::LspDiagnostics | Action::LspComplete | Action::LspHover => &["texlab"],
+        Action::Plugin(plugin, command) => match (plugin.as_str(), command.as_str()) {
+            ("oxipad.git", _) => &["git"],
+            ("oxipad.formatter", "rustfmt") => &["rustfmt"],
+            _ => &[],
+        },
+        _ => &[],
+    };
+    needed.iter().copied().find(|tool| {
+        std::process::Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_err()
+    })
+}
+
+fn find_entry<'a>(menus: &'a [menu::Menu], path: &str) -> Option<&'a Entry> {
+    menu::leaves(menus)
+        .into_iter()
+        .find(|(p, _)| p == path)
+        .map(|(_, entry)| entry)
+}
+
+#[test]
+fn every_menu_item_works() {
+    isolate_network();
+    let env = Env::new("voci");
+
+    // Tutte le voci, dai contesti LaTeX e Markdown.
+    let mut items: Vec<(String, Action, Doc)> = Vec::new();
+    for doc in [Doc::Tex, Doc::Md] {
+        let (state, _) = fresh(&env, 0, doc);
+        for (path, entry) in menu::leaves(&state.menus()) {
+            let Entry::Item { action, .. } = entry else {
+                continue;
+            };
+            if items.iter().any(|(p, _, _)| *p == path) {
+                continue;
+            }
+            let menu = path.split(" › ").next().unwrap_or_default();
+            let doc = if doc == Doc::Md {
+                Doc::Md
+            } else {
+                doc_for(menu, action)
+            };
+            items.push((path, action.clone(), doc));
+        }
+    }
+
+    let mut report = Vec::new();
+    let mut failures = Vec::new();
+    let mut skipped = 0;
+    for (index, (path, action, doc)) in items.iter().enumerate() {
+        if let Some(tool) = missing_tool(action) {
+            skipped += 1;
+            report.push(format!("SALTATA {path}  — {tool} non installato"));
+            continue;
+        }
+        let (mut state, mut rt) = fresh(&env, index + 1, *doc);
+        setup(&env, &mut state, &mut rt, action);
+        // La voce deve essere cliccabile nello stato in cui la si usa.
+        let menus = state.menus();
+        let enabled = match find_entry(&menus, path) {
+            Some(Entry::Item { enabled, .. }) => *enabled,
+            _ => false,
+        };
+        let outcome = if enabled {
+            let before = Before::of(&state);
+            let task = run_action(&mut state, action.clone());
+            drive(&mut state, task, &mut rt);
+            check(&env, &mut state, &mut rt, &before, action)
+        } else {
+            Err("voce disabilitata nello stato di prova".to_string())
+        };
+        match &outcome {
+            Ok(note) => report.push(format!(
+                "OK    {path}{}",
+                if note.is_empty() {
+                    String::new()
+                } else {
+                    format!("  — {note}")
+                }
+            )),
+            Err(error) => {
+                report.push(format!("FAIL  {path}  — {error}"));
+                failures.push(format!("{path}: {error}"));
+            }
+        }
+    }
+    eprintln!("{}", report.join("\n"));
+    eprintln!(
+        "\n{} voci collaudate, {} fallite, {skipped} saltate per programmi mancanti",
+        items.len() - skipped,
+        failures.len()
+    );
+    let _ = fs::remove_dir_all(&env.root);
+    let _ = fs::remove_dir_all(audit_home());
+    assert!(
+        failures.is_empty(),
+        "voci non funzionanti:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Ogni scorciatoia mostrata, premuta, attiva proprio la sua voce; quelle
+/// gestite dall'editor (Ctrl+Z/Y/A) arrivano davvero all'editor.
+#[test]
+fn every_shortcut_reaches_its_item() {
+    isolate_network();
+    let env = Env::new("tasti");
+    let mut checked = 0;
+    let mut failures = Vec::new();
+    for doc in [Doc::Tex, Doc::Md] {
+        let (state, _) = fresh(&env, 900, doc);
+        let menus = state.menus();
+        for (path, entry) in menu::leaves(&menus) {
+            let Entry::Item {
+                action, shortcut, ..
+            } = entry
+            else {
+                continue;
+            };
+            let Some(chord) = menu::Chord::parse(shortcut) else {
+                continue;
+            };
+            let key = match chord.key.as_str() {
+                "up" => keyboard::Key::Named(Named::ArrowUp),
+                "down" => keyboard::Key::Named(Named::ArrowDown),
+                "tab" => keyboard::Key::Named(Named::Tab),
+                "space" => keyboard::Key::Named(Named::Space),
+                f if f.starts_with('f') && f.len() > 1 => keyboard::Key::Named(match f {
+                    "f1" => Named::F1,
+                    "f3" => Named::F3,
+                    "f7" => Named::F7,
+                    "f12" => Named::F12,
+                    other => panic!("tasto funzione non mappato nel test: {other}"),
+                }),
+                c => keyboard::Key::Character(c.into()),
+            };
+            let mut modifiers = keyboard::Modifiers::empty();
+            if chord.ctrl {
+                modifiers |= keyboard::Modifiers::CTRL;
+            }
+            if chord.shift {
+                modifiers |= keyboard::Modifiers::SHIFT;
+            }
+            if chord.alt {
+                modifiers |= keyboard::Modifiers::ALT;
+            }
+            checked += 1;
+            if action.editor_native() {
+                let event = keyboard::Event::KeyPressed {
+                    key: key.clone(),
+                    modified_key: key,
+                    physical_key: keyboard::key::Physical::Unidentified(
+                        keyboard::key::NativeCode::Unidentified,
+                    ),
+                    location: keyboard::Location::Standard,
+                    modifiers,
+                    text: None,
+                    repeat: false,
+                };
+                if oxi_editor::key_input(&event).is_none() {
+                    failures.push(format!("{path} ({shortcut}): l'editor non riceve il tasto"));
+                }
+                continue;
+            }
+            // Una voce disabilitata non deve rispondere alla scorciatoia.
+            let enabled = matches!(entry, Entry::Item { enabled: true, .. });
+            let found = pressed_chord(&key, modifiers).and_then(|p| menu::action_for(&menus, &p));
+            let expected = enabled.then_some(action);
+            if found.as_ref() != expected {
+                failures.push(format!(
+                    "{path} ({shortcut}): attiva {found:?}, attesa {expected:?}"
+                ));
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&env.root);
+    assert!(checked > 40, "troppe poche scorciatoie: {checked}");
+    assert!(
+        failures.is_empty(),
+        "scorciatoie non funzionanti:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Navigazione da tastiera: F10 apre, → passa a Modifica, Invio esegue la
+/// prima voce (Annulla), Esc chiude.
+#[test]
+fn keyboard_navigation_runs_items() {
+    isolate_network();
+    let env = Env::new("navigazione");
+    let (mut state, mut rt) = fresh(&env, 950, Doc::Tex);
+    setup(&env, &mut state, &mut rt, &Action::Undo);
+    ensure_key(&mut state, &mut rt, Named::F10);
+    assert_eq!(state.open_top, Some(0), "F10 non apre File");
+    assert_eq!(
+        state.menu_hover.as_deref(),
+        Some(&[0][..]),
+        "prima voce non evidenziata"
+    );
+    ensure_key(&mut state, &mut rt, Named::ArrowRight);
+    assert_eq!(state.open_top, Some(1), "→ non passa a Modifica");
+    ensure_key(&mut state, &mut rt, Named::Enter);
+    assert_eq!(state.open_top, None, "il menu resta aperto");
+    assert_eq!(text(&state), TEX, "Invio non ha eseguito Annulla");
+    // Sottomenu: File › Nuovo da modello › LaTeX (article).
+    ensure_key(&mut state, &mut rt, Named::F10);
+    ensure_key(&mut state, &mut rt, Named::ArrowDown);
+    ensure_key(&mut state, &mut rt, Named::ArrowRight);
+    assert_eq!(state.open_path, vec![1], "→ non apre il sottomenu");
+    let tabs = tab_count(&state);
+    ensure_key(&mut state, &mut rt, Named::Enter);
+    assert_eq!(
+        tab_count(&state),
+        tabs + 1,
+        "voce del sottomenu non eseguita"
+    );
+    assert_eq!(text(&state), menu::Template::LatexArticle.body());
+    ensure_key(&mut state, &mut rt, Named::F10);
+    ensure_key(&mut state, &mut rt, Named::Escape);
+    assert_eq!(state.open_top, None, "Esc non chiude");
+    assert!(state.editor_keyboard, "tastiera non restituita all'editor");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+fn ensure_key(state: &mut State, rt: &mut Runtime, named: Named) {
+    let key = keyboard::Key::Named(named);
+    let event = keyboard::Event::KeyPressed {
+        key: key.clone(),
+        modified_key: key,
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        modifiers: keyboard::Modifiers::empty(),
+        text: None,
+        repeat: false,
+    };
+    let task = update(state, Msg::Key(event));
+    drive(state, task, rt);
+}
+
+/// Ogni pulsante della barra LaTeX/Markdown e ogni voce dei suoi menu a
+/// tendina funziona come la voce di menu equivalente.
+#[test]
+fn every_toolbar_button_works() {
+    isolate_network();
+    let env = Env::new("barre");
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    for doc in [Doc::Tex, Doc::Md] {
+        let (state, _) = fresh(&env, 960, doc);
+        let tools = toolbars::tools(state.active_editor().unwrap().highlight_mode());
+        assert!(!tools.is_empty(), "{doc:?}: barra assente");
+        assert!(
+            toolbars::lang_toolbar_view(&state).is_some(),
+            "{doc:?}: barra non mostrata"
+        );
+        let mut actions: Vec<(String, Action)> = Vec::new();
+        for (index, tool) in tools.into_iter().enumerate() {
+            match tool {
+                toolbars::Tool::Button { label, action, .. } => {
+                    actions.push((label.to_string(), action))
+                }
+                toolbars::Tool::Split {
+                    label,
+                    action,
+                    items,
+                    ..
+                } => {
+                    actions.push((label.to_string(), action));
+                    // Il pulsante ▾ apre proprio queste voci.
+                    let (mut s, _) = fresh(&env, 961, doc);
+                    let _ = update(
+                        &mut s,
+                        Msg::OpenPopup {
+                            tool: index,
+                            x: 10.0,
+                            y: 60.0,
+                        },
+                    );
+                    let opened = s.popup.as_ref().map(|p| p.items.len());
+                    if opened != Some(items.len()) {
+                        failures.push(format!("{doc:?} {label} ▾: menu non aperto ({opened:?})"));
+                    }
+                    for item in items {
+                        if let Entry::Item {
+                            label: sub, action, ..
+                        } = item
+                        {
+                            actions.push((format!("{label} ▾ {sub}"), action));
+                        }
+                    }
+                }
+                toolbars::Tool::Sep => {}
+            }
+        }
+        for (index, (label, action)) in actions.into_iter().enumerate() {
+            if missing_tool(&action).is_some() {
+                continue;
+            }
+            checked += 1;
+            let (mut s, mut rt) = fresh(&env, 1000 + index, doc);
+            setup(&env, &mut s, &mut rt, &action);
+            let before = Before::of(&s);
+            let task = run_action(&mut s, action.clone());
+            drive(&mut s, task, &mut rt);
+            if let Err(error) = check(&env, &mut s, &mut rt, &before, &action) {
+                failures.push(format!("{doc:?} {label}: {error}"));
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&env.root);
+    assert!(checked > 60, "pulsanti collaudati: {checked}");
+    assert!(
+        failures.is_empty(),
+        "pulsanti non funzionanti:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Trascinare un file sulla finestra lo apre; una cartella diventa la radice
+/// del file browser.
+#[test]
+fn dropped_files_open() {
+    isolate_network();
+    let env = Env::new("trascina");
+    let (mut state, mut rt) = fresh(&env, 970, Doc::Tex);
+    let task = update(&mut state, Msg::FileDropped(env.file("extra.txt")));
+    drive(&mut state, task, &mut rt);
+    assert_eq!(
+        state.active(),
+        tab_of(&state, &env.file("extra.txt")),
+        "file non aperto"
+    );
+    assert_eq!(text(&state), "extra\n");
+    let task = update(&mut state, Msg::FileDropped(env.docs()));
+    drive(&mut state, task, &mut rt);
+    assert_eq!(
+        state.file_browser_root,
+        env.docs(),
+        "cartella non aperta nel browser"
+    );
+    assert!(state.panels.left_open && state.panels.left_tab == 0);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
+/// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
+const PARITY_OK_MIN: usize = 268;
+
+fn notepadpq_leaves() -> Vec<String> {
+    fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {
+        for item in items {
+            if item.get("separator").and_then(serde_json::Value::as_bool) == Some(true) {
+                continue;
+            }
+            let text = item
+                .get("text")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let mut path = prefix.to_vec();
+            path.push(text.to_string());
+            match item.get("items").and_then(serde_json::Value::as_array) {
+                Some(children) if !children.is_empty() => walk(children, &path, out),
+                _ => out.push(path.join(" › ")),
+            }
+        }
+    }
+    let menubar: serde_json::Value =
+        serde_json::from_str(include_str!("../../../fixtures/ui/menubar.json")).unwrap();
+    let mut out = Vec::new();
+    walk(menubar["menus"].as_array().unwrap(), &[], &mut out);
+    out
+}
+
+/// Ogni voce del menu di NotePadPQ 2.3.0 ha una riga nel registro di parità;
+/// quelle `ok` esistono davvero nel menu di OxiPad (e sono collaudate da
+/// `every_menu_item_works`). Stampa le voci ancora mancanti.
+#[test]
+fn notepadpq_parity() {
+    isolate_network();
+    let env = Env::new("parita");
+    let mut oxipad = HashSet::new();
+    for doc in [Doc::Tex, Doc::Md] {
+        let (state, _) = fresh(&env, 980, doc);
+        for (path, _) in menu::leaves(&state.menus()) {
+            oxipad.insert(path);
+        }
+    }
+    let _ = fs::remove_dir_all(&env.root);
+    let rows: Vec<(String, String, String)> = include_str!("../../../fixtures/ui/parity.tsv")
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            (
+                parts.next().unwrap_or_default().to_string(),
+                parts.next().unwrap_or_default().to_string(),
+                parts.next().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    let leaves = notepadpq_leaves();
+    let mut problems = Vec::new();
+    for leaf in &leaves {
+        let count = rows.iter().filter(|(npq, _, _)| npq == leaf).count();
+        if count != 1 {
+            problems.push(format!("{leaf}: {count} righe nel registro"));
+        }
+    }
+    let mut missing = Vec::new();
+    let mut ok = 0;
+    for (npq, status, target) in &rows {
+        if !leaves.contains(npq) {
+            problems.push(format!("{npq}: non è una voce di NotePadPQ"));
+        }
+        match status.as_str() {
+            "ok" if oxipad.contains(target) => ok += 1,
+            "ok" => problems.push(format!("{npq}: «{target}» non esiste in OxiPad")),
+            "manca" => missing.push(npq.clone()),
+            "non-applicabile" if !target.is_empty() => {}
+            other => problems.push(format!("{npq}: stato non valido {other:?}")),
+        }
+    }
+    eprintln!(
+        "Parità NotePadPQ: {ok}/{} voci presenti, {} mancanti, {} non applicabili",
+        leaves.len(),
+        missing.len(),
+        rows.len() - ok - missing.len()
+    );
+    for leaf in &missing {
+        eprintln!("MANCA  {leaf}");
+    }
+    assert!(
+        problems.is_empty(),
+        "registro di parità incoerente:\n{}",
+        problems.join("\n")
+    );
+    assert!(
+        ok >= PARITY_OK_MIN,
+        "voci coperte scese a {ok} (minimo {PARITY_OK_MIN})"
+    );
+}

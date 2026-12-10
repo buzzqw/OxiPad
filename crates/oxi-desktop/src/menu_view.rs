@@ -1,0 +1,645 @@
+//! Resa della menubar e dei menu a tendina, navigazione da tastiera.
+//!
+//! Aspetto ripreso da NotePadPQ (Qt, stile Fusion): barra piatta e compatta,
+//! voce aperta su fondo blu pieno, tendina ad angoli vivi attaccata alla
+//! barra, righe evidenziate da bordo a bordo. Layout di una voce:
+//! `[casella/icona] etichetta ........ scorciatoia [▸]`; la colonna di
+//! sinistra è sempre riservata, come in Qt, così le etichette sono allineate.
+//! Le larghezze vengono dal contenuto; i sottomenu si aprono a destra o, se
+//! non c'è spazio, a sinistra, e restano dentro la finestra.
+
+use iced::widget::{column, row, stack};
+
+use super::*;
+
+/// Larghezza stimata del testo (font di sistema proporzionale).
+pub(crate) fn text_width(text: &str, size: f32) -> f32 {
+    text.chars()
+        .map(|c| {
+            let factor = if c.is_uppercase() || "mwMW@%—".contains(c) {
+                0.70
+            } else if "il.,:;'|!ìí".contains(c) || c == ' ' {
+                0.32
+            } else {
+                0.58
+            };
+            factor * size
+        })
+        .sum()
+}
+
+const LABEL_SIZE: f32 = 13.0;
+const SHORTCUT_SIZE: f32 = 13.0;
+const BAR_PAD_X: f32 = 8.0;
+const BAR_LEFT: f32 = 2.0;
+/// Colonna di sinistra (casella di spunta o icona), sempre presente.
+const GLYPH_COL: f32 = 28.0;
+const GLYPH: f32 = 16.0;
+const ROW_PAD_RIGHT: f32 = 10.0;
+
+fn bar_item_width(title: &str) -> f32 {
+    (text_width(title, LABEL_SIZE) + 2.0 * BAR_PAD_X).ceil()
+}
+
+/// Ascissa del menu `index` nella barra.
+fn bar_x(menus: &[menu::Menu], index: usize) -> f32 {
+    BAR_LEFT
+        + menus
+            .iter()
+            .take(index)
+            .map(|m| bar_item_width(m.title))
+            .sum::<f32>()
+}
+
+struct Columns {
+    sub: bool,
+    width: f32,
+}
+
+fn columns(items: &[Entry]) -> Columns {
+    let mut sub = false;
+    let mut label_w: f32 = 0.0;
+    let mut shortcut_w: f32 = 0.0;
+    for entry in items {
+        match entry {
+            Entry::Item {
+                label, shortcut, ..
+            } => {
+                label_w = label_w.max(text_width(label, LABEL_SIZE));
+                shortcut_w = shortcut_w.max(text_width(shortcut, SHORTCUT_SIZE));
+            }
+            Entry::Sub { label, .. } => {
+                sub = true;
+                label_w = label_w.max(text_width(label, LABEL_SIZE));
+            }
+            Entry::Note(label) => label_w = label_w.max(text_width(label, 11.5)),
+            Entry::Sep => {}
+        }
+    }
+    let mut width = GLYPH_COL + label_w + ROW_PAD_RIGHT + 2.0 * MENU_PAD + 2.0;
+    if shortcut_w > 0.0 {
+        width += shortcut_w + 32.0;
+    }
+    if sub {
+        width += 16.0;
+    }
+    Columns {
+        sub,
+        width: width.clamp(180.0, 520.0).ceil(),
+    }
+}
+
+fn entry_height(entry: &Entry) -> f32 {
+    match entry {
+        Entry::Sep => SEP_H,
+        Entry::Note(_) => NOTE_H,
+        _ => ITEM_H,
+    }
+}
+
+fn column_height(items: &[Entry]) -> f32 {
+    items.iter().map(entry_height).sum::<f32>() + 2.0 * MENU_PAD + 2.0
+}
+
+fn item_offset(items: &[Entry], index: usize) -> f32 {
+    items.iter().take(index).map(entry_height).sum()
+}
+
+fn items_at<'a>(menu: &'a menu::Menu, path: &[usize]) -> &'a [Entry] {
+    let mut items: &[Entry] = &menu.items;
+    for &index in path {
+        match items.get(index) {
+            Some(entry) => items = entry.children(),
+            None => return &[],
+        }
+    }
+    items
+}
+
+/// Colori del menu in stile Qt Fusion/Breeze.
+#[derive(Clone, Copy)]
+struct Palette {
+    surface: Color,
+    border: Color,
+    separator: Color,
+    highlight: Color,
+    on_highlight: Color,
+    text: Color,
+    dim: Color,
+    shadow: Color,
+    check_box: Color,
+}
+
+fn palette(c: Chrome, dark: bool) -> Palette {
+    // `#308cc6`, l'evidenziazione predefinita di Qt Fusion.
+    let highlight = Color::from_rgb8(0x30, 0x8c, 0xc6);
+    if dark {
+        Palette {
+            surface: Color::from_rgb8(0x31, 0x36, 0x3b),
+            border: Color::from_rgb8(0x1b, 0x1e, 0x20),
+            separator: Color::from_rgb8(0x47, 0x4d, 0x54),
+            highlight,
+            on_highlight: Color::WHITE,
+            text: Color::from_rgb8(0xef, 0xf0, 0xf1),
+            dim: Color::from_rgb8(0x8b, 0x91, 0x97),
+            shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.40),
+            check_box: Color::from_rgb8(0x23, 0x26, 0x29),
+        }
+    } else {
+        Palette {
+            surface: Color::from_rgb8(0xfc, 0xfc, 0xfc),
+            border: Color::from_rgb8(0xb4, 0xb4, 0xb4),
+            separator: Color::from_rgb8(0xdc, 0xdc, 0xdc),
+            highlight,
+            on_highlight: Color::WHITE,
+            text: c.text,
+            dim: Color::from_rgb8(0x80, 0x80, 0x80),
+            shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.18),
+            check_box: Color::WHITE,
+        }
+    }
+}
+
+pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
+    let menus = state.menus();
+    let c = chrome(state);
+    let p = palette(c, state.settings.is_dark());
+    let any_open = state.open_top.is_some();
+    let mut bar = row![].spacing(0).height(Length::Fixed(MENU_TOP));
+    for (index, menu) in menus.iter().enumerate() {
+        let open = state.open_top == Some(index);
+        let hovered = state.bar_hover == Some(index) && !any_open;
+        let (background, color) = if open {
+            (Some(p.highlight), p.on_highlight)
+        } else if hovered {
+            (
+                Some(Color {
+                    a: 0.22,
+                    ..p.highlight
+                }),
+                c.text,
+            )
+        } else {
+            (None, c.text)
+        };
+        let width = bar_item_width(menu.title);
+        let item = container(text(menu.title).size(LABEL_SIZE).color(color))
+            .width(Length::Fixed(width))
+            .height(Length::Fixed(MENU_TOP))
+            .center_x(Length::Fixed(width))
+            .center_y(Length::Fixed(MENU_TOP))
+            .style(move |_| container::Style {
+                background: background.map(Background::Color),
+                ..Default::default()
+            });
+        bar = bar.push(
+            mouse_area(item)
+                .on_press(Msg::ToggleTop(index))
+                .on_enter(Msg::HoverTop(index))
+                .on_exit(Msg::BarLeave(index)),
+        );
+    }
+    // Orologio in alto a destra, come nella 2.x.
+    let bar = bar.push(Space::new().width(Length::Fill)).push(
+        container(text(state.clock.clone()).size(12).color(c.text_dim))
+            .height(Length::Fixed(MENU_TOP))
+            .center_y(Length::Fixed(MENU_TOP))
+            .padding(Padding::default().right(10.0)),
+    );
+    container(bar)
+        .width(Length::Fill)
+        .height(Length::Fixed(MENU_TOP))
+        .padding(Padding::default().left(BAR_LEFT))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.bar)),
+            ..Default::default()
+        })
+        .into()
+}
+
+pub(crate) fn menu_overlay(state: &State) -> Element<'_, Msg> {
+    let menus = state.menus();
+    let c = chrome(state);
+    let p = palette(c, state.settings.is_dark());
+    let (win_w, win_h) = state.window_size;
+    let top = state.open_top.unwrap_or(0);
+    // Menu a tendina di un pulsante della barra LaTeX/Markdown.
+    let popup_menu;
+    let (menu, origin) = if let Some(popup) = &state.popup {
+        popup_menu = menu::Menu {
+            title: "",
+            items: popup.items.clone(),
+        };
+        (&popup_menu, (popup.x, popup.y))
+    } else {
+        let Some(menu) = menus.get(top) else {
+            return Space::new().into();
+        };
+        (menu, (bar_x(&menus, top), MENU_TOP))
+    };
+    let icons = state.icon_set();
+    let hovered = state.menu_hover.as_deref();
+
+    // Il clic fuori dai menu li chiude; la barra resta cliccabile.
+    let mut layers = stack![column![
+        Space::new().height(Length::Fixed(MENU_TOP)),
+        mouse_area(
+            container(Space::new())
+                .width(Length::Fill)
+                .height(Length::Fill)
+        )
+        .on_press(Msg::CloseMenus),
+    ]];
+
+    let max_h = (win_h - MENU_TOP - 8.0).max(120.0);
+    let mut x = origin.0.min((win_w - 180.0).max(0.0));
+    let mut y = origin.1;
+    let mut parent_w = 0.0;
+    let mut path: Vec<usize> = Vec::new();
+    for depth in 0..=state.open_path.len() {
+        let items = items_at(menu, &path);
+        if items.is_empty() {
+            break;
+        }
+        let cols = columns(items);
+        let height = column_height(items).min(max_h);
+        if depth > 0 {
+            // Attaccato al bordo destro della tendina madre (bordi sovrapposti).
+            let right = x + parent_w - 1.0;
+            x = if right + cols.width <= win_w {
+                right
+            } else {
+                (x - cols.width + 1.0).max(0.0)
+            };
+        } else if x + cols.width > win_w {
+            x = (win_w - cols.width).max(0.0);
+        }
+        if y + height > win_h - 4.0 {
+            y = (win_h - 4.0 - height).max(MENU_TOP);
+        }
+        // Ombra finta: `Shadow` con tiny-skia viene disegnata sopra il riquadro
+        // e lo scurisce; un livello scuro sfalsato sotto il menu non ha il
+        // problema.
+        let shadow = p.shadow;
+        layers = layers.push(positioned(
+            container(Space::new())
+                .width(Length::Fixed(cols.width))
+                .height(Length::Fixed(height))
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(shadow)),
+                    ..Default::default()
+                })
+                .into(),
+            x + 3.0,
+            y + 3.0,
+        ));
+        layers = layers.push(positioned(
+            menu_column(items, &path, &cols, icons, p, hovered, height),
+            x,
+            y,
+        ));
+        let Some(&next) = state.open_path.get(depth) else {
+            break;
+        };
+        y += item_offset(items, next);
+        parent_w = cols.width;
+        path.push(next);
+    }
+    layers.into()
+}
+
+fn positioned<'a>(content: Element<'a, Msg>, x: f32, y: f32) -> Element<'a, Msg> {
+    container(content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Left)
+        .align_y(iced::alignment::Vertical::Top)
+        .padding(Padding::default().top(y).left(x))
+        .into()
+}
+
+fn menu_column<'a>(
+    items: &[Entry],
+    prefix: &[usize],
+    cols: &Columns,
+    icons: &HashMap<String, image::Handle>,
+    p: Palette,
+    hovered: Option<&[usize]>,
+    height: f32,
+) -> Element<'a, Msg> {
+    let mut col = column![].spacing(0);
+    for (index, entry) in items.iter().enumerate() {
+        let mut path = prefix.to_vec();
+        path.push(index);
+        match entry {
+            Entry::Sep => {
+                col = col.push(
+                    container(
+                        container(Space::new().height(Length::Fixed(1.0)))
+                            .width(Length::Fill)
+                            .style(move |_| container::Style {
+                                background: Some(Background::Color(p.separator)),
+                                ..Default::default()
+                            }),
+                    )
+                    .height(Length::Fixed(SEP_H))
+                    .center_y(Length::Fixed(SEP_H))
+                    .padding(Padding::from([0.0, 4.0])),
+                );
+            }
+            Entry::Note(label) => {
+                col = col.push(
+                    container(text(label.clone()).size(11.5).color(p.dim))
+                        .height(Length::Fixed(NOTE_H))
+                        .center_y(Length::Fixed(NOTE_H))
+                        .padding(Padding::default().left(GLYPH_COL)),
+                );
+            }
+            Entry::Item { .. } | Entry::Sub { .. } => {
+                col = col.push(menu_row(entry, path, cols, icons, p, hovered));
+            }
+        }
+    }
+    let total = column_height(items);
+    let body: Element<'a, Msg> = if total > height {
+        scrollable(col)
+            .height(Length::Fixed(height - 2.0 * MENU_PAD - 2.0))
+            .into()
+    } else {
+        col.into()
+    };
+    container(body)
+        .width(Length::Fixed(cols.width))
+        .padding(Padding::from([MENU_PAD, 0.0]))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(p.surface)),
+            border: Border {
+                color: p.border,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+/// Casella di spunta (o pallino radio) in stile Fusion, nella colonna di
+/// sinistra.
+fn check_box<'a>(checked: bool, radio: bool, p: Palette, enabled: bool) -> Element<'a, Msg> {
+    let mark = match (checked, radio) {
+        (false, _) => "",
+        (true, false) => "✓",
+        (true, true) => "●",
+    };
+    let size = if radio { 8.0 } else { 11.0 };
+    let radius = if radio { 7.0 } else { 2.0 };
+    let color = if enabled { p.text } else { p.dim };
+    container(text(mark).size(size).color(color))
+        .width(Length::Fixed(14.0))
+        .height(Length::Fixed(14.0))
+        .center_x(Length::Fixed(14.0))
+        .center_y(Length::Fixed(14.0))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(p.check_box)),
+            border: Border {
+                color: p.dim,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+fn menu_row<'a>(
+    entry: &Entry,
+    path: Vec<usize>,
+    cols: &Columns,
+    icons: &HashMap<String, image::Handle>,
+    p: Palette,
+    hovered: Option<&[usize]>,
+) -> Element<'a, Msg> {
+    let is_hovered = hovered == Some(path.as_slice());
+    let enabled = entry.is_selectable();
+    let lit = is_hovered && enabled;
+    let (label, shortcut, check, icon, radio) = match entry {
+        Entry::Item {
+            label,
+            shortcut,
+            check,
+            icon,
+            radio,
+            ..
+        } => (label.clone(), *shortcut, *check, *icon, *radio),
+        Entry::Sub { label, .. } => (label.clone(), "", None, None, false),
+        _ => unreachable!(),
+    };
+    let has_sub = matches!(entry, Entry::Sub { .. });
+    let fg = if !enabled {
+        p.dim
+    } else if lit {
+        p.on_highlight
+    } else {
+        p.text
+    };
+    let secondary = if lit { p.on_highlight } else { p.dim };
+    let glyph: Element<'a, Msg> = if let Some(checked) = check {
+        check_box(checked, radio, p, enabled)
+    } else if let Some(handle) = icon.and_then(|key| icons.get(key)) {
+        image(handle.clone())
+            .width(Length::Fixed(GLYPH))
+            .height(Length::Fixed(GLYPH))
+            .opacity(if enabled { 1.0_f32 } else { 0.4_f32 })
+            .into()
+    } else {
+        Space::new().width(Length::Fixed(GLYPH)).into()
+    };
+    let mut cells = row![
+        container(glyph)
+            .width(Length::Fixed(GLYPH_COL))
+            .center_x(Length::Fixed(GLYPH_COL)),
+        text(label)
+            .size(LABEL_SIZE)
+            .color(fg)
+            .wrapping(iced::widget::text::Wrapping::None)
+            .width(Length::Fill),
+    ]
+    .spacing(0)
+    .height(Length::Fill)
+    .align_y(iced::alignment::Vertical::Center);
+    if !shortcut.is_empty() {
+        cells = cells.push(
+            container(
+                text(shortcut)
+                    .size(SHORTCUT_SIZE)
+                    .color(if enabled { fg } else { p.dim })
+                    .wrapping(iced::widget::text::Wrapping::None),
+            )
+            .padding(Padding::default().left(32.0)),
+        );
+    }
+    if cols.sub {
+        cells = cells.push(
+            container(
+                text(if has_sub { "▸" } else { "" })
+                    .size(11)
+                    .color(secondary),
+            )
+            .width(Length::Fixed(16.0))
+            .align_x(iced::alignment::Horizontal::Right),
+        );
+    }
+    let background = lit.then_some(p.highlight);
+    let row_box = container(cells)
+        .width(Length::Fill)
+        .height(Length::Fixed(ITEM_H))
+        .padding(Padding::default().right(ROW_PAD_RIGHT))
+        .style(move |_| container::Style {
+            background: background.map(Background::Color),
+            ..Default::default()
+        });
+    let area = mouse_area(row_box).on_enter(Msg::HoverItem {
+        path: path.clone(),
+        has_sub,
+    });
+    let area = match entry {
+        Entry::Item {
+            action,
+            enabled: true,
+            ..
+        } => area.on_press(Msg::Activate(action.clone())),
+        Entry::Sub { .. } => area.on_press(Msg::OpenSub(path)),
+        _ => area.on_press(Msg::Nothing),
+    };
+    area.into()
+}
+
+/// Navigazione a menu aperto. `None` se il tasto non riguarda il menu.
+pub(crate) fn menu_key(state: &mut State, key: &keyboard::Key) -> Option<Task<Msg>> {
+    let menus = state.menus();
+    let top = state.open_top?;
+    let menu = menus.get(top)?;
+    let hover = state.menu_hover.clone().unwrap_or_default();
+    let level: Vec<usize> = if hover.is_empty() {
+        state.open_path.clone()
+    } else {
+        hover[..hover.len() - 1].to_vec()
+    };
+    let items = items_at(menu, &level);
+    let step = |from: Option<usize>, forward: bool| -> Option<usize> {
+        let n = items.len();
+        if n == 0 {
+            return None;
+        }
+        let mut index = from.unwrap_or(if forward { n - 1 } else { 0 });
+        for _ in 0..n {
+            index = if forward {
+                (index + 1) % n
+            } else {
+                (index + n - 1) % n
+            };
+            if items[index].is_selectable() {
+                return Some(index);
+            }
+        }
+        None
+    };
+    let current = hover.last().copied().filter(|_| !hover.is_empty());
+    let open_sub = |state: &mut State, path: Vec<usize>| {
+        let children = items_at(menu, &path);
+        let first = children.iter().position(Entry::is_selectable);
+        state.open_path = path.clone();
+        state.menu_hover = first.map(|i| {
+            let mut p = path;
+            p.push(i);
+            p
+        });
+    };
+    let switch_top = |state: &mut State, forward: bool| {
+        let n = menus.len();
+        let next = if forward {
+            (top + 1) % n
+        } else {
+            (top + n - 1) % n
+        };
+        state.open_top = Some(next);
+        state.open_path.clear();
+        let first = menus[next].items.iter().position(Entry::is_selectable);
+        state.menu_hover = first.map(|i| vec![i]);
+    };
+    match key {
+        keyboard::Key::Named(Named::Escape) => {
+            if hover.len() > 1 {
+                state.menu_hover = Some(level.clone());
+                state.open_path = level[..level.len() - 1].to_vec();
+            } else {
+                state.close_menus();
+            }
+        }
+        keyboard::Key::Named(Named::ArrowDown) | keyboard::Key::Named(Named::ArrowUp) => {
+            let forward = matches!(key, keyboard::Key::Named(Named::ArrowDown));
+            if let Some(index) = step(current, forward) {
+                let mut path = level.clone();
+                path.push(index);
+                state.open_path = level;
+                state.menu_hover = Some(path);
+            }
+        }
+        keyboard::Key::Named(Named::ArrowRight) => match current.and_then(|i| items.get(i)) {
+            Some(Entry::Sub { .. }) => open_sub(state, hover),
+            _ => switch_top(state, true),
+        },
+        keyboard::Key::Named(Named::ArrowLeft) => {
+            if hover.len() > 1 {
+                state.menu_hover = Some(level.clone());
+                state.open_path = level[..level.len() - 1].to_vec();
+            } else {
+                switch_top(state, false);
+            }
+        }
+        keyboard::Key::Named(Named::Enter) | keyboard::Key::Named(Named::Space) => {
+            match current.and_then(|i| items.get(i)) {
+                Some(Entry::Sub { .. }) => open_sub(state, hover),
+                Some(Entry::Item {
+                    action,
+                    enabled: true,
+                    ..
+                }) => return Some(run_action(state, action.clone())),
+                _ => {}
+            }
+        }
+        keyboard::Key::Named(Named::Tab) => switch_top(state, true),
+        _ => return None,
+    }
+    Some(Task::none())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bar_positions_are_cumulative() {
+        let menus = vec![
+            menu::Menu {
+                title: "File",
+                items: Vec::new(),
+            },
+            menu::Menu {
+                title: "Modifica",
+                items: Vec::new(),
+            },
+        ];
+        assert_eq!(bar_x(&menus, 0), BAR_LEFT);
+        assert_eq!(bar_x(&menus, 1), BAR_LEFT + bar_item_width("File"));
+        assert!(bar_item_width("Visualizza") > bar_item_width("File"));
+    }
+
+    #[test]
+    fn column_width_grows_with_shortcuts_and_is_clamped() {
+        let short = vec![Entry::Note("x".into())];
+        assert_eq!(columns(&short).width, 180.0);
+        let long = vec![Entry::Note("x".repeat(500))];
+        assert_eq!(columns(&long).width, 520.0);
+    }
+}

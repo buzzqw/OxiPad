@@ -1,0 +1,1819 @@
+//! Menubar di OxiPad: modello dichiarativo, costruito a ogni frame dallo
+//! stato reale.
+//!
+//! Sostituisce il dump della `QMenuBar` 2.3.0 (`fixtures/ui/menubar.json`):
+//! lì 494 voci, di cui una ventina collegate. Qui ogni voce corrisponde a
+//! un'[`Action`] eseguibile, spunte e abilitazioni riflettono lo stato vero e
+//! le scorciatoie mostrate sono le stesse usate dal dispatcher da tastiera
+//! (unica fonte: [`Entry::Item::shortcut`]). Vedi `docs/decisioni.md`, D-UI-1.
+
+use std::path::PathBuf;
+
+use oxi_editor::HighlightMode;
+use oxi_ui_model::TabId;
+
+use crate::textops::{Case, LineOp};
+
+/// Comandi eseguibili da menu, palette, toolbar e scorciatoie.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    // File
+    New,
+    NewFromTemplate(Template),
+    Open,
+    OpenRecent(PathBuf),
+    ClearRecent,
+    Save,
+    SaveAs,
+    SaveAll,
+    Reload,
+    Close,
+    CloseOthers,
+    CloseAll,
+    Quit,
+    // Modifica
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+    Lines(LineOp),
+    Case(Case),
+    ToggleComment,
+    InsertDateTime,
+    CopyPath,
+    CopyName,
+    ClipboardHistory,
+    Preferences,
+    // Inserimenti LaTeX/Markdown
+    Wrap(&'static str, &'static str),
+    /// `_insert` di NotePadPQ: sostituisce la selezione, cursore in fondo.
+    Insert(&'static str),
+    /// Come `Insert`, con il cursore all'offset indicato dentro il testo.
+    InsertCaret(&'static str, usize),
+    /// `_insert_env(env, opzioni)`.
+    Env(&'static str, &'static str),
+    /// Commento magico in cima al file.
+    MagicComment(&'static str),
+    /// `surround_selection`: selezione (o riga) dentro un ambiente.
+    SurroundEnv(&'static str),
+    ToggleMath,
+    PromoteSection,
+    DemoteSection,
+    /// `\ref` alla label successiva (`true`) o precedente.
+    RefLabel(bool),
+    InsertImage,
+    BibFormat,
+    BibSort(&'static str),
+    BibDuplicates,
+    // Cerca
+    Find,
+    FindNext,
+    FindPrevious,
+    Replace,
+    FindInFiles,
+    ReplaceInFiles,
+    GotoLine,
+    Palette,
+    // Visualizza
+    ToggleToolbar,
+    ToggleLangToolbar,
+    ToggleStatusbar,
+    ToggleLineNumbers,
+    ToggleWordWrap,
+    ToggleMinimap,
+    ToggleTheme,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    ToggleLeftPanel,
+    LeftPanel(usize),
+    ToggleBottomPanel,
+    BottomPanel(usize),
+    // Documento
+    SetLanguage(HighlightMode),
+    NextLanguage,
+    ToggleReadOnly,
+    WordCount,
+    // Compila
+    Build,
+    BuildEngine(&'static str),
+    Preview,
+    SyncTexForward,
+    LspDiagnostics,
+    LspComplete,
+    LspHover,
+    // Plugin
+    Plugin(String, String),
+    // Finestre
+    ActivateTab(TabId),
+    NextTab,
+    // Aiuto
+    Shortcuts,
+    About,
+}
+
+impl Action {
+    /// Gestite direttamente dal widget editor (Ctrl+Z/Y/A): il dispatcher
+    /// globale non le ripete, altrimenti agirebbero due volte.
+    #[must_use]
+    pub fn editor_native(&self) -> bool {
+        matches!(self, Self::Undo | Self::Redo | Self::SelectAll)
+    }
+
+    /// Modificano o leggono il documento: da tastiera valgono solo con il
+    /// fuoco nell'editor (non mentre si scrive in un campo di ricerca).
+    #[must_use]
+    pub fn needs_editor_focus(&self) -> bool {
+        matches!(
+            self,
+            Self::Cut
+                | Self::Copy
+                | Self::Paste
+                | Self::Lines(_)
+                | Self::Case(_)
+                | Self::ToggleComment
+                | Self::InsertDateTime
+                | Self::Wrap(..)
+                | Self::Insert(_)
+                | Self::InsertCaret(..)
+                | Self::Env(..)
+                | Self::MagicComment(_)
+                | Self::SurroundEnv(_)
+                | Self::ToggleMath
+                | Self::PromoteSection
+                | Self::DemoteSection
+                | Self::RefLabel(_)
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Template {
+    LatexArticle,
+    LatexBeamer,
+    Markdown,
+    Typst,
+    Html,
+    Python,
+    Rust,
+    Bash,
+}
+
+impl Template {
+    #[must_use]
+    pub fn body(self) -> &'static str {
+        match self {
+            Self::LatexArticle => {
+                "\\documentclass[a4paper,11pt]{article}\n\\usepackage[utf8]{inputenc}\n\\usepackage[T1]{fontenc}\n\\usepackage[italian]{babel}\n\\usepackage{amsmath,amssymb}\n\\usepackage{graphicx}\n\\usepackage{hyperref}\n\n\\title{Titolo}\n\\author{Autore}\n\\date{\\today}\n\n\\begin{document}\n\\maketitle\n\n\\section{Introduzione}\n\n\n\\end{document}\n"
+            }
+            Self::LatexBeamer => {
+                "\\documentclass{beamer}\n\\usetheme{Madrid}\n\\usepackage[italian]{babel}\n\n\\title{Titolo}\n\\author{Autore}\n\\date{\\today}\n\n\\begin{document}\n\n\\frame{\\titlepage}\n\n\\begin{frame}{Prima slide}\n  \\begin{itemize}\n    \\item \n  \\end{itemize}\n\\end{frame}\n\n\\end{document}\n"
+            }
+            Self::Markdown => "# Titolo\n\n## Sezione\n\nTesto.\n\n- punto\n- punto\n",
+            Self::Typst => {
+                "#set page(paper: \"a4\")\n#set text(lang: \"it\")\n\n= Titolo\n\n== Sezione\n\nTesto.\n"
+            }
+            Self::Html => {
+                "<!DOCTYPE html>\n<html lang=\"it\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Titolo</title>\n</head>\n<body>\n\n</body>\n</html>\n"
+            }
+            Self::Python => {
+                "#!/usr/bin/env python3\n\"\"\"Descrizione.\"\"\"\n\n\ndef main() -> None:\n    pass\n\n\nif __name__ == \"__main__\":\n    main()\n"
+            }
+            Self::Rust => "fn main() {\n    println!(\"Ciao, mondo!\");\n}\n",
+            Self::Bash => "#!/usr/bin/env bash\nset -euo pipefail\n\n",
+        }
+    }
+
+    /// Estensione usata per scegliere l'evidenziazione.
+    #[must_use]
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::LatexArticle | Self::LatexBeamer => "tex",
+            Self::Markdown => "md",
+            Self::Typst => "typ",
+            Self::Html => "html",
+            Self::Python => "py",
+            Self::Rust => "rs",
+            Self::Bash => "sh",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Entry {
+    Item {
+        label: String,
+        action: Action,
+        shortcut: &'static str,
+        /// `Some(stato)` per le voci con spunta.
+        check: Option<bool>,
+        /// Scelta esclusiva nel gruppo (pallino radio invece della casella).
+        radio: bool,
+        enabled: bool,
+        /// Chiave dell'icona (`Menu\x1fVoce` del set 2.3.0).
+        icon: Option<&'static str>,
+    },
+    Sub {
+        label: String,
+        items: Vec<Entry>,
+    },
+    /// Riga informativa non cliccabile (es. "Nessun file recente").
+    Note(String),
+    Sep,
+}
+
+impl Entry {
+    #[must_use]
+    pub fn is_selectable(&self) -> bool {
+        match self {
+            Self::Item { enabled, .. } => *enabled,
+            Self::Sub { items, .. } => !items.is_empty(),
+            Self::Note(_) | Self::Sep => false,
+        }
+    }
+
+    #[must_use]
+    pub fn children(&self) -> &[Entry] {
+        match self {
+            Self::Sub { items, .. } => items,
+            _ => &[],
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Menu {
+    pub title: &'static str,
+    pub items: Vec<Entry>,
+}
+
+/// Plugin e comandi mostrati nel menu Plugin.
+#[derive(Debug, Clone)]
+pub struct PluginMenu {
+    pub name: String,
+    pub commands: Vec<(String, String, String)>,
+}
+
+/// Stato dell'applicazione rilevante per il menu.
+#[derive(Debug, Clone)]
+pub struct Context {
+    pub has_doc: bool,
+    pub has_path: bool,
+    pub has_selection: bool,
+    pub read_only: bool,
+    pub mode: HighlightMode,
+    pub toolbar: bool,
+    pub lang_toolbar: bool,
+    pub statusbar: bool,
+    pub line_numbers: bool,
+    pub word_wrap: bool,
+    pub minimap: bool,
+    pub dark: bool,
+    pub left_open: bool,
+    pub left_tab: usize,
+    pub bottom_open: bool,
+    pub bottom_tab: usize,
+    pub build_engine: String,
+    pub recent: Vec<PathBuf>,
+    /// `(id, titolo, attivo, modificato)`.
+    pub tabs: Vec<(TabId, String, bool, bool)>,
+    pub plugins: Vec<PluginMenu>,
+}
+
+struct Builder {
+    items: Vec<Entry>,
+}
+
+impl Builder {
+    fn new() -> Self {
+        Self { items: Vec::new() }
+    }
+
+    fn item(&mut self, label: &str, action: Action, shortcut: &'static str) -> &mut Self {
+        self.push(label, action, shortcut, None, true, None)
+    }
+
+    fn icon(
+        &mut self,
+        label: &str,
+        action: Action,
+        shortcut: &'static str,
+        icon: &'static str,
+    ) -> &mut Self {
+        self.push(label, action, shortcut, None, true, Some(icon))
+    }
+
+    fn when(
+        &mut self,
+        enabled: bool,
+        label: &str,
+        action: Action,
+        shortcut: &'static str,
+    ) -> &mut Self {
+        self.push(label, action, shortcut, None, enabled, None)
+    }
+
+    fn check(
+        &mut self,
+        label: &str,
+        action: Action,
+        shortcut: &'static str,
+        checked: bool,
+    ) -> &mut Self {
+        self.push(label, action, shortcut, Some(checked), true, None)
+    }
+
+    fn push(
+        &mut self,
+        label: &str,
+        action: Action,
+        shortcut: &'static str,
+        check: Option<bool>,
+        enabled: bool,
+        icon: Option<&'static str>,
+    ) -> &mut Self {
+        self.items.push(Entry::Item {
+            label: label.to_string(),
+            action,
+            shortcut,
+            check,
+            enabled,
+            icon,
+            radio: false,
+        });
+        self
+    }
+
+    /// Voce di un gruppo esclusivo (pannello attivo, linguaggio, motore...).
+    fn radio(
+        &mut self,
+        label: &str,
+        action: Action,
+        shortcut: &'static str,
+        selected: bool,
+        enabled: bool,
+    ) -> &mut Self {
+        self.push(label, action, shortcut, Some(selected), enabled, None);
+        if let Some(Entry::Item { radio, .. }) = self.items.last_mut() {
+            *radio = true;
+        }
+        self
+    }
+
+    fn sub(&mut self, label: &str, items: Vec<Entry>) -> &mut Self {
+        self.items.push(Entry::Sub {
+            label: label.to_string(),
+            items,
+        });
+        self
+    }
+
+    fn note(&mut self, label: &str) -> &mut Self {
+        self.items.push(Entry::Note(label.to_string()));
+        self
+    }
+
+    fn sep(&mut self) -> &mut Self {
+        self.items.push(Entry::Sep);
+        self
+    }
+
+    fn build(&mut self) -> Vec<Entry> {
+        std::mem::take(&mut self.items)
+    }
+}
+
+/// Costruisce l'intera menubar.
+#[must_use]
+pub fn build(ctx: &Context) -> Vec<Menu> {
+    let mut menus = vec![
+        Menu {
+            title: "File",
+            items: file_menu(ctx),
+        },
+        Menu {
+            title: "Modifica",
+            items: edit_menu(ctx),
+        },
+        Menu {
+            title: "Testo",
+            items: text_menu(ctx),
+        },
+        Menu {
+            title: "Cerca",
+            items: search_menu(ctx),
+        },
+        Menu {
+            title: "Visualizza",
+            items: view_menu(ctx),
+        },
+        Menu {
+            title: "Documento",
+            items: document_menu(ctx),
+        },
+    ];
+    match ctx.mode {
+        HighlightMode::Latex if ctx.has_doc => menus.push(Menu {
+            title: "LaTeX",
+            items: latex_menu(),
+        }),
+        HighlightMode::Markdown if ctx.has_doc => menus.push(Menu {
+            title: "Markdown",
+            items: markdown_menu(),
+        }),
+        _ => {}
+    }
+    menus.push(Menu {
+        title: "Compila",
+        items: build_menu(ctx),
+    });
+    menus.push(Menu {
+        title: "Plugin",
+        items: plugin_menu(ctx),
+    });
+    menus.push(Menu {
+        title: "Finestre",
+        items: window_menu(ctx),
+    });
+    menus.push(Menu {
+        title: "Aiuto",
+        items: help_menu(),
+    });
+    menus
+}
+
+fn file_menu(ctx: &Context) -> Vec<Entry> {
+    let doc = ctx.has_doc;
+    let mut templates = Builder::new();
+    templates
+        .item(
+            "LaTeX (article)",
+            Action::NewFromTemplate(Template::LatexArticle),
+            "",
+        )
+        .item(
+            "LaTeX (beamer)",
+            Action::NewFromTemplate(Template::LatexBeamer),
+            "",
+        )
+        .item("Markdown", Action::NewFromTemplate(Template::Markdown), "")
+        .item("Typst", Action::NewFromTemplate(Template::Typst), "")
+        .sep()
+        .item("HTML", Action::NewFromTemplate(Template::Html), "")
+        .item("Python", Action::NewFromTemplate(Template::Python), "")
+        .item("Rust", Action::NewFromTemplate(Template::Rust), "")
+        .item("Bash", Action::NewFromTemplate(Template::Bash), "");
+
+    let mut recent = Builder::new();
+    if ctx.recent.is_empty() {
+        recent.note("Nessun file recente");
+    } else {
+        for (index, path) in ctx.recent.iter().take(15).enumerate() {
+            let name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            let parent = path
+                .parent()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            recent.item(
+                &format!("{}  {name}   —  {parent}", index + 1),
+                Action::OpenRecent(path.clone()),
+                "",
+            );
+        }
+        recent.sep().item("Svuota elenco", Action::ClearRecent, "");
+    }
+
+    let mut b = Builder::new();
+    b.icon("Nuovo", Action::New, "Ctrl+N", "File\x1fNew")
+        .sub("Nuovo da modello", templates.build())
+        .sep()
+        .icon("Apri…", Action::Open, "Ctrl+O", "File\x1fOpen...")
+        .sub("File recenti", recent.build())
+        .sep();
+    b.push(
+        "Salva",
+        Action::Save,
+        "Ctrl+S",
+        None,
+        doc,
+        Some("File\x1fSave"),
+    )
+    .push(
+        "Salva con nome…",
+        Action::SaveAs,
+        "Ctrl+Alt+S",
+        None,
+        doc,
+        Some("File\x1fSave As..."),
+    )
+    .push(
+        "Salva tutto",
+        Action::SaveAll,
+        "Ctrl+Shift+S",
+        None,
+        doc,
+        Some("File\x1fSave All"),
+    )
+    .push(
+        "Ricarica dal disco",
+        Action::Reload,
+        "Ctrl+Shift+R",
+        None,
+        ctx.has_path,
+        Some("File\x1fReload from Disk"),
+    )
+    .sep()
+    .push(
+        "Chiudi",
+        Action::Close,
+        "Ctrl+W",
+        None,
+        doc,
+        Some("File\x1fClose"),
+    )
+    .push(
+        "Chiudi gli altri",
+        Action::CloseOthers,
+        "",
+        None,
+        ctx.tabs.len() > 1,
+        Some("File\x1fClose Others"),
+    )
+    .push(
+        "Chiudi tutti",
+        Action::CloseAll,
+        "Ctrl+Shift+W",
+        None,
+        doc,
+        Some("File\x1fClose All"),
+    )
+    .sep()
+    .icon("Esci", Action::Quit, "Ctrl+Q", "File\x1fQuit");
+    b.build()
+}
+
+fn edit_menu(ctx: &Context) -> Vec<Entry> {
+    let doc = ctx.has_doc;
+    let writable = doc && !ctx.read_only;
+    let sel = ctx.has_selection;
+    let mut b = Builder::new();
+    b.push(
+        "Annulla",
+        Action::Undo,
+        "Ctrl+Z",
+        None,
+        writable,
+        Some("Edit\x1fUndo"),
+    )
+    .push(
+        "Ripeti",
+        Action::Redo,
+        "Ctrl+Y",
+        None,
+        writable,
+        Some("Edit\x1fRedo"),
+    )
+    .sep()
+    .push(
+        "Taglia",
+        Action::Cut,
+        "Ctrl+X",
+        None,
+        writable && sel,
+        Some("Edit\x1fCut"),
+    )
+    .push(
+        "Copia",
+        Action::Copy,
+        "Ctrl+C",
+        None,
+        sel,
+        Some("Edit\x1fCopy"),
+    )
+    .push(
+        "Incolla",
+        Action::Paste,
+        "Ctrl+V",
+        None,
+        writable,
+        Some("Edit\x1fPaste"),
+    )
+    .item("Cronologia appunti…", Action::ClipboardHistory, "")
+    .sep()
+    .push(
+        "Seleziona tutto",
+        Action::SelectAll,
+        "Ctrl+A",
+        None,
+        doc,
+        Some("Edit\x1fSelect All"),
+    )
+    .sep()
+    .when(
+        writable,
+        "Duplica riga",
+        Action::Lines(LineOp::Duplicate),
+        "Ctrl+D",
+    )
+    .when(
+        writable,
+        "Elimina riga",
+        Action::Lines(LineOp::Delete),
+        "Ctrl+Shift+K",
+    )
+    .when(
+        writable,
+        "Sposta riga su",
+        Action::Lines(LineOp::MoveUp),
+        "Alt+Up",
+    )
+    .when(
+        writable,
+        "Sposta riga giù",
+        Action::Lines(LineOp::MoveDown),
+        "Alt+Down",
+    )
+    .when(
+        writable,
+        "Unisci righe",
+        Action::Lines(LineOp::Join),
+        "Ctrl+J",
+    )
+    .sep()
+    .push(
+        "Commenta/decommenta",
+        Action::ToggleComment,
+        "Ctrl+E",
+        None,
+        writable && comment_prefix(ctx.mode).is_some(),
+        Some("Text\x1fToggle Comment"),
+    )
+    .push(
+        "Aumenta rientro",
+        Action::Lines(LineOp::Indent),
+        "Ctrl+Shift+I",
+        None,
+        writable,
+        Some("Text\x1fIncrease Indent"),
+    )
+    .push(
+        "Riduci rientro",
+        Action::Lines(LineOp::Outdent),
+        "Ctrl+U",
+        None,
+        writable,
+        Some("Text\x1fDecrease Indent"),
+    )
+    .push(
+        "Inserisci data/ora",
+        Action::InsertDateTime,
+        "",
+        None,
+        writable,
+        Some("Text\x1fInsert Date/Time"),
+    )
+    .sep()
+    .push(
+        "Copia percorso del file",
+        Action::CopyPath,
+        "",
+        None,
+        ctx.has_path,
+        Some("Edit\x1fCopy File Path"),
+    )
+    .push(
+        "Copia nome del file",
+        Action::CopyName,
+        "",
+        None,
+        ctx.has_path,
+        Some("Edit\x1fCopy File Name"),
+    )
+    .sep()
+    .item("Preferenze…", Action::Preferences, "Ctrl+Alt+P");
+    b.build()
+}
+
+fn text_menu(ctx: &Context) -> Vec<Entry> {
+    let writable = ctx.has_doc && !ctx.read_only;
+    let line = |label: &str, op: LineOp| Entry::Item {
+        label: label.to_string(),
+        action: Action::Lines(op),
+        shortcut: "",
+        check: None,
+        enabled: writable,
+        icon: None,
+        radio: false,
+    };
+    let case = |label: &str, case: Case, shortcut: &'static str| Entry::Item {
+        label: label.to_string(),
+        action: Action::Case(case),
+        shortcut,
+        check: None,
+        enabled: writable,
+        icon: None,
+        radio: false,
+    };
+    let scope = if ctx.has_selection {
+        "Selezione"
+    } else {
+        "Senza selezione: tutto il documento"
+    };
+    let line_scope = if ctx.has_selection {
+        "Selezione"
+    } else {
+        "Senza selezione: riga corrente"
+    };
+    vec![
+        Entry::Note(line_scope.to_string()),
+        case("MAIUSCOLO", Case::Upper, "Ctrl+Shift+U"),
+        case("minuscolo", Case::Lower, "Ctrl+Alt+Shift+U"),
+        case("Iniziali Maiuscole", Case::Title, ""),
+        case("iNVERTI mAIUSCOLE", Case::Invert, "Ctrl+Alt+U"),
+        Entry::Sep,
+        line("Rimuovi spazi finali", LineOp::TrimTrailing),
+        line("Tabulazioni → spazi", LineOp::TabsToSpaces),
+        line("Spazi → tabulazioni (rientro)", LineOp::SpacesToTabs),
+        Entry::Sep,
+        Entry::Note(scope.to_string()),
+        Entry::Sub {
+            label: "Ordina righe".to_string(),
+            items: vec![
+                line("Crescente (A→Z)", LineOp::SortAsc),
+                line("Decrescente (Z→A)", LineOp::SortDesc),
+                line("Crescente, ignora maiuscole", LineOp::SortCaseInsensitive),
+                Entry::Sep,
+                line("Per lunghezza ↑", LineOp::SortLengthAsc),
+                line("Per lunghezza ↓", LineOp::SortLengthDesc),
+                Entry::Sep,
+                line("Inverti ordine", LineOp::Reverse),
+            ],
+        },
+        line("Rimuovi righe duplicate", LineOp::Dedup),
+        line("Rimuovi righe vuote", LineOp::RemoveEmpty),
+        line("Rimuovi righe vuote o di soli spazi", LineOp::RemoveBlank),
+    ]
+}
+
+fn search_menu(ctx: &Context) -> Vec<Entry> {
+    let doc = ctx.has_doc;
+    let mut b = Builder::new();
+    b.push(
+        "Trova…",
+        Action::Find,
+        "Ctrl+F",
+        None,
+        doc,
+        Some("Search\x1fFind..."),
+    )
+    .push(
+        "Trova successivo",
+        Action::FindNext,
+        "F3",
+        None,
+        doc,
+        Some("Search\x1fFind Next"),
+    )
+    .push(
+        "Trova precedente",
+        Action::FindPrevious,
+        "Shift+F3",
+        None,
+        doc,
+        Some("Search\x1fFind Previous"),
+    )
+    .push(
+        "Sostituisci…",
+        Action::Replace,
+        "Ctrl+H",
+        None,
+        doc && !ctx.read_only,
+        Some("Search\x1fReplace..."),
+    )
+    .sep()
+    .icon(
+        "Cerca nei file…",
+        Action::FindInFiles,
+        "Ctrl+Shift+F",
+        "Search\x1fFind  Replace in Directory...",
+    )
+    .item(
+        "Sostituisci nei file…",
+        Action::ReplaceInFiles,
+        "Ctrl+Shift+H",
+    )
+    .sep()
+    .push(
+        "Vai alla riga…",
+        Action::GotoLine,
+        "Ctrl+G",
+        None,
+        doc,
+        Some("Search\x1fGo to Line..."),
+    )
+    .sep()
+    .icon(
+        "Palette comandi…",
+        Action::Palette,
+        "Ctrl+Shift+P",
+        "Search\x1fCommand list...",
+    );
+    b.build()
+}
+
+const LEFT_TABS: [&str; 4] = ["File", "Struttura", "Plugin", "Cerca nei file"];
+const BOTTOM_TABS: [&str; 5] = ["Build", "Terminale", "Anteprima", "Appunti", "Dati (CSV)"];
+
+fn view_menu(ctx: &Context) -> Vec<Entry> {
+    let mut left = Builder::new();
+    left.check(
+        "Mostra pannello laterale",
+        Action::ToggleLeftPanel,
+        "",
+        ctx.left_open,
+    )
+    .sep();
+    for (index, name) in LEFT_TABS.iter().enumerate() {
+        let shortcut = if index == 0 { "Ctrl+Shift+E" } else { "" };
+        left.radio(
+            name,
+            Action::LeftPanel(index),
+            shortcut,
+            ctx.left_open && ctx.left_tab == index,
+            true,
+        );
+    }
+    let mut bottom = Builder::new();
+    bottom
+        .check(
+            "Mostra pannello inferiore",
+            Action::ToggleBottomPanel,
+            "Ctrl+`",
+            ctx.bottom_open,
+        )
+        .sep();
+    for (index, name) in BOTTOM_TABS.iter().enumerate() {
+        let shortcut = match index {
+            1 => "Ctrl+Shift+`",
+            _ => "",
+        };
+        bottom.radio(
+            name,
+            Action::BottomPanel(index),
+            shortcut,
+            ctx.bottom_open && ctx.bottom_tab == index,
+            true,
+        );
+    }
+
+    let mut b = Builder::new();
+    b.check(
+        "Barra degli strumenti",
+        Action::ToggleToolbar,
+        "",
+        ctx.toolbar,
+    )
+    .check(
+        "Barra LaTeX/Markdown",
+        Action::ToggleLangToolbar,
+        "Ctrl+Shift+L",
+        ctx.lang_toolbar,
+    )
+    .check("Barra di stato", Action::ToggleStatusbar, "", ctx.statusbar)
+    .sep()
+    .check(
+        "Numeri di riga",
+        Action::ToggleLineNumbers,
+        "",
+        ctx.line_numbers,
+    )
+    .check(
+        "A capo automatico",
+        Action::ToggleWordWrap,
+        "Alt+Z",
+        ctx.word_wrap,
+    )
+    .check("Minimappa", Action::ToggleMinimap, "", ctx.minimap)
+    .check("Tema scuro", Action::ToggleTheme, "", ctx.dark)
+    .sep()
+    .sub("Pannello laterale", left.build())
+    .sub("Pannello inferiore", bottom.build())
+    .sep()
+    .item("Aumenta zoom", Action::ZoomIn, "Ctrl++")
+    .item("Riduci zoom", Action::ZoomOut, "Ctrl+-")
+    .item("Zoom predefinito", Action::ZoomReset, "Ctrl+0");
+    b.build()
+}
+
+/// Modalità di evidenziazione selezionabili, nell'ordine del ciclo.
+#[must_use]
+pub fn languages() -> Vec<HighlightMode> {
+    let mut modes = vec![
+        HighlightMode::Plain,
+        HighlightMode::Latex,
+        HighlightMode::Markdown,
+        HighlightMode::Typst,
+    ];
+    modes.extend(
+        oxi_editor::languages::LANGUAGES
+            .iter()
+            .map(HighlightMode::Code),
+    );
+    modes
+}
+
+#[must_use]
+pub fn language_label(mode: HighlightMode) -> &'static str {
+    match mode {
+        HighlightMode::Plain => "Testo semplice",
+        HighlightMode::Latex => "LaTeX",
+        HighlightMode::Markdown => "Markdown",
+        HighlightMode::Typst => "Typst",
+        HighlightMode::Code(language) => language.display,
+    }
+}
+
+/// Prefisso di commento di riga per la modalità; `None` se non esiste.
+#[must_use]
+pub fn comment_prefix(mode: HighlightMode) -> Option<&'static str> {
+    match mode {
+        HighlightMode::Latex => Some("%"),
+        HighlightMode::Typst => Some("//"),
+        HighlightMode::Plain | HighlightMode::Markdown => None,
+        HighlightMode::Code(language) => {
+            Some(language.line_comment).filter(|prefix| !prefix.is_empty())
+        }
+    }
+}
+
+fn document_menu(ctx: &Context) -> Vec<Entry> {
+    let doc = ctx.has_doc;
+    let mut languages_menu = Builder::new();
+    languages_menu
+        .when(doc, "Successivo", Action::NextLanguage, "Ctrl+Alt+L")
+        .sep();
+    for (index, mode) in languages().into_iter().enumerate() {
+        if index == 4 {
+            languages_menu.sep();
+        }
+        languages_menu.radio(
+            language_label(mode),
+            Action::SetLanguage(mode),
+            "",
+            doc && ctx.mode == mode,
+            doc,
+        );
+    }
+    let mut b = Builder::new();
+    b.sub(
+        &format!("Linguaggio: {}", language_label(ctx.mode)),
+        languages_menu.build(),
+    )
+    .push(
+        "Sola lettura",
+        Action::ToggleReadOnly,
+        "",
+        Some(ctx.read_only),
+        doc,
+        None,
+    )
+    .sep()
+    .when(doc, "Conteggio parole", Action::WordCount, "");
+    b.build()
+}
+
+/// Menu LaTeX: stessa struttura, voci e testi di NotePadPQ
+/// (`ui/latex_menu.py`, `_build_menu`).
+#[allow(clippy::too_many_lines)]
+fn latex_menu() -> Vec<Entry> {
+    let item = |label: &str, action: Action, shortcut: &'static str| Entry::Item {
+        label: label.to_string(),
+        action,
+        shortcut,
+        check: None,
+        enabled: true,
+        icon: None,
+        radio: false,
+    };
+    // _insert_cmd("\\x") == \x{selezione} con il cursore tra le graffe.
+    let cmd = |label: &str, open: &'static str| item(label, Action::Wrap(open, "}"), "");
+    let ins = |label: &str, text: &'static str| item(label, Action::Insert(text), "");
+    let caret =
+        |label: &str, text: &'static str, at: usize| item(label, Action::InsertCaret(text, at), "");
+    let env = |label: &str, name: &'static str, options: &'static str| {
+        item(label, Action::Env(name, options), "")
+    };
+    let sub = |label: &str, items: Vec<Entry>| Entry::Sub {
+        label: label.to_string(),
+        items,
+    };
+    let list = |label: &str, text: &'static str, at: usize| caret(label, text, at);
+    let tabular = |label: &str, text: &'static str, at: usize| caret(label, text, at);
+    const TABLE: &str = "\\begin{table}[htbp]\n    \\centering\n    \\caption{}\n    \\label{tab:}\n    \\begin{tabular}{cc}\n        A & B \\\\\n    \\end{tabular}\n\\end{table}";
+    const TABLE_CARET: usize = "\\begin{table}[htbp]\n    \\centering\n    \\caption{".len();
+    const FIGURE: &str = "\\begin{figure}[htbp]\n    \\centering\n    \\includegraphics[width=0.8\\linewidth]{}\n    \\caption{}\n    \\label{fig:}\n\\end{figure}";
+    const FIGURE_CARET: usize =
+        "\\begin{figure}[htbp]\n    \\centering\n    \\includegraphics[width=0.8\\linewidth]{"
+            .len();
+    vec![
+        caret(
+            "\\documentclass",
+            "\\documentclass[]{article}",
+            "\\documentclass[".len(),
+        ),
+        cmd("\\usepackage{}", "\\usepackage{"),
+        ins(
+            "Pacchetti AMS",
+            "\\usepackage{amsmath}\n\\usepackage{amsthm}\n\\usepackage{amssymb}\n",
+        ),
+        caret(
+            "\\begin{document}",
+            "\\begin{document}\n\n\\end{document}",
+            "\\begin{document}\n".len(),
+        ),
+        Entry::Sep,
+        cmd("\\title{}", "\\title{"),
+        cmd("\\author{}", "\\author{"),
+        cmd("\\date{}", "\\date{"),
+        ins("\\maketitle", "\\maketitle\n"),
+        ins("\\tableofcontents", "\\tableofcontents\n"),
+        Entry::Sep,
+        item("Inserisci immagine…", Action::InsertImage, ""),
+        caret("Tabella rapida…", TABLE, TABLE_CARET),
+        sub(
+            "Avvolgi selezione",
+            [
+                "itemize",
+                "enumerate",
+                "center",
+                "quote",
+                "equation",
+                "align",
+                "figure",
+                "table",
+                "verbatim",
+            ]
+            .into_iter()
+            .map(|name| item(name, Action::SurroundEnv(name), ""))
+            .collect(),
+        ),
+        item("Alterna delimitatori matematica", Action::ToggleMath, ""),
+        Entry::Sep,
+        sub(
+            "Sezionamento",
+            vec![
+                cmd("\\part{}", "\\part{"),
+                cmd("\\chapter{}", "\\chapter{"),
+                cmd("\\section{}", "\\section{"),
+                cmd("\\subsection{}", "\\subsection{"),
+                cmd("\\subsubsection{}", "\\subsubsection{"),
+                cmd("\\paragraph{}", "\\paragraph{"),
+                cmd("\\subparagraph{}", "\\subparagraph{"),
+                Entry::Sep,
+                cmd("\\part*{}", "\\part*{"),
+                cmd("\\chapter*{}", "\\chapter*{"),
+                cmd("\\section*{}", "\\section*{"),
+                cmd("\\subsection*{}", "\\subsection*{"),
+                cmd("\\subsubsection*{}", "\\subsubsection*{"),
+                Entry::Sep,
+                item("Promuovi sezione", Action::PromoteSection, ""),
+                item("Declassa sezione", Action::DemoteSection, ""),
+            ],
+        ),
+        sub(
+            "Ambienti",
+            vec![
+                env("\\begin{abstract}", "abstract", ""),
+                env("\\begin{center}", "center", ""),
+                env("\\begin{flushleft}", "flushleft", ""),
+                env("\\begin{flushright}", "flushright", ""),
+                env("\\begin{verbatim}", "verbatim", ""),
+                env("\\begin{verbatim*}", "verbatim*", ""),
+                env("\\begin{quote}", "quote", ""),
+                env("\\begin{quotation}", "quotation", ""),
+                env("\\begin{verse}", "verse", ""),
+                Entry::Sep,
+                env("\\begin{minipage}", "minipage", "{\\linewidth}"),
+                caret("\\begin{figure}", FIGURE, FIGURE_CARET),
+                env("\\begin{equation}", "equation", ""),
+                env("\\begin{align}", "align", ""),
+                env("\\begin{align*}", "align*", ""),
+            ],
+        ),
+        sub(
+            "Ambienti lista",
+            vec![
+                list(
+                    "\\begin{itemize}",
+                    "\\begin{itemize}\n    \\item \n\\end{itemize}",
+                    "\\begin{itemize}\n    \\item ".len(),
+                ),
+                list(
+                    "\\begin{enumerate}",
+                    "\\begin{enumerate}\n    \\item \n\\end{enumerate}",
+                    "\\begin{enumerate}\n    \\item ".len(),
+                ),
+                list(
+                    "\\begin{description}",
+                    "\\begin{description}\n    \\item[] \n\\end{description}",
+                    "\\begin{description}\n    \\item[] ".len(),
+                ),
+                Entry::Sep,
+                ins("\\item", "\\item "),
+                ins("\\item[]", "\\item[] "),
+            ],
+        ),
+        sub(
+            "Scatole",
+            vec![
+                cmd("\\mbox{}", "\\mbox{"),
+                cmd("\\fbox{}", "\\fbox{"),
+                caret("\\makebox[]{}", "\\makebox[]{}", "\\makebox[".len()),
+                caret("\\framebox[]{}", "\\framebox[]{}", "\\framebox[".len()),
+                ins("\\parbox{}{}", "\\parbox{}{}"),
+                ins("\\raisebox{}{}", "\\raisebox{}{}"),
+                ins("\\rule{}{}", "\\rule{}{}"),
+            ],
+        ),
+        sub(
+            "Stili di carattere",
+            vec![
+                cmd("\\textbf{}", "\\textbf{"),
+                cmd("\\textit{}", "\\textit{"),
+                cmd("\\texttt{}", "\\texttt{"),
+                cmd("\\textrm{}", "\\textrm{"),
+                cmd("\\textsf{}", "\\textsf{"),
+                cmd("\\textsc{}", "\\textsc{"),
+                cmd("\\textsl{}", "\\textsl{"),
+                cmd("\\emph{}", "\\emph{"),
+                cmd("\\underline{}", "\\underline{"),
+                cmd("\\textnormal{}", "\\textnormal{"),
+            ],
+        ),
+        sub(
+            "Dimensione font",
+            vec![
+                ins("\\tiny", "\\tiny "),
+                ins("\\scriptsize", "\\scriptsize "),
+                ins("\\footnotesize", "\\footnotesize "),
+                ins("\\small", "\\small "),
+                ins("\\normalsize", "\\normalsize "),
+                ins("\\large", "\\large "),
+                ins("\\Large", "\\Large "),
+                ins("\\LARGE", "\\LARGE "),
+                ins("\\huge", "\\huge "),
+                ins("\\Huge", "\\Huge "),
+            ],
+        ),
+        sub(
+            "Ambienti tabella",
+            vec![
+                caret("\\begin{table}", TABLE, TABLE_CARET),
+                tabular(
+                    "\\begin{tabular}",
+                    "\\begin{tabular}{}\n    \n\\end{tabular}",
+                    "\\begin{tabular}{".len(),
+                ),
+                tabular(
+                    "\\begin{tabularx}",
+                    "\\begin{tabularx}{\\textwidth}{}\n    \n\\end{tabularx}",
+                    "\\begin{tabularx}{\\textwidth}{".len(),
+                ),
+                tabular(
+                    "\\begin{longtable}",
+                    "\\begin{longtable}{}\n    \n\\end{longtable}",
+                    "\\begin{longtable}{".len(),
+                ),
+                tabular(
+                    "\\begin{xltabular}",
+                    "\\begin{xltabular}{\\textwidth}{}\n    \n\\end{xltabular}",
+                    "\\begin{xltabular}{\\textwidth}{".len(),
+                ),
+                tabular(
+                    "\\begin{tblr}",
+                    "\\begin{tblr}{colspec={}}\n    \n\\end{tblr}",
+                    "\\begin{tblr}{colspec={".len(),
+                ),
+                tabular(
+                    "\\begin{array}",
+                    "\\begin{array}{}\n    \n\\end{array}",
+                    "\\begin{array}{".len(),
+                ),
+            ],
+        ),
+        sub(
+            "Spazio orizzontale",
+            vec![
+                cmd("\\hspace{}", "\\hspace{"),
+                cmd("\\hspace*{}", "\\hspace*{"),
+                ins("\\hfill", "\\hfill"),
+                ins("\\hrulefill", "\\hrulefill"),
+                ins("\\dotfill", "\\dotfill"),
+                Entry::Sep,
+                ins("\\quad", "\\quad"),
+                ins("\\qquad", "\\qquad"),
+                ins("\\enspace", "\\enspace"),
+                ins("\\,  (spazio sottile)", "\\,"),
+                ins("\\:  (spazio medio)", "\\:"),
+                ins("\\;  (spazio spesso)", "\\;"),
+                ins("\\ (spazio forzato)", "\\ "),
+                Entry::Sep,
+                ins("\\noindent", "\\noindent "),
+                ins("\\indent", "\\indent "),
+            ],
+        ),
+        sub(
+            "Spaziatura verticale",
+            vec![
+                cmd("\\vspace{}", "\\vspace{"),
+                cmd("\\vspace*{}", "\\vspace*{"),
+                ins("\\vfill", "\\vfill"),
+                Entry::Sep,
+                ins("\\smallskip", "\\smallskip"),
+                ins("\\medskip", "\\medskip"),
+                ins("\\bigskip", "\\bigskip"),
+                Entry::Sep,
+                ins("\\\\ (a capo)", "\\\\"),
+                ins("\\\\[] (a capo con spazio)", "\\\\[]"),
+                ins("\\newline", "\\newline"),
+                ins("\\newpage", "\\newpage"),
+                ins("\\clearpage", "\\clearpage"),
+                ins("\\cleardoublepage", "\\cleardoublepage"),
+            ],
+        ),
+        sub(
+            "Accenti internazionali",
+            vec![
+                cmd("\\'{} — acuto (á é)", "\\'{"),
+                cmd("\\`{} — grave (à è)", "\\`{"),
+                cmd("\\^{} — circonflesso (â ê)", "\\^{"),
+                cmd("\\\"{}  — dieresi (ä ë)", "\\\"{"),
+                cmd("\\~{} — tilde (ã ñ)", "\\~{"),
+                cmd("\\={} — macron (ā ē)", "\\={"),
+                cmd("\\.{} — punto (ḃ ċ)", "\\.{"),
+                cmd("\\u{} — breve (ă ĕ)", "\\u{"),
+                cmd("\\v{} — caron (č š)", "\\v{"),
+                cmd("\\c{} — cediglia (ç)", "\\c{"),
+                cmd("\\H{} — doppio acuto (ő)", "\\H{"),
+                cmd("\\d{} — punto sotto (ạ)", "\\d{"),
+                cmd("\\b{} — barra sotto (ḇ)", "\\b{"),
+            ],
+        ),
+        sub(
+            "Inserisci/includi file",
+            vec![
+                cmd("\\input{}", "\\input{"),
+                cmd("\\include{}", "\\include{"),
+                cmd("\\includeonly{}", "\\includeonly{"),
+                Entry::Sep,
+                item("Inserisci immagine…", Action::InsertImage, ""),
+                Entry::Sep,
+                cmd("\\bibliography{}", "\\bibliography{"),
+                cmd("\\bibliographystyle{}", "\\bibliographystyle{"),
+            ],
+        ),
+        Entry::Sep,
+        sub(
+            "Commenti di revisione (changes)",
+            vec![
+                cmd("\\added{}", "\\added{"),
+                cmd("\\deleted{}", "\\deleted{"),
+                ins("\\replaced{}{}", "\\replaced{}{}"),
+                cmd("\\comment{}", "\\comment{"),
+                Entry::Sep,
+                ins(
+                    "\\usepackage[final]{changes}",
+                    "\\usepackage[final]{changes}\n",
+                ),
+            ],
+        ),
+        sub(
+            "Riferimenti incrociati",
+            vec![
+                cmd("\\label{}", "\\label{"),
+                cmd("\\ref{}", "\\ref{"),
+                cmd("\\pageref{}", "\\pageref{"),
+                cmd("\\eqref{}", "\\eqref{"),
+                Entry::Sep,
+                cmd("\\cite{}", "\\cite{"),
+                caret("\\cite[]{}", "\\cite[]{}", "\\cite[".len()),
+                cmd("\\nocite{}", "\\nocite{"),
+                Entry::Sep,
+                cmd("\\footnote{}", "\\footnote{"),
+                cmd("\\endnote{}", "\\endnote{"),
+            ],
+        ),
+        sub(
+            "Bibliografia",
+            vec![
+                ins(
+                    "@article",
+                    "@article{key,\n    author  = {},\n    title   = {},\n    journal = {},\n    year    = {},\n    volume  = {},\n    pages   = {}\n}",
+                ),
+                ins(
+                    "@book",
+                    "@book{key,\n    author    = {},\n    title     = {},\n    publisher = {},\n    year      = {},\n    address   = {}\n}",
+                ),
+                ins(
+                    "@inproceedings",
+                    "@inproceedings{key,\n    author    = {},\n    title     = {},\n    booktitle = {},\n    year      = {},\n    pages     = {}\n}",
+                ),
+                ins(
+                    "@incollection",
+                    "@incollection{key,\n    author    = {},\n    title     = {},\n    booktitle = {},\n    publisher = {},\n    year      = {},\n    pages     = {}\n}",
+                ),
+                ins(
+                    "@misc",
+                    "@misc{key,\n    author = {},\n    title  = {},\n    year   = {},\n    note   = {}\n}",
+                ),
+                ins(
+                    "@phdthesis",
+                    "@phdthesis{key,\n    author = {},\n    title  = {},\n    school = {},\n    year   = {}\n}",
+                ),
+                ins(
+                    "@techreport",
+                    "@techreport{key,\n    author      = {},\n    title       = {},\n    institution = {},\n    year        = {}\n}",
+                ),
+                ins(
+                    "@unpublished",
+                    "@unpublished{key,\n    author = {},\n    title  = {},\n    note   = {},\n    year   = {}\n}",
+                ),
+                Entry::Sep,
+                item("Formatta file .bib", Action::BibFormat, ""),
+                item("Ordina per chiave", Action::BibSort("key"), ""),
+                item(
+                    "Ordina per anno (decrescente)",
+                    Action::BibSort("year-desc"),
+                    "",
+                ),
+                item("Controlla chiavi duplicate", Action::BibDuplicates, ""),
+            ],
+        ),
+        Entry::Sep,
+        item(
+            "Inserisci riferimento all'etichetta successiva",
+            Action::RefLabel(true),
+            "Ctrl+Alt+R",
+        ),
+        item(
+            "Inserisci riferimento all'etichetta precedente",
+            Action::RefLabel(false),
+            "",
+        ),
+        Entry::Sep,
+        sub(
+            "Aggiungi commenti magici…",
+            [
+                ("% !TEX root =", "% !TEX root = "),
+                ("% !TEX program = pdflatex", "% !TEX program = pdflatex\n"),
+                ("% !TEX program = lualatex", "% !TEX program = lualatex\n"),
+                ("% !TEX program = xelatex", "% !TEX program = xelatex\n"),
+                ("% !TEX program = tectonic", "% !TEX program = tectonic\n"),
+                ("% !TEX encoding = UTF-8", "% !TEX encoding = UTF-8\n"),
+                ("% !TEX spellcheck = it_IT", "% !TEX spellcheck = it_IT\n"),
+                ("% !TEX spellcheck = en_US", "% !TEX spellcheck = en_US\n"),
+                ("% !BIB program = bibtex", "% !BIB program = bibtex\n"),
+                ("% !BIB program = biber", "% !BIB program = biber\n"),
+                ("% !arara: pdflatex", "% !arara: pdflatex\n"),
+                ("% !arara: xelatex", "% !arara: xelatex\n"),
+                ("% !arara: lualatex", "% !arara: lualatex\n"),
+            ]
+            .into_iter()
+            .map(|(label, text)| item(label, Action::MagicComment(text), ""))
+            .collect(),
+        ),
+        sub(
+            "Indici e glossari",
+            vec![
+                ins("\\makeindex", "\\makeindex\n"),
+                ins("\\makeglossaries", "\\makeglossaries\n"),
+                ins("\\makenomenclature", "\\makenomenclature\n"),
+            ],
+        ),
+    ]
+}
+
+fn markdown_menu() -> Vec<Entry> {
+    let w = |label: &str, before: &'static str, after: &'static str, shortcut: &'static str| {
+        Entry::Item {
+            label: label.to_string(),
+            action: Action::Wrap(before, after),
+            shortcut,
+            check: None,
+            enabled: true,
+            icon: None,
+            radio: false,
+        }
+    };
+    vec![
+        w("Grassetto  **…**", "**", "**", "Ctrl+Shift+B"),
+        w("Corsivo  *…*", "*", "*", "Ctrl+Shift+T"),
+        w("Barrato  ~~…~~", "~~", "~~", ""),
+        w("Codice in linea  `…`", "`", "`", ""),
+        Entry::Sep,
+        Entry::Sub {
+            label: "Titoli".to_string(),
+            items: vec![
+                w("# Titolo 1", "# ", "", ""),
+                w("## Titolo 2", "## ", "", ""),
+                w("### Titolo 3", "### ", "", ""),
+                w("#### Titolo 4", "#### ", "", ""),
+            ],
+        },
+        w("Elenco puntato", "- ", "", ""),
+        w("Elenco numerato", "1. ", "", ""),
+        w("Attività  - [ ]", "- [ ] ", "", ""),
+        w("Citazione  >", "> ", "", ""),
+        Entry::Sep,
+        w("Link  [testo](url)", "[", "](https://)", ""),
+        w("Immagine  ![alt](url)", "![", "]()", ""),
+        w("Blocco di codice", "```\n", "\n```", ""),
+        w(
+            "Tabella",
+            "| Colonna | Colonna |\n| --- | --- |\n| ",
+            " |  |",
+            "",
+        ),
+        w("Linea orizzontale", "\n---\n", "", ""),
+    ]
+}
+
+fn build_menu(ctx: &Context) -> Vec<Entry> {
+    let doc = ctx.has_doc;
+    let mut engines = Builder::new();
+    for engine in ["latexmk", "pdflatex"] {
+        engines.radio(
+            engine,
+            Action::BuildEngine(engine),
+            "",
+            ctx.build_engine == engine,
+            true,
+        );
+    }
+    let latex = ctx.mode == HighlightMode::Latex;
+    let mut b = Builder::new();
+    b.when(doc, "Compila", Action::Build, "F7")
+        .sub(
+            &format!("Motore LaTeX: {}", ctx.build_engine),
+            engines.build(),
+        )
+        .sep()
+        .when(doc, "Anteprima (PDF/Markdown)", Action::Preview, "F12")
+        .when(
+            doc && latex,
+            "SyncTeX: mostra nel PDF",
+            Action::SyncTexForward,
+            "",
+        )
+        .sep()
+        .when(doc, "Diagnostica LSP", Action::LspDiagnostics, "")
+        .when(doc, "Completamento LSP", Action::LspComplete, "Ctrl+Space")
+        .when(doc, "Informazioni al cursore (LSP)", Action::LspHover, "F1")
+        .sep()
+        .check(
+            "Terminale",
+            Action::BottomPanel(1),
+            "Ctrl+Shift+`",
+            ctx.bottom_open && ctx.bottom_tab == 1,
+        );
+    b.build()
+}
+
+fn plugin_menu(ctx: &Context) -> Vec<Entry> {
+    let mut b = Builder::new();
+    for plugin in &ctx.plugins {
+        let items = plugin
+            .commands
+            .iter()
+            .map(|(id, command, title)| Entry::Item {
+                label: title.clone(),
+                action: Action::Plugin(id.clone(), command.clone()),
+                shortcut: "",
+                check: None,
+                enabled: ctx.has_doc,
+                icon: None,
+                radio: false,
+            })
+            .collect();
+        b.sub(&plugin.name, items);
+    }
+    if ctx.plugins.is_empty() {
+        b.note("Nessun plugin");
+    }
+    b.sep().check(
+        "Pannello plugin",
+        Action::LeftPanel(2),
+        "",
+        ctx.left_open && ctx.left_tab == 2,
+    );
+    b.build()
+}
+
+fn window_menu(ctx: &Context) -> Vec<Entry> {
+    let mut b = Builder::new();
+    b.when(
+        ctx.tabs.len() > 1,
+        "Documento precedente (MRU)",
+        Action::NextTab,
+        "Ctrl+Tab",
+    )
+    .sep();
+    if ctx.tabs.is_empty() {
+        b.note("Nessun documento aperto");
+    }
+    for (index, (id, title, active, modified)) in ctx.tabs.iter().enumerate() {
+        let star = if *modified { " •" } else { "" };
+        let shortcut = match index {
+            0 => "Alt+1",
+            1 => "Alt+2",
+            2 => "Alt+3",
+            3 => "Alt+4",
+            4 => "Alt+5",
+            5 => "Alt+6",
+            6 => "Alt+7",
+            7 => "Alt+8",
+            8 => "Alt+9",
+            _ => "",
+        };
+        b.radio(
+            &format!("{title}{star}"),
+            Action::ActivateTab(*id),
+            shortcut,
+            *active,
+            true,
+        );
+    }
+    b.build()
+}
+
+fn help_menu() -> Vec<Entry> {
+    let mut b = Builder::new();
+    b.item("Scorciatoie da tastiera", Action::Shortcuts, "")
+        .item("Palette comandi…", Action::Palette, "Ctrl+Shift+P")
+        .sep()
+        .item("Informazioni su OxiPad", Action::About, "");
+    b.build()
+}
+
+/// Voce che racchiude la selezione tra `before` e `after` (barra LaTeX/
+/// Markdown e relativi menu a tendina).
+#[must_use]
+pub fn wrap_item(label: &str, before: &'static str, after: &'static str) -> Entry {
+    Entry::Item {
+        label: label.to_string(),
+        action: Action::Wrap(before, after),
+        shortcut: "",
+        check: None,
+        enabled: true,
+        icon: None,
+        radio: false,
+    }
+}
+
+/// Voci foglia con il loro percorso (`File › Salva`), per palette,
+/// scorciatoie e test.
+#[must_use]
+pub fn leaves(menus: &[Menu]) -> Vec<(String, &Entry)> {
+    fn walk<'a>(prefix: &str, items: &'a [Entry], out: &mut Vec<(String, &'a Entry)>) {
+        for entry in items {
+            match entry {
+                Entry::Item { label, .. } => out.push((format!("{prefix} › {label}"), entry)),
+                Entry::Sub { label, items } => walk(&format!("{prefix} › {label}"), items, out),
+                Entry::Note(_) | Entry::Sep => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for menu in menus {
+        walk(menu.title, &menu.items, &mut out);
+    }
+    out
+}
+
+/// Scorciatoia normalizzata: modificatori e nome del tasto in minuscolo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chord {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub key: String,
+}
+
+impl Chord {
+    /// `"Ctrl+Shift+S"` → chord. `Ctrl++` è il tasto `+`.
+    #[must_use]
+    pub fn parse(spec: &str) -> Option<Self> {
+        if spec.is_empty() {
+            return None;
+        }
+        let (mods, key) = match spec.strip_suffix("++") {
+            Some(mods) => (mods, "+"),
+            None => match spec.rsplit_once('+') {
+                Some((mods, key)) => (mods, key),
+                None => ("", spec),
+            },
+        };
+        let mut chord = Self {
+            ctrl: false,
+            shift: false,
+            alt: false,
+            key: key.to_lowercase(),
+        };
+        for part in mods.split('+').filter(|p| !p.is_empty()) {
+            match part {
+                "Ctrl" => chord.ctrl = true,
+                "Shift" => chord.shift = true,
+                "Alt" => chord.alt = true,
+                _ => return None,
+            }
+        }
+        Some(chord)
+    }
+
+    /// Confronta con un tasto premuto. Per i caratteri stampabili lo Shift
+    /// può cambiare il simbolo (Shift+` = ~ su alcune tastiere), quindi
+    /// si confronta il carattere *e* il flag.
+    #[must_use]
+    pub fn matches(&self, pressed: &Chord) -> bool {
+        if self.key == "+" {
+            // Ctrl++ e Ctrl+= (con o senza Shift, dipende dal layout).
+            return self.ctrl == pressed.ctrl
+                && self.alt == pressed.alt
+                && (pressed.key == "+" || pressed.key == "=");
+        }
+        self == pressed
+            || (self.key == "`" && pressed.key == "~" && self.ctrl == pressed.ctrl && self.shift)
+    }
+}
+
+/// Azione associata alla scorciatoia premuta, se esiste.
+#[must_use]
+pub fn action_for(menus: &[Menu], pressed: &Chord) -> Option<Action> {
+    leaves(menus)
+        .into_iter()
+        .find_map(|(_, entry)| match entry {
+            Entry::Item {
+                action,
+                shortcut,
+                enabled,
+                ..
+            } if *enabled && Chord::parse(shortcut).is_some_and(|chord| chord.matches(pressed)) => {
+                Some(action.clone())
+            }
+            _ => None,
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn context() -> Context {
+        Context {
+            has_doc: true,
+            has_path: true,
+            has_selection: false,
+            read_only: false,
+            mode: HighlightMode::Latex,
+            toolbar: true,
+            lang_toolbar: true,
+            statusbar: true,
+            line_numbers: true,
+            word_wrap: false,
+            minimap: false,
+            dark: true,
+            left_open: false,
+            left_tab: 0,
+            bottom_open: false,
+            bottom_tab: 0,
+            build_engine: "latexmk".to_string(),
+            recent: vec![PathBuf::from("/tmp/a.tex")],
+            tabs: Vec::new(),
+            plugins: vec![PluginMenu {
+                name: "Testo".to_string(),
+                commands: vec![("p".into(), "c".into(), "Comando".into())],
+            }],
+        }
+    }
+
+    #[test]
+    fn shortcuts_are_unique_and_parse() {
+        let menus = build(&context());
+        let mut seen: HashMap<String, (String, Action)> = HashMap::new();
+        for (path, entry) in leaves(&menus) {
+            let Entry::Item {
+                shortcut, action, ..
+            } = entry
+            else {
+                continue;
+            };
+            if shortcut.is_empty() {
+                continue;
+            }
+            assert!(Chord::parse(shortcut).is_some(), "{path}: {shortcut}");
+            if let Some((other, other_action)) = seen.get(*shortcut) {
+                // La stessa azione può comparire in due menu (es. Palette).
+                assert_eq!(other_action, action, "{shortcut}: {path} e {other}");
+            }
+            seen.insert((*shortcut).to_string(), (path, action.clone()));
+        }
+    }
+
+    #[test]
+    fn no_leftover_placeholders_from_the_qt_export() {
+        let menus = build(&context());
+        for (path, _) in leaves(&menus) {
+            for bad in ["PayPal", "About Qt", "Python", "No results", "  Replace"] {
+                if path.contains("Nuovo da modello") && bad == "Python" {
+                    continue;
+                }
+                assert!(!path.contains(bad), "{path}");
+            }
+        }
+    }
+
+    #[test]
+    fn context_menu_follows_the_language() {
+        let mut ctx = context();
+        let titles = |ctx: &Context| build(ctx).iter().map(|m| m.title).collect::<Vec<_>>();
+        assert!(titles(&ctx).contains(&"LaTeX"));
+        ctx.mode = HighlightMode::Markdown;
+        assert!(titles(&ctx).contains(&"Markdown"));
+        assert!(!titles(&ctx).contains(&"LaTeX"));
+        ctx.mode = HighlightMode::Plain;
+        assert!(!titles(&ctx).contains(&"Markdown"));
+    }
+
+    #[test]
+    fn checks_reflect_state() {
+        let mut ctx = context();
+        ctx.word_wrap = true;
+        let menus = build(&ctx);
+        let wrap = leaves(&menus)
+            .into_iter()
+            .find(|(path, _)| path.ends_with("A capo automatico"))
+            .unwrap();
+        assert!(matches!(
+            wrap.1,
+            Entry::Item {
+                check: Some(true),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn disabled_without_document() {
+        let mut ctx = context();
+        ctx.has_doc = false;
+        ctx.has_path = false;
+        let menus = build(&ctx);
+        let pressed = Chord::parse("Ctrl+S").unwrap();
+        assert_eq!(action_for(&menus, &pressed), None);
+        let pressed = Chord::parse("Ctrl+N").unwrap();
+        assert_eq!(action_for(&menus, &pressed), Some(Action::New));
+    }
+
+    #[test]
+    fn chord_parsing_and_matching() {
+        let zoom = Chord::parse("Ctrl++").unwrap();
+        assert_eq!(zoom.key, "+");
+        let mut pressed = Chord::parse("Ctrl+=").unwrap();
+        assert!(zoom.matches(&pressed));
+        pressed.shift = true;
+        assert!(zoom.matches(&pressed));
+        let f3 = Chord::parse("Shift+F3").unwrap();
+        assert!(f3.shift && f3.key == "f3");
+        assert!(Chord::parse("Hyper+X").is_none());
+        let menus = build(&context());
+        assert_eq!(
+            action_for(&menus, &Chord::parse("Ctrl+Shift+S").unwrap()),
+            Some(Action::SaveAll)
+        );
+    }
+
+    #[test]
+    fn every_language_has_a_label_and_only_one_is_checked() {
+        let menus = build(&context());
+        let checked = leaves(&menus)
+            .into_iter()
+            .filter(|(path, entry)| {
+                path.contains("Linguaggio")
+                    && matches!(
+                        entry,
+                        Entry::Item {
+                            check: Some(true),
+                            ..
+                        }
+                    )
+            })
+            .count();
+        assert_eq!(checked, 1);
+    }
+}

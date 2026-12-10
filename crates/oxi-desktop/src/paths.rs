@@ -5,8 +5,16 @@ use std::path::PathBuf;
 /// `OXIPAD_HOME` raccoglie configurazione, dati e plugin sotto un'unica
 /// directory (utile per test manuali e ambienti portatili).
 pub fn override_home() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(home) = TEST_HOME.lock().ok().and_then(|home| home.clone()) {
+        return Some(home);
+    }
     std::env::var_os("OXIPAD_HOME").map(PathBuf::from)
 }
+
+/// Home isolata per i test, senza toccare le variabili d'ambiente.
+#[cfg(test)]
+pub static TEST_HOME: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)

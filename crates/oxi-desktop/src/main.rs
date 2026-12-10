@@ -1,11 +1,7 @@
-//! MIRAGGIO desktop, U3: guscio iced con la menubar della 2.3.0.
+//! OxiPad desktop: guscio iced.
 //!
-//! La menubar non è trascritta a mano: `fixtures/ui/menubar.json` è esportato
-//! dalla `QMenuBar` reale da `tools/oracle/export_menubar.py`. Il guscio rende
-//! quel dato (ordine, etichette, scorciatoie, separatori, sottomenu) e collega
-//! un sottoinsieme di comandi a `oxi-ui-model`.
-//!
-//! Fuori da U3: rendering dell'editor, pannelli, dialoghi e azioni reali.
+//! La menubar è definita in [`menu`] (modello dichiarativo, ogni voce è
+//! un'azione reale); le operazioni sul testo sono in [`textops`].
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -39,22 +35,32 @@ use oxi_session::{Panels, UnsavedContent, WORKSPACE_SCHEMA, Workspace, Workspace
 use oxi_spreadsheet::Table;
 use oxi_synctex::{PdfToTex, SyncTex, TexToPdf};
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
-use serde::Deserialize;
 use settings::AppSettings;
 
 mod icons;
+mod menu;
+#[cfg(test)]
+mod menu_audit;
+mod menu_view;
 mod paths;
 mod settings;
+mod textops;
+mod toolbars;
+mod usage;
 use ::image as image_crate;
+use menu::{Action, Entry};
+use menu_view::{menu_overlay, menubar_view};
+use toolbars::{lang_toolbar_view, toolbar_view};
 
 const TITLE: &str = "OxiPad";
-const MENU_W: f32 = 96.0;
-const MENU_TOP: f32 = 34.0;
-const COL_W: f32 = 380.0;
-const ITEM_H: f32 = 30.0;
-const SEP_H: f32 = 11.0;
-const MENUBAR: &str = include_str!("../../../fixtures/ui/menubar.json");
-const ACTIONS: &str = include_str!("../../../fixtures/ui/actions.json");
+// Misure della menubar in stile Qt Fusion (NotePadPQ).
+const MENU_TOP: f32 = 26.0;
+const ITEM_H: f32 = 25.0;
+const SEP_H: f32 = 7.0;
+const NOTE_H: f32 = 21.0;
+const MENU_PAD: f32 = 3.0;
+const GOTO_INPUT: &str = "oxi-goto-input";
+const REPLACE_INPUT: &str = "oxi-replace-input";
 const PALETTE_INPUT: &str = "oxi-command-palette";
 const FIND_INPUT: &str = "oxi-find-input";
 const TERMINAL_INPUT: &str = "oxi-terminal-input";
@@ -100,50 +106,6 @@ fn chrome(state: &State) -> Chrome {
             text_dim: Color::from_rgb(0.55, 0.57, 0.60),
         }
     }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct Node {
-    #[serde(default)]
-    text: String,
-    #[serde(default)]
-    shortcut: String,
-    #[serde(default)]
-    separator: bool,
-    #[serde(default)]
-    checkable: bool,
-    #[serde(default)]
-    checked: bool,
-    #[serde(default = "yes")]
-    enabled: bool,
-    #[serde(default = "yes")]
-    visible: bool,
-    #[serde(default)]
-    items: Vec<Node>,
-}
-
-fn yes() -> bool {
-    true
-}
-
-#[derive(Debug, Deserialize)]
-struct Menubar {
-    menus: Vec<Node>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct ActionItem {
-    #[serde(default)]
-    text: String,
-    #[serde(default)]
-    palette_label: String,
-    #[serde(default)]
-    shortcut: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct ActionFile {
-    actions: Vec<ActionItem>,
 }
 
 #[derive(Debug, Clone)]
@@ -246,8 +208,30 @@ enum Msg {
     ToggleTop(usize),
     HoverTop(usize),
     OpenSub(Vec<usize>),
-    HoverItem { path: Vec<usize>, has_sub: bool },
-    Activate(String),
+    HoverItem {
+        path: Vec<usize>,
+        has_sub: bool,
+    },
+    Activate(Action),
+    BarLeave(usize),
+    ToolHover(u16),
+    ToolLeave(u16),
+    OpenPopup {
+        tool: usize,
+        x: f32,
+        y: f32,
+    },
+    FileDropped(PathBuf),
+    /// Ogni 2 s: orologio e consumo di risorse.
+    Tick,
+    ImagePicked(Option<(PathBuf, Option<PathBuf>)>),
+    GotoInput(String),
+    GotoSubmit,
+    GotoClose,
+    ReplaceInput(String),
+    ReplaceOne,
+    ReplaceAll,
+    InfoClose,
     CloseMenus,
     Tab(TabId),
     CloseTab(TabId),
@@ -255,7 +239,7 @@ enum Msg {
     Key(keyboard::Event),
     PaletteInput(String),
     PaletteSubmit,
-    PaletteRun(String),
+    PaletteRun(Action),
     PaletteClose,
     FindInput(String),
     FindStep(bool),
@@ -355,6 +339,20 @@ enum ResizeKind {
     Bottom,
 }
 
+/// Menu a tendina ancorato a un pulsante della barra LaTeX/Markdown.
+struct Popup {
+    items: Vec<Entry>,
+    x: f32,
+    y: f32,
+}
+
+/// Risultato di un comando plugin: testo che sostituisce la selezione o
+/// resoconto da mostrare (stato git, risposta HTTP, query, ...).
+enum PluginResult {
+    Replacement(String),
+    Output(String),
+}
+
 #[derive(Debug, Clone, Copy)]
 enum SettingKind {
     Theme,
@@ -367,17 +365,31 @@ enum SettingKind {
 }
 
 struct State {
-    menus: Vec<Node>,
+    /// Indice del menu aperto nella barra.
     open_top: Option<usize>,
+    /// Sottomenu aperti (indici nel menu aperto).
     open_path: Vec<usize>,
+    /// Voce evidenziata (percorso nel menu aperto).
     menu_hover: Option<Vec<usize>>,
+    bar_hover: Option<usize>,
+    /// Pulsante delle barre sotto il mouse.
+    tool_hover: Option<u16>,
+    /// Menu a tendina aperto da un pulsante della barra LaTeX/Markdown.
+    popup: Option<Popup>,
+    clock: String,
+    usage: Option<String>,
+    cpu_sample: Option<usage::CpuSample>,
+    goto_open: bool,
+    goto_query: String,
+    replace_open: bool,
+    replace_text: String,
+    info: Option<(String, String)>,
     status: String,
     model: Model,
     documents: HashMap<TabId, Editor>,
     doc_stats: HashMap<TabId, (u64, u64)>,
     icon_handles: HashMap<String, image::Handle>,
     icon_handles_plain: HashMap<String, image::Handle>,
-    actions: Vec<ActionItem>,
     palette_open: bool,
     palette_query: String,
     palette_selection: usize,
@@ -546,29 +558,47 @@ fn p2_bench_editor() -> Editor {
 
 impl State {
     fn new() -> (Self, Task<Msg>) {
-        let menubar: Menubar = serde_json::from_str(MENUBAR).expect("menubar fixture");
         let settings = AppSettings::load();
-        let initial_note = settings.note.clone();
         let workspace = if settings.restore_session() {
             Workspace::load_or_default(paths::session_path()).ok()
         } else {
             None
         };
+        let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+        Self::create(settings, workspace, paths, true)
+    }
+
+    /// Stato iniziale da impostazioni, sessione e file passati; separato da
+    /// [`State::new`] perché i test non leggano argomenti e sessione reali.
+    fn create(
+        settings: AppSettings,
+        workspace: Option<Workspace>,
+        paths: Vec<PathBuf>,
+        external_plugins: bool,
+    ) -> (Self, Task<Msg>) {
+        let initial_note = settings.note.clone();
         let panels = workspace
             .as_ref()
             .map_or_else(Panels::default, |w| w.panels);
         let mut state = Self {
-            menus: menubar.menus,
             open_top: None,
             open_path: Vec::new(),
             menu_hover: None,
+            bar_hover: None,
+            tool_hover: None,
+            popup: None,
+            clock: usage::clock_text(chrono::Local::now()),
+            usage: None,
+            cpu_sample: None,
+            goto_open: false,
+            goto_query: String::new(),
+            replace_open: false,
+            replace_text: String::new(),
+            info: None,
             status: "Ready".to_string(),
             model: Model::new(Options::default()),
             documents: HashMap::new(),
             doc_stats: HashMap::new(),
-            actions: serde_json::from_str::<ActionFile>(ACTIONS)
-                .expect("actions fixture")
-                .actions,
             palette_open: false,
             palette_query: String::new(),
             palette_selection: 0,
@@ -644,7 +674,6 @@ impl State {
                 })
                 .collect(),
         };
-        let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
         if paths.is_empty() {
             let mut restored = false;
             if let Some(workspace) = &workspace
@@ -702,7 +731,9 @@ impl State {
         state.refresh_outline();
         state.refresh_markdown();
         state.refresh_spreadsheet();
-        state.load_external_plugins();
+        if external_plugins {
+            state.load_external_plugins();
+        }
         if let Some(note) = initial_note {
             state.status = note;
         }
@@ -845,8 +876,40 @@ impl State {
         self.plugin_note = format!("Plugin esterni firmati: {loaded} in {}", dir.display());
     }
 
-    fn run_plugin(&mut self, plugin: &str, command: &str, text: &str) -> Result<String, String> {
-        let args = serde_json::json!({ "text": text });
+    /// Titolo e `takes_selection` del comando di un plugin.
+    fn plugin_command_info(&self, plugin: &str, command: &str) -> Option<(String, bool)> {
+        let manifest = self
+            .plugins
+            .find(plugin)
+            .map(|builtin| builtin.manifest())
+            .or_else(|| {
+                self.external_plugins
+                    .iter()
+                    .find(|entry| entry.manifest.id == plugin)
+                    .map(|entry| &entry.manifest)
+            })?;
+        manifest
+            .commands
+            .iter()
+            .find(|entry| entry.id == command)
+            .map(|entry| (entry.title.clone(), entry.takes_selection))
+    }
+
+    fn run_plugin(
+        &mut self,
+        plugin: &str,
+        command: &str,
+        text: &str,
+    ) -> Result<PluginResult, String> {
+        // Cartella di lavoro per i plugin che la usano (git): quella del
+        // documento attivo, altrimenti la radice del file browser.
+        let directory = active_path(self)
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| self.file_browser_root.clone());
+        let args = serde_json::json!({
+            "text": text,
+            "directory": directory.to_string_lossy(),
+        });
         let value = if let Some(builtin) = self.plugins.find(plugin) {
             builtin.call(command, &args)
         } else if let Some(external) = self
@@ -859,11 +922,14 @@ impl State {
             return Err(format!("plugin sconosciuto: {plugin}"));
         };
         let value = value.map_err(|error| error.to_string())?;
+        if let Some(replacement) = value.get("replacement").and_then(serde_json::Value::as_str) {
+            return Ok(PluginResult::Replacement(replacement.to_string()));
+        }
         value
-            .get("replacement")
+            .get("output")
             .and_then(serde_json::Value::as_str)
-            .map(str::to_string)
-            .ok_or_else(|| "il plugin non ha restituito `replacement`".to_string())
+            .map(|output| PluginResult::Output(output.to_string()))
+            .ok_or_else(|| "il plugin non ha restituito né `replacement` né `output`".to_string())
     }
 
     fn remember_clipboard(&mut self, text: &str) {
@@ -947,9 +1013,20 @@ impl State {
         command: &str,
         text: String,
     ) -> Result<String, String> {
-        let replacement = self.run_plugin(plugin, command, &text)?;
-        self.replace_active_selection(&replacement)?;
-        Ok(format!("{plugin}: {command} applicato"))
+        let title = self
+            .plugin_command_info(plugin, command)
+            .map_or_else(|| format!("{plugin}: {command}"), |(title, _)| title);
+        match self.run_plugin(plugin, command, &text)? {
+            PluginResult::Replacement(replacement) => {
+                self.replace_active_selection(&replacement)?;
+                Ok(format!("{title}: applicato"))
+            }
+            PluginResult::Output(output) => {
+                let summary = format!("{title}: completato");
+                self.info = Some((title, output));
+                Ok(summary)
+            }
+        }
     }
 
     fn refresh_markdown(&mut self) {
@@ -1330,6 +1407,9 @@ impl State {
         for event in events {
             match event {
                 Event::LoadRequested { tab, path } => {
+                    if path.is_file() {
+                        self.settings.push_recent(&path);
+                    }
                     let extension = path
                         .extension()
                         .and_then(OsStr::to_str)
@@ -1492,7 +1572,133 @@ impl State {
     }
 
     fn save_active(&mut self) {
+        if let Some(tab) = self.active() {
+            self.save_tab(tab);
+        }
+    }
+
+    /// Stato corrente come visto dal menu.
+    fn menu_context(&self) -> menu::Context {
+        let snapshot = self.model.snapshot();
+        let editor = self.active_editor();
+        let tabs = snapshot
+            .tabs
+            .iter()
+            .map(|tab| {
+                let title = match &tab.title {
+                    TabTitle::Untitled => "Senza nome".to_string(),
+                    TabTitle::Name(name) => name.clone(),
+                };
+                (tab.id, title, snapshot.active == Some(tab.id), tab.modified)
+            })
+            .collect();
+        let mut plugins: Vec<menu::PluginMenu> = self
+            .plugins
+            .plugins()
+            .map(|plugin| {
+                let manifest = plugin.manifest();
+                menu::PluginMenu {
+                    name: manifest.name.clone(),
+                    commands: manifest
+                        .commands
+                        .iter()
+                        .map(|c| (manifest.id.clone(), c.id.clone(), c.title.clone()))
+                        .collect(),
+                }
+            })
+            .collect();
+        plugins.extend(self.external_plugins.iter().map(|plugin| {
+            menu::PluginMenu {
+                name: format!("{} (WASM)", plugin.manifest.name),
+                commands: plugin
+                    .manifest
+                    .commands
+                    .iter()
+                    .map(|c| (plugin.manifest.id.clone(), c.id.clone(), c.title.clone()))
+                    .collect(),
+            }
+        }));
+        menu::Context {
+            has_doc: editor.is_some(),
+            has_path: active_path(self).is_some(),
+            has_selection: editor.is_some_and(|e| !e.selection().is_empty()),
+            read_only: editor.is_some_and(Editor::is_read_only),
+            mode: editor.map_or(HighlightMode::Plain, Editor::highlight_mode),
+            toolbar: self.settings.toolbar(),
+            lang_toolbar: self.settings.lang_toolbar(),
+            statusbar: self.settings.statusbar(),
+            line_numbers: self.settings.show_line_numbers(),
+            word_wrap: self.settings.word_wrap(),
+            minimap: self.settings.show_minimap(),
+            dark: self.settings.is_dark(),
+            left_open: self.panels.left_open,
+            left_tab: self.panels.left_tab,
+            bottom_open: self.panels.bottom_open,
+            bottom_tab: self.panels.bottom_tab,
+            build_engine: self.settings.build_engine(),
+            recent: self.settings.recent_files(),
+            tabs,
+            plugins,
+        }
+    }
+
+    fn menus(&self) -> Vec<menu::Menu> {
+        menu::build(&self.menu_context())
+    }
+
+    fn active_editor(&self) -> Option<&Editor> {
+        self.active().and_then(|tab| self.documents.get(&tab))
+    }
+
+    fn active_editor_mut(&mut self) -> Option<&mut Editor> {
+        let tab = self.active()?;
+        self.documents.get_mut(&tab)
+    }
+
+    /// Applica un [`textops::Edit`] calcolato sul documento attivo.
+    fn edit_with(&mut self, op: impl FnOnce(&str, (usize, usize)) -> Option<textops::Edit>) {
         let Some(tab) = self.active() else { return };
+        let Some(editor) = self.documents.get_mut(&tab) else {
+            return;
+        };
+        if editor.is_read_only() {
+            self.status = "Documento in sola lettura".to_string();
+            return;
+        }
+        let selection = editor.selection();
+        let sel = (selection.anchor.0 as usize, selection.head.0 as usize);
+        let Some(edit) = op(editor.text(), sel) else {
+            self.status = "Nessuna modifica".to_string();
+            return;
+        };
+        editor.set_selection(Selection {
+            anchor: ByteOffset(edit.start as u64),
+            head: ByteOffset(edit.end as u64),
+        });
+        if !editor.insert(&edit.text) {
+            self.status = "Modifica non applicata".to_string();
+            return;
+        }
+        editor.set_selection(Selection {
+            anchor: ByteOffset(edit.selection.0 as u64),
+            head: ByteOffset(edit.selection.1 as u64),
+        });
+        editor.ensure_cursor_visible();
+        self.doc_stats
+            .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+        self.model.apply(Command::SetModified {
+            tab,
+            modified: true,
+        });
+        if self.panels.left_open && self.panels.left_tab == 1 {
+            self.refresh_outline();
+        }
+        if self.panels.bottom_open && self.panels.bottom_tab == 2 {
+            self.refresh_markdown();
+        }
+    }
+
+    fn save_tab(&mut self, tab: TabId) {
         if self.readonly.contains(&tab) {
             self.status = "File in sola lettura: salvataggio rifiutato".to_string();
             return;
@@ -1548,7 +1754,7 @@ impl State {
             modified: false,
         });
         self.status = format!("Salvato {}", path.display());
-        self.close_menus();
+        self.settings.push_recent(&path);
     }
 
     fn undo_active(&mut self, redo: bool) {
@@ -1575,6 +1781,11 @@ impl State {
     }
 
     fn close_menus(&mut self) {
+        if self.open_top.is_some() || self.popup.is_some() {
+            self.set_editor_keyboard(true);
+        }
+        self.popup = None;
+        self.bar_hover = None;
         self.open_top = None;
         self.open_path.clear();
         self.menu_hover = None;
@@ -1635,9 +1846,14 @@ fn main() -> iced::Result {
                     iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
                         iced::mouse::Button::Left,
                     )) => Some(Msg::PointerRelease),
+                    // Trascinamento di file (o cartelle) sulla finestra.
+                    iced::Event::Window(iced::window::Event::FileDropped(path)) => {
+                        Some(Msg::FileDropped(path))
+                    }
                     _ => None,
                 }),
                 iced::window::resize_events().map(|(_id, size)| Msg::WindowResized(size)),
+                iced::time::every(Duration::from_secs(2)).map(|_| Msg::Tick),
             ])
         })
         .run()
@@ -1677,29 +1893,124 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             } else {
                 state.open_top = Some(index);
                 state.open_path.clear();
+                state.menu_hover = None;
+                state.set_editor_keyboard(false);
             }
         }
         Msg::HoverTop(index) => {
-            state.menu_hover = Some(vec![index]);
+            state.bar_hover = Some(index);
             if state.open_top.is_some() && state.open_top != Some(index) {
                 state.open_top = Some(index);
                 state.open_path.clear();
+                state.menu_hover = None;
+            }
+        }
+        // L'uscita dalla voce precedente può arrivare dopo l'entrata nella
+        // successiva: si cancella solo se riguarda ancora la voce evidenziata.
+        Msg::BarLeave(index) => {
+            if state.bar_hover == Some(index) {
+                state.bar_hover = None;
+            }
+        }
+        Msg::ToolHover(id) => state.tool_hover = Some(id),
+        Msg::ToolLeave(id) => {
+            if state.tool_hover == Some(id) {
+                state.tool_hover = None;
+            }
+        }
+        Msg::OpenPopup { tool, x, y } => {
+            state.close_menus();
+            if let Some(items) = toolbars::popup_items(state, tool) {
+                state.popup = Some(Popup { items, x, y });
+                state.menu_hover = None;
+                state.open_path.clear();
+                state.set_editor_keyboard(false);
+            }
+        }
+        Msg::ImagePicked(picked) => {
+            // Percorso relativo alla cartella del documento, come NotePadPQ.
+            if let Some((image, base)) = picked {
+                let shown = base
+                    .as_deref()
+                    .and_then(|base| image.strip_prefix(base).ok())
+                    .unwrap_or(&image)
+                    .to_string_lossy()
+                    .into_owned();
+                let figure = format!(
+                    "\\begin{{figure}}[htbp]\n    \\centering\n    \\includegraphics[width=0.8\\linewidth]{{{shown}}}\n    \\caption{{}}\n    \\label{{fig:}}\n\\end{{figure}}"
+                );
+                state.edit_with(|_, sel| {
+                    let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
+                    let end = a + figure.len();
+                    Some(textops::Edit {
+                        start: a,
+                        end: b,
+                        text: figure.clone(),
+                        selection: (end, end),
+                    })
+                });
+            }
+        }
+        Msg::Tick => {
+            state.clock = usage::clock_text(chrono::Local::now());
+            let (text, sample) = usage::sample(state.cpu_sample);
+            state.usage = text;
+            state.cpu_sample = sample;
+        }
+        Msg::FileDropped(path) => {
+            if path.is_dir() {
+                state.file_browser_root = path;
+                state.panels.left_open = true;
+                state.panels.left_tab = 0;
+                state.refresh_file_browser();
+            } else {
+                let events = state.model.apply(Command::OpenPaths(vec![path]));
+                state.handle_events(events);
             }
         }
         Msg::OpenSub(path) => {
+            state.menu_hover = Some(path.clone());
             state.open_path = path;
         }
         Msg::HoverItem { path, has_sub } => {
-            state.menu_hover = Some(path.clone());
             if state.open_top.is_some() {
-                if has_sub {
-                    state.open_path = path;
+                state.open_path = if has_sub {
+                    path.clone()
                 } else {
-                    state.open_path.clear();
-                }
+                    path[..path.len().saturating_sub(1)].to_vec()
+                };
+            }
+            state.menu_hover = Some(path);
+        }
+        Msg::Activate(action) => return run_action(state, action),
+        Msg::GotoInput(value) => state.goto_query = value,
+        Msg::GotoSubmit => {
+            let mut parts = state.goto_query.trim().split([':', ',', ' ']);
+            let line = parts.next().and_then(|p| p.parse::<usize>().ok());
+            let column = parts
+                .next()
+                .and_then(|p| p.parse::<usize>().ok())
+                .unwrap_or(1);
+            if let Some(line) = line
+                && let Some(editor) = state.active_editor_mut()
+            {
+                let at = textops::offset_of_line(editor.text(), line, column);
+                editor.set_selection(Selection::caret(ByteOffset(at as u64)));
+                editor.ensure_cursor_visible();
+                state.goto_open = false;
+                state.set_editor_keyboard(true);
+            } else {
+                state.status = "Numero di riga non valido (es. 120 oppure 120:5)".to_string();
             }
         }
-        Msg::Activate(label) => return run_action(state, &label),
+        Msg::GotoClose => {
+            state.goto_open = false;
+            state.set_editor_keyboard(true);
+        }
+        Msg::ReplaceInput(value) => state.replace_text = value,
+        Msg::ReplaceOne => replace_current(state),
+        Msg::ReplaceAll => replace_all(state),
+        Msg::InfoClose => state.info = None,
         Msg::CloseMenus => state.close_menus(),
         Msg::Tab(id) => {
             state.model.apply(Command::ActivateTab(id));
@@ -1755,100 +2066,34 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::Key(event) => {
             if let keyboard::Event::KeyPressed { key, modifiers, .. } = event {
-                let is_p =
-                    matches!(&key, keyboard::Key::Character(c) if c.eq_ignore_ascii_case("p"));
-                if matches!(&key, keyboard::Key::Named(Named::F6)) {
-                    return start_build(state);
-                }
-                if matches!(&key, keyboard::Key::Named(Named::F7)) {
-                    return start_build(state);
-                }
-                if modifiers.control() && modifiers.alt() && is_p {
-                    state.settings_open = true;
-                    return Task::none();
-                }
-                if modifiers.control()
-                    && modifiers.shift()
-                    && matches!(&key, keyboard::Key::Character(c) if c.eq_ignore_ascii_case("e"))
+                if state.open_top.is_some()
+                    && let Some(task) = menu_view::menu_key(state, &key)
                 {
-                    state.panels.left_open = true;
-                    state.panels.left_tab = 0;
+                    return task;
+                }
+                if matches!(&key, keyboard::Key::Named(Named::F10)) && state.open_top.is_none() {
+                    let first = state.menus()[0].items.iter().position(Entry::is_selectable);
+                    state.open_top = Some(0);
+                    state.open_path.clear();
+                    state.menu_hover = first.map(|i| vec![i]);
+                    state.set_editor_keyboard(false);
                     return Task::none();
                 }
-                if modifiers.control() && matches!(&key, keyboard::Key::Named(Named::Space)) {
-                    return start_lsp_completion(state);
+                if let Some(task) = dispatch_shortcut(state, &key, modifiers) {
+                    return task;
                 }
-                if matches!(&key, keyboard::Key::Named(Named::F1)) {
-                    return start_lsp_hover(state);
-                }
-                if matches!(&key, keyboard::Key::Named(Named::F12)) {
-                    state.panels.bottom_open = true;
-                    state.panels.bottom_tab = 2;
-                    state.refresh_markdown();
-                    return request_pdf_preview(state);
-                }
-                if modifiers.control()
-                    && modifiers.alt()
-                    && matches!(&key, keyboard::Key::Character(c) if c.eq_ignore_ascii_case("l"))
-                {
-                    cycle_highlight(state);
+                if state.popup.is_some() && matches!(key, keyboard::Key::Named(Named::Escape)) {
+                    state.close_menus();
                     return Task::none();
                 }
-                if modifiers.control()
-                    && matches!(&key, keyboard::Key::Character(c) if c.as_str() == "`")
-                {
-                    if modifiers.shift() {
-                        state.panels.bottom_open = true;
-                        state.panels.bottom_tab = 1;
-                    } else {
-                        state.panels.bottom_open = !state.panels.bottom_open;
-                        state.panels.bottom_tab = 0;
-                    }
+                if state.info.is_some() && matches!(key, keyboard::Key::Named(Named::Escape)) {
+                    state.info = None;
                     return Task::none();
                 }
-                if modifiers.control() && !modifiers.shift() {
-                    match &key {
-                        keyboard::Key::Named(Named::Tab) => {
-                            state.model.apply(Command::ActivateMru(1));
-                            return Task::none();
-                        }
-                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("n") => {
-                            let _ = run_action(state, "New");
-                            return Task::none();
-                        }
-                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("w") => {
-                            let _ = run_action(state, "Close");
-                            return Task::none();
-                        }
-                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("q") => {
-                            let _ = run_action(state, "Quit");
-                            return Task::none();
-                        }
-                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("s") => {
-                            let _ = run_action(state, "Save");
-                            return Task::none();
-                        }
-                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("o") => {
-                            return run_action(state, "Open...");
-                        }
-                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("f") => {
-                            state.find_open = true;
-                            state.find_query.clear();
-                            state.find_matches.clear();
-                            state.set_editor_keyboard(false);
-                            return operation::focus(FIND_INPUT);
-                        }
-                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("c") => {
-                            return state.copy_selection(false);
-                        }
-                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("x") => {
-                            return state.copy_selection(true);
-                        }
-                        keyboard::Key::Character(c) if c.eq_ignore_ascii_case("v") => {
-                            return iced::clipboard::read().map(Msg::Paste);
-                        }
-                        _ => {}
-                    }
+                if state.goto_open && matches!(key, keyboard::Key::Named(Named::Escape)) {
+                    state.goto_open = false;
+                    state.set_editor_keyboard(true);
+                    return Task::none();
                 }
                 if state.settings_open && matches!(key, keyboard::Key::Named(Named::Escape)) {
                     state.settings_open = false;
@@ -1900,23 +2145,6 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                         _ => {}
                     }
                 }
-                if modifiers.control()
-                    && modifiers.shift()
-                    && matches!(&key, keyboard::Key::Character(c) if c.eq_ignore_ascii_case("f"))
-                {
-                    state.panels.left_open = true;
-                    state.panels.left_tab = 3;
-                    state.set_editor_keyboard(false);
-                    return operation::focus(SEARCH_INPUT);
-                }
-                if modifiers.control() && modifiers.shift() && is_p {
-                    state.close_menus();
-                    state.palette_open = true;
-                    state.palette_query.clear();
-                    state.palette_selection = 0;
-                    state.set_editor_keyboard(false);
-                    return operation::focus(PALETTE_INPUT);
-                }
                 if state.palette_open {
                     match key {
                         keyboard::Key::Named(Named::Escape) => {
@@ -1924,12 +2152,13 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                             state.set_editor_keyboard(true);
                         }
                         keyboard::Key::Named(Named::Enter) => {
-                            if let Some(action) =
-                                filtered_actions(state).get(state.palette_selection)
+                            if let Some((_, action, _)) = filtered_actions(state)
+                                .get(state.palette_selection)
+                                .cloned()
                             {
-                                let text = action.text.clone();
                                 state.palette_open = false;
-                                let _ = run_action(state, &text);
+                                state.set_editor_keyboard(true);
+                                return run_action(state, action);
                             }
                         }
                         keyboard::Key::Named(Named::ArrowDown) => {
@@ -1958,15 +2187,19 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             if !state.palette_open {
                 return Task::none();
             }
-            if let Some(action) = filtered_actions(state).get(state.palette_selection) {
-                let label = action.text.clone();
+            if let Some((_, action, _)) = filtered_actions(state)
+                .get(state.palette_selection)
+                .cloned()
+            {
                 state.palette_open = false;
-                return run_action(state, &label);
+                state.set_editor_keyboard(true);
+                return run_action(state, action);
             }
         }
-        Msg::PaletteRun(label) => {
+        Msg::PaletteRun(action) => {
             state.palette_open = false;
-            return run_action(state, &label);
+            state.set_editor_keyboard(true);
+            return run_action(state, action);
         }
         Msg::PaletteClose => {
             state.palette_open = false;
@@ -2009,12 +2242,20 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.status = "Nessun documento attivo".to_string();
                 return Task::none();
             };
-            let Some(editor) = state.documents.get_mut(&tab) else {
+            if !state.documents.contains_key(&tab) {
                 state.status = "Nessun documento attivo".to_string();
+                return Task::none();
+            }
+            let takes_selection = state
+                .plugin_command_info(&plugin, &command)
+                .is_none_or(|(_, takes)| takes);
+            let Some(editor) = state.documents.get_mut(&tab) else {
                 return Task::none();
             };
             let selected = editor.selected_text().to_string();
-            let text = if selected.is_empty() {
+            let text = if !takes_selection {
+                String::new()
+            } else if selected.is_empty() {
                 let text = editor.text().to_string();
                 editor.set_selection(Selection {
                     anchor: oxi_editor::ByteOffset(0),
@@ -2024,7 +2265,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             } else {
                 selected
             };
-            if text.is_empty() {
+            if text.is_empty() && takes_selection {
                 state.status = "Selezione vuota".to_string();
                 return Task::none();
             }
@@ -2074,6 +2315,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                         .unwrap_or_default()
                         .to_string();
                     state.plugin_output = output.clone();
+                    state.info = Some(("Confronto con gli appunti".to_string(), output));
                     state.status = "Diff calcolato".to_string();
                 }
                 Err(error) => {
@@ -2164,7 +2406,20 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.settings.toggle_minimap();
                 }
             }
-            state.status = format!("Tema: {}", state.settings.theme_name());
+            state.apply_settings();
+            state.status = match kind {
+                SettingKind::Theme => format!("Tema: {}", state.settings.theme_name()),
+                SettingKind::LineNumbers => {
+                    on_off("Numeri di riga", state.settings.show_line_numbers())
+                }
+                SettingKind::Toolbar => on_off("Barra degli strumenti", state.settings.toolbar()),
+                SettingKind::Statusbar => on_off("Barra di stato", state.settings.statusbar()),
+                SettingKind::RestoreSession => {
+                    on_off("Ripristino sessione", state.settings.restore_session())
+                }
+                SettingKind::WordWrap => on_off("A capo automatico", state.settings.word_wrap()),
+                SettingKind::Minimap => on_off("Minimappa", state.settings.show_minimap()),
+            };
         }
         Msg::ToggleLeftPanel => {
             state.panels.left_open = !state.panels.left_open;
@@ -2805,7 +3060,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 return iced::window::close(id);
             }
             if quit {
-                std::process::exit(0);
+                return iced::exit();
             }
         }
         Msg::CancelWindowClose => {
@@ -2874,6 +3129,10 @@ fn split_search_filters(input: &str) -> Vec<String> {
         .map(|part| part.trim().to_string())
         .filter(|part| !part.is_empty())
         .collect()
+}
+
+fn on_off(label: &str, value: bool) -> String {
+    format!("{label}: {}", if value { "attivo" } else { "disattivo" })
 }
 
 fn cycle_highlight(state: &mut State) {
@@ -3322,10 +3581,14 @@ fn start_build(state: &mut State) -> Task<Msg> {
     }
     let engine = state.settings.build_engine();
     let use_pdflatex = engine == "pdflatex";
-    state.build_output = format!("$ {engine} -interaction=nonstopmode -halt-on-error {name}\n");
+    state.build_output =
+        format!("$ {engine} -synctex=1 -interaction=nonstopmode -halt-on-error {name}\n");
     Task::perform(
         async move {
+            // -synctex=1: senza, "SyncTeX: mostra nel PDF" e il clic sul PDF
+            // non hanno dati su cui lavorare.
             let pdflatex_args = vec![
+                "-synctex=1".to_string(),
                 "-interaction=nonstopmode".to_string(),
                 "-halt-on-error".to_string(),
                 name.clone(),
@@ -3336,6 +3599,7 @@ fn start_build(state: &mut State) -> Task<Msg> {
             }
             let latexmk_args = vec![
                 "-pdf".to_string(),
+                "-synctex=1".to_string(),
                 "-interaction=nonstopmode".to_string(),
                 "-halt-on-error".to_string(),
                 name,
@@ -3436,9 +3700,15 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
         main
     };
 
-    let mut base = column![menubar_view(state)].height(Length::Fill);
+    let c = chrome(state);
+    let mut base = column![menubar_view(state), toolbars::hairline(c)].height(Length::Fill);
     if state.settings.toolbar() {
         base = base.push(toolbar_view(state));
+        base = base.push(toolbars::hairline(c));
+    }
+    if let Some(bar) = lang_toolbar_view(state) {
+        base = base.push(bar);
+        base = base.push(toolbars::hairline(c));
     }
     base = base.push(main);
     if state.settings.statusbar() {
@@ -3446,11 +3716,14 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
 
     let mut root = stack![base];
-    if state.open_top.is_some() {
-        root = root.push(menu_overlay(state));
-    }
     if state.palette_open {
         root = root.push(palette_overlay(state));
+    }
+    if state.goto_open {
+        root = root.push(goto_overlay(state));
+    }
+    if state.info.is_some() {
+        root = root.push(info_overlay(state));
     }
     if state.settings_open {
         root = root.push(settings_overlay(state));
@@ -3478,6 +3751,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
     if state.find_open {
         root = root.push(find_overlay(state));
+    }
+    if state.open_top.is_some() || state.popup.is_some() {
+        root = root.push(menu_overlay(state));
     }
     root.into()
 }
@@ -4177,104 +4453,6 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
-fn menubar_view(state: &State) -> Element<'_, Msg> {
-    let tex = state.model.snapshot().tabs.iter().any(|tab| {
-        tab.path
-            .as_ref()
-            .is_some_and(|path| path.extension() == Some(OsStr::new("tex")))
-    });
-    let c = chrome(state);
-    let mut bar = row![].spacing(2).height(Length::Fixed(MENU_TOP));
-    for (index, menu) in state.menus.iter().enumerate() {
-        if !menu.visible && !(menu.text == "LaTeX" && tex) {
-            continue;
-        }
-        let active = state.open_top == Some(index);
-        let hovered = state.menu_hover.as_deref() == Some(&[index][..]);
-        let background = if active {
-            Background::Color(c.tab_active)
-        } else if hovered {
-            Background::Color(c.panel_alt)
-        } else {
-            Background::Color(c.bar)
-        };
-        let item = container(text(menu.text.clone()).size(14).color(c.text))
-            .width(Length::Fixed(MENU_W))
-            .center_x(Length::Fill)
-            .padding(Padding::from([6.0, 12.0]))
-            .style(move |_| container::Style {
-                background: Some(background),
-                border: if active || hovered {
-                    Border {
-                        color: if active { c.border } else { c.panel_alt },
-                        width: 1.0,
-                        radius: 5.0.into(),
-                    }
-                } else {
-                    Border::default()
-                },
-                ..Default::default()
-            });
-        bar = bar.push(
-            mouse_area(item)
-                .on_press(Msg::ToggleTop(index))
-                .on_enter(Msg::HoverTop(index)),
-        );
-    }
-    container(bar)
-        .width(Length::Fill)
-        .height(Length::Fixed(MENU_TOP))
-        .padding(Padding::from([0.0, 4.0]))
-        .style(move |_| container::Style {
-            background: Some(Background::Color(c.bar)),
-            border: Border {
-                color: c.border,
-                width: 1.0,
-                radius: 0.0.into(),
-            },
-            ..Default::default()
-        })
-        .into()
-}
-
-fn toolbar_view(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
-    let mut bar = row![].spacing(2).height(Length::Fixed(38.0));
-    for (menu, item, action) in [
-        ("File", "New", "New"),
-        ("File", "Open...", "Open..."),
-        ("File", "Save", "Save"),
-        ("Edit", "Undo", "Undo"),
-        ("Edit", "Redo", "Redo"),
-        ("Search", "Find...", "Find..."),
-    ] {
-        let key = format!("{menu}\x1f{item}");
-        let content: Element<'_, Msg> = if let Some(handle) = state.icon_set().get(&key) {
-            image(handle.clone())
-                .width(Length::Fixed(20.0))
-                .height(Length::Fixed(20.0))
-                .into()
-        } else {
-            text(item).size(12).into()
-        };
-        let button = container(content)
-            .padding(Padding::from([6.0, 8.0]))
-            .style(move |_| container::Style {
-                background: Some(Background::Color(c.panel_alt)),
-                ..Default::default()
-            });
-        bar = bar.push(mouse_area(button).on_press(Msg::Activate(action.to_string())));
-    }
-    container(bar)
-        .width(Length::Fill)
-        .padding(Padding::from([2.0, 6.0]))
-        .style(move |_| container::Style {
-            background: Some(Background::Color(c.bar)),
-            ..Default::default()
-        })
-        .into()
-}
-
 fn tabs_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let snapshot = state.model.snapshot();
@@ -4335,6 +4513,9 @@ fn active_name(state: &State) -> String {
 }
 
 async fn save_as_dialog(name: String) -> Option<PathBuf> {
+    #[cfg(test)]
+    return menu_audit::dialog_save(&name);
+    #[cfg(not(test))]
     rfd::AsyncFileDialog::new()
         .set_file_name(name)
         .save_file()
@@ -4343,6 +4524,9 @@ async fn save_as_dialog(name: String) -> Option<PathBuf> {
 }
 
 async fn save_markdown_dialog(name: String) -> Option<PathBuf> {
+    #[cfg(test)]
+    return menu_audit::dialog_save(&name);
+    #[cfg(not(test))]
     rfd::AsyncFileDialog::new()
         .add_filter("Markdown", &["md", "markdown"])
         .set_file_name(name)
@@ -4352,6 +4536,9 @@ async fn save_markdown_dialog(name: String) -> Option<PathBuf> {
 }
 
 async fn save_table_dialog(name: String) -> Option<PathBuf> {
+    #[cfg(test)]
+    return menu_audit::dialog_save(&name);
+    #[cfg(not(test))]
     rfd::AsyncFileDialog::new()
         .add_filter("CSV", &["csv"])
         .add_filter("TSV", &["tsv"])
@@ -4362,6 +4549,9 @@ async fn save_table_dialog(name: String) -> Option<PathBuf> {
 }
 
 async fn save_csv_dialog(name: String) -> Option<PathBuf> {
+    #[cfg(test)]
+    return menu_audit::dialog_save(&name);
+    #[cfg(not(test))]
     rfd::AsyncFileDialog::new()
         .add_filter("CSV", &["csv"])
         .set_file_name(name)
@@ -4374,118 +4564,557 @@ fn save_as_task(state: &State) -> Task<Msg> {
     Task::perform(save_as_dialog(active_name(state)), Msg::SaveAsPicked)
 }
 
-fn run_action(state: &mut State, label: &str) -> Task<Msg> {
-    match label {
-        "New" => {
+fn run_action(state: &mut State, action: Action) -> Task<Msg> {
+    state.close_menus();
+    match action {
+        Action::New => {
             state.model.apply(Command::NewUntitled);
             state.insert_empty_tab();
-            state.close_menus();
             state.status = "Nuovo documento".to_string();
         }
-        "Open..." => {
-            state.close_menus();
+        Action::NewFromTemplate(template) => {
+            state.model.apply(Command::NewUntitled);
+            state.insert_empty_tab();
+            if let Some(tab) = state.active()
+                && let Some(editor) = state.documents.get_mut(&tab)
+            {
+                let probe = PathBuf::from(format!("modello.{}", template.extension()));
+                editor.set_highlight_mode(HighlightMode::for_path(&probe));
+                editor.insert(template.body());
+                editor.set_selection(Selection::caret(ByteOffset(0)));
+                state
+                    .doc_stats
+                    .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+                state.model.apply(Command::SetModified {
+                    tab,
+                    modified: true,
+                });
+            }
+            state.refresh_outline();
+            state.status = "Nuovo documento da modello".to_string();
+        }
+        Action::Open => {
             state.status = "Scegli i file da aprire...".to_string();
             return Task::perform(open_dialog(), Msg::OpenPicked);
         }
-        "Save" => {
+        Action::OpenRecent(path) => {
+            if path.is_file() {
+                let events = state.model.apply(Command::OpenPaths(vec![path]));
+                state.handle_events(events);
+            } else {
+                state.status = format!("{}: file non trovato, rimosso dai recenti", path.display());
+                state.settings.remove_recent(&path);
+            }
+        }
+        Action::ClearRecent => {
+            state.settings.clear_recent();
+            state.status = "Elenco dei file recenti svuotato".to_string();
+        }
+        Action::Save => {
             if active_path(state).is_none() {
-                state.close_menus();
                 return save_as_task(state);
             }
             state.save_active();
         }
-        "Save As..." => {
-            if let Some(tab) = state.active()
-                && state.odt_sources.contains_key(&tab)
-            {
-                state.pending_odt_save = Some(tab);
-                state.close_menus();
-                return Task::none();
+        Action::SaveAs => {
+            if let Some(tab) = state.active() {
+                if state.odt_sources.contains_key(&tab) {
+                    state.pending_odt_save = Some(tab);
+                    return Task::none();
+                }
+                if state.spreadsheet_sources.contains_key(&tab) {
+                    state.pending_spreadsheet_save = Some(tab);
+                    return Task::none();
+                }
             }
-            if let Some(tab) = state.active()
-                && state.spreadsheet_sources.contains_key(&tab)
-            {
-                state.pending_spreadsheet_save = Some(tab);
-                state.close_menus();
-                return Task::none();
-            }
-            state.close_menus();
             return save_as_task(state);
         }
-        "Undo" => {
-            state.undo_active(false);
+        Action::SaveAll => {
+            let tabs: Vec<TabId> = state
+                .model
+                .snapshot()
+                .tabs
+                .iter()
+                .filter(|tab| tab.modified && tab.path.is_some())
+                .map(|tab| tab.id)
+                .collect();
+            for tab in &tabs {
+                state.save_tab(*tab);
+            }
+            let untitled = state
+                .model
+                .snapshot()
+                .tabs
+                .iter()
+                .filter(|tab| tab.modified && tab.path.is_none())
+                .count();
+            state.status = if untitled > 0 {
+                format!(
+                    "Salvati {} documenti; {untitled} senza nome da salvare con nome",
+                    tabs.len()
+                )
+            } else {
+                format!("Salvati {} documenti", tabs.len())
+            };
         }
-        "Redo" => {
-            state.undo_active(true);
+        Action::Reload => {
+            let Some(tab) = state.active() else {
+                return Task::none();
+            };
+            let Some(path) = active_path(state) else {
+                return Task::none();
+            };
+            match Editor::open(&path) {
+                Ok(mut editor) => {
+                    state.settings.apply(&mut editor);
+                    editor.set_keyboard_enabled(state.editor_keyboard);
+                    state
+                        .doc_stats
+                        .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+                    state.documents.insert(tab, editor);
+                    state.model.apply(Command::SetModified {
+                        tab,
+                        modified: false,
+                    });
+                    state.refresh_outline();
+                    state.refresh_markdown();
+                    state.status = format!("Ricaricato {}", path.display());
+                }
+                Err(error) => state.status = format!("{}: {error}", path.display()),
+            }
         }
-        "Close" => {
+        Action::Close => {
             if let Some(tab) = state.active() {
                 state.close(Command::CloseTab {
                     tab,
                     unsaved: UnsavedPolicy::Ask,
                 });
             }
-            state.close_menus();
         }
-        "Close Others" => {
+        Action::CloseOthers => {
             if let Some(keep) = state.active() {
                 state.close(Command::CloseOthers {
                     keep,
                     unsaved: UnsavedPolicy::Ask,
                 });
             }
-            state.close_menus();
         }
-        "Close All" => {
-            state.close(Command::CloseAll {
-                unsaved: UnsavedPolicy::Ask,
-            });
-            state.close_menus();
-        }
-        "Preferences..." => {
-            state.settings_open = true;
-            state.close_menus();
-        }
-        "File Browser" => {
-            state.panels.left_open = true;
-            state.panels.left_tab = 0;
-            state.close_menus();
-        }
-        "Build  Terminal Panel" => {
-            state.panels.bottom_open = !state.panels.bottom_open;
-            state.panels.bottom_tab = 0;
-            state.close_menus();
-        }
-        "Terminal" => {
-            state.panels.bottom_open = true;
-            state.panels.bottom_tab = 1;
-            state.close_menus();
-        }
-        "Show/Hide Preview" => {
-            state.panels.bottom_open = true;
-            state.panels.bottom_tab = 2;
-            state.refresh_markdown();
-            state.close_menus();
-            return request_pdf_preview(state);
-        }
-        "Quit" => {
+        Action::CloseAll => state.close(Command::CloseAll {
+            unsaved: UnsavedPolicy::Ask,
+        }),
+        Action::Quit => {
             if state.has_modified_documents() {
                 state.pending_quit = true;
                 state.pending_window_close = None;
             } else {
                 state.save_workspace();
-                std::process::exit(0);
+                return iced::exit();
             }
         }
-        _ => {
-            state.close_menus();
-            state.status = format!("Azione non ancora collegata: {label}");
+        Action::Undo => state.undo_active(false),
+        Action::Redo => state.undo_active(true),
+        Action::Cut => return state.copy_selection(true),
+        Action::Copy => return state.copy_selection(false),
+        Action::Paste => return iced::clipboard::read().map(Msg::Paste),
+        Action::SelectAll => {
+            if let Some(editor) = state.active_editor_mut() {
+                let len = editor.buffer().len_bytes();
+                editor.set_selection(Selection {
+                    anchor: ByteOffset(0),
+                    head: ByteOffset(len),
+                });
+            }
+        }
+        Action::Lines(op) => {
+            let tab_width = state.settings.tab_width();
+            state.edit_with(|text, sel| textops::line_op(text, sel, op, tab_width));
+        }
+        Action::Case(case) => {
+            state.edit_with(|text, sel| textops::change_case(text, sel, case));
+        }
+        Action::ToggleComment => {
+            let prefix = state
+                .active_editor()
+                .and_then(|editor| menu::comment_prefix(editor.highlight_mode()));
+            match prefix {
+                Some(prefix) => {
+                    state.edit_with(|text, sel| textops::toggle_comment(text, sel, prefix));
+                }
+                None => state.status = "Nessun commento di riga per questo linguaggio".to_string(),
+            }
+        }
+        Action::InsertDateTime => {
+            let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+            state.edit_with(|text, sel| Some(textops::wrap(text, sel, &now, "")));
+        }
+        Action::Wrap(before, after) => {
+            state.edit_with(|text, sel| Some(textops::wrap(text, sel, before, after)));
+        }
+        Action::Insert(inserted) => {
+            state.edit_with(|text, sel| Some(textops::insert(text, sel, inserted, None)));
+        }
+        Action::InsertCaret(inserted, at) => {
+            state.edit_with(|text, sel| Some(textops::insert(text, sel, inserted, Some(at))));
+        }
+        Action::Env(name, options) => {
+            state.edit_with(|text, sel| Some(textops::insert_env(text, sel, name, options)));
+        }
+        Action::MagicComment(line) => {
+            state.edit_with(|_, sel| Some(textops::insert_at_top(sel, line)));
+        }
+        Action::SurroundEnv(name) => {
+            // NotePadPQ `surround_selection`: senza selezione, la riga corrente.
+            state.edit_with(|text, sel| {
+                let (mut a, mut b) = (sel.0.min(sel.1), sel.0.max(sel.1));
+                if a == b {
+                    a = text[..a].rfind('\n').map_or(0, |i| i + 1);
+                    b = text[a..].find('\n').map_or(text.len(), |i| a + i);
+                }
+                let wrapped = oxi_latex::structure::wrap_with_environment(&text[a..b], name, "");
+                let end = a + wrapped.len();
+                Some(textops::Edit {
+                    start: a,
+                    end: b,
+                    text: wrapped,
+                    selection: (end, end),
+                })
+            });
+        }
+        Action::ToggleMath => {
+            let mut found = true;
+            state.edit_with(|text, sel| {
+                let (line, column) = textops::byte_to_char_position(text, sel.1);
+                let Some(edit) = oxi_latex::structure::toggle_math_delimiters(text, line, column)
+                else {
+                    found = false;
+                    return None;
+                };
+                let start =
+                    textops::char_position_to_byte(text, edit.start_line, edit.start_column);
+                let end = textops::char_position_to_byte(text, edit.end_line, edit.end_column);
+                let caret = (start + edit.replacement.len()).min(start + edit.replacement.len());
+                Some(textops::Edit {
+                    start,
+                    end,
+                    text: edit.replacement,
+                    selection: (caret, caret),
+                })
+            });
+            if !found {
+                state.status = "Nessun delimitatore matematico sotto il cursore.".to_string();
+            }
+        }
+        Action::PromoteSection | Action::DemoteSection => {
+            let delta = if action == Action::PromoteSection {
+                -1
+            } else {
+                1
+            };
+            let mut possible = true;
+            state.edit_with(|text, sel| {
+                let (line, _) = textops::byte_to_char_position(text, sel.1);
+                let edits = oxi_latex::structure::section_shift_edits(text, line, delta);
+                if edits.is_empty() {
+                    possible = false;
+                    return None;
+                }
+                // Tutte le modifiche in un solo passo di annullamento.
+                let spans: Vec<(usize, usize, String)> = edits
+                    .iter()
+                    .map(|e| {
+                        (
+                            textops::char_position_to_byte(text, e.line, e.start_column),
+                            textops::char_position_to_byte(text, e.line, e.end_column),
+                            e.replacement.clone(),
+                        )
+                    })
+                    .collect();
+                let first = spans.iter().map(|s| s.0).min()?;
+                let last = spans.iter().map(|s| s.1).max()?;
+                let mut sorted = spans.clone();
+                sorted.sort_by_key(|s| s.0);
+                let mut out = String::new();
+                let mut cursor = first;
+                let mut caret = first;
+                let last_edit = edits.last().map(|e| (e.line, e.start_column));
+                for (start, end, replacement) in &sorted {
+                    out.push_str(&text[cursor..*start]);
+                    if last_edit.map(|(l, c)| textops::char_position_to_byte(text, l, c))
+                        == Some(*start)
+                    {
+                        caret = first + out.len();
+                    }
+                    out.push_str(replacement);
+                    cursor = *end;
+                }
+                out.push_str(&text[cursor..last]);
+                Some(textops::Edit {
+                    start: first,
+                    end: last,
+                    text: out,
+                    selection: (caret, caret),
+                })
+            });
+            if !possible {
+                state.status = "Impossibile spostare la sezione.".to_string();
+            }
+        }
+        Action::RefLabel(next) => {
+            let mut any = true;
+            state.edit_with(|text, sel| {
+                let edit = textops::ref_to_label(text, sel, next);
+                any = edit.is_some();
+                edit
+            });
+            if !any {
+                state.status = "Nessuna \\label nel documento".to_string();
+            }
+        }
+        Action::InsertImage => {
+            return Task::perform(image_dialog(active_path(state)), Msg::ImagePicked);
+        }
+        Action::BibFormat | Action::BibSort(_) => {
+            let mut changed = true;
+            state.edit_with(|text, _| {
+                let result = match action {
+                    Action::BibSort(by) => oxi_bibtex::format::sort_bibtex(text, by),
+                    _ => oxi_bibtex::format::format_bibtex(text, "  ", true, true),
+                };
+                changed = result != text;
+                changed.then_some(textops::Edit {
+                    start: 0,
+                    end: text.len(),
+                    text: result,
+                    selection: (0, 0),
+                })
+            });
+            state.status = match (action, changed) {
+                (_, false) => "Il file BibTeX non necessita di modifiche.".to_string(),
+                (Action::BibSort(_), true) => "File BibTeX ordinato.".to_string(),
+                _ => "File BibTeX formattato.".to_string(),
+            };
+        }
+        Action::BibDuplicates => {
+            if let Some(editor) = state.active_editor() {
+                let duplicates = oxi_bibtex::format::find_duplicate_keys(editor.text());
+                state.info = Some((
+                    "Chiavi BibTeX duplicate".to_string(),
+                    if duplicates.is_empty() {
+                        "Nessuna chiave duplicata.".to_string()
+                    } else {
+                        duplicates
+                            .iter()
+                            .map(|(key, count)| format!("{key}: {count} volte"))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    },
+                ));
+            }
+        }
+        Action::CopyPath | Action::CopyName => {
+            if let Some(path) = active_path(state) {
+                let value = if action == Action::CopyPath {
+                    path.display().to_string()
+                } else {
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                };
+                state.remember_clipboard(&value);
+                state.status = format!("Copiato: {value}");
+                return iced::clipboard::write(value);
+            }
+        }
+        Action::ClipboardHistory => {
+            state.panels.bottom_open = true;
+            state.panels.bottom_tab = 3;
+        }
+        Action::Preferences => state.settings_open = true,
+        Action::Find | Action::Replace => {
+            let selected = state
+                .active_editor()
+                .map(|editor| editor.selected_text().to_string())
+                .filter(|text| !text.is_empty() && !text.contains('\n'));
+            state.find_open = true;
+            state.replace_open = action == Action::Replace;
+            if let Some(selected) = selected {
+                state.find_query = selected;
+            }
+            refresh_find(state);
+            state.set_editor_keyboard(false);
+            return operation::focus(FIND_INPUT);
+        }
+        Action::FindNext | Action::FindPrevious => {
+            if state.find_query.is_empty() {
+                return run_action(state, Action::Find);
+            }
+            if state.find_matches.is_empty() {
+                refresh_find_from_cursor(state, action == Action::FindNext);
+            }
+            if state.find_matches.is_empty() {
+                state.status = format!("«{}» non trovato", state.find_query);
+            } else {
+                find_step(state, action == Action::FindNext);
+            }
+        }
+        Action::FindInFiles | Action::ReplaceInFiles => {
+            state.panels.left_open = true;
+            state.panels.left_tab = 3;
+            state.search_replace_open = action == Action::ReplaceInFiles;
+            state.set_editor_keyboard(false);
+            return operation::focus(SEARCH_INPUT);
+        }
+        Action::GotoLine => {
+            state.goto_open = true;
+            state.goto_query.clear();
+            state.set_editor_keyboard(false);
+            return operation::focus(GOTO_INPUT);
+        }
+        Action::Palette => {
+            state.palette_open = true;
+            state.palette_query.clear();
+            state.palette_selection = 0;
+            state.set_editor_keyboard(false);
+            return operation::focus(PALETTE_INPUT);
+        }
+        Action::ToggleToolbar => return update(state, Msg::SettingToggle(SettingKind::Toolbar)),
+        Action::ToggleLangToolbar => {
+            state.settings.toggle_lang_toolbar();
+            state.status = on_off("Barra LaTeX/Markdown", state.settings.lang_toolbar());
+        }
+        Action::ToggleStatusbar => {
+            return update(state, Msg::SettingToggle(SettingKind::Statusbar));
+        }
+        Action::ToggleLineNumbers => {
+            return update(state, Msg::SettingToggle(SettingKind::LineNumbers));
+        }
+        Action::ToggleWordWrap => return update(state, Msg::SettingToggle(SettingKind::WordWrap)),
+        Action::ToggleMinimap => return update(state, Msg::SettingToggle(SettingKind::Minimap)),
+        Action::ToggleTheme => return update(state, Msg::SettingToggle(SettingKind::Theme)),
+        Action::ZoomIn | Action::ZoomOut | Action::ZoomReset => {
+            let size = state.settings.font_size();
+            match action {
+                Action::ZoomIn => state.settings.set_font_size(size + 1),
+                Action::ZoomOut => state.settings.set_font_size(size - 1),
+                _ => state.settings.reset_font_size(),
+            };
+            state.apply_settings();
+            state.status = format!("Dimensione carattere: {}", state.settings.font_size());
+        }
+        Action::ToggleLeftPanel => return update(state, Msg::ToggleLeftPanel),
+        Action::LeftPanel(index) => return update(state, Msg::LeftTab(index)),
+        Action::ToggleBottomPanel => return update(state, Msg::ToggleBottomPanel),
+        Action::BottomPanel(index) => return update(state, Msg::BottomTab(index)),
+        Action::SetLanguage(mode) => {
+            if let Some(editor) = state.active_editor_mut() {
+                editor.set_highlight_mode(mode);
+                state.status = format!("Linguaggio: {}", menu::language_label(mode));
+                state.refresh_outline();
+            }
+        }
+        Action::NextLanguage => cycle_highlight(state),
+        Action::ToggleReadOnly => {
+            if let Some(editor) = state.active_editor_mut() {
+                let value = !editor.is_read_only();
+                editor.set_read_only(value);
+                state.status = if value {
+                    "Documento in sola lettura".to_string()
+                } else {
+                    "Documento modificabile".to_string()
+                };
+            }
+        }
+        Action::WordCount => {
+            if let Some(editor) = state.active_editor() {
+                let selected = editor.selected_text();
+                let (scope, source) = if selected.is_empty() {
+                    ("Documento", editor.text())
+                } else {
+                    ("Selezione", selected)
+                };
+                let (words, chars, lines) = textops::word_count(source);
+                let no_spaces = source.chars().filter(|c| !c.is_whitespace()).count();
+                state.info = Some((
+                    "Conteggio parole".to_string(),
+                    format!(
+                        "{scope}\n\nParole: {words}\nCaratteri: {chars}\nCaratteri (senza spazi): {no_spaces}\nRighe: {lines}"
+                    ),
+                ));
+            }
+        }
+        Action::Build => return start_build(state),
+        Action::BuildEngine(engine) => {
+            return update(state, Msg::BuildEngine(engine.to_string()));
+        }
+        Action::Preview => {
+            state.panels.bottom_open = true;
+            state.panels.bottom_tab = 2;
+            state.refresh_markdown();
+            return request_pdf_preview(state);
+        }
+        Action::SyncTexForward => return sync_tex_forward(state),
+        Action::LspDiagnostics => return start_lsp(state),
+        Action::LspComplete => return start_lsp_completion(state),
+        Action::LspHover => return start_lsp_hover(state),
+        Action::Plugin(plugin, command) => return update(state, Msg::RunPlugin(plugin, command)),
+        Action::ActivateTab(tab) => return update(state, Msg::Tab(tab)),
+        Action::NextTab => {
+            state.model.apply(Command::ActivateMru(1));
+            if let Some(tab) = state.active() {
+                return update(state, Msg::Tab(tab));
+            }
+        }
+        Action::Shortcuts => {
+            let menus = state.menus();
+            let mut body = String::new();
+            for (path, entry) in menu::leaves(&menus) {
+                if let Entry::Item { shortcut, .. } = entry
+                    && !shortcut.is_empty()
+                {
+                    body.push_str(&format!("{shortcut:<18} {path}\n"));
+                }
+            }
+            body.push_str("\nCon un menu aperto: ↑ ↓ per scegliere, → ← per sottomenu e menu vicini, Invio per eseguire, Esc per chiudere. F10 apre la barra dei menu.");
+            state.info = Some(("Scorciatoie da tastiera".to_string(), body));
+        }
+        Action::About => {
+            state.info = Some((
+                "Informazioni su OxiPad".to_string(),
+                format!(
+                    "OxiPad {}\n\nEditor di testo e LaTeX scritto in Rust (iced).\nLicenza Apache-2.0.",
+                    env!("CARGO_PKG_VERSION")
+                ),
+            ));
         }
     }
     Task::none()
 }
 
+async fn image_dialog(document: Option<PathBuf>) -> Option<(PathBuf, Option<PathBuf>)> {
+    let base = document.and_then(|path| path.parent().map(Path::to_path_buf));
+    #[cfg(test)]
+    return menu_audit::dialog_open()
+        .into_iter()
+        .next()
+        .map(|image| (image, base));
+    #[cfg(not(test))]
+    {
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .add_filter("Immagini", &["png", "jpg", "jpeg", "pdf", "eps", "svg"]);
+        if let Some(base) = &base {
+            dialog = dialog.set_directory(base);
+        }
+        dialog
+            .pick_file()
+            .await
+            .map(|handle| (handle.path().to_path_buf(), base))
+    }
+}
+
 async fn open_dialog() -> Vec<PathBuf> {
+    #[cfg(test)]
+    return menu_audit::dialog_open();
+    #[cfg(not(test))]
     rfd::AsyncFileDialog::new()
         .pick_files()
         .await
@@ -4546,34 +5175,56 @@ fn find_step(state: &mut State, forward: bool) {
 }
 
 fn find_overlay(state: &State) -> Element<'_, Msg> {
-    let count = if state.find_matches.is_empty() {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let count = if state.find_query.is_empty() {
+        String::new()
+    } else if state.find_matches.is_empty() {
         "nessun risultato".to_string()
     } else {
         format!("{} di {}", state.find_index + 1, state.find_matches.len())
     };
-    let input = text_input("Cerca nel file...", &state.find_query)
+    let input = text_input("Trova nel documento…", &state.find_query)
         .id(FIND_INPUT)
         .on_input(Msg::FindInput)
         .on_submit(Msg::FindStep(true))
         .padding(Padding::from([6.0, 10.0]));
-    let panel = container(
-        column![
-            row![input, text(count).size(11)].spacing(8),
-            row![text("Invio: successiva  ·  Shift+Invio: precedente  ·  Esc: chiudi").size(10),],
+    let mut body = column![
+        row![
+            input,
+            text(count).size(11).color(c.text_dim),
+            settings_button(c, "↑", Msg::FindStep(false)),
+            settings_button(c, "↓", Msg::FindStep(true)),
         ]
-        .spacing(6),
-    )
-    .width(Length::Fixed(560.0))
-    .padding(Padding::from(10))
-    .style(|_| container::Style {
-        background: Some(Background::Color(Color::from_rgb(0.10, 0.12, 0.15))),
-        border: Border {
-            color: Color::from_rgb(0.30, 0.32, 0.36),
-            width: 1.0,
-            radius: 4.0.into(),
-        },
-        ..Default::default()
-    });
+        .spacing(6)
+        .align_y(iced::alignment::Vertical::Center),
+    ]
+    .spacing(6);
+    if state.replace_open {
+        let replace = text_input("Sostituisci con…", &state.replace_text)
+            .id(REPLACE_INPUT)
+            .on_input(Msg::ReplaceInput)
+            .on_submit(Msg::ReplaceOne)
+            .padding(Padding::from([6.0, 10.0]));
+        body = body.push(
+            row![
+                replace,
+                settings_button(c, "Sostituisci", Msg::ReplaceOne),
+                settings_button(c, "Tutti", Msg::ReplaceAll),
+            ]
+            .spacing(6)
+            .align_y(iced::alignment::Vertical::Center),
+        );
+    }
+    body = body.push(
+        text("Invio: successiva  ·  Shift+Invio / Shift+F3: precedente  ·  Esc: chiudi")
+            .size(10)
+            .color(c.text_dim),
+    );
+    let panel = container(body)
+        .width(Length::Fixed(600.0))
+        .padding(Padding::from(10))
+        .style(move |_| overlay_style(c, dark));
     mouse_area(
         container(panel)
             .width(Length::Fill)
@@ -5012,29 +5663,60 @@ fn confirm_overlay() -> Element<'static, Msg> {
         .into()
 }
 
-fn filtered_actions(state: &State) -> Vec<&ActionItem> {
+/// Voci della palette: `(percorso, azione, scorciatoia)`. Solo voci attive;
+/// il filtro richiede tutte le parole della ricerca, in qualsiasi ordine.
+fn filtered_actions(state: &State) -> Vec<(String, Action, &'static str)> {
     let query = state.palette_query.to_lowercase();
-    state
-        .actions
-        .iter()
-        .filter(|action| query.is_empty() || action.palette_label.to_lowercase().contains(&query))
-        .take(40)
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let menus = state.menus();
+    menu::leaves(&menus)
+        .into_iter()
+        .filter_map(|(path, entry)| match entry {
+            Entry::Item {
+                action,
+                shortcut,
+                enabled: true,
+                ..
+            } => {
+                let haystack = path.to_lowercase();
+                words
+                    .iter()
+                    .all(|word| haystack.contains(word))
+                    .then(|| (path, action.clone(), *shortcut))
+            }
+            _ => None,
+        })
+        .take(60)
         .collect()
 }
 
 fn palette_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let entries = filtered_actions(state);
     let mut list = column![].spacing(1);
-    for (index, action) in filtered_actions(state).iter().take(12).enumerate() {
+    for (index, (path, action, shortcut)) in entries.iter().take(14).enumerate() {
         let selected = index == state.palette_selection;
         let background = if selected {
-            Color::from_rgb(0.20, 0.32, 0.48)
+            if dark {
+                Color::from_rgb(0.20, 0.42, 0.78)
+            } else {
+                Color::from_rgb(0.80, 0.87, 0.98)
+            }
         } else {
-            Color::from_rgb(0.14, 0.16, 0.20)
+            Color::TRANSPARENT
+        };
+        let fg = if selected && dark {
+            Color::WHITE
+        } else {
+            c.text
         };
         let row = row![
-            text(action.text.clone()).size(13),
+            text(path.clone()).size(13).color(fg),
             Space::new().width(Length::Fill),
-            text(action.shortcut.clone()).size(11),
+            text(*shortcut)
+                .size(12)
+                .color(if selected && dark { fg } else { c.text_dim }),
         ]
         .align_y(iced::alignment::Vertical::Center);
         let item = container(row)
@@ -5042,36 +5724,418 @@ fn palette_overlay(state: &State) -> Element<'_, Msg> {
             .padding(Padding::from([5.0, 10.0]))
             .style(move |_| container::Style {
                 background: Some(Background::Color(background)),
+                border: Border {
+                    radius: 4.0.into(),
+                    ..Default::default()
+                },
                 ..Default::default()
             });
-        list = list.push(mouse_area(item).on_press(Msg::PaletteRun(action.text.clone())));
+        list = list.push(mouse_area(item).on_press(Msg::PaletteRun(action.clone())));
     }
-    let input = text_input("Cerca un comando...", &state.palette_query)
-        .id(PALETTE_INPUT)
-        .on_input(Msg::PaletteInput)
-        .on_submit(Msg::PaletteSubmit)
-        .padding(Padding::from([6.0, 10.0]));
+    if entries.is_empty() {
+        list = list.push(
+            container(text("Nessun comando").size(12).color(c.text_dim))
+                .padding(Padding::from([5.0, 10.0])),
+        );
+    }
+    let input = text_input(
+        "Cerca un comando… (es. «ordina», «salva tutto»)",
+        &state.palette_query,
+    )
+    .id(PALETTE_INPUT)
+    .on_input(Msg::PaletteInput)
+    .on_submit(Msg::PaletteSubmit)
+    .padding(Padding::from([6.0, 10.0]));
     let panel = container(column![input, list].spacing(6))
-        .width(Length::Fixed(620.0))
-        .padding(Padding::from(10))
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgb(0.10, 0.12, 0.15))),
-            border: Border {
-                color: Color::from_rgb(0.30, 0.32, 0.36),
-                width: 1.0,
-                radius: 4.0.into(),
-            },
-            ..Default::default()
-        });
+        .width(Length::Fixed(640.0))
+        .padding(Padding::from(8))
+        .style(move |_| overlay_style(c, dark));
     mouse_area(
         container(panel)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Top)
-            .padding(Padding::from([80.0, 0.0])),
+            .padding(Padding::from([60.0, 0.0])),
     )
     .on_press(Msg::PaletteClose)
+    .into()
+}
+
+/// Stile comune dei pannelli sovrapposti (palette, trova, vai a riga).
+/// Niente `Shadow`: con tiny-skia viene disegnata sopra il contenuto.
+fn overlay_style(c: Chrome, dark: bool) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(if dark {
+            c.panel_alt
+        } else {
+            Color::WHITE
+        })),
+        border: Border {
+            color: c.border,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+fn goto_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let total = state.active_editor().map_or(0, Editor::line_count);
+    let input = text_input(
+        &format!("Riga (1–{total}), opzionale :colonna"),
+        &state.goto_query,
+    )
+    .id(GOTO_INPUT)
+    .on_input(Msg::GotoInput)
+    .on_submit(Msg::GotoSubmit)
+    .padding(Padding::from([6.0, 10.0]));
+    let panel = container(
+        column![
+            text("Vai alla riga").size(13).color(c.text),
+            input,
+            text("Invio: vai  ·  Esc: chiudi")
+                .size(11)
+                .color(c.text_dim),
+        ]
+        .spacing(6),
+    )
+    .width(Length::Fixed(380.0))
+    .padding(Padding::from(10))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Top)
+            .padding(Padding::from([60.0, 0.0])),
+    )
+    .on_press(Msg::GotoClose)
+    .into()
+}
+
+fn info_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some((title, body)) = &state.info else {
+        return Space::new().into();
+    };
+    let panel = container(
+        column![
+            row![
+                text(title.clone()).size(15).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::InfoClose),
+            ]
+            .align_y(iced::alignment::Vertical::Center),
+            scrollable(
+                text(body.clone())
+                    .size(12)
+                    .font(Font::MONOSPACE)
+                    .color(c.text)
+            )
+            .height(Length::Shrink),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(720.0))
+    .max_height(state.window_size.1 - 120.0)
+    .padding(Padding::from(16))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(Msg::InfoClose)
+    .into()
+}
+
+/// Tasto premuto in forma di [`menu::Chord`]; `None` per i tasti che non
+/// possono essere scorciatoie (lettere senza modificatori, frecce sinistra/
+/// destra, ...).
+fn pressed_chord(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<menu::Chord> {
+    let name = match key {
+        keyboard::Key::Character(c) => c.to_lowercase(),
+        keyboard::Key::Named(named) => match named {
+            Named::F1 => "f1".into(),
+            Named::F2 => "f2".into(),
+            Named::F3 => "f3".into(),
+            Named::F4 => "f4".into(),
+            Named::F5 => "f5".into(),
+            Named::F6 => "f6".into(),
+            Named::F7 => "f7".into(),
+            Named::F8 => "f8".into(),
+            Named::F9 => "f9".into(),
+            Named::F11 => "f11".into(),
+            Named::F12 => "f12".into(),
+            Named::ArrowUp => "up".into(),
+            Named::ArrowDown => "down".into(),
+            Named::Tab => "tab".into(),
+            Named::Space => "space".into(),
+            _ => return None,
+        },
+        keyboard::Key::Unidentified => return None,
+    };
+    let pressed = menu::Chord {
+        ctrl: modifiers.control(),
+        shift: modifiers.shift(),
+        alt: modifiers.alt(),
+        key: name,
+    };
+    // Le scorciatoie hanno sempre un modificatore o sono tasti funzione:
+    // la digitazione normale non arriva mai qui.
+    let function_key = pressed.key.starts_with('f') && pressed.key.len() > 1;
+    (pressed.ctrl || pressed.alt || function_key).then_some(pressed)
+}
+
+/// Esegue la voce di menu associata al tasto, se c'è.
+fn dispatch_shortcut(
+    state: &mut State,
+    key: &keyboard::Key,
+    modifiers: keyboard::Modifiers,
+) -> Option<Task<Msg>> {
+    let pressed = pressed_chord(key, modifiers)?;
+    let menus = state.menus();
+    // F6 resta un alias storico di Compila (F7).
+    let action = menu::action_for(&menus, &pressed).or_else(|| {
+        (pressed.key == "f6" && !pressed.ctrl && !pressed.shift && !pressed.alt)
+            .then_some(Action::Build)
+    })?;
+    if action.editor_native() || (action.needs_editor_focus() && !state.editor_keyboard) {
+        return None;
+    }
+    Some(run_action(state, action))
+}
+
+/// Ricalcola le occorrenze e posiziona l'indice in modo che il passo
+/// successivo (`forward`) o precedente parta dal cursore: F3 va alla prima
+/// occorrenza dopo il cursore, Shift+F3 all'ultima prima.
+fn refresh_find_from_cursor(state: &mut State, forward: bool) {
+    let Some(editor) = state.active_editor() else {
+        return;
+    };
+    let cursor = editor.cursor().0;
+    let text = editor.text();
+    if state.find_query.is_empty() {
+        return;
+    }
+    let matches: Vec<(u64, u64)> = text
+        .match_indices(&state.find_query)
+        .map(|(start, value)| (start as u64, (start + value.len()) as u64))
+        .collect();
+    let count = matches.len().max(1);
+    let next = matches
+        .iter()
+        .position(|(start, _)| *start >= cursor)
+        .unwrap_or(matches.len());
+    state.find_matches = matches;
+    state.find_index = if forward {
+        (next + count - 1) % count
+    } else {
+        next % count
+    };
+}
+
+fn replace_current(state: &mut State) {
+    if state.find_matches.is_empty() {
+        state.status = "Nessuna occorrenza da sostituire".to_string();
+        return;
+    }
+    let (start, end) = state.find_matches[state.find_index];
+    let replacement = state.replace_text.clone();
+    state.edit_with(|_, _| {
+        Some(textops::Edit {
+            start: start as usize,
+            end: end as usize,
+            text: replacement.clone(),
+            selection: (
+                start as usize + replacement.len(),
+                start as usize + replacement.len(),
+            ),
+        })
+    });
+    refresh_find_from_cursor(state, true);
+    if !state.find_matches.is_empty() {
+        find_step(state, true);
+    }
+}
+
+fn replace_all(state: &mut State) {
+    if state.find_query.is_empty() {
+        return;
+    }
+    let query = state.find_query.clone();
+    let replacement = state.replace_text.clone();
+    let mut count = 0;
+    state.edit_with(|text, _| {
+        count = text.matches(&query).count();
+        (count > 0).then(|| textops::Edit {
+            start: 0,
+            end: text.len(),
+            text: text.replace(&query, &replacement),
+            selection: (0, 0),
+        })
+    });
+    state.find_matches.clear();
+    state.status = format!("{count} sostituzioni");
+}
+
+/// Barra di scorrimento verticale dell'editor: clic sulla traccia per
+/// saltare, trascinamento del cursore, rotella. Scorre con
+/// `EditorMsg::Scroll`, come la rotella del mouse.
+struct ScrollbarProgram {
+    /// Righe visuali totali, visibili e prima visibile.
+    total: f32,
+    visible: f32,
+    top: f32,
+    track: Color,
+    thumb: Color,
+    thumb_active: Color,
+}
+
+impl ScrollbarProgram {
+    fn thumb(&self, height: f32) -> (f32, f32) {
+        if self.total <= self.visible || self.total <= 0.0 {
+            return (0.0, height);
+        }
+        let size = (height * self.visible / self.total).clamp(24.0_f32.min(height), height);
+        let range = (self.total - self.visible).max(1.0);
+        let y = (height - size) * (self.top / range).clamp(0.0, 1.0);
+        (y, size)
+    }
+
+    /// Prima riga per il cursore della barra con il bordo superiore in `y`.
+    fn top_for(&self, y: f32, height: f32) -> f32 {
+        let (_, size) = self.thumb(height);
+        let span = (height - size).max(1.0);
+        ((y / span).clamp(0.0, 1.0) * (self.total - self.visible).max(0.0)).round()
+    }
+
+    fn scroll_to(&self, top: f32) -> Option<canvas::Action<Msg>> {
+        let delta = top - self.top;
+        (delta.abs() >= 1.0).then(|| {
+            canvas::Action::publish(Msg::Editor(EditorMsg::Scroll { lines: delta })).and_capture()
+        })
+    }
+}
+
+impl canvas::Program<Msg> for ScrollbarProgram {
+    /// Distanza tra il puntatore e il bordo del cursore durante il trascinamento.
+    type State = Option<f32>;
+
+    fn update(
+        &self,
+        grab: &mut Self::State,
+        event: &iced::Event,
+        bounds: Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Option<canvas::Action<Msg>> {
+        use iced::mouse::{Button, Event as Mouse, ScrollDelta};
+        let height = bounds.height;
+        match event {
+            iced::Event::Mouse(Mouse::ButtonPressed(Button::Left)) => {
+                let position = cursor.position_in(bounds)?;
+                let (y, size) = self.thumb(height);
+                if position.y >= y && position.y <= y + size {
+                    *grab = Some(position.y - y);
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
+                // Clic sulla traccia: il cursore si centra sul punto.
+                *grab = Some(size / 2.0);
+                self.scroll_to(self.top_for(position.y - size / 2.0, height))
+            }
+            iced::Event::Mouse(Mouse::CursorMoved { .. }) => {
+                let offset = (*grab)?;
+                let position = cursor.position()?;
+                self.scroll_to(self.top_for(position.y - bounds.y - offset, height))
+            }
+            iced::Event::Mouse(Mouse::ButtonReleased(Button::Left)) => {
+                grab.take().map(|_| canvas::Action::request_redraw())
+            }
+            iced::Event::Mouse(Mouse::WheelScrolled { delta }) => {
+                cursor.position_in(bounds)?;
+                let lines = match delta {
+                    ScrollDelta::Lines { y, .. } => -y * 3.0,
+                    ScrollDelta::Pixels { y, .. } => -y / 18.0,
+                };
+                Some(
+                    canvas::Action::publish(Msg::Editor(EditorMsg::Scroll { lines })).and_capture(),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(
+        &self,
+        grab: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        frame.fill_rectangle(Point::ORIGIN, bounds.size(), self.track);
+        if self.total > self.visible {
+            let (y, size) = self.thumb(bounds.height);
+            let hovered = cursor
+                .position_in(bounds)
+                .is_some_and(|p| p.y >= y && p.y <= y + size);
+            let color = if grab.is_some() || hovered {
+                self.thumb_active
+            } else {
+                self.thumb
+            };
+            let path = canvas::Path::rounded_rectangle(
+                Point::new(2.0, y + 1.0),
+                Size::new(bounds.width - 4.0, (size - 2.0).max(4.0)),
+                3.0.into(),
+            );
+            frame.fill(&path, color);
+        }
+        vec![frame.into_geometry()]
+    }
+
+    fn mouse_interaction(
+        &self,
+        _grab: &Self::State,
+        _bounds: Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> iced::mouse::Interaction {
+        iced::mouse::Interaction::default()
+    }
+}
+
+fn scrollbar_view(editor: &Editor, dark: bool) -> Element<'_, Msg> {
+    let (track, thumb, thumb_active) = if dark {
+        (
+            Color::from_rgb(0.11, 0.13, 0.16),
+            Color::from_rgb(0.30, 0.34, 0.40),
+            Color::from_rgb(0.42, 0.47, 0.55),
+        )
+    } else {
+        (
+            Color::from_rgb(0.95, 0.95, 0.96),
+            Color::from_rgb(0.75, 0.76, 0.79),
+            Color::from_rgb(0.58, 0.60, 0.64),
+        )
+    };
+    Canvas::new(ScrollbarProgram {
+        total: editor.visual_line_count() as f32,
+        visible: editor.viewport().0 as f32,
+        top: editor.top_line() as f32,
+        track,
+        thumb,
+        thumb_active,
+    })
+    .width(Length::Fixed(14.0))
+    .height(Length::Fill)
     .into()
 }
 
@@ -5199,18 +6263,17 @@ fn editor_view(state: &State) -> Element<'_, Msg> {
     let body: Element<'_, Msg> = match tab.and_then(|tab| state.documents.get(&tab)) {
         Some(editor) => {
             let editor_element = editor.view_with(palette).map(Msg::Editor);
+            let mut body = row![
+                container(editor_element)
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+                scrollbar_view(editor, state.settings.is_dark()),
+            ]
+            .height(Length::Fill);
             if state.settings.show_minimap() {
-                row![
-                    container(editor_element)
-                        .width(Length::Fill)
-                        .height(Length::Fill),
-                    minimap_view(editor, background, line_color),
-                ]
-                .height(Length::Fill)
-                .into()
-            } else {
-                editor_element
+                body = body.push(minimap_view(editor, background, line_color));
             }
+            body.into()
         }
         None => text("Nessun documento").size(14).into(),
     };
@@ -5243,11 +6306,15 @@ fn status_view(state: &State) -> Element<'_, Msg> {
         .and_then(|tab| state.documents.get(&tab))
         .map(|editor| highlight_mode_label(editor.highlight_mode()))
         .unwrap_or("Plain");
-    let details = format!(
+    let mut details = format!(
         "{lines} righe  ·  {bytes} byte  ·  {encoding}  ·  Ln {}, Col {}",
         line + 1,
         column + 1
     );
+    if let Some(usage) = &state.usage {
+        details.push_str("  ·  ");
+        details.push_str(usage);
+    }
     container(
         row![
             text(&state.status).size(12),
@@ -5264,207 +6331,6 @@ fn status_view(state: &State) -> Element<'_, Msg> {
         ..Default::default()
     })
     .into()
-}
-
-fn menu_overlay(state: &State) -> Element<'_, Msg> {
-    let top = state.open_top.unwrap_or(0);
-    let x = top as f32 * MENU_W;
-    let c = chrome(state);
-    let hovered = state.menu_hover.as_deref();
-    let mut layers = stack![];
-
-    if let Some(menu) = state.menus.get(top) {
-        layers = layers.push(positioned(
-            menu_column(
-                &menu.items,
-                &[],
-                std::slice::from_ref(&menu.text),
-                state.icon_set(),
-                c,
-                hovered,
-            ),
-            x,
-            MENU_TOP,
-        ));
-        for (depth, &selected) in state.open_path.iter().enumerate() {
-            let nodes = nodes_at(&menu.items, &state.open_path[..depth]);
-            let Some(node) = nodes.get(selected) else {
-                break;
-            };
-            let y = MENU_TOP + item_offset(nodes, selected);
-            let mut labels = vec![menu.text.clone()];
-            let mut nodes = &menu.items;
-            for &index in &state.open_path[..=depth] {
-                if let Some(child) = nodes.get(index) {
-                    labels.push(child.text.clone());
-                    nodes = &child.items;
-                }
-            }
-            layers = layers.push(positioned(
-                menu_column(
-                    &node.items,
-                    &state.open_path[..=depth],
-                    &labels,
-                    state.icon_set(),
-                    c,
-                    hovered,
-                ),
-                x + COL_W * (depth as f32 + 1.0),
-                y,
-            ));
-        }
-    }
-
-    mouse_area(
-        container(layers)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(iced::alignment::Horizontal::Left)
-            .align_y(iced::alignment::Vertical::Top),
-    )
-    .on_press(Msg::CloseMenus)
-    .into()
-}
-
-fn nodes_at<'a>(menu: &'a [Node], path: &[usize]) -> &'a [Node] {
-    let mut nodes = menu;
-    for &index in path {
-        match nodes.get(index) {
-            Some(node) => nodes = &node.items,
-            None => return &[],
-        }
-    }
-    nodes
-}
-
-fn item_offset(nodes: &[Node], index: usize) -> f32 {
-    nodes
-        .iter()
-        .take(index)
-        .map(|node| if node.separator { SEP_H } else { ITEM_H })
-        .sum()
-}
-
-fn positioned<'a>(content: Element<'a, Msg>, x: f32, y: f32) -> Element<'a, Msg> {
-    container(content)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_x(iced::alignment::Horizontal::Left)
-        .align_y(iced::alignment::Vertical::Top)
-        .padding(Padding::default().top(y).left(x))
-        .into()
-}
-
-fn menu_column<'a>(
-    nodes: &[Node],
-    prefix: &[usize],
-    labels: &[String],
-    icons: &HashMap<String, image::Handle>,
-    c: Chrome,
-    hovered: Option<&[usize]>,
-) -> Element<'a, Msg> {
-    let mut col = column![].spacing(0);
-    for (index, node) in nodes.iter().enumerate() {
-        if !node.visible {
-            continue;
-        }
-        if node.separator {
-            let line = container(Space::new().height(Length::Fixed(1.0)))
-                .width(Length::Fill)
-                .style(move |_| container::Style {
-                    background: Some(Background::Color(c.border)),
-                    ..Default::default()
-                });
-            col = col.push(
-                container(line)
-                    .width(Length::Fill)
-                    .padding(Padding::from([5.0, 10.0])),
-            );
-            continue;
-        }
-        let mut path = prefix.to_vec();
-        path.push(index);
-        let is_hovered = hovered == Some(path.as_slice());
-        let has_sub = !node.items.is_empty();
-        let text_label = node.text.replace("🖊  ", "").replace("🖊", "");
-        let label = if node.checkable && node.checked {
-            format!("✓ {text_label}")
-        } else if node.checkable {
-            format!("   {text_label}")
-        } else {
-            text_label
-        };
-        let key = if labels.is_empty() {
-            node.text.clone()
-        } else {
-            format!("{}\x1f{}", labels.join("\x1f"), node.text)
-        };
-        let mut entries = row![]
-            .width(Length::Fill)
-            .spacing(8)
-            .align_y(iced::alignment::Vertical::Center);
-        if let Some(handle) = icons.get(&key) {
-            entries = entries.push(
-                image(handle.clone())
-                    .width(Length::Fixed(18.0))
-                    .height(Length::Fixed(18.0)),
-            );
-        } else {
-            entries = entries.push(Space::new().width(Length::Fixed(18.0)));
-        }
-        entries = entries.push(text(label).size(14));
-        entries = entries.push(Space::new().width(Length::Fill));
-        entries = entries.push(text(node.shortcut.clone()).size(12).color(c.text_dim));
-        if has_sub {
-            entries = entries.push(text("▸").size(13).color(c.text_dim));
-        }
-        let color = if node.enabled { c.text } else { c.text_dim };
-        let item_background = if is_hovered { c.tab_active } else { c.panel };
-        let item = container(entries)
-            .width(Length::Fill)
-            .padding(Padding::from([6.0, 12.0]))
-            .style(move |_| container::Style {
-                background: Some(Background::Color(item_background)),
-                text_color: Some(color),
-                border: if is_hovered {
-                    Border {
-                        color: c.border,
-                        width: 1.0,
-                        radius: 4.0.into(),
-                    }
-                } else {
-                    Border::default()
-                },
-                ..Default::default()
-            });
-        let area = mouse_area(item).on_enter(Msg::HoverItem {
-            path: path.clone(),
-            has_sub,
-        });
-        let area = if node.enabled {
-            if has_sub {
-                area.on_press(Msg::OpenSub(path))
-            } else {
-                area.on_press(Msg::Activate(node.text.clone()))
-            }
-        } else {
-            area.on_press(Msg::Nothing)
-        };
-        col = col.push(area);
-    }
-    container(col)
-        .width(Length::Fixed(COL_W))
-        .padding(Padding::from([4.0, 4.0]))
-        .style(move |_| container::Style {
-            background: Some(Background::Color(c.panel)),
-            border: Border {
-                color: c.border,
-                width: 1.0,
-                radius: 8.0.into(),
-            },
-            ..Default::default()
-        })
-        .into()
 }
 
 #[cfg(test)]
@@ -5492,6 +6358,33 @@ mod tests {
             seen[4 + oxi_editor::languages::LANGUAGES.len() - 1],
             HighlightMode::Code(oxi_editor::languages::by_alias("toml").unwrap())
         );
+    }
+
+    #[test]
+    fn scrollbar_thumb_tracks_the_viewport() {
+        let bar = |top: f32| ScrollbarProgram {
+            total: 1000.0,
+            visible: 50.0,
+            top,
+            track: Color::BLACK,
+            thumb: Color::BLACK,
+            thumb_active: Color::BLACK,
+        };
+        let (y, size) = bar(0.0).thumb(500.0);
+        assert_eq!((y, size), (0.0, 25.0));
+        let (y, size) = bar(950.0).thumb(500.0);
+        assert!((y + size - 500.0).abs() < 0.01, "in fondo: {y} + {size}");
+        // Trascinare il cursore a metà porta a metà documento.
+        assert_eq!(bar(0.0).top_for((500.0 - 25.0) / 2.0, 500.0), 475.0);
+        assert_eq!(bar(0.0).top_for(10_000.0, 500.0), 950.0);
+        assert_eq!(bar(0.0).top_for(-5.0, 500.0), 0.0);
+        // Documento più corto della finestra: cursore pieno, nessuno scorrimento.
+        let short = ScrollbarProgram {
+            total: 10.0,
+            ..bar(0.0)
+        };
+        assert_eq!(short.thumb(500.0), (0.0, 500.0));
+        assert!(short.scroll_to(short.top_for(300.0, 500.0)).is_none());
     }
 
     #[test]

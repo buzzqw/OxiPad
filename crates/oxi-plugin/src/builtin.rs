@@ -476,11 +476,11 @@ impl BuiltinPlugin for FormatterPlugin {
         let (program, arguments) = match command {
             "rustfmt" => (
                 "rustfmt",
+                // `--emit stdout` antepone "percorso:\n\n" al codice: si
+                // formatta il file temporaneo sul posto e lo si rilegge.
                 vec![
                     "--edition".to_string(),
                     "2024".to_string(),
-                    "--emit".to_string(),
-                    "stdout".to_string(),
                     temporary.display().to_string(),
                 ],
             ),
@@ -499,10 +499,10 @@ impl BuiltinPlugin for FormatterPlugin {
         let result = process::run(program, &arguments, None, Duration::from_secs(30));
         let replacement = match result {
             Ok(output) if output.success() => {
-                if command == "black" {
-                    std::fs::read_to_string(&temporary).unwrap_or_default()
-                } else {
+                if command == "prettier" {
                     output.stdout
+                } else {
+                    std::fs::read_to_string(&temporary).unwrap_or_default()
                 }
             }
             Ok(output) => {
@@ -661,7 +661,9 @@ impl BuiltinPlugin for WebSearchPlugin {
             return Err(PluginError::Protocol("query vuota".into()));
         }
         let url = format!(
-            "https://it.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&format=json&utf8=1",
+            "{}?action=query&list=search&srsearch={}&format=json&utf8=1",
+            std::env::var("OXIPAD_WIKIPEDIA_API")
+                .unwrap_or_else(|_| "https://it.wikipedia.org/w/api.php".to_string()),
             oxi_http::encode_query(query)
         );
         let response = oxi_http::get(&url, std::time::Duration::from_secs(20))

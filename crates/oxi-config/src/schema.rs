@@ -133,6 +133,7 @@ pub const KEYS: &[KeySpec] = &[
     i("file/defer_tabs_threshold_mb", 4),
     i("file/prefetch_budget_mb", 256),
     i("file/recent_max", 20),
+    KeySpec { key: "file/recent_paths", kind: Kind::StringList, default: Default::EmptyList },
     // file_browser, search
     b("file_browser/follow_active_file", true),
     b("search/auto_refresh_results", true),
@@ -172,6 +173,7 @@ pub const KEYS: &[KeySpec] = &[
     b("window/fullscreen", false),
     // view
     b("view/toolbar", true),
+    b("view/lang_toolbar", true),
     b("view/quick_search", false),
     b("view/statusbar", true),
     b("view/split_sync_zoom", false),

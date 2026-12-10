@@ -1,0 +1,467 @@
+# Parità dei menu NotePadPQ 2.3.0 -> OxiPad (ADR-0013).
+# voce NotePadPQ (da menubar.json) \t stato (ok|manca|non-applicabile) \t voce OxiPad o motivo
+# Verificato da menu_audit::notepadpq_parity; ogni voce `ok` è collaudata da every_menu_item_works.
+File › New	ok	File › Nuovo
+File › New from Template › Python	ok	File › Nuovo da modello › Python
+File › New from Template › HTML	ok	File › Nuovo da modello › HTML
+File › New from Template › Markdown	ok	File › Nuovo da modello › Markdown
+File › New from Template › Bash	ok	File › Nuovo da modello › Bash
+File › New from Template › C/C++	manca	
+File › New from Template › JavaScript	manca	
+File › New from Template › LaTeX › article	ok	File › Nuovo da modello › LaTeX (article)
+File › New from Template › LaTeX › beamer	ok	File › Nuovo da modello › LaTeX (beamer)
+File › New from Template › LaTeX › report	manca	
+File › Open...	ok	File › Apri…
+File › Open Selected File	manca	
+File › Recent Files › No results found for "".	non-applicabile	segnaposto dell'export Qt (elenco vuoto): in OxiPad «File › File recenti» è dinamico
+File › Save	ok	File › Salva
+File › Save As...	ok	File › Salva con nome…
+File › Save All	ok	File › Salva tutto
+File › Reload from Disk	ok	File › Ricarica dal disco
+File › Diff with saved file	manca	
+File › Restore As › Reload from Disk	ok	File › Ricarica dal disco
+File › Restore As › Recent Files	manca	
+File › Properties	manca	
+File › Page Setup	manca	
+File › Print...	manca	
+File › Print Preview	manca	
+File › Generate PDF	manca	
+File › Export as…	manca	
+File › Close	ok	File › Chiudi
+File › Close Others	ok	File › Chiudi gli altri
+File › Close All	ok	File › Chiudi tutti
+File › Quit	ok	File › Esci
+Edit › Undo	ok	Modifica › Annulla
+Edit › Redo	ok	Modifica › Ripeti
+Edit › Cut	ok	Modifica › Taglia
+Edit › Copy	ok	Modifica › Copia
+Edit › Paste	ok	Modifica › Incolla
+Edit › Delete	manca	
+Edit › Select All	ok	Modifica › Seleziona tutto
+Edit › Copy File Path	ok	Modifica › Copia percorso del file
+Edit › Copy File Name	ok	Modifica › Copia nome del file
+Edit › 🖊  Multi-cursor › Select Next Occurrence	manca	
+Edit › 🖊  Multi-cursor › Select All Occurrences	manca	
+Edit › 🖊  Multi-cursor › Add Cursor Above	manca	
+Edit › 🖊  Multi-cursor › Add Cursor Below	manca	
+Edit › 🖊  Multi-cursor › Insert Incremental Numbers	manca	
+Edit › 🖊  Multi-cursor › Remove Extra Cursors	manca	
+Text › Bold	manca	
+Text › Italic	manca	
+Text › Strikethrough	manca	
+Text › Wrap in Environment...	manca	
+Text › Toggle Comment	ok	Modifica › Commenta/decommenta
+Text › Comment Line(s)	manca	
+Text › Uncomment Line(s)	manca	
+Text › Align Table	manca	
+Text › Convert to table › Markdown	manca	
+Text › Convert to table › LaTeX tabularx	manca	
+Text › Increase Indent	ok	Modifica › Aumenta rientro
+Text › Decrease Indent	ok	Modifica › Riduci rientro
+Text › Smart Indent	manca	
+Text › Trim Trailing Whitespace	ok	Testo › Rimuovi spazi finali
+Text › Convert Tabs to Spaces	ok	Testo › Tabulazioni → spazi
+Text › Convert Spaces to Tabs	ok	Testo › Spazi → tabulazioni (rientro)
+Text › Column Editor…	manca	
+Text › Join Lines	ok	Modifica › Unisci righe
+Text › Insert Line Break	manca	
+Text › Wrap Lines/Block	manca	
+Text › UPPERCASE	ok	Testo › MAIUSCOLO
+Text › lowercase	ok	Testo › minuscolo
+Text › Title Case	ok	Testo › Iniziali Maiuscole
+Text › iNVERT cASE	ok	Testo › iNVERTI mAIUSCOLE
+Text › Insert Date/Time	ok	Modifica › Inserisci data/ora
+Text › Format Document	manca	
+Lines › Sort Lines...	manca	
+Lines › Sort Lines Ascending	ok	Testo › Ordina righe › Crescente (A→Z)
+Lines › Sort Lines Descending	ok	Testo › Ordina righe › Decrescente (Z→A)
+Lines › Sort by Length (↑)	ok	Testo › Ordina righe › Per lunghezza ↑
+Lines › Sort by Length (↓)	ok	Testo › Ordina righe › Per lunghezza ↓
+Lines › Sort Randomly	manca	
+Lines › Remove Duplicate Lines (Sorted)	manca	
+Lines › Remove Duplicate Lines (Ordered)	ok	Testo › Rimuovi righe duplicate
+Lines › Remove Unique Lines	manca	
+Lines › Keep Unique Lines	manca	
+Lines › Remove Empty Lines	ok	Testo › Rimuovi righe vuote
+Lines › Remove Whitespace Lines	ok	Testo › Rimuovi righe vuote o di soli spazi
+Lines › Remove Every Nth Line...	manca	
+Search › Command list...	ok	Cerca › Palette comandi…
+Search › Go to... (file, line, symbol)	manca	
+Search › Quick Search...	ok	Cerca › Trova…
+Search › Find...	ok	Cerca › Trova…
+Search › Find Next	ok	Cerca › Trova successivo
+Search › Find Previous	ok	Cerca › Trova precedente
+Search › Replace...	ok	Cerca › Sostituisci…
+Search › Find  Replace in Directory...	ok	Cerca › Sostituisci nei file…
+Search › Find  Replace in Open Documents	manca	
+Search › Go to Line...	ok	Cerca › Vai alla riga…
+Search › Go to Match (bracket/environment)	manca	
+Search › Toggle Bookmark	manca	
+Search › Next Bookmark	manca	
+Search › Previous Bookmark	manca	
+Search › Clear All Bookmarks	manca	
+View › Toolbar	ok	Visualizza › Barra degli strumenti
+View › Customize Toolbar…	manca	
+View › Quick Search Bar	manca	
+View › Language Toolbar (LaTeX/Markdown)	ok	Visualizza › Barra LaTeX/Markdown
+View › Status Bar	ok	Visualizza › Barra di stato
+View › Line Numbers	ok	Visualizza › Numeri di riga
+View › Fold Margin	manca	
+View › Show Whitespace	manca	
+View › Show End of Line	manca	
+View › Minimap	ok	Visualizza › Minimappa
+View › Minimap: hover preview	manca	
+View › Build  Terminal Panel	ok	Visualizza › Pannello inferiore › Mostra pannello inferiore
+View › Terminal	ok	Visualizza › Pannello inferiore › Terminale
+View › File Browser	ok	Visualizza › Pannello laterale › File
+View › Project Manager	manca	
+View › Character Panel	manca	
+View › Global LaTeX References	manca	
+View › Show/Hide Preview	ok	Compila › Anteprima (PDF/Markdown)
+View › Zoom In	ok	Visualizza › Aumenta zoom
+View › Zoom Out	ok	Visualizza › Riduci zoom
+View › Reset Zoom	ok	Visualizza › Zoom predefinito
+View › Split View › Split View (Left/Right)	manca	
+View › Split View › Split View (Top/Bottom)	manca	
+View › Split View › Rotate Split	manca	
+View › Split View › Move Tab to Other Panel	manca	
+View › Split View › Sync Cursor Between Panels	manca	
+View › Split View › Sync Zoom Between Panels	manca	
+View › Split View › Close Split View	manca	
+View › Split View › Close Panel	manca	
+View › Focus Mode (Distraction-Free)	manca	
+View › Typewriter Mode (centered line)	manca	
+View › Plain Text Mode	manca	
+View › Git Changes in Margin (gutter)	manca	
+View › Git Blame Inline (author per line)	manca	
+Document › Word Wrap	ok	Visualizza › A capo automatico
+Document › Auto Indent	manca	
+Document › Auto-indent on Paste	manca	
+Document › Auto-close Brackets/Quotes	manca	
+Document › Spell Check	manca	
+Document › Spelling Review...	manca	
+Document › Smart typography	manca	
+Document › Paragraph focus	manca	
+Document › Dictionary Language › Italiano	manca	
+Document › Dictionary Language › English	manca	
+Document › Dictionary Language › Deutsch	manca	
+Document › Dictionary Language › Français	manca	
+Document › Dictionary Language › Español	manca	
+Document › Dictionary Language › Polski	manca	
+Document › Indent Type › Tab size (Tab)	manca	
+Document › Indent Type › Use spaces instead of tabs	manca	
+Document › Indent Width	manca	
+Document › Read Only	ok	Documento › Sola lettura
+Document › Write Unicode BOM	manca	
+Document › Follow file (tail -f)	manca	
+Document › Set File Type › Auto	ok	Documento › Linguaggio: LaTeX › Successivo
+Document › Set File Type › Bash/Shell	manca	
+Document › Set File Type › C#	manca	
+Document › Set File Type › C/C++	manca	
+Document › Set File Type › CMake	manca	
+Document › Set File Type › CSS	manca	
+Document › Set File Type › Dart	ok	Documento › Linguaggio: LaTeX › Dart
+Document › Set File Type › Diff	manca	
+Document › Set File Type › Elixir	ok	Documento › Linguaggio: LaTeX › Elixir
+Document › Set File Type › Go	ok	Documento › Linguaggio: LaTeX › Go
+Document › Set File Type › HTML	manca	
+Document › Set File Type › Haskell	ok	Documento › Linguaggio: LaTeX › Haskell
+Document › Set File Type › INI/Config	manca	
+Document › Set File Type › JSON	manca	
+Document › Set File Type › Java	manca	
+Document › Set File Type › JavaScript	manca	
+Document › Set File Type › Julia	ok	Documento › Linguaggio: LaTeX › Julia
+Document › Set File Type › Kotlin	ok	Documento › Linguaggio: LaTeX › Kotlin
+Document › Set File Type › LaTeX	ok	Documento › Linguaggio: LaTeX › LaTeX
+Document › Set File Type › Lua	manca	
+Document › Set File Type › Makefile	manca	
+Document › Set File Type › Markdown	ok	Documento › Linguaggio: LaTeX › Markdown
+Document › Set File Type › PHP	ok	Documento › Linguaggio: LaTeX › PHP
+Document › Set File Type › Python	manca	
+Document › Set File Type › R	ok	Documento › Linguaggio: LaTeX › R
+Document › Set File Type › Ruby	manca	
+Document › Set File Type › Rust	ok	Documento › Linguaggio: LaTeX › Rust
+Document › Set File Type › SQL	manca	
+Document › Set File Type › Scala	ok	Documento › Linguaggio: LaTeX › Scala
+Document › Set File Type › Swift	ok	Documento › Linguaggio: LaTeX › Swift
+Document › Set File Type › TOML	ok	Documento › Linguaggio: LaTeX › TOML
+Document › Set File Type › Plain Text	ok	Documento › Linguaggio: LaTeX › Testo semplice
+Document › Set File Type › TypeScript	manca	
+Document › Set File Type › XML	manca	
+Document › Set File Type › YAML	manca	
+Document › Set File Type › reStructuredText	manca	
+Document › Set Encoding › UTF-8	manca	
+Document › Set Encoding › UTF-8 BOM	manca	
+Document › Set Encoding › UTF-16 LE	manca	
+Document › Set Encoding › UTF-16 BE	manca	
+Document › Set Encoding › ISO-8859-1 (Latin-1)	manca	
+Document › Set Encoding › ISO-8859-15	manca	
+Document › Set Encoding › Windows-1252	manca	
+Document › Set Encoding › GB2312	manca	
+Document › Set Encoding › GBK	manca	
+Document › Set Encoding › Big5	manca	
+Document › Set Encoding › KOI8-R	manca	
+Document › Set Encoding › ASCII	manca	
+Document › Set Line Ending › LF (Unix)	manca	
+Document › Set Line Ending › CRLF (Windows)	manca	
+Document › Set Line Ending › CR (Mac)	manca	
+Document › Clone Document	manca	
+Document › Fold All	manca	
+Document › Unfold All	manca	
+Document › Remove Markers	manca	
+Document › Remove Error Indicators	manca	
+Document › Toggle task	manca	
+Document › Insert/update Markdown table of contents	manca	
+Document › Insert Markdown wikilink	manca	
+Document › Show Markdown backlinks	manca	
+Document › Word Count	ok	Documento › Conteggio parole
+Document › Word Frequency...	manca	
+Document › Writing Goal...	manca	
+Tools › Record Macro	manca	
+Tools › Stop Recording	manca	
+Tools › Play Macro	manca	
+Tools › Run Macro N Times...	manca	
+Tools › Save Macro...	manca	
+Tools › Load Macro...	manca	
+Tools › Session Manager...	manca	
+Tools › Compare Files...	manca	
+Tools › Color Picker...	manca	
+Tools › Regular Expression Tester...	manca	
+Tools › Number Converter...	manca	
+Tools › Column Statistics…	manca	
+Tools › Insert Placeholder Text (Lorem Ipsum)…	manca	
+Tools › Convert Text…	manca	
+Tools › Keyboard Shortcuts Editor...	manca	
+Tools › Reload Configuration	manca	
+Tools › Preferences...	ok	Modifica › Preferenze…
+Tools › Open Terminal Here	ok	Compila › Terminale
+Build/Run › Run	manca	
+Build/Run › Compile	ok	Compila › Compila
+Build/Run › Build	ok	Compila › Compila
+Build/Run › Build  View	manca	
+Build/Run › Stop	manca	
+Build/Run › Build Profiles...	manca	
+Build/Run › Next error	manca	
+Build/Run › Previous error	manca	
+Build/Run › Clean LaTeX auxiliary files before compiling	manca	
+Build/Run › Clean LaTeX auxiliary files after compiling	manca	
+Build/Run › Keep the .synctex.gz file	manca	
+Build/Run › Clean auxiliary files now	manca	
+Build/Run › ⚡ Draft Mode (no PDF)	manca	
+Build/Run › Run LaTeX auxiliary tools automatically	manca	
+Build/Run › Auto-clean stale LaTeX auxiliary files and retry	manca	
+Build/Run › Build on Save	manca	
+Build/Run › Build while editing	manca	
+Build/Run › Build when project files change	manca	
+Build/Run › Unified Errors (LSP + Build)	manca	
+Build/Run › Go to Definition	manca	
+Build/Run › Find References	manca	
+Build/Run › Rename Symbol	manca	
+Build/Run › Format Document (LSP)	manca	
+Build/Run › Show Diagnostics	ok	Compila › Diagnostica LSP
+Plugins › Plugin Manager...	ok	Plugin › Pannello plugin
+Windows	non-applicabile	menu vuoto in NotePadPQ; in OxiPad «Finestre» elenca i documenti
+LaTeX › \documentclass	ok	LaTeX › \documentclass
+LaTeX › \usepackage{}	ok	LaTeX › \usepackage{}
+LaTeX › AMS Packages	ok	LaTeX › Pacchetti AMS
+LaTeX › \begin{document}	ok	LaTeX › \begin{document}
+LaTeX › \title{}	ok	LaTeX › \title{}
+LaTeX › \author{}	ok	LaTeX › \author{}
+LaTeX › \date{}	ok	LaTeX › \date{}
+LaTeX › \maketitle	ok	LaTeX › \maketitle
+LaTeX › \tableofcontents	ok	LaTeX › \tableofcontents
+LaTeX › Insert Image…	ok	LaTeX › Inserisci immagine…
+LaTeX › Tabella rapida…	ok	LaTeX › Tabella rapida…
+LaTeX › Wrap selection › itemize	ok	LaTeX › Avvolgi selezione › itemize
+LaTeX › Wrap selection › enumerate	ok	LaTeX › Avvolgi selezione › enumerate
+LaTeX › Wrap selection › center	ok	LaTeX › Avvolgi selezione › center
+LaTeX › Wrap selection › quote	ok	LaTeX › Avvolgi selezione › quote
+LaTeX › Wrap selection › equation	ok	LaTeX › Avvolgi selezione › equation
+LaTeX › Wrap selection › align	ok	LaTeX › Avvolgi selezione › align
+LaTeX › Wrap selection › figure	ok	LaTeX › Avvolgi selezione › figure
+LaTeX › Wrap selection › table	ok	LaTeX › Avvolgi selezione › table
+LaTeX › Wrap selection › verbatim	ok	LaTeX › Avvolgi selezione › verbatim
+LaTeX › Toggle math delimiters	ok	LaTeX › Alterna delimitatori matematica
+LaTeX › Sectioning › \part{}	ok	LaTeX › Sezionamento › \part{}
+LaTeX › Sectioning › \chapter{}	ok	LaTeX › Sezionamento › \chapter{}
+LaTeX › Sectioning › \section{}	ok	LaTeX › Sezionamento › \section{}
+LaTeX › Sectioning › \subsection{}	ok	LaTeX › Sezionamento › \subsection{}
+LaTeX › Sectioning › \subsubsection{}	ok	LaTeX › Sezionamento › \subsubsection{}
+LaTeX › Sectioning › \paragraph{}	ok	LaTeX › Sezionamento › \paragraph{}
+LaTeX › Sectioning › \subparagraph{}	ok	LaTeX › Sezionamento › \subparagraph{}
+LaTeX › Sectioning › \part*{}	ok	LaTeX › Sezionamento › \part*{}
+LaTeX › Sectioning › \chapter*{}	ok	LaTeX › Sezionamento › \chapter*{}
+LaTeX › Sectioning › \section*{}	ok	LaTeX › Sezionamento › \section*{}
+LaTeX › Sectioning › \subsection*{}	ok	LaTeX › Sezionamento › \subsection*{}
+LaTeX › Sectioning › \subsubsection*{}	ok	LaTeX › Sezionamento › \subsubsection*{}
+LaTeX › Sectioning › Promote section	ok	LaTeX › Sezionamento › Promuovi sezione
+LaTeX › Sectioning › Demote section	ok	LaTeX › Sezionamento › Declassa sezione
+LaTeX › Environments › \begin{abstract}	ok	LaTeX › Ambienti › \begin{abstract}
+LaTeX › Environments › \begin{center}	ok	LaTeX › Ambienti › \begin{center}
+LaTeX › Environments › \begin{flushleft}	ok	LaTeX › Ambienti › \begin{flushleft}
+LaTeX › Environments › \begin{flushright}	ok	LaTeX › Ambienti › \begin{flushright}
+LaTeX › Environments › \begin{verbatim}	ok	LaTeX › Ambienti › \begin{verbatim}
+LaTeX › Environments › \begin{verbatim*}	ok	LaTeX › Ambienti › \begin{verbatim*}
+LaTeX › Environments › \begin{quote}	ok	LaTeX › Ambienti › \begin{quote}
+LaTeX › Environments › \begin{quotation}	ok	LaTeX › Ambienti › \begin{quotation}
+LaTeX › Environments › \begin{verse}	ok	LaTeX › Ambienti › \begin{verse}
+LaTeX › Environments › \begin{minipage}	ok	LaTeX › Ambienti › \begin{minipage}
+LaTeX › Environments › \begin{figure}	ok	LaTeX › Ambienti › \begin{figure}
+LaTeX › Environments › \begin{equation}	ok	LaTeX › Ambienti › \begin{equation}
+LaTeX › Environments › \begin{align}	ok	LaTeX › Ambienti › \begin{align}
+LaTeX › Environments › \begin{align*}	ok	LaTeX › Ambienti › \begin{align*}
+LaTeX › List Environments › \begin{itemize}	ok	LaTeX › Ambienti lista › \begin{itemize}
+LaTeX › List Environments › \begin{enumerate}	ok	LaTeX › Ambienti lista › \begin{enumerate}
+LaTeX › List Environments › \begin{description}	ok	LaTeX › Ambienti lista › \begin{description}
+LaTeX › List Environments › \item	ok	LaTeX › Ambienti lista › \item
+LaTeX › List Environments › \item[]	ok	LaTeX › Ambienti lista › \item[]
+LaTeX › Boxes › \mbox{}	ok	LaTeX › Scatole › \mbox{}
+LaTeX › Boxes › \fbox{}	ok	LaTeX › Scatole › \fbox{}
+LaTeX › Boxes › \makebox[]{}	ok	LaTeX › Scatole › \makebox[]{}
+LaTeX › Boxes › \framebox[]{}	ok	LaTeX › Scatole › \framebox[]{}
+LaTeX › Boxes › \parbox{}{}	ok	LaTeX › Scatole › \parbox{}{}
+LaTeX › Boxes › \raisebox{}{}	ok	LaTeX › Scatole › \raisebox{}{}
+LaTeX › Boxes › \rule{}{}	ok	LaTeX › Scatole › \rule{}{}
+LaTeX › Character Styles › \textbf{}	ok	LaTeX › Stili di carattere › \textbf{}
+LaTeX › Character Styles › \textit{}	ok	LaTeX › Stili di carattere › \textit{}
+LaTeX › Character Styles › \texttt{}	ok	LaTeX › Stili di carattere › \texttt{}
+LaTeX › Character Styles › \textrm{}	ok	LaTeX › Stili di carattere › \textrm{}
+LaTeX › Character Styles › \textsf{}	ok	LaTeX › Stili di carattere › \textsf{}
+LaTeX › Character Styles › \textsc{}	ok	LaTeX › Stili di carattere › \textsc{}
+LaTeX › Character Styles › \textsl{}	ok	LaTeX › Stili di carattere › \textsl{}
+LaTeX › Character Styles › \emph{}	ok	LaTeX › Stili di carattere › \emph{}
+LaTeX › Character Styles › \underline{}	ok	LaTeX › Stili di carattere › \underline{}
+LaTeX › Character Styles › \textnormal{}	ok	LaTeX › Stili di carattere › \textnormal{}
+LaTeX › Font Size › \tiny	ok	LaTeX › Dimensione font › \tiny
+LaTeX › Font Size › \scriptsize	ok	LaTeX › Dimensione font › \scriptsize
+LaTeX › Font Size › \footnotesize	ok	LaTeX › Dimensione font › \footnotesize
+LaTeX › Font Size › \small	ok	LaTeX › Dimensione font › \small
+LaTeX › Font Size › \normalsize	ok	LaTeX › Dimensione font › \normalsize
+LaTeX › Font Size › \large	ok	LaTeX › Dimensione font › \large
+LaTeX › Font Size › \Large	ok	LaTeX › Dimensione font › \Large
+LaTeX › Font Size › \LARGE	ok	LaTeX › Dimensione font › \LARGE
+LaTeX › Font Size › \huge	ok	LaTeX › Dimensione font › \huge
+LaTeX › Font Size › \Huge	ok	LaTeX › Dimensione font › \Huge
+LaTeX › Table Environments › \begin{table}	ok	LaTeX › Ambienti tabella › \begin{table}
+LaTeX › Table Environments › \begin{tabular}	ok	LaTeX › Ambienti tabella › \begin{tabular}
+LaTeX › Table Environments › \begin{tabularx}	ok	LaTeX › Ambienti tabella › \begin{tabularx}
+LaTeX › Table Environments › \begin{longtable}	ok	LaTeX › Ambienti tabella › \begin{longtable}
+LaTeX › Table Environments › \begin{xltabular}	ok	LaTeX › Ambienti tabella › \begin{xltabular}
+LaTeX › Table Environments › \begin{tblr}	ok	LaTeX › Ambienti tabella › \begin{tblr}
+LaTeX › Table Environments › \begin{array}	ok	LaTeX › Ambienti tabella › \begin{array}
+LaTeX › Horizontal Spacing › \hspace{}	ok	LaTeX › Spazio orizzontale › \hspace{}
+LaTeX › Horizontal Spacing › \hspace*{}	ok	LaTeX › Spazio orizzontale › \hspace*{}
+LaTeX › Horizontal Spacing › \hfill	ok	LaTeX › Spazio orizzontale › \hfill
+LaTeX › Horizontal Spacing › \hrulefill	ok	LaTeX › Spazio orizzontale › \hrulefill
+LaTeX › Horizontal Spacing › \dotfill	ok	LaTeX › Spazio orizzontale › \dotfill
+LaTeX › Horizontal Spacing › \quad	ok	LaTeX › Spazio orizzontale › \quad
+LaTeX › Horizontal Spacing › \qquad	ok	LaTeX › Spazio orizzontale › \qquad
+LaTeX › Horizontal Spacing › \enspace	ok	LaTeX › Spazio orizzontale › \enspace
+LaTeX › Horizontal Spacing › \,  (spazio sottile)	ok	LaTeX › Spazio orizzontale › \,  (spazio sottile)
+LaTeX › Horizontal Spacing › \:  (spazio medio)	ok	LaTeX › Spazio orizzontale › \:  (spazio medio)
+LaTeX › Horizontal Spacing › \;  (spazio spesso)	ok	LaTeX › Spazio orizzontale › \;  (spazio spesso)
+LaTeX › Horizontal Spacing › \ (spazio forzato)	ok	LaTeX › Spazio orizzontale › \ (spazio forzato)
+LaTeX › Horizontal Spacing › \noindent	ok	LaTeX › Spazio orizzontale › \noindent
+LaTeX › Horizontal Spacing › \indent	ok	LaTeX › Spazio orizzontale › \indent
+LaTeX › Vertical Spacing › \vspace{}	ok	LaTeX › Spaziatura verticale › \vspace{}
+LaTeX › Vertical Spacing › \vspace*{}	ok	LaTeX › Spaziatura verticale › \vspace*{}
+LaTeX › Vertical Spacing › \vfill	ok	LaTeX › Spaziatura verticale › \vfill
+LaTeX › Vertical Spacing › \smallskip	ok	LaTeX › Spaziatura verticale › \smallskip
+LaTeX › Vertical Spacing › \medskip	ok	LaTeX › Spaziatura verticale › \medskip
+LaTeX › Vertical Spacing › \bigskip	ok	LaTeX › Spaziatura verticale › \bigskip
+LaTeX › Vertical Spacing › \\ (a capo)	ok	LaTeX › Spaziatura verticale › \\ (a capo)
+LaTeX › Vertical Spacing › \\[] (a capo con spazio)	ok	LaTeX › Spaziatura verticale › \\[] (a capo con spazio)
+LaTeX › Vertical Spacing › \newline	ok	LaTeX › Spaziatura verticale › \newline
+LaTeX › Vertical Spacing › \newpage	ok	LaTeX › Spaziatura verticale › \newpage
+LaTeX › Vertical Spacing › \clearpage	ok	LaTeX › Spaziatura verticale › \clearpage
+LaTeX › Vertical Spacing › \cleardoublepage	ok	LaTeX › Spaziatura verticale › \cleardoublepage
+LaTeX › International Accents › \'{} — acuto (á é)	ok	LaTeX › Accenti internazionali › \'{} — acuto (á é)
+LaTeX › International Accents › \`{} — grave (à è)	ok	LaTeX › Accenti internazionali › \`{} — grave (à è)
+LaTeX › International Accents › \^{} — circonflesso (â ê)	ok	LaTeX › Accenti internazionali › \^{} — circonflesso (â ê)
+LaTeX › International Accents › \"{}  — dieresi (ä ë)	ok	LaTeX › Accenti internazionali › \"{}  — dieresi (ä ë)
+LaTeX › International Accents › \~{} — tilde (ã ñ)	ok	LaTeX › Accenti internazionali › \~{} — tilde (ã ñ)
+LaTeX › International Accents › \={} — macron (ā ē)	ok	LaTeX › Accenti internazionali › \={} — macron (ā ē)
+LaTeX › International Accents › \.{} — punto (ḃ ċ)	ok	LaTeX › Accenti internazionali › \.{} — punto (ḃ ċ)
+LaTeX › International Accents › \u{} — breve (ă ĕ)	ok	LaTeX › Accenti internazionali › \u{} — breve (ă ĕ)
+LaTeX › International Accents › \v{} — caron (č š)	ok	LaTeX › Accenti internazionali › \v{} — caron (č š)
+LaTeX › International Accents › \c{} — cediglia (ç)	ok	LaTeX › Accenti internazionali › \c{} — cediglia (ç)
+LaTeX › International Accents › \H{} — doppio acuto (ő)	ok	LaTeX › Accenti internazionali › \H{} — doppio acuto (ő)
+LaTeX › International Accents › \d{} — punto sotto (ạ)	ok	LaTeX › Accenti internazionali › \d{} — punto sotto (ạ)
+LaTeX › International Accents › \b{} — barra sotto (ḇ)	ok	LaTeX › Accenti internazionali › \b{} — barra sotto (ḇ)
+LaTeX › Insert/Include File › \input{}	ok	LaTeX › Inserisci/includi file › \input{}
+LaTeX › Insert/Include File › \include{}	ok	LaTeX › Inserisci/includi file › \include{}
+LaTeX › Insert/Include File › \includeonly{}	ok	LaTeX › Inserisci/includi file › \includeonly{}
+LaTeX › Insert/Include File › Insert Image…	ok	LaTeX › Inserisci/includi file › Inserisci immagine…
+LaTeX › Insert/Include File › \bibliography{}	ok	LaTeX › Inserisci/includi file › \bibliography{}
+LaTeX › Insert/Include File › \bibliographystyle{}	ok	LaTeX › Inserisci/includi file › \bibliographystyle{}
+LaTeX › Review Comments (changes) › \added{}	ok	LaTeX › Commenti di revisione (changes) › \added{}
+LaTeX › Review Comments (changes) › \deleted{}	ok	LaTeX › Commenti di revisione (changes) › \deleted{}
+LaTeX › Review Comments (changes) › \replaced{}{}	ok	LaTeX › Commenti di revisione (changes) › \replaced{}{}
+LaTeX › Review Comments (changes) › \comment{}	ok	LaTeX › Commenti di revisione (changes) › \comment{}
+LaTeX › Review Comments (changes) › \usepackage[final]{changes}	ok	LaTeX › Commenti di revisione (changes) › \usepackage[final]{changes}
+LaTeX › Cross References › \label{}	ok	LaTeX › Riferimenti incrociati › \label{}
+LaTeX › Cross References › \ref{}	ok	LaTeX › Riferimenti incrociati › \ref{}
+LaTeX › Cross References › \pageref{}	ok	LaTeX › Riferimenti incrociati › \pageref{}
+LaTeX › Cross References › \eqref{}	ok	LaTeX › Riferimenti incrociati › \eqref{}
+LaTeX › Cross References › \cite{}	ok	LaTeX › Riferimenti incrociati › \cite{}
+LaTeX › Cross References › \cite[]{}	ok	LaTeX › Riferimenti incrociati › \cite[]{}
+LaTeX › Cross References › Scegli citazione...	manca	
+LaTeX › Cross References › \nocite{}	ok	LaTeX › Riferimenti incrociati › \nocite{}
+LaTeX › Cross References › \footnote{}	ok	LaTeX › Riferimenti incrociati › \footnote{}
+LaTeX › Cross References › \endnote{}	ok	LaTeX › Riferimenti incrociati › \endnote{}
+LaTeX › Bibliography › @article	ok	LaTeX › Bibliografia › @article
+LaTeX › Bibliography › @book	ok	LaTeX › Bibliografia › @book
+LaTeX › Bibliography › @inproceedings	ok	LaTeX › Bibliografia › @inproceedings
+LaTeX › Bibliography › @incollection	ok	LaTeX › Bibliografia › @incollection
+LaTeX › Bibliography › @misc	ok	LaTeX › Bibliografia › @misc
+LaTeX › Bibliography › @phdthesis	ok	LaTeX › Bibliografia › @phdthesis
+LaTeX › Bibliography › @techreport	ok	LaTeX › Bibliografia › @techreport
+LaTeX › Bibliography › @unpublished	ok	LaTeX › Bibliografia › @unpublished
+LaTeX › Bibliography › BibTeX Wizard...	manca	
+LaTeX › Bibliography › Importa file BibTeX...	manca	
+LaTeX › Bibliography › Format .bib file	ok	LaTeX › Bibliografia › Formatta file .bib
+LaTeX › Bibliography › Sort by key	ok	LaTeX › Bibliografia › Ordina per chiave
+LaTeX › Bibliography › Sort by year (descending)	ok	LaTeX › Bibliografia › Ordina per anno (decrescente)
+LaTeX › Bibliography › Check duplicate keys	ok	LaTeX › Bibliografia › Controlla chiavi duplicate
+LaTeX › Insert Reference to Next Label	ok	LaTeX › Inserisci riferimento all'etichetta successiva
+LaTeX › Insert Reference to Previous Label	ok	LaTeX › Inserisci riferimento all'etichetta precedente
+LaTeX › Edit Tables › Insert row above	manca	
+LaTeX › Edit Tables › Insert row below	manca	
+LaTeX › Edit Tables › Insert column left	manca	
+LaTeX › Edit Tables › Insert column right	manca	
+LaTeX › Edit Tables › Delete row	manca	
+LaTeX › Edit Tables › Delete column	manca	
+LaTeX › Add Magic Comments… › % !TEX root =	ok	LaTeX › Aggiungi commenti magici… › % !TEX root =
+LaTeX › Add Magic Comments… › % !TEX program = pdflatex	ok	LaTeX › Aggiungi commenti magici… › % !TEX program = pdflatex
+LaTeX › Add Magic Comments… › % !TEX program = lualatex	ok	LaTeX › Aggiungi commenti magici… › % !TEX program = lualatex
+LaTeX › Add Magic Comments… › % !TEX program = xelatex	ok	LaTeX › Aggiungi commenti magici… › % !TEX program = xelatex
+LaTeX › Add Magic Comments… › % !TEX program = tectonic	ok	LaTeX › Aggiungi commenti magici… › % !TEX program = tectonic
+LaTeX › Add Magic Comments… › % !TEX encoding = UTF-8	ok	LaTeX › Aggiungi commenti magici… › % !TEX encoding = UTF-8
+LaTeX › Add Magic Comments… › % !TEX spellcheck = it_IT	ok	LaTeX › Aggiungi commenti magici… › % !TEX spellcheck = it_IT
+LaTeX › Add Magic Comments… › % !TEX spellcheck = en_US	ok	LaTeX › Aggiungi commenti magici… › % !TEX spellcheck = en_US
+LaTeX › Add Magic Comments… › % !BIB program = bibtex	ok	LaTeX › Aggiungi commenti magici… › % !BIB program = bibtex
+LaTeX › Add Magic Comments… › % !BIB program = biber	ok	LaTeX › Aggiungi commenti magici… › % !BIB program = biber
+LaTeX › Add Magic Comments… › % !arara: pdflatex	ok	LaTeX › Aggiungi commenti magici… › % !arara: pdflatex
+LaTeX › Add Magic Comments… › % !arara: xelatex	ok	LaTeX › Aggiungi commenti magici… › % !arara: xelatex
+LaTeX › Add Magic Comments… › % !arara: lualatex	ok	LaTeX › Aggiungi commenti magici… › % !arara: lualatex
+LaTeX › Strumenti progetto › Assistente tabelle/equazioni/ambienti…	manca	
+LaTeX › Strumenti progetto › Palette simboli LaTeX…	manca	
+LaTeX › Strumenti progetto › Dashboard progetto…	manca	
+LaTeX › Strumenti progetto › Ricette di compilazione…	manca	
+LaTeX › Strumenti progetto › Verifica toolchain…	manca	
+LaTeX › Strumenti progetto › Riferimenti globali	manca	
+LaTeX › Strumenti progetto › ChkTeX / lacheck / latexindent / tex-fmt…	manca	
+LaTeX › Strumenti progetto › Automatic ChkTeX on save	manca	
+LaTeX › Strumenti progetto › Indici e glossari › \makeindex	ok	LaTeX › Indici e glossari › \makeindex
+LaTeX › Strumenti progetto › Indici e glossari › \makeglossaries	ok	LaTeX › Indici e glossari › \makeglossaries
+LaTeX › Strumenti progetto › Indici e glossari › \makenomenclature	ok	LaTeX › Indici e glossari › \makenomenclature
+LaTeX › Strumenti progetto › Indici e glossari › Esegui makeindex	manca	
+LaTeX › Strumenti progetto › Indici e glossari › Esegui makeglossaries	manca	
+LaTeX › Strumenti progetto › Indici e glossari › Esegui nomencl	manca	
+LaTeX › Strumenti progetto › ○ Fallback Python LaTeX attivo	non-applicabile	indicatore del fallback Python, che in OxiPad non esiste
+Help › Context Help	ok	Compila › Informazioni al cursore (LSP)
+Help › Manual	manca	
+Help › About NotePadPQ...	ok	Aiuto › Informazioni su OxiPad
+Help › About Qt...	non-applicabile	specifico di Qt, OxiPad non usa Qt
+Help › Check for Updates...	manca	
+Help › Support the Project (PayPal)...	manca	

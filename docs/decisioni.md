@@ -200,3 +200,4 @@ Esistenti:
 - [ADR-0010](adr/0010-encoding-rust.md) — encoding in Rust (D-15)
 - [ADR-0011](adr/0011-nome-oxipad.md) — il nuovo editor si chiama OxiPad
 - [ADR-0012](adr/0012-plugin-abi-json-wasmi.md) — ABI plugin JSON su wasmi
+- [ADR-0013](adr/0013-menu-nativo-oxipad.md) — menubar nativa OxiPad al posto del dump 2.3.0

@@ -3637,8 +3637,12 @@ dependencies = [
 name = "oxi-desktop"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "futures",
  "iced",
+ "iced_runtime",
  "image",
+ "oxi-bibtex",
  "oxi-build",
  "oxi-config",
  "oxi-editor",
