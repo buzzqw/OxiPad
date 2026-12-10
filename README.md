@@ -73,8 +73,9 @@ NotePadPQv2/
 ├── tools/ledger_check.py validatore del ledger (python tools/ledger_check.py)
 ├── core/ editor/ ui/ ... sorgente 2.3.0 invariato (oracolo)
 ├── native/               acceleratori C++ 2.3.0 (congelati, vedi architettura)
-├── tests/                850 test = contratto minimo
-└── pyproject.toml setup.py ... build della 2.3.0 invariato
+├── tests/                test-oracolo 2.3.0 (pytest)
+├── pytest.ini            configurazione dell'oracolo
+└── tools/install_native.sh  moduli PyO3 per l'oracolo
 ```
 
 ## Numeri verificati del punto di partenza
@@ -84,7 +85,7 @@ Rilevati il 2026-12-09 su questa copia:
 | Voce | Valore |
 |---|---|
 | Righe Python | 117.890 in 246 file `.py` |
-| Test raccolti da pytest | **850** (il piano v1 diceva 804) |
+| Test raccolti da pytest | **1767** (nativi) / **991** (fallback) |
 | Plugin | **16** plugin reali in `plugins/` (più `base_plugin`, `plugin_manager` e `__init__`) |
 | Lingue | 6: `en` 2064 chiavi, `it` 1862, `de/es/fr/pl` 1867 |
 | Acceleratori nativi | `core._latex_native` e `core._code_native` (C++, opzionali, con fallback Python) |
@@ -98,9 +99,12 @@ python -m pytest -q                                  # tutti i test
 QT_QPA_PLATFORM=offscreen python -m pytest tests/    # senza display
 ```
 
-Gli acceleratori C++ si compilano con `pip install -e .`; se il compilatore non
-c'è, il pacchetto funziona lo stesso in Python puro — ed è esattamente il
-meccanismo che la Fase 0 estende al Rust.
+L'oracolo usa i moduli Rust compilati:
+
+```bash
+tools/install_native.sh          # build + copia in core/
+PQ_DISABLE_NATIVE=1 python -m pytest -q tests/   # fallback Python puro
+```
 
 ## Licenza
 

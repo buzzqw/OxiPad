@@ -69,6 +69,9 @@ Ultimo lavoro completato e pushato:
 | Client LSP | `oxi-lsp` | JSON-RPC stdio, diagnostiche on-demand |
 | Spreadsheet CSV | `oxi-spreadsheet` | parser CSV/TSV, anteprima, conversioni |
 | Plugin AI | `oxi-plugin` + `oxi-http` | endpoint OpenAI-compatibile, chiave da env |
+| Plugin DB/FTP/Rich | `oxi-plugin` | Limbo SQLite, suppaftp, Markdown |
+| LSP completo | `oxi-lsp` | diagnostiche, completion, hover |
+| Spreadsheet UI | `oxi-spreadsheet` + desktop | tabella CSV/TSV con scroll |
 | Buffer Rust | `oxi-text` | piece table, offset, undo, 10k cursori <16 ms |
 | Encoding Rust | `oxi-encoding` | BOM/UTF-8/chardetng, encode con BOM |
 | Config TOML | `oxi-config` | schema 1 + import QSettings |
@@ -108,17 +111,13 @@ desktop. Prossimi passi: portare i restanti plugin 2.3.0, resize/dock dei
 pannelli, renderer PDF/Markdown, accessibilità/IME e rimozione finale del ponte
 Python. Il piano di dismissione è in [`migrazione-python.md`](migrazione-python.md).
 
-### Wheel self-contained
+### Packaging Python rimosso (2026-12-10)
 
-- `tools/build_wheel.py` compila il workspace, copia i 10 cdylib PyO3 in
-  `core/` con il suffisso dell'interprete e lancia `python -m build`.
-- `pyproject.toml` include i moduli come package-data; il wheel risultante
-  (`notepadpq-2.3.0-cp313-cp313-linux_x86_64.whl`, 8,5 MB) è stato installato
-  in un venv pulito con `--no-deps`: i moduli `pq_*_native` si importano e
-  funzionano senza compilatore locale.
-- `.github/workflows/wheels.yml` esegue la stessa ricetta su
-  ubuntu/windows/macos e carica gli artifact. La matrice non è ancora stata
-  eseguita: Windows/macOS restano da verificare.
+Il packaging della 2.3.0 è stato eliminato: niente `pyproject.toml`, `setup.py`,
+`MANIFEST.in`, wheel, AppImage/deb/Flatpak, installer Windows o workflow di
+release Python. I test-oracolo restano eseguibili con `pytest.ini` e
+`tools/install_native.sh`; i crate `*-py` sono fuori dalla build predefinita e
+servono solo a produrre i moduli per l'oracolo.
 
 ### Misura P2 (proxy)
 
@@ -135,7 +134,7 @@ nel present, che richiede il frontend desktop.
 | P5 < 15 ms su OBSSv2 | **fatto** | Core: 10,8 ms OBSSv2, 13,7 ms SADE (chunk 256 KB, best of 5) |
 | Tutti i test verdi, kernel e fallback | **fatto** | nativo: 1767 pass, 0 fail, 22 skip; fallback (`PQ_DISABLE_NATIVE=1`): 991 pass, 0 fail, 19 skip; CI Linux in `.github/workflows/tests.yml` |
 | P2 p99 < 16 ms digitando 1 MB | **fatto (proxy)** | `tools/bench/bench_typing.py`: p50 5,86 ms, p99 9,42 ms, max 31,8 ms; offscreen, evento→restyle, non pixel su GPU |
-| Wheel Linux | **fatto** | `tools/build_wheel.py`: wheel cp313 con 10 moduli, installato senza deps. Windows/macOS rinviati su indicazione del maintainer |
+| Wheel Linux | **superato** | packaging Python rimosso 2026-12-10; OxiPad si distribuisce come binario Rust |
 | Nessuna regressione > 5% | **fatto** | `tools/bench/regression.py`: rapporti nativo/Python su LaTeX, Find in Files e sintassi; baseline in `tools/bench/baseline.json`, CI fallisce oltre +5% |
 
 **Gate G0 (Linux)**: chiuso. Le deroghe consapevoli sono P2 misurato come
@@ -830,3 +829,5 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | `oxi-http` (ureq) e plugin REST GET / Wikipedia: solo http(s), timeout, cap 2 MiB, capability `net`, azione esplicita. |
 | 2026-12-10 | LanguageTool (POST form), client LSP one-shot (texlab/rust-analyzer/pylsp/gopls/tsserver) con diagnostiche cliccabili, spreadsheet CSV/TSV con parser tollerante. README e CI dichiarano e verificano il desktop Python-free; Pygments resta solo oracolo/fixture, non runtime. |
 | 2026-12-10 | Plugin AI OpenAI-compatibile con endpoint/chiave/modello da ambiente. Build predefinita senza crate `*-py`: restano opt-in solo per l'oracolo Python. |
+| 2026-12-10 | Plugin database (Limbo), FTP (suppaftp), rich text (Markdown); LSP completion/hover con popup; vista tabellare CSV/TSV nel pannello Data. Spike syntect documentato: 6/12 lingue, 10–130 ms, non adottato. |
+| 2026-12-10 | Rimosso il packaging Python legacy (wheel, setup, AppImage/deb/Flatpak, installer Windows, workflow di release) e `tools/build_wheel.py`; aggiunti `pytest.ini` e `tools/install_native.sh` per l'oracolo. La build predefinita è solo Rust. |

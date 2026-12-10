@@ -110,6 +110,201 @@ fn language_id(path: &Path) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletionItem {
+    pub label: String,
+    pub kind: Option<u64>,
+    pub detail: Option<String>,
+    pub insert_text: String,
+}
+
+/// Esegue una sessione one-shot e restituisce il risultato di una richiesta
+/// dopo `didOpen` (completion, hover, ...).
+fn request(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value, LspError> {
+    let mut child = Command::new(&server.program)
+        .args(&server.args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| LspError::Spawn(error.to_string()))?;
+    let result = (|| {
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| LspError::Spawn("stdin".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| LspError::Spawn("stdout".into()))?;
+        let (sender, receiver) = mpsc::channel::<Value>();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            while let Ok(Some(message)) = read_message(&mut reader) {
+                if sender.send(message).is_err() {
+                    break;
+                }
+            }
+        });
+        let file_uri = path_to_uri(path);
+        let root_uri = path_to_uri(path.parent().unwrap_or_else(|| Path::new("/")));
+        write_message(
+            &mut stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "processId": std::process::id(),
+                    "rootUri": root_uri,
+                    "capabilities": {
+                        "textDocument": {
+                            "completion": {"completionItem": {"snippetSupport": false}},
+                            "hover": {"contentFormat": ["plaintext", "markdown"]}
+                        }
+                    }
+                }
+            }),
+        )?;
+        wait_response(&receiver, 1, timeout)?;
+        write_message(
+            &mut stdin,
+            &json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+        )?;
+        write_message(
+            &mut stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {"textDocument": {
+                    "uri": file_uri,
+                    "languageId": server.language_id,
+                    "version": 1,
+                    "text": text
+                }}
+            }),
+        )?;
+        write_message(
+            &mut stdin,
+            &json!({"jsonrpc":"2.0","id":3,"method":method,"params":params}),
+        )?;
+        let response = wait_response(&receiver, 3, timeout)?;
+        let _ = write_message(
+            &mut stdin,
+            &json!({"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}),
+        );
+        let _ = write_message(&mut stdin, &json!({"jsonrpc":"2.0","method":"exit"}));
+        Ok(response)
+    })();
+    let _ = child.kill();
+    let _ = child.wait();
+    result
+}
+
+/// Completioni alla posizione (0-based, colonna UTF-16).
+pub fn completion(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    line: u64,
+    column: u64,
+    timeout: Duration,
+) -> Result<Vec<CompletionItem>, LspError> {
+    let uri = path_to_uri(path);
+    let response = request(
+        server,
+        path,
+        text,
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": column}
+        }),
+        timeout,
+    )?;
+    let result = response.get("result").cloned().unwrap_or(Value::Null);
+    let items = if let Some(items) = result.as_array() {
+        items.clone()
+    } else if let Some(items) = result.get("items").and_then(Value::as_array) {
+        items.clone()
+    } else {
+        return Ok(Vec::new());
+    };
+    Ok(items
+        .iter()
+        .filter_map(|item| {
+            let label = item.get("label").and_then(Value::as_str)?;
+            Some(CompletionItem {
+                label: label.to_string(),
+                kind: item.get("kind").and_then(Value::as_u64),
+                detail: item
+                    .get("detail")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                insert_text: item
+                    .get("insertText")
+                    .and_then(Value::as_str)
+                    .unwrap_or(label)
+                    .to_string(),
+            })
+        })
+        .collect())
+}
+
+/// Testo di hover, se il server lo fornisce.
+pub fn hover(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    line: u64,
+    column: u64,
+    timeout: Duration,
+) -> Result<Option<String>, LspError> {
+    let uri = path_to_uri(path);
+    let response = request(
+        server,
+        path,
+        text,
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": column}
+        }),
+        timeout,
+    )?;
+    let result = response.get("result").cloned().unwrap_or(Value::Null);
+    let Some(contents) = result.get("contents") else {
+        return Ok(None);
+    };
+    let text = hover_text(contents);
+    Ok((!text.trim().is_empty()).then_some(text))
+}
+
+fn hover_text(contents: &Value) -> String {
+    if let Some(text) = contents.as_str() {
+        return text.to_string();
+    }
+    if let Some(value) = contents.get("value").and_then(Value::as_str) {
+        return value.to_string();
+    }
+    if let Some(items) = contents.as_array() {
+        return items
+            .iter()
+            .map(hover_text)
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    String::new()
+}
+
 /// Esegue una sessione LSP e restituisce le diagnostiche del documento.
 pub fn diagnostics(
     server: &LspServer,

@@ -19,4 +19,8 @@ oxi-crypto = { path = "../oxi-crypto" }
 oxi-build = { path = "../oxi-build" }
 oxi-http = { path = "../oxi-http" }
 oxi-spreadsheet = { path = "../oxi-spreadsheet" }
+limbo = "0.0.22"
+futures = "0.3"
+suppaftp = "13"
+pulldown-cmark = "0.13"
 similar = "2.7"

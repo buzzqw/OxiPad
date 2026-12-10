@@ -31,6 +31,7 @@ oxi-latex = { path = "../oxi-latex" }
 oxi-latex-project = { path = "../oxi-latex-project" }
 oxi-lsp = { path = "../oxi-lsp" }
 oxi-plugin = { path = "../oxi-plugin" }
+oxi-spreadsheet = { path = "../oxi-spreadsheet" }
 oxi-pdf = { path = "../oxi-pdf" }
 oxi-search = { path = "../oxi-search" }
 oxi-regex = { path = "../oxi-regex" }

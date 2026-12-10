@@ -21,10 +21,13 @@
 3. I plugin della 2.3.0 hanno un equivalente Rust o un taglio approvato.
 4. I test differenziali sono migrati a fixture Rust (corpus congelati), non
    eseguiti contro il Python.
-5. `crates/*-py` non più necessari: rimozione dei crate PyO3 e di
-   `tools/build_wheel.py`. Oggi sono già fuori da `default-members`: una
-   `cargo build`/`cargo test` normale non li compila.
-6. `pyproject.toml`, `setup.py`, `MANIFEST.in` e il packaging Python rimossi.
+5. `crates/*-py` non più necessari: rimozione dei crate PyO3. Oggi sono già
+   fuori da `default-members`: una `cargo build`/`cargo test` normale non li
+   compila.
+6. **Fatto (2026-12-10)**: rimossi `pyproject.toml`, `setup.py`, `MANIFEST.in`,
+   wheel, AppImage/deb/Flatpak, installer Windows, workflow di release Python e
+   `tools/build_wheel.py`. L'oracolo usa `pytest.ini` e
+   `tools/install_native.sh`.
 
 ## Ordine di lavoro
 

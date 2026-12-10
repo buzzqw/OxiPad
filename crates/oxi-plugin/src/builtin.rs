@@ -912,6 +912,304 @@ impl BuiltinPlugin for AiPlugin {
     }
 }
 
+/// Database SQLite in Rust puro (Limbo), in sola lettura.
+pub struct DatabasePlugin {
+    manifest: Manifest,
+}
+
+impl Default for DatabasePlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DatabasePlugin {
+    pub fn new() -> Self {
+        Self {
+            manifest: Manifest::builtin(
+                "oxipad.db",
+                "Database",
+                vec![PluginCommand {
+                    id: "query".to_string(),
+                    title: "Esegui SELECT sul database".to_string(),
+                    description: "SQLite in sola lettura (OXIPAD_DB_PATH)".to_string(),
+                    takes_selection: true,
+                }],
+                vec![],
+            ),
+        }
+    }
+}
+
+fn is_read_only_query(sql: &str) -> bool {
+    let first = sql
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(first.as_str(), "select" | "with" | "pragma" | "explain")
+}
+
+fn sql_value(value: limbo::Value) -> String {
+    match value {
+        limbo::Value::Null => String::new(),
+        limbo::Value::Integer(value) => value.to_string(),
+        limbo::Value::Real(value) => value.to_string(),
+        limbo::Value::Text(value) => value,
+        limbo::Value::Blob(bytes) => format!("<{} byte>", bytes.len()),
+    }
+}
+
+impl BuiltinPlugin for DatabasePlugin {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
+        use futures::executor::block_on;
+        if command != "query" {
+            return Err(PluginError::Protocol(format!(
+                "comando sconosciuto: {command}"
+            )));
+        }
+        let sql = text_arg(args)?.trim();
+        if !is_read_only_query(sql) {
+            return Err(PluginError::Protocol(
+                "sono ammesse solo query SELECT/WITH/PRAGMA/EXPLAIN".into(),
+            ));
+        }
+        let path = args
+            .get("database")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| std::env::var("OXIPAD_DB_PATH").ok())
+            .ok_or_else(|| PluginError::Protocol("imposta OXIPAD_DB_PATH".into()))?;
+        let database = block_on(limbo::Builder::new_local(&path).build())
+            .map_err(|error| PluginError::Protocol(error.to_string()))?;
+        let connection = database
+            .connect()
+            .map_err(|error| PluginError::Protocol(error.to_string()))?;
+        let mut statement = block_on(connection.prepare(sql))
+            .map_err(|error| PluginError::Protocol(error.to_string()))?;
+        let columns: Vec<String> = statement
+            .columns()
+            .iter()
+            .map(|column| column.name().to_string())
+            .collect();
+        let mut rows = block_on(statement.query(()))
+            .map_err(|error| PluginError::Protocol(error.to_string()))?;
+        let mut table_rows = vec![columns];
+        while let Some(row) =
+            block_on(rows.next()).map_err(|error| PluginError::Protocol(error.to_string()))?
+        {
+            let mut values = Vec::new();
+            for index in 0..row.column_count() {
+                values.push(row.get_value(index).map(sql_value).unwrap_or_default());
+            }
+            table_rows.push(values);
+        }
+        let table = oxi_spreadsheet::Table {
+            delimiter: '\t',
+            rows: table_rows,
+        };
+        Ok(json!({ "output": table.to_text() }))
+    }
+}
+
+/// FTP: elenco directory da un URL `ftp://utente:password@host:porta/percorso`.
+pub struct FtpPlugin {
+    manifest: Manifest,
+}
+
+impl Default for FtpPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FtpPlugin {
+    pub fn new() -> Self {
+        Self {
+            manifest: Manifest::builtin(
+                "oxipad.ftp",
+                "FTP browser",
+                vec![PluginCommand {
+                    id: "list".to_string(),
+                    title: "Elenca directory FTP".to_string(),
+                    description: "URL ftp:// nella selezione".to_string(),
+                    takes_selection: true,
+                }],
+                vec![Capability::Net],
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FtpUrl {
+    host: String,
+    port: u16,
+    user: String,
+    password: String,
+    path: Option<String>,
+}
+
+fn parse_ftp_url(input: &str) -> Result<FtpUrl, PluginError> {
+    let rest = input
+        .trim()
+        .strip_prefix("ftp://")
+        .ok_or_else(|| PluginError::Protocol("atteso un URL ftp://".into()))?;
+    let (authority, path) = match rest.split_once('/') {
+        Some((authority, path)) => (authority, Some(format!("/{path}"))),
+        None => (rest, None),
+    };
+    let (user, password, host_port) = match authority.rsplit_once('@') {
+        Some((userinfo, host_port)) => match userinfo.split_once(':') {
+            Some((user, password)) => (user.to_string(), password.to_string(), host_port),
+            None => (userinfo.to_string(), String::new(), host_port),
+        },
+        None => ("anonymous".to_string(), String::new(), authority),
+    };
+    if host_port.is_empty() {
+        return Err(PluginError::Protocol("host FTP mancante".into()));
+    }
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((host, port)) => (
+            host.to_string(),
+            port.parse::<u16>()
+                .map_err(|_| PluginError::Protocol("porta FTP non valida".into()))?,
+        ),
+        None => (host_port.to_string(), 21),
+    };
+    Ok(FtpUrl {
+        host,
+        port,
+        user,
+        password,
+        path,
+    })
+}
+
+impl BuiltinPlugin for FtpPlugin {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
+        if command != "list" {
+            return Err(PluginError::Protocol(format!(
+                "comando sconosciuto: {command}"
+            )));
+        }
+        let url = {
+            let selected = text_arg(args)?.trim().to_string();
+            if selected.is_empty() {
+                std::env::var("OXIPAD_FTP_URL")
+                    .map_err(|_| PluginError::Protocol("URL FTP mancante".into()))?
+            } else {
+                selected
+            }
+        };
+        let parsed = parse_ftp_url(&url)?;
+        let mut stream = suppaftp::FtpStream::connect((parsed.host.as_str(), parsed.port))
+            .map_err(|error| PluginError::Protocol(format!("FTP: {error}")))?;
+        stream
+            .login(&parsed.user, &parsed.password)
+            .map_err(|error| PluginError::Protocol(format!("FTP login: {error}")))?;
+        let lines = stream
+            .list(parsed.path.as_deref())
+            .map_err(|error| PluginError::Protocol(format!("FTP list: {error}")))?;
+        let _ = stream.quit();
+        let output = if lines.is_empty() {
+            "(directory vuota)".to_string()
+        } else {
+            lines.join("\n")
+        };
+        Ok(json!({ "output": output }))
+    }
+}
+
+/// Markdown/rich text: conversione HTML e testo.
+pub struct RichTextPlugin {
+    manifest: Manifest,
+}
+
+impl Default for RichTextPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RichTextPlugin {
+    pub fn new() -> Self {
+        let command = |id: &str, title: &str| PluginCommand {
+            id: id.to_string(),
+            title: title.to_string(),
+            description: String::new(),
+            takes_selection: true,
+        };
+        Self {
+            manifest: Manifest::builtin(
+                "oxipad.richtext",
+                "Rich text",
+                vec![
+                    command("to_html", "Markdown → HTML"),
+                    command("to_plain", "Markdown → testo"),
+                ],
+                vec![],
+            ),
+        }
+    }
+}
+
+fn markdown_html(text: &str) -> String {
+    use pulldown_cmark::{Options, Parser, html};
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_TABLES);
+    options.insert(Options::ENABLE_STRIKETHROUGH);
+    options.insert(Options::ENABLE_TASKLISTS);
+    let parser = Parser::new_ext(text, options);
+    let mut output = String::new();
+    html::push_html(&mut output, parser);
+    output
+}
+
+fn markdown_plain(text: &str) -> String {
+    use pulldown_cmark::{Event, Options, Parser};
+    let parser = Parser::new_ext(text, Options::ENABLE_TABLES);
+    let mut output = String::new();
+    for event in parser {
+        match event {
+            Event::Text(value) | Event::Code(value) => output.push_str(&value),
+            Event::SoftBreak | Event::HardBreak => output.push('\n'),
+            Event::End(_) => output.push('\n'),
+            _ => {}
+        }
+    }
+    output
+        .split('\n')
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+impl BuiltinPlugin for RichTextPlugin {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
+        let text = text_arg(args)?;
+        match command {
+            "to_html" => Ok(json!({ "output": markdown_html(text) })),
+            "to_plain" => Ok(json!({ "replacement": markdown_plain(text) })),
+            other => Err(PluginError::Protocol(format!(
+                "comando sconosciuto: {other}"
+            ))),
+        }
+    }
+}
+
 /// Registro dei plugin integrati.
 pub struct BuiltinRegistry {
     plugins: Vec<Box<dyn BuiltinPlugin>>,
@@ -938,6 +1236,9 @@ impl BuiltinRegistry {
                 Box::new(LanguageToolPlugin::new()),
                 Box::new(SpreadsheetPlugin::new()),
                 Box::new(AiPlugin::new()),
+                Box::new(DatabasePlugin::new()),
+                Box::new(FtpPlugin::new()),
+                Box::new(RichTextPlugin::new()),
             ],
         }
     }
@@ -1094,6 +1395,57 @@ mod tests {
     }
 
     #[test]
+    fn database_runs_read_only_queries() {
+        let plugin = DatabasePlugin::new();
+        let value = plugin
+            .call(
+                "query",
+                &json!({
+                    "text": "select 1 as uno, 'ciao' as testo",
+                    "database": ":memory:"
+                }),
+            )
+            .unwrap();
+        let output = value["output"].as_str().unwrap();
+        assert!(output.contains("uno"));
+        assert!(output.contains("ciao"));
+        assert!(
+            plugin
+                .call(
+                    "query",
+                    &json!({"text": "delete from x", "database": ":memory:"})
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn ftp_urls_are_parsed() {
+        let url = parse_ftp_url("ftp://utente:segreta@example.org:2121/pub/file.txt").unwrap();
+        assert_eq!(url.host, "example.org");
+        assert_eq!(url.port, 2121);
+        assert_eq!(url.user, "utente");
+        assert_eq!(url.path.as_deref(), Some("/pub/file.txt"));
+        let anonymous = parse_ftp_url("ftp://example.org/").unwrap();
+        assert_eq!(anonymous.user, "anonymous");
+        assert_eq!(anonymous.port, 21);
+        assert!(parse_ftp_url("http://example.org").is_err());
+    }
+
+    #[test]
+    fn richtext_converts_markdown() {
+        let plugin = RichTextPlugin::new();
+        let html = plugin
+            .call("to_html", &json!({"text": "# Titolo\n\n**grassetto**"}))
+            .unwrap();
+        assert!(html["output"].as_str().unwrap().contains("<h1>"));
+        let plain = plugin
+            .call("to_plain", &json!({"text": "# Titolo\n\n**grassetto**"}))
+            .unwrap();
+        assert!(plain["replacement"].as_str().unwrap().contains("grassetto"));
+    }
+
+    #[test]
     fn formatter_manifest_requires_process_capability() {
         let plugin = FormatterPlugin::new();
         assert!(plugin.manifest().can(Capability::Process));
@@ -1114,6 +1466,9 @@ mod tests {
         assert!(registry.find("oxipad.languagetool").is_some());
         assert!(registry.find("oxipad.spreadsheet").is_some());
         assert!(registry.find("oxipad.ai").is_some());
+        assert!(registry.find("oxipad.db").is_some());
+        assert!(registry.find("oxipad.ftp").is_some());
+        assert!(registry.find("oxipad.richtext").is_some());
         assert!(
             registry
                 .find("oxipad.encrypt")

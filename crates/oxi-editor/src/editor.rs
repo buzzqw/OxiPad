@@ -343,6 +343,15 @@ impl Editor {
         &self.text[self.line_starts[line]..self.line_end(line)]
     }
 
+    /// Riga (0-based) e colonna UTF-16 del cursore, per LSP.
+    pub fn lsp_position(&self) -> (u64, u64) {
+        let head = self.selection.head.0 as usize;
+        let line = self.line_of(head);
+        let start = self.line_starts[line];
+        let column = self.text[start..head].encode_utf16().count();
+        (line as u64, column as u64)
+    }
+
     /// Riga (0-based) e colonna di visualizzazione del cursore.
     pub fn cursor_position(&self) -> (u64, u64) {
         let head = self.selection.head.0 as usize;

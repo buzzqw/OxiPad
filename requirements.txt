@@ -1,3 +1,13 @@
-# Compatibility entry point for full source and binary builds.
-# pyproject.toml is the authoritative dependency and extra definition.
-.[all]
+# Dipendenze dell'oracolo NotePadPQ 2.3.0 (test e import differenziali).
+# OxiPad non usa Python: questo file non è packaging del prodotto.
+PyQt6>=6.5
+PyQt6-QScintilla>=2.13
+PyQt6-WebEngine>=6.5
+chardet>=4.0
+markdown>=3.3
+docutils>=0.18
+pygments>=2.10
+pyspellchecker>=0.7
+psutil>=5.9
+pytest>=7
+pytest-qt>=4

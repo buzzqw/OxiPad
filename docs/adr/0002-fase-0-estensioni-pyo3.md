@@ -12,7 +12,9 @@ Prima di allora non c'è nulla di usabile in più rispetto alla 2.3.0, e se il
 porting si ferma non resta niente.
 
 Però il repo **ha già** il pattern che serve: `core._latex_native` e
-`core._code_native` sono moduli di estensione opzionali compilati da `setup.py`,
+`core._code_native` sono moduli di estensione opzionali compilati da `setup.py`
+(storico; dal 2026-12-10 il packaging Python è rimosso e i moduli dell'oracolo
+si installano con `tools/install_native.sh`),
 importati con `try/except`, con fallback Python e con test che confrontano le due
 implementazioni. Il lexer LaTeX passa da 625 ms a 47,5 ms.
 

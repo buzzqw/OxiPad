@@ -25,11 +25,12 @@ use oxi_build::process::{self, ProcessOutput};
 use oxi_editor::{Editor, HighlightMode, Message as EditorMsg, Palette, Selection};
 use oxi_latex::index::{IndexedSource, LatexIndex};
 use oxi_latex_project::{collect_included_files, resolve_project_root};
-use oxi_lsp::{LspDiagnostic, LspServer};
+use oxi_lsp::{CompletionItem, LspDiagnostic, LspServer};
 use oxi_plugin::{BuiltinRegistry, PluginBundle, PluginRuntime, Verifier};
 use oxi_regex::python_compat::{Flags as RegexFlags, sub as regex_sub};
 use oxi_search::{WalkOptions, Walker, search_text};
 use oxi_session::{Panels, UnsavedContent, WORKSPACE_SCHEMA, Workspace, WorkspaceTab};
+use oxi_spreadsheet::Table;
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use serde::Deserialize;
 use settings::AppSettings;
@@ -224,6 +225,10 @@ enum Msg {
     BuildDone(Result<ProcessOutput, String>),
     LspStart,
     LspDone(Result<Vec<LspDiagnostic>, String>),
+    LspCompletionDone(Result<Vec<CompletionItem>, String>),
+    LspHoverDone(Result<Option<String>, String>),
+    CompletionPick(usize),
+    CompletionClose,
     TerminalInput(String),
     TerminalRun,
     TerminalDone(Result<ProcessOutput, String>),
@@ -304,6 +309,7 @@ struct State {
     expanded_dirs: HashSet<PathBuf>,
     outline_cache: HashMap<TabId, OutlineCache>,
     markdown_cache: HashMap<TabId, MarkdownCache>,
+    spreadsheet_cache: HashMap<TabId, (u64, Table)>,
     pdf_previews: HashMap<TabId, PdfPreview>,
     pdf_views: HashMap<TabId, (usize, f32)>,
     search_query: String,
@@ -319,6 +325,8 @@ struct State {
     build_diagnostics: Vec<Diagnostic>,
     build_running: bool,
     lsp_running: bool,
+    lsp_completions: Vec<CompletionItem>,
+    completion_open: bool,
     terminal_input: String,
     terminal_output: String,
     terminal_running: bool,
@@ -456,6 +464,7 @@ impl State {
             expanded_dirs: HashSet::new(),
             outline_cache: HashMap::new(),
             markdown_cache: HashMap::new(),
+            spreadsheet_cache: HashMap::new(),
             pdf_previews: HashMap::new(),
             pdf_views: HashMap::new(),
             search_query: String::new(),
@@ -471,6 +480,8 @@ impl State {
             build_diagnostics: Vec::new(),
             build_running: false,
             lsp_running: false,
+            lsp_completions: Vec::new(),
+            completion_open: false,
             terminal_input: String::new(),
             terminal_output: String::new(),
             terminal_running: false,
@@ -556,6 +567,7 @@ impl State {
         state.refresh_file_browser();
         state.refresh_outline();
         state.refresh_markdown();
+        state.refresh_spreadsheet();
         state.load_external_plugins();
         if let Some(note) = initial_note {
             state.status = note;
@@ -806,6 +818,44 @@ impl State {
                 items,
             },
         );
+    }
+
+    fn refresh_spreadsheet(&mut self) {
+        let Some(tab) = self.active() else { return };
+        let Some(editor) = self.documents.get(&tab) else {
+            return;
+        };
+        if self
+            .spreadsheet_cache
+            .get(&tab)
+            .is_some_and(|(revision, _)| *revision == editor.revision())
+        {
+            return;
+        }
+        let extension = self
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|entry| entry.id == tab)
+            .and_then(|entry| entry.path.as_ref())
+            .and_then(|path| path.extension())
+            .and_then(OsStr::to_str)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let table = if matches!(extension.as_str(), "csv" | "tsv") {
+            oxi_spreadsheet::parse(editor.text()).unwrap_or(Table {
+                delimiter: ',',
+                rows: Vec::new(),
+            })
+        } else {
+            Table {
+                delimiter: ',',
+                rows: Vec::new(),
+            }
+        };
+        self.spreadsheet_cache
+            .insert(tab, (editor.revision(), table));
     }
 
     fn refresh_outline(&mut self) {
@@ -1093,6 +1143,7 @@ impl State {
                     self.detections.remove(&tab);
                     self.outline_cache.remove(&tab);
                     self.markdown_cache.remove(&tab);
+                    self.spreadsheet_cache.remove(&tab);
                     self.pdf_previews.remove(&tab);
                     self.pdf_views.remove(&tab);
                 }
@@ -1300,6 +1351,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             if state.panels.bottom_open && state.panels.bottom_tab == 2 {
                 state.refresh_markdown();
             }
+            if state.panels.bottom_open && state.panels.bottom_tab == 4 {
+                state.refresh_spreadsheet();
+            }
         }
         Msg::CloseTab(id) => {
             state.close(Command::CloseTab {
@@ -1357,6 +1411,12 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.panels.left_open = true;
                     state.panels.left_tab = 0;
                     return Task::none();
+                }
+                if modifiers.control() && matches!(&key, keyboard::Key::Named(Named::Space)) {
+                    return start_lsp_completion(state);
+                }
+                if matches!(&key, keyboard::Key::Named(Named::F1)) {
+                    return start_lsp_hover(state);
                 }
                 if matches!(&key, keyboard::Key::Named(Named::F12)) {
                     state.panels.bottom_open = true;
@@ -1428,6 +1488,11 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     && matches!(key, keyboard::Key::Named(Named::Escape))
                 {
                     state.pending_plugin = None;
+                    return Task::none();
+                }
+                if state.completion_open && matches!(key, keyboard::Key::Named(Named::Escape)) {
+                    state.completion_open = false;
+                    state.set_editor_keyboard(true);
                     return Task::none();
                 }
                 if state.confirm_replace && matches!(key, keyboard::Key::Named(Named::Escape)) {
@@ -1733,12 +1798,15 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::BottomTab(index) => {
-            state.panels.bottom_tab = index.min(3);
+            state.panels.bottom_tab = index.min(4);
             state.panels.bottom_open = true;
             state.set_editor_keyboard(true);
             if state.panels.bottom_tab == 2 {
                 state.refresh_markdown();
                 return request_pdf_preview(state);
+            }
+            if state.panels.bottom_tab == 4 {
+                state.refresh_spreadsheet();
             }
         }
         Msg::FileBrowserUp => {
@@ -1958,6 +2026,55 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.status = format!("LSP: {error}");
                 }
             }
+        }
+        Msg::LspCompletionDone(result) => {
+            state.lsp_running = false;
+            match result {
+                Ok(items) if !items.is_empty() => {
+                    state.status = format!("LSP: {} completamenti", items.len());
+                    state.lsp_completions = items;
+                    state.completion_open = true;
+                    state.set_editor_keyboard(false);
+                }
+                Ok(_) => state.status = "LSP: nessun completamento".to_string(),
+                Err(error) => state.status = format!("LSP completion: {error}"),
+            }
+        }
+        Msg::LspHoverDone(result) => {
+            state.lsp_running = false;
+            match result {
+                Ok(Some(text)) => {
+                    state.plugin_output = text;
+                    state.panels.left_open = true;
+                    state.panels.left_tab = 2;
+                    state.status = "LSP: hover nel pannello Plugins".to_string();
+                }
+                Ok(None) => state.status = "LSP: nessun hover".to_string(),
+                Err(error) => state.status = format!("LSP hover: {error}"),
+            }
+        }
+        Msg::CompletionPick(index) => {
+            let item = state.lsp_completions.get(index).cloned();
+            state.completion_open = false;
+            state.set_editor_keyboard(true);
+            if let Some(item) = item
+                && let Some(tab) = state.active()
+                && let Some(editor) = state.documents.get_mut(&tab)
+                && editor.insert(&item.insert_text)
+            {
+                state
+                    .doc_stats
+                    .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+                state.model.apply(Command::SetModified {
+                    tab,
+                    modified: true,
+                });
+                state.status = format!("Inserito {}", item.label);
+            }
+        }
+        Msg::CompletionClose => {
+            state.completion_open = false;
+            state.set_editor_keyboard(true);
         }
         Msg::TerminalInput(value) => state.terminal_input = value,
         Msg::TerminalRun => return start_terminal(state),
@@ -2205,6 +2322,46 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
     )
 }
 
+fn lsp_context(state: &State) -> Option<(LspServer, PathBuf, String, u64, u64)> {
+    let path = active_path(state)?;
+    let server = LspServer::for_path(&path)?;
+    let editor = state.active().and_then(|tab| state.documents.get(&tab))?;
+    let (line, column) = editor.lsp_position();
+    Some((server, path, editor.text().to_string(), line, column))
+}
+
+fn start_lsp_completion(state: &mut State) -> Task<Msg> {
+    let Some((server, path, text, line, column)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    state.lsp_running = true;
+    state.status = format!("LSP: completion con {}", server.program);
+    Task::perform(
+        async move {
+            oxi_lsp::completion(&server, &path, &text, line, column, Duration::from_secs(6))
+                .map_err(|error| error.to_string())
+        },
+        Msg::LspCompletionDone,
+    )
+}
+
+fn start_lsp_hover(state: &mut State) -> Task<Msg> {
+    let Some((server, path, text, line, column)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    state.lsp_running = true;
+    state.status = format!("LSP: hover con {}", server.program);
+    Task::perform(
+        async move {
+            oxi_lsp::hover(&server, &path, &text, line, column, Duration::from_secs(6))
+                .map_err(|error| error.to_string())
+        },
+        Msg::LspHoverDone,
+    )
+}
+
 fn start_lsp(state: &mut State) -> Task<Msg> {
     if state.lsp_running {
         state.status = "LSP già in corso".to_string();
@@ -2384,6 +2541,9 @@ fn view(state: &State) -> Element<'_, Msg> {
     }
     if state.pending_plugin.is_some() {
         root = root.push(password_overlay(state));
+    }
+    if state.completion_open {
+        root = root.push(completion_overlay(state));
     }
     if state.pending_quit || state.pending_window_close.is_some() {
         root = root.push(window_close_overlay());
@@ -2703,6 +2863,49 @@ fn replace_overlay(state: &State) -> Element<'_, Msg> {
         .into()
 }
 
+fn spreadsheet_view(state: &State) -> Element<'_, Msg> {
+    let Some(tab) = state.active() else {
+        return text("Nessun documento attivo").size(12).into();
+    };
+    let Some((_, table)) = state.spreadsheet_cache.get(&tab) else {
+        return text("Anteprima tabella non disponibile").size(12).into();
+    };
+    if table.rows.is_empty() {
+        return container(text("Apri un file .csv o .tsv per la vista tabellare").size(12))
+            .padding(Padding::from(8))
+            .into();
+    }
+    let mut grid = column![].spacing(0);
+    for (row_index, row) in table.rows.iter().take(2000).enumerate() {
+        let mut line = row![].spacing(0);
+        line = line.push(
+            container(
+                text(format!("{row_index:>4}"))
+                    .size(11)
+                    .font(Font::MONOSPACE),
+            )
+            .width(Length::Fixed(52.0))
+            .padding(Padding::from([2.0, 4.0])),
+        );
+        for field in row.iter().take(64) {
+            line = line.push(
+                container(text(field.clone()).size(11).font(Font::MONOSPACE))
+                    .width(Length::Fixed(140.0))
+                    .padding(Padding::from([2.0, 4.0])),
+            );
+        }
+        grid = grid.push(line);
+    }
+    scrollable(
+        scrollable(grid).direction(scrollable::Direction::Horizontal(
+            scrollable::Scrollbar::default(),
+        )),
+    )
+    .height(Length::Fill)
+    .width(Length::Fill)
+    .into()
+}
+
 fn clipboard_view(state: &State) -> Element<'_, Msg> {
     let empty = state.clipboard_history.is_empty();
     let mut list = column![].spacing(0);
@@ -2755,6 +2958,7 @@ fn bottom_panel(state: &State) -> Element<'_, Msg> {
         1 => terminal_view(state),
         2 => preview_view(state),
         3 => clipboard_view(state),
+        4 => spreadsheet_view(state),
         _ => build_view(state),
     };
     container(column![header, body].height(Length::Fill))
@@ -3333,6 +3537,57 @@ fn window_close_overlay() -> Element<'static, Msg> {
         background: Some(Background::Color(Color::from_rgb(0.14, 0.16, 0.20))),
         border: Border {
             color: Color::from_rgb(0.45, 0.25, 0.25),
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+fn completion_overlay(state: &State) -> Element<'_, Msg> {
+    let mut list = column![].spacing(0);
+    for (index, item) in state.lsp_completions.iter().take(80).enumerate() {
+        let label = match &item.detail {
+            Some(detail) if !detail.is_empty() => format!("{}  · {detail}", item.label),
+            _ => item.label.clone(),
+        };
+        list = list.push(
+            mouse_area(
+                container(
+                    text(label)
+                        .size(12)
+                        .font(Font::MONOSPACE)
+                        .width(Length::Fill),
+                )
+                .padding(Padding::from([3.0, 8.0]))
+                .width(Length::Fill),
+            )
+            .on_press(Msg::CompletionPick(index)),
+        );
+    }
+    let panel = container(
+        column![
+            row![
+                text("Completamenti LSP").size(14),
+                Space::new().width(Length::Fill),
+                setting_button("×", Msg::CompletionClose),
+            ],
+            scrollable(list).height(Length::Fixed(320.0)),
+        ]
+        .spacing(8),
+    )
+    .width(Length::Fixed(520.0))
+    .padding(Padding::from(12))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(chrome(state).panel_alt)),
+        border: Border {
+            color: chrome(state).border,
             width: 1.0,
             radius: 4.0.into(),
         },

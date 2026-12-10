@@ -34,14 +34,12 @@ jobs:
       - name: Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pytest-qt build
-          pip install -e . || pip install PyQt6 PyQt6-QScintilla PyQt6-WebEngine \
-            chardet markdown docutils pygments pyspellchecker psutil
+          pip install -r requirements.txt
       - name: Build Rust kernels
         if: matrix.kernels == 'native'
         run: |
           cargo build --release --workspace
-          python tools/build_wheel.py --no-build
+          bash tools/install_native.sh --no-build
       - name: Desktop must be pure Rust
         run: |
           if cargo tree -p oxi-desktop --edges normal | grep -q pyo3; then

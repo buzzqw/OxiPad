@@ -10,13 +10,13 @@ schema = 1
 id = "packaging.wheel"
 title = "Wheel con i moduli nativi precompilati"
 area = "build"
-source = ["pyproject.toml", "tools/build_wheel.py"]
+source = ["README.md", "docs/migrazione-python.md"]
 crate = "oxi-build"
-state = "port"
+state = "cut"
 requirements = ["C1"]
-tests = ["tools/build_wheel.py"]
+tests = []
 divergences = []
-notes = "Wheel Linux verificato senza compilatore locale; matrice CI Linux/Windows/macOS pronta ma non ancora eseguita."
+notes = "Tagliato il 2026-12-10: packaging Python legacy rimosso. OxiPad si distribuisce come binario Rust; i moduli nativi per l'oracolo si installano con tools/install_native.sh."
 
 [[feature]]
 id = "ui.editor"
@@ -676,3 +676,51 @@ requirements = ["C1", "S1"]
 tests = ["crates/oxi-plugin/src/builtin.rs"]
 divergences = []
 notes = "POST JSON a OXIPAD_AI_ENDPOINT (default OpenAI chat completions), chiave solo da OXIPAD_AI_KEY, modello da OXIPAD_AI_MODEL; output nel pannello. Nessuna chiave incorporata, parsing testato con fixture."
+
+[[feature]]
+id = "plugin.db"
+title = "Plugin database SQLite in Rust"
+area = "plugin"
+source = ["crates/oxi-plugin/src/builtin.rs"]
+crate = "oxi-plugin"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/oxi-plugin/src/builtin.rs"]
+divergences = []
+notes = "Limbo (SQLite in Rust puro) su OXIPAD_DB_PATH, query SELECT/WITH/PRAGMA/EXPLAIN in sola lettura, output tabellare. Test su :memory: e rifiuto delle scritture."
+
+[[feature]]
+id = "plugin.ftp"
+title = "Plugin FTP in Rust"
+area = "plugin"
+source = ["crates/oxi-plugin/src/builtin.rs"]
+crate = "oxi-plugin"
+state = "port"
+requirements = ["C1", "S1"]
+tests = ["crates/oxi-plugin/src/builtin.rs"]
+divergences = []
+notes = "suppaftp, elenco directory da URL ftp:// (o OXIPAD_FTP_URL); parser URL con utente/porta/percorso testato, nessuna rete nei test."
+
+[[feature]]
+id = "plugin.richtext"
+title = "Plugin rich text: Markdown → HTML/testo"
+area = "plugin"
+source = ["crates/oxi-plugin/src/builtin.rs"]
+crate = "oxi-plugin"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/oxi-plugin/src/builtin.rs"]
+divergences = []
+notes = "pulldown-cmark: HTML con tabelle/strike/task list e conversione a testo. L'editor WYSIWYG completo resta un lavoro separato."
+
+[[feature]]
+id = "ui.spreadsheet"
+title = "Vista tabellare CSV/TSV"
+area = "ui"
+source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-spreadsheet/src/lib.rs"]
+crate = "oxi-desktop"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/oxi-spreadsheet/src/lib.rs"]
+divergences = []
+notes = "Tab Data nel pannello inferiore: griglia con numeri di riga, scroll verticale/orizzontale, cache per revisione; parser CSV/TSV di oxi-spreadsheet."

@@ -339,3 +339,14 @@ fn moving_the_cursor_does_not_change_the_revision() {
     }));
     assert_eq!(editor.revision(), revision);
 }
+
+#[test]
+fn lsp_position_uses_utf16_columns() {
+    let mut editor = Editor::from_text("a😀b\n");
+    editor.set_selection(crate::Selection::caret(crate::ByteOffset(5)));
+    assert_eq!(editor.lsp_position(), (0, 3));
+    editor.set_selection(crate::Selection::caret(crate::ByteOffset(6)));
+    assert_eq!(editor.lsp_position(), (0, 4));
+    editor.set_selection(crate::Selection::caret(crate::ByteOffset(7)));
+    assert_eq!(editor.lsp_position(), (1, 0));
+}

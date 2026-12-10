@@ -109,6 +109,9 @@ Sono Rust puro e usano la stessa interfaccia (`oxi_plugin::BuiltinPlugin`):
 - **Spreadsheet CSV** (`oxipad.spreadsheet`): anteprima tabella e conversione TSV/CSV.
 - **AI** (`oxipad.ai`): endpoint OpenAI-compatibile; chiave e modello da variabili
   d'ambiente (`OXIPAD_AI_KEY`, `OXIPAD_AI_MODEL`, `OXIPAD_AI_ENDPOINT`).
+- **Database** (`oxipad.db`): SQLite in Rust puro (Limbo), sola lettura.
+- **FTP** (`oxipad.ftp`): elenco directory da URL `ftp://`.
+- **Rich text** (`oxipad.richtext`): Markdown → HTML o testo.
 
 I restanti plugin della 2.3.0 (AI, database, FTP, Git, PDF, spreadsheet, ...)
 vanno portati uno alla volta: il contratto è questo, non un'API Qt.
