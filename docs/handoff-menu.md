@@ -38,6 +38,33 @@
 - **Ancora aperte**: solo `reStructuredText`; restano da unire gli ultimi fix
   dei verificatori V2/V4 e poi push su `origin/master`.
 
+## Stato al handoff (chiusura sessione 2026-12-10)
+
+- **Master**: commit `17a2901` (merge `verify2`), **455/464** (8 n/a, 1
+  mancante RST), pronto per il push finale di questa chiusura.
+- **Test**: l'ultimo `cargo test --workspace` completo verde è precedente al
+  merge `verify2`; il branch `verify2` riporta 481 test workspace verdi, 584
+  voci di menu collaudate, 0 fallite. Il maintainer ha chiesto di eseguire la
+  suite completa **alla fine**, quindi dopo questo handoff vanno rilanciati
+  `cargo test --release --workspace`, `clippy`, `fmt`, ledger e parità.
+- **Lavoro in corso (non unito)**:
+  | Branch | Worktree | Scope | Ultimo commit |
+  |---|---|---|---|
+  | `agent/profiles-20261210` | `/tmp/opencode/oxipad-profiles` | **Segnalazione #1**: profili di compilazione completi come NotePadPQ (default Python/C/C++/LaTeX/Make/Bash/JS/Rust/Go, profili utente `build_profiles.json`, progetto `.notepadpq-build.json`, override per estensione, auto-selezione da estensione e `% !TeX program`, compile/run/build, env/hook, UI gestore profili) | `e5b443a` (snapshot WIP) |
+  | `agent/verify4-20261210` | `/tmp/opencode/oxipad-verify4` | Verifica UI trasversale: voci/reachability, scorciatoie, menu, toolbar, palette, anteprima, persistenza | `b5d707a` (snapshot WIP) |
+  I due worktree sono snapshot di lavoro **non finito**: rileggere il diff,
+  completare, testare e unire uno alla volta. Se `/tmp` è stato svuotato, i
+  branch con gli snapshot restano nel repository.
+- **Rilievi aperti** (dettaglio in `docs/segnalazioni.md`): Trova/Sostituisci
+  ancora solo letterale (regex/case/whole word/wrap/selezione/smart search);
+  split con pannello “Untitled” quando si sposta l'unico tab; sync cursore non
+  su spostamenti programmatici; segnalibri senza marcatore nel margine; plugin
+  sincroni che possono bloccare la UI; verifica toolchain troppo permissiva;
+  `% !TEX program` non usato per il motore; diagnostica build senza fallback
+  sul root.
+- **Ordine consigliato**: completare `profiles` (segnalazione #1, priorità del
+  maintainer) → `verify4` → rilievi aperti → suite completa → push.
+
 ## 1. Obiettivo (richiesta esplicita del maintainer)
 
 OxiPad deve avere **tutte le 464 voci di menu di NotePadPQ 2.3.0**, ognuna
