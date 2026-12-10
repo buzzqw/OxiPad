@@ -62,10 +62,18 @@ pub enum HighlightClass {
     Escape,
     Error,
     CommentLine,
+    // Markdown.
+    Heading,
+    Bold,
+    Italic,
+    Code,
+    Link,
+    List,
+    Quote,
 }
 
 impl HighlightClass {
-    pub const COUNT: usize = 25;
+    pub const COUNT: usize = 32;
 
     pub const fn index(self) -> usize {
         self as usize
@@ -99,6 +107,13 @@ impl HighlightClass {
             Self::Escape => "string_raw",
             Self::Error => "unclosed_string",
             Self::CommentLine => "comment",
+            Self::Heading => "keyword",
+            Self::Bold => "function",
+            Self::Italic => "decorator",
+            Self::Code => "string",
+            Self::Link => "namespace",
+            Self::List => "operator",
+            Self::Quote => "comment",
         }
     }
 
@@ -148,13 +163,16 @@ impl HighlightClass {
 pub enum HighlightMode {
     Plain,
     Latex,
+    Markdown,
     Code(&'static CodeLanguage),
 }
 
 impl PartialEq for HighlightMode {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Plain, Self::Plain) | (Self::Latex, Self::Latex) => true,
+            (Self::Plain, Self::Plain)
+            | (Self::Latex, Self::Latex)
+            | (Self::Markdown, Self::Markdown) => true,
             (Self::Code(a), Self::Code(b)) => a.alias == b.alias,
             _ => false,
         }
@@ -172,6 +190,7 @@ impl HighlightMode {
         let extension = format!(".{}", extension.to_ascii_lowercase());
         match extension.as_str() {
             ".tex" | ".latex" | ".sty" | ".cls" => Self::Latex,
+            ".md" | ".markdown" | ".mdown" | ".mkd" => Self::Markdown,
             _ => languages::by_extension(&extension).map_or(Self::Plain, Self::Code),
         }
     }
@@ -229,6 +248,7 @@ pub struct Highlighter {
     mode: HighlightMode,
     latex_states: BTreeMap<usize, LatexState>,
     latex_window: Option<Window>,
+    markdown_fences: BTreeMap<usize, bool>,
     code: Option<CodeState>,
 }
 
@@ -238,6 +258,7 @@ impl Highlighter {
             mode,
             latex_states: BTreeMap::new(),
             latex_window: None,
+            markdown_fences: BTreeMap::new(),
             code: None,
         };
         highlighter.configure();
@@ -256,6 +277,7 @@ impl Highlighter {
         self.mode = mode;
         self.latex_states.clear();
         self.latex_window = None;
+        self.markdown_fences.clear();
         self.code = None;
         self.configure();
     }
@@ -265,6 +287,9 @@ impl Highlighter {
             HighlightMode::Plain => {}
             HighlightMode::Latex => {
                 self.latex_states.insert(0, LatexState::initial());
+            }
+            HighlightMode::Markdown => {
+                self.markdown_fences.insert(0, false);
             }
             HighlightMode::Code(language) => {
                 match Lexer::from_tables(oxi_syntax::engine::TABLES_JSON, language.alias) {
@@ -287,6 +312,9 @@ impl Highlighter {
         if self.mode == HighlightMode::Latex {
             self.latex_states.insert(0, LatexState::initial());
         }
+        if self.mode == HighlightMode::Markdown {
+            self.markdown_fences.insert(0, false);
+        }
         if let Some(code) = &mut self.code {
             code.window = None;
         }
@@ -308,6 +336,7 @@ impl Highlighter {
         match self.mode {
             HighlightMode::Plain => vec![Vec::new(); count],
             HighlightMode::Latex => self.latex_lines(text, line_starts, first, last),
+            HighlightMode::Markdown => self.markdown_lines(text, line_starts, first, last),
             HighlightMode::Code(_) => self.code_lines(text, line_starts, first, last),
         }
     }
@@ -391,6 +420,33 @@ impl Highlighter {
         )
     }
 
+    fn markdown_lines(
+        &mut self,
+        text: &str,
+        line_starts: &[usize],
+        first: usize,
+        last: usize,
+    ) -> Vec<Vec<HighlightSpan>> {
+        let (checkpoint, mut fenced) = self
+            .markdown_fences
+            .range(..=first)
+            .next_back()
+            .map(|(line, fenced)| (*line, *fenced))
+            .unwrap_or((0, false));
+        for line in checkpoint..first {
+            fenced = markdown_line_text(text, line_starts, line, fenced).1;
+            self.markdown_fences.insert(line + 1, fenced);
+        }
+        let mut lines = Vec::with_capacity(last - first + 1);
+        for line in first..=last {
+            let (spans, next) = markdown_line_text(text, line_starts, line, fenced);
+            fenced = next;
+            self.markdown_fences.insert(line + 1, fenced);
+            lines.push(spans);
+        }
+        lines
+    }
+
     fn code_lines(
         &mut self,
         text: &str,
@@ -421,6 +477,182 @@ impl Highlighter {
             CodeStyle::from_id(id).map_or(HighlightClass::Default, HighlightClass::from_code)
         })
     }
+}
+
+fn markdown_line_text(
+    text: &str,
+    line_starts: &[usize],
+    line: usize,
+    fenced: bool,
+) -> (Vec<HighlightSpan>, bool) {
+    let start = line_starts[line];
+    let end = line_content_end(text, line_starts, line);
+    if end <= start {
+        return (Vec::new(), fenced);
+    }
+    let line_text = &text[start..end];
+    let trimmed = line_text.trim_start();
+    let is_fence = trimmed.starts_with("```") || trimmed.starts_with("~~~");
+    if fenced {
+        return (
+            vec![HighlightSpan {
+                start: 0,
+                end: line_text.len(),
+                class: HighlightClass::Code,
+            }],
+            !is_fence,
+        );
+    }
+    if is_fence {
+        return (
+            vec![HighlightSpan {
+                start: 0,
+                end: line_text.len(),
+                class: HighlightClass::Code,
+            }],
+            true,
+        );
+    }
+
+    let mut classes = vec![HighlightClass::Default; line_text.len()];
+    let bytes = line_text.as_bytes();
+    // Titoli.
+    if trimmed.starts_with('#') {
+        let hashes = trimmed.bytes().take_while(|byte| *byte == b'#').count();
+        if (1..=6).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ') {
+            classes.fill(HighlightClass::Heading);
+            return (compress_spans(&classes), false);
+        }
+    }
+    // Citazioni.
+    if trimmed.starts_with('>') {
+        classes.fill(HighlightClass::Quote);
+        return (compress_spans(&classes), false);
+    }
+    // Liste.
+    let indent = line_text.len() - trimmed.len();
+    let mut marker_end = indent;
+    let mut list = false;
+    if matches!(bytes.get(marker_end), Some(b'-' | b'*' | b'+')) {
+        marker_end += 1;
+        list = true;
+    } else {
+        let digits = bytes[indent..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        if digits > 0
+            && matches!(bytes.get(indent + digits), Some(b'.' | b')'))
+            && matches!(bytes.get(indent + digits + 1), Some(b' '))
+        {
+            marker_end = indent + digits + 1;
+            list = true;
+        }
+    }
+    if list {
+        if matches!(bytes.get(marker_end), Some(b' ')) {
+            marker_end += 1;
+        }
+        classes[indent..marker_end].fill(HighlightClass::List);
+    }
+
+    // Codice inline e link, poi grassetto/corsivo.
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] == b'`' {
+            let run = bytes[index..]
+                .iter()
+                .take_while(|byte| **byte == b'`')
+                .count();
+            let mut close = index + run;
+            let mut found = None;
+            while close < bytes.len() {
+                if bytes[close] == b'`' {
+                    let close_run = bytes[close..]
+                        .iter()
+                        .take_while(|byte| **byte == b'`')
+                        .count();
+                    if close_run == run {
+                        found = Some(close + run);
+                        break;
+                    }
+                    close += close_run;
+                } else {
+                    close += 1;
+                }
+            }
+            if let Some(end) = found {
+                classes[index..end].fill(HighlightClass::Code);
+                index = end;
+                continue;
+            }
+        }
+        if bytes[index] == b'['
+            && let Some(close_text) = line_text[index..].find("](")
+        {
+            let close_text = index + close_text;
+            if let Some(close_url) = line_text[close_text + 2..].find(')') {
+                let end = close_text + 2 + close_url + 1;
+                classes[index..end].fill(HighlightClass::Link);
+                index = end;
+                continue;
+            }
+        }
+        index += 1;
+    }
+    for (marker, class) in [
+        ("**", HighlightClass::Bold),
+        ("__", HighlightClass::Bold),
+        ("*", HighlightClass::Italic),
+        ("_", HighlightClass::Italic),
+    ] {
+        let mut from = 0usize;
+        while let Some(found) = line_text[from..].find(marker) {
+            let open = from + found;
+            let search = open + marker.len();
+            let Some(found_close) = line_text[search..].find(marker) else {
+                break;
+            };
+            let close = search + found_close;
+            if close > open + marker.len() {
+                for slot in &mut classes[open..close + marker.len()] {
+                    if *slot == HighlightClass::Default {
+                        *slot = class;
+                    }
+                }
+                from = close + marker.len();
+            } else {
+                from = close + marker.len();
+            }
+        }
+    }
+    (compress_spans(&classes), false)
+}
+
+fn compress_spans(classes: &[HighlightClass]) -> Vec<HighlightSpan> {
+    if classes.is_empty() {
+        return Vec::new();
+    }
+    let mut spans = Vec::new();
+    let mut start = 0usize;
+    let mut current = classes[0];
+    for (index, class) in classes.iter().copied().enumerate().skip(1) {
+        if class != current {
+            spans.push(HighlightSpan {
+                start,
+                end: index,
+                class: current,
+            });
+            start = index;
+            current = class;
+        }
+    }
+    spans.push(HighlightSpan {
+        start,
+        end: classes.len(),
+        class: current,
+    });
+    spans
 }
 
 /// Punto di ripartenza sicuro per un lexer Pygments: l'ultima riga vuota
@@ -711,6 +943,61 @@ mod tests {
             actual
                 .iter()
                 .any(|line| line.contains(&HighlightClass::CommentLine))
+        );
+    }
+
+    #[test]
+    fn markdown_styles_fences_headings_and_inline() {
+        let text = "# Titolo\n\nTesto **grassetto** e `codice` [link](https://example.org)\n\n```rust\nfn main() {}\n```\n";
+        let mut editor = Editor::from_text(text);
+        editor.set_highlight_mode(HighlightMode::Markdown);
+        let lines = editor.highlight_lines(0, 6);
+        assert!(
+            lines[0]
+                .iter()
+                .any(|span| span.class == HighlightClass::Heading)
+        );
+        assert!(
+            lines[2]
+                .iter()
+                .any(|span| span.class == HighlightClass::Bold)
+        );
+        assert!(
+            lines[2]
+                .iter()
+                .any(|span| span.class == HighlightClass::Code)
+        );
+        assert!(
+            lines[2]
+                .iter()
+                .any(|span| span.class == HighlightClass::Link)
+        );
+        assert!(
+            lines[5]
+                .iter()
+                .all(|span| span.class == HighlightClass::Code)
+        );
+    }
+
+    #[test]
+    fn markdown_fence_state_survives_a_window_jump() {
+        let mut text = String::new();
+        for _ in 0..50 {
+            text.push_str("testo\n");
+        }
+        text.push_str("```\ncodice\n```\n");
+        let mut editor = Editor::from_text(&text);
+        editor.set_highlight_mode(HighlightMode::Markdown);
+        let lines = editor.highlight_lines(50, 52);
+        assert!(
+            lines[0]
+                .iter()
+                .all(|span| span.class == HighlightClass::Code)
+        );
+        assert!(
+            lines[1]
+                .iter()
+                .all(|span| span.class == HighlightClass::Code)
         );
     }
 

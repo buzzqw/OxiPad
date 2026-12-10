@@ -71,7 +71,8 @@ Ultimo lavoro completato e pushato:
 | Plugin AI | `oxi-plugin` + `oxi-http` | endpoint OpenAI-compatibile, chiave da env |
 | Plugin DB/FTP/Rich | `oxi-plugin` | Limbo SQLite, suppaftp, Markdown |
 | LSP completo | `oxi-lsp` | diagnostiche, completion, hover |
-| Spreadsheet UI | `oxi-spreadsheet` + desktop | tabella CSV/TSV con scroll |
+| Spreadsheet UI | `oxi-spreadsheet` + desktop | tabella editabile, import, delimitatore |
+| Markdown | `oxi-editor::highlight` | titoli, liste, codice, link, fence |
 | Buffer Rust | `oxi-text` | piece table, offset, undo, 10k cursori <16 ms |
 | Encoding Rust | `oxi-encoding` | BOM/UTF-8/chardetng, encode con BOM |
 | Config TOML | `oxi-config` | schema 1 + import QSettings |
@@ -830,4 +831,5 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | LanguageTool (POST form), client LSP one-shot (texlab/rust-analyzer/pylsp/gopls/tsserver) con diagnostiche cliccabili, spreadsheet CSV/TSV con parser tollerante. README e CI dichiarano e verificano il desktop Python-free; Pygments resta solo oracolo/fixture, non runtime. |
 | 2026-12-10 | Plugin AI OpenAI-compatibile con endpoint/chiave/modello da ambiente. Build predefinita senza crate `*-py`: restano opt-in solo per l'oracolo Python. |
 | 2026-12-10 | Plugin database (Limbo), FTP (suppaftp), rich text (Markdown); LSP completion/hover con popup; vista tabellare CSV/TSV nel pannello Data. Spike syntect documentato: 6/12 lingue, 10–130 ms, non adottato. |
+| 2026-12-10 | Highlight Markdown (titoli, liste, citazioni, codice inline/fence, link, grassetto/corsivo); tabella CSV/TSV editabile con selezione cella, add/remove righe e colonne, cambio delimitatore, import e salvataggio. |
 | 2026-12-10 | Rimosso il packaging Python legacy (wheel, setup, AppImage/deb/Flatpak, installer Windows, workflow di release) e `tools/build_wheel.py`; aggiunti `pytest.ini` e `tools/install_native.sh` per l'oracolo. La build predefinita è solo Rust. |

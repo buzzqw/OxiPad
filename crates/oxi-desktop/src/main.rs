@@ -229,6 +229,17 @@ enum Msg {
     LspHoverDone(Result<Option<String>, String>),
     CompletionPick(usize),
     CompletionClose,
+    SpreadsheetSelect(usize, usize),
+    SpreadsheetInput(String),
+    SpreadsheetCommit,
+    SpreadsheetAddRow,
+    SpreadsheetAddColumn,
+    SpreadsheetDeleteRow,
+    SpreadsheetDeleteColumn,
+    SpreadsheetDelimiter(char),
+    SpreadsheetSave,
+    SpreadsheetImport,
+    SpreadsheetImported(Option<PathBuf>),
     TerminalInput(String),
     TerminalRun,
     TerminalDone(Result<ProcessOutput, String>),
@@ -310,6 +321,8 @@ struct State {
     outline_cache: HashMap<TabId, OutlineCache>,
     markdown_cache: HashMap<TabId, MarkdownCache>,
     spreadsheet_cache: HashMap<TabId, (u64, Table)>,
+    spreadsheet_selection: Option<(usize, usize)>,
+    spreadsheet_cell: String,
     pdf_previews: HashMap<TabId, PdfPreview>,
     pdf_views: HashMap<TabId, (usize, f32)>,
     search_query: String,
@@ -465,6 +478,8 @@ impl State {
             outline_cache: HashMap::new(),
             markdown_cache: HashMap::new(),
             spreadsheet_cache: HashMap::new(),
+            spreadsheet_selection: None,
+            spreadsheet_cell: String::new(),
             pdf_previews: HashMap::new(),
             pdf_views: HashMap::new(),
             search_query: String::new(),
@@ -818,6 +833,48 @@ impl State {
                 items,
             },
         );
+    }
+
+    fn commit_spreadsheet(&mut self) -> Result<(), String> {
+        let Some(tab) = self.active() else {
+            return Err("nessun documento attivo".to_string());
+        };
+        let Some((_, table)) = self.spreadsheet_cache.get(&tab).cloned() else {
+            return Err("nessuna tabella attiva".to_string());
+        };
+        let text = match table.delimiter {
+            '\t' => table.to_tsv(),
+            _ => table.to_csv(),
+        };
+        let Some(editor) = self.documents.get_mut(&tab) else {
+            return Err("nessun documento attivo".to_string());
+        };
+        let len = editor.text().len() as u64;
+        editor.set_selection(Selection {
+            anchor: oxi_editor::ByteOffset(0),
+            head: oxi_editor::ByteOffset(len),
+        });
+        if !editor.insert(&text) {
+            return Err("tabella non applicata".to_string());
+        }
+        let revision = editor.revision();
+        self.doc_stats
+            .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+        self.spreadsheet_cache.insert(tab, (revision, table));
+        self.model.apply(Command::SetModified {
+            tab,
+            modified: true,
+        });
+        Ok(())
+    }
+
+    fn update_spreadsheet_table(&mut self, change: impl FnOnce(&mut Table)) {
+        let Some(tab) = self.active() else { return };
+        let Some((_, table)) = self.spreadsheet_cache.get_mut(&tab) else {
+            return;
+        };
+        change(table);
+        let _ = self.commit_spreadsheet();
     }
 
     fn refresh_spreadsheet(&mut self) {
@@ -2076,6 +2133,99 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             state.completion_open = false;
             state.set_editor_keyboard(true);
         }
+        Msg::SpreadsheetSelect(row, col) => {
+            state.spreadsheet_selection = Some((row, col));
+            if let Some(tab) = state.active()
+                && let Some((_, table)) = state.spreadsheet_cache.get(&tab)
+            {
+                state.spreadsheet_cell = table
+                    .rows
+                    .get(row)
+                    .and_then(|line| line.get(col))
+                    .cloned()
+                    .unwrap_or_default();
+            }
+        }
+        Msg::SpreadsheetInput(value) => state.spreadsheet_cell = value,
+        Msg::SpreadsheetCommit => {
+            if let Some((row, col)) = state.spreadsheet_selection {
+                let value = state.spreadsheet_cell.clone();
+                state.update_spreadsheet_table(|table| {
+                    if table.rows.len() <= row {
+                        table.rows.resize(row + 1, Vec::new());
+                    }
+                    if table.rows[row].len() <= col {
+                        table.rows[row].resize(col + 1, String::new());
+                    }
+                    table.rows[row][col] = value;
+                });
+            }
+        }
+        Msg::SpreadsheetAddRow => {
+            state.update_spreadsheet_table(|table| {
+                table.rows.push(vec![String::new(); table.column_count()]);
+            });
+        }
+        Msg::SpreadsheetAddColumn => {
+            state.update_spreadsheet_table(|table| {
+                for row in &mut table.rows {
+                    row.push(String::new());
+                }
+            });
+        }
+        Msg::SpreadsheetDeleteRow => {
+            if let Some((row, _)) = state.spreadsheet_selection {
+                state.update_spreadsheet_table(|table| {
+                    if row < table.rows.len() {
+                        table.rows.remove(row);
+                    }
+                });
+                state.spreadsheet_selection = None;
+                state.spreadsheet_cell.clear();
+            }
+        }
+        Msg::SpreadsheetDeleteColumn => {
+            if let Some((_, col)) = state.spreadsheet_selection {
+                state.update_spreadsheet_table(|table| {
+                    for row in &mut table.rows {
+                        if col < row.len() {
+                            row.remove(col);
+                        }
+                    }
+                });
+                state.spreadsheet_selection = None;
+                state.spreadsheet_cell.clear();
+            }
+        }
+        Msg::SpreadsheetDelimiter(delimiter) => {
+            state.update_spreadsheet_table(|table| table.delimiter = delimiter);
+        }
+        Msg::SpreadsheetSave => {
+            if state.commit_spreadsheet().is_ok() {
+                state.save_active();
+            }
+        }
+        Msg::SpreadsheetImport => {
+            return Task::perform(
+                async {
+                    rfd::AsyncFileDialog::new()
+                        .add_filter("CSV/TSV", &["csv", "tsv", "txt"])
+                        .pick_file()
+                        .await
+                        .map(|handle| handle.path().to_path_buf())
+                },
+                Msg::SpreadsheetImported,
+            );
+        }
+        Msg::SpreadsheetImported(path) => {
+            if let Some(path) = path {
+                let events = state.model.apply(Command::OpenPaths(vec![path]));
+                state.handle_events(events);
+                state.panels.bottom_open = true;
+                state.panels.bottom_tab = 4;
+                state.refresh_spreadsheet();
+            }
+        }
         Msg::TerminalInput(value) => state.terminal_input = value,
         Msg::TerminalRun => return start_terminal(state),
         Msg::TerminalDone(result) => {
@@ -2870,10 +3020,31 @@ fn spreadsheet_view(state: &State) -> Element<'_, Msg> {
     let Some((_, table)) = state.spreadsheet_cache.get(&tab) else {
         return text("Anteprima tabella non disponibile").size(12).into();
     };
+    let controls = row![
+        text_input("Valore cella", &state.spreadsheet_cell)
+            .on_input(Msg::SpreadsheetInput)
+            .on_submit(Msg::SpreadsheetCommit)
+            .padding(Padding::from([3.0, 8.0])),
+        setting_button("Applica", Msg::SpreadsheetCommit),
+        setting_button("Riga +", Msg::SpreadsheetAddRow),
+        setting_button("Riga −", Msg::SpreadsheetDeleteRow),
+        setting_button("Col +", Msg::SpreadsheetAddColumn),
+        setting_button("Col −", Msg::SpreadsheetDeleteColumn),
+        setting_button(",", Msg::SpreadsheetDelimiter(',')),
+        setting_button(";", Msg::SpreadsheetDelimiter(';')),
+        setting_button("Tab", Msg::SpreadsheetDelimiter('\t')),
+        setting_button("Salva", Msg::SpreadsheetSave),
+        setting_button("Importa", Msg::SpreadsheetImport),
+    ]
+    .spacing(4)
+    .padding(Padding::from([4.0, 6.0]));
     if table.rows.is_empty() {
-        return container(text("Apri un file .csv o .tsv per la vista tabellare").size(12))
-            .padding(Padding::from(8))
-            .into();
+        return column![
+            controls,
+            container(text("Apri o importa un file .csv/.tsv").size(12)).padding(Padding::from(8)),
+        ]
+        .height(Length::Fill)
+        .into();
     }
     let mut grid = column![].spacing(0);
     for (row_index, row) in table.rows.iter().take(2000).enumerate() {
@@ -2887,22 +3058,39 @@ fn spreadsheet_view(state: &State) -> Element<'_, Msg> {
             .width(Length::Fixed(52.0))
             .padding(Padding::from([2.0, 4.0])),
         );
-        for field in row.iter().take(64) {
+        for (col_index, field) in row.iter().take(64).enumerate() {
+            let selected = state.spreadsheet_selection == Some((row_index, col_index));
+            let background = if selected {
+                Color::from_rgb(0.22, 0.32, 0.48)
+            } else {
+                Color::TRANSPARENT
+            };
             line = line.push(
-                container(text(field.clone()).size(11).font(Font::MONOSPACE))
-                    .width(Length::Fixed(140.0))
-                    .padding(Padding::from([2.0, 4.0])),
+                mouse_area(
+                    container(text(field.clone()).size(11).font(Font::MONOSPACE))
+                        .width(Length::Fixed(140.0))
+                        .padding(Padding::from([2.0, 4.0]))
+                        .style(move |_| container::Style {
+                            background: Some(Background::Color(background)),
+                            ..Default::default()
+                        }),
+                )
+                .on_press(Msg::SpreadsheetSelect(row_index, col_index)),
             );
         }
         grid = grid.push(line);
     }
-    scrollable(
-        scrollable(grid).direction(scrollable::Direction::Horizontal(
-            scrollable::Scrollbar::default(),
-        )),
-    )
+    column![
+        controls,
+        scrollable(
+            scrollable(grid).direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::default(),
+            ))
+        )
+        .height(Length::Fill)
+        .width(Length::Fill),
+    ]
     .height(Length::Fill)
-    .width(Length::Fill)
     .into()
 }
 
@@ -2950,6 +3138,8 @@ fn bottom_panel(state: &State) -> Element<'_, Msg> {
             Msg::BottomTab(2),
             c
         ),
+        panel_tab("Clip", state.panels.bottom_tab == 3, Msg::BottomTab(3), c),
+        panel_tab("Data", state.panels.bottom_tab == 4, Msg::BottomTab(4), c),
         Space::new().width(Length::Fill),
         panel_tab("×", false, Msg::ToggleBottomPanel, c),
     ]

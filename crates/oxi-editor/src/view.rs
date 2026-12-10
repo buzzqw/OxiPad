@@ -86,6 +86,13 @@ impl SyntaxPalette {
         set(HighlightClass::Escape, 0xce9178);
         set(HighlightClass::Error, 0xce9178);
         set(HighlightClass::CommentLine, 0x6a9955);
+        set(HighlightClass::Heading, 0x569cd6);
+        set(HighlightClass::Bold, 0xdcdcaa);
+        set(HighlightClass::Italic, 0xc586c0);
+        set(HighlightClass::Code, 0xce9178);
+        set(HighlightClass::Link, 0x569cd6);
+        set(HighlightClass::List, 0xd4d4d4);
+        set(HighlightClass::Quote, 0x6a9955);
         Self { colors }
     }
 
@@ -120,6 +127,13 @@ impl SyntaxPalette {
         set(HighlightClass::Escape, 0xa31515);
         set(HighlightClass::Error, 0xa31515);
         set(HighlightClass::CommentLine, 0x008000);
+        set(HighlightClass::Heading, 0x0000ff);
+        set(HighlightClass::Bold, 0x795e26);
+        set(HighlightClass::Italic, 0xaf00db);
+        set(HighlightClass::Code, 0xa31515);
+        set(HighlightClass::Link, 0x0000ff);
+        set(HighlightClass::List, 0x000000);
+        set(HighlightClass::Quote, 0x008000);
         Self { colors }
     }
 

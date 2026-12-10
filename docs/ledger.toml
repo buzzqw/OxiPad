@@ -724,3 +724,27 @@ requirements = ["C1"]
 tests = ["crates/oxi-spreadsheet/src/lib.rs"]
 divergences = []
 notes = "Tab Data nel pannello inferiore: griglia con numeri di riga, scroll verticale/orizzontale, cache per revisione; parser CSV/TSV di oxi-spreadsheet."
+
+[[feature]]
+id = "ui.markdown"
+title = "Highlight Markdown nell'editor"
+area = "editor"
+source = ["crates/oxi-editor/src/highlight.rs", "crates/oxi-editor/src/view.rs"]
+crate = "oxi-editor"
+state = "port"
+requirements = ["P2"]
+tests = ["crates/oxi-editor/src/highlight.rs"]
+divergences = ["DIV-005"]
+notes = "Titoli, citazioni, liste, codice inline, link, grassetto/corsivo, blocchi fence con stato tra le righe; solo righe visibili, checkpoint del fence per i salti. 2 test dedicati."
+
+[[feature]]
+id = "ui.csv-editor"
+title = "Gestione CSV/TSV: tabella editabile e import"
+area = "ui"
+source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-spreadsheet/src/lib.rs"]
+crate = "oxi-desktop"
+state = "port"
+requirements = ["C1"]
+tests = ["crates/oxi-spreadsheet/src/lib.rs"]
+divergences = []
+notes = "Selezione cella, modifica valore, aggiunta/rimozione righe e colonne, cambio delimitatore, salvataggio nel buffer, import CSV/TSV con filtro. La tabella è sincronizzata col testo tramite commit; verificato a schermo."
