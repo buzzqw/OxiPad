@@ -16,7 +16,7 @@ use std::time::Duration;
 use iced::keyboard;
 use iced::keyboard::key::Named;
 use iced::widget::{
-    Space, column, container, image, mouse_area, operation, row, scrollable, stack, text,
+    Space, column, container, image, markdown, mouse_area, operation, row, scrollable, stack, text,
     text_input,
 };
 use iced::{Background, Border, Color, Element, Font, Length, Padding, Task, Theme};
@@ -143,6 +143,16 @@ struct OutlineCache {
     items: Vec<OutlineItem>,
 }
 
+struct MarkdownCache {
+    revision: u64,
+    items: Vec<markdown::Item>,
+}
+
+struct PdfPreview {
+    stamp: (u64, u64, u64),
+    handle: image::Handle,
+}
+
 struct ExternalPlugin {
     manifest: oxi_plugin::Manifest,
     runtime: PluginRuntime,
@@ -193,6 +203,7 @@ enum Msg {
     TerminalInput(String),
     TerminalRun,
     TerminalDone(Result<ProcessOutput, String>),
+    PdfRendered(TabId, Result<(image::Handle, (u64, u64, u64)), String>),
     RunPlugin(String, String),
     PluginPassword(String),
     PluginPasswordSubmit,
@@ -239,6 +250,8 @@ struct State {
     file_browser_root: PathBuf,
     file_browser_entries: Vec<FileEntry>,
     outline_cache: HashMap<TabId, OutlineCache>,
+    markdown_cache: HashMap<TabId, MarkdownCache>,
+    pdf_previews: HashMap<TabId, PdfPreview>,
     build_output: String,
     build_running: bool,
     terminal_input: String,
@@ -318,6 +331,8 @@ impl State {
             file_browser_root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             file_browser_entries: Vec::new(),
             outline_cache: HashMap::new(),
+            markdown_cache: HashMap::new(),
+            pdf_previews: HashMap::new(),
             build_output: String::new(),
             build_running: false,
             terminal_input: String::new(),
@@ -399,6 +414,7 @@ impl State {
         state.sync_file_browser_root();
         state.refresh_file_browser();
         state.refresh_outline();
+        state.refresh_markdown();
         state.load_external_plugins();
         if let Some(note) = initial_note {
             state.status = note;
@@ -535,6 +551,43 @@ impl State {
         let replacement = self.run_plugin(plugin, command, &text)?;
         self.replace_active_selection(&replacement)?;
         Ok(format!("{plugin}: {command} applicato"))
+    }
+
+    fn refresh_markdown(&mut self) {
+        let Some(tab) = self.active() else { return };
+        let Some(editor) = self.documents.get(&tab) else {
+            return;
+        };
+        if self
+            .markdown_cache
+            .get(&tab)
+            .is_some_and(|cache| cache.revision == editor.revision())
+        {
+            return;
+        }
+        let extension = self
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|entry| entry.id == tab)
+            .and_then(|entry| entry.path.as_ref())
+            .and_then(|path| path.extension())
+            .and_then(OsStr::to_str)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let items = if matches!(extension.as_str(), "md" | "markdown") {
+            markdown::parse(editor.text()).collect()
+        } else {
+            Vec::new()
+        };
+        self.markdown_cache.insert(
+            tab,
+            MarkdownCache {
+                revision: editor.revision(),
+                items,
+            },
+        );
     }
 
     fn refresh_outline(&mut self) {
@@ -700,6 +753,8 @@ impl State {
                     self.readonly.remove(&tab);
                     self.detections.remove(&tab);
                     self.outline_cache.remove(&tab);
+                    self.markdown_cache.remove(&tab);
+                    self.pdf_previews.remove(&tab);
                 }
                 Event::ConfirmClose { tab } => {
                     self.confirm_close = Some(tab);
@@ -888,6 +943,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             if state.panels.left_tab == 1 {
                 state.refresh_outline();
             }
+            if state.panels.bottom_open && state.panels.bottom_tab == 2 {
+                state.refresh_markdown();
+            }
         }
         Msg::CloseTab(id) => {
             state.close(Command::CloseTab {
@@ -910,6 +968,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 });
                 if state.panels.left_open && state.panels.left_tab == 1 {
                     state.refresh_outline();
+                }
+                if state.panels.bottom_open && state.panels.bottom_tab == 2 {
+                    state.refresh_markdown();
                 }
             }
         }
@@ -938,7 +999,8 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 if matches!(&key, keyboard::Key::Named(Named::F12)) {
                     state.panels.bottom_open = true;
                     state.panels.bottom_tab = 2;
-                    return Task::none();
+                    state.refresh_markdown();
+                    return request_pdf_preview(state);
                 }
                 if modifiers.control()
                     && matches!(&key, keyboard::Key::Character(c) if c.as_str() == "`")
@@ -1236,6 +1298,10 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::BottomTab(index) => {
             state.panels.bottom_tab = index.min(2);
             state.panels.bottom_open = true;
+            if state.panels.bottom_tab == 2 {
+                state.refresh_markdown();
+                return request_pdf_preview(state);
+            }
         }
         Msg::FileBrowserUp => {
             if let Some(parent) = state.file_browser_root.parent() {
@@ -1285,7 +1351,17 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
             state.refresh_file_browser();
+            if state.panels.bottom_open && state.panels.bottom_tab == 2 {
+                return request_pdf_preview(state);
+            }
         }
+        Msg::PdfRendered(tab, result) => match result {
+            Ok((handle, stamp)) => {
+                state.pdf_previews.insert(tab, PdfPreview { stamp, handle });
+                state.status = "Anteprima PDF aggiornata".to_string();
+            }
+            Err(error) => state.status = format!("Anteprima PDF: {error}"),
+        },
         Msg::TerminalInput(value) => state.terminal_input = value,
         Msg::TerminalRun => return start_terminal(state),
         Msg::TerminalDone(result) => {
@@ -1336,6 +1412,53 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Nothing => {}
     }
     Task::none()
+}
+
+fn pdf_stamp(path: &Path) -> Option<(u64, u64, u64)> {
+    let metadata = fs::metadata(path).ok()?;
+    let modified = metadata
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some((
+        modified.as_secs(),
+        u64::from(modified.subsec_nanos()),
+        metadata.len(),
+    ))
+}
+
+fn request_pdf_preview(state: &mut State) -> Task<Msg> {
+    let Some(tab) = state.active() else {
+        return Task::none();
+    };
+    let Some(path) = active_path(state) else {
+        return Task::none();
+    };
+    if path.extension() != Some(OsStr::new("tex")) {
+        return Task::none();
+    }
+    let pdf = path.with_extension("pdf");
+    let Some(stamp) = pdf_stamp(&pdf) else {
+        return Task::none();
+    };
+    if state
+        .pdf_previews
+        .get(&tab)
+        .is_some_and(|preview| preview.stamp == stamp)
+    {
+        return Task::none();
+    }
+    state.status = "Rendering anteprima PDF...".to_string();
+    Task::perform(
+        async move {
+            let bytes = fs::read(&pdf).map_err(|error| error.to_string())?;
+            let png = oxi_pdf::render_first_page_png(bytes, oxi_pdf::DEFAULT_SCALE)
+                .map_err(|error| error.to_string())?;
+            Ok((image::Handle::from_bytes(png), stamp))
+        },
+        move |result| Msg::PdfRendered(tab, result),
+    )
 }
 
 fn start_build(state: &mut State) -> Task<Msg> {
@@ -1756,13 +1879,56 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
     let Some(path) = active_path(state) else {
         return text("Nessun documento attivo").size(12).into();
     };
+    let extension = path
+        .extension()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if extension == "md" || extension == "markdown" {
+        let Some(tab) = state.active() else {
+            return text("Nessun documento attivo").size(12).into();
+        };
+        let Some(cache) = state.markdown_cache.get(&tab) else {
+            return text("Anteprima in aggiornamento...").size(12).into();
+        };
+        let theme = if state.settings.is_dark() {
+            Theme::Dark
+        } else {
+            Theme::Light
+        };
+        return scrollable(
+            container(markdown::view(cache.items.iter(), theme).map(|_uri| Msg::Nothing))
+                .padding(Padding::from(8)),
+        )
+        .height(Length::Fill)
+        .width(Length::Fill)
+        .into();
+    }
     let pdf = path.with_extension("pdf");
     if pdf.is_file() {
+        let Some(tab) = state.active() else {
+            return text("Nessun documento attivo").size(12).into();
+        };
+        if let Some(preview) = state.pdf_previews.get(&tab) {
+            return column![
+                container(text("PDF · pagina 1 · scorri per esplorare").size(10))
+                    .padding(Padding::from([2.0, 8.0])),
+                scrollable(
+                    image(preview.handle.clone())
+                        .content_fit(iced::ContentFit::Contain)
+                        .width(Length::Fill),
+                )
+                .height(Length::Fill)
+                .width(Length::Fill),
+            ]
+            .height(Length::Fill)
+            .into();
+        }
         let size = fs::metadata(&pdf).map_or(0, |meta| meta.len());
         return column![
             text(format!("PDF: {}", pdf.display())).size(12),
             text(format!(
-                "{:.1} KB · anteprima grafica con il renderer PDF (D-10)",
+                "{:.1} KB · rendering della prima pagina...",
                 size as f64 / 1024.0
             ))
             .size(11),
@@ -2012,7 +2178,9 @@ fn run_action(state: &mut State, label: &str) -> Task<Msg> {
         "Show/Hide Preview" => {
             state.panels.bottom_open = true;
             state.panels.bottom_tab = 2;
+            state.refresh_markdown();
             state.close_menus();
+            return request_pdf_preview(state);
         }
         "Quit" => {
             if state.has_modified_documents() {

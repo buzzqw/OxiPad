@@ -53,6 +53,7 @@ Ultimo lavoro completato e pushato:
 | Build processi | `oxi-build::process` | timeout con kill del gruppo, stdout/stderr |
 | Plugin WASM | `oxi-plugin` | Ed25519, capability, fuel, ABI JSON v1, wasmi |
 | Plugin integrati | `oxi-plugin::builtin` | text tools + encrypt AEAD |
+| Preview Markdown/PDF | `oxi-pdf` + iced markdown | Markdown nativo, PDF con hayro |
 | Buffer Rust | `oxi-text` | piece table, offset, undo, 10k cursori <16 ms |
 | Encoding Rust | `oxi-encoding` | BOM/UTF-8/chardetng, encode con BOM |
 | Config TOML | `oxi-config` | schema 1 + import QSettings |
@@ -805,3 +806,4 @@ dipendono dalle decisioni irreversibili ancora aperte.
 | 2026-12-10 | Impostazioni collegate alla UI: font, tab width, numeri di riga, tema Dark/Light, toolbar, statusbar, ripristino sessione; salvataggio TOML e import QSettings una tantum con backup. |
 | 2026-12-10 | Sessione OxiPad versionata (`schema=1`) con tab, cursore e pannelli; salvataggio atomico con `.bak` alla chiusura e ripristino all'avvio. Modale di chiusura globale per documenti modificati. |
 | 2026-12-10 | `oxi-plugin`: manifest, firma Ed25519 obbligatoria, runtime wasmi con memoria/fuel limitati, capability solo dichiarate, ABI JSON v1, tool `oxipad-plugin-sign`, test negativi. Plugin integrati Rust: text tools e encrypt AEAD, pannello Plugins nella UI. |
+| 2026-12-10 | Preview: Markdown col widget nativo iced; PDF con `oxi-pdf` (hayro, puro Rust, CPU), prima pagina rasterizzata e cache per tab. Verificato su PDF reale; nessuna WebView. |

@@ -448,3 +448,15 @@ requirements = ["C1", "S10"]
 tests = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-desktop/src/main.rs"]
 divergences = []
 notes = "Text tools (sort/unique/trim/case/Base64) e Encrypt (buste AEAD oxi-crypto) dietro la stessa interfaccia dei plugin WASM; pannello Plugins con esecuzione su selezione e prompt password. Restano da portare gli altri plugin 2.3.0."
+
+[[feature]]
+id = "ui.preview"
+title = "Anteprima Markdown e PDF nel pannello inferiore"
+area = "ui"
+source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-pdf/src/lib.rs"]
+crate = "oxi-pdf"
+state = "port"
+requirements = ["P7"]
+tests = ["crates/oxi-pdf/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
+divergences = []
+notes = "Markdown renderizzato col widget nativo iced (pulldown-cmark, nessuna WebView), cache per revisione. PDF: oxi-pdf rasterizza la prima pagina con hayro (puro Rust, CPU), cache per tab e invalidazione su mtime; test con PDF minimale e pagina reale verificata."

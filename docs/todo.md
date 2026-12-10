@@ -3,7 +3,7 @@
 > Aggiornato: **2026-12-10** — checkpoint pannelli/sessione/plugin.
 > Fonte di verità: `docs/stato.md`, `docs/ledger.toml`, `docs/decisioni.md`.
 > Ultima verifica: Rust workspace verde (escluso binario desktop), Python
-> **1767 nativo / 991 fallback**, ledger **37 voci / 0 errori**.
+> **1767 nativo / 991 fallback**, ledger **38 voci / 0 errori**.
 
 ## Fatto
 
@@ -24,6 +24,7 @@
 - [x] Rename `pq-* → oxi-*` e binario `oxipad`; i moduli Python `pq_*_native`
       restano come ponte temporaneo.
 - [x] Pannelli: file browser, outline LaTeX, build, terminale, preview.
+- [x] Preview Markdown nativo e PDF con `oxi-pdf` (hayro, puro Rust).
 - [x] Impostazioni TOML collegate alla UI, tema chiaro/scuro, metriche editor.
 - [x] Sessione versionata con tab/cursori/pannelli, backup atomico, modale di
       chiusura globale.
@@ -47,7 +48,8 @@
 - [x] Terminale e preview come pannelli separati.
 - [x] Layout con sidebar e pannello inferiore persistente.
 - [ ] Dock/resize col mouse; albero di progetto con inclusi.
-- [ ] Renderer Markdown/PDF nel preview (oggi preview testo/PDF path).
+- [x] Renderer Markdown/PDF nel preview.
+- [ ] Zoom e navigazione pagine nel preview PDF; SyncTeX.
 
 ### 3. Impostazioni e sessione
 - [x] Collegare `oxi-config` alla UI (tema, font, tab width, numeri di riga).

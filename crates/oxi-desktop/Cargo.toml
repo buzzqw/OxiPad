@@ -19,6 +19,7 @@ iced = { version = "=0.14.0", default-features = false, features = [
     "thread-pool",
     "linux-theme-detection",
     "image",
+    "markdown",
 ] }
 oxi-ui-model = { path = "../oxi-ui-model" }
 oxi-editor = { path = "../oxi-editor" }
@@ -28,6 +29,7 @@ oxi-config = { path = "../oxi-config" }
 oxi-build = { path = "../oxi-build" }
 oxi-latex = { path = "../oxi-latex" }
 oxi-plugin = { path = "../oxi-plugin" }
+oxi-pdf = { path = "../oxi-pdf" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
