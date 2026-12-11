@@ -401,6 +401,18 @@ impl canvas::Program<Message> for Program<'_> {
                     .and_capture(),
                 )
             }
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                let Some(position) = cursor.position_in(bounds) else {
+                    return None;
+                };
+                Some(
+                    canvas::Action::publish(Message::ContextMenu {
+                        x: position.x,
+                        y: position.y,
+                    })
+                    .and_capture(),
+                )
+            }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.dragging = false;
                 None

@@ -183,6 +183,8 @@ pub enum Message {
     ToggleFold { line: u64 },
     /// Tasto premuto con il widget a fuoco.
     Key(KeyInput),
+    /// Click destro: posizione rispetto ai bounds del widget.
+    ContextMenu { x: f32, y: f32 },
 }
 
 /// Metriche di resa a griglia monospace, in pixel.
@@ -1358,6 +1360,7 @@ impl Editor {
     /// Applica un messaggio. Restituisce `true` se lo stato è cambiato.
     pub fn handle(&mut self, message: Message) -> bool {
         match message {
+            Message::ContextMenu { .. } => false,
             Message::Click {
                 line,
                 column,

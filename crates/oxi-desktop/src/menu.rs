@@ -283,6 +283,231 @@ impl Action {
         )
     }
 
+    /// Chiave i18n del tooltip descrittivo di questa azione
+    /// (`oxipad.tooltip.*` nei file `assets/i18n/*.yaml`).
+    #[must_use]
+    pub fn tooltip_key(&self) -> Option<&'static str> {
+        match self {
+            Self::New => Some("oxipad.tooltip.new"),
+            Self::NewFromTemplate(..) => Some("oxipad.tooltip.new_from_template"),
+            Self::Open => Some("oxipad.tooltip.open"),
+            Self::OpenSelectedFile => Some("oxipad.tooltip.open_selected_file"),
+            Self::OpenRecent(..) => Some("oxipad.tooltip.open_recent"),
+            Self::ClearRecent => Some("oxipad.tooltip.clear_recent"),
+            Self::Save => Some("oxipad.tooltip.save"),
+            Self::SaveAs => Some("oxipad.tooltip.save_as"),
+            Self::SaveAll => Some("oxipad.tooltip.save_all"),
+            Self::Reload => Some("oxipad.tooltip.reload"),
+            Self::DiffSaved => Some("oxipad.tooltip.diff_saved"),
+            Self::FileProperties => Some("oxipad.tooltip.file_properties"),
+            Self::CloneDocument => Some("oxipad.tooltip.clone_document"),
+            Self::GeneratePdf => Some("oxipad.tooltip.generate_pdf"),
+            Self::PrintPreview => Some("oxipad.tooltip.print_preview"),
+            Self::Print => Some("oxipad.tooltip.print"),
+            Self::PageSetup => Some("oxipad.tooltip.page_setup"),
+            Self::RestoreRecentPick => Some("oxipad.tooltip.restore_recent_pick"),
+            Self::ExportAs => Some("oxipad.tooltip.export_as"),
+            Self::Close => Some("oxipad.tooltip.close"),
+            Self::CloseOthers => Some("oxipad.tooltip.close_others"),
+            Self::CloseAll => Some("oxipad.tooltip.close_all"),
+            Self::Quit => Some("oxipad.tooltip.quit"),
+            Self::Undo => Some("oxipad.tooltip.undo"),
+            Self::Redo => Some("oxipad.tooltip.redo"),
+            Self::Cut => Some("oxipad.tooltip.cut"),
+            Self::Copy => Some("oxipad.tooltip.copy"),
+            Self::Paste => Some("oxipad.tooltip.paste"),
+            Self::SelectAll => Some("oxipad.tooltip.select_all"),
+            Self::DeleteSelection => Some("oxipad.tooltip.delete_selection"),
+            Self::SelectNextOccurrence => Some("oxipad.tooltip.select_next_occurrence"),
+            Self::SelectAllOccurrences => Some("oxipad.tooltip.select_all_occurrences"),
+            Self::AddCursorAbove => Some("oxipad.tooltip.add_cursor_above"),
+            Self::AddCursorBelow => Some("oxipad.tooltip.add_cursor_below"),
+            Self::InsertIncrementalNumbers => Some("oxipad.tooltip.insert_incremental_numbers"),
+            Self::RemoveExtraCursors => Some("oxipad.tooltip.remove_extra_cursors"),
+            Self::Lines(..) => Some("oxipad.tooltip.lines"),
+            Self::SortLinesDialog => Some("oxipad.tooltip.sort_lines_dialog"),
+            Self::RemoveEveryNthDialog => Some("oxipad.tooltip.remove_every_nth_dialog"),
+            Self::Case(..) => Some("oxipad.tooltip.case"),
+            Self::ToggleComment => Some("oxipad.tooltip.toggle_comment"),
+            Self::InsertDateTime => Some("oxipad.tooltip.insert_date_time"),
+            Self::CopyPath => Some("oxipad.tooltip.copy_path"),
+            Self::CopyName => Some("oxipad.tooltip.copy_name"),
+            Self::ClipboardHistory => Some("oxipad.tooltip.clipboard_history"),
+            Self::Preferences => Some("oxipad.tooltip.preferences"),
+            Self::Markup(..) => Some("oxipad.tooltip.markup"),
+            Self::CommentLines => Some("oxipad.tooltip.comment_lines"),
+            Self::UncommentLines => Some("oxipad.tooltip.uncomment_lines"),
+            Self::AlignTable => Some("oxipad.tooltip.align_table"),
+            Self::ConvertTableMarkdown => Some("oxipad.tooltip.convert_table_markdown"),
+            Self::ConvertTableLatex => Some("oxipad.tooltip.convert_table_latex"),
+            Self::ColumnEditor => Some("oxipad.tooltip.column_editor"),
+            Self::WrapLines => Some("oxipad.tooltip.wrap_lines"),
+            Self::SmartIndent => Some("oxipad.tooltip.smart_indent"),
+            Self::FormatDocument => Some("oxipad.tooltip.format_document"),
+            Self::WrapEnvironment => Some("oxipad.tooltip.wrap_environment"),
+            Self::InsertLineBreak => Some("oxipad.tooltip.insert_line_break"),
+            Self::Insert(..) => Some("oxipad.tooltip.insert"),
+            Self::Env(..) => Some("oxipad.tooltip.env"),
+            Self::MagicComment(..) => Some("oxipad.tooltip.magic_comment"),
+            Self::SurroundEnv(..) => Some("oxipad.tooltip.surround_env"),
+            Self::ToggleMath => Some("oxipad.tooltip.toggle_math"),
+            Self::PromoteSection => Some("oxipad.tooltip.promote_section"),
+            Self::DemoteSection => Some("oxipad.tooltip.demote_section"),
+            Self::RefLabel(..) => Some("oxipad.tooltip.ref_label"),
+            Self::InsertImage => Some("oxipad.tooltip.insert_image"),
+            Self::BibFormat => Some("oxipad.tooltip.bib_format"),
+            Self::BibSort(..) => Some("oxipad.tooltip.bib_sort"),
+            Self::BibDuplicates => Some("oxipad.tooltip.bib_duplicates"),
+            Self::ChooseCitation => Some("oxipad.tooltip.choose_citation"),
+            Self::BibWizard => Some("oxipad.tooltip.bib_wizard"),
+            Self::BibImport => Some("oxipad.tooltip.bib_import"),
+            Self::Table(..) => Some("oxipad.tooltip.table"),
+            Self::LatexWizard => Some("oxipad.tooltip.latex_wizard"),
+            Self::SymbolPalette => Some("oxipad.tooltip.symbol_palette"),
+            Self::ProjectDashboard => Some("oxipad.tooltip.project_dashboard"),
+            Self::BuildRecipes => Some("oxipad.tooltip.build_recipes"),
+            Self::Toolchain => Some("oxipad.tooltip.toolchain"),
+            Self::ExternalTools => Some("oxipad.tooltip.external_tools"),
+            Self::ToggleChktexOnSave => Some("oxipad.tooltip.toggle_chktex_on_save"),
+            Self::RunAux(..) => Some("oxipad.tooltip.run_aux"),
+            Self::Find => Some("oxipad.tooltip.find"),
+            Self::FindNext => Some("oxipad.tooltip.find_next"),
+            Self::FindPrevious => Some("oxipad.tooltip.find_previous"),
+            Self::Replace => Some("oxipad.tooltip.replace"),
+            Self::FindInFiles => Some("oxipad.tooltip.find_in_files"),
+            Self::ReplaceInFiles => Some("oxipad.tooltip.replace_in_files"),
+            Self::GotoAnything => Some("oxipad.tooltip.goto_anything"),
+            Self::GotoLine => Some("oxipad.tooltip.goto_line"),
+            Self::ToggleBookmark => Some("oxipad.tooltip.toggle_bookmark"),
+            Self::NextBookmark => Some("oxipad.tooltip.next_bookmark"),
+            Self::PreviousBookmark => Some("oxipad.tooltip.previous_bookmark"),
+            Self::ClearBookmarks => Some("oxipad.tooltip.clear_bookmarks"),
+            Self::MarkWithColor(..) => Some("oxipad.tooltip.mark_with_color"),
+            Self::ClearMarks => Some("oxipad.tooltip.clear_marks"),
+            Self::FindOpenDocuments => Some("oxipad.tooltip.find_open_documents"),
+            Self::GotoMatch => Some("oxipad.tooltip.goto_match"),
+            Self::Palette => Some("oxipad.tooltip.palette"),
+            Self::ToggleToolbar => Some("oxipad.tooltip.toggle_toolbar"),
+            Self::CustomizeToolbar => Some("oxipad.tooltip.customize_toolbar"),
+            Self::ToggleQuickSearch => Some("oxipad.tooltip.toggle_quick_search"),
+            Self::ToggleLangToolbar => Some("oxipad.tooltip.toggle_lang_toolbar"),
+            Self::ToggleStatusbar => Some("oxipad.tooltip.toggle_statusbar"),
+            Self::ToggleLineNumbers => Some("oxipad.tooltip.toggle_line_numbers"),
+            Self::ToggleFoldMargin => Some("oxipad.tooltip.toggle_fold_margin"),
+            Self::ToggleWordWrap => Some("oxipad.tooltip.toggle_word_wrap"),
+            Self::ToggleMinimap => Some("oxipad.tooltip.toggle_minimap"),
+            Self::ToggleMinimapHover => Some("oxipad.tooltip.toggle_minimap_hover"),
+            Self::ToggleTheme => Some("oxipad.tooltip.toggle_theme"),
+            Self::ZoomIn => Some("oxipad.tooltip.zoom_in"),
+            Self::ZoomOut => Some("oxipad.tooltip.zoom_out"),
+            Self::ZoomReset => Some("oxipad.tooltip.zoom_reset"),
+            Self::SplitSideBySide => Some("oxipad.tooltip.split_side_by_side"),
+            Self::SplitTopBottom => Some("oxipad.tooltip.split_top_bottom"),
+            Self::RotateSplit => Some("oxipad.tooltip.rotate_split"),
+            Self::MoveTabToOtherPanel => Some("oxipad.tooltip.move_tab_to_other_panel"),
+            Self::ToggleSyncCursor => Some("oxipad.tooltip.toggle_sync_cursor"),
+            Self::ToggleSyncZoom => Some("oxipad.tooltip.toggle_sync_zoom"),
+            Self::CloseSplitView => Some("oxipad.tooltip.close_split_view"),
+            Self::ClosePanel => Some("oxipad.tooltip.close_panel"),
+            Self::ToggleLeftPanel => Some("oxipad.tooltip.toggle_left_panel"),
+            Self::ToggleBottomPanel => Some("oxipad.tooltip.toggle_bottom_panel"),
+            Self::ToggleRightPanel => Some("oxipad.tooltip.toggle_right_panel"),
+            Self::ToggleProjectManager => Some("oxipad.tooltip.toggle_project_manager"),
+            Self::ToggleShowWhitespace => Some("oxipad.tooltip.toggle_show_whitespace"),
+            Self::ToggleShowEol => Some("oxipad.tooltip.toggle_show_eol"),
+            Self::ToggleFocusMode => Some("oxipad.tooltip.toggle_focus_mode"),
+            Self::ToggleTypewriterMode => Some("oxipad.tooltip.toggle_typewriter_mode"),
+            Self::ToggleGitGutter => Some("oxipad.tooltip.toggle_git_gutter"),
+            Self::ToggleGitBlame => Some("oxipad.tooltip.toggle_git_blame"),
+            Self::CharacterPanel => Some("oxipad.tooltip.character_panel"),
+            Self::GlobalLatexReferences => Some("oxipad.tooltip.global_latex_references"),
+            Self::TogglePlainTextMode => Some("oxipad.tooltip.toggle_plain_text_mode"),
+            Self::SetLanguage(..) => Some("oxipad.tooltip.set_language"),
+            Self::SetLanguageAuto => Some("oxipad.tooltip.set_language_auto"),
+            Self::NextLanguage => Some("oxipad.tooltip.next_language"),
+            Self::ToggleReadOnly => Some("oxipad.tooltip.toggle_read_only"),
+            Self::ToggleAutoIndent => Some("oxipad.tooltip.toggle_auto_indent"),
+            Self::ToggleAutoIndentPaste => Some("oxipad.tooltip.toggle_auto_indent_paste"),
+            Self::ToggleAutoClose => Some("oxipad.tooltip.toggle_auto_close"),
+            Self::ToggleSmartTypography => Some("oxipad.tooltip.toggle_smart_typography"),
+            Self::ToggleParagraphFocus => Some("oxipad.tooltip.toggle_paragraph_focus"),
+            Self::ToggleFollowFile => Some("oxipad.tooltip.toggle_follow_file"),
+            Self::FoldAll => Some("oxipad.tooltip.fold_all"),
+            Self::UnfoldAll => Some("oxipad.tooltip.unfold_all"),
+            Self::SetLineEnding(..) => Some("oxipad.tooltip.set_line_ending"),
+            Self::SetEncoding(..) => Some("oxipad.tooltip.set_encoding"),
+            Self::SetIndentTabs(..) => Some("oxipad.tooltip.set_indent_tabs"),
+            Self::IndentWidth => Some("oxipad.tooltip.indent_width"),
+            Self::ToggleSpellCheck => Some("oxipad.tooltip.toggle_spell_check"),
+            Self::SpellReview => Some("oxipad.tooltip.spell_review"),
+            Self::SetDictionary(..) => Some("oxipad.tooltip.set_dictionary"),
+            Self::ToggleBom => Some("oxipad.tooltip.toggle_bom"),
+            Self::WordCount => Some("oxipad.tooltip.word_count"),
+            Self::WordFrequency => Some("oxipad.tooltip.word_frequency"),
+            Self::WritingGoal => Some("oxipad.tooltip.writing_goal"),
+            Self::ToggleTask => Some("oxipad.tooltip.toggle_task"),
+            Self::MarkdownToc => Some("oxipad.tooltip.markdown_toc"),
+            Self::MarkdownWikilink => Some("oxipad.tooltip.markdown_wikilink"),
+            Self::MarkdownBacklinks => Some("oxipad.tooltip.markdown_backlinks"),
+            Self::RemoveMarkers => Some("oxipad.tooltip.remove_markers"),
+            Self::RemoveErrors => Some("oxipad.tooltip.remove_errors"),
+            Self::Build => Some("oxipad.tooltip.build"),
+            Self::Run => Some("oxipad.tooltip.run"),
+            Self::BuildAndView => Some("oxipad.tooltip.build_and_view"),
+            Self::StopBuild => Some("oxipad.tooltip.stop_build"),
+            Self::BuildProfiles => Some("oxipad.tooltip.build_profiles"),
+            Self::ProjectTasks => Some("oxipad.tooltip.project_tasks"),
+            Self::NextError => Some("oxipad.tooltip.next_error"),
+            Self::PreviousError => Some("oxipad.tooltip.previous_error"),
+            Self::CleanAuxNow => Some("oxipad.tooltip.clean_aux_now"),
+            Self::ToggleCleanAuxBefore => Some("oxipad.tooltip.toggle_clean_aux_before"),
+            Self::ToggleCleanAuxAfter => Some("oxipad.tooltip.toggle_clean_aux_after"),
+            Self::ToggleKeepSynctex => Some("oxipad.tooltip.toggle_keep_synctex"),
+            Self::ToggleDraftMode => Some("oxipad.tooltip.toggle_draft_mode"),
+            Self::ToggleAuxiliaryAuto => Some("oxipad.tooltip.toggle_auxiliary_auto"),
+            Self::ToggleAutoCleanRetry => Some("oxipad.tooltip.toggle_auto_clean_retry"),
+            Self::ToggleBuildOnSave => Some("oxipad.tooltip.toggle_build_on_save"),
+            Self::ToggleBuildOnEdit => Some("oxipad.tooltip.toggle_build_on_edit"),
+            Self::ToggleBuildOnFileChange => Some("oxipad.tooltip.toggle_build_on_file_change"),
+            Self::ToggleUnifiedErrors => Some("oxipad.tooltip.toggle_unified_errors"),
+            Self::Preview => Some("oxipad.tooltip.preview"),
+            Self::SyncTexForward => Some("oxipad.tooltip.sync_tex_forward"),
+            Self::LspDiagnostics => Some("oxipad.tooltip.lsp_diagnostics"),
+            Self::LspComplete => Some("oxipad.tooltip.lsp_complete"),
+            Self::LspHover => Some("oxipad.tooltip.lsp_hover"),
+            Self::LspDefinition => Some("oxipad.tooltip.lsp_definition"),
+            Self::LspReferences => Some("oxipad.tooltip.lsp_references"),
+            Self::LspRename => Some("oxipad.tooltip.lsp_rename"),
+            Self::LspFormat => Some("oxipad.tooltip.lsp_format"),
+            Self::Plugin(..) => Some("oxipad.tooltip.plugin"),
+            Self::ToolsMacroRecord => Some("oxipad.tooltip.tools_macro_record"),
+            Self::ToolsMacroStop => Some("oxipad.tooltip.tools_macro_stop"),
+            Self::ToolsMacroPlay => Some("oxipad.tooltip.tools_macro_play"),
+            Self::ToolsMacroPlayN => Some("oxipad.tooltip.tools_macro_play_n"),
+            Self::ToolsMacroSave => Some("oxipad.tooltip.tools_macro_save"),
+            Self::ToolsMacroLoad => Some("oxipad.tooltip.tools_macro_load"),
+            Self::ToolsSessionManager => Some("oxipad.tooltip.tools_session_manager"),
+            Self::ToolsCompareFiles => Some("oxipad.tooltip.tools_compare_files"),
+            Self::ToolsColorPicker => Some("oxipad.tooltip.tools_color_picker"),
+            Self::ToolsRegexTester => Some("oxipad.tooltip.tools_regex_tester"),
+            Self::ToolsNumberConverter => Some("oxipad.tooltip.tools_number_converter"),
+            Self::ToolsColumnStats => Some("oxipad.tooltip.tools_column_stats"),
+            Self::ToolsLoremIpsum => Some("oxipad.tooltip.tools_lorem_ipsum"),
+            Self::ToolsTextConverter => Some("oxipad.tooltip.tools_text_converter"),
+            Self::ToolsShortcutEditor => Some("oxipad.tooltip.tools_shortcut_editor"),
+            Self::ToolsReloadConfig => Some("oxipad.tooltip.tools_reload_config"),
+            Self::ToolsOpenTerminal => Some("oxipad.tooltip.tools_open_terminal"),
+            Self::ActivateTab(..) => Some("oxipad.tooltip.activate_tab"),
+            Self::NextTab => Some("oxipad.tooltip.next_tab"),
+            Self::Shortcuts => Some("oxipad.tooltip.shortcuts"),
+            Self::Manual => Some("oxipad.tooltip.manual"),
+            Self::CheckUpdates => Some("oxipad.tooltip.check_updates"),
+            Self::SupportProject => Some("oxipad.tooltip.support_project"),
+            Self::About => Some("oxipad.tooltip.about"),
+            _ => None,
+        }
+    }
+
     /// Modificano o leggono il documento: da tastiera valgono solo con il
     /// fuoco nell'editor (non mentre si scrive in un campo di ricerca).
     #[must_use]
@@ -847,6 +1072,139 @@ impl Builder {
     fn build(&mut self) -> Vec<Entry> {
         std::mem::take(&mut self.items)
     }
+}
+
+/// Chiave i18n del tooltip di un titolo di menu principale.
+#[must_use]
+pub fn menu_tooltip_key(title: &str) -> Option<&'static str> {
+    match title {
+        "File" | "Файл" | "फ़ाइल" | "文件" => Some("oxipad.tooltip.menu_file"),
+        "Bearbeiten"
+        | "Edit"
+        | "Editar"
+        | "Edytuj"
+        | "Modifica"
+        | "Modifier"
+        | "Правка"
+        | "संपादित करें"
+        | "编辑" => Some("oxipad.tooltip.menu_edit"),
+        "Tekst" | "Testo" | "Text" | "Текст" | "पाठ" | "文本" => {
+            Some("oxipad.tooltip.menu_text")
+        }
+        "Lignes"
+        | "Lines"
+        | "Líneas"
+        | "Righe"
+        | "Wiersze"
+        | "Zeilen"
+        | "Строки"
+        | "पंक्तियाँ"
+        | "行" => Some("oxipad.tooltip.menu_lines"),
+        "Buscar" | "Cerca" | "Chercher" | "Search" | "Suchen" | "Szukaj" | "Поиск" | "खोजें"
+        | "搜索" => Some("oxipad.tooltip.menu_search"),
+        "Affichage" | "Ansicht" | "Ver" | "View" | "Visualizza" | "Widok" | "Вид" | "दृश्य"
+        | "视图" => Some("oxipad.tooltip.menu_view"),
+        "Document" | "Documento" | "Dokument" | "Документ" | "दस्तावेज़" | "文档" => {
+            Some("oxipad.tooltip.menu_document")
+        }
+        "Herramientas"
+        | "Narzędzia"
+        | "Outils"
+        | "Strumenti"
+        | "Tools"
+        | "Werkzeuge"
+        | "Инструменты"
+        | "उपकरण"
+        | "工具" => Some("oxipad.tooltip.menu_tools"),
+        "Build" | "Compila" | "Compilar" | "Compiler" | "Kompilieren" | "Kompiluj" | "Сборка"
+        | "बिल्ड" | "编译" => Some("oxipad.tooltip.menu_build"),
+        "Erweiterung" | "Extension" | "Plugin" | "Plugins" | "Wtyczka" => {
+            Some("oxipad.tooltip.menu_plugins")
+        }
+        "Fenster" | "Fenêtres" | "Finestre" | "Okna" | "Ventanas" | "Windows" | "Окна" | "窗口" => {
+            Some("oxipad.tooltip.menu_windows")
+        }
+        "Aide" | "Aiuto" | "Ayuda" | "Help" | "Hilfe" | "Pomoc" | "Справка" | "सहायता" | "帮助" => {
+            Some("oxipad.tooltip.menu_help")
+        }
+        "LaTeX" => Some("oxipad.tooltip.menu_latex"),
+        "Markdown" => Some("oxipad.tooltip.menu_markdown"),
+        _ => None,
+    }
+}
+
+/// Chiave i18n del tooltip di un sottomenu, dal prefisso
+/// dell'etichetta (qualunque lingua: i menu sono già tradotti).
+#[must_use]
+pub fn submenu_tooltip_key(label: &str) -> Option<&'static str> {
+    const PREFIXES: &[(&str, &str)] = &[
+        ("Nuovo da modello", "oxipad.tooltip.new_from_template"),
+        ("New from template", "oxipad.tooltip.new_from_template"),
+        ("Neu aus Vorlage", "oxipad.tooltip.new_from_template"),
+        ("Nuevo desde plantilla", "oxipad.tooltip.new_from_template"),
+        (
+            "Nouveau depuis un modèle",
+            "oxipad.tooltip.new_from_template",
+        ),
+        ("Nowy z szablonu", "oxipad.tooltip.new_from_template"),
+        ("Linguaggio", "oxipad.tooltip.set_language"),
+        ("Language", "oxipad.tooltip.set_language"),
+        ("Sprache", "oxipad.tooltip.set_language"),
+        ("Idioma", "oxipad.tooltip.set_language"),
+        ("Langue", "oxipad.tooltip.set_language"),
+        ("Język", "oxipad.tooltip.set_language"),
+        ("Codifica", "oxipad.tooltip.set_encoding"),
+        ("Encoding", "oxipad.tooltip.set_encoding"),
+        ("Codificación", "oxipad.tooltip.set_encoding"),
+        ("Codage", "oxipad.tooltip.set_encoding"),
+        ("Kodowanie", "oxipad.tooltip.set_encoding"),
+        ("Codierung", "oxipad.tooltip.set_encoding"),
+        ("Fine riga", "oxipad.tooltip.set_line_ending"),
+        ("Line ending", "oxipad.tooltip.set_line_ending"),
+        ("Fin de línea", "oxipad.tooltip.set_line_ending"),
+        ("Fin de ligne", "oxipad.tooltip.set_line_ending"),
+        ("Koniec linii", "oxipad.tooltip.set_line_ending"),
+        ("Tipo di rientro", "oxipad.tooltip.set_indent_tabs"),
+        ("Indent type", "oxipad.tooltip.set_indent_tabs"),
+        ("Art der Einrückung", "oxipad.tooltip.set_indent_tabs"),
+        ("Tipo de sangría", "oxipad.tooltip.set_indent_tabs"),
+        ("Type de retrait", "oxipad.tooltip.set_indent_tabs"),
+        ("Typ wcięcia", "oxipad.tooltip.set_indent_tabs"),
+        ("Pannello laterale", "oxipad.tooltip.toggle_left_panel"),
+        ("Side panel", "oxipad.tooltip.toggle_left_panel"),
+        ("Seitenpanel", "oxipad.tooltip.toggle_left_panel"),
+        ("Panel lateral", "oxipad.tooltip.toggle_left_panel"),
+        ("Panneau latéral", "oxipad.tooltip.toggle_left_panel"),
+        ("Panel boczny", "oxipad.tooltip.toggle_left_panel"),
+        ("Pannello inferiore", "oxipad.tooltip.toggle_bottom_panel"),
+        ("Bottom panel", "oxipad.tooltip.toggle_bottom_panel"),
+        ("Unteres Panel", "oxipad.tooltip.toggle_bottom_panel"),
+        ("Panel inferior", "oxipad.tooltip.toggle_bottom_panel"),
+        ("Panneau inférieur", "oxipad.tooltip.toggle_bottom_panel"),
+        ("Dolny panel", "oxipad.tooltip.toggle_bottom_panel"),
+        ("Posizione anteprima", "oxipad.tooltip.preview"),
+        ("Preview position", "oxipad.tooltip.preview"),
+        ("Position der Vorschau", "oxipad.tooltip.preview"),
+        ("Posición de la vista previa", "oxipad.tooltip.preview"),
+        ("Position de l'aperçu", "oxipad.tooltip.preview"),
+        ("Pozycja podglądu", "oxipad.tooltip.preview"),
+        ("File recenti", "oxipad.tooltip.open_recent"),
+        ("Recent files", "oxipad.tooltip.open_recent"),
+        ("Zuletzt geöffnete", "oxipad.tooltip.open_recent"),
+        ("Archivos recientes", "oxipad.tooltip.open_recent"),
+        ("Fichiers récents", "oxipad.tooltip.open_recent"),
+        ("Ostatnie pliki", "oxipad.tooltip.open_recent"),
+        ("Ripristina come", "oxipad.tooltip.restore_recent_pick"),
+        ("Restore as", "oxipad.tooltip.restore_recent_pick"),
+        ("Strumenti progetto", "oxipad.tooltip.external_tools"),
+        ("Project tools", "oxipad.tooltip.external_tools"),
+        ("Motore", "oxipad.tooltip.build_profiles"),
+        ("Engine", "oxipad.tooltip.build_profiles"),
+    ];
+    PREFIXES
+        .iter()
+        .find(|(prefix, _)| label.starts_with(prefix))
+        .map(|(_, key)| *key)
 }
 
 /// Costruisce l'intera menubar.

@@ -161,6 +161,7 @@ fn palette(c: Chrome, dark: bool) -> Palette {
 }
 
 pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
+    let lang = crate::i18n::effective_language(&state.settings);
     let menus = state.menus();
     let c = chrome(state);
     let p = palette(c, state.settings.is_dark());
@@ -192,12 +193,20 @@ pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
                 background: background.map(Background::Color),
                 ..Default::default()
             });
-        bar = bar.push(
-            mouse_area(item)
-                .on_press(Msg::ToggleTop(index))
-                .on_enter(Msg::HoverTop(index))
-                .on_exit(Msg::BarLeave(index)),
-        );
+        let area: Element<'_, Msg> = mouse_area(item)
+            .on_press(Msg::ToggleTop(index))
+            .on_enter(Msg::HoverTop(index))
+            .on_exit(Msg::BarLeave(index))
+            .into();
+        bar = bar.push(match crate::i18n::tooltip_for_title(&lang, &menu.title) {
+            Some(tip) => iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
+                area,
+                text(tip),
+                iced::widget::tooltip::Position::Bottom,
+            )
+            .into(),
+            None => area,
+        });
     }
     // Orologio in alto a destra, come nella 2.x.
     let bar = bar.push(Space::new().width(Length::Fill)).push(
@@ -218,6 +227,7 @@ pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
 }
 
 pub(crate) fn menu_overlay(state: &State) -> Element<'_, Msg> {
+    let lang = crate::i18n::effective_language(&state.settings);
     let menus = state.menus();
     let c = chrome(state);
     let p = palette(c, state.settings.is_dark());
@@ -310,6 +320,7 @@ pub(crate) fn menu_overlay(state: &State) -> Element<'_, Msg> {
                 hovered,
                 height,
                 state.menu_generation,
+                &lang,
             ),
             x,
             y,
@@ -346,6 +357,7 @@ fn menu_column<'a>(
     hovered: Option<&[usize]>,
     height: f32,
     generation: u64,
+    lang: &str,
 ) -> Element<'a, Msg> {
     let mut col = column![].spacing(0);
     for (index, entry) in items.iter().enumerate() {
@@ -376,7 +388,7 @@ fn menu_column<'a>(
                 );
             }
             Entry::Item { .. } | Entry::Sub { .. } => {
-                col = col.push(menu_row(entry, path, cols, icons, p, hovered));
+                col = col.push(menu_row(entry, path, cols, icons, p, hovered, lang));
             }
         }
     }
@@ -444,6 +456,7 @@ fn menu_row<'a>(
     icons: &HashMap<String, image::Handle>,
     p: Palette,
     hovered: Option<&[usize]>,
+    lang: &str,
 ) -> Element<'a, Msg> {
     let is_hovered = hovered == Some(path.as_slice());
     let enabled = entry.is_selectable();
@@ -537,7 +550,20 @@ fn menu_row<'a>(
         Entry::Sub { .. } => area.on_press(Msg::OpenSub(path)),
         _ => area.on_press(Msg::Nothing),
     };
-    area.into()
+    let tip = match entry {
+        Entry::Item { action, .. } => crate::i18n::tooltip_for_action(lang, action),
+        Entry::Sub { label, .. } => crate::i18n::tooltip_for_submenu(lang, label),
+        _ => None,
+    };
+    match tip {
+        Some(tip) => iced::widget::tooltip(
+            area,
+            text(tip),
+            iced::widget::tooltip::Position::FollowCursor,
+        )
+        .into(),
+        None => area.into(),
+    }
 }
 
 /// Id dello scrollable di una tendina: la generazione cambia a ogni

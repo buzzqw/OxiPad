@@ -49,7 +49,6 @@ use settings::AppSettings;
 mod css_colors;
 mod gitview;
 mod i18n;
-mod i18n_data;
 mod icons;
 mod latex_tools;
 mod menu;
@@ -4531,6 +4530,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         4 => Some("es"),
                         5 => Some("fr"),
                         6 => Some("pl"),
+                        7 => Some("ru"),
+                        8 => Some("zh"),
+                        9 => Some("hi"),
                         _ => None,
                     };
                     state.settings.set_language(chosen);
@@ -5493,6 +5495,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     "Español".to_string(),
                     "Français".to_string(),
                     "Polski".to_string(),
+                    "Русский".to_string(),
+                    "中文".to_string(),
+                    "हिन्दी".to_string(),
                 ],
                 kind: ChooserKind::Language,
                 data: Vec::new(),
