@@ -1118,6 +1118,12 @@ struct GitCache {
 /// Cache dei conteggi parole per il completamento: (tab, revisione, conteggi).
 type WordCountsCache = Option<(TabId, u64, Arc<HashMap<String, u32>>)>;
 
+/// Cache profilo build: (tab, revisione, mtime, nome, ha_run, ha_compile, ha_build).
+type BuildProfileCache = Option<(TabId, u64, u128, String, bool, bool, bool)>;
+
+/// Cache quickfix diagnostiche: (file, riga, codice, sorgente, mtime) → applicabile.
+type QuickfixCache = RefCell<std::collections::HashMap<(PathBuf, u64, String, String, u128), bool>>;
+
 struct State {
     /// Indice del menu aperto nella barra.
     open_top: Option<usize>,
@@ -1275,6 +1281,14 @@ struct State {
     /// Cache dei menu per ciclo di update (vedi `menus()`).
     menus_generation: u64,
     menus_cache: RefCell<Option<(u64, Arc<Vec<menu::Menu>>)>>,
+    /// Cache radice→PDF per tab: evita resolve_project_root (letture FS)
+    /// a ogni frame; chiave (documento, mtime su disco).
+    pdf_root_cache: RefCell<Option<(PathBuf, u128, Option<PathBuf>)>>,
+    /// Cache risoluzione profilo build per la vista Build:
+    /// (tab, revisione, mtime documento, nome, ha_run, ha_compile, ha_build).
+    build_profile_cache: RefCell<BuildProfileCache>,
+    /// Cache quickfix diagnostiche: (file, riga, codice, sorgente, mtime file).
+    quickfix_cache: QuickfixCache,
     build_diagnostics: Vec<Diagnostic>,
     build_running: bool,
     /// Profilo usato dall'ultima build (per il parser degli errori).
@@ -1405,6 +1419,16 @@ fn migrate_build_engine(store: &mut ProfileStore, settings: &AppSettings) {
 }
 
 /// Testo del documento attivo (o del file su disco se non è aperto).
+/// mtime in nanosecondi (0 se il file non è leggibile): chiave delle
+/// cache che dipendono dal contenuto su disco.
+fn mtime_nanos(path: &Path) -> u128 {
+    path.metadata()
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |dur| dur.as_nanos())
+}
+
 fn document_text(state: &State, path: &Path) -> String {
     active_path(state)
         .filter(|active| active == path)
@@ -2237,6 +2261,9 @@ impl State {
             build_log_follow: true,
             menus_generation: 0,
             menus_cache: RefCell::new(None),
+            pdf_root_cache: RefCell::new(None),
+            build_profile_cache: RefCell::new(None),
+            quickfix_cache: RefCell::new(std::collections::HashMap::new()),
             build_diagnostics: Vec::new(),
             build_running: false,
             build_profile_used: None,
@@ -9510,6 +9537,21 @@ fn pdf_stamp(path: &Path) -> Option<(u64, u64, u64)> {
 /// del root (`% !TEX root`, `.latexmkrc`, `main.tex`), non `capitolo.pdf`.
 fn project_pdf_path(state: &State) -> Option<PathBuf> {
     let path = active_path(state)?;
+    // Cache per (documento, mtime): la risoluzione del root rilegge
+    // i file inclusi da disco e avviene a ogni frame in preview.
+    let stamp = mtime_nanos(&path);
+    if let Some((cached_path, cached_stamp, cached)) = state.pdf_root_cache.borrow().as_ref()
+        && *cached_path == path
+        && *cached_stamp == stamp
+    {
+        return cached.clone();
+    }
+    let resolved = project_pdf_path_uncached(state, &path);
+    *state.pdf_root_cache.borrow_mut() = Some((path, stamp, resolved.clone()));
+    resolved
+}
+
+fn project_pdf_path_uncached(state: &State, path: &Path) -> Option<PathBuf> {
     let extension = path
         .extension()
         .and_then(OsStr::to_str)
@@ -9518,7 +9560,7 @@ fn project_pdf_path(state: &State) -> Option<PathBuf> {
     match extension.as_str() {
         "typ" => Some(path.with_extension("pdf")),
         "tex" | "ltx" | "latex" => {
-            let root = resolve_project_root(&path, state.active_editor().map(Editor::text));
+            let root = resolve_project_root(path, state.active_editor().map(Editor::text));
             Some(root.with_extension("pdf"))
         }
         _ => None,
@@ -12634,21 +12676,69 @@ fn right_panel(state: &State, vertical: bool) -> Element<'_, Msg> {
 
 fn build_view(state: &State) -> Element<'_, Msg> {
     let path = active_path(state);
-    let document = path
-        .as_deref()
-        .map(|path| document_text(state, path))
-        .unwrap_or_default();
-    let resolved = path.as_deref().and_then(|path| {
-        resolve_document_profile(&state.profile_store, &state.settings, path, &document)
-    });
-    let profile_name = resolved
-        .as_ref()
-        .map(|(name, _)| name.clone())
-        .unwrap_or_else(|| "nessuno".to_string());
-    let action_button = |action: BuildAction, label: &str, msg: Msg| -> Element<'_, Msg> {
-        let enabled = resolved
+    // Cache per (tab, revisione, mtime): prima document_text+resolve
+    // (clone documento, letture FS profili, scan progetto) giravano
+    // a ogni frame con la linguetta Build visibile.
+    let tab = state.active();
+    let revision = state
+        .active_editor()
+        .map_or(0, oxi_editor::Editor::revision);
+    let stamp = path.as_deref().map_or(0, mtime_nanos);
+    let cached_profile = tab.and_then(|tab| {
+        state
+            .build_profile_cache
+            .borrow()
             .as_ref()
-            .is_some_and(|(_, profile)| profile.has_action(action));
+            .and_then(|cache| {
+                (cache.0 == tab && cache.1 == revision && cache.2 == stamp)
+                    .then(|| (cache.3.clone(), cache.4, cache.5, cache.6))
+            })
+    });
+    let (profile_name, has_run, has_compile, has_build) = match cached_profile {
+        Some(cached) => cached,
+        None => {
+            let document = path
+                .as_deref()
+                .map(|path| document_text(state, path))
+                .unwrap_or_default();
+            let resolved = path.as_deref().and_then(|path| {
+                resolve_document_profile(&state.profile_store, &state.settings, path, &document)
+            });
+            let computed = (
+                resolved
+                    .as_ref()
+                    .map(|(name, _)| name.clone())
+                    .unwrap_or_else(|| "nessuno".to_string()),
+                resolved
+                    .as_ref()
+                    .is_some_and(|(_, profile)| profile.has_action(BuildAction::Run)),
+                resolved
+                    .as_ref()
+                    .is_some_and(|(_, profile)| profile.has_action(BuildAction::Compile)),
+                resolved
+                    .as_ref()
+                    .is_some_and(|(_, profile)| profile.has_action(BuildAction::Build)),
+            );
+            if let Some(tab) = tab {
+                *state.build_profile_cache.borrow_mut() = Some((
+                    tab,
+                    revision,
+                    stamp,
+                    computed.0.clone(),
+                    computed.1,
+                    computed.2,
+                    computed.3,
+                ));
+            }
+            computed
+        }
+    };
+    let action_button = |action: BuildAction, label: &str, msg: Msg| -> Element<'_, Msg> {
+        let enabled = match action {
+            BuildAction::Run => has_run,
+            BuildAction::Compile => has_compile,
+            BuildAction::Build => has_build,
+        };
         if enabled {
             dynamic_button(chrome(state), label, msg)
         } else {
@@ -12682,9 +12772,9 @@ fn build_view(state: &State) -> Element<'_, Msg> {
     .spacing(8)
     .padding(Padding::from([6.0, 8.0]));
     let output = if state.build_output.is_empty() {
-        "Premi Build per compilare il documento LaTeX attivo.".to_string()
+        "Premi Build per compilare il documento LaTeX attivo."
     } else {
-        state.build_output.clone()
+        state.build_output.as_str()
     };
     let mut diagnostics = column![].spacing(0);
     for (diag_index, diagnostic) in state.build_diagnostics.iter().enumerate() {
@@ -12699,7 +12789,7 @@ fn build_view(state: &State) -> Element<'_, Msg> {
             diagnostic.message
         );
         let path = diagnostic_path(state, diagnostic);
-        let fixable = diagnostic_quickfix(state, diagnostic).is_some();
+        let fixable = diagnostic_fixable(state, diagnostic);
         let row: Element<'_, Msg> = if let Some(path) = path {
             let main: Element<'_, Msg> = mouse_area(
                 container(
@@ -17864,6 +17954,32 @@ fn diagnostic_line_text(state: &State, path: &Path, line1: usize) -> Option<Stri
 }
 
 /// Quickfix ChkTeX applicabile a una diagnostica, se esiste.
+/// Come `diagnostic_quickfix().is_some()` ma cachato per
+/// (file, riga, codice, sorgente, mtime): prima la riga veniva
+/// riletta dal disco per ogni diagnostica a ogni frame.
+fn diagnostic_fixable(state: &State, diagnostic: &Diagnostic) -> bool {
+    let (Some(code), Some(path), Some(line)) = (
+        diagnostic.code.as_deref(),
+        diagnostic_path(state, diagnostic),
+        diagnostic.line,
+    ) else {
+        return false;
+    };
+    let key = (
+        path.clone(),
+        line as u64,
+        code.to_string(),
+        diagnostic.source.clone(),
+        mtime_nanos(&path),
+    );
+    if let Some(hit) = state.quickfix_cache.borrow().get(&key) {
+        return *hit;
+    }
+    let fixable = diagnostic_quickfix(state, diagnostic).is_some();
+    state.quickfix_cache.borrow_mut().insert(key, fixable);
+    fixable
+}
+
 fn diagnostic_quickfix(
     state: &State,
     diagnostic: &Diagnostic,

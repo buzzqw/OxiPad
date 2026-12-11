@@ -134,18 +134,36 @@ pub fn theme_names() -> Vec<String> {
 
 #[must_use]
 pub fn theme_named(name: &str) -> Option<ThemeDef> {
-    themes()
+    // Cache dell'ultimo tema risolto: theme_named è chiamato a ogni
+    // frame (chrome/palette) e clonava l'intera ThemeDef (JSON incluso).
+    static CACHE: std::sync::Mutex<Option<(String, ThemeDef)>> = std::sync::Mutex::new(None);
+    if let Some((cached_name, cached)) = CACHE.lock().unwrap().as_ref()
+        && cached_name == name
+    {
+        return Some(cached.clone());
+    }
+    let found = themes()
         .lock()
         .unwrap()
         .iter()
         .find(|theme| theme.name == name)
-        .cloned()
+        .cloned();
+    if let Some(found) = &found {
+        *CACHE.lock().unwrap() = Some((name.to_string(), found.clone()));
+    }
+    found
 }
 
 /// Scuro/chiaro dichiarato dal tema; `None` se il nome è ignoto.
 #[must_use]
 pub fn is_dark_name(name: &str) -> Option<bool> {
-    theme_named(name).map(|theme| theme.dark)
+    // Senza clone: lettura diretta sotto lock.
+    themes()
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|theme| theme.name == name)
+        .map(|theme| theme.dark)
 }
 
 /// JSON del tema (formato NotePadPQ) per l'export su file.
