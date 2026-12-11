@@ -79,4 +79,48 @@ mod tests {
         // The lookbehind only looks at the immediately preceding character.
         assert!(!has_catastrophic_backtracking(r"\\(a+)+"));
     }
+
+    mod prop_tests {
+        use crate::has_catastrophic_backtracking;
+        use proptest::prelude::*;
+
+        fn biased_pattern() -> impl Strategy<Value = String> {
+            let alphabet = prop_oneof![
+                Just('a'),
+                Just('('),
+                Just(')'),
+                Just('\\'),
+                Just('+'),
+                Just('*'),
+                Just('{'),
+                Just('}'),
+                Just(','),
+                Just('é'),
+                Just('’'),
+                any::<char>(),
+            ];
+            proptest::collection::vec(alphabet, 0..=64)
+                .prop_map(|chars| chars.into_iter().collect())
+        }
+
+        proptest! {
+            #[test]
+            fn prop_catastrophic_guard_never_panics_and_is_deterministic(
+                pattern in biased_pattern(),
+            ) {
+                prop_assert_eq!(
+                    has_catastrophic_backtracking(&pattern),
+                    has_catastrophic_backtracking(&pattern)
+                );
+            }
+
+            #[test]
+            fn prop_catastrophic_guard_never_panics_on_arbitrary_text(
+                pattern in proptest::collection::vec(any::<char>(), 0..=128)
+                    .prop_map(|chars| chars.into_iter().collect::<String>()),
+            ) {
+                let _ = has_catastrophic_backtracking(&pattern);
+            }
+        }
+    }
 }

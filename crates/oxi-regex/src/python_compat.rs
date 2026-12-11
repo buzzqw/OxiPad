@@ -946,3 +946,222 @@ mod compiled_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use crate::has_catastrophic_backtracking;
+    use proptest::prelude::*;
+
+    fn pattern_char() -> impl Strategy<Value = char> {
+        prop_oneof![
+            Just('a'),
+            Just('a'),
+            Just('b'),
+            Just('('),
+            Just(')'),
+            Just('['),
+            Just(']'),
+            Just('{'),
+            Just('}'),
+            Just('*'),
+            Just('+'),
+            Just('?'),
+            Just('\\'),
+            Just('|'),
+            Just('$'),
+            Just('^'),
+            Just('.'),
+            Just('d'),
+            Just('w'),
+            Just('s'),
+            Just('b'),
+            Just('B'),
+            Just('Z'),
+            Just('1'),
+            Just('<'),
+            Just('>'),
+            Just('='),
+            Just(','),
+            Just(':'),
+            Just('P'),
+            Just('-'),
+            Just(' '),
+            Just('\n'),
+            Just('é'),
+            Just('’'),
+            any::<char>(),
+        ]
+    }
+
+    fn pattern_text() -> impl Strategy<Value = String> {
+        proptest::collection::vec(pattern_char(), 0..=40)
+            .prop_map(|chars| chars.into_iter().collect())
+    }
+
+    fn text_char() -> impl Strategy<Value = char> {
+        prop_oneof![
+            (0u8..26).prop_map(|i| char::from(b'a' + i)),
+            (0u8..10).prop_map(|i| char::from(b'0' + i)),
+            Just(' '),
+            Just('@'),
+            Just('\n'),
+            Just('é'),
+            Just('’'),
+            Just('\\'),
+            Just('('),
+            any::<char>(),
+        ]
+    }
+
+    fn search_text() -> impl Strategy<Value = String> {
+        proptest::collection::vec(text_char(), 0..=48).prop_map(|chars| chars.into_iter().collect())
+    }
+
+    fn flags_strategy() -> impl Strategy<Value = Flags> {
+        (any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
+            |(case_insensitive, multiline, dot_all)| Flags {
+                case_insensitive,
+                multiline,
+                dot_all,
+            },
+        )
+    }
+
+    fn assert_span(text: &str, start: usize, end: usize) {
+        assert!(start <= end, "start {start} > end {end}");
+        assert!(end <= text.len(), "end {end} > len {}", text.len());
+        assert!(text.is_char_boundary(start), "start {start} not a boundary");
+        assert!(text.is_char_boundary(end), "end {end} not a boundary");
+        let _ = &text[start..end];
+    }
+
+    fn boundary_at_or_after(text: &str, raw: usize) -> usize {
+        text.char_indices()
+            .map(|(index, _)| index)
+            .chain(std::iter::once(text.len()))
+            .find(|index| *index >= raw)
+            .unwrap_or(text.len())
+    }
+
+    proptest! {
+        #[test]
+        fn prop_compiling_arbitrary_patterns_never_panics(
+            pattern in pattern_text(),
+            replacement in pattern_text(),
+            flags in flags_strategy(),
+            exact_boundaries in any::<bool>(),
+        ) {
+            let _ = classify(&pattern);
+            let _ = has_catastrophic_backtracking(&pattern);
+            // Err is fine; compiling must never panic.
+            let compiled = CompiledRegex::new_with(&pattern, flags, exact_boundaries);
+            if let Ok(compiled) = compiled {
+                let _ = compiled.classification();
+            }
+            let _ = parse_replacement(&replacement);
+        }
+
+        #[test]
+        fn prop_matching_arbitrary_inputs_never_panics_and_spans_are_valid(
+            pattern in pattern_text(),
+            text in search_text(),
+            replacement in pattern_text(),
+            flags in flags_strategy(),
+            raw_pos in 0..128usize,
+        ) {
+            // The crate's ReDoS guard stays in front of the backtracking
+            // engine, exactly as callers are expected to use it.
+            prop_assume!(!has_catastrophic_backtracking(&pattern));
+
+            let compiled = CompiledRegex::new(&pattern, flags);
+            match &compiled {
+                Err(_) => {
+                    prop_assert!(find_all(&pattern, &text, flags).is_err());
+                }
+                Ok(compiled) => {
+                    if let Ok(Some((start, end))) = compiled.find(&text) {
+                        assert_span(&text, start, end);
+                    }
+                    if let Ok(Some((start, end))) = compiled.find_at(&text, 0) {
+                        assert_span(&text, start, end);
+                    }
+                    let pos = boundary_at_or_after(&text, raw_pos);
+                    if let Ok(Some((start, end))) = compiled.find_at(&text, pos) {
+                        assert_span(&text, start, end);
+                        prop_assert!(start >= pos);
+                    }
+                    if let Ok(Some(spans)) = compiled.captures(&text) {
+                        prop_assert!(!spans.is_empty());
+                        for span in spans.iter().flatten() {
+                            assert_span(&text, span.0, span.1);
+                        }
+                        if let Ok(found) = compiled.find(&text) {
+                            prop_assert_eq!(spans[0], found);
+                        }
+                    }
+                    if let (Ok(found), Ok(is_match)) =
+                        (compiled.find(&text), compiled.is_match(&text))
+                    {
+                        prop_assert_eq!(is_match, found.is_some());
+                    }
+                    if let Ok(Some(spans)) = compiled.captures_at(&text, pos) {
+                        for span in spans.iter().flatten() {
+                            assert_span(&text, span.0, span.1);
+                            prop_assert!(span.0 >= pos);
+                        }
+                    }
+
+                    let mut iterated = Vec::new();
+                    if compiled.find_iter(&text, |start, end| iterated.push((start, end))).is_ok() {
+                        let mut previous_end = 0usize;
+                        for (start, end) in &iterated {
+                            assert_span(&text, *start, *end);
+                            prop_assert!(*start >= previous_end);
+                            previous_end = *end;
+                        }
+                    }
+
+                    if let Ok(matches) = find_all(&pattern, &text, flags) {
+                        let mut previous_end = 0usize;
+                        for found in &matches {
+                            assert_span(&text, found.start, found.end);
+                            prop_assert!(found.start >= previous_end);
+                            previous_end = found.end;
+                            let group_zero = found.groups.first().cloned().flatten();
+                            prop_assert_eq!(
+                                group_zero.as_deref(),
+                                Some(&text[found.start..found.end])
+                            );
+                        }
+                        if let Ok(result) = sub(&pattern, &replacement, &text, flags) {
+                            prop_assert_eq!(result.count, matches.len());
+                        }
+                    }
+                    // Err is fine (invalid template, missing group,
+                    // backtrack limit); sub must simply not panic.
+                    let _ = sub(&pattern, &replacement, &text, flags);
+                }
+            }
+        }
+
+        #[test]
+        fn prop_parse_replacement_never_panics_and_parts_are_wellformed(
+            template in pattern_text(),
+        ) {
+            if let Ok(parts) = parse_replacement(&template) {
+                for part in &parts {
+                    match part {
+                        TemplatePart::Literal(text) => prop_assert!(!text.is_empty()),
+                        TemplatePart::Group(GroupRef::Number(number)) => {
+                            prop_assert!(*number <= 99);
+                        }
+                        TemplatePart::Group(GroupRef::Name(name)) => {
+                            prop_assert!(!name.is_empty());
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

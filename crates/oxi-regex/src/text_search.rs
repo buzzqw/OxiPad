@@ -183,4 +183,87 @@ mod tests {
         // A decomposed query is normalized to NFC first: same source.
         assert_eq!(literal_search_source("a\u{300}"), composed);
     }
+
+    mod prop_tests {
+        use super::*;
+        use crate::python_compat::{CompiledRegex, Flags};
+        use proptest::prelude::*;
+
+        fn arbitrary_text() -> impl Strategy<Value = String> {
+            proptest::collection::vec(any::<char>(), 0..=128)
+                .prop_map(|chars| chars.into_iter().collect())
+        }
+
+        fn biased_text() -> impl Strategy<Value = String> {
+            let alphabet = prop_oneof![
+                (0u8..26).prop_map(|i| char::from(b'a' + i)),
+                Just(' '),
+                Just('\''),
+                Just('"'),
+                Just('-'),
+                Just('.'),
+                Just('’'),
+                Just('‘'),
+                Just('“'),
+                Just('”'),
+                Just('–'),
+                Just('—'),
+                Just('−'),
+                Just('\u{a0}'),
+                Just('\u{2009}'),
+                Just('\u{202f}'),
+                Just('…'),
+                Just('à'),
+                Just('é'),
+                Just('a'),
+                Just('\u{300}'),
+                any::<char>(),
+            ];
+            proptest::collection::vec(alphabet, 0..=48)
+                .prop_map(|chars| chars.into_iter().collect())
+        }
+
+        fn canonical(c: char) -> char {
+            match c {
+                '\'' | '\u{2019}' | '\u{2018}' | '\u{201b}' | '\u{2032}' => '\'',
+                '"' | '\u{201c}' | '\u{201d}' | '\u{201e}' | '\u{201f}' | '\u{2033}' => '"',
+                '-' | '\u{2013}' | '\u{2014}' | '\u{2212}' => '-',
+                ' ' | '\u{a0}' | '\u{2009}' | '\u{202f}' => ' ',
+                other => other,
+            }
+        }
+
+        proptest! {
+            #[test]
+            fn prop_fold_typography_preserves_characters(text in biased_text()) {
+                let folded = fold_typography(&text);
+                prop_assert_eq!(folded.chars().count(), text.chars().count());
+                for (original, folded_char) in text.chars().zip(folded.chars()) {
+                    prop_assert_eq!(folded_char, canonical(original));
+                }
+            }
+
+            #[test]
+            fn prop_literal_search_source_never_panics(query in arbitrary_text()) {
+                let _ = literal_search_source(&query);
+                let _ = fold_typography(&query);
+            }
+
+            #[test]
+            fn prop_literal_search_source_matches_its_own_query(query in biased_text()) {
+                let source = literal_search_source(&query);
+                // The source is Python/C++ regex syntax; feeding it to this
+                // crate's engines must never panic (Err is fine), and when
+                // it compiles it must match the literal query itself.
+                if let Ok(compiled) = CompiledRegex::new(&source, Flags::default()) {
+                    prop_assert_eq!(compiled.is_match(&query), Ok(true));
+                    if let Ok(Some((start, end))) = compiled.find(&query) {
+                        prop_assert!(start <= end && end <= query.len());
+                        prop_assert!(query.is_char_boundary(start));
+                        prop_assert!(query.is_char_boundary(end));
+                    }
+                }
+            }
+        }
+    }
 }

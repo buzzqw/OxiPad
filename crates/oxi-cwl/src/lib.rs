@@ -1075,7 +1075,10 @@ fn parse_package_header(line: &str) -> Option<(String, String)> {
     }
     let rest = line[first.len_utf8()..].trim_start();
     for kind in ["package", "description"] {
-        if rest.len() >= kind.len() && rest[..kind.len()].eq_ignore_ascii_case(kind) {
+        if rest
+            .get(..kind.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(kind))
+        {
             let after = rest[kind.len()..].trim_start();
             if let Some(value) = after.strip_prefix(':') {
                 let value = value.trim();

@@ -589,3 +589,310 @@ fn bundled_graphicx_keyvals_reach_option_completion() {
         vec!["origin=", "units="]
     );
 }
+
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+    use std::collections::HashSet;
+
+    fn bounded_chars(max: usize) -> impl Strategy<Value = String> {
+        proptest::collection::vec(any::<char>(), 0..=max)
+            .prop_map(|chars| chars.into_iter().collect())
+    }
+
+    fn word<F>(min: usize, max: usize, alphabet: F) -> impl Strategy<Value = String>
+    where
+        F: Strategy<Value = char>,
+    {
+        proptest::collection::vec(alphabet, min..=max).prop_map(|chars| chars.into_iter().collect())
+    }
+
+    fn letters(min: usize, max: usize) -> impl Strategy<Value = String> {
+        word(
+            min,
+            max,
+            (0u8..52).prop_map(|i| {
+                if i < 26 {
+                    char::from(b'a' + i)
+                } else {
+                    char::from(b'A' + i - 26)
+                }
+            }),
+        )
+    }
+
+    fn lower_word(min: usize, max: usize) -> impl Strategy<Value = String> {
+        word(min, max, (0u8..26).prop_map(|i| char::from(b'a' + i)))
+    }
+
+    fn arg_name() -> impl Strategy<Value = String> {
+        word(
+            1,
+            8,
+            (0u8..64).prop_map(|i| match i {
+                0..=25 => char::from(b'a' + i),
+                26..=51 => char::from(b'A' + i - 26),
+                52..=61 => char::from(b'0' + i - 52),
+                62 => '_',
+                _ => '-',
+            }),
+        )
+    }
+
+    fn assert_package_invariants(package: &CwlPackage) {
+        let mut command_names = HashSet::new();
+        for command in &package.commands {
+            assert!(command.name.starts_with('\\'), "{command:?}");
+            assert!(command.name.len() > 1, "{command:?}");
+            assert!(command.signature.starts_with(&command.name), "{command:?}");
+            assert!(
+                command.completion().starts_with(&command.name),
+                "{command:?}"
+            );
+            assert_eq!(command.package, package.name, "{command:?}");
+            assert!(command_names.insert(command.name.clone()), "{command:?}");
+            for argument in &command.arguments {
+                assert!(
+                    matches!(
+                        (argument.opening, argument.closing),
+                        ('{', '}') | ('[', ']') | ('(', ')') | ('<', '>')
+                    ),
+                    "{argument:?}"
+                );
+            }
+        }
+
+        let mut variant_keys = HashSet::new();
+        for (key, group) in &package.variants {
+            assert!(key.starts_with('\\') && key.len() > 1, "{key}");
+            assert!(variant_keys.insert(key.clone()), "duplicate variant {key}");
+            assert!(!group.is_empty(), "empty variant group {key}");
+            for command in group {
+                assert_eq!(&command.name, key);
+                assert!(command.signature.starts_with(&command.name));
+            }
+        }
+        for command in &package.commands {
+            assert!(
+                package.variants_for(&command.name).is_some(),
+                "missing variants for {}",
+                command.name
+            );
+        }
+
+        let mut env_names = HashSet::new();
+        for environment in &package.environments {
+            assert!(!environment.name.is_empty());
+            assert_eq!(environment.package, package.name);
+            assert!(env_names.insert(casefold(&environment.name)));
+        }
+
+        let unique_includes: HashSet<&String> = package.includes.iter().collect();
+        assert_eq!(unique_includes.len(), package.includes.len());
+        assert!(package.includes.iter().all(|include| !include.is_empty()));
+        let unique_conditional: HashSet<_> = package.conditional_includes.iter().collect();
+        assert_eq!(unique_conditional.len(), package.conditional_includes.len());
+    }
+
+    fn assert_model_usable(package: &CwlPackage) {
+        let model = CwlModel::from_packages(vec![package.clone()], &[]);
+        for command in model.commands_for(&[]) {
+            assert!(command.name.starts_with('\\') && command.name.len() > 1);
+        }
+        let _ = model.environments_for(&[]);
+        let _ = model.package_names();
+        for command in &package.commands {
+            let _ = model.command(&command.name);
+            let _ = model.option_candidates_for(&command.name, &[&package.name]);
+        }
+        // A self-include is a cycle resolve_package must not loop on.
+        let mut cyclic = package.clone();
+        cyclic.includes.push(package.name.clone());
+        let _ = CwlModel::from_packages(vec![cyclic], &[]);
+    }
+
+    proptest! {
+        #[test]
+        fn prop_parse_cwl_never_panics_on_arbitrary_text(
+            text in bounded_chars(384),
+            package in bounded_chars(24),
+        ) {
+            let parsed = parse_cwl(&text, &package, Some(&package));
+            assert_eq!(parsed.name, package.trim());
+            assert_package_invariants(&parsed);
+            assert_model_usable(&parsed);
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    enum CwlLine {
+        Command {
+            name: String,
+            star: bool,
+            args: Vec<(char, char, String)>,
+            description: Option<String>,
+        },
+        Environment {
+            name: String,
+            description: Option<String>,
+        },
+        Include(String),
+        Description(String),
+        Comment(String),
+        Keyvals {
+            context: String,
+            entry: String,
+        },
+    }
+
+    fn render(line: &CwlLine) -> String {
+        match line {
+            CwlLine::Command {
+                name,
+                star,
+                args,
+                description,
+            } => {
+                let mut out = format!("\\{name}");
+                if *star {
+                    out.push('*');
+                }
+                for (opening, closing, arg) in args {
+                    out.push(*opening);
+                    out.push_str(arg);
+                    out.push(*closing);
+                }
+                if let Some(description) = description {
+                    out.push_str(&format!("#D{{{description}}}"));
+                }
+                out
+            }
+            CwlLine::Environment { name, description } => {
+                let mut out = format!("\\begin{{{name}}}");
+                if let Some(description) = description {
+                    out.push_str(&format!("#D{{{description}}}"));
+                }
+                out
+            }
+            CwlLine::Include(name) => format!("#include:{name}"),
+            CwlLine::Description(text) => format!("# description: {text}"),
+            CwlLine::Comment(text) => format!("# {text}"),
+            CwlLine::Keyvals { context, entry } => {
+                format!("#keyvals:\\{context}\n{entry}\n#endkeyvals")
+            }
+        }
+    }
+
+    fn command_line() -> impl Strategy<Value = CwlLine> {
+        let name =
+            letters(1, 8).prop_filter("not begin/end", |name| name != "begin" && name != "end");
+        let args = proptest::collection::vec(
+            (
+                prop_oneof![
+                    Just(('{', '}')),
+                    Just(('[', ']')),
+                    Just(('(', ')')),
+                    Just(('<', '>')),
+                ],
+                arg_name(),
+            )
+                .prop_map(|((opening, closing), name)| (opening, closing, name)),
+            0..=3,
+        );
+        (
+            name,
+            any::<bool>(),
+            args,
+            proptest::option::of(lower_word(1, 10)),
+        )
+            .prop_map(|(name, star, args, description)| CwlLine::Command {
+                name,
+                star,
+                args,
+                description,
+            })
+    }
+
+    fn cwl_line() -> impl Strategy<Value = CwlLine> {
+        prop_oneof![
+            command_line().boxed(),
+            (lower_word(1, 10), proptest::option::of(lower_word(1, 10)))
+                .prop_map(|(name, description)| CwlLine::Environment { name, description })
+                .boxed(),
+            lower_word(1, 10).prop_map(CwlLine::Include).boxed(),
+            lower_word(1, 10).prop_map(CwlLine::Description).boxed(),
+            lower_word(1, 10).prop_map(CwlLine::Comment).boxed(),
+            (
+                letters(1, 8)
+                    .prop_filter("not begin/end", |name| { name != "begin" && name != "end" }),
+                lower_word(1, 10)
+            )
+                .prop_map(|(context, entry)| CwlLine::Keyvals { context, entry })
+                .boxed(),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn prop_structured_cwl_lines_round_trip(
+            lines in proptest::collection::vec(cwl_line(), 0..=8),
+        ) {
+            let text = lines.iter().map(render).collect::<Vec<_>>().join("\n");
+            let package = parse_cwl(&text, "prop", None);
+            assert_package_invariants(&package);
+            assert_model_usable(&package);
+
+            for line in &lines {
+                match line {
+                    CwlLine::Command { name, star, args, description } => {
+                        let mut signature = format!("\\{name}");
+                        if *star {
+                            signature.push('*');
+                        }
+                        for (opening, closing, arg) in args {
+                            signature.push(*opening);
+                            signature.push_str(arg);
+                            signature.push(*closing);
+                        }
+                        let variants = package
+                            .variants_for(&format!("\\{name}"))
+                            .expect("generated command must parse");
+                        assert!(
+                            variants.iter().any(|variant| {
+                                variant.signature == signature
+                                    && variant.description
+                                        == description.as_deref().unwrap_or("")
+                            }),
+                            "signature {signature} in {variants:?}"
+                        );
+                    }
+                    CwlLine::Environment { name, .. } => {
+                        assert!(package.environment(name).is_some(), "env {name}");
+                    }
+                    CwlLine::Include(name) => {
+                        assert!(package.includes.contains(name), "include {name}");
+                    }
+                    CwlLine::Keyvals { context, entry } => {
+                        assert!(
+                            package
+                                .keyval(&format!("\\{context}"))
+                                .is_some_and(|entries| entries.contains(entry)),
+                            "keyvals for \\{context}"
+                        );
+                    }
+                    CwlLine::Description(_) | CwlLine::Comment(_) => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn multibyte_after_comment_marker_does_not_panic() {
+        // `rest[..kind.len()]` in parse_package_header must not slice in the
+        // middle of a multi-byte char.
+        for text in ["#ééééé package: x\n\\demo\n", "%éééééééé\n\\demo\n"] {
+            let package = parse_cwl(text, "demo", None);
+            assert!(package.command("\\demo").is_some(), "{text:?}");
+        }
+    }
+}

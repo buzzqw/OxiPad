@@ -833,4 +833,225 @@ mod tests {
         assert_eq!(out.safe, 9);
         assert_eq!(out.styles.len(), text.len() - 9);
     }
+
+    mod prop_tests {
+        use crate::*;
+        use proptest::prelude::*;
+
+        fn word(min: usize, max: usize) -> impl Strategy<Value = String> {
+            proptest::collection::vec((0u8..26).prop_map(|i| char::from(b'a' + i)), min..=max)
+                .prop_map(|chars| chars.into_iter().collect())
+        }
+
+        fn sloppy_word() -> impl Strategy<Value = String> {
+            proptest::collection::vec(any::<char>(), 0..=8)
+                .prop_map(|chars| chars.into_iter().collect())
+        }
+
+        fn mode_strategy() -> impl Strategy<Value = Mode> {
+            prop_oneof![
+                Just(Mode::Default),
+                Just(Mode::Dollar),
+                Just(Mode::Double),
+                Just(Mode::Paren),
+                Just(Mode::Bracket),
+                Just(Mode::Environment),
+                Just(Mode::Verbatim),
+            ]
+        }
+
+        fn envs_strategy() -> impl Strategy<Value = Vec<String>> {
+            proptest::collection::vec(sloppy_word(), 0..=3)
+        }
+
+        fn assert_style_invariants(text: &[u8], requested_end: usize, out: &StyleOutput) {
+            assert!(
+                out.safe <= text.len(),
+                "safe {} past {:?}",
+                out.safe,
+                text.len()
+            );
+            assert!(
+                out.safe == 0 || text[out.safe - 1] == B_NEWLINE,
+                "safe {} not at a line start",
+                out.safe
+            );
+            let hard_end = requested_end.min(out.safe.saturating_add(NATIVE_MAX_STYLE_BYTES));
+            if out.safe >= hard_end {
+                assert!(out.styles.is_empty());
+                assert!(out.checkpoints.is_empty());
+            } else {
+                assert_eq!(out.styles.len(), hard_end - out.safe);
+            }
+            assert!(out.safe + out.styles.len() <= text.len());
+            assert!(out.safe + out.styles.len() <= requested_end);
+            assert!(out.styles.len() <= NATIVE_MAX_STYLE_BYTES);
+            assert!(out.styles.iter().all(|style| *style <= S_VERBATIM));
+
+            let styled_end = out.safe + out.styles.len();
+            let mut previous = 0usize;
+            for checkpoint in &out.checkpoints {
+                assert!(checkpoint.position > previous, "checkpoints not increasing");
+                assert!(checkpoint.position > out.safe);
+                assert!(checkpoint.position <= styled_end);
+                assert!(checkpoint.position <= text.len());
+                assert_eq!(text[checkpoint.position - 1], B_NEWLINE);
+                previous = checkpoint.position;
+            }
+        }
+
+        proptest! {
+            #[test]
+            fn prop_style_never_panics_on_arbitrary_bytes(
+                bytes in proptest::collection::vec(any::<u8>(), 0..=384),
+                raw_start in 0..1024usize,
+                raw_end in 0..1024usize,
+                mode in mode_strategy(),
+                envs in envs_strategy(),
+            ) {
+                // Clamp the window like callers do (style itself clamps too).
+                let start = raw_start.min(bytes.len());
+                let end = raw_end.min(bytes.len()).max(start);
+                let out = style(&bytes, start, end, mode, &envs);
+                assert!(out.safe <= start);
+                assert_style_invariants(&bytes, end, &out);
+            }
+
+            #[test]
+            fn prop_scan_state_never_panics_on_arbitrary_bytes(
+                bytes in proptest::collection::vec(any::<u8>(), 0..=384),
+                raw_checkpoint in 0..1024usize,
+                raw_offset in 0..1024usize,
+                mode in mode_strategy(),
+                envs in envs_strategy(),
+            ) {
+                let (end_mode, _end_envs) =
+                    scan_state(&bytes, raw_checkpoint, raw_offset, mode, &envs);
+                let _ = end_mode.as_str();
+            }
+        }
+
+        #[derive(Debug, Clone)]
+        enum Fragment {
+            Text(String),
+            Command {
+                name: String,
+                option: Option<String>,
+                argument: String,
+            },
+            Ref(String),
+            Math(String),
+            DisplayMath(String),
+            ParenMath(String),
+            BracketMath(String),
+            Environment {
+                name: String,
+                body: String,
+            },
+            VerbatimEnvironment(String),
+            Comment(String),
+            Verb(String),
+            Newline,
+        }
+
+        fn render(fragment: &Fragment) -> String {
+            match fragment {
+                Fragment::Text(text) => text.clone(),
+                Fragment::Command {
+                    name,
+                    option,
+                    argument,
+                } => {
+                    let mut out = format!("\\{name}");
+                    if let Some(option) = option {
+                        out.push_str(&format!("[{option}]"));
+                    }
+                    out.push_str(&format!("{{{argument}}}"));
+                    out
+                }
+                Fragment::Ref(label) => format!("\\ref{{{label}}}"),
+                Fragment::Math(body) => format!("${body}$"),
+                Fragment::DisplayMath(body) => format!("$${body}$$"),
+                Fragment::ParenMath(body) => format!("\\({body}\\)"),
+                Fragment::BracketMath(body) => format!("\\[{body}\\]"),
+                Fragment::Environment { name, body } => {
+                    format!("\\begin{{{name}}}\n{body}\n\\end{{{name}}}")
+                }
+                Fragment::VerbatimEnvironment(body) => {
+                    format!("\\begin{{verbatim}}\n{body}\n\\end{{verbatim}}")
+                }
+                Fragment::Comment(text) => format!("% {text}"),
+                Fragment::Verb(text) => format!("\\verb|{text}|"),
+                Fragment::Newline => "\n".to_string(),
+            }
+        }
+
+        fn body_word() -> impl Strategy<Value = String> {
+            (word(1, 6), word(1, 6)).prop_map(|(first, second)| format!("{first} {second}"))
+        }
+
+        fn fragment() -> impl Strategy<Value = Fragment> {
+            let command_name = word(1, 8).prop_filter("ordinary command", |name| {
+                !matches!(
+                    name.as_str(),
+                    "begin" | "end" | "verb" | "ref" | "label" | "eqref"
+                )
+            });
+            prop_oneof![
+                proptest::collection::vec(word(1, 8), 1..=3)
+                    .prop_map(|words| Fragment::Text(words.join(" ")))
+                    .boxed(),
+                (command_name, proptest::option::of(word(1, 8)), word(1, 8))
+                    .prop_map(|(name, option, argument)| Fragment::Command {
+                        name,
+                        option,
+                        argument,
+                    })
+                    .boxed(),
+                word(1, 8).prop_map(Fragment::Ref).boxed(),
+                body_word().prop_map(Fragment::Math).boxed(),
+                body_word().prop_map(Fragment::DisplayMath).boxed(),
+                body_word().prop_map(Fragment::ParenMath).boxed(),
+                body_word().prop_map(Fragment::BracketMath).boxed(),
+                (word(1, 8), body_word())
+                    .prop_map(|(name, body)| Fragment::Environment { name, body })
+                    .boxed(),
+                word(1, 8)
+                    .prop_map(|word| {
+                        Fragment::VerbatimEnvironment(format!("{word} $ \\x % {{ }}"))
+                    })
+                    .boxed(),
+                word(1, 8).prop_map(Fragment::Comment).boxed(),
+                word(1, 8).prop_map(Fragment::Verb).boxed(),
+                Just(Fragment::Newline).boxed(),
+            ]
+        }
+
+        fn latex_like_text() -> impl Strategy<Value = String> {
+            proptest::collection::vec(fragment(), 0..=10)
+                .prop_map(|fragments| fragments.iter().map(render).collect())
+        }
+
+        proptest! {
+            #[test]
+            fn prop_style_latex_like_text_invariants(
+                text in latex_like_text(),
+                raw_start in 0..256usize,
+                raw_end in 0..256usize,
+            ) {
+                let bytes = text.as_bytes();
+                let start = raw_start.min(bytes.len());
+                let end = raw_end.min(bytes.len()).max(start);
+                let out = style(bytes, start, end, Mode::Default, &[]);
+                assert!(out.safe <= start);
+                assert_style_invariants(bytes, end, &out);
+
+                let full = style(bytes, 0, bytes.len(), Mode::Default, &[]);
+                assert_eq!(full.safe, 0);
+                assert_eq!(full.styles.len(), bytes.len());
+                assert_style_invariants(bytes, bytes.len(), &full);
+                let _ = scan_state(bytes, 0, bytes.len(), Mode::Default, &[]);
+            }
+        }
+    }
 }
