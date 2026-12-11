@@ -4831,6 +4831,10 @@ fn main() -> iced::Result {
         .title(window_title)
         .theme(theme)
         .window_size((1200.0, 800.0))
+        // Senza, iced chiude la finestra alla X prima di consegnare
+        // CloseRequested alla subscription: Msg::RequestClose non
+        // arriverebbe mai e la sessione non verrebbe salvata.
+        .exit_on_close_request(false)
         .subscription(|_| {
             iced::Subscription::batch([
                 keyboard::listen().map(Msg::Key),
