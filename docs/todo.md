@@ -88,8 +88,9 @@
 
 ### 6. Cleanup
 
-- [ ] Remove remaining Python oracle crates once parity is closed
-      (plan: `docs/storico/migrazione-python.md`).
+- [x] Remove Python oracle crates: `oxi-*-py` deleted, workspace and
+      CI are Rust-only, ledger remapped to Rust tests (66 done / 1 cut);
+      2.3.0 preserved at tag `v2.3.0-oracle`.
 - [ ] `proptest` for the remaining parsers (regex, LaTeX, CWL).
 
 ## Useful commands

@@ -17,9 +17,10 @@ Rust test suite. Historical design documents are archived in
 | Platform | `oxi-config`, `oxi-session`, `oxi-ui-model`, `oxi-search`, `oxi-crypto`, `oxi-http`, `oxi-lsp`, `oxi-plugin` | TOML settings schema, session restore, menu model, search, crypto, HTTP, LSP client, signed WASM plugin runtime + built-in plugins |
 | Desktop | `oxi-desktop` | iced 0.14 application: menubar (Qt-Fusion style), panels, preview, settings UI, i18n (YAML in `assets/i18n/`), themes |
 
-Crates suffixed `-py` are the legacy PyO3/Python bindings, kept only
-as test oracles; the default build and the desktop binary do not
-depend on them (see `docs/storico/migrazione-python.md`).
+The legacy PyO3 oracle crates (`oxi-*-py`) were removed once parity
+closed: the 2.3.0 tree is preserved at tag `v2.3.0-oracle`, and the
+differential fixtures under `fixtures/` remain as data (see
+`docs/storico/migrazione-python.md`).
 
 ## Data flow (editor path)
 
