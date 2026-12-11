@@ -868,6 +868,23 @@ impl canvas::Program<Message> for Program<'_> {
             // `Ignored`. Senza questo controllo F10 apriva il menu ma le
             // frecce continuavano a muovere il cursore dell'editor.
             iced::Event::Keyboard(event) if state.focused && editor.keyboard_enabled() => {
+                // Vim: Esc è consumato dal motore (torna a Normal);
+                // senza Vim (o tastiera spenta dai dialoghi) resta
+                // libero e sale alla shell, che chiude i dialoghi.
+                if editor.vim_enabled()
+                    && matches!(
+                        event,
+                        keyboard::Event::KeyPressed {
+                            key: keyboard::Key::Named(Named::Escape),
+                            ..
+                        }
+                    )
+                {
+                    return Some(
+                        canvas::Action::publish(Message::Key(KeyInput::new(Key::Escape)))
+                            .and_capture(),
+                    );
+                }
                 let input = key_input(event)?;
                 Some(canvas::Action::publish(Message::Key(input)).and_capture())
             }

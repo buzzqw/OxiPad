@@ -797,3 +797,70 @@ fn wrap_nessuno_scroll_orizzontale() {
     assert_eq!(e.left_column(), 0, "in wrap left_column resta 0");
     assert_eq!(e.cursor_position(), (0, 300));
 }
+#[test]
+fn vim_normal_insert_visual_e_operatori() {
+    let mut e = Editor::from_text("uno due tre\nquattro cinque\n");
+    e.set_vim_mode(true);
+    let press = |e: &mut Editor, c: &str| {
+        e.handle(Message::Key(KeyInput::text(c.to_string())));
+    };
+    let press_key = |e: &mut Editor, key: Key| {
+        e.handle(Message::Key(KeyInput::new(key)));
+    };
+    // All'avvio: Normal. `l` avanza di un carattere, `w` alla parola dopo.
+    press(&mut e, "l");
+    assert_eq!(e.cursor_position(), (0, 1));
+    press(&mut e, "w");
+    assert_eq!(e.cursor_position(), (0, 4));
+    press(&mut e, "b");
+    assert_eq!(e.cursor_position(), (0, 0));
+    // dw cancella "uno " (fino alla prossima parola).
+    press(&mut e, "d");
+    press(&mut e, "w");
+    assert_eq!(e.text(), "due tre\nquattro cinque\n");
+    // i -> Insert: digitazione normale; Esc -> Normal.
+    press(&mut e, "i");
+    press(&mut e, "X");
+    assert_eq!(e.text(), "Xdue tre\nquattro cinque\n");
+    press_key(&mut e, Key::Escape);
+    // x cancella il carattere sotto il cursore (dopo Esc il cursore
+    // e' appena dopo la X inserita, sulla 'd').
+    press(&mut e, "x");
+    assert_eq!(e.text(), "Xue tre\nquattro cinque\n");
+    // dd: via l'intera riga corrente.
+    press(&mut e, "d");
+    press(&mut e, "d");
+    assert_eq!(e.text(), "quattro cinque\n");
+    // yy + p: incolla la riga sotto.
+    press(&mut e, "y");
+    press(&mut e, "y");
+    press(&mut e, "p");
+    assert_eq!(e.text(), "quattro cinque\nquattro cinque\n");
+    // Visual: v + due `l` seleziona 3 caratteri, d li cancella.
+    // (Il cursore dopo `p` e' all'inizio della riga incollata.)
+    press(&mut e, "v");
+    press(&mut e, "l");
+    press(&mut e, "l");
+    press(&mut e, "d");
+    assert_eq!(e.text(), "quattro cinque\nattro cinque\n");
+    // G va all'ultima riga; gg alla prima.
+    press(&mut e, "G");
+    assert_eq!(e.cursor_position(), (1, 0));
+    press(&mut e, "g");
+    press(&mut e, "g");
+    assert_eq!(e.cursor_position(), (0, 0));
+    // u annulla l'ultima operazione.
+    press(&mut e, "u");
+    assert_eq!(e.text(), "quattro cinque\nquattro cinque\n");
+}
+
+#[test]
+fn vim_disabled_ritorna_al_comportamento_normale() {
+    let mut e = Editor::from_text("abc\n");
+    e.set_vim_mode(true);
+    e.set_vim_mode(false);
+    // Senza Vim, `i` e `d` sono testo come sempre...
+    // (in Insert di default dopo il disable: il motore non intercetta).
+    assert!(e.handle(Message::Key(KeyInput::text("i".to_string()))));
+    assert_eq!(e.text(), "iabc\n");
+}

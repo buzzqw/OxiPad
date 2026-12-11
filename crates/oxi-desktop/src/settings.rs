@@ -1272,6 +1272,7 @@ impl AppSettings {
     /// Applica le impostazioni alle metriche del documento.
     pub fn apply(&self, editor: &mut Editor) {
         apply_metrics(self, editor);
+        editor.set_vim_mode(self.vim_mode_enabled());
     }
 
     pub fn set_font_size(&mut self, size: i64) -> bool {

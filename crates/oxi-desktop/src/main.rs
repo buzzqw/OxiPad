@@ -984,6 +984,7 @@ fn macro_step_of(input: &oxi_editor::KeyInput) -> MacroStep {
         Key::End => "end".to_string(),
         Key::PageUp => "pageup".to_string(),
         Key::PageDown => "pagedown".to_string(),
+        Key::Escape => "escape".to_string(),
     };
     MacroStep {
         key,
@@ -1010,6 +1011,7 @@ fn macro_step_input(step: &MacroStep) -> Option<oxi_editor::KeyInput> {
             "end" => Key::End,
             "pageup" => Key::PageUp,
             "pagedown" => Key::PageDown,
+            "escape" => Key::Escape,
             _ => return None,
         }
     };

@@ -117,8 +117,12 @@
       bundled authored presets (python/rust/markdown/bash/c_cpp/
       javascript/go), `function_list/disabled_presets` honored;
       symbols feed the outline for non-LaTeX files.
-- [ ] Vim engine behind `editor/vim_mode_enabled`; editor tiling
-      drag&drop behind `view/tiling_*`.
+- [x] Vim engine (base) behind `editor/vim_mode_enabled`: Normal/
+      Insert/Visual, motion hjkl/0/^/$/w/b/e/gg/G, d/y operators
+      (dd/yy/dw/de/db/d$/d0), x, i/a/A/I/o/O, v, p/P, u; Esc in
+      Insert returns to Normal (widget captures it only in Vim
+      mode, dialogs keep their Esc). Counts and `:` commands remain.
+- [ ] Editor tiling drag&drop behind `view/tiling_*`.
 
 ### 4. Preview leftovers
 
