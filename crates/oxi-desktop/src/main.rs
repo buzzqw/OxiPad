@@ -200,6 +200,18 @@ struct OutlineItem {
     file: PathBuf,
 }
 
+/// Trascinamento di una voce dell'outline in corso (fase 1b:
+/// stesso file, documento attivo). `target` è l'indice di riga
+/// attualmente sotto il puntatore; None/sorgente = semplice click.
+#[derive(Debug, Clone)]
+struct OutlineDrag {
+    src: usize,
+    target: Option<usize>,
+    file: PathBuf,
+    from_line: u64,
+    name: String,
+}
+
 #[derive(Debug, Clone)]
 struct OutlineCache {
     revision: u64,
@@ -536,6 +548,11 @@ enum Msg {
     FileBrowserRefresh,
     ProjectOpen(PathBuf),
     OutlineGoto(PathBuf, u64),
+    /// Press su una riga outline: inizio potenziale drag (la goto
+    /// parte al rilascio se non c'è stata destinazione diversa).
+    OutlineDragStart(usize),
+    /// Il puntatore è entrato nella riga outline `usize` durante un drag.
+    OutlineDragHover(usize),
     BuildStart,
     BuildDone(Result<ProcessOutput, String>),
     /// Copia diagnostici + output di compilazione negli appunti
@@ -1123,6 +1140,7 @@ struct State {
     file_browser_entries: Vec<FileEntry>,
     expanded_dirs: HashSet<PathBuf>,
     outline_cache: HashMap<TabId, OutlineCache>,
+    outline_drag: Option<OutlineDrag>,
     project_includes: HashSet<PathBuf>,
     markdown_cache: HashMap<TabId, MarkdownCache>,
     spreadsheet_cache: HashMap<TabId, (u64, Table)>,
@@ -2071,6 +2089,7 @@ impl State {
             file_browser_entries: Vec::new(),
             expanded_dirs: HashSet::new(),
             outline_cache: HashMap::new(),
+            outline_drag: None,
             project_includes: HashSet::new(),
             markdown_cache: HashMap::new(),
             spreadsheet_cache: HashMap::new(),
@@ -5992,6 +6011,12 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 if let Some(task) = dispatch_shortcut(state, &key, modifiers) {
                     return task;
                 }
+                if state.outline_drag.is_some()
+                    && matches!(key, keyboard::Key::Named(Named::Escape))
+                {
+                    state.outline_drag = None;
+                    return Task::none();
+                }
                 if (state.context_menu.is_some() || state.tab_context.is_some())
                     && matches!(key, keyboard::Key::Named(Named::Escape))
                 {
@@ -7309,6 +7334,27 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::ProjectOpen(path) => {
             state.open_project_file(path);
         }
+        Msg::OutlineDragStart(index) => {
+            if let Some(tab) = state.active()
+                && let Some(item) = state
+                    .outline_cache
+                    .get(&tab)
+                    .and_then(|cache| cache.items.get(index))
+            {
+                state.outline_drag = Some(OutlineDrag {
+                    src: index,
+                    target: Some(index),
+                    file: item.file.clone(),
+                    from_line: item.line,
+                    name: item.name.clone(),
+                });
+            }
+        }
+        Msg::OutlineDragHover(index) => {
+            if let Some(drag) = &mut state.outline_drag {
+                drag.target = Some(index);
+            }
+        }
         Msg::OutlineGoto(path, line) => {
             let target = state
                 .model
@@ -8332,7 +8378,12 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::StartResizeBottom => state.resizing = Some(ResizeKind::Bottom),
         Msg::StartResizeRight => state.resizing = Some(ResizeKind::Right),
         Msg::StartResizeSplit => state.resizing = Some(ResizeKind::Split),
-        Msg::PointerRelease => state.resizing = None,
+        Msg::PointerRelease => {
+            state.resizing = None;
+            if let Some(drag) = state.outline_drag.take() {
+                return finish_outline_drag(state, drag);
+            }
+        }
         Msg::WindowResized(size) => state.window_size = (size.width, size.height),
         Msg::Pointer(position) => match state.resizing {
             Some(ResizeKind::Left) => {
@@ -10361,6 +10412,82 @@ fn project_view(state: &State) -> Element<'_, Msg> {
         .into()
 }
 
+/// Byte di inizio della riga `line` (0-based) in `text`.
+fn outline_line_start_byte(text: &str, line: usize) -> usize {
+    if line == 0 {
+        return 0;
+    }
+    match text.match_indices('\n').nth(line - 1) {
+        Some((index, _)) => index + 1,
+        None => text.len(),
+    }
+}
+
+/// Unico edit che applica `mv` (già verificato dal calcolo puro):
+/// sostituisce l'intervallo di righe copre sorgente+destinazione.
+fn section_move_edit(text: &str, mv: &oxi_latex::structure::SectionMove) -> textops::Edit {
+    let new_pieces: Vec<&str> = mv.new_text.split_inclusive('\n').collect();
+    let replacement: String = new_pieces[mv.range_start..mv.range_end].concat();
+    let start = outline_line_start_byte(text, mv.range_start);
+    let end = outline_line_start_byte(text, mv.range_end);
+    let caret = start
+        + new_pieces[mv.range_start..mv.caret_line]
+            .iter()
+            .map(|piece| piece.len())
+            .sum::<usize>();
+    textops::Edit {
+        start,
+        end,
+        text: replacement,
+        selection: (caret, caret),
+    }
+}
+
+/// Conclusione di un drag outline al rilascio del pulsante: senza
+/// destinazione diversa è un click (goto invariato); con destinazione
+/// esegue lo spostamento same-file nel documento attivo (v1).
+fn finish_outline_drag(state: &mut State, drag: OutlineDrag) -> Task<Msg> {
+    let Some(target_index) = drag.target.filter(|index| *index != drag.src) else {
+        return update(state, Msg::OutlineGoto(drag.file.clone(), drag.from_line));
+    };
+    let Some(tab) = state.active() else {
+        return Task::none();
+    };
+    let Some(item) = state
+        .outline_cache
+        .get(&tab)
+        .and_then(|cache| cache.items.get(target_index))
+        .cloned()
+    else {
+        return Task::none();
+    };
+    if item.file != drag.file {
+        state.status = "Sposta sezione: tra file diversi non ancora supportato".to_string();
+        return Task::none();
+    }
+    if active_path(state).as_ref() != Some(&drag.file) {
+        state.status = "Sposta sezione: apri prima il file come documento attivo".to_string();
+        return Task::none();
+    }
+    let Some(editor) = state.active_editor() else {
+        return Task::none();
+    };
+    let text = editor.text().to_string();
+    let Some(mv) = oxi_latex::structure::move_section_same_file(
+        &text,
+        drag.from_line as usize,
+        item.line as usize,
+    ) else {
+        state.status =
+            "Sposta non valida: destinazione dentro il blocco o più profonda".to_string();
+        return Task::none();
+    };
+    let edit = section_move_edit(&text, &mv);
+    state.edit_with(|_, _| Some(edit));
+    state.status = format!("Sezione spostata: {}", drag.name);
+    Task::none()
+}
+
 fn outline_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let items = state
@@ -10369,16 +10496,34 @@ fn outline_view(state: &State) -> Element<'_, Msg> {
         .map(|cache| cache.items.as_slice())
         .unwrap_or(&[]);
     let mut list = column![].spacing(0);
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
         let indent = f32::from(item.level.saturating_sub(1)) * 10.0;
+        let drag = state.outline_drag.as_ref();
+        let is_target = drag.is_some_and(|d| d.target == Some(index) && d.src != index);
+        let is_source = drag.is_some_and(|d| d.src == index);
+        if is_target {
+            list = list.push(
+                container(Space::new().width(Length::Fill).height(Length::Fixed(2.0))).style(
+                    move |_| container::Style {
+                        background: Some(Background::Color(Color::from_rgb8(0x30, 0x8c, 0xc6))),
+                        ..Default::default()
+                    },
+                ),
+            );
+        }
         list = list.push(
             iced::widget::tooltip(
                 mouse_area(
                     container(text(item.name.clone()).size(12).width(Length::Fill))
                         .padding(Padding::from([3.0, 8.0 + indent]))
-                        .width(Length::Fill),
+                        .width(Length::Fill)
+                        .style(move |_| container::Style {
+                            background: is_source.then_some(Background::Color(c.panel_alt)),
+                            ..Default::default()
+                        }),
                 )
-                .on_press(Msg::OutlineGoto(item.file.clone(), item.line)),
+                .on_press(Msg::OutlineDragStart(index))
+                .on_enter(Msg::OutlineDragHover(index)),
                 menu_view::tooltip_box(&item.kind, c.panel_alt, c.border, c.text),
                 iced::widget::tooltip::Position::Bottom,
             )
@@ -19340,6 +19485,29 @@ mod tests {
         assert_eq!(left_tab_rows(160), 3);
         assert_eq!(left_tab_rows(380), 1);
         assert_eq!(left_tab_rows(900), 1);
+    }
+
+    #[test]
+    fn section_move_edit_applica_una_sola_sostituzione() {
+        let text = "\\section{A}\naaa\n\\section{B}\nbbb\n\\section{C}\nccc\n";
+        let mv =
+            oxi_latex::structure::move_section_same_file(text, 4, 0).expect("move C prima di A");
+        let edit = section_move_edit(text, &mv);
+        let mut applied = String::from(text);
+        applied.replace_range(edit.start..edit.end, &edit.text);
+        assert_eq!(applied, mv.new_text);
+        // Caret all'inizio del blocco spostato nel nuovo testo.
+        assert_eq!(
+            &applied[edit.selection.0..],
+            "\\section{C}\nccc\n\\section{A}\naaa\n\\section{B}\nbbb\n"
+        );
+        // Movimento in giù: stessa proprieta' sull'intervallo completo.
+        let mv = oxi_latex::structure::move_section_same_file(text, 0, 2).expect("move A dopo B");
+        let edit = section_move_edit(text, &mv);
+        let mut applied = String::from(text);
+        applied.replace_range(edit.start..edit.end, &edit.text);
+        assert_eq!(applied, mv.new_text);
+        assert!(applied[edit.selection.0..].starts_with("\\section{A}"));
     }
 
     #[test]

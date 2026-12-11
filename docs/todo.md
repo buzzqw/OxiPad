@@ -86,8 +86,11 @@
       (reference checker, inline diagnostics, bracket/env matching,
       command calltip, citation details, ChkTeX quickfixes, lexer
       markers). Still open from that audit:
-- [ ] Structure drag&drop (move sections in the outline; same-file
-      first, cross-file later — design in session notes).
+- [x] Structure drag&drop same-file: drag outline rows to move a
+      section subtree (pure `move_section_same_file` in oxi-latex,
+      `Section.end_line`, one undo step; drop indicator, Esc cancels,
+      click still goes to line). Cross-file between open tabs is the
+      remaining phase (design in session notes).
 - [ ] Math preview (reduced phase 1: explicit command + image
       overlay; needs a rendering backend, none installed here).
 - [ ] Visual tabular editor dialog (text ops exist; round-trip

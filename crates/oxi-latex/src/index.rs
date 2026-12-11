@@ -100,7 +100,13 @@ pub struct AnnotationItem {
 pub struct Section {
     pub kind: String,
     pub name: String,
+    /// Riga di inizio (0-based).
     pub line: usize,
+    /// Fine esclusiva del sottoalbero (0-based): prossima sezione a
+    /// livello ≤ questa, o fine file.
+    pub end_line: usize,
+    /// Offset in caratteri del `\` iniziale nella sorgente.
+    pub start_offset: usize,
     pub level: u8,
     pub signature: String,
     pub icon: &'static str,
@@ -212,6 +218,7 @@ impl LatexIndex {
             }
 
             let spans = scan_document(&source.code);
+            let first_section = index.sections.len();
             for section in spans.sections {
                 let line = source.line_for_offset(section.offset);
                 index.sections.push(Section {
@@ -221,8 +228,28 @@ impl LatexIndex {
                     kind: section.kind,
                     name: section.name,
                     line,
+                    end_line: usize::MAX,
+                    start_offset: section.offset,
                     file: source.path.clone(),
                 });
+            }
+            // Post-pass per sorgente: fine del sottoalbero di ogni
+            // sezione = prossima sezione a livello ≤, o fine file.
+            let total_lines = if source.text.ends_with('\n') && !source.text.is_empty() {
+                source.byte_line_starts.len() - 1
+            } else {
+                source.byte_line_starts.len()
+            };
+            for i in first_section..index.sections.len() {
+                let level = index.sections[i].level;
+                let mut end = total_lines;
+                for next in &index.sections[i + 1..] {
+                    if next.level <= level {
+                        end = next.line;
+                        break;
+                    }
+                }
+                index.sections[i].end_line = end;
             }
             index.packages.extend(spans.packages);
             index
@@ -481,6 +508,9 @@ mod tests {
         assert_eq!(index.sections.len(), 2);
         assert_eq!(index.sections[0].line, 0);
         assert_eq!(index.sections[1].line, 2);
+        assert_eq!(index.sections[0].end_line, 2);
+        assert_eq!(index.sections[1].end_line, 4);
+        assert_eq!(index.sections[0].start_offset, 0);
         assert_eq!(index.definitions.len(), 1);
         assert_eq!(index.definitions[0].line, 1);
         assert_eq!(index.references.len(), 1);

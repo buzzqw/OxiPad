@@ -316,6 +316,107 @@ pub fn section_shift_edits(text: &str, line_index: usize, delta: i32) -> Vec<Sec
     edits
 }
 
+/// `(span, riga 0-based)` di una sezione.
+type SpanWithLine = ((usize, usize, usize, bool), usize);
+
+/// Sezioni con la loro riga (0-based) e le righe fisiche del testo
+/// (`split_inclusive('\n')`: ogni pezzo conserva il suo `\n` finale).
+fn sections_with_lines(text: &str) -> (Vec<SpanWithLine>, Vec<&str>) {
+    let pieces: Vec<&str> = text.split_inclusive('\n').collect();
+    if text.is_empty() {
+        return (Vec::new(), pieces);
+    }
+    let spans = section_spans(text);
+    let newlines = newline_chars(text);
+    let line_of = |offset: usize| newlines.partition_point(|&newline| newline < offset);
+    let with_lines = spans.iter().map(|&span| (span, line_of(span.0))).collect();
+    (with_lines, pieces)
+}
+
+/// Fine esclusiva (riga 0-based) del sottoalbero che parte da
+/// `with_lines[index]`: la prossima sezione a livello ≤, o fine file.
+fn block_end_line(with_lines: &[SpanWithLine], index: usize, total_lines: usize) -> usize {
+    let level = with_lines[index].0.2;
+    with_lines[index + 1..]
+        .iter()
+        .find(|(span, _)| span.2 <= level)
+        .map_or(total_lines, |(_, line)| *line)
+}
+
+/// Righe `(inizio, fine_esclusiva)` del sottoalbero della sezione che
+/// inizia esattamente alla riga `line_index` (0-based); `None` se a
+/// quella riga non inizia nessuna sezione.
+pub fn section_block_lines(text: &str, line_index: usize) -> Option<(usize, usize)> {
+    let (with_lines, pieces) = sections_with_lines(text);
+    let index = with_lines
+        .iter()
+        .position(|(_, line)| *line == line_index)?;
+    Some((line_index, block_end_line(&with_lines, index, pieces.len())))
+}
+
+/// Esito di uno spostamento di sezione nello stesso file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionMove {
+    /// Riga di inizio del blocco sorgente (0-based).
+    pub from_line: usize,
+    /// Fine esclusiva del blocco sorgente nel testo originale.
+    pub from_end: usize,
+    /// Intervallo di righe (testo originale) da sostituire con un
+    /// unico edit: copre sorgente e destinazione.
+    pub range_start: usize,
+    pub range_end: usize,
+    /// Riga (0-based) nel testo risultante dove inizia il blocco.
+    pub caret_line: usize,
+    /// Testo completo dopo lo spostamento.
+    pub new_text: String,
+}
+
+/// Sposta il sottoalbero della sezione a `from_line` nella posizione
+/// della sezione a `to_line` (righe 0-based, entrambe inizi di
+/// sezione): trascinando verso il basso il blocco finisce dopo il
+/// blocco di destinazione, verso l'alto appena prima di esso (come
+/// il drop sulle tree view).
+///
+/// Rifiuti (`None`): destinazione dentro il proprio sottoalbero,
+/// destinazione più profonda della sorgente (la inserirebbe in un
+/// contesto più interno, cambiando la struttura oltre il blocco),
+/// righe che non iniziano una sezione.
+pub fn move_section_same_file(text: &str, from_line: usize, to_line: usize) -> Option<SectionMove> {
+    let (with_lines, pieces) = sections_with_lines(text);
+    let src = with_lines.iter().position(|(_, line)| *line == from_line)?;
+    let tgt = with_lines.iter().position(|(_, line)| *line == to_line)?;
+    if src == tgt {
+        return None;
+    }
+    let total = pieces.len();
+    let from_end = block_end_line(&with_lines, src, total);
+    let tgt_end = block_end_line(&with_lines, tgt, total);
+    if to_line > from_line && to_line < from_end {
+        return None;
+    }
+    if with_lines[tgt].0.2 > with_lines[src].0.2 {
+        return None;
+    }
+    let mut lines: Vec<&str> = pieces.clone();
+    let block: Vec<&str> = lines.drain(from_line..from_end).collect();
+    let insert_at = if to_line < from_line {
+        to_line
+    } else {
+        tgt_end - (from_end - from_line)
+    };
+    for (offset, piece) in block.iter().enumerate() {
+        lines.insert(insert_at + offset, piece);
+    }
+    Some(SectionMove {
+        from_line,
+        from_end,
+        range_start: from_line.min(to_line),
+        range_end: from_end.max(tgt_end),
+        caret_line: insert_at,
+        new_text: lines.concat(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,5 +476,62 @@ mod tests {
         let text = "cost \\$5 and $x$";
         let edit = toggle_math_delimiters(text, 0, 14).unwrap();
         assert_eq!(edit.replacement, "\\(x\\)");
+    }
+    #[test]
+    fn section_block_lines_e_move_tra_sezioni() {
+        let text =
+            "\\chapter{A}\naaa\n\\section{B}\nbbb\n\\subsection{B1}\nccc\n\\section{C}\nddd\n";
+        // B: righe 2..6 (include B1), C: 6..8
+        assert_eq!(section_block_lines(text, 2), Some((2, 6)));
+        assert_eq!(section_block_lines(text, 4), Some((4, 6)));
+        assert_eq!(section_block_lines(text, 6), Some((6, 8)));
+        assert_eq!(section_block_lines(text, 1), None);
+        assert_eq!(section_block_lines(text, 0), Some((0, 8)));
+
+        // Muovi C prima di B: il blocco B resta intatto dopo.
+        let mv = move_section_same_file(text, 6, 2).expect("move C->B");
+        assert_eq!(mv.caret_line, 2);
+        assert_eq!((mv.range_start, mv.range_end), (2, 8));
+        assert_eq!(
+            mv.new_text,
+            "\\chapter{A}\naaa\n\\section{C}\nddd\n\\section{B}\nbbb\n\\subsection{B1}\nccc\n"
+        );
+
+        // Muovi B dopo C (insert prima di C): caret a riga 4 (dopo aaa + C decade: righe 0,1,2,3)
+        let mv = move_section_same_file(text, 2, 6).expect("move B->C");
+        assert_eq!(mv.caret_line, 4);
+        assert_eq!(
+            mv.new_text,
+            "\\chapter{A}\naaa\n\\section{C}\nddd\n\\section{B}\nbbb\n\\subsection{B1}\nccc\n"
+        );
+    }
+
+    #[test]
+    fn move_sezione_rifiuta_destinazioni_non_valide() {
+        let text = "\\section{A}\naaa\n\\subsection{A1}\nbbb\n\\section{B}\nccc\n";
+        // Dentro il proprio sottoalbero (B1 è dentro A).
+        assert_eq!(move_section_same_file(text, 0, 2), None);
+        // Su se stessa.
+        assert_eq!(move_section_same_file(text, 0, 0), None);
+        // Riga che non inizia una sezione.
+        assert_eq!(move_section_same_file(text, 4, 1), None);
+        assert_eq!(move_section_same_file(text, 1, 4), None);
+        // Verso una sezione più profonda (B dentro A1): rifiuto.
+        assert_eq!(move_section_same_file(text, 4, 2), None);
+        // B1 prima di A: promossa fuori, consentita.
+        let mv = move_section_same_file(text, 2, 0).expect("B1 prima di A");
+        assert_eq!(mv.caret_line, 0);
+        assert!(
+            mv.new_text
+                .starts_with("\\subsection{A1}\nbbb\n\\section{A}")
+        );
+    }
+
+    #[test]
+    fn move_sezione_starred_e_fine_senza_newline() {
+        let text = "\\section*{A}\nx\n\\section*{B}\ny";
+        let mv = move_section_same_file(text, 2, 0).expect("move B* prima di A*");
+        assert_eq!(mv.new_text, "\\section*{B}\ny\\section*{A}\nx\n");
+        assert_eq!(mv.caret_line, 0);
     }
 }
