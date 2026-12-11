@@ -56,6 +56,47 @@ pub fn render_first_page_png(bytes: Vec<u8>, scale: f32) -> Result<Vec<u8>, PdfE
 
 /// Rasterizza una pagina (0-based) in PNG. La scala viene ridotta se la pagina
 /// supererebbe [`MAX_SIDE`], per non allocare bitmap arbitrariamente grandi.
+/// Come [`render_page_png`], ritagliando i margini indicati
+/// (punti PDF: alto, basso, sinistra, destra) prima della
+/// codifica: è il crop delle pagine upstream sul render, non
+/// una modifica del `CropBox` del file.
+pub fn render_page_png_cropped(
+    bytes: Vec<u8>,
+    page_index: usize,
+    scale: f32,
+    crop: (f32, f32, f32, f32),
+) -> Result<Vec<u8>, PdfError> {
+    let (top, bottom, left, right) = crop;
+    if top <= 0.0 && bottom <= 0.0 && left <= 0.0 && right <= 0.0 {
+        return render_page_png(bytes, page_index, scale);
+    }
+    let (page_w, page_h) = page_dimensions(bytes.clone(), page_index)?;
+    let png = render_page_png(bytes, page_index, scale)?;
+    let img = image::load_from_memory(&png).map_err(|error| PdfError::Render(error.to_string()))?;
+    let (image_w, image_h) = (img.width(), img.height());
+    let x0 = (left / page_w.max(1.0) * image_w as f32)
+        .round()
+        .clamp(0.0, image_w as f32) as u32;
+    let y0 = (top / page_h.max(1.0) * image_h as f32)
+        .round()
+        .clamp(0.0, image_h as f32) as u32;
+    let x1 = (image_w as f32 - right / page_w.max(1.0) * image_w as f32)
+        .round()
+        .clamp(x0 as f32 + 1.0, image_w as f32) as u32;
+    let y1 = (image_h as f32 - bottom / page_h.max(1.0) * image_h as f32)
+        .round()
+        .clamp(y0 as f32 + 1.0, image_h as f32) as u32;
+    if x1 <= x0 || y1 <= y0 {
+        return Err(PdfError::Empty);
+    }
+    let cropped = image::imageops::crop_imm(&img, x0, y0, x1 - x0, y1 - y0).to_image();
+    let mut out = Vec::new();
+    cropped
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .map_err(|error| PdfError::Render(error.to_string()))?;
+    Ok(out)
+}
+
 pub fn render_page_png(bytes: Vec<u8>, page_index: usize, scale: f32) -> Result<Vec<u8>, PdfError> {
     let pdf = Pdf::new(bytes).map_err(|error| PdfError::Parse(format!("{error:?}")))?;
     let Some(page) = pdf.pages().get(page_index) else {
@@ -297,6 +338,18 @@ mod tests {
 
         let blank = text_pdf("");
         assert_eq!(page_count(&blank).unwrap(), 1);
+    }
+
+    #[test]
+    fn cropped_page_is_narrower_than_full_page() {
+        let full = render_page_png(text_pdf("hello world"), 0, 1.0).unwrap();
+        let cropped =
+            render_page_png_cropped(text_pdf("hello world"), 0, 1.0, (10.0, 10.0, 20.0, 20.0))
+                .unwrap();
+        let full_img = image::load_from_memory(&full).unwrap();
+        let cropped_img = image::load_from_memory(&cropped).unwrap();
+        assert!(cropped_img.width() < full_img.width());
+        assert!(cropped_img.height() < full_img.height());
     }
 
     #[test]

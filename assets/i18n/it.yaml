@@ -3057,3 +3057,5 @@ strings:
   oxipad.tooltip.toggle_left_panel_side: Sposta il pannello laterale sul lato destro (o sinistro)
   oxipad.tooltip.set_preview_position: Sceglie dove appare il pannello di anteprima
   oxipad.tooltip.splitter_resize: Trascina per ridimensionare il pannello
+  oxipad.tooltip.preview_refresh: Aggiorna l'anteprima ricaricando il PDF
+  oxipad.tooltip.preview_compile: Compila il documento LaTeX corrente

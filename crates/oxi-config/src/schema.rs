@@ -167,6 +167,13 @@ pub const KEYS: &[KeySpec] = &[
     b("preview/sync_cursor", true),
     b("preview/sync_highlight", false),
     s("preview/external_viewer_command", ""),
+    b("preview/continuous", true),
+    b("preview/crop_enabled", false),
+    i("preview/crop_top", 0),
+    i("preview/crop_bottom", 0),
+    i("preview/crop_left", 0),
+    i("preview/crop_right", 0),
+    b("preview/links_highlight", true),
     i("rest/max_response_bytes", 50 * 1024 * 1024),
     // build
     b("build/save_before", true),

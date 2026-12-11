@@ -263,14 +263,31 @@ impl GotoTarget {
     }
 }
 
-type PdfRender = Result<(image::Handle, (u64, u64, u64), usize, usize, f32), String>;
+type PdfRender = Result<
+    (
+        Vec<image::Handle>,
+        (u64, u64, u64),
+        usize,
+        usize,
+        f32,
+        (f32, f32),
+    ),
+    String,
+>;
 
 struct PdfPreview {
     stamp: (u64, u64, u64),
     page: usize,
     pages: usize,
     zoom: f32,
-    handle: image::Handle,
+    /// Pagina corrente in singolo, tutte le pagine in continuo.
+    handles: Vec<image::Handle>,
+    /// Dimensioni pagina in punti PDF (per fit e marker SyncTeX).
+    page_size: (f32, f32),
+    /// Ultimo hit SyncTeX avanti: (pagina 0-based, x pt, y pt).
+    sync_marker: Option<(usize, f32, f32)>,
+    continuous: bool,
+    crop: (f32, f32, f32, f32),
 }
 
 #[derive(Debug, Clone)]
@@ -525,6 +542,20 @@ enum Msg {
     PdfRendered(TabId, PdfRender),
     PdfPage(i32),
     PdfZoom(f32),
+    PdfFitWidth,
+    PdfFitPage,
+    PdfZoomReset,
+    PdfZoomCustom,
+    PdfToggleContinuous,
+    PdfToggleCrop,
+    PdfCropStep(u8, i32),
+    PdfToggleSync,
+    PdfToggleSyncHighlight,
+    PdfOpenExternal,
+    PdfRefresh,
+    PreviewCompile,
+    PreviewSyncTick(u64),
+    ExternalDone(String),
     PdfClick(usize, f32, f32),
     SyncTexForward,
     SyncTexForwardDone(TabId, Result<TexToPdf, String>),
@@ -692,6 +723,8 @@ enum PromptKind {
     SessionSave,
     /// «Famiglia carattere»: nome famiglia font (vuoto = automatica).
     FontFamily,
+    /// «Zoom personalizzato»: percentuale di zoom anteprima.
+    PreviewZoom,
     /// «Obiettivo di scrittura…».
     WritingGoal,
     /// «Avvolgi in ambiente…».
@@ -1038,6 +1071,7 @@ struct State {
     build_cancel: process::CancelHandle,
     /// Generazione del debounce «Compila durante la modifica».
     build_edit_generation: u64,
+    preview_sync_generation: u64,
     /// Ultima modifica vista dei file di progetto (compila al cambio file).
     project_watch: HashMap<PathBuf, Option<std::time::SystemTime>>,
     lsp_running: bool,
@@ -1925,6 +1959,7 @@ impl State {
             profiles_ui: None,
             build_cancel: process::CancelHandle::new(),
             build_edit_generation: 0,
+            preview_sync_generation: 0,
             project_watch: HashMap::new(),
             lsp_running: false,
             lsp_completions: Vec::new(),
@@ -4236,6 +4271,26 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         None => "Famiglia carattere: automatica".to_string(),
                     };
                 }
+                PromptKind::PreviewZoom => {
+                    let parsed = prompt
+                        .value
+                        .trim()
+                        .trim_end_matches('%')
+                        .trim()
+                        .parse::<f32>();
+                    match parsed {
+                        Ok(percent) if percent > 0.0 => {
+                            if let Some(tab) = state.active() {
+                                let page = state.pdf_views.get(&tab).map_or(0, |(page, _)| *page);
+                                state
+                                    .pdf_views
+                                    .insert(tab, (page, (percent / 100.0).clamp(0.1, 4.0)));
+                                return request_pdf_preview(state);
+                            }
+                        }
+                        _ => state.status = "Zoom non valido: usa una percentuale".to_string(),
+                    }
+                }
                 PromptKind::WritingGoal => match prompt.value.trim().parse::<usize>() {
                     Ok(goal) => {
                         state.writing_goal = goal;
@@ -4798,15 +4853,18 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.set_editor_keyboard(true);
             }
             let mut refresh_task = Task::none();
+            let mut follow_sync = false;
             if let Some(tab) = state.active()
                 && let Some(editor) = state.documents.get_mut(&tab)
             {
                 let before = editor.revision();
+                let selection_before = editor.selection();
                 if editor.handle(action) {
                     let after = editor.revision();
                     state
                         .doc_stats
                         .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+                    follow_sync = after != before || editor.selection() != selection_before;
                     if after != before {
                         state.model.apply(Command::SetModified {
                             tab,
@@ -4844,6 +4902,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         }
                     }
                 }
+            }
+            if follow_sync && let Some(task) = maybe_schedule_sync_follow(state) {
+                refresh_task = Task::batch([refresh_task, task]);
             }
             if is_key {
                 oxi_editor::bench::key_update_done();
@@ -5903,7 +5964,12 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::PdfRendered(tab, result) => match result {
-            Ok((handle, stamp, page, pages, zoom)) => {
+            Ok((handles, stamp, page, pages, zoom, page_size)) => {
+                let old_marker = state
+                    .pdf_previews
+                    .get(&tab)
+                    .and_then(|preview| preview.sync_marker)
+                    .filter(|(marker_page, _, _)| *marker_page == page);
                 state.pdf_previews.insert(
                     tab,
                     PdfPreview {
@@ -5911,7 +5977,15 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         page,
                         pages,
                         zoom,
-                        handle,
+                        handles,
+                        page_size,
+                        sync_marker: old_marker,
+                        continuous: state.settings.preview_continuous(),
+                        crop: if state.settings.preview_crop_enabled() {
+                            state.settings.preview_crop_margins()
+                        } else {
+                            (0.0, 0.0, 0.0, 0.0)
+                        },
                     },
                 );
                 state.pdf_views.insert(tab, (page, zoom));
@@ -5943,9 +6017,160 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 .insert(tab, (page, (zoom + delta).clamp(0.5, 3.0)));
             return request_pdf_preview(state);
         }
+        Msg::PdfFitWidth => {
+            let Some(tab) = state.active() else {
+                return Task::none();
+            };
+            let Some(preview) = state.pdf_previews.get(&tab) else {
+                return Task::none();
+            };
+            let zoom = (preview_panel_width(state) / preview.page_size.0.max(1.0)).clamp(0.1, 4.0);
+            let page = preview.page;
+            state.pdf_views.insert(tab, (page, zoom));
+            return request_pdf_preview(state);
+        }
+        Msg::PdfFitPage => {
+            let Some(tab) = state.active() else {
+                return Task::none();
+            };
+            let Some(preview) = state.pdf_previews.get(&tab) else {
+                return Task::none();
+            };
+            let zoom = (preview_panel_width(state) / preview.page_size.0.max(1.0))
+                .min(preview_panel_height(state) / preview.page_size.1.max(1.0))
+                .clamp(0.1, 4.0);
+            let page = preview.page;
+            state.pdf_views.insert(tab, (page, zoom));
+            return request_pdf_preview(state);
+        }
+        Msg::PdfZoomReset => {
+            let Some(tab) = state.active() else {
+                return Task::none();
+            };
+            let page = state.pdf_views.get(&tab).map_or(0, |(page, _)| *page);
+            state.pdf_views.insert(tab, (page, 1.0));
+            return request_pdf_preview(state);
+        }
+        Msg::PdfZoomCustom => {
+            let current = state
+                .active()
+                .and_then(|tab| state.pdf_views.get(&tab))
+                .map_or(150, |(_, zoom)| (zoom * 100.0) as i64);
+            state.prompt = Some(Prompt {
+                title: "Zoom personalizzato".to_string(),
+                hint: "Percentuale (10-400)".to_string(),
+                value: current.to_string(),
+                kind: PromptKind::PreviewZoom,
+            });
+            state.set_editor_keyboard(false);
+        }
+        Msg::PdfToggleContinuous => {
+            let value = !state.settings.preview_continuous();
+            state.settings.set_preview_continuous(value);
+            if let Some(tab) = state.active() {
+                state.pdf_previews.remove(&tab);
+            }
+            return request_pdf_preview(state);
+        }
+        Msg::PdfToggleCrop => {
+            let value = !state.settings.preview_crop_enabled();
+            state.settings.set_preview_crop_enabled(value);
+            if let Some(tab) = state.active() {
+                state.pdf_previews.remove(&tab);
+            }
+            return request_pdf_preview(state);
+        }
+        Msg::PdfCropStep(edge, delta) => {
+            let margins = state.settings.preview_crop_margins();
+            let current = [margins.0, margins.1, margins.2, margins.3]
+                .get(edge as usize)
+                .copied()
+                .unwrap_or(0.0);
+            let next = (current + delta as f32).clamp(0.0, 500.0);
+            state
+                .settings
+                .set_preview_crop_margin(edge as usize, next as i64);
+            if let Some(tab) = state.active() {
+                state.pdf_previews.remove(&tab);
+            }
+            return request_pdf_preview(state);
+        }
+        Msg::PdfToggleSync => {
+            let value = !state.settings.preview_sync_cursor();
+            state.settings.set_preview_sync_cursor(value);
+            state.status = if value {
+                "Sync cursore: attivo".to_string()
+            } else {
+                "Sync cursore: disattivato".to_string()
+            };
+        }
+        Msg::PdfToggleSyncHighlight => {
+            let value = !state.settings.preview_sync_highlight();
+            state.settings.set_preview_sync_highlight(value);
+            state.status = if value {
+                "Evidenziazione SyncTeX: attiva".to_string()
+            } else {
+                "Evidenziazione SyncTeX: disattivata".to_string()
+            };
+        }
+        Msg::PdfOpenExternal => {
+            let Some(pdf) = project_pdf_path(state).filter(|path| path.is_file()) else {
+                state.status = "Nessun PDF da aprire".to_string();
+                return Task::none();
+            };
+            match state.settings.preview_external_viewer() {
+                Some(command) => {
+                    return Task::perform(
+                        async move {
+                            let path_text = pdf.to_string_lossy().into_owned();
+                            let tokens: Vec<String> = oxi_build::profiles::split_tokens(&command)
+                                .unwrap_or_default()
+                                .iter()
+                                .map(|token| token.replace("{PDF}", &path_text))
+                                .collect();
+                            if tokens.is_empty() {
+                                return "Comando visualizzatore vuoto".to_string();
+                            }
+                            match std::process::Command::new(&tokens[0])
+                                .args(&tokens[1..])
+                                .spawn()
+                            {
+                                Ok(_) => format!("Aperto nel visualizzatore: {path_text}"),
+                                Err(error) => format!("Visualizzatore non avviato: {error}"),
+                            }
+                        },
+                        Msg::ExternalDone,
+                    );
+                }
+                None => {
+                    state.status = open_url(&format!("file://{}", pdf.display()));
+                }
+            }
+        }
+        Msg::PdfRefresh => {
+            if let Some(tab) = state.active() {
+                state.pdf_previews.remove(&tab);
+            }
+            return request_pdf_preview(state);
+        }
+        Msg::PreviewCompile => {
+            state.panels.right_open = true;
+            return start_build(state);
+        }
+        Msg::PreviewSyncTick(generation) => {
+            if generation == state.preview_sync_generation && state.settings.preview_sync_cursor() {
+                return sync_tex_forward(state);
+            }
+        }
+        Msg::ExternalDone(message) => {
+            state.status = message;
+        }
         Msg::SyncTexForward => return sync_tex_forward(state),
         Msg::SyncTexForwardDone(tab, result) => match result {
             Ok(hit) => {
+                if let Some(preview) = state.pdf_previews.get_mut(&tab) {
+                    preview.sync_marker = Some((hit.page.saturating_sub(1), hit.x, hit.y));
+                }
                 let (_, zoom) = state.pdf_views.get(&tab).copied().unwrap_or((0, 1.5));
                 let page = hit.page.saturating_sub(1);
                 state.pdf_views.insert(tab, (page, zoom));
@@ -6846,6 +7071,22 @@ fn project_pdf_path(state: &State) -> Option<PathBuf> {
     }
 }
 
+fn preview_panel_width(state: &State) -> f32 {
+    if state.settings.preview_position() == "bottom" {
+        state.window_size.0
+    } else {
+        f32::from(state.panels.right_width.max(240))
+    }
+}
+
+fn preview_panel_height(state: &State) -> f32 {
+    if state.settings.preview_position() == "bottom" {
+        f32::from(state.settings.preview_height())
+    } else {
+        (state.window_size.1 - 170.0).max(200.0)
+    }
+}
+
 fn request_pdf_preview(state: &mut State) -> Task<Msg> {
     let Some(tab) = state.active() else {
         return Task::none();
@@ -6861,8 +7102,18 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
         .get(&tab)
         .copied()
         .unwrap_or((0, oxi_pdf::DEFAULT_SCALE));
+    let continuous = state.settings.preview_continuous();
+    let crop = if state.settings.preview_crop_enabled() {
+        state.settings.preview_crop_margins()
+    } else {
+        (0.0, 0.0, 0.0, 0.0)
+    };
     if state.pdf_previews.get(&tab).is_some_and(|preview| {
-        preview.stamp == stamp && preview.page == wanted_page && preview.zoom == zoom
+        preview.stamp == stamp
+            && preview.page == wanted_page
+            && preview.zoom == zoom
+            && preview.continuous == continuous
+            && preview.crop == crop
     }) {
         return Task::none();
     }
@@ -6872,9 +7123,29 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
             let bytes = fs::read(&pdf).map_err(|error| error.to_string())?;
             let pages = oxi_pdf::page_count(&bytes).map_err(|error| error.to_string())?;
             let page = wanted_page.min(pages.saturating_sub(1));
-            let png =
-                oxi_pdf::render_page_png(bytes, page, zoom).map_err(|error| error.to_string())?;
-            Ok((image::Handle::from_bytes(png), stamp, page, pages, zoom))
+            let page_size =
+                oxi_pdf::page_dimensions(bytes.clone(), page).map_err(|e| e.to_string())?;
+            let render_one = |bytes: Vec<u8>, index: usize| {
+                if crop != (0.0, 0.0, 0.0, 0.0) {
+                    oxi_pdf::render_page_png_cropped(bytes, index, zoom, crop)
+                } else {
+                    oxi_pdf::render_page_png(bytes, index, zoom)
+                }
+            };
+            let handles = if continuous {
+                let last = pages.min(100);
+                let mut out = Vec::with_capacity(last);
+                for index in 0..last {
+                    let png =
+                        render_one(bytes.clone(), index).map_err(|error| error.to_string())?;
+                    out.push(image::Handle::from_bytes(png));
+                }
+                out
+            } else {
+                let png = render_one(bytes, page).map_err(|error| error.to_string())?;
+                vec![image::Handle::from_bytes(png)]
+            };
+            Ok((handles, stamp, page, pages, zoom, page_size))
         },
         move |result| Msg::PdfRendered(tab, result),
     )
@@ -8789,6 +9060,25 @@ fn terminal_view(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+/// Pulsante della barra anteprima con tooltip nella lingua attiva.
+fn preview_button<'a>(
+    _c: Chrome,
+    label: &'static str,
+    message: Msg,
+    tip: Option<String>,
+) -> Element<'a, Msg> {
+    let button = setting_button(label, message);
+    match tip {
+        Some(tip) => iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
+            button,
+            text(tip),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .into(),
+        None => button,
+    }
+}
+
 fn preview_view(state: &State) -> Element<'_, Msg> {
     let Some(path) = active_path(state) else {
         return text("Nessun documento attivo").size(12).into();
@@ -8824,36 +9114,175 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
             return text("Nessun documento attivo").size(12).into();
         };
         if let Some(preview) = state.pdf_previews.get(&tab) {
-            let controls = row![
-                setting_button("◀", Msg::PdfPage(-1)),
-                text(format!("pagina {} di {}", preview.page + 1, preview.pages)).size(10),
-                setting_button("▶", Msg::PdfPage(1)),
-                setting_button("−", Msg::PdfZoom(-0.25)),
-                text(format!("{:.2}x", preview.zoom)).size(10),
-                setting_button("+", Msg::PdfZoom(0.25)),
-                setting_button("TeX→PDF", Msg::SyncTexForward),
-                setting_button("PDF→TeX", Msg::SyncTexBackward),
-            ]
-            .spacing(6)
-            .padding(Padding::from([2.0, 8.0]));
-            let page = preview.page;
-            let image = image(preview.handle.clone())
-                .content_fit(iced::ContentFit::Contain)
-                .width(Length::Fill);
-            let overlay = Canvas::new(PdfClickProgram { page })
-                .width(Length::Fill)
-                .height(Length::Fill);
-            return column![
-                controls,
-                stack![
-                    scrollable(image).height(Length::Fill).width(Length::Fill),
-                    overlay,
+            let c = chrome(state);
+            let lang = i18n::effective_language(&state.settings);
+            let tip = |key: &str| Some(i18n::translate_key(&lang, key));
+            let on_off = |on: bool, label: &str| format!("{} {label}", if on { "●" } else { "○" });
+            let mut controls = column![
+                row![
+                    preview_button(
+                        c,
+                        "⟳",
+                        Msg::PdfRefresh,
+                        tip("oxipad.tooltip.preview_refresh")
+                    ),
+                    preview_button(
+                        c,
+                        "⛏",
+                        Msg::PreviewCompile,
+                        tip("oxipad.tooltip.preview_compile")
+                    ),
+                    preview_button(c, "◀", Msg::PdfPage(-1), tip("tooltip.preview_prev")),
+                    text(format!("pagina {} di {}", preview.page + 1, preview.pages)).size(10),
+                    preview_button(c, "▶", Msg::PdfPage(1), tip("tooltip.preview_next")),
+                    preview_button(c, "−", Msg::PdfZoom(-0.25), tip("tooltip.preview_zoom_out")),
+                    dynamic_button(
+                        c,
+                        &format!("{:.0}%", preview.zoom * 100.0),
+                        Msg::PdfZoomCustom
+                    ),
+                    preview_button(c, "+", Msg::PdfZoom(0.25), tip("tooltip.preview_zoom_in")),
+                    preview_button(
+                        c,
+                        "1:1",
+                        Msg::PdfZoomReset,
+                        tip("tooltip.preview_zoom_reset")
+                    ),
                 ]
-                .height(Length::Fill)
-                .width(Length::Fill),
+                .spacing(4)
+                .padding(Padding::from([2.0, 8.0])),
+                row![
+                    preview_button(
+                        c,
+                        "Adatta larghezza",
+                        Msg::PdfFitWidth,
+                        tip("tooltip.preview_fit_width")
+                    ),
+                    preview_button(
+                        c,
+                        "Adatta pagina",
+                        Msg::PdfFitPage,
+                        tip("tooltip.preview_fit_page")
+                    ),
+                    dynamic_button(
+                        c,
+                        &on_off(state.settings.preview_crop_enabled(), "Taglio"),
+                        Msg::PdfToggleCrop,
+                    ),
+                    dynamic_button(
+                        c,
+                        &on_off(state.settings.preview_continuous(), "Continuo"),
+                        Msg::PdfToggleContinuous,
+                    ),
+                    dynamic_button(
+                        c,
+                        &on_off(state.settings.preview_sync_cursor(), "Sync"),
+                        Msg::PdfToggleSync,
+                    ),
+                    dynamic_button(
+                        c,
+                        &on_off(state.settings.preview_sync_highlight(), "Evidenzia"),
+                        Msg::PdfToggleSyncHighlight,
+                    ),
+                    preview_button(
+                        c,
+                        "TeX→PDF",
+                        Msg::SyncTexForward,
+                        tip("tooltip.preview_synctex")
+                    ),
+                    preview_button(
+                        c,
+                        "PDF→TeX",
+                        Msg::SyncTexBackward,
+                        tip("tooltip.preview_synctex")
+                    ),
+                    preview_button(
+                        c,
+                        "Esterno ↗",
+                        Msg::PdfOpenExternal,
+                        tip("tooltip.preview_open_external")
+                    ),
+                ]
+                .spacing(4)
+                .padding(Padding::from([0.0, 8.0])),
             ]
-            .height(Length::Fill)
-            .into();
+            .spacing(4);
+            if state.settings.preview_crop_enabled() {
+                let margins = state.settings.preview_crop_margins();
+                let values = [margins.0, margins.1, margins.2, margins.3];
+                let mut crop_row = row![].spacing(4).padding(Padding::from([0.0, 8.0]));
+                for (edge, label) in ["Alto", "Basso", "Sinistra", "Destra"].iter().enumerate() {
+                    crop_row = crop_row
+                        .push(text(label.to_string()).size(10).color(c.text_dim))
+                        .push(setting_button("−", Msg::PdfCropStep(edge as u8, -5)))
+                        .push(text(format!("{}", values[edge] as i64)).size(10))
+                        .push(setting_button("+", Msg::PdfCropStep(edge as u8, 5)));
+                }
+                controls = controls.push(crop_row);
+            }
+            let marker_for = |index: usize| -> Option<(f32, f32)> {
+                if !state.settings.preview_sync_highlight() {
+                    return None;
+                }
+                preview.sync_marker.and_then(|(marker_page, x, y)| {
+                    (marker_page == index).then_some((
+                        x / preview.page_size.0.max(1.0),
+                        y / preview.page_size.1.max(1.0),
+                    ))
+                })
+            };
+            let body: Element<'_, Msg> = if preview.continuous && preview.handles.len() > 1 {
+                let display_w = (preview_panel_width(state) - 16.0).max(120.0);
+                let page_h = (display_w * preview.page_size.1.max(1.0)
+                    / preview.page_size.0.max(1.0))
+                .max(80.0);
+                let mut pages = column![].spacing(8).padding(Padding::from(8));
+                for (index, handle) in preview.handles.iter().enumerate() {
+                    let img = image(handle.clone())
+                        .content_fit(iced::ContentFit::Contain)
+                        .width(Length::Fill)
+                        .height(Length::Fixed(page_h));
+                    let overlay = Canvas::new(PdfClickProgram {
+                        page: index,
+                        marker: marker_for(index),
+                    })
+                    .width(Length::Fill)
+                    .height(Length::Fixed(page_h));
+                    pages = pages.push(stack![img, overlay].height(Length::Fixed(page_h)));
+                }
+                scrollable(pages)
+                    .height(Length::Fill)
+                    .width(Length::Fill)
+                    .into()
+            } else {
+                let page = preview.page;
+                match preview
+                    .handles
+                    .get(page)
+                    .or_else(|| preview.handles.first())
+                {
+                    Some(handle) => {
+                        let img = image(handle.clone())
+                            .content_fit(iced::ContentFit::Contain)
+                            .width(Length::Fill);
+                        let overlay = Canvas::new(PdfClickProgram {
+                            page,
+                            marker: marker_for(page),
+                        })
+                        .width(Length::Fill)
+                        .height(Length::Fill);
+                        stack![
+                            scrollable(img).height(Length::Fill).width(Length::Fill),
+                            overlay,
+                        ]
+                        .height(Length::Fill)
+                        .width(Length::Fill)
+                        .into()
+                    }
+                    None => text("Rendering non disponibile").size(12).into(),
+                }
+            };
+            return column![controls, body].height(Length::Fill).into();
         }
         let size = fs::metadata(&pdf).map_or(0, |meta| meta.len());
         return column![
@@ -12503,6 +12932,38 @@ fn function_list_filter_sig(settings: &AppSettings) -> u64 {
     hasher.finish()
 }
 
+/// Pianifica (con debounce da `preview/delay_ms`) il SyncTeX in
+/// avanti quando il cursore si muove e il follow è attivo.
+fn maybe_schedule_sync_follow(state: &mut State) -> Option<Task<Msg>> {
+    if !state.settings.preview_sync_cursor() || !state.panels.right_open {
+        return None;
+    }
+    let tab = state.active()?;
+    if !state.pdf_previews.contains_key(&tab) {
+        return None;
+    }
+    let snapshot = state.model.snapshot();
+    let path = snapshot
+        .tabs
+        .iter()
+        .find(|entry| entry.id == tab)?
+        .path
+        .as_ref()?;
+    let is_tex = path
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "tex" | "ltx" | "latex"));
+    if !is_tex {
+        return None;
+    }
+    state.preview_sync_generation += 1;
+    let generation = state.preview_sync_generation;
+    let delay = Duration::from_millis(state.settings.preview_delay_ms());
+    Some(Task::perform(tokio::time::sleep(delay), move |()| {
+        Msg::PreviewSyncTick(generation)
+    }))
+}
+
 fn latex_log_diagnostics(
     state: &State,
     profile: &BuildProfile,
@@ -15324,6 +15785,8 @@ fn minimap_view(editor: &Editor, background: Color, line: Color, hover: bool) ->
 
 struct PdfClickProgram {
     page: usize,
+    /// Marker SyncTeX in frazioni della pagina (x, y in 0..1).
+    marker: Option<(f32, f32)>,
 }
 
 impl canvas::Program<Msg> for PdfClickProgram {
@@ -15364,7 +15827,17 @@ impl canvas::Program<Msg> for PdfClickProgram {
         bounds: Rectangle,
         _cursor: iced::mouse::Cursor,
     ) -> Vec<Geometry> {
-        vec![Frame::new(renderer, bounds.size()).into_geometry()]
+        let mut frame = Frame::new(renderer, bounds.size());
+        if let Some((mx, my)) = self.marker {
+            let x = (mx * bounds.width).clamp(0.0, (bounds.width - 10.0).max(0.0));
+            let y = (my * bounds.height).clamp(0.0, (bounds.height - 10.0).max(0.0));
+            frame.fill_rectangle(
+                Point::new(x, y),
+                Size::new(10.0, 10.0),
+                Color::from_rgba8(255, 60, 60, 0.85),
+            );
+        }
+        vec![frame.into_geometry()]
     }
 }
 

@@ -4039,6 +4039,48 @@ fn context_menus_run_actions() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// Controlli anteprima: adattamento alla larghezza, reset zoom e
+/// toggle continuo/crop aggiornano vista e impostazioni.
+#[test]
+fn preview_controls_fit_zoom_and_toggles() {
+    isolate_network();
+    let env = Env::new("anteprima-controlli");
+    let (mut state, _rt) = fresh(&env, 1510, Doc::Tex);
+    let tab = state.active().unwrap();
+    let png = oxi_pdf::render_page_png(oxi_pdf::text_pdf("hello"), 0, 1.0).unwrap();
+    let handle = image::Handle::from_bytes(png);
+    state.pdf_previews.insert(
+        tab,
+        PdfPreview {
+            stamp: (0, 0, 0),
+            page: 0,
+            pages: 1,
+            zoom: 1.5,
+            handles: vec![handle],
+            page_size: (595.0, 842.0),
+            sync_marker: None,
+            continuous: true,
+            crop: (0.0, 0.0, 0.0, 0.0),
+        },
+    );
+    state.pdf_views.insert(tab, (0, 1.5));
+    let expected_fit = (f32::from(state.panels.right_width.max(240)) / 595.0).clamp(0.1, 4.0);
+    let _ = update(&mut state, Msg::PdfFitWidth);
+    let zoom = state.pdf_views.get(&tab).copied().unwrap().1;
+    assert!(
+        (zoom - expected_fit).abs() < 0.001,
+        "fit {zoom} != {expected_fit}"
+    );
+    let _ = update(&mut state, Msg::PdfZoomReset);
+    assert_eq!(state.pdf_views.get(&tab).copied().unwrap().1, 1.0);
+    let before = state.settings.preview_continuous();
+    let _ = update(&mut state, Msg::PdfToggleContinuous);
+    assert_eq!(state.settings.preview_continuous(), !before);
+    let _ = update(&mut state, Msg::PdfCropStep(0, 5));
+    assert_eq!(state.settings.preview_crop_margins().0, 5.0);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// L'editor temi salva una copia personalizzata e l'attiva.
 #[test]
 fn theme_editor_saves_custom_copy_and_applies() {

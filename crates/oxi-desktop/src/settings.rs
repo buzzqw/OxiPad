@@ -683,6 +683,83 @@ impl AppSettings {
         self.set("view/preview_height", SettingValue::Int(value))
     }
 
+    pub fn preview_continuous(&self) -> bool {
+        self.file.get_bool("preview/continuous").unwrap_or(true)
+    }
+
+    pub fn set_preview_continuous(&mut self, value: bool) -> bool {
+        if self.preview_continuous() == value {
+            return false;
+        }
+        self.set("preview/continuous", SettingValue::Bool(value))
+    }
+
+    pub fn preview_crop_enabled(&self) -> bool {
+        self.file.get_bool("preview/crop_enabled").unwrap_or(false)
+    }
+
+    pub fn set_preview_crop_enabled(&mut self, value: bool) -> bool {
+        if self.preview_crop_enabled() == value {
+            return false;
+        }
+        self.set("preview/crop_enabled", SettingValue::Bool(value))
+    }
+
+    /// Margini di ritaglio anteprima in punti PDF (alto, basso,
+    /// sinistra, destra), clampati 0–500 come gli spin upstream.
+    pub fn preview_crop_margins(&self) -> (f32, f32, f32, f32) {
+        let get = |key: &str| self.file.get_int(key).unwrap_or(0).clamp(0, 500) as f32;
+        (
+            get("preview/crop_top"),
+            get("preview/crop_bottom"),
+            get("preview/crop_left"),
+            get("preview/crop_right"),
+        )
+    }
+
+    pub fn set_preview_crop_margin(&mut self, edge: usize, value: i64) {
+        let key = [
+            "preview/crop_top",
+            "preview/crop_bottom",
+            "preview/crop_left",
+            "preview/crop_right",
+        ]
+        .get(edge)
+        .copied()
+        .unwrap_or("preview/crop_top");
+        self.set(key, SettingValue::Int(value.clamp(0, 500)));
+    }
+
+    pub fn preview_sync_cursor(&self) -> bool {
+        self.file.get_bool("preview/sync_cursor").unwrap_or(true)
+    }
+
+    pub fn set_preview_sync_cursor(&mut self, value: bool) -> bool {
+        if self.preview_sync_cursor() == value {
+            return false;
+        }
+        self.set("preview/sync_cursor", SettingValue::Bool(value))
+    }
+
+    pub fn preview_sync_highlight(&self) -> bool {
+        self.file
+            .get_bool("preview/sync_highlight")
+            .unwrap_or(false)
+    }
+
+    pub fn set_preview_sync_highlight(&mut self, value: bool) -> bool {
+        if self.preview_sync_highlight() == value {
+            return false;
+        }
+        self.set("preview/sync_highlight", SettingValue::Bool(value))
+    }
+
+    pub fn preview_external_viewer(&self) -> Option<String> {
+        self.file
+            .get_str("preview/external_viewer_command")
+            .filter(|value| !value.trim().is_empty())
+    }
+
     pub fn preview_delay_ms(&self) -> u64 {
         self.file
             .get_int("preview/delay_ms")

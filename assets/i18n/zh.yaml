@@ -3067,3 +3067,5 @@ strings:
   oxipad.tooltip.toggle_left_panel_side: 将侧边栏移到右侧 (或左侧)
   oxipad.tooltip.set_preview_position: 选择预览面板出现的位置
   oxipad.tooltip.splitter_resize: 拖动以调整面板大小
+  oxipad.tooltip.preview_refresh: 重新加载 PDF 刷新预览
+  oxipad.tooltip.preview_compile: 编译当前 LaTeX 文档

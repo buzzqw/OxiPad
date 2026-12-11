@@ -3057,3 +3057,5 @@ strings:
   oxipad.tooltip.toggle_left_panel_side: Move the side panel to the right (or left) side
   oxipad.tooltip.set_preview_position: Choose where the preview panel appears
   oxipad.tooltip.splitter_resize: Drag to resize the panel
+  oxipad.tooltip.preview_refresh: Refresh the preview by reloading the PDF
+  oxipad.tooltip.preview_compile: Build the current LaTeX document

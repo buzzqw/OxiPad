@@ -3893,6 +3893,7 @@ version = "0.1.0"
 dependencies = [
  "fontdb 0.16.2",
  "hayro",
+ "image",
  "krilla",
  "ttf-parser 0.25.1",
 ]
