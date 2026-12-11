@@ -34,8 +34,8 @@ pub mod highlight;
 mod view;
 
 pub use editor::{
-    DEFAULT_COLUMNS, DEFAULT_ROWS, Editor, GitMarkKind, GitMarks, Key, KeyInput, Message, Metrics,
-    Selection,
+    DEFAULT_COLUMNS, DEFAULT_ROWS, DiagKind, Diagnostic, Editor, GitMarkKind, GitMarks, Key,
+    KeyInput, Message, Metrics, Selection, find_matching_pair,
 };
 #[cfg(feature = "highlight")]
 pub use highlight::{HighlightClass, HighlightMode, HighlightSpan, StyledRun};

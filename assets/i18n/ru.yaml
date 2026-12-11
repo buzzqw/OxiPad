@@ -3069,3 +3069,4 @@ strings:
   oxipad.tooltip.splitter_resize: Перетащите, чтобы изменить размер панели
   oxipad.tooltip.preview_refresh: Обновить предпросмотр, перезагрузив PDF
   oxipad.tooltip.preview_compile: Собрать текущий документ LaTeX
+  oxipad.tooltip.latex_ref_check: Показать неопределённые ссылки/цитаты, дублирующиеся или неиспользуемые метки

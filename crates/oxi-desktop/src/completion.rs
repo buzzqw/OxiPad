@@ -810,54 +810,17 @@ pub fn option_filter(options: &[String], token: &str) -> Vec<String> {
 }
 
 fn code_language_terms() -> Vec<String> {
-    // Sottoinsieme ragionevole dei termini Pygments upstream
-    // (`_code_language_terms`): i nomi con cui minted/listings le accettano.
-    [
-        "python",
-        "py",
-        "latex",
-        "tex",
-        "bibtex",
-        "html",
-        "xml",
-        "css",
-        "sql",
-        "bash",
-        "sh",
-        "shell",
-        "javascript",
-        "js",
-        "typescript",
-        "ts",
-        "c",
-        "cpp",
-        "c++",
-        "java",
-        "rust",
-        "go",
-        "markdown",
-        "json",
-        "yaml",
-        "toml",
-        "diff",
-        "makefile",
-        "cmake",
-        "dockerfile",
-        "perl",
-        "ruby",
-        "php",
-        "lua",
-        "r",
-        "matlab",
-        "octave",
-        "fortran",
-        "assembly",
-        "asm",
-        "text",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect()
+    // Alias Pygments upstream via le tabelle `oxi-syntax` (33 linguaggi).
+    let mut terms: Vec<String> = oxi_editor::languages::LANGUAGES
+        .iter()
+        .map(|language| language.alias.to_string())
+        .collect();
+    for extra in ["tex", "latex", "bibtex", "text"] {
+        if !terms.iter().any(|t| t == extra) {
+            terms.push(extra.to_string());
+        }
+    }
+    terms
 }
 
 fn brace_candidates(
@@ -920,8 +883,8 @@ fn brace_candidates(
                         exact,
                         &prefix_key,
                         key.clone(),
-                        key,
-                        String::new(),
+                        key.clone(),
+                        index.bibtex_details.get(&key).cloned().unwrap_or_default(),
                         "citation",
                         None,
                         0,

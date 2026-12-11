@@ -3069,3 +3069,4 @@ strings:
   oxipad.tooltip.splitter_resize: 拖动以调整面板大小
   oxipad.tooltip.preview_refresh: 重新加载 PDF 刷新预览
   oxipad.tooltip.preview_compile: 编译当前 LaTeX 文档
+  oxipad.tooltip.latex_ref_check: 列出未定义的引用/引文、重复或未使用的标签

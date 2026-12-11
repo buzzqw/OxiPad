@@ -3059,3 +3059,4 @@ strings:
   oxipad.tooltip.splitter_resize: Drag to resize the panel
   oxipad.tooltip.preview_refresh: Refresh the preview by reloading the PDF
   oxipad.tooltip.preview_compile: Build the current LaTeX document
+  oxipad.tooltip.latex_ref_check: List undefined references/citations, duplicate or unused labels

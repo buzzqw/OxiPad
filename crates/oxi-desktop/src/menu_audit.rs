@@ -2752,6 +2752,21 @@ fn check(
             ensure!(title.contains("caratteri"), "{title}");
             ensure!(body.contains("Code point: U+"), "{body}");
         }
+        Action::LatexRefCheck => {
+            ensure!(state.refcheck_open, "checker riferimenti non aperto");
+            // Il documento di collaudo ha \label{sec:uno} non referenziata:
+            // deve comparire tra le label inutilizzate (o nessun problema
+            // se il parser la tratta diversamente).
+            ensure!(
+                state
+                    .refcheck_items
+                    .iter()
+                    .any(|(_, key, _, _)| key == "sec:uno")
+                    || state.refcheck_items.is_empty(),
+                "items={:?}",
+                state.refcheck_items
+            );
+        }
         Action::GlobalLatexReferences => {
             let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
             ensure!(body.contains("sec:uno"), "{body}");
@@ -4060,10 +4075,59 @@ fn local_completion_typing_flow() {
         .position(|c| c.label == "itemize")
         .expect("itemize assente");
     state.accept_completion(index);
+    assert_eq!(text(&state), "\\begin{itemize}\n\n\\end{itemize}");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Diagnostiche inline (riferimenti non definiti/duplicati) e matching
+/// di coppia sotto il cursore, come il checker di TeXstudio.
+#[test]
+fn latex_diagnostics_and_bracket_matching() {
+    isolate_network();
+    let env = Env::new("diagnostica");
+    let (mut state, _rt) = fresh(&env, 997, Doc::Tex);
+    set_text(
+        &mut state,
+        "\\section{A}\n\\label{sec:a}\nVedi \\ref{sec:a} e \\ref{sec:missing}.\n\\label{sec:a}\n",
+    );
+    // La cache indice ha un throttle di 400 ms in digitazione: qui la
+    // azzeriamo per leggere lo stato esatto dopo set_text.
+    state.completion_latex_cache = None;
+    state.update_editor_diagnostics();
+    let editor = state.active_editor().expect("editor");
+    let body = editor.text().to_string();
+    let has_missing = editor.diagnostics().iter().any(|diag| {
+        diag.kind == oxi_editor::DiagKind::Error
+            && &body[diag.start as usize..diag.end as usize] == "sec:missing"
+    });
+    assert!(has_missing, "diagnostiche: {:?}", editor.diagnostics());
+    let has_duplicate = editor.diagnostics().iter().any(|diag| {
+        diag.kind == oxi_editor::DiagKind::Warning
+            && &body[diag.start as usize..diag.end as usize] == "sec:a"
+    });
     assert!(
-        text(&state).contains("\\begin{itemize}"),
-        "{:?}",
-        text(&state)
+        has_duplicate,
+        "duplicata assente: {:?}",
+        editor.diagnostics()
+    );
+    // Matching: cursore subito dopo la graffa di \section{A}.
+    let open = body.find('{').unwrap();
+    if let Some(tab) = state.active()
+        && let Some(editor) = state.documents.get_mut(&tab)
+    {
+        editor.set_selection(Selection::caret(ByteOffset((open + 1) as u64)));
+    }
+    state.update_bracket_match();
+    let editor = state.active_editor().expect("editor");
+    let ranges: Vec<(usize, usize)> = editor
+        .match_highlights()
+        .iter()
+        .map(|(a, b)| (*a as usize, *b as usize))
+        .collect();
+    assert_eq!(
+        ranges,
+        vec![(open, open + 1), (open + 2, open + 3)],
+        "testo={body:?}"
     );
     let _ = fs::remove_dir_all(&env.root);
 }

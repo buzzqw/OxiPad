@@ -444,6 +444,38 @@ impl Painter {
     }
 }
 
+/// Marker speciali nei commenti: magic commenti `% !TEX ...` (tutta la
+/// riga) e parole TODO/FIXME/XXX in stile speciale.
+fn paint_comment_markers(text: &[u8], start: usize, stop: usize, painter: &mut Painter) {
+    let comment = &text[start..stop];
+    let mut i = 1usize;
+    while i < comment.len() && comment[i] == b' ' {
+        i += 1;
+    }
+    if comment[i..].starts_with(b"!TEX") {
+        painter.paint(start, stop, S_SPECIAL);
+        return;
+    }
+    for marker in [&b"TODO"[..], b"FIXME", b"XXX"] {
+        let mut from = 0usize;
+        while from + marker.len() <= comment.len() {
+            match find_byte(comment, from, comment.len() - marker.len() + 1, marker[0]) {
+                Some(at)
+                    if comment[at..].starts_with(marker)
+                        && (at == 0
+                            || !(comment[at - 1].is_ascii_alphanumeric()
+                                || comment[at - 1] == b'_')) =>
+                {
+                    painter.paint(start + at, start + at + marker.len(), S_SPECIAL);
+                    from = at + marker.len();
+                }
+                Some(at) => from = at + 1,
+                None => break,
+            }
+        }
+    }
+}
+
 /// Style one bounded UTF-8 LaTeX chunk.
 ///
 /// Port of `LaTeXLexer._style_with_state`'s painting loop (and of
@@ -493,6 +525,7 @@ pub fn style(text: &[u8], start: usize, end: usize, mode: Mode, envs: &[String])
         if b == B_PERCENT && mode != Mode::Verbatim && !is_escaped(text, pos) {
             let stop = find_byte(text, pos, hard_end, B_NEWLINE).unwrap_or(hard_end);
             painter.paint(pos, stop, S_COMMENT);
+            paint_comment_markers(text, pos, stop, &mut painter);
             pos = stop;
             continue;
         }
@@ -610,6 +643,18 @@ pub fn style(text: &[u8], start: usize, end: usize, mode: Mode, envs: &[String])
                 match close {
                     Some(close) if newline.is_none_or(|nl| close < nl) => {
                         painter.paint(pos + 1, close, S_OPTION);
+                        // Valori `chiave=valore`: pittura distinta dopo `=`.
+                        let mut segment = pos + 1;
+                        let mut i = pos + 1;
+                        while i <= close {
+                            if i == close || text[i] == b',' {
+                                if let Some(eq) = find_byte(text, segment, i, b'=') {
+                                    painter.paint(eq + 1, i, S_REF_ARG);
+                                }
+                                segment = i + 1;
+                            }
+                            i += 1;
+                        }
                         pos = close;
                     }
                     _ => pos += 1,

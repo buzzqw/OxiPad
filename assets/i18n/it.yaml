@@ -3059,3 +3059,4 @@ strings:
   oxipad.tooltip.splitter_resize: Trascina per ridimensionare il pannello
   oxipad.tooltip.preview_refresh: Aggiorna l'anteprima ricaricando il PDF
   oxipad.tooltip.preview_compile: Compila il documento LaTeX corrente
+  oxipad.tooltip.latex_ref_check: Elenca riferimenti e citazioni non definiti, label duplicate o inutilizzate

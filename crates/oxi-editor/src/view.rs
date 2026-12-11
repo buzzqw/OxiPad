@@ -30,6 +30,103 @@ fn mark_color_paint(color: u8) -> Color {
     Color::from_rgba8(r, g, b, 0.43)
 }
 
+/// Squiggle diagnostici ed evidenziazione della coppia corrispondente
+/// (parentesi/ambienti), disegnati sopra il testo in entrambi i rami.
+fn paint_editor_overlays(
+    editor: &Editor,
+    frame: &mut Frame,
+    bounds: Rectangle,
+    text_x: f32,
+    row_h: f32,
+    cell_w: f32,
+) {
+    if editor.diagnostics().is_empty() && editor.match_highlights().is_empty() {
+        return;
+    }
+    let rows = (bounds.height / row_h).floor() as u64;
+    let left = editor.left_column();
+    let wrap = editor.word_wrap();
+    let row_index = |offset: u64| -> Option<(f32, u64, u64)> {
+        let (line, col) = editor.cursor_position_of(ByteOffset(offset));
+        let index = if wrap {
+            let visual = editor.visual_row_of(ByteOffset(offset));
+            let top = editor.top_line();
+            if visual < top {
+                return None;
+            }
+            visual - top
+        } else {
+            let top = editor.top_line();
+            if line < top {
+                return None;
+            }
+            (top..line)
+                .filter(|row| !editor.is_line_folded(*row as usize))
+                .count() as u64
+        };
+        (index < rows).then_some((index as f32 * row_h, line, col))
+    };
+    let x_of = |col: u64| text_x + (col.saturating_sub(left) as f32) * cell_w;
+    // Evidenziazione coppia corrispondente (dietro/sopra il glifo).
+    for &(start, stop) in editor.match_highlights() {
+        let Some((y, _, col1)) = row_index(start) else {
+            continue;
+        };
+        let (_, col2) = editor.cursor_position_of(ByteOffset(stop));
+        let x1 = x_of(col1);
+        let x2 = if cursor_line_of(editor, stop) == cursor_line_of(editor, start) {
+            x_of(col2)
+        } else {
+            bounds.width
+        };
+        if x2 > x1 {
+            frame.fill_rectangle(
+                Point::new(x1, y),
+                Size::new(x2 - x1, row_h),
+                Color::from_rgba(0.95, 0.75, 0.2, 0.35),
+            );
+        }
+    }
+    for diag in editor.diagnostics() {
+        let Some((y, _, col1)) = row_index(diag.start) else {
+            continue;
+        };
+        let Some((_, end_line, col2)) = row_index(diag.end) else {
+            continue;
+        };
+        let start_line = editor.cursor_position_of(ByteOffset(diag.start)).0;
+        let x1 = x_of(col1);
+        let x2 = if end_line == start_line {
+            x_of(col2)
+        } else {
+            bounds.width
+        };
+        let color = match diag.kind {
+            crate::DiagKind::Error => Color::from_rgb(0.9, 0.25, 0.25),
+            crate::DiagKind::Warning => Color::from_rgb(0.95, 0.65, 0.15),
+            crate::DiagKind::Info => Color::from_rgb(0.3, 0.6, 0.95),
+        };
+        let mut x = x1;
+        let mut phase = 0usize;
+        while x < x2 {
+            frame.fill_rectangle(
+                Point::new(x, y + row_h - 2.5 + (phase % 2) as f32),
+                Size::new(2.0, 1.0),
+                color,
+            );
+            x += 4.0;
+            phase += 1;
+            if phase > 4096 {
+                break;
+            }
+        }
+    }
+}
+
+fn cursor_line_of(editor: &Editor, offset: u64) -> u64 {
+    editor.cursor_position_of(ByteOffset(offset)).0
+}
+
 fn font_for_family(family: Option<&str>) -> Font {
     let Some(name) = family.filter(|name| !name.trim().is_empty()) else {
         return Font::MONOSPACE;
@@ -681,6 +778,7 @@ impl canvas::Program<Message> for Program<'_> {
                     }
                 }
             }
+            paint_editor_overlays(editor, &mut frame, bounds, text_x, row_h, cell_w);
             crate::bench::draw_done(bench);
             return vec![frame.into_geometry()];
         }
@@ -816,6 +914,7 @@ impl canvas::Program<Message> for Program<'_> {
             }
         }
 
+        paint_editor_overlays(editor, &mut frame, bounds, text_x, row_h, cell_w);
         crate::bench::draw_done(bench);
         vec![frame.into_geometry()]
     }

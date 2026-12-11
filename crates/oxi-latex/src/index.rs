@@ -167,6 +167,8 @@ pub struct LatexIndex {
     pub citation_references: BTreeSet<String>,
     pub citation_occurrences: Vec<CitationOccurrence>,
     pub bibtex_keys: BTreeSet<String>,
+    /// Dettaglio compatto `autore anno` per chiave (popup citazioni).
+    pub bibtex_details: std::collections::HashMap<String, String>,
     pub duplicates: Vec<AnnotationItem>,
     pub unused: Vec<AnnotationItem>,
     pub undefined: Vec<AnnotationItem>,
@@ -276,10 +278,12 @@ impl LatexIndex {
             }
 
             index.bibtex_keys.extend(scan_bib_entries(&source.code));
+            bib_details(&source.code, &mut index.bibtex_details);
             if !spans.bibliography_references.is_empty() {
                 if let Some(path) = &source.path {
                     load_bibliographies(
                         &mut index.bibtex_keys,
+                        &mut index.bibtex_details,
                         path,
                         &spans.bibliography_references,
                     );
@@ -409,7 +413,28 @@ impl LatexIndex {
     }
 }
 
-fn load_bibliographies(keys: &mut BTreeSet<String>, source_path: &Path, references: &[String]) {
+/// Dettagli `autore anno` dalle voci BibTeX (popup citazioni upstream).
+fn bib_details(text: &str, details: &mut std::collections::HashMap<String, String>) {
+    for (key, entry) in oxi_bibtex::parse_bibtex_entries(text) {
+        let author = entry.author.split(" and ").next().unwrap_or("");
+        let author = author.split_whitespace().collect::<Vec<_>>().join(" ");
+        let label = [author.as_str(), entry.year.trim()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !label.is_empty() {
+            details.insert(key, label);
+        }
+    }
+}
+
+fn load_bibliographies(
+    keys: &mut BTreeSet<String>,
+    details: &mut std::collections::HashMap<String, String>,
+    source_path: &Path,
+    references: &[String],
+) {
     let Some(base) = source_path.parent() else {
         return;
     };
@@ -428,7 +453,9 @@ fn load_bibliographies(keys: &mut BTreeSet<String>, source_path: &Path, referenc
                 continue;
             }
             if let Ok(bytes) = fs::read(&path) {
-                keys.extend(scan_bib_entries(&String::from_utf8_lossy(&bytes)));
+                let text = String::from_utf8_lossy(&bytes);
+                keys.extend(scan_bib_entries(&text));
+                bib_details(&text, details);
             }
             break;
         }

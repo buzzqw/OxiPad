@@ -163,8 +163,223 @@ fn closing_for(open: char) -> Option<&'static str> {
     }
 }
 
-/// Messaggi del componente. L'applicazione li inoltra a
-/// [`Editor::update`] (o a [`Editor::handle`] senza iced).
+/// Severità di una diagnostica inline (squiggle nel canvas).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagKind {
+    Error,
+    Warning,
+    Info,
+}
+
+/// Intervallo inline evidenziato (riferimenti non definiti, duplicati,
+/// errori ortografici): offset byte nel buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub start: u64,
+    pub end: u64,
+    pub kind: DiagKind,
+}
+
+/// Trova la coppia corrispondente a un offset: parentesi/graffe/quadre
+/// bilanciate (ignorando escapati e commenti `%`) oppure token
+/// `\begin{name}`/`\end{name}` corrispondente. Restituisce gli
+/// intervalli byte dei due lati (origine esclusa se non trovata).
+#[must_use]
+pub fn find_matching_pair(text: &str, at: usize) -> Option<[(usize, usize); 2]> {
+    let bytes = text.as_bytes();
+    // Ambienti: token \begin{...} / \end{...} che contiene `at`.
+    if let Some(pair) = matching_environment(text, at) {
+        return Some(pair);
+    }
+    let probe = |pos: usize| -> Option<(usize, bool)> {
+        // (offset, è_apertura)
+        let ch = *bytes.get(pos)?;
+        match ch {
+            b'{' | b'[' | b'(' => Some((pos, true)),
+            b'}' | b']' | b')' => Some((pos, false)),
+            _ => None,
+        }
+    };
+    let (anchor, opening) = if let Some(found) = probe(at) {
+        found
+    } else if at > 0 {
+        probe(at - 1)?
+    } else {
+        return None;
+    };
+    let open_ch = bytes[anchor];
+    let (want_open, want_close): (u8, u8) = match open_ch {
+        b'{' | b'}' => (b'{', b'}'),
+        b'[' | b']' => (b'[', b']'),
+        _ => (b'(', b')'),
+    };
+    let is_open_char = |ch: u8| ch == want_open;
+    let is_close_char = |ch: u8| ch == want_close;
+    if opening {
+        let mut depth = 1i32;
+        let mut i = anchor + 1;
+        let mut in_comment = false;
+        while i < bytes.len() {
+            let ch = bytes[i];
+            if in_comment {
+                if ch == b'\n' {
+                    in_comment = false;
+                }
+                i += 1;
+                continue;
+            }
+            if ch == b'\\' {
+                i += 2;
+                continue;
+            }
+            if ch == b'%' {
+                in_comment = true;
+                i += 1;
+                continue;
+            }
+            if is_open_char(ch) {
+                depth += 1;
+            } else if is_close_char(ch) {
+                depth -= 1;
+                if depth == 0 {
+                    return Some([(anchor, anchor + 1), (i, i + 1)]);
+                }
+            }
+            i += 1;
+        }
+        None
+    } else {
+        let mut depth = 1i32;
+        let mut i = anchor;
+        let mut in_comment = false;
+        while i > 0 {
+            i -= 1;
+            let ch = bytes[i];
+            if in_comment {
+                if ch == b'\n' {
+                    in_comment = false;
+                }
+                continue;
+            }
+            if ch == b'\n' {
+                // Potenziale inizio commento a ritroso: controlla se la
+                // riga prima di `i` ha un `%` non escapato prima di anchor.
+                in_comment = false;
+                continue;
+            }
+            if is_close_char(ch) && !(i + 1 < bytes.len() && bytes[i + 1] == b'\\') {
+                // Chiusura preceduta da backslash = escapata: saltala.
+                let mut backslashes = 0usize;
+                let mut j = i;
+                while j > 0 && bytes[j - 1] == b'\\' {
+                    backslashes += 1;
+                    j -= 1;
+                }
+                if backslashes.is_multiple_of(2) {
+                    depth += 1;
+                    continue;
+                }
+                continue;
+            }
+            if is_open_char(ch) {
+                let mut backslashes = 0usize;
+                let mut j = i;
+                while j > 0 && bytes[j - 1] == b'\\' {
+                    backslashes += 1;
+                    j -= 1;
+                }
+                if !backslashes.is_multiple_of(2) {
+                    continue;
+                }
+                depth -= 1;
+                if depth == 0 {
+                    return Some([(i, i + 1), (anchor, anchor + 1)]);
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Coppia `\begin{name}`/`\end{name}` che contiene `at` (TeXstudio
+/// evidenzia entrambe). Scansione a stack sui token ambiente.
+fn matching_environment(text: &str, at: usize) -> Option<[(usize, usize); 2]> {
+    #[derive(Clone)]
+    struct Token {
+        start: usize,
+        stop: usize,
+        name: String,
+        begin: bool,
+    }
+    let bytes = text.as_bytes();
+    let mut tokens: Vec<Token> = Vec::new();
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'\\'
+            && (text[i..].starts_with("\\begin{") || text[i..].starts_with("\\end{"))
+        {
+            let begin = text[i..].starts_with("\\begin{");
+            let name_start = i + if begin { 7 } else { 5 };
+            if let Some(close) = text[name_start..].find('}') {
+                let name = &text[name_start..name_start + close];
+                if !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || c == '*' || c == '@')
+                {
+                    tokens.push(Token {
+                        start: i,
+                        stop: name_start + close + 1,
+                        name: name.to_string(),
+                        begin,
+                    });
+                    i = name_start + close + 1;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    let anchor = tokens.iter().position(|t| at > t.start && at <= t.stop)?;
+    let anchor_token = &tokens[anchor];
+    if anchor_token.begin {
+        let mut depth = 1i32;
+        for token in &tokens[anchor + 1..] {
+            if token.name == anchor_token.name {
+                if token.begin {
+                    depth += 1;
+                } else {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some([
+                            (anchor_token.start, anchor_token.stop),
+                            (token.start, token.stop),
+                        ]);
+                    }
+                }
+            }
+        }
+    } else {
+        let mut depth = 1i32;
+        for token in tokens[..anchor].iter().rev() {
+            if token.name == anchor_token.name {
+                if token.begin {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some([
+                            (token.start, token.stop),
+                            (anchor_token.start, anchor_token.stop),
+                        ]);
+                    }
+                } else {
+                    depth += 1;
+                }
+            }
+        }
+    }
+    None
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     /// Click sinistro: riga 0-based e colonna di visualizzazione assoluta
@@ -263,6 +478,10 @@ pub struct Editor {
     /// `file/default_line_ending` di NotePadPQ).
     default_eol: Option<&'static str>,
     typewriter_mode: bool,
+    /// Diagnostiche inline (squiggle) impostate dal desktop.
+    diagnostics: Vec<Diagnostic>,
+    /// Intervalli della coppia sotto il cursore (matching parentesi/amb.).
+    match_highlights: Vec<(u64, u64)>,
     /// Riga guida verticale visiva (`editor/edge_column`); 0 = spenta.
     edge_column: usize,
     /// Zona morta typewriter in righe (`editor/typewriter_deadzone`).
@@ -335,6 +554,8 @@ impl Editor {
             marks: Vec::new(),
             default_eol: None,
             typewriter_mode: false,
+            diagnostics: Vec::new(),
+            match_highlights: Vec::new(),
             edge_column: 0,
             typewriter_deadzone: 0,
             show_git_gutter: true,
@@ -721,6 +942,24 @@ impl Editor {
     #[must_use]
     pub fn typewriter_deadzone(&self) -> usize {
         self.typewriter_deadzone
+    }
+
+    pub fn set_diagnostics(&mut self, diagnostics: Vec<Diagnostic>) {
+        self.diagnostics = diagnostics;
+    }
+
+    #[must_use]
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+
+    pub fn set_match_highlights(&mut self, highlights: Vec<(u64, u64)>) {
+        self.match_highlights = highlights;
+    }
+
+    #[must_use]
+    pub fn match_highlights(&self) -> &[(u64, u64)] {
+        &self.match_highlights
     }
 
     pub fn set_show_git_gutter(&mut self, show: bool) {

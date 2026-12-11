@@ -3831,6 +3831,7 @@ name = "oxi-latex"
 version = "0.1.0"
 dependencies = [
  "fancy-regex 0.14.0",
+ "oxi-bibtex",
  "oxi-latex-commands",
  "regex",
 ]

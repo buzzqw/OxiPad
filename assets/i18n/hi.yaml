@@ -3069,3 +3069,4 @@ strings:
   oxipad.tooltip.splitter_resize: पैनल का आकार बदलने के लिए खींचें
   oxipad.tooltip.preview_refresh: PDF पुनः लोड करके पूर्वावलोकन ताज़ा करें
   oxipad.tooltip.preview_compile: वर्तमान LaTeX दस्तावेज़ बिल्ड करें
+  oxipad.tooltip.latex_ref_check: अपरिभाषित संदर्भ/उद्धरण, डुप्लिकेट या अप्रयुक्त लेबल सूचीबद्ध करें

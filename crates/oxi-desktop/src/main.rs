@@ -486,6 +486,9 @@ enum Msg {
     SettingsAutocompleteThreshold(i64),
     WindowUnfocused,
     ExternalTerminalDone(Result<(), String>),
+    RefCheckClose,
+    RefCheckGoto(usize),
+    DiagnosticFix(usize),
     SettingToggle(SettingKind),
     SettingsAutocompleteToggle(&'static str),
     /// Overlay «Personalizza barra degli strumenti…».
@@ -1139,6 +1142,14 @@ struct State {
     completion_selected: usize,
     /// Offset byte di inizio del prefisso da sostituire all'accettazione.
     completion_replace_start: usize,
+    /// Contesto rilevato all'ultimo popup (per auto-close ambienti).
+    completion_detected: Option<completion::Detected>,
+    /// Ultimo calltip mostrato in status bar (firma comando LaTeX).
+    calltip_text: String,
+    /// Parole hunspell non riconosciute (squiggle ortografici).
+    spell_words: Vec<String>,
+    refcheck_open: bool,
+    refcheck_items: Vec<(String, String, Option<PathBuf>, u64)>,
     /// Prefisso soppresso dopo Esc (upstream: niente popup finché si
     /// digita lo stesso token).
     completion_suppressed_prefix: String,
@@ -2043,6 +2054,11 @@ impl State {
             completion_items: Vec::new(),
             completion_selected: 0,
             completion_replace_start: 0,
+            completion_detected: None,
+            calltip_text: String::new(),
+            spell_words: Vec::new(),
+            refcheck_open: false,
+            refcheck_items: Vec::new(),
             completion_suppressed_prefix: String::new(),
             cwl_model: None,
             cwl_model_root: None,
@@ -3013,6 +3029,257 @@ impl State {
         self.refresh_project_includes();
     }
 
+    /// Calltip TeXstudio-like: firma del comando LaTeX sotto il cursore
+    /// (da CWL o dizionario API) nella status bar, solo quando cambia.
+    fn update_calltip(&mut self) {
+        let Some(tab) = self.active() else { return };
+        let (text, caret, mode) = {
+            let Some(editor) = self.documents.get(&tab) else {
+                return;
+            };
+            (
+                editor.text().to_string(),
+                (editor.selection().head.0 as usize).min(editor.text().len()),
+                editor.highlight_mode(),
+            )
+        };
+        if mode != HighlightMode::Latex {
+            return;
+        }
+        let line_start = text[..caret].rfind('\n').map_or(0, |nl| nl + 1);
+        let line = &text[line_start..caret];
+        let command = match completion::detect_context(line) {
+            Some(detected) => match &detected.detected {
+                completion::Detected::Brace { command }
+                | completion::Detected::Options { command } => Some(format!("\\{command}")),
+                completion::Detected::Word => {
+                    let prefix = &detected.prefix;
+                    (prefix.starts_with('\\') && prefix.len() > 1).then(|| prefix.clone())
+                }
+                _ => None,
+            },
+            None => None,
+        };
+        let Some(command) = command else {
+            return;
+        };
+        let doc_path = active_path(self);
+        let Some(model) = self.ensure_cwl_model(doc_path.as_deref()) else {
+            return;
+        };
+        let tip = model
+            .command(&command)
+            .map(|entry| {
+                if entry.description.is_empty() {
+                    entry.signature.clone()
+                } else {
+                    format!("{} — {}", entry.signature, entry.description)
+                }
+            })
+            .or_else(|| {
+                completion_data::API_TERMS
+                    .iter()
+                    .find(|(name, _)| *name == "latex")
+                    .and_then(|(_, terms)| terms.iter().find(|term| term.starts_with(&command)))
+                    .map(|term| {
+                        let (_, doc) = term.split_once('\n').unwrap_or((term, ""));
+                        let name = term
+                            .split('\n')
+                            .next()
+                            .unwrap_or(term)
+                            .rsplit_once('?')
+                            .map_or(term.split('\n').next().unwrap_or(term), |(n, _)| n);
+                        if doc.trim().is_empty() {
+                            name.to_string()
+                        } else {
+                            format!("{name} — {}", doc.trim())
+                        }
+                    })
+            });
+        if let Some(tip) = tip
+            && tip != self.calltip_text
+        {
+            self.calltip_text = tip.clone();
+            self.status = tip;
+        }
+    }
+
+    /// Diagnostiche inline per il documento attivo: riferimenti/citazioni
+    /// non definiti, label duplicate (dall'indice) ed errori ortografici
+    /// hunspell, come il checker di TeXstudio.
+    fn update_editor_diagnostics(&mut self) {
+        let Some(tab) = self.active() else { return };
+        let Some(active_path) = active_path(self) else {
+            return;
+        };
+        let same_file = |file: &Option<PathBuf>| match file {
+            Some(path) => path
+                .canonicalize()
+                .ok()
+                .zip(active_path.canonicalize().ok())
+                .is_some_and(|(a, b)| a == b),
+            None => false,
+        };
+        let mut diags: Vec<oxi_editor::Diagnostic> = Vec::new();
+        let spell_words = self.spell_words.clone();
+        let spell_enabled = self.settings.spell_check();
+        if self
+            .documents
+            .get(&tab)
+            .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Latex)
+            && let Some(index) = self.completion_latex_index(tab)
+        {
+            for item in &index.undefined {
+                if same_file(&item.file) {
+                    diags.push(oxi_editor::Diagnostic {
+                        start: item.start as u64,
+                        end: item.end as u64,
+                        kind: oxi_editor::DiagKind::Error,
+                    });
+                }
+            }
+            for item in &index.duplicates {
+                if same_file(&item.file) {
+                    diags.push(oxi_editor::Diagnostic {
+                        start: item.start as u64,
+                        end: item.end as u64,
+                        kind: oxi_editor::DiagKind::Warning,
+                    });
+                }
+            }
+            for item in &index.references {
+                if item.kind == "citation"
+                    && !index.bibtex_keys.contains(&item.key)
+                    && same_file(&item.file)
+                {
+                    diags.push(oxi_editor::Diagnostic {
+                        start: item.start as u64,
+                        end: item.end as u64,
+                        kind: oxi_editor::DiagKind::Warning,
+                    });
+                }
+            }
+        }
+        if spell_enabled {
+            let text = self
+                .documents
+                .get(&tab)
+                .map_or_else(String::new, |editor| editor.text().to_string());
+            let mut added = 0usize;
+            for word in &spell_words {
+                if word.is_empty() || added >= 300 {
+                    continue;
+                }
+                let mut from = 0usize;
+                while let Some(at) = text[from..].find(word.as_str()) {
+                    let start = from + at;
+                    let end = start + word.len();
+                    let before_ok = text[..start]
+                        .chars()
+                        .next_back()
+                        .is_none_or(|c| !c.is_alphanumeric() && c != '_');
+                    let after_ok = text[end..]
+                        .chars()
+                        .next()
+                        .is_none_or(|c| !c.is_alphanumeric() && c != '_');
+                    if before_ok && after_ok {
+                        diags.push(oxi_editor::Diagnostic {
+                            start: start as u64,
+                            end: end as u64,
+                            kind: oxi_editor::DiagKind::Warning,
+                        });
+                        added += 1;
+                        if added >= 300 {
+                            break;
+                        }
+                    }
+                    from = end.max(start + 1);
+                }
+            }
+        }
+        if let Some(editor) = self.documents.get_mut(&tab) {
+            editor.set_diagnostics(diags);
+        }
+    }
+
+    /// Evidenzia la coppia (parentesi/ambiente) sotto il cursore.
+    fn update_bracket_match(&mut self) {
+        let Some(tab) = self.active() else { return };
+        let Some(editor) = self.documents.get(&tab) else {
+            return;
+        };
+        let text = editor.text().to_string();
+        let caret = (editor.selection().head.0 as usize).min(text.len());
+        let window_start = caret.saturating_sub(32);
+        let window_end = (caret + 32).min(text.len());
+        let window = &text[window_start..window_end];
+        let near_pair = window
+            .bytes()
+            .any(|b| matches!(b, b'{' | b'}' | b'[' | b']' | b'(' | b')'))
+            || window.contains("\\begin{")
+            || window.contains("\\end{");
+        let ranges = if near_pair {
+            oxi_editor::find_matching_pair(&text, caret)
+                .map(|pair| {
+                    pair.iter()
+                        .map(|(start, stop)| (*start as u64, *stop as u64))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if let Some(editor) = self.documents.get_mut(&tab) {
+            editor.set_match_highlights(ranges);
+        }
+    }
+
+    /// Popola il checker riferimenti LaTeX (non definiti, duplicati,
+    /// inutilizzati) dall'indice di progetto corrente.
+    fn open_refcheck(&mut self) {
+        let mut items: Vec<(String, String, Option<PathBuf>, u64)> = Vec::new();
+        if let Some(tab) = self.active()
+            && let Some(index) = self.completion_latex_index(tab)
+        {
+            for item in &index.undefined {
+                items.push((
+                    "Non definito".to_string(),
+                    item.key.clone(),
+                    item.file.clone(),
+                    item.line as u64,
+                ));
+            }
+            for item in &index.references {
+                if item.kind == "citation" && !index.bibtex_keys.contains(&item.key) {
+                    items.push((
+                        "Citazione non definita".to_string(),
+                        item.key.clone(),
+                        item.file.clone(),
+                        item.line as u64,
+                    ));
+                }
+            }
+            for item in &index.duplicates {
+                items.push((
+                    "Label duplicata".to_string(),
+                    item.key.clone(),
+                    item.file.clone(),
+                    item.line as u64,
+                ));
+            }
+            for item in &index.unused {
+                items.push((
+                    "Label inutilizzata".to_string(),
+                    item.key.clone(),
+                    item.file.clone(),
+                    item.line as u64,
+                ));
+            }
+        }
+        self.refcheck_items = items;
+        self.refcheck_open = true;
+    }
+
     /// Chiude il popup di completamento locale; con `suppress` ricorda il
     /// prefisso corrente così il popup resta chiuso finché si digita lo
     /// stesso token (dismissal upstream).
@@ -3246,6 +3513,7 @@ impl State {
         self.completion_items = items;
         self.completion_selected = 0;
         self.completion_replace_start = line_start + detected.replace_start_in_line;
+        self.completion_detected = Some(detected.detected.clone());
         self.completion_open = true;
     }
 
@@ -3253,14 +3521,39 @@ impl State {
     fn accept_completion(&mut self, index: usize) {
         let Some(tab) = self.active() else { return };
         let candidate = self.completion_items.get(index).cloned();
-        if let Some(candidate) = candidate {
+        if let Some(mut candidate) = candidate {
             let start = self.completion_replace_start;
+            // Auto-close ambiente: accettare \begin{env<caret>} inserisce
+            // anche \end{env} (TeXstudio), consumando l'eventuale `}` già
+            // auto-chiusa alla digitazione di `{`.
+            let env_begin = matches!(
+                self.completion_detected,
+                Some(completion::Detected::Environment { is_end: false })
+            ) && candidate.kind == "environment";
+            let mut replace_end_extra = 0usize;
+            if env_begin {
+                let name = candidate.label.clone();
+                candidate.insert = format!("{name}}}\n\n\\end{{{name}}}");
+                candidate.caret_at = Some(name.len() + 1);
+                candidate.select_len = 0;
+                let caret_now = self.documents.get(&tab).map_or(0, |editor| {
+                    (editor.selection().head.0 as usize).min(editor.text().len())
+                });
+                if self
+                    .documents
+                    .get(&tab)
+                    .is_some_and(|editor| editor.text()[caret_now..].starts_with('}'))
+                {
+                    replace_end_extra = 1;
+                }
+            }
             if let Some(editor) = self.documents.get_mut(&tab) {
                 let caret = (editor.selection().head.0 as usize).min(editor.text().len());
                 let from = start.min(caret);
+                let to = (caret + replace_end_extra).min(editor.text().len());
                 editor.set_selection(Selection {
                     anchor: ByteOffset(from as u64),
-                    head: ByteOffset(caret as u64),
+                    head: ByteOffset(to as u64),
                 });
                 if editor.insert(&candidate.insert) {
                     let at = from
@@ -5288,6 +5581,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.refresh_spreadsheet();
             }
             state.ensure_git();
+            state.update_bracket_match();
+            state.update_editor_diagnostics();
         }
         Msg::PanelTab(panel, id) => {
             if let Some(split) = &mut state.split {
@@ -5448,6 +5743,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             if completion_key && follow_sync {
                 state.refresh_local_completion(false);
             }
+            if follow_sync {
+                state.update_calltip();
+                state.update_bracket_match();
+            }
             if follow_sync && let Some(task) = maybe_schedule_sync_follow(state) {
                 refresh_task = Task::batch([refresh_task, task]);
             }
@@ -5455,6 +5754,25 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 oxi_editor::bench::key_update_done();
             }
             return refresh_task;
+        }
+        Msg::RefCheckClose => {
+            state.refcheck_open = false;
+            state.set_editor_keyboard(true);
+        }
+        Msg::RefCheckGoto(index) => {
+            if let Some((_, _, file, line)) = state.refcheck_items.get(index).cloned() {
+                let line1 = line + 1;
+                state.refcheck_open = false;
+                state.set_editor_keyboard(true);
+                if let Some(path) = file {
+                    state.open_path_at(path, line1, 1);
+                } else if let Some(tab) = state.active()
+                    && let Some(editor) = state.documents.get_mut(&tab)
+                {
+                    let at = editor.offset_for(line, 0);
+                    editor.set_selection(Selection::caret(at));
+                }
+            }
         }
         Msg::PanelsRefresh(generation) => {
             if generation == state.panel_refresh_generation {
@@ -5466,6 +5784,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
             state.ensure_git();
+            state.update_editor_diagnostics();
         }
         Msg::Key(event) => {
             if let keyboard::Event::KeyPressed { key, modifiers, .. } = event {
@@ -7066,6 +7385,55 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.status = "File della diagnostica non disponibile".to_string();
             }
         }
+        Msg::DiagnosticFix(index) => {
+            let Some(diagnostic) = state.build_diagnostics.get(index).cloned() else {
+                return Task::none();
+            };
+            let Some(path) = diagnostic_path(state, &diagnostic) else {
+                return Task::none();
+            };
+            let line1 = diagnostic.line.unwrap_or(1);
+            state.open_path_at(
+                path.clone(),
+                line1 as u64,
+                diagnostic.column.unwrap_or(1) as u64,
+            );
+            let Some(line_text) = diagnostic_line_text(state, &path, line1) else {
+                return Task::none();
+            };
+            let Some(fix) = oxi_latex::quickfix::quick_fix_for(
+                &diagnostic.source,
+                diagnostic.code.as_deref().unwrap_or_default(),
+                &line_text,
+                diagnostic.column,
+            ) else {
+                return Task::none();
+            };
+            let fixed = fix.apply(&line_text);
+            let line_index = line1.saturating_sub(1);
+            state.edit_with(move |source, _sel| {
+                let mut start = 0usize;
+                let mut end = source.len();
+                for (i, part) in source.split_inclusive('\n').enumerate() {
+                    let line_end = start + part.len();
+                    if i == line_index {
+                        end = line_end - if part.ends_with('\n') { 1 } else { 0 };
+                        break;
+                    }
+                    start = line_end;
+                }
+                Some(textops::Edit {
+                    start,
+                    end,
+                    text: fixed.clone(),
+                    selection: (start, start),
+                })
+            });
+            state.status = fix.title.to_string();
+            if index < state.build_diagnostics.len() {
+                state.build_diagnostics.remove(index);
+            }
+        }
         Msg::SearchReplaceInput(value) => state.search_replace = value,
         Msg::SearchReplaceToggle => state.search_replace_open = !state.search_replace_open,
         Msg::SearchReplaceAsk => {
@@ -7278,6 +7646,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 for word in words.lines().map(str::trim).filter(|word| !word.is_empty()) {
                     *seen.entry(word.to_string()).or_insert(0) += 1;
                 }
+                state.spell_words = seen.keys().cloned().collect();
                 if seen.is_empty() {
                     state.info = Some((
                         "Revisione ortografica".to_string(),
@@ -7297,6 +7666,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     ));
                     state.status = format!("Ortografia: {total} parole da rivedere");
                 }
+                state.update_editor_diagnostics();
             }
             Err(error) => state.status = format!("Ortografia: {error}"),
         },
@@ -9120,6 +9490,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.regex_tester.is_some() {
         root = root.push(regex_tester_overlay(state));
     }
+    if state.refcheck_open {
+        root = root.push(refcheck_overlay(state));
+    }
     if state.lt_open {
         root = root.push(languagetool_overlay(state));
     }
@@ -9829,7 +10202,7 @@ fn build_view(state: &State) -> Element<'_, Msg> {
         state.build_output.clone()
     };
     let mut diagnostics = column![].spacing(0);
-    for diagnostic in &state.build_diagnostics {
+    for (diag_index, diagnostic) in state.build_diagnostics.iter().enumerate() {
         let file = diagnostic.file.clone().unwrap_or_default();
         let line = diagnostic.line.unwrap_or(1) as u64;
         let column = diagnostic.column.unwrap_or(1) as u64;
@@ -9840,19 +10213,10 @@ fn build_view(state: &State) -> Element<'_, Msg> {
             column,
             diagnostic.message
         );
-        let path = if file.is_empty() {
-            active_path(state)
-        } else {
-            let candidate = PathBuf::from(&file);
-            if candidate.is_absolute() || candidate.is_file() {
-                Some(candidate)
-            } else {
-                active_path(state)
-                    .and_then(|active| active.parent().map(|parent| parent.join(&file)))
-            }
-        };
+        let path = diagnostic_path(state, diagnostic);
+        let fixable = diagnostic_quickfix(state, diagnostic).is_some();
         let row: Element<'_, Msg> = if let Some(path) = path {
-            mouse_area(
+            let main: Element<'_, Msg> = mouse_area(
                 container(
                     text(label)
                         .size(10)
@@ -9863,7 +10227,17 @@ fn build_view(state: &State) -> Element<'_, Msg> {
                 .width(Length::Fill),
             )
             .on_press(Msg::DiagnosticOpen(path, line, column))
-            .into()
+            .into();
+            if fixable {
+                row![
+                    main,
+                    setting_button("Correggi", Msg::DiagnosticFix(diag_index)),
+                ]
+                .spacing(4)
+                .into()
+            } else {
+                main
+            }
         } else {
             container(text(label).size(10).font(Font::MONOSPACE))
                 .padding(Padding::from([2.0, 8.0]))
@@ -12951,6 +13325,11 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
         }
         Action::GlobalLatexReferences => latex_global_references(state),
+        Action::LatexRefCheck => {
+            state.open_refcheck();
+            state.set_editor_keyboard(false);
+            return Task::none();
+        }
         Action::SetLanguage(mode) => {
             if let Some(editor) = state.active_editor_mut() {
                 editor.set_highlight_mode(mode);
@@ -14534,6 +14913,129 @@ fn completion_option_candidates(
         }
     }
     out
+}
+
+/// Dialogo «Controllo riferimenti LaTeX» (checker TeXstudio-like):
+/// non definiti, duplicati, inutilizzati, con salto alla riga.
+fn refcheck_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let mut list = column![].spacing(2);
+    if state.refcheck_items.is_empty() {
+        list = list.push(
+            text("Nessun problema: riferimenti e citazioni sono definiti.")
+                .size(13)
+                .color(c.text),
+        );
+    }
+    for (index, (kind, key, file, line)) in state.refcheck_items.iter().enumerate() {
+        let where_text = file.as_ref().map_or_else(String::new, |path| {
+            format!("{}:{}", path.display(), line + 1)
+        });
+        list = list.push(
+            mouse_area(
+                container(
+                    row![
+                        text(kind.clone())
+                            .size(12)
+                            .color(c.text_dim)
+                            .width(Length::Fixed(150.0)),
+                        text(key.clone())
+                            .size(13)
+                            .color(c.text)
+                            .font(Font::MONOSPACE)
+                            .width(Length::Fill),
+                        text(where_text).size(11).color(c.text_dim),
+                    ]
+                    .spacing(8),
+                )
+                .padding(Padding::from([4.0, 8.0]))
+                .width(Length::Fill),
+            )
+            .on_press(Msg::RefCheckGoto(index)),
+        );
+    }
+    let panel = container(
+        column![
+            row![
+                text("Controllo riferimenti LaTeX").size(18).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::RefCheckClose),
+            ]
+            .spacing(8),
+            settings_divider(c),
+            scrollable(list).height(Length::Fill),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(680.0))
+    .height(Length::FillPortion(1))
+    .padding(Padding::from(20))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(c.panel_alt)),
+        border: Border {
+            color: c.border,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+/// Percorso su disco di una diagnostica (stessa risoluzione della vista).
+fn diagnostic_path(state: &State, diagnostic: &Diagnostic) -> Option<PathBuf> {
+    let file = diagnostic.file.clone().unwrap_or_default();
+    if file.is_empty() {
+        return active_path(state);
+    }
+    let candidate = PathBuf::from(&file);
+    if candidate.is_absolute() || candidate.is_file() {
+        Some(candidate)
+    } else {
+        active_path(state).and_then(|active| active.parent().map(|parent| parent.join(&file)))
+    }
+}
+
+/// La riga indicata da una diagnostica (editor attivo o lettura file).
+fn diagnostic_line_text(state: &State, path: &Path, line1: usize) -> Option<String> {
+    if let Some(tab) = state.active()
+        && state
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|entry| entry.id == tab)
+            .and_then(|entry| entry.path.as_deref())
+            .is_some_and(|open| open == path)
+        && let Some(editor) = state.documents.get(&tab)
+    {
+        return editor
+            .text()
+            .lines()
+            .nth(line1.saturating_sub(1))
+            .map(str::to_string);
+    }
+    let text = fs::read_to_string(path).ok()?;
+    text.lines()
+        .nth(line1.saturating_sub(1))
+        .map(str::to_string)
+}
+
+/// Quickfix ChkTeX applicabile a una diagnostica, se esiste.
+fn diagnostic_quickfix(
+    state: &State,
+    diagnostic: &Diagnostic,
+) -> Option<oxi_latex::quickfix::QuickFix> {
+    let code = diagnostic.code.as_deref()?;
+    let path = diagnostic_path(state, diagnostic)?;
+    let line1 = diagnostic.line?;
+    let line_text = diagnostic_line_text(state, &path, line1)?;
+    oxi_latex::quickfix::quick_fix_for(&diagnostic.source, code, &line_text, diagnostic.column)
 }
 
 fn completion_overlay(state: &State) -> Element<'_, Msg> {

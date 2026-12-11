@@ -177,6 +177,7 @@ pub enum Action {
     ToggleGitBlame,
     CharacterPanel,
     GlobalLatexReferences,
+    LatexRefCheck,
     TogglePlainTextMode,
     // Documento
     SetLanguage(HighlightMode),
@@ -425,6 +426,7 @@ impl Action {
             Self::ToggleGitBlame => Some("oxipad.tooltip.toggle_git_blame"),
             Self::CharacterPanel => Some("oxipad.tooltip.character_panel"),
             Self::GlobalLatexReferences => Some("oxipad.tooltip.global_latex_references"),
+            Self::LatexRefCheck => Some("oxipad.tooltip.latex_ref_check"),
             Self::TogglePlainTextMode => Some("oxipad.tooltip.toggle_plain_text_mode"),
             Self::SetLanguage(..) => Some("oxipad.tooltip.set_language"),
             Self::SetLanguageAuto => Some("oxipad.tooltip.set_language_auto"),
@@ -3049,6 +3051,7 @@ fn latex_menu(ctx: &Context) -> Vec<Entry> {
                 item("Ricette di compilazione…", Action::BuildRecipes, ""),
                 item("Verifica toolchain…", Action::Toolchain, ""),
                 item("Riferimenti globali", Action::GlobalLatexReferences, ""),
+                item("Controllo riferimenti LaTeX…", Action::LatexRefCheck, ""),
                 item(
                     "ChkTeX / lacheck / latexindent / tex-fmt…",
                     Action::ExternalTools,
