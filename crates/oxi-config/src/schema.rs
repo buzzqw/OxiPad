@@ -145,6 +145,7 @@ pub const KEYS: &[KeySpec] = &[
     i("file/prefetch_budget_mb", 256),
     i("file/recent_max", 20),
     KeySpec { key: "file/recent_paths", kind: Kind::StringList, default: Default::EmptyList },
+    KeySpec { key: "file/pinned_paths", kind: Kind::StringList, default: Default::EmptyList },
     s("file/page_paper", "A4"),
     i("file/page_margin_top", 20),
     i("file/page_margin_bottom", 20),

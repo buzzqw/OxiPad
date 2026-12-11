@@ -354,6 +354,8 @@ struct Before {
     auto_close: bool,
     spell_check: bool,
     read_only: bool,
+    left_on_right: bool,
+    preview_position: String,
 }
 
 impl Before {
@@ -389,6 +391,8 @@ impl Before {
             auto_close: state.settings.auto_close(),
             spell_check: state.settings.spell_check(),
             read_only: state.active_editor().is_some_and(Editor::is_read_only),
+            left_on_right: state.settings.left_panel_on_right(),
+            preview_position: state.settings.preview_position(),
         }
     }
 }
@@ -2478,6 +2482,21 @@ fn check(
                 );
             }
         }
+        Action::ToggleLeftPanelSide => {
+            ensure!(
+                state.settings.left_panel_on_right() != before.left_on_right,
+                "lato pannello invariato"
+            );
+        }
+        Action::SetPreviewPosition(position) => {
+            ensure!(
+                state.settings.preview_position() == position.key()
+                    && (before.preview_position == position.key()
+                        || state.settings.preview_position() != before.preview_position),
+                "posizione anteprima invariata"
+            );
+        }
+        Action::OpenContainingFolder | Action::PinRecentToggle => {}
         Action::ToggleBottomPanel => {
             ensure!(state.panels.bottom_open != before.bottom_open, "invariato")
         }
@@ -3975,6 +3994,48 @@ fn language_choice_translates_menubar() {
     let labels = labels(&menus);
     assert!(labels.iter().any(|label| label == "New"), "{labels:?}");
     assert!(!labels.iter().any(|label| label == "Nuovo"), "{labels:?}");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Menu contestuali: l'editor marca/seleziona dal menu destro, il
+/// tab fissa il file nei recenti e lo richiude dal menu.
+#[test]
+fn context_menus_run_actions() {
+    isolate_network();
+    let env = Env::new("menu-contestuali");
+    let (mut state, _rt) = fresh(&env, 1509, Doc::Tex);
+    set_text(&mut state, "foo bar foo\n");
+    select(&mut state, 0, 3);
+    let _ = update(
+        &mut state,
+        Msg::Editor(EditorMsg::ContextMenu { x: 5.0, y: 5.0 }),
+    );
+    assert!(state.context_menu.is_some(), "menu contestuale non aperto");
+    assert_eq!(selection(&state), (0, 3), "selezione spostata dal click");
+    let _ = update(&mut state, Msg::ContextMenuRun(Action::MarkWithColor(1)));
+    assert!(
+        state.context_menu.is_none(),
+        "menu non chiuso dopo l'azione"
+    );
+    assert!(
+        state.active_editor().unwrap().marks().contains(&(0, 3, 1)),
+        "marchio assente: {:?}",
+        state.active_editor().unwrap().marks()
+    );
+    let _ = update(
+        &mut state,
+        Msg::Editor(EditorMsg::ContextMenu { x: 5.0, y: 5.0 }),
+    );
+    let _ = update(&mut state, Msg::ContextMenuRun(Action::ClearMarks));
+    assert!(state.active_editor().unwrap().marks().is_empty());
+    let tab = state.active().unwrap();
+    let _ = update(&mut state, Msg::TabContextMenu(tab));
+    assert_eq!(state.tab_context, Some(tab));
+    let _ = update(&mut state, Msg::TabContextRun(Action::PinRecentToggle, tab));
+    assert!(state.tab_context.is_none(), "menu tab non chiuso");
+    let pinned = state.settings.pinned_paths();
+    assert_eq!(pinned.len(), 1, "pin assente: {pinned:?}");
+    assert!(pinned[0].ends_with("doc.tex"), "{pinned:?}");
     let _ = fs::remove_dir_all(&env.root);
 }
 

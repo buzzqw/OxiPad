@@ -402,9 +402,7 @@ impl canvas::Program<Message> for Program<'_> {
                 )
             }
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
-                let Some(position) = cursor.position_in(bounds) else {
-                    return None;
-                };
+                let position = cursor.position_in(bounds)?;
                 Some(
                     canvas::Action::publish(Message::ContextMenu {
                         x: position.x,

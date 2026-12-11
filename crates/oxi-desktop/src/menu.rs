@@ -217,6 +217,8 @@ pub enum Action {
     ProjectTasks,
     ToggleLeftPanelSide,
     SetPreviewPosition(PreviewPosition),
+    OpenContainingFolder,
+    PinRecentToggle,
     BuildProfile(String),
     BuildProfileAuto,
     NextError,

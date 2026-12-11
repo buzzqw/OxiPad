@@ -409,6 +409,10 @@ enum Msg {
     ExportPicked(Option<PathBuf>),
     ExportFinished(String),
     GeneratePdfPicked(Option<PathBuf>),
+    ContextMenuRun(Action),
+    ContextMenuClose,
+    TabContextMenu(TabId),
+    TabContextRun(Action, TabId),
     ColorInput(String),
     ColorInsert(String),
     ColorCopy(String),
@@ -753,6 +757,14 @@ struct ProfilesUi {
     message: String,
 }
 
+/// Menu contestuale dell'editor: pannello sorgente (`None` =
+/// editor principale) e posizione rispetto al canvas.
+struct EditorContextMenu {
+    panel: Option<usize>,
+    x: f32,
+    y: f32,
+}
+
 /// Stato del selettore colore (traduttore upstream).
 struct ColorPickerState {
     input: String,
@@ -1035,6 +1047,8 @@ struct State {
     /// Cartella fissata da «Apri terminale qui»: i comandi girano lì
     /// anche cambiando tab (come il widget terminale di NotePadPQ).
     terminal_dir: Option<PathBuf>,
+    context_menu: Option<EditorContextMenu>,
+    tab_context: Option<TabId>,
     color_picker: Option<ColorPickerState>,
     regex_tester: Option<RegexTesterState>,
     /// Editor temi: campi UI del tema in modifica (vedi
@@ -1917,6 +1931,8 @@ impl State {
             completion_open: false,
             terminal_input: String::new(),
             terminal_dir: None,
+            context_menu: None,
+            tab_context: None,
             color_picker: None,
             regex_tester: None,
             lt_open: false,
@@ -3147,6 +3163,12 @@ impl State {
                 (tab.id, title, snapshot.active == Some(tab.id), tab.modified)
             })
             .collect();
+        let mut recent = self.settings.pinned_paths();
+        for path in self.settings.recent_files() {
+            if !recent.contains(&path) {
+                recent.push(path);
+            }
+        }
         let mut plugins: Vec<menu::PluginMenu> = self
             .plugins
             .plugins()
@@ -3267,7 +3289,7 @@ impl State {
             build_on_edit: self.settings.trigger_on_edit(),
             build_on_file_change: self.settings.trigger_on_file_change(),
             unified_errors: self.settings.unified_errors(),
-            recent: self.settings.recent_files(),
+            recent,
             shortcut_overrides: self.settings.shortcut_overrides(),
             tabs,
             plugins,
@@ -4692,9 +4714,64 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::PanelEditor(panel, action) => {
             state.focus_panel_tab(panel);
+            if let EditorMsg::ContextMenu { x, y } = action {
+                open_editor_context_menu(state, Some(panel), x, y);
+                return Task::none();
+            }
             let task = update(state, Msg::Editor(action));
             state.sync_cursor_from(panel);
             return task;
+        }
+        Msg::ContextMenuRun(action) => {
+            state.context_menu = None;
+            state.set_editor_keyboard(true);
+            return run_action(state, action);
+        }
+        Msg::ContextMenuClose => {
+            state.context_menu = None;
+            state.tab_context = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::TabContextMenu(tab) => {
+            state.tab_context = Some(tab);
+            state.set_editor_keyboard(false);
+        }
+        Msg::TabContextRun(action, tab) => {
+            state.tab_context = None;
+            state.set_editor_keyboard(true);
+            match action {
+                Action::OpenContainingFolder | Action::PinRecentToggle => {
+                    let path = state
+                        .model
+                        .snapshot()
+                        .tabs
+                        .iter()
+                        .find(|entry| entry.id == tab)
+                        .and_then(|entry| entry.path.clone());
+                    match path {
+                        Some(path) if matches!(action, Action::OpenContainingFolder) => {
+                            state.status = open_containing_folder(&path);
+                        }
+                        Some(path) => {
+                            let pinned = state.settings.toggle_pinned(&path);
+                            state.status = format!(
+                                "{}: {}",
+                                if pinned {
+                                    "Fissato nei recenti"
+                                } else {
+                                    "Rimosso dai fissati"
+                                },
+                                path.display()
+                            );
+                        }
+                        None => state.status = "Documento senza percorso".to_string(),
+                    }
+                }
+                _ => {
+                    let _ = update(state, Msg::Tab(tab));
+                    return run_action(state, action);
+                }
+            }
         }
         Msg::CloseTab(id) => {
             state.close(Command::CloseTab {
@@ -4712,6 +4789,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 && let EditorMsg::Key(input) = &action
             {
                 state.macro_steps.push(macro_step_of(input));
+            }
+            if let EditorMsg::ContextMenu { x, y } = action {
+                open_editor_context_menu(state, None, x, y);
+                return Task::none();
             }
             if matches!(action, EditorMsg::Click { .. } | EditorMsg::Drag { .. }) {
                 state.set_editor_keyboard(true);
@@ -4800,6 +4881,14 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
                 if let Some(task) = dispatch_shortcut(state, &key, modifiers) {
                     return task;
+                }
+                if (state.context_menu.is_some() || state.tab_context.is_some())
+                    && matches!(key, keyboard::Key::Named(Named::Escape))
+                {
+                    state.context_menu = None;
+                    state.tab_context = None;
+                    state.set_editor_keyboard(true);
+                    return Task::none();
                 }
                 if state.popup.is_some() && matches!(key, keyboard::Key::Named(Named::Escape)) {
                     state.close_menus();
@@ -7654,6 +7743,38 @@ fn project_files_changed(state: &mut State) -> Option<Task<Msg>> {
     changed.then(|| start_build(state))
 }
 
+/// Apre il menu contestuale dell'editor spostando il cursore sul
+/// punto del click se è fuori dalla selezione (come Qt).
+fn open_editor_context_menu(state: &mut State, panel: Option<usize>, x: f32, y: f32) {
+    let tab = match panel {
+        Some(panel) => state.split_panel_tab(panel),
+        None => state.active(),
+    };
+    if let Some(tab) = tab
+        && let Some(editor) = state.documents.get_mut(&tab)
+    {
+        let (line, column) = editor.cell_at(x, y);
+        let offset = editor.offset_for(line, column);
+        let selection = editor.selection();
+        let (start, end) = (
+            selection.anchor.0.min(selection.head.0),
+            selection.anchor.0.max(selection.head.0),
+        );
+        if offset.0 < start || offset.0 > end {
+            editor.set_selection(Selection::caret(offset));
+        }
+    }
+    state.context_menu = Some(EditorContextMenu { panel, x, y });
+    state.set_editor_keyboard(false);
+}
+
+fn open_containing_folder(path: &Path) -> String {
+    match path.parent() {
+        Some(parent) => open_url(&format!("file://{}", parent.display())),
+        None => "Nessuna cartella contenente".to_string(),
+    }
+}
+
 fn start_terminal(state: &mut State) -> Task<Msg> {
     let command = state.terminal_input.trim().to_string();
     if command.is_empty() || state.terminal_running {
@@ -8789,20 +8910,28 @@ fn tabs_view(state: &State) -> Element<'_, Msg> {
                 background: Some(background),
                 ..Default::default()
             });
-        tabs = tabs.push(mouse_area(item).on_press(Msg::Tab(tab.id)));
+        tabs = tabs.push(
+            mouse_area(item)
+                .on_press(Msg::Tab(tab.id))
+                .on_right_press(Msg::TabContextMenu(tab.id)),
+        );
         tabs = tabs.push(
             mouse_area(container(text("×").size(13)).padding(Padding::from([4.0, 6.0])))
                 .on_press(Msg::CloseTab(tab.id)),
         );
     }
-    container(tabs)
+    let base: Element<'_, Msg> = container(tabs)
         .width(Length::Fill)
         .padding(Padding::from([0.0, 0.0]))
         .style(move |_| container::Style {
             background: Some(Background::Color(c.bar)),
             ..Default::default()
         })
-        .into()
+        .into();
+    match state.tab_context {
+        Some(tab) => stack![base, tab_context_overlay(state, tab)].into(),
+        None => base,
+    }
 }
 
 fn panel_tabs_view(state: &State, panel: usize) -> Element<'_, Msg> {
@@ -8893,14 +9022,18 @@ fn panel_editor_view(state: &State, panel: usize) -> Element<'_, Msg> {
         }
         None => text("Nessun documento").size(14).into(),
     };
-    container(body)
+    let base: Element<'_, Msg> = container(body)
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_| container::Style {
             background: Some(Background::Color(background)),
             ..Default::default()
         })
-        .into()
+        .into();
+    match &state.context_menu {
+        Some(cm) if cm.panel == Some(panel) => stack![base, editor_context_overlay(state)].into(),
+        _ => base,
+    }
 }
 
 /// Editor con striscia dei tab e scrollbar propri, per la vista divisa.
@@ -11169,6 +11302,25 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
             state.status = "Marchi rimossi".to_string();
         }
+        Action::OpenContainingFolder => match active_path(state) {
+            Some(path) => state.status = open_containing_folder(&path),
+            None => state.status = "Nessun documento attivo".to_string(),
+        },
+        Action::PinRecentToggle => match active_path(state) {
+            Some(path) => {
+                let pinned = state.settings.toggle_pinned(&path);
+                state.status = format!(
+                    "{}: {}",
+                    if pinned {
+                        "Fissato nei recenti"
+                    } else {
+                        "Rimosso dai fissati"
+                    },
+                    path.display()
+                );
+            }
+            None => state.status = "Nessun documento attivo".to_string(),
+        },
         Action::Palette => {
             state.palette_open = true;
             state.palette_query.clear();
@@ -13595,6 +13747,109 @@ fn theme_editor_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+/// Menu contestuale dell'editor (click destro): azioni su
+/// selezione e marchi, ancorato al punto del click.
+fn editor_context_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(cm) = &state.context_menu else {
+        return Space::new().into();
+    };
+    let item = |label: &'static str, action: Action| {
+        settings_button(c, label, Msg::ContextMenuRun(action))
+    };
+    let panel = container(
+        column![
+            item("Taglia", Action::Cut),
+            item("Copia", Action::Copy),
+            item("Incolla", Action::Paste),
+            settings_divider(c),
+            item("Seleziona tutto", Action::SelectAll),
+            settings_divider(c),
+            item("Segna con colore 1", Action::MarkWithColor(1)),
+            item("Segna con colore 2", Action::MarkWithColor(2)),
+            item("Segna con colore 3", Action::MarkWithColor(3)),
+            item("Segna con colore 4", Action::MarkWithColor(4)),
+            item("Segna con colore 5", Action::MarkWithColor(5)),
+            item("Rimuovi tutti i mark", Action::ClearMarks),
+        ]
+        .spacing(4),
+    )
+    .width(Length::Fixed(230.0))
+    .padding(Padding::from(10))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(
+            column![
+                Space::new().height(Length::Fixed(cm.y.max(0.0))),
+                row![Space::new().width(Length::Fixed(cm.x.max(0.0))), panel],
+            ]
+            .width(Length::Fill)
+            .height(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill),
+    )
+    .on_press(Msg::ContextMenuClose)
+    .into()
+}
+
+/// Menu contestuale di una scheda: apri cartella, pin nei recenti,
+/// chiusura e ricarica del documento.
+fn tab_context_overlay(state: &State, tab: TabId) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let path = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .find(|entry| entry.id == tab)
+        .and_then(|entry| entry.path.clone());
+    let pinned = path
+        .as_ref()
+        .is_some_and(|path| state.settings.pinned_paths().contains(path));
+    let item = |label: &'static str, action: Action| {
+        settings_button(c, label, Msg::TabContextRun(action, tab))
+    };
+    let panel = container(
+        column![
+            item("Apri cartella contenente", Action::OpenContainingFolder),
+            item(
+                if pinned {
+                    "Rimuovi dai fissati"
+                } else {
+                    "Fissa nei recenti"
+                },
+                Action::PinRecentToggle,
+            ),
+            settings_divider(c),
+            item("Ricarica dal disco", Action::Reload),
+            item("Chiudi", Action::Close),
+            item("Chiudi gli altri", Action::CloseOthers),
+            item("Chiudi tutti", Action::CloseAll),
+        ]
+        .spacing(4),
+    )
+    .width(Length::Fixed(240.0))
+    .padding(Padding::from(10))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(
+            column![
+                Space::new().height(Length::Fixed(36.0)),
+                row![Space::new().width(Length::Fixed(8.0)), panel],
+            ]
+            .width(Length::Fill)
+            .height(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill),
+    )
+    .on_press(Msg::ContextMenuClose)
+    .into()
+}
+
 fn settings_overlay(state: &State) -> Element<'_, Msg> {
     let settings = &state.settings;
     let c = chrome(state);
@@ -15271,14 +15526,18 @@ fn editor_view(state: &State) -> Element<'_, Msg> {
         }
         None => text("Nessun documento").size(14).into(),
     };
-    container(body)
+    let base: Element<'_, Msg> = container(body)
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_| container::Style {
             background: Some(Background::Color(background)),
             ..Default::default()
         })
-        .into()
+        .into();
+    match &state.context_menu {
+        Some(cm) if cm.panel.is_none() => stack![base, editor_context_overlay(state)].into(),
+        _ => base,
+    }
 }
 
 fn status_view(state: &State) -> Element<'_, Msg> {

@@ -55,12 +55,15 @@ pub fn supported(lang: &str) -> bool {
     yaml_for(lang).is_some()
 }
 
-fn lang_cache() -> &'static Mutex<HashMap<String, Arc<HashMap<String, String>>>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Arc<HashMap<String, String>>>>> = OnceLock::new();
+type StringMap = HashMap<String, String>;
+type MapCache = HashMap<String, Arc<StringMap>>;
+
+fn lang_cache() -> &'static Mutex<MapCache> {
+    static CACHE: OnceLock<Mutex<MapCache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn lang_map(lang: &str) -> Option<Arc<HashMap<String, String>>> {
+fn lang_map(lang: &str) -> Option<Arc<StringMap>> {
     let mut cache = lang_cache().lock().unwrap();
     if let Some(map) = cache.get(lang) {
         return Some(map.clone());
@@ -71,18 +74,18 @@ fn lang_map(lang: &str) -> Option<Arc<HashMap<String, String>>> {
     Some(arc)
 }
 
-fn italian_map() -> Arc<HashMap<String, String>> {
+fn italian_map() -> Arc<StringMap> {
     lang_map("it").expect("tabella italiana incorporata")
 }
 
 /// Indice inverso italiano→chiave (solo valori univoci) per lingua,
 /// costruito una volta dalla cache delle mappe.
-fn label_cache() -> &'static Mutex<HashMap<String, Arc<HashMap<String, String>>>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Arc<HashMap<String, String>>>>> = OnceLock::new();
+fn label_cache() -> &'static Mutex<MapCache> {
+    static CACHE: OnceLock<Mutex<MapCache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn label_map(lang: &str) -> Option<Arc<HashMap<String, String>>> {
+fn label_map(lang: &str) -> Option<Arc<StringMap>> {
     let mut cache = label_cache().lock().unwrap();
     if let Some(map) = cache.get(lang) {
         return Some(map.clone());
