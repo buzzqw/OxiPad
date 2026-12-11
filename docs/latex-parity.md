@@ -44,9 +44,9 @@
 
 ## Deferred (documented, not in this pass)
 
-- Structure tree drag&drop section moving across files (same-file
-  implemented 2026-12-11: outline row drag moves the section subtree
-  in one undo step).
+- Structure tree drag&drop section moving across files: same-file
+  and cross-file (open tabs) implemented 2026-12-11 (one undo step
+  same-file; insert-then-delete, two undo steps, cross-file).
 - Visual tabular editor dialog (menu text ops exist).
 - Math formula preview rendering.
 - Bracket-pair *colourization* by nesting depth: implemented

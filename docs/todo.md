@@ -93,11 +93,12 @@
       (reference checker, inline diagnostics, bracket/env matching,
       command calltip, citation details, ChkTeX quickfixes, lexer
       markers). Still open from that audit:
-- [x] Structure drag&drop same-file: drag outline rows to move a
-      section subtree (pure `move_section_same_file` in oxi-latex,
-      `Section.end_line`, one undo step; drop indicator, Esc cancels,
-      click still goes to line). Cross-file between open tabs is the
-      remaining phase (design in session notes).
+- [x] Structure drag&drop (same-file + cross-file): drag outline
+      rows to move a section subtree (pure move/extract/insert in
+      oxi-latex, `Section.end_line`; drop indicator, Esc cancels,
+      click still goes to line). Same file = one undo step;
+      cross-file inserts into the target tab first, then deletes
+      from the source (two undo steps, tabs opened on demand).
 - [x] Math preview phase 1: explicit command (LaTeX menu
       "Anteprima formula") on selection/formula at cursor, extraction
       + normalization in oxi-latex, typst-CLI backend with in-memory

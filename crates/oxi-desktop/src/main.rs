@@ -11182,9 +11182,72 @@ fn section_move_edit(text: &str, mv: &oxi_latex::structure::SectionMove) -> text
     }
 }
 
+/// Applica un edit (range in byte del testo corrente) a un tab
+/// qualsiasi, come il finale di `edit_with` ma senza richiedere
+/// che sia quello attivo (serve al drag cross-file).
+fn apply_edit_to_tab(
+    state: &mut State,
+    tab: TabId,
+    start: usize,
+    end: usize,
+    replacement: &str,
+    caret: usize,
+) -> bool {
+    let Some(editor) = state.documents.get_mut(&tab) else {
+        return false;
+    };
+    if editor.is_read_only() {
+        state.status = "Documento in sola lettura".to_string();
+        return false;
+    }
+    editor.set_selection(Selection {
+        anchor: ByteOffset(start as u64),
+        head: ByteOffset(end as u64),
+    });
+    if !editor.insert(replacement) {
+        state.status = "Modifica non applicata".to_string();
+        return false;
+    }
+    editor.set_selection(Selection::caret(ByteOffset(caret as u64)));
+    editor.ensure_cursor_visible();
+    let stats = (editor.line_count(), editor.buffer().len_bytes());
+    state.doc_stats.insert(tab, stats);
+    state.model.apply(Command::SetModified {
+        tab,
+        modified: true,
+    });
+    true
+}
+
+/// Trova (o apre, se esiste su disco) il tab di `path`.
+fn tab_for_path(state: &mut State, path: &Path) -> Option<TabId> {
+    let find = |state: &State| {
+        state
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|tab| tab.path.as_ref() == Some(&path.to_path_buf()))
+            .map(|tab| tab.id)
+    };
+    if let Some(tab) = find(state) {
+        return Some(tab);
+    }
+    if path.is_file() {
+        let events = state
+            .model
+            .apply(Command::OpenPaths(vec![path.to_path_buf()]));
+        state.handle_events(events);
+        find(state)
+    } else {
+        None
+    }
+}
+
 /// Conclusione di un drag outline al rilascio del pulsante: senza
-/// destinazione diversa è un click (goto invariato); con destinazione
-/// esegue lo spostamento same-file nel documento attivo (v1).
+/// destinazione diversa è un click (goto invariato); stessa scheda
+/// = un edit/undo; tra file = insert nel target poi delete dal
+/// sorgente (due passi di undo, mai perdita di testo a metà).
 fn finish_outline_drag(state: &mut State, drag: OutlineDrag) -> Task<Msg> {
     let Some(target_index) = drag.target.filter(|index| *index != drag.src) else {
         return update(state, Msg::OutlineGoto(drag.file.clone(), drag.from_line));
@@ -11200,30 +11263,90 @@ fn finish_outline_drag(state: &mut State, drag: OutlineDrag) -> Task<Msg> {
     else {
         return Task::none();
     };
-    if item.file != drag.file {
-        state.status = "Sposta sezione: tra file diversi non ancora supportato".to_string();
-        return Task::none();
-    }
-    if active_path(state).as_ref() != Some(&drag.file) {
-        state.status = "Sposta sezione: apri prima il file come documento attivo".to_string();
-        return Task::none();
-    }
-    let Some(editor) = state.active_editor() else {
+    let Some(src_tab) = tab_for_path(state, &drag.file) else {
+        state.status = "Sposta sezione: apri prima il file sorgente".to_string();
         return Task::none();
     };
-    let text = editor.text().to_string();
-    let Some(mv) = oxi_latex::structure::move_section_same_file(
-        &text,
-        drag.from_line as usize,
-        item.line as usize,
-    ) else {
-        state.status =
-            "Sposta non valida: destinazione dentro il blocco o più profonda".to_string();
+    let Some(dst_tab) = tab_for_path(state, &item.file) else {
+        state.status = "Sposta sezione: apri prima il file di destinazione".to_string();
         return Task::none();
     };
-    let edit = section_move_edit(&text, &mv);
-    state.edit_with(|_, _| Some(edit));
-    state.status = format!("Sezione spostata: {}", drag.name);
+    if src_tab == dst_tab {
+        let Some(text) = state
+            .documents
+            .get(&src_tab)
+            .map(|editor| editor.text().to_string())
+        else {
+            state.status = "Sposta sezione: file sorgente non caricato".to_string();
+            return Task::none();
+        };
+        let Some(mv) = oxi_latex::structure::move_section_same_file(
+            &text,
+            drag.from_line as usize,
+            item.line as usize,
+        ) else {
+            state.status =
+                "Sposta non valida: destinazione dentro il blocco o più profonda".to_string();
+            return Task::none();
+        };
+        let edit = section_move_edit(&text, &mv);
+        if apply_edit_to_tab(
+            state,
+            src_tab,
+            edit.start,
+            edit.end,
+            &edit.text,
+            edit.selection.0,
+        ) {
+            state.status = format!("Sezione spostata: {}", drag.name);
+        }
+        state.refresh_outline();
+        return Task::none();
+    }
+    // Cross-file: prima l'insert nel target, poi la delete nel sorgente.
+    let Some(src_text) = state
+        .documents
+        .get(&src_tab)
+        .map(|editor| editor.text().to_string())
+    else {
+        state.status = "Sposta sezione: file sorgente non caricato".to_string();
+        return Task::none();
+    };
+    let Some(dst_text) = state
+        .documents
+        .get(&dst_tab)
+        .map(|editor| editor.text().to_string())
+    else {
+        state.status = "Sposta sezione: file di destinazione non caricato".to_string();
+        return Task::none();
+    };
+    let Some((from_end, block)) =
+        oxi_latex::structure::extract_section_block(&src_text, drag.from_line as usize)
+    else {
+        state.status = "Sposta non valida: riga sorgente non è una sezione".to_string();
+        return Task::none();
+    };
+    let Some(_merged) =
+        oxi_latex::structure::insert_section_block(&dst_text, item.line as usize, &block)
+    else {
+        state.status = "Sposta non valida: destinazione oltre fine file".to_string();
+        return Task::none();
+    };
+    let dst_byte = outline_line_start_byte(&dst_text, item.line as usize);
+    if !apply_edit_to_tab(state, dst_tab, dst_byte, dst_byte, &block, dst_byte) {
+        return Task::none();
+    }
+    let src_start = outline_line_start_byte(&src_text, drag.from_line as usize);
+    let src_end = outline_line_start_byte(&src_text, from_end);
+    apply_edit_to_tab(state, src_tab, src_start, src_end, "", src_start);
+    state.status = format!(
+        "Sezione spostata in {} (Ctrl+Z due volte per annullare tutto)",
+        item.file
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    );
+    state.refresh_outline();
     Task::none()
 }
 

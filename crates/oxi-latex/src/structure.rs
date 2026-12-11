@@ -529,6 +529,33 @@ pub fn move_section_same_file(text: &str, from_line: usize, to_line: usize) -> O
     })
 }
 
+/// Estrae il blocco del sottoalbero alla riga `from_line` (0-based):
+/// `(fine_esclusiva, testo_del_blocco)` con le righe fisiche esatte
+/// (newline conservati). Per lo spostamento cross-file.
+pub fn extract_section_block(text: &str, from_line: usize) -> Option<(usize, String)> {
+    let (start, end) = section_block_lines(text, from_line)?;
+    let pieces: Vec<&str> = text.split_inclusive('\n').collect();
+    Some((end, pieces[start..end].concat()))
+}
+
+/// Inserisce `block` (righe intere, da [`extract_section_block`])
+/// prima della riga `to_line` (0-based); `None` se `to_line` è oltre
+/// la fine del testo o il blocco è vuoto.
+pub fn insert_section_block(text: &str, to_line: usize, block: &str) -> Option<String> {
+    if block.is_empty() {
+        return None;
+    }
+    let mut pieces: Vec<&str> = text.split_inclusive('\n').collect();
+    if to_line > pieces.len() {
+        return None;
+    }
+    let block_pieces: Vec<&str> = block.split_inclusive('\n').collect();
+    for (offset, piece) in block_pieces.iter().enumerate() {
+        pieces.insert(to_line + offset, piece);
+    }
+    Some(pieces.concat())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,5 +702,27 @@ mod tests {
             normalize_math_for_preview("  \\alpha + \\beta  "),
             "\\alpha + \\beta"
         );
+    }
+    #[test]
+    fn extract_e_insert_block_cross_file() {
+        let src = "\\section{A}\naaa\n\\subsection{A1}\nbbb\n\\section{B}\nccc\n";
+        let (end, block) = extract_section_block(src, 0).expect("blocco A");
+        assert_eq!(end, 4);
+        assert_eq!(block, "\\section{A}\naaa\n\\subsection{A1}\nbbb\n");
+
+        let dst = "\\section{X}\nx\n\\section{Y}\ny\n";
+        // Inserisci prima di Y (riga 2): ordine X, A+figlio, Y.
+        let merged = insert_section_block(dst, 2, &block).expect("insert");
+        assert_eq!(
+            merged,
+            "\\section{X}\nx\n\\section{A}\naaa\n\\subsection{A1}\nbbb\n\\section{Y}\ny\n"
+        );
+        // Rimozione dal sorgente: resta solo B.
+        let rest: String = src.lines().skip(end).collect::<Vec<_>>().join("\n");
+        assert_eq!(rest, "\\section{B}\nccc");
+        // Guardie.
+        assert_eq!(extract_section_block(src, 1), None);
+        assert_eq!(insert_section_block(dst, 99, &block), None);
+        assert_eq!(insert_section_block(dst, 0, ""), None);
     }
 }
