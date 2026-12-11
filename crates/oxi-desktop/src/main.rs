@@ -562,6 +562,10 @@ enum Msg {
     SaveOdtPicked(TabId, Option<PathBuf>),
     TerminalInput(String),
     TerminalRun,
+    TerminalRestart,
+    TerminalStop,
+    TerminalClear,
+    TerminalCtrl(char),
     PdfRendered(TabId, PdfRender),
     PdfPage(i32),
     PdfZoom(f32),
@@ -1188,6 +1192,8 @@ struct State {
     fmt_saved_commands: std::collections::HashMap<String, String>,
     terminal_output: String,
     terminal_running: bool,
+    terminal_session: Option<TerminalSession>,
+    terminal_pty_active: bool,
     plugins: BuiltinRegistry,
     external_plugins: Vec<ExternalPlugin>,
     plugin_note: String,
@@ -2085,6 +2091,8 @@ impl State {
             fmt_saved_commands: formatter_settings.commands.clone(),
             terminal_output: String::new(),
             terminal_running: false,
+            terminal_session: None,
+            terminal_pty_active: false,
             plugins: BuiltinRegistry::new(),
             external_plugins: Vec::new(),
             plugin_note: String::new(),
@@ -7109,8 +7117,26 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::TerminalStream(BuildEvent::Partial(chunk)) => {
             state.terminal_output.push_str(&chunk);
+            let lines = state.terminal_output.matches('\n').count();
+            if lines > 3000 {
+                let cut = state
+                    .terminal_output
+                    .char_indices()
+                    .nth(500 * 40)
+                    .map_or(0, |(at, _)| at);
+                if cut > 0 {
+                    state.terminal_output.drain(..cut);
+                }
+            }
         }
         Msg::TerminalStream(BuildEvent::Done(result)) => {
+            if state.terminal_pty_active {
+                state.terminal_session = None;
+                state.terminal_pty_active = false;
+                state.terminal_running = false;
+                state.status = "Sessione terminale chiusa".to_string();
+                return Task::none();
+            }
             state.terminal_running = false;
             match result {
                 Ok(output) => {
@@ -7944,6 +7970,25 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::TerminalInput(value) => state.terminal_input = value,
         Msg::TerminalRun => return start_terminal(state),
+        Msg::TerminalRestart => {
+            stop_terminal_session(state);
+            state.terminal_output.clear();
+            return start_terminal(state);
+        }
+        Msg::TerminalStop => {
+            stop_terminal_session(state);
+            state.terminal_output.push_str("[processo terminato]\n");
+        }
+        Msg::TerminalClear => {
+            state.terminal_output.clear();
+        }
+        Msg::TerminalCtrl(ch) => {
+            use std::io::Write as _;
+            if let Some(session) = state.terminal_session.as_mut() {
+                let _ = session.writer.write_all(ch.to_string().as_bytes());
+                let _ = session.writer.flush();
+            }
+        }
         Msg::RequestClose(id) => {
             if state.has_modified_documents() {
                 state.pending_window_close = Some(id);
@@ -9270,7 +9315,221 @@ fn open_containing_folder(path: &Path) -> String {
     }
 }
 
+/// Stato della sessione PTY del terminale (shell persistente).
+struct TerminalSession {
+    writer: Box<dyn std::io::Write + Send>,
+    child: Box<dyn portable_pty::Child + Send>,
+}
+
+/// Directory del terminale: cartella scelta, poi documento, poi cwd.
+fn terminal_dir_of(state: &State) -> PathBuf {
+    state
+        .terminal_dir
+        .clone()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .or_else(|| {
+            active_path(state).and_then(|path| {
+                path.parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                    .map(Path::to_path_buf)
+            })
+        })
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Avvia (o riusa) la shell persistente su PTY e scrive la riga corrente.
+/// In caso di errore di spawn ripiega sul comando one-shot precedente.
 fn start_terminal(state: &mut State) -> Task<Msg> {
+    use std::io::Write as _;
+    let line = std::mem::take(&mut state.terminal_input);
+    if let Some(session) = state.terminal_session.as_mut() {
+        if !line.is_empty() {
+            let _ = writeln!(session.writer, "{line}");
+            let _ = session.writer.flush();
+            state.terminal_running = true;
+        }
+        return Task::none();
+    }
+    match spawn_terminal_pty(state) {
+        Ok(task) => {
+            if !line.is_empty()
+                && let Some(session) = state.terminal_session.as_mut()
+            {
+                let _ = writeln!(session.writer, "{line}");
+                let _ = session.writer.flush();
+                state.terminal_running = true;
+            }
+            task
+        }
+        Err(error) => {
+            state.status = format!("PTY non disponibile ({error}), uso comandi singoli");
+            state.terminal_input = line;
+            start_terminal_oneshot(state)
+        }
+    }
+}
+
+fn spawn_terminal_pty(state: &mut State) -> Result<Task<Msg>, String> {
+    use std::io::Read as _;
+    let dir = terminal_dir_of(state);
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|candidate| {
+            Path::new(candidate).is_absolute()
+                && std::fs::metadata(candidate).is_ok_and(|meta| {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        meta.permissions().mode() & 0o111 != 0
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        true
+                    }
+                })
+        })
+        .unwrap_or_else(|| {
+            if cfg!(windows) {
+                "cmd.exe".to_string()
+            } else {
+                "/bin/sh".to_string()
+            }
+        });
+    let system = portable_pty::native_pty_system();
+    let pair = system
+        .openpty(portable_pty::PtySize {
+            rows: 24,
+            cols: 100,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|error| error.to_string())?;
+    let mut command = portable_pty::CommandBuilder::new(&shell);
+    command.cwd(&dir);
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    let child = pair
+        .slave
+        .spawn_command(command)
+        .map_err(|error| error.to_string())?;
+    drop(pair.slave);
+    let mut reader = pair
+        .master
+        .try_clone_reader()
+        .map_err(|error| error.to_string())?;
+    let writer = pair
+        .master
+        .take_writer()
+        .map_err(|error| error.to_string())?;
+    state.terminal_session = Some(TerminalSession { writer, child });
+    state.terminal_pty_active = true;
+    use futures::StreamExt as _;
+    let (sender, receiver) = futures::channel::mpsc::unbounded::<BuildEvent>();
+    std::thread::spawn(move || {
+        let mut buffer = [0u8; 8192];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    let chunk = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                    if sender.unbounded_send(BuildEvent::Partial(chunk)).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = sender.unbounded_send(BuildEvent::Done(Err("pty-eof".to_string())));
+    });
+    Ok(Task::stream(receiver.map(Msg::TerminalStream)))
+}
+
+fn stop_terminal_session(state: &mut State) {
+    if let Some(mut session) = state.terminal_session.take() {
+        let _ = session.child.kill();
+        let _ = session.child.wait();
+    }
+    state.terminal_pty_active = false;
+    state.terminal_running = false;
+}
+
+/// Rendering minimale del testo PTY: rimuove le sequenze ANSI e applica
+/// `\r` (sovrascrittura riga) e backspace come un terminale semplice.
+fn terminal_display_text(raw: &str) -> String {
+    let mut lines: Vec<Vec<char>> = vec![Vec::new()];
+    let mut col = 0usize;
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\x1b' => match chars.next() {
+                Some('[') => {
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    for next in chars.by_ref() {
+                        if next == '\x07' {
+                            break;
+                        }
+                        if next == '\x1b' {
+                            let _ = chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some('(') | Some(')') => {
+                    let _ = chars.next();
+                }
+                _ => {}
+            },
+            '\n' => {
+                lines.push(Vec::new());
+                col = 0;
+            }
+            '\r' => {
+                col = 0;
+            }
+            '\x08' | '\x7f' => {
+                col = col.saturating_sub(1);
+            }
+            '\t' => {
+                let next_stop = (col / 8 + 1) * 8;
+                while col < next_stop {
+                    let line = lines.last_mut().expect("riga");
+                    if col < line.len() {
+                        line[col] = ' ';
+                    } else {
+                        line.push(' ');
+                    }
+                    col += 1;
+                }
+            }
+            ch if ch.is_control() => {}
+            ch => {
+                let line = lines.last_mut().expect("riga");
+                if col < line.len() {
+                    line[col] = ch;
+                } else {
+                    while line.len() < col {
+                        line.push(' ');
+                    }
+                    line.push(ch);
+                }
+                col += 1;
+            }
+        }
+    }
+    lines
+        .iter()
+        .map(|line| line.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn start_terminal_oneshot(state: &mut State) -> Task<Msg> {
     let command = state.terminal_input.trim().to_string();
     if command.is_empty() || state.terminal_running {
         return Task::none();
@@ -10266,11 +10525,17 @@ fn terminal_view(state: &State) -> Element<'_, Msg> {
     .on_submit(Msg::TerminalRun)
     .padding(Padding::from([4.0, 8.0]));
     let run = setting_button("Esegui", Msg::TerminalRun);
+    let ctrl_c = setting_button("Ctrl+C", Msg::TerminalCtrl('\x03'));
+    let restart = setting_button("Riavvia", Msg::TerminalRestart);
+    let stop = setting_button("Stop", Msg::TerminalStop);
+    let clear = setting_button("Pulisci", Msg::TerminalClear);
     let output: Element<'_, Msg> = if state.terminal_output.is_empty() {
-        text("Nessun comando eseguito").size(11).into()
+        text("Shell pronta: digita un comando e premi Invio")
+            .size(11)
+            .into()
     } else {
         scrollable(
-            text(state.terminal_output.clone())
+            text(terminal_display_text(&state.terminal_output))
                 .size(11)
                 .font(Font::MONOSPACE),
         )
@@ -10279,7 +10544,7 @@ fn terminal_view(state: &State) -> Element<'_, Msg> {
         .into()
     };
     column![
-        row![input, run]
+        row![input, run, ctrl_c, restart, stop, clear]
             .spacing(6)
             .padding(Padding::from([6.0, 8.0])),
         output,

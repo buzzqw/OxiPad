@@ -4022,6 +4022,68 @@ fn preferences_controls_match_notepadpq() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// Terminale PTY: la shell resta viva tra i comandi (export persistente).
+#[test]
+fn pty_terminal_shell_persists_between_commands() {
+    isolate_network();
+    let env = Env::new("pty");
+    let (mut state, _rt) = fresh(&env, 998, Doc::Tex);
+    state.terminal_input = "export OXIPAD_PTY_TEST=ciao-persistente".to_string();
+    let task = update(&mut state, Msg::TerminalRun);
+    assert!(
+        state.terminal_pty_active,
+        "PTY non attiva: {}",
+        state.status
+    );
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+        panic!("stream PTY assente");
+    };
+    let mut sent_second = false;
+    executor.block_on(async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+        while tokio::time::Instant::now() < deadline {
+            if !sent_second
+                && state
+                    .terminal_output
+                    .contains("OXIPAD_PTY_TEST=ciao-persistente")
+            {
+                state.terminal_input = "echo val=$OXIPAD_PTY_TEST".to_string();
+                let _ = update(&mut state, Msg::TerminalRun);
+                sent_second = true;
+            }
+            if state.terminal_output.contains("val=ciao-persistente") {
+                break;
+            }
+            match tokio::time::timeout(Duration::from_millis(200), stream.next()).await {
+                Ok(Some(RtAction::Output(msg))) => {
+                    let _ = update(&mut state, msg);
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(_) => {}
+            }
+        }
+    });
+    assert!(
+        state.terminal_output.contains("val=ciao-persistente"),
+        "output={:?}",
+        state.terminal_output
+    );
+    stop_terminal_session(&mut state);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Rendering terminale: ANSI rimossi, `\r` sovrascrive la riga.
+#[test]
+fn terminal_display_strips_ansi_and_applies_cr() {
+    let rendered = terminal_display_text("\x1b[32mciao\x1b[0m\rXX\nseconda\x08X\n");
+    assert_eq!(rendered, "XXao\nsecondX\n");
+}
+
 /// Motore locale: digitando si apre il popup (soglia), l'accettazione
 /// sostituisce il prefisso e mette il cursore dentro le graffe vuote.
 #[test]

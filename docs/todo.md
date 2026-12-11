@@ -35,9 +35,10 @@
 
 ### 1. Interactive terminal (PTY)
 
-- [ ] Persistent PTY shell (evaluate `portable-pty`) so the terminal
-      panel and builds accept interactive stdin like NotePadPQ;
-      keep the streaming pipe runner as fallback.
+- [x] Persistent PTY shell (`portable-pty`): session survives between
+      commands (cwd/env/programs), line stdin + Ctrl+C, restart/stop/
+      clear buttons, ANSI display processing, one-shot pipe fallback
+      when PTY spawn fails. Builds keep piped stdout (no stdin).
 
 ### 2. Plugin ABI 2 and AI key management
 
