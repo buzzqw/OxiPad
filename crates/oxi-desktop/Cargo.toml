@@ -32,6 +32,7 @@ oxi-build = { path = "../oxi-build" }
 oxi-latex = { path = "../oxi-latex" }
 oxi-bibtex = { path = "../oxi-bibtex" }
 oxi-latex-project = { path = "../oxi-latex-project" }
+oxi-cwl = { path = "../oxi-cwl" }
 oxi-lsp = { path = "../oxi-lsp" }
 oxi-plugin = { path = "../oxi-plugin" }
 oxi-spreadsheet = { path = "../oxi-spreadsheet" }

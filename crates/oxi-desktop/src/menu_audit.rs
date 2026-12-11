@@ -3016,7 +3016,7 @@ fn check(
             ensure!(active_path(state).is_some(), "manual non aperto");
             let path = active_path(state).unwrap_or_default();
             ensure!(
-                path.file_name().is_some_and(|name| name == "panoramica.md"),
+                path.file_name().is_some_and(|name| name == "MANUAL_EN.md"),
                 "aperto {:?}",
                 path
             );
@@ -3673,6 +3673,338 @@ fn notepadpq_parity() {
         ok >= PARITY_OK_MIN,
         "voci coperte scese a {ok} (minimo {PARITY_OK_MIN})"
     );
+}
+
+/// Struttura dei sottomenu: ogni nodo con figli di NotePadPQ 2.3.0 deve
+/// avere un corrispondente nodo con figli in OxiPad (non appiattito),
+/// ricavato dal prefisso comune delle voci `ok` nel registro di parità.
+/// Le scorciatoie upstream non vuote devono coincidere con quelle OxiPad.
+#[test]
+fn submenu_structure_matches_notepadpq() {
+    isolate_network();
+    let env = Env::new("sottomenu");
+    // Prefissi dei nodi menu (con figli) di upstream e scorciatoie per foglia.
+    fn walk_upstream(
+        items: &[serde_json::Value],
+        prefix: &[String],
+        subs: &mut Vec<Vec<String>>,
+        shortcuts: &mut HashMap<String, String>,
+        leaves: &mut Vec<String>,
+    ) {
+        for item in items {
+            if item.get("separator").and_then(serde_json::Value::as_bool) == Some(true) {
+                continue;
+            }
+            let text = item
+                .get("text")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let mut path = prefix.to_vec();
+            path.push(text);
+            let shortcut = item
+                .get("shortcut")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            match item.get("items").and_then(serde_json::Value::as_array) {
+                Some(children) if !children.is_empty() => {
+                    subs.push(path.clone());
+                    walk_upstream(children, &path, subs, shortcuts, leaves);
+                }
+                _ => {
+                    if !shortcut.is_empty() {
+                        shortcuts.insert(path.join(" › "), shortcut);
+                    }
+                    leaves.push(path.join(" › "));
+                }
+            }
+        }
+    }
+    let menubar: serde_json::Value =
+        serde_json::from_str(include_str!("../../../fixtures/ui/menubar.json")).unwrap();
+    let mut upstream_subs = Vec::new();
+    let mut upstream_shortcuts = HashMap::new();
+    let mut upstream_leaves = Vec::new();
+    walk_upstream(
+        menubar["menus"].as_array().unwrap(),
+        &[],
+        &mut upstream_subs,
+        &mut upstream_shortcuts,
+        &mut upstream_leaves,
+    );
+    // Registro di parità: foglia upstream -> percorso OxiPad.
+    let rows: Vec<(String, String, String)> = include_str!("../../../fixtures/ui/parity.tsv")
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            (
+                parts.next().unwrap_or_default().to_string(),
+                parts.next().unwrap_or_default().to_string(),
+                parts.next().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    // Albero OxiPad: prefissi dei nodi con figli e scorciatoia per foglia.
+    let mut oxi_subs: HashSet<String> = HashSet::new();
+    let mut oxi_shortcuts: HashMap<String, String> = HashMap::new();
+    fn walk_oxi(
+        prefix: &str,
+        items: &[Entry],
+        subs: &mut HashSet<String>,
+        sc: &mut HashMap<String, String>,
+    ) {
+        for entry in items {
+            match entry {
+                Entry::Item {
+                    label, shortcut, ..
+                } => {
+                    sc.insert(format!("{prefix} › {label}"), shortcut.trim().to_string());
+                }
+                Entry::Sub { label, items } => {
+                    let path = format!("{prefix} › {label}");
+                    subs.insert(path.clone());
+                    walk_oxi(&path, items, subs, sc);
+                }
+                Entry::Note(_) | Entry::Sep => {}
+            }
+        }
+    }
+    for doc in [Doc::Tex, Doc::Md] {
+        let (state, _) = fresh(&env, 985, doc);
+        for menu in state.menus() {
+            oxi_subs.insert(menu.title.clone());
+            walk_oxi(&menu.title, &menu.items, &mut oxi_subs, &mut oxi_shortcuts);
+        }
+    }
+    let _ = fs::remove_dir_all(&env.root);
+    let normalize = |raw: &str| -> String {
+        match menu::Chord::parse(raw) {
+            Some(chord) => {
+                let key = if chord.key == "=" {
+                    "+".to_string()
+                } else {
+                    chord.key.clone()
+                };
+                format!(
+                    "{}{}{}{key}",
+                    if chord.ctrl { "c+" } else { "" },
+                    if chord.shift { "s+" } else { "" },
+                    if chord.alt { "a+" } else { "" }
+                )
+            }
+            None => raw.replace([' ', '_'], "").to_ascii_lowercase(),
+        }
+    };
+    let mut problems = Vec::new();
+    // 1) Ogni sottomenu upstream ha un nodo OxiPad all'altezza giusta:
+    //    il prefisso comune delle voci `ok` sotto quel nodo deve essere
+    //    un nodo con figli in OxiPad (per i menu top-level basta il titolo).
+    for node in &upstream_subs {
+        let node_path = node.join(" › ");
+        let targets: Vec<&str> = rows
+            .iter()
+            .filter(|(npq, status, _)| {
+                *status == "ok"
+                    && (*npq == node_path || npq.starts_with(&format!("{node_path} › ")))
+            })
+            .map(|(_, _, target)| target.as_str())
+            .collect();
+        if targets.is_empty() {
+            continue;
+        }
+        let target_paths: Vec<Vec<&str>> = targets
+            .iter()
+            .map(|t| {
+                let segs: Vec<&str> = t.split(" › ").collect();
+                segs[..segs.len().saturating_sub(1)].to_vec()
+            })
+            .collect();
+        let mut common: Vec<&str> = target_paths[0].clone();
+        for path in &target_paths[1..] {
+            let mut keep = 0;
+            while keep < common.len() && keep < path.len() && common[keep] == path[keep] {
+                keep += 1;
+            }
+            common.truncate(keep);
+        }
+        if node.len() >= 2 && common.len() < 2 {
+            problems.push(format!(
+                "{node_path}: appiattito in OxiPad (prefisso comune {common:?})"
+            ));
+        } else if !common.is_empty() && !oxi_subs.contains(&common.join(" › ")) {
+            problems.push(format!(
+                "{node_path}: il prefisso comune «{}» non è un sottomenu OxiPad",
+                common.join(" › ")
+            ));
+        }
+    }
+    // 2) Scorciatoie: dove upstream ne dichiara una, OxiPad deve avere
+    //    la stessa (normalizzata); le eccezioni sono documentate qui.
+    const SHORTCUT_EXCEPTIONS: &[&str] = &[
+        // Voci upstream senza scorciatoia effettiva o riassegnate da ADR.
+        "Help › About",
+        // Upstream distingue Compile (F6) e Build (F7); OxiPad ha una
+        // sola azione Build nel menu (F6 come upstream Compile; i modi
+        // restano nella barra del pannello Build).
+        "Build/Run › Build",
+        // Collisione già upstream: Ctrl+Alt+R è sia "Ruota vista divisa"
+        // sia "Riferimento all'etichetta successiva"; qui resta alla
+        // rotazione split.
+        "LaTeX › Insert Reference to Next Label",
+    ];
+    for (npq, status, target) in &rows {
+        if status != "ok" || SHORTCUT_EXCEPTIONS.contains(&npq.as_str()) {
+            continue;
+        }
+        let Some(expected) = upstream_shortcuts.get(npq) else {
+            continue;
+        };
+        let actual = oxi_shortcuts.get(target).map_or("", String::as_str);
+        if normalize(expected) != normalize(actual) {
+            problems.push(format!(
+                "{npq}: scorciatoia upstream {expected:?} != OxiPad {actual:?} («{target}»)"
+            ));
+        }
+    }
+    eprintln!(
+        "Sottomenu upstream: {}, nodi OxiPad: {}, scorciatoie controllate: {}",
+        upstream_subs.len(),
+        oxi_subs.len(),
+        upstream_shortcuts.len()
+    );
+    assert!(
+        problems.is_empty(),
+        "struttura sottomenu/scorciatoie divergente:\n{}",
+        problems.join("\n")
+    );
+}
+
+/// Preferenze: ogni gruppo di controlli del dialogo upstream
+/// (`ui/preferences.py`, 8 schede) è presente nell'overlay OxiPad, e i
+/// toggle principali hanno effetto reale (persistenza + applicazione).
+/// Esclusioni documentate: tiling drag&drop (nessun effetto: split via
+/// menu/pannelli), preset Function List per-linguaggio (OxiPad usa i
+/// parser integrati con kind globali), Mermaid (nessun renderer: la
+/// chiave è persistita e mostrata, il rendering resta codice).
+#[test]
+fn preferences_controls_match_notepadpq() {
+    isolate_network();
+    let source = include_str!("main.rs");
+    let start = source.find("fn settings_overlay").expect("overlay");
+    let end = source[start..]
+        .find("fn toolbar_customize_overlay")
+        .expect("fine overlay")
+        + start;
+    let overlay = &source[start..end];
+    let labels = [
+        "Dimensione carattere",
+        "Famiglia carattere",
+        "Larghezza tab",
+        "Usa tabulazioni",
+        "Indentazione automatica",
+        "Abilita modalità Vim",
+        "Colonna guida",
+        "Zona morta dattilografo",
+        "Numeri di riga",
+        "Word wrap",
+        "Minimap",
+        "Tema attivo",
+        "Encoding predefinito",
+        "Line ending predefinito",
+        "Crea backup al salvataggio",
+        "Rimuovi spazi in coda",
+        "Aggiungi nuova riga",
+        "Autosave alla perdita di focus",
+        "Ricarica file modificati su disco",
+        "Carica i documenti solo all'attivazione",
+        "Differisci i tab sotto",
+        "Numero massimo file recenti",
+        "Autobackup periodico",
+        "Intervallo autobackup",
+        "Directory autobackup",
+        "Abilita autocompletamento",
+        "Attiva dopo",
+        "Directory CWL",
+        "Ripristina sessione",
+        "Ripristina buffer non salvati",
+        "Salva prima di compilare",
+        "Tieni sempre visibile il pannello di output",
+        "Compila automaticamente al salvataggio",
+        "Errori unificati",
+        "Timeout compilazione",
+        "Max righe output",
+        "Terminale esterno",
+        "Ritardo anteprima",
+        "Sincronizzazione cursore",
+        "Rendering diagrammi Mermaid",
+        "Visualizzatore PDF esterno",
+        "Parser di progetto per LaTeX",
+        "Function List",
+        "Scegli lingua",
+        "Ripristina predefiniti",
+    ];
+    let missing: Vec<&str> = labels
+        .iter()
+        .filter(|label| !overlay.contains(**label))
+        .copied()
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "controlli Preferenze assenti nell'overlay: {missing:?}"
+    );
+    // Effetti reali: i toggle principali persistono e si riflettono nello stato.
+    let env = Env::new("preferenze");
+    let (mut state, _rt) = fresh(&env, 995, Doc::Tex);
+    let before = state.settings.backup_on_save();
+    let _ = update(&mut state, Msg::SettingToggle(SettingKind::BackupOnSave));
+    assert_eq!(state.settings.backup_on_save(), !before);
+    let before = state.settings.panel_always();
+    let _ = update(&mut state, Msg::SettingToggle(SettingKind::PanelAlways));
+    assert_eq!(state.settings.panel_always(), !before);
+    let before = state.settings.autocomplete_enabled();
+    let _ = update(
+        &mut state,
+        Msg::SettingToggle(SettingKind::AutocompleteEnabled),
+    );
+    assert_eq!(state.settings.autocomplete_enabled(), !before);
+    let _ = update(&mut state, Msg::SettingsEdgeColumn(12));
+    assert_eq!(
+        state.active_editor().map(|editor| editor.edge_column()),
+        Some(12)
+    );
+    let _ = update(&mut state, Msg::SettingsRecentMax(5));
+    assert!(state.settings.recent_max() >= 5);
+    // Differimento tab: il secondo documento viene scaricato dalla
+    // memoria e ricaricato alla prima attivazione.
+    let first_path = active_path(&state).expect("documento iniziale");
+    let second_path = first_path.with_file_name("secondo.tex");
+    fs::write(&second_path, "% secondo\n").unwrap();
+    assert!(state.open_path_at(second_path.clone(), 1, 1));
+    let second = state.active().expect("secondo tab attivo");
+    assert!(state.documents.contains_key(&second));
+    let first = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .find(|tab| tab.id != second)
+        .map(|tab| tab.id)
+        .expect("primo tab");
+    let _ = update(&mut state, Msg::Tab(first));
+    state.defer_restored_tabs();
+    assert!(
+        !state.documents.contains_key(&second),
+        "il tab non attivo deve essere differito"
+    );
+    let _ = update(&mut state, Msg::Tab(second));
+    assert!(
+        state.documents.contains_key(&second),
+        "l'attivazione deve caricare il tab differito"
+    );
+    assert!(text(&state).contains("secondo"));
+    let _ = fs::remove_dir_all(&env.root);
 }
 
 #[test]

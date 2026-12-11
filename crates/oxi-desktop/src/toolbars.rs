@@ -97,7 +97,7 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             key: "build",
             group: "Compila",
             label: "Compila",
-            tip: "Compila (F7)",
+            tip: "Compila (F6)",
             icon: "Build/Run\x1fCompile",
             action: Action::Build,
         },
@@ -382,7 +382,7 @@ fn latex_tools() -> Vec<Tool> {
             ],
         },
         Tool::Sep,
-        button("Compila", "Compila (F7)", Action::Build),
+        button("Compila", "Compila (F6)", Action::Build),
         button("Anteprima", "Anteprima PDF (F12)", Action::Preview),
         button(
             "SyncTeX",

@@ -389,6 +389,347 @@ impl AppSettings {
         self.file.get_bool("file/add_newline_eof").unwrap_or(true)
     }
 
+    pub fn toggle_backup_on_save(&mut self) -> bool {
+        let value = !self.backup_on_save();
+        self.set("file/backup_on_save", SettingValue::Bool(value)) && value
+    }
+
+    pub fn toggle_trim_trailing(&mut self) -> bool {
+        let value = !self.trim_trailing_on_save();
+        self.set("file/trim_trailing", SettingValue::Bool(value)) && value
+    }
+
+    pub fn toggle_add_newline_eof(&mut self) -> bool {
+        let value = !self.add_newline_eof();
+        self.set("file/add_newline_eof", SettingValue::Bool(value)) && value
+    }
+
+    pub fn autosave_on_focus_loss(&self) -> bool {
+        self.file
+            .get_bool("file/autosave_on_focus_loss")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_autosave_on_focus_loss(&mut self) -> bool {
+        let value = !self.autosave_on_focus_loss();
+        self.set("file/autosave_on_focus_loss", SettingValue::Bool(value)) && value
+    }
+
+    pub fn autoreload_on_change(&self) -> bool {
+        self.file
+            .get_bool("file/autoreload_on_change")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_autoreload_on_change(&mut self) -> bool {
+        let value = !self.autoreload_on_change();
+        self.set("file/autoreload_on_change", SettingValue::Bool(value)) && value
+    }
+
+    pub fn defer_session_tabs(&self) -> bool {
+        self.file
+            .get_bool("file/defer_session_tabs")
+            .unwrap_or(true)
+    }
+
+    pub fn toggle_defer_session_tabs(&mut self) -> bool {
+        let value = !self.defer_session_tabs();
+        self.set("file/defer_session_tabs", SettingValue::Bool(value)) && value
+    }
+
+    pub fn defer_tabs_threshold_mb(&self) -> i64 {
+        self.file
+            .get_int("file/defer_tabs_threshold_mb")
+            .unwrap_or(4)
+            .clamp(0, 64)
+    }
+
+    pub fn set_defer_tabs_threshold_mb(&mut self, value: i64) -> bool {
+        let value = value.clamp(0, 64);
+        if value == self.defer_tabs_threshold_mb() {
+            return false;
+        }
+        self.set("file/defer_tabs_threshold_mb", SettingValue::Int(value))
+    }
+
+    pub fn autobackup_enabled(&self) -> bool {
+        self.file
+            .get_bool("file/autobackup_enabled")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_autobackup_enabled(&mut self) -> bool {
+        let value = !self.autobackup_enabled();
+        self.set("file/autobackup_enabled", SettingValue::Bool(value)) && value
+    }
+
+    pub fn autosave_to_backup(&self) -> bool {
+        self.file
+            .get_bool("file/autosave_to_backup")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_autosave_to_backup(&mut self) -> bool {
+        let value = !self.autosave_to_backup();
+        self.set("file/autosave_to_backup", SettingValue::Bool(value)) && value
+    }
+
+    pub fn autobackup_interval_min(&self) -> i64 {
+        self.file
+            .get_int("file/autobackup_interval")
+            .unwrap_or(5)
+            .clamp(1, 120)
+    }
+
+    pub fn set_autobackup_interval_min(&mut self, value: i64) -> bool {
+        let value = value.clamp(1, 120);
+        if value == self.autobackup_interval_min() {
+            return false;
+        }
+        self.set("file/autobackup_interval", SettingValue::Int(value))
+    }
+
+    pub fn autobackup_dir(&self) -> String {
+        self.file.get_str("file/autobackup_dir").unwrap_or_default()
+    }
+
+    pub fn set_autobackup_dir(&mut self, dir: &str) -> bool {
+        if dir.trim() == self.autobackup_dir() {
+            return false;
+        }
+        self.set(
+            "file/autobackup_dir",
+            SettingValue::String(dir.trim().to_string()),
+        )
+    }
+
+    pub fn recent_max(&self) -> usize {
+        self.file
+            .get_int("file/recent_max")
+            .unwrap_or(20)
+            .clamp(5, 50) as usize
+    }
+
+    pub fn set_recent_max(&mut self, value: i64) -> bool {
+        let value = value.clamp(5, 50);
+        if value as usize == self.recent_max() {
+            return false;
+        }
+        self.set("file/recent_max", SettingValue::Int(value))
+    }
+
+    pub fn set_default_encoding(&mut self, encoding: &str) -> bool {
+        const ALLOWED: [&str; 6] = [
+            "UTF-8",
+            "UTF-8-BOM",
+            "Latin-1",
+            "CP1252",
+            "GB2312",
+            "UTF-16",
+        ];
+        if !ALLOWED.contains(&encoding) || encoding == self.default_encoding() {
+            return false;
+        }
+        self.set(
+            "file/default_encoding",
+            SettingValue::String(encoding.to_string()),
+        )
+    }
+
+    pub fn set_default_line_ending_pref(&mut self, ending: &str) -> bool {
+        if !matches!(ending, "LF" | "CRLF" | "CR") || ending == self.default_line_ending() {
+            return false;
+        }
+        self.set(
+            "file/default_line_ending",
+            SettingValue::String(ending.to_string()),
+        )
+    }
+
+    pub fn panel_always(&self) -> bool {
+        self.file.get_bool("build/panel_always").unwrap_or(true)
+    }
+
+    pub fn toggle_panel_always(&mut self) -> bool {
+        let value = !self.panel_always();
+        self.set("build/panel_always", SettingValue::Bool(value)) && value
+    }
+
+    pub fn set_build_output_max_lines(&mut self, value: i64) -> bool {
+        let value = value.clamp(100, 100_000);
+        if value as usize == self.build_output_max_lines() {
+            return false;
+        }
+        self.set("build/output_max_lines", SettingValue::Int(value))
+    }
+
+    pub fn set_build_timeout(&mut self, value: i64) -> bool {
+        let value = value.clamp(0, 86_400);
+        if value as u64 == self.build_timeout() {
+            return false;
+        }
+        self.set("build/timeout_seconds", SettingValue::Int(value))
+    }
+
+    pub fn terminal_cmd(&self) -> String {
+        self.file.get_str("build/terminal_cmd").unwrap_or_default()
+    }
+
+    pub fn set_terminal_cmd(&mut self, cmd: &str) -> bool {
+        if cmd.trim() == self.terminal_cmd() {
+            return false;
+        }
+        self.set(
+            "build/terminal_cmd",
+            SettingValue::String(cmd.trim().to_string()),
+        )
+    }
+
+    pub fn edge_column(&self) -> usize {
+        self.file
+            .get_int("editor/edge_column")
+            .unwrap_or(0)
+            .clamp(0, 300) as usize
+    }
+
+    pub fn set_edge_column(&mut self, value: i64) -> bool {
+        let value = value.clamp(0, 300);
+        if value as usize == self.edge_column() {
+            return false;
+        }
+        self.set("editor/edge_column", SettingValue::Int(value))
+    }
+
+    pub fn typewriter_deadzone(&self) -> usize {
+        self.file
+            .get_int("editor/typewriter_deadzone")
+            .unwrap_or(0)
+            .clamp(0, 20) as usize
+    }
+
+    pub fn set_typewriter_deadzone(&mut self, value: i64) -> bool {
+        let value = value.clamp(0, 20);
+        if value as usize == self.typewriter_deadzone() {
+            return false;
+        }
+        self.set("editor/typewriter_deadzone", SettingValue::Int(value))
+    }
+
+    pub fn vim_mode_enabled(&self) -> bool {
+        self.file
+            .get_bool("editor/vim_mode_enabled")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_vim_mode_enabled(&mut self) -> bool {
+        let value = !self.vim_mode_enabled();
+        self.set("editor/vim_mode_enabled", SettingValue::Bool(value)) && value
+    }
+
+    pub fn toggle_use_tabs(&mut self) -> bool {
+        let value = !self.use_tabs();
+        let _saved = self.set_use_tabs(value);
+        value
+    }
+
+    pub fn preview_mermaid(&self) -> bool {
+        self.file.get_bool("preview/mermaid").unwrap_or(false)
+    }
+
+    pub fn toggle_preview_mermaid(&mut self) -> bool {
+        let value = !self.preview_mermaid();
+        self.set("preview/mermaid", SettingValue::Bool(value)) && value
+    }
+
+    pub fn set_preview_external_viewer_command(&mut self, cmd: &str) -> bool {
+        if cmd.trim() == self.preview_external_viewer().unwrap_or_default() {
+            return false;
+        }
+        self.set(
+            "preview/external_viewer_command",
+            SettingValue::String(cmd.trim().to_string()),
+        )
+    }
+
+    pub fn autocomplete_enabled(&self) -> bool {
+        self.file.get_bool("autocomplete/enabled").unwrap_or(true)
+    }
+
+    pub fn autocomplete_lsp(&self) -> bool {
+        self.file.get_bool("autocomplete/lsp").unwrap_or(false)
+    }
+
+    pub fn autocomplete_flag(&self, key: &str) -> bool {
+        match key {
+            "enabled" => self.autocomplete_enabled(),
+            "lsp" => self.autocomplete_lsp(),
+            "cross_tab" => self
+                .file
+                .get_bool("autocomplete/cross_tab")
+                .unwrap_or(false),
+            "snippets" => self.file.get_bool("autocomplete/snippets").unwrap_or(true),
+            "api_dict" => self.file.get_bool("autocomplete/api_dict").unwrap_or(true),
+            _ => false,
+        }
+    }
+
+    pub fn set_autocomplete(&mut self, key: &str, value: bool) -> bool {
+        match key {
+            "enabled" | "cross_tab" | "snippets" | "api_dict" | "lsp" => {
+                self.set(&format!("autocomplete/{key}"), SettingValue::Bool(value))
+            }
+            _ => false,
+        }
+    }
+
+    pub fn autocomplete_threshold(&self) -> i64 {
+        self.file
+            .get_int("autocomplete/threshold")
+            .unwrap_or(2)
+            .clamp(1, 10)
+    }
+
+    pub fn set_autocomplete_threshold(&mut self, value: i64) -> bool {
+        let value = value.clamp(1, 10);
+        if value == self.autocomplete_threshold() {
+            return false;
+        }
+        self.set("autocomplete/threshold", SettingValue::Int(value))
+    }
+
+    pub fn cwl_directories(&self) -> Vec<String> {
+        match self.file.get("latex/cwl_directories") {
+            Some(SettingValue::StringList(list)) => list.clone(),
+            Some(SettingValue::String(text)) => text
+                .split([';', ':'])
+                .map(|part| part.trim().to_string())
+                .filter(|part| !part.is_empty())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn set_cwl_directories(&mut self, directories: &[String]) -> bool {
+        self.set(
+            "latex/cwl_directories",
+            SettingValue::StringList(directories.to_vec()),
+        )
+    }
+
+    pub fn latex_prefer_project_parser(&self) -> bool {
+        self.file
+            .get_bool("function_list/latex_prefer_project_parser")
+            .unwrap_or(true)
+    }
+
+    pub fn toggle_latex_prefer_project_parser(&mut self) -> bool {
+        let value = !self.latex_prefer_project_parser();
+        self.set(
+            "function_list/latex_prefer_project_parser",
+            SettingValue::Bool(value),
+        ) && value
+    }
+
     pub fn font_family(&self) -> Option<String> {
         self.file
             .get_str("editor/font_family")
@@ -1069,11 +1410,7 @@ impl AppSettings {
     pub fn push_recent(&mut self, path: &Path) {
         let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let text = path.to_string_lossy().into_owned();
-        let max = self
-            .file
-            .get_int("file/recent_max")
-            .unwrap_or(20)
-            .clamp(1, 100) as usize;
+        let max = self.recent_max();
         let mut list: Vec<String> = self
             .recent_files()
             .into_iter()
@@ -1157,6 +1494,8 @@ fn apply_metrics(settings: &AppSettings, editor: &mut Editor) {
     editor.set_show_whitespace(settings.show_whitespace());
     editor.set_show_eol(settings.show_eol());
     editor.set_typewriter_mode(settings.typewriter_mode());
+    editor.set_edge_column(settings.edge_column());
+    editor.set_typewriter_deadzone(settings.typewriter_deadzone());
     editor.set_show_git_gutter(settings.git_gutter());
     editor.set_show_git_blame(settings.git_blame_inline());
     editor.set_word_wrap(settings.word_wrap());

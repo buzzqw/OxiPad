@@ -467,7 +467,24 @@ enum Msg {
     SettingsPreviewDelay(i64),
     SettingsResetDefaults,
     SettingsFontFamilyPrompt,
+    SettingsEncodingChoose,
+    SettingsLineEndingChoose,
+    SettingsTerminalPrompt,
+    SettingsExternalViewerPrompt,
+    SettingsAutobackupDirPrompt,
+    SettingsCwlPrompt,
+    SettingsRecentMax(i64),
+    SettingsTimeout(i64),
+    SettingsOutputMax(i64),
+    SettingsEdgeColumn(i64),
+    SettingsTypewriterDeadzone(i64),
+    SettingsDeferThreshold(i64),
+    SettingsAutobackupInterval(i64),
+    SettingsAutocompleteThreshold(i64),
+    WindowUnfocused,
+    ExternalTerminalDone(Result<(), String>),
     SettingToggle(SettingKind),
+    SettingsAutocompleteToggle(&'static str),
     /// Overlay «Personalizza barra degli strumenti…».
     ToolbarToggleItem(String),
     ToolbarReset,
@@ -745,6 +762,14 @@ enum PromptKind {
     PageSetup,
     /// «Editor scorciatoie…»: chord per la voce scelta.
     ShortcutChord,
+    /// «Comando terminale esterno»: es. `gnome-terminal --working-directory={DIR}`.
+    TerminalCmd,
+    /// «Visualizzatore PDF esterno»: es. `zathura {PDF}`.
+    ExternalViewer,
+    /// «Directory autobackup»: cartella dei backup periodici (vuoto = accanto al file).
+    AutobackupDir,
+    /// «Directory CWL»: separate da `;` o `:`.
+    CwlDirs,
 }
 
 /// Elenco di scelte di uno strumento (es. conversioni di testo).
@@ -773,6 +798,8 @@ enum ChooserKind {
     ProjectTask,
     Theme,
     Language,
+    DefaultEncoding,
+    DefaultLineEnding,
 }
 
 /// Stato del gestore «Profili di compilazione…».
@@ -918,6 +945,24 @@ enum SettingKind {
     LanguageToolAutoStart,
     WordWrap,
     Minimap,
+    UseTabs,
+    BackupOnSave,
+    TrimTrailing,
+    AddNewlineEof,
+    AutosaveOnFocusLoss,
+    AutoreloadOnChange,
+    DeferSessionTabs,
+    AutobackupEnabled,
+    AutosaveToBackup,
+    PanelAlways,
+    TriggerOnSave,
+    UnifiedErrors,
+    PreviewSyncCursor,
+    PreviewMermaid,
+    VimMode,
+    LatexProjectParser,
+    AutoIndent,
+    AutocompleteEnabled,
 }
 
 /// Ultimo esito git per documento (invalidato dalla revisione dell'editor).
@@ -976,6 +1021,11 @@ struct State {
     macro_steps: Vec<MacroStep>,
     /// Ultimo mtime/len visto per il follow file (per tab).
     follow_mtimes: HashMap<TabId, (SystemTime, u64)>,
+    /// Tab di sessione differiti (`file/defer_session_tabs`): il documento
+    /// viene letto dal disco solo alla prima attivazione.
+    deferred_tabs: HashMap<TabId, PathBuf>,
+    /// Ultimo autobackup periodico (`file/autobackup_enabled`).
+    last_autobackup: Option<Instant>,
     /// Voci modificabili dall'editor scorciatoie e bersaglio in corso.
     shortcut_targets: Vec<(String, String)>,
     shortcut_edit_target: Option<String>,
@@ -1886,6 +1936,8 @@ impl State {
             macro_recording: false,
             macro_steps: Vec::new(),
             follow_mtimes: HashMap::new(),
+            deferred_tabs: HashMap::new(),
+            last_autobackup: Some(Instant::now()),
             shortcut_targets: Vec::new(),
             shortcut_edit_target: None,
             writing_goal: 0,
@@ -2016,6 +2068,7 @@ impl State {
                 })
                 .collect(),
         };
+        let from_cli_paths = !paths.is_empty();
         if paths.is_empty() {
             let mut restored = false;
             if let Some(workspace) = &workspace
@@ -2065,6 +2118,11 @@ impl State {
         } else {
             let events = state.model.apply(Command::OpenPaths(paths));
             state.handle_events(events);
+        }
+        // Il differimento vale solo per i tab ripristinati dalla sessione
+        // (non per quelli passati da CLI/test, che devono caricarsi subito).
+        if !from_cli_paths && workspace.as_ref().is_some_and(|w| !w.tabs.is_empty()) {
+            state.defer_restored_tabs();
         }
         state.restore_cursors(workspace.as_ref());
         state.restore_unsaved(workspace.as_ref());
@@ -2125,6 +2183,49 @@ impl State {
             &self.icon_handles
         } else {
             &self.icon_handles_plain
+        }
+    }
+
+    /// Differisce i tab ripristinati dalla sessione: rimuove i documenti
+    /// già letti (eccetto quello attivo) così la memoria si libera finché
+    /// il tab non viene attivato (`file/defer_session_tabs`, soglia
+    /// `file/defer_tabs_threshold_mb`; 0 = differimento disattivo).
+    fn defer_restored_tabs(&mut self) {
+        if !self.settings.defer_session_tabs() {
+            return;
+        }
+        let threshold = self.settings.defer_tabs_threshold_mb();
+        if threshold <= 0 {
+            return;
+        }
+        let limit = (threshold as u64).saturating_mul(1024 * 1024);
+        let active = self.active();
+        let snapshot = self.model.snapshot();
+        for tab in snapshot.tabs.iter() {
+            if Some(tab.id) == active {
+                continue;
+            }
+            let Some(path) = &tab.path else { continue };
+            let size = fs::metadata(path).map_or(0, |meta| meta.len());
+            if size < limit {
+                self.deferred_tabs.insert(tab.id, path.clone());
+                self.documents.remove(&tab.id);
+                self.doc_stats.remove(&tab.id);
+            }
+        }
+    }
+
+    /// Carica il documento di un tab differito, se presente.
+    fn load_deferred_tab(&mut self, tab: TabId) {
+        let Some(path) = self.deferred_tabs.remove(&tab) else {
+            return;
+        };
+        if let Ok(mut editor) = Editor::open(&path) {
+            self.settings.apply(&mut editor);
+            self.doc_stats
+                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+            self.documents.insert(tab, editor);
+            self.follow_mtimes.remove(&tab);
         }
     }
 
@@ -2730,6 +2831,9 @@ impl State {
         } else {
             None
         };
+        if let Some(tab) = tab {
+            self.load_deferred_tab(tab);
+        }
         if let Some(tab) = tab
             && let Some(editor) = self.documents.get_mut(&tab)
         {
@@ -3401,6 +3505,7 @@ impl State {
             self.status = "Nessun documento da dividere".to_string();
             return false;
         };
+        self.load_deferred_tab(source_tab);
         let Some(source) = self.documents.get(&source_tab) else {
             self.status = "Nessun documento da dividere".to_string();
             return false;
@@ -3985,6 +4090,9 @@ fn main() -> iced::Result {
                     iced::Event::Window(iced::window::Event::FileDropped(path)) => {
                         Some(Msg::FileDropped(path))
                     }
+                    iced::Event::Window(iced::window::Event::Unfocused) => {
+                        Some(Msg::WindowUnfocused)
+                    }
                     _ => None,
                 }),
                 iced::window::resize_events().map(|(_id, size)| Msg::WindowResized(size)),
@@ -4121,6 +4229,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return task;
             }
             follow_file_tick(state);
+            autobackup_tick(state);
         }
         Msg::FileDropped(path) => {
             if path.is_dir() {
@@ -4287,6 +4396,65 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         Some(family) => format!("Famiglia carattere: {family}"),
                         None => "Famiglia carattere: automatica".to_string(),
                     };
+                }
+                PromptKind::TerminalCmd => {
+                    state.settings.set_terminal_cmd(prompt.value.trim());
+                    state.status = if state.settings.terminal_cmd().is_empty() {
+                        "Terminale esterno: automatico".to_string()
+                    } else {
+                        format!("Terminale esterno: {}", state.settings.terminal_cmd())
+                    };
+                }
+                PromptKind::ExternalViewer => {
+                    state
+                        .settings
+                        .set_preview_external_viewer_command(prompt.value.trim());
+                    state.status = match state.settings.preview_external_viewer() {
+                        Some(cmd) => format!("Visualizzatore PDF esterno: {cmd}"),
+                        None => "Visualizzatore PDF esterno: predefinito".to_string(),
+                    };
+                }
+                PromptKind::AutobackupDir => {
+                    state.settings.set_autobackup_dir(prompt.value.trim());
+                    state.last_autobackup = Some(Instant::now());
+                    state.status = if state.settings.autobackup_dir().is_empty() {
+                        "Autobackup: accanto al file".to_string()
+                    } else {
+                        format!("Autobackup in {}", state.settings.autobackup_dir())
+                    };
+                }
+                PromptKind::CwlDirs => {
+                    let dirs: Vec<String> = prompt
+                        .value
+                        .split([';', ':'])
+                        .map(|part| part.trim().to_string())
+                        .filter(|part| !part.is_empty())
+                        .collect();
+                    state.settings.set_cwl_directories(&dirs);
+                    let mut parsed = Vec::new();
+                    for dir in &dirs {
+                        if let Ok(entries) = fs::read_dir(dir) {
+                            for entry in entries.flatten() {
+                                let path = entry.path();
+                                if path.extension().is_some_and(|ext| ext == "cwl")
+                                    && let Ok(text) = fs::read_to_string(&path)
+                                {
+                                    let name = path
+                                        .file_stem()
+                                        .map(|stem| stem.to_string_lossy().into_owned())
+                                        .unwrap_or_default();
+                                    parsed.push(oxi_cwl::parse_cwl(&text, &name, path.to_str()));
+                                }
+                            }
+                        }
+                    }
+                    let packages = oxi_cwl::CwlModel::from_packages(parsed, &[])
+                        .package_names()
+                        .len();
+                    state.status = format!(
+                        "CWL: {packages} pacchetti caricati da {} directory",
+                        dirs.len()
+                    );
                 }
                 PromptKind::PreviewZoom => {
                     let parsed = prompt
@@ -4643,6 +4811,28 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         i18n::language_display(&i18n::effective_language(&state.settings))
                     );
                 }
+                ChooserKind::DefaultEncoding => {
+                    const ENCODINGS: [&str; 6] = [
+                        "UTF-8",
+                        "UTF-8-BOM",
+                        "Latin-1",
+                        "CP1252",
+                        "GB2312",
+                        "UTF-16",
+                    ];
+                    if let Some(name) = ENCODINGS.get(index) {
+                        state.settings.set_default_encoding(name);
+                        state.status = format!("Encoding predefinito: {name}");
+                    }
+                }
+                ChooserKind::DefaultLineEnding => {
+                    const ENDINGS: [&str; 3] = ["LF", "CRLF", "CR"];
+                    if let Some(name) = ENDINGS.get(index) {
+                        state.settings.set_default_line_ending_pref(name);
+                        state.apply_settings();
+                        state.status = format!("Line ending predefinito: {name}");
+                    }
+                }
                 ChooserKind::Citation => {
                     let Some(entry) = state.citation_keys.get(index).cloned() else {
                         return Task::none();
@@ -4760,6 +4950,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::InfoClose => state.info = None,
         Msg::CloseMenus => state.close_menus(),
         Msg::Tab(id) => {
+            state.load_deferred_tab(id);
             state.model.apply(Command::ActivateTab(id));
             state.close_menus();
             state.set_editor_keyboard(true);
@@ -5453,6 +5644,151 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.apply_settings();
             state.status = "Impostazioni ripristinate ai valori predefiniti".to_string();
         }
+        Msg::SettingsRecentMax(delta) => {
+            let value = state.settings.recent_max() as i64 + delta;
+            state.settings.set_recent_max(value);
+            state.status = format!("File recenti max: {}", state.settings.recent_max());
+        }
+        Msg::SettingsTimeout(delta) => {
+            let value = state.settings.build_timeout() as i64 + delta;
+            state.settings.set_build_timeout(value);
+            state.status = match state.settings.build_timeout() {
+                0 => "Timeout compilazione: disattivato".to_string(),
+                secs => format!("Timeout compilazione: {secs} s"),
+            };
+        }
+        Msg::SettingsOutputMax(delta) => {
+            let value = state.settings.build_output_max_lines() as i64 + delta;
+            state.settings.set_build_output_max_lines(value);
+            state.status = format!(
+                "Max righe output build: {}",
+                state.settings.build_output_max_lines()
+            );
+        }
+        Msg::SettingsEdgeColumn(delta) => {
+            let value = state.settings.edge_column() as i64 + delta;
+            state.settings.set_edge_column(value);
+            state.apply_settings();
+            let column = state.settings.edge_column();
+            state.status = if column == 0 {
+                "Colonna guida: disattivata".to_string()
+            } else {
+                format!("Colonna guida: {column}")
+            };
+        }
+        Msg::SettingsTypewriterDeadzone(delta) => {
+            let value = state.settings.typewriter_deadzone() as i64 + delta;
+            state.settings.set_typewriter_deadzone(value);
+            state.apply_settings();
+            state.status = format!(
+                "Zona morta dattilografo: {} righe",
+                state.settings.typewriter_deadzone()
+            );
+        }
+        Msg::SettingsDeferThreshold(delta) => {
+            let value = state.settings.defer_tabs_threshold_mb() + delta;
+            state.settings.set_defer_tabs_threshold_mb(value);
+            state.status = format!(
+                "Differisci tab sotto: {} MB",
+                state.settings.defer_tabs_threshold_mb()
+            );
+        }
+        Msg::SettingsAutobackupInterval(delta) => {
+            let value = state.settings.autobackup_interval_min() + delta;
+            state.settings.set_autobackup_interval_min(value);
+            state.last_autobackup = Some(Instant::now());
+            state.status = format!(
+                "Intervallo autobackup: {} min",
+                state.settings.autobackup_interval_min()
+            );
+        }
+        Msg::SettingsAutocompleteThreshold(delta) => {
+            let value = state.settings.autocomplete_threshold() + delta;
+            state.settings.set_autocomplete_threshold(value);
+            state.status = format!(
+                "Autocompletamento dopo: {} caratteri",
+                state.settings.autocomplete_threshold()
+            );
+        }
+        Msg::SettingsEncodingChoose => {
+            state.chooser = Some(Chooser {
+                title: "Encoding predefinito".to_string(),
+                items: [
+                    "UTF-8",
+                    "UTF-8-BOM",
+                    "Latin-1",
+                    "CP1252",
+                    "GB2312",
+                    "UTF-16",
+                ]
+                .iter()
+                .map(|name| name.to_string())
+                .collect(),
+                kind: ChooserKind::DefaultEncoding,
+                data: Vec::new(),
+            });
+            state.set_editor_keyboard(false);
+        }
+        Msg::SettingsLineEndingChoose => {
+            state.chooser = Some(Chooser {
+                title: "Line ending predefinito".to_string(),
+                items: ["LF", "CRLF", "CR"]
+                    .iter()
+                    .map(|name| name.to_string())
+                    .collect(),
+                kind: ChooserKind::DefaultLineEnding,
+                data: Vec::new(),
+            });
+            state.set_editor_keyboard(false);
+        }
+        Msg::SettingsTerminalPrompt => {
+            state.prompt = Some(Prompt {
+                title: "Comando terminale esterno".to_string(),
+                hint: "Es. gnome-terminal --working-directory={DIR} (vuoto = automatico)"
+                    .to_string(),
+                value: state.settings.terminal_cmd().clone(),
+                kind: PromptKind::TerminalCmd,
+            });
+            state.set_editor_keyboard(false);
+        }
+        Msg::SettingsExternalViewerPrompt => {
+            state.prompt = Some(Prompt {
+                title: "Visualizzatore PDF esterno".to_string(),
+                hint: "Es. zathura {PDF} (vuoto = predefinito)".to_string(),
+                value: state.settings.preview_external_viewer().unwrap_or_default(),
+                kind: PromptKind::ExternalViewer,
+            });
+            state.set_editor_keyboard(false);
+        }
+        Msg::SettingsAutobackupDirPrompt => {
+            state.prompt = Some(Prompt {
+                title: "Directory autobackup".to_string(),
+                hint: "Cartella dei backup periodici (vuoto = accanto al file)".to_string(),
+                value: state.settings.autobackup_dir().clone(),
+                kind: PromptKind::AutobackupDir,
+            });
+            state.set_editor_keyboard(false);
+        }
+        Msg::SettingsCwlPrompt => {
+            state.prompt = Some(Prompt {
+                title: "Directory CWL".to_string(),
+                hint: "Directory separate da ; o :".to_string(),
+                value: state.settings.cwl_directories().join(";"),
+                kind: PromptKind::CwlDirs,
+            });
+            state.set_editor_keyboard(false);
+        }
+        Msg::ExternalTerminalDone(result) => {
+            if let Err(error) = result {
+                state.status = format!("Terminale esterno: {error}");
+            }
+        }
+        Msg::WindowUnfocused => {
+            if state.settings.autosave_on_focus_loss() {
+                save_all_documents(state);
+                state.status = "Autosave alla perdita di focus".to_string();
+            }
+        }
         Msg::SettingsFontFamilyPrompt => {
             state.prompt = Some(Prompt {
                 title: "Famiglia carattere".to_string(),
@@ -5764,6 +6100,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(false);
             return operation::focus(QUICK_SEARCH_INPUT);
         }
+        Msg::SettingsAutocompleteToggle(key) => {
+            let current = state.settings.autocomplete_flag(key);
+            state.settings.set_autocomplete(key, !current);
+            state.status = format!("Autocompletamento ({key}): {}", !current);
+        }
         Msg::SettingToggle(kind) => {
             match kind {
                 SettingKind::Theme => {
@@ -5803,6 +6144,64 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::Minimap => {
                     state.settings.toggle_minimap();
                 }
+                SettingKind::UseTabs => {
+                    state.settings.toggle_use_tabs();
+                }
+                SettingKind::BackupOnSave => {
+                    state.settings.toggle_backup_on_save();
+                }
+                SettingKind::TrimTrailing => {
+                    state.settings.toggle_trim_trailing();
+                }
+                SettingKind::AddNewlineEof => {
+                    state.settings.toggle_add_newline_eof();
+                }
+                SettingKind::AutosaveOnFocusLoss => {
+                    state.settings.toggle_autosave_on_focus_loss();
+                }
+                SettingKind::AutoreloadOnChange => {
+                    state.settings.toggle_autoreload_on_change();
+                }
+                SettingKind::DeferSessionTabs => {
+                    state.settings.toggle_defer_session_tabs();
+                }
+                SettingKind::AutobackupEnabled => {
+                    state.settings.toggle_autobackup_enabled();
+                    state.last_autobackup = Some(Instant::now());
+                }
+                SettingKind::AutosaveToBackup => {
+                    state.settings.toggle_autosave_to_backup();
+                }
+                SettingKind::PanelAlways => {
+                    state.settings.toggle_panel_always();
+                }
+                SettingKind::TriggerOnSave => {
+                    state.settings.toggle_trigger_on_save();
+                }
+                SettingKind::UnifiedErrors => {
+                    state.settings.toggle_unified_errors();
+                }
+                SettingKind::PreviewSyncCursor => {
+                    let value = !state.settings.preview_sync_cursor();
+                    state.settings.set_preview_sync_cursor(value);
+                }
+                SettingKind::PreviewMermaid => {
+                    state.settings.toggle_preview_mermaid();
+                }
+                SettingKind::VimMode => {
+                    state.settings.toggle_vim_mode_enabled();
+                }
+                SettingKind::LatexProjectParser => {
+                    state.settings.toggle_latex_prefer_project_parser();
+                    state.refresh_outline();
+                }
+                SettingKind::AutoIndent => {
+                    state.settings.toggle_auto_indent();
+                }
+                SettingKind::AutocompleteEnabled => {
+                    let value = !state.settings.autocomplete_enabled();
+                    state.settings.set_autocomplete("enabled", value);
+                }
             }
             state.apply_settings();
             state.status = match kind {
@@ -5837,6 +6236,66 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 ),
                 SettingKind::WordWrap => on_off("A capo automatico", state.settings.word_wrap()),
                 SettingKind::Minimap => on_off("Minimappa", state.settings.show_minimap()),
+                SettingKind::UseTabs => on_off("Usa tabulazioni", state.settings.use_tabs()),
+                SettingKind::BackupOnSave => {
+                    on_off("Backup al salvataggio", state.settings.backup_on_save())
+                }
+                SettingKind::TrimTrailing => on_off(
+                    "Rimuovi spazi in coda al salvataggio",
+                    state.settings.trim_trailing_on_save(),
+                ),
+                SettingKind::AddNewlineEof => {
+                    on_off("Nuova riga a fine file", state.settings.add_newline_eof())
+                }
+                SettingKind::AutosaveOnFocusLoss => on_off(
+                    "Autosave alla perdita di focus",
+                    state.settings.autosave_on_focus_loss(),
+                ),
+                SettingKind::AutoreloadOnChange => on_off(
+                    "Ricarica file modificati su disco",
+                    state.settings.autoreload_on_change(),
+                ),
+                SettingKind::DeferSessionTabs => on_off(
+                    "Carica i tab di sessione all'attivazione",
+                    state.settings.defer_session_tabs(),
+                ),
+                SettingKind::AutobackupEnabled => {
+                    on_off("Autobackup periodico", state.settings.autobackup_enabled())
+                }
+                SettingKind::AutosaveToBackup => on_off(
+                    "Autosave nella directory di backup",
+                    state.settings.autosave_to_backup(),
+                ),
+                SettingKind::PanelAlways => on_off(
+                    "Pannello build sempre visibile",
+                    state.settings.panel_always(),
+                ),
+                SettingKind::TriggerOnSave => {
+                    on_off("Compila al salvataggio", state.settings.trigger_on_save())
+                }
+                SettingKind::UnifiedErrors => on_off(
+                    "Errori unificati LSP + Build",
+                    state.settings.unified_errors(),
+                ),
+                SettingKind::PreviewSyncCursor => on_off(
+                    "Sincronizzazione cursore ↔ anteprima",
+                    state.settings.preview_sync_cursor(),
+                ),
+                SettingKind::PreviewMermaid => on_off(
+                    "Rendering diagrammi Mermaid",
+                    state.settings.preview_mermaid(),
+                ),
+                SettingKind::VimMode => on_off("Modalità Vim", state.settings.vim_mode_enabled()),
+                SettingKind::LatexProjectParser => on_off(
+                    "Parser di progetto LaTeX (Function List)",
+                    state.settings.latex_prefer_project_parser(),
+                ),
+                SettingKind::AutoIndent => {
+                    on_off("Indentazione automatica", state.settings.auto_indent())
+                }
+                SettingKind::AutocompleteEnabled => {
+                    on_off("Autocompletamento", state.settings.autocomplete_enabled())
+                }
             };
         }
         Msg::ToggleLeftPanel => {
@@ -7302,6 +7761,11 @@ fn lsp_context(state: &State) -> Option<(LspServer, PathBuf, String, u64, u64)> 
 }
 
 fn start_lsp_completion(state: &mut State) -> Task<Msg> {
+    if !state.settings.autocomplete_enabled() || !state.settings.autocomplete_lsp() {
+        state.status =
+            "Completamento LSP disattivato nelle Preferenze (Autocompletamento)".to_string();
+        return Task::none();
+    }
     let Some((server, path, text, line, column)) = lsp_context(state) else {
         state.status = "Nessun server LSP per il documento".to_string();
         return Task::none();
@@ -7701,8 +8165,10 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
             return Task::none();
         };
         let _ = text;
-        state.panels.bottom_open = true;
-        state.panels.bottom_tab = 0;
+        if state.settings.panel_always() {
+            state.panels.bottom_open = true;
+            state.panels.bottom_tab = 0;
+        }
         state.build_running = true;
         state.build_profile_used = None;
         let cancel = process::CancelHandle::new();
@@ -8966,7 +9432,7 @@ fn build_view(state: &State) -> Element<'_, Msg> {
     };
     let buttons = row![
         action_button(BuildAction::Run, "Esegui (F5)", Msg::Activate(Action::Run)),
-        action_button(BuildAction::Compile, "Compila (F7)", Msg::BuildStart),
+        action_button(BuildAction::Compile, "Compila (F6)", Msg::BuildStart),
         action_button(
             BuildAction::Build,
             "Build & View",
@@ -9581,8 +10047,67 @@ const PAYPAL_URL: &str = "https://www.paypal.com/cgi-bin/webscr?cmd=_donations&b
 
 /// Ricarica il documento attivo quando il file cambia (follow file, tail -f),
 /// conservando il cursore dove possibile.
+/// Salva tutti i documenti modificati con percorso (autosave al focus loss).
+fn save_all_documents(state: &mut State) {
+    let tabs: Vec<TabId> = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .filter(|tab| tab.modified && tab.path.is_some())
+        .map(|tab| tab.id)
+        .collect();
+    for tab in &tabs {
+        state.save_tab(*tab);
+    }
+}
+
+/// Autobackup periodico (`file/autobackup_enabled`): copia i buffer
+/// modificati nella directory configurata (o accanto al file come
+/// `<nome>.autosave`) all'intervallo impostato.
+fn autobackup_tick(state: &mut State) {
+    if !state.settings.autobackup_enabled() {
+        return;
+    }
+    let interval = Duration::from_secs(
+        u64::try_from(state.settings.autobackup_interval_min()).unwrap_or(5) * 60,
+    );
+    let due = state
+        .last_autobackup
+        .is_none_or(|last| last.elapsed() >= interval);
+    if !due {
+        return;
+    }
+    state.last_autobackup = Some(Instant::now());
+    let dir_setting = state.settings.autobackup_dir();
+    let to_backup = state.settings.autosave_to_backup() || !dir_setting.is_empty();
+    let snapshot = state.model.snapshot();
+    for tab in snapshot.tabs.iter().filter(|tab| tab.modified) {
+        let (Some(path), Some(editor)) = (&tab.path, state.documents.get(&tab.id)) else {
+            continue;
+        };
+        let target = if to_backup && !dir_setting.is_empty() {
+            let dir = PathBuf::from(&dir_setting);
+            let _ = fs::create_dir_all(&dir);
+            let mut name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "documento".to_string());
+            name.push_str(".autosave");
+            dir.join(name)
+        } else {
+            let mut autosave = path.clone().into_os_string();
+            autosave.push(".autosave");
+            PathBuf::from(autosave)
+        };
+        let _ = fs::write(&target, editor.text());
+    }
+}
+
 fn follow_file_tick(state: &mut State) {
-    if !state.settings.follow_file() {
+    // `file/follow_file` e `file/autoreload_on_change` condividono il
+    // ricaricamento da disco (mai su buffer modificati, come upstream).
+    if !state.settings.follow_file() && !state.settings.autoreload_on_change() {
         return;
     }
     let Some(tab) = state.active() else {
@@ -9690,20 +10215,20 @@ fn manual_path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("OXIPAD_MANUAL") {
         candidates.push(PathBuf::from(path));
     }
-    candidates.push(PathBuf::from("docs/manuali/panoramica.md"));
+    candidates.push(PathBuf::from("docs/manuali/MANUAL_EN.md"));
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        candidates.push(dir.join("docs/manuali/panoramica.md"));
-        candidates.push(dir.join("../../docs/manuali/panoramica.md"));
+        candidates.push(dir.join("docs/manuali/MANUAL_EN.md"));
+        candidates.push(dir.join("../../docs/manuali/MANUAL_EN.md"));
     }
-    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/manuali/panoramica.md"));
+    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/manuali/MANUAL_EN.md"));
     candidates.into_iter().find(|path| path.is_file())
 }
 
 fn open_manual(state: &mut State) {
     let Some(path) = manual_path() else {
-        state.status = "Manuale non trovato: docs/manuali/panoramica.md".to_string();
+        state.status = "Manuale non trovato: docs/manuali/MANUAL_EN.md".to_string();
         return;
     };
     let events = state.model.apply(Command::OpenPaths(vec![path.clone()]));
@@ -11635,6 +12160,29 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             );
         }
         Action::ToolsOpenTerminal => {
+            let external = state.settings.terminal_cmd();
+            if !external.is_empty()
+                && let Some(dir) = active_path(state)
+                    .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+            {
+                let command = external.replace("{DIR}", &dir.display().to_string());
+                state.terminal_dir = Some(dir.clone());
+                state.status = format!("Terminale esterno: {command}");
+                return Task::perform(
+                    async move {
+                        let mut parts = command.split_whitespace();
+                        let program = parts.next().unwrap_or_default().to_string();
+                        let args: Vec<String> = parts.map(str::to_string).collect();
+                        std::process::Command::new(&program)
+                            .args(&args)
+                            .current_dir(&dir)
+                            .spawn()
+                            .map_err(|error| error.to_string())
+                            .map(|_| ())
+                    },
+                    Msg::ExternalTerminalDone,
+                );
+            }
             state.terminal_dir =
                 active_path(state).and_then(|path| path.parent().map(std::path::Path::to_path_buf));
             state.panels.bottom_open = true;
@@ -14333,7 +14881,7 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
 
     let panel = container(
-        column![
+        scrollable(column![
             row![
                 text("Impostazioni").size(20).color(c.text),
                 Space::new().width(Length::Fill),
@@ -14388,6 +14936,38 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
             ),
             settings_toggle_row(c, "Word wrap", settings.word_wrap(), SettingKind::WordWrap),
             settings_toggle_row(c, "Minimap", settings.show_minimap(), SettingKind::Minimap),
+            settings_toggle_row(
+                c,
+                "Usa tabulazioni (invece di spazi)",
+                settings.use_tabs(),
+                SettingKind::UseTabs
+            ),
+            settings_toggle_row(
+                c,
+                "Indentazione automatica",
+                settings.auto_indent(),
+                SettingKind::AutoIndent
+            ),
+            settings_toggle_row(
+                c,
+                "Abilita modalità Vim",
+                settings.vim_mode_enabled(),
+                SettingKind::VimMode
+            ),
+            settings_numeric_row(
+                c,
+                "Colonna guida (0 = spenta)",
+                settings.edge_column().to_string(),
+                Msg::SettingsEdgeColumn(-1),
+                Msg::SettingsEdgeColumn(1),
+            ),
+            settings_numeric_row(
+                c,
+                "Zona morta dattilografo (righe)",
+                settings.typewriter_deadzone().to_string(),
+                Msg::SettingsTypewriterDeadzone(-1),
+                Msg::SettingsTypewriterDeadzone(1),
+            ),
             settings_divider(c),
             text("Aspetto").size(12).color(c.text_dim),
             row![
@@ -14420,6 +15000,175 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 SettingKind::RestoreUnsaved
             ),
             settings_divider(c),
+            text("File").size(12).color(c.text_dim),
+            row![
+                text("Encoding predefinito")
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                text(settings.default_encoding()).size(12).color(c.text_dim),
+                settings_button(c, "Scegli…", Msg::SettingsEncodingChoose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            row![
+                text("Line ending predefinito")
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                text(settings.default_line_ending()).size(12).color(c.text_dim),
+                settings_button(c, "Scegli…", Msg::SettingsLineEndingChoose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_toggle_row(
+                c,
+                "Crea backup al salvataggio (.bak)",
+                settings.backup_on_save(),
+                SettingKind::BackupOnSave
+            ),
+            settings_toggle_row(
+                c,
+                "Rimuovi spazi in coda al salvataggio",
+                settings.trim_trailing_on_save(),
+                SettingKind::TrimTrailing
+            ),
+            settings_toggle_row(
+                c,
+                "Aggiungi nuova riga a fine file",
+                settings.add_newline_eof(),
+                SettingKind::AddNewlineEof
+            ),
+            settings_toggle_row(
+                c,
+                "Autosave alla perdita di focus",
+                settings.autosave_on_focus_loss(),
+                SettingKind::AutosaveOnFocusLoss
+            ),
+            settings_toggle_row(
+                c,
+                "Ricarica file modificati su disco",
+                settings.autoreload_on_change(),
+                SettingKind::AutoreloadOnChange
+            ),
+            settings_toggle_row(
+                c,
+                "Carica i documenti solo all'attivazione (sessione)",
+                settings.defer_session_tabs(),
+                SettingKind::DeferSessionTabs
+            ),
+            settings_numeric_row(
+                c,
+                "Differisci i tab sotto (MB, 0 = mai)",
+                settings.defer_tabs_threshold_mb().to_string(),
+                Msg::SettingsDeferThreshold(-1),
+                Msg::SettingsDeferThreshold(1),
+            ),
+            settings_numeric_row(
+                c,
+                "Numero massimo file recenti",
+                settings.recent_max().to_string(),
+                Msg::SettingsRecentMax(-5),
+                Msg::SettingsRecentMax(5),
+            ),
+            settings_toggle_row(
+                c,
+                "Autobackup periodico dei buffer modificati",
+                settings.autobackup_enabled(),
+                SettingKind::AutobackupEnabled
+            ),
+            settings_toggle_row(
+                c,
+                "Autosave nella directory di backup",
+                settings.autosave_to_backup(),
+                SettingKind::AutosaveToBackup
+            ),
+            settings_numeric_row(
+                c,
+                "Intervallo autobackup (minuti)",
+                settings.autobackup_interval_min().to_string(),
+                Msg::SettingsAutobackupInterval(-1),
+                Msg::SettingsAutobackupInterval(1),
+            ),
+            row![
+                text("Directory autobackup")
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                text(
+                    if settings.autobackup_dir().is_empty() {
+                        "accanto al file".to_string()
+                    } else {
+                        settings.autobackup_dir()
+                    }
+                )
+                .size(12)
+                .color(c.text_dim),
+                settings_button(c, "Modifica…", Msg::SettingsAutobackupDirPrompt),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            text("Autocompletamento").size(12).color(c.text_dim),
+            settings_toggle_row(
+                c,
+                "Abilita autocompletamento",
+                settings.autocomplete_enabled(),
+                SettingKind::AutocompleteEnabled
+            ),
+            row![
+                dynamic_button(
+                    c,
+                    &format!(
+                        "{} Parole da tutti i tab",
+                        if settings.autocomplete_flag("cross_tab") { "●" } else { "○" }
+                    ),
+                    Msg::SettingsAutocompleteToggle("cross_tab"),
+                ),
+                dynamic_button(
+                    c,
+                    &format!(
+                        "{} Snippet",
+                        if settings.autocomplete_flag("snippets") { "●" } else { "○" }
+                    ),
+                    Msg::SettingsAutocompleteToggle("snippets"),
+                ),
+                dynamic_button(
+                    c,
+                    &format!(
+                        "{} Dizionari API",
+                        if settings.autocomplete_flag("api_dict") { "●" } else { "○" }
+                    ),
+                    Msg::SettingsAutocompleteToggle("api_dict"),
+                ),
+                dynamic_button(
+                    c,
+                    &format!(
+                        "{} LSP",
+                        if settings.autocomplete_flag("lsp") { "●" } else { "○" }
+                    ),
+                    Msg::SettingsAutocompleteToggle("lsp"),
+                ),
+            ]
+            .spacing(8),
+            settings_numeric_row(
+                c,
+                "Attiva dopo (caratteri)",
+                settings.autocomplete_threshold().to_string(),
+                Msg::SettingsAutocompleteThreshold(-1),
+                Msg::SettingsAutocompleteThreshold(1),
+            ),
+            row![
+                text("Directory CWL (latex/cwl_directories)")
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                text(settings.cwl_directories().join("; ")).size(12).color(c.text_dim),
+                settings_button(c, "Modifica…", Msg::SettingsCwlPrompt),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
             text("Build").size(12).color(c.text_dim),
             settings_toggle_row(
                 c,
@@ -14433,6 +15182,56 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 settings.respect_magic_program(),
                 SettingKind::RespectMagicProgram
             ),
+            settings_toggle_row(
+                c,
+                "Tieni sempre visibile il pannello di output",
+                settings.panel_always(),
+                SettingKind::PanelAlways
+            ),
+            settings_toggle_row(
+                c,
+                "Compila automaticamente al salvataggio",
+                settings.trigger_on_save(),
+                SettingKind::TriggerOnSave
+            ),
+            settings_toggle_row(
+                c,
+                "Errori unificati (LSP + Build)",
+                settings.unified_errors(),
+                SettingKind::UnifiedErrors
+            ),
+            settings_numeric_row(
+                c,
+                "Timeout compilazione (s, 0 = mai)",
+                settings.build_timeout().to_string(),
+                Msg::SettingsTimeout(-30),
+                Msg::SettingsTimeout(30),
+            ),
+            settings_numeric_row(
+                c,
+                "Max righe output",
+                settings.build_output_max_lines().to_string(),
+                Msg::SettingsOutputMax(-1000),
+                Msg::SettingsOutputMax(1000),
+            ),
+            row![
+                text("Terminale esterno (build/terminal_cmd)")
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                text(
+                    if settings.terminal_cmd().is_empty() {
+                        "automatico (pannello interno)".to_string()
+                    } else {
+                        settings.terminal_cmd()
+                    }
+                )
+                .size(12)
+                .color(c.text_dim),
+                settings_button(c, "Modifica…", Msg::SettingsTerminalPrompt),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
             settings_numeric_row(
                 c,
                 "Ritardo anteprima (ms)",
@@ -14440,6 +15239,34 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 Msg::SettingsPreviewDelay(-100),
                 Msg::SettingsPreviewDelay(100),
             ),
+            settings_toggle_row(
+                c,
+                "Sincronizzazione cursore ↔ anteprima",
+                settings.preview_sync_cursor(),
+                SettingKind::PreviewSyncCursor
+            ),
+            settings_toggle_row(
+                c,
+                "Rendering diagrammi Mermaid",
+                settings.preview_mermaid(),
+                SettingKind::PreviewMermaid
+            ),
+            row![
+                text("Visualizzatore PDF esterno")
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                text(
+                    settings
+                        .preview_external_viewer()
+                        .unwrap_or_else(|| "predefinito".to_string())
+                )
+                .size(12)
+                .color(c.text_dim),
+                settings_button(c, "Modifica…", Msg::SettingsExternalViewerPrompt),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
             settings_divider(c),
             text("LanguageTool").size(12).color(c.text_dim),
             settings_toggle_row(
@@ -14474,6 +15301,12 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                         Msg::FunctionListToggleKind((*kind).to_string()),
                     ))
                 }),
+            settings_toggle_row(
+                c,
+                "Parser di progetto per LaTeX multi-file",
+                settings.latex_prefer_project_parser(),
+                SettingKind::LatexProjectParser
+            ),
             settings_divider(c),
             text("Lingua").size(12).color(c.text_dim),
             row![
@@ -14503,9 +15336,11 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
             .spacing(8)
             .align_y(iced::Alignment::Center),
         ]
-        .spacing(12),
+        .spacing(12))
+        .height(Length::Fill),
     )
     .width(Length::Fixed(640.0))
+    .height(Length::FillPortion(1))
     .padding(Padding::from(24))
     .style(move |_| container::Style {
         background: Some(Background::Color(c.panel_alt)),
@@ -15426,11 +16261,7 @@ fn dispatch_shortcut(
         return Some(run_action(state, Action::ClearMarks));
     }
     let menus = state.menus();
-    // F6 resta un alias storico di Compila (F7).
-    let action = menu::action_for(&menus, &pressed).or_else(|| {
-        (pressed.key == "f6" && !pressed.ctrl && !pressed.shift && !pressed.alt)
-            .then_some(Action::Build)
-    })?;
+    let action = menu::action_for(&menus, &pressed)?;
     if action.editor_native() || (action.needs_editor_focus() && !state.editor_keyboard) {
         return None;
     }

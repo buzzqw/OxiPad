@@ -263,6 +263,10 @@ pub struct Editor {
     /// `file/default_line_ending` di NotePadPQ).
     default_eol: Option<&'static str>,
     typewriter_mode: bool,
+    /// Riga guida verticale visiva (`editor/edge_column`); 0 = spenta.
+    edge_column: usize,
+    /// Zona morta typewriter in righe (`editor/typewriter_deadzone`).
+    typewriter_deadzone: usize,
     show_git_gutter: bool,
     show_git_blame: bool,
     git_marks: GitMarks,
@@ -331,6 +335,8 @@ impl Editor {
             marks: Vec::new(),
             default_eol: None,
             typewriter_mode: false,
+            edge_column: 0,
+            typewriter_deadzone: 0,
             show_git_gutter: true,
             show_git_blame: false,
             git_marks: GitMarks::default(),
@@ -697,6 +703,24 @@ impl Editor {
 
     pub fn typewriter_mode(&self) -> bool {
         self.typewriter_mode
+    }
+
+    pub fn set_edge_column(&mut self, column: usize) {
+        self.edge_column = column.min(300);
+    }
+
+    #[must_use]
+    pub fn edge_column(&self) -> usize {
+        self.edge_column
+    }
+
+    pub fn set_typewriter_deadzone(&mut self, lines: usize) {
+        self.typewriter_deadzone = lines.min(20);
+    }
+
+    #[must_use]
+    pub fn typewriter_deadzone(&self) -> usize {
+        self.typewriter_deadzone
     }
 
     pub fn set_show_git_gutter(&mut self, show: bool) {
@@ -2081,8 +2105,16 @@ impl Editor {
             self.top_line = (visual + 1).saturating_sub(rows as u64) as usize;
         }
         if self.typewriter_mode {
-            let centered = visual.saturating_sub(rows as u64 / 2);
-            self.top_line = centered.min(self.max_top_line() as u64) as usize;
+            // Zona morta: entro ±deadzone righe dal centro la vista non
+            // si muove; oltre, il cursore torna al centro.
+            let half = rows as u64 / 2;
+            let low = half.saturating_sub(self.typewriter_deadzone as u64);
+            let high = half + self.typewriter_deadzone as u64;
+            let offset = visual.saturating_sub(self.top_line as u64);
+            if offset < low || offset > high {
+                let centered = visual.saturating_sub(half);
+                self.top_line = centered.min(self.max_top_line() as u64) as usize;
+            }
         }
         let column = self.display_column(line, head);
         if column < self.left_column {

@@ -46,10 +46,20 @@
       secret stored with 0600 permissions.
 - [ ] Declarative plugin panels (widgets, not pixels).
 
-### 3. Autocomplete / CWL runtime
+### 3. Autocomplete / editor leftovers
 
-- [ ] Load user CWL directories from settings into completion
-      candidates; gate LSP completion by `autocomplete/*` settings.
+- [x] Preferences dialog parity: every upstream tab/control is present
+      (`preferences_controls_match_notepadpq` audit); submenu/shortcut
+      structural audit (`submenu_structure_matches_notepadpq`): Restore
+      As Reload item, Search shortcuts reassigned to upstream mapping,
+      Alt+Up/Down errors, F6 Compile, task/TOC/plain-mode shortcuts.
+- [ ] Local (non-LSP) completion engine consuming
+      `autocomplete/threshold|cross_tab|snippets|api_dict` and the CWL
+      directories (loaded/validated on save; LSP completion is gated
+      by `enabled`/`lsp` today).
+- [ ] Vim engine behind `editor/vim_mode_enabled`; editor tiling
+      drag&drop behind `view/tiling_*`; Mermaid renderer behind
+      `preview/mermaid`; per-language Function List presets.
 
 ### 4. Preview leftovers
 

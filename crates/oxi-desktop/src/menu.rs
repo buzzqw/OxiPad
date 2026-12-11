@@ -1424,7 +1424,8 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
         .item("Apri file recente…", Action::RestoreRecentPick, "");
     let restore = {
         let mut b = Builder::new();
-        b.sub("File recenti", restore_recent.build());
+        b.item("Ricarica dal disco", Action::Reload, "Ctrl+Shift+R")
+            .sub("File recenti", restore_recent.build());
         b.build()
     };
 
@@ -1632,13 +1633,13 @@ fn edit_menu(ctx: &Context) -> Vec<Entry> {
         writable,
         "Sposta riga su",
         Action::Lines(LineOp::MoveUp),
-        "Alt+Up",
+        "",
     )
     .when(
         writable,
         "Sposta riga giù",
         Action::Lines(LineOp::MoveDown),
-        "Alt+Down",
+        "",
     )
     .when(
         writable,
@@ -1845,7 +1846,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
         },
         Entry::Sep,
         Entry::Note(line_scope.to_string()),
-        case("MAIUSCOLO", Case::Upper, "Ctrl+Shift+U"),
+        case("MAIUSCOLO", Case::Upper, ""),
         case("minuscolo", Case::Lower, "Ctrl+Alt+Shift+U"),
         case("Iniziali Maiuscole", Case::Title, ""),
         case("iNVERTI mAIUSCOLE", Case::Invert, "Ctrl+Alt+U"),
@@ -1911,7 +1912,7 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
     b.push(
         "Trova…",
         Action::Find,
-        "Ctrl+F",
+        "Ctrl+Shift+F",
         None,
         doc,
         Some("Search\x1fFind..."),
@@ -1944,19 +1945,15 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
     .icon(
         "Cerca nei file…",
         Action::FindInFiles,
-        "Ctrl+Shift+F",
+        "Ctrl+Alt+F",
         "Search\x1fFind  Replace in Directory...",
     )
-    .item(
-        "Sostituisci nei file…",
-        Action::ReplaceInFiles,
-        "Ctrl+Shift+H",
-    )
+    .item("Sostituisci nei file…", Action::ReplaceInFiles, "")
     .when(
         doc,
         "Cerca nei documenti aperti…",
         Action::FindOpenDocuments,
-        "",
+        "Ctrl+Shift+H",
     )
     .sep()
     .push(
@@ -2119,7 +2116,7 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
     .check(
         "Barra di ricerca rapida",
         Action::ToggleQuickSearch,
-        "",
+        "Ctrl+F",
         ctx.quick_search,
     )
     .check(
@@ -2225,7 +2222,7 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
     .check(
         "Testo semplice (senza sintassi)",
         Action::TogglePlainTextMode,
-        "",
+        "Ctrl+Alt+N",
         ctx.mode == HighlightMode::Plain,
     )
     .when(
@@ -2346,7 +2343,7 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
     let mut languages_menu = Builder::new();
     languages_menu
         .when(doc, "Automatico", Action::SetLanguageAuto, "")
-        .when(doc, "Successivo", Action::NextLanguage, "Ctrl+Alt+L")
+        .when(doc, "Successivo", Action::NextLanguage, "")
         .sep();
     for (index, mode) in languages().into_iter().enumerate() {
         if index == 4 {
@@ -2524,13 +2521,13 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
         .when(doc, "Obiettivo di scrittura…", Action::WritingGoal, "")
         .sep()
         .when(doc, "Clona documento", Action::CloneDocument, "")
-        .when(doc, "Attività (Markdown)", Action::ToggleTask, "")
+        .when(doc, "Attività (Markdown)", Action::ToggleTask, "Ctrl+Alt+L")
         .sep()
         .when(
             doc,
             "Inserisci/aggiorna indice Markdown",
             Action::MarkdownToc,
-            "",
+            "Ctrl+Shift+U",
         )
         .when(
             doc,
@@ -3155,7 +3152,7 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
     let latex = ctx.mode == HighlightMode::Latex;
     let mut b = Builder::new();
     b.when(doc, "Esegui", Action::Run, "F5")
-        .when(doc, "Compila", Action::Build, "F7")
+        .when(doc, "Compila", Action::Build, "F6")
         .when(doc, "Compila e mostra", Action::BuildAndView, "")
         .when(ctx.build_running, "Interrompi build", Action::StopBuild, "")
         .when(doc, "Profili di compilazione…", Action::BuildProfiles, "F8")
@@ -3165,13 +3162,13 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
             doc && ctx.build_diagnostics > 0,
             "Errore successivo",
             Action::NextError,
-            "",
+            "Alt+Down",
         )
         .when(
             doc && ctx.build_diagnostics > 0,
             "Errore precedente",
             Action::PreviousError,
-            "",
+            "Alt+Up",
         )
         .sep()
         .check(

@@ -60,8 +60,13 @@ machine with TeX Live before releasing.
   `/dev/null` for builds; the terminal panel runs one-shot commands
   in the document folder). A persistent PTY shell with interactive
   stdin is planned.
-- Autocomplete/CWL-directory and Function-List preset settings are
-  schema-only where noted in `docs/todo.md`; the interface language
+- Preferences-to-upstream parity is audited
+  (`preferences_controls_match_notepadpq`,
+  `submenu_structure_matches_notepadpq`), with documented exclusions:
+  no local completion engine yet (LSP completion gated by
+  `autocomplete/enabled|lsp`; CWL directories are loaded/validated),
+  no Vim engine, tiling drag&drop, Mermaid renderer, or per-language
+  Function List presets behind their settings. The interface language
   localizes menus and tooltips (the rest of the UI remains Italian).
 - GitHub Actions are disabled until 2026-12-31 (CI minutes exhausted
   on maintainer request).

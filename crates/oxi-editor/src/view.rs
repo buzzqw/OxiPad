@@ -490,6 +490,21 @@ impl canvas::Program<Message> for Program<'_> {
             ..Text::default()
         };
         let column_x = |column: u64| text_x + column.saturating_sub(left) as f32 * cell_w;
+        // Riga guida verticale (`editor/edge_column`), se attiva e visibile.
+        let edge = editor.edge_column();
+        if edge > 0 && !editor.word_wrap() {
+            let edge_x = column_x(edge as u64);
+            if edge_x >= text_x && edge_x < bounds.width {
+                frame.fill_rectangle(
+                    Point::new(edge_x, 0.0),
+                    Size::new(1.0, bounds.height),
+                    Color {
+                        a: 0.5,
+                        ..palette.gutter_text
+                    },
+                );
+            }
+        }
         let git_color = |kind: GitMarkKind| match kind {
             GitMarkKind::Added => palette.git_added,
             GitMarkKind::Modified => palette.git_modified,
