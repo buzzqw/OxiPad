@@ -83,7 +83,7 @@ fn bottom_height() -> u16 {
     180
 }
 fn right_width() -> u16 {
-    420
+    480
 }
 /// Percentuale del primo pannello nella vista divisa (50% = metà esatta).
 fn split_ratio() -> u16 {

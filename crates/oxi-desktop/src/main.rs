@@ -676,9 +676,12 @@ enum Msg {
     TerminalCtrl(char),
     PdfRendered(TabId, PdfRender),
     PdfPage(i32),
+    PdfPageInput(String),
+    PdfPageSubmit,
     /// Prima pagina visibile nello scroll continuo (richiede le
     /// pagine della finestra attorno ad essa).
     PdfVisiblePage(usize),
+    PdfWindowTick(u64),
     PdfZoom(f32),
     PdfFitWidth,
     PdfFitPage,
@@ -1230,6 +1233,12 @@ struct State {
     spreadsheet_selection: Option<(usize, usize)>,
     spreadsheet_cell: String,
     pdf_previews: HashMap<TabId, PdfPreview>,
+    /// Bozza del box pagina PDF (editabile, Enter = vai a pagina).
+    pdf_page_text: String,
+    /// Generazione del debounce render-finestra (scroll continuo).
+    pdf_window_generation: u64,
+    /// Tab con un rendering PDF in volo (anti-spawn multipli).
+    pdf_pending: HashSet<TabId>,
     pdf_views: HashMap<TabId, (usize, f32)>,
     search_query: String,
     search_filter: String,
@@ -2191,6 +2200,9 @@ impl State {
             spreadsheet_selection: None,
             spreadsheet_cell: String::new(),
             pdf_previews: HashMap::new(),
+            pdf_pending: HashSet::new(),
+            pdf_window_generation: 0,
+            pdf_page_text: "1".to_string(),
             pdf_views: HashMap::new(),
             search_query: String::new(),
             search_filter: "*.py;*.txt;*.md;*.tex".to_string(),
@@ -5158,7 +5170,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     // movimento, hover, tick orologio, scroll/resize) non li toccano:
     // senza questo gate, passare il mouse sulla menubar ricostruiva
     // le ~600 voci (con letture FS dei profili) a ogni evento -> CPU 100%.
-    if !matches!(
+    let flood_msg = matches!(
         msg,
         Msg::Pointer(_)
             | Msg::PointerRelease
@@ -5170,11 +5182,20 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             | Msg::ToolLeave(_)
             | Msg::MenuScroll { .. }
             | Msg::WindowResized(_)
-    ) {
+    );
+    if !flood_msg {
         state.menus_generation = state.menus_generation.wrapping_add(1);
     }
     let task = update_inner(state, msg);
     state.reconcile_split();
+    // Anteprima PDF: se il pannello è aperto su un .tex con PDF già
+    // su disco (o appena compilato), renderizza subito senza
+    // aspettare build/comandi — una volta per stamp/zoom grazie a
+    // cache + pending. Esclusi i flood mouse/tick come sopra.
+    if state.panels.right_open && !state.focus_mode && !flood_msg {
+        let preview_task = request_pdf_preview(state);
+        return Task::batch([task, preview_task]);
+    }
     task
 }
 
@@ -7889,71 +7910,84 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
         }
-        Msg::PdfRendered(tab, result) => match result {
-            Ok((rendered, stamp, page, pages, zoom, page_size)) => {
-                let crop_requested = if state.settings.preview_crop_enabled() {
-                    state.settings.preview_crop_margins()
-                } else {
-                    (0.0, 0.0, 0.0, 0.0)
-                };
-                let continuous = state.settings.preview_continuous();
-                let mut preview = match state.pdf_previews.get(&tab) {
-                    Some(p)
-                        if p.stamp == stamp
-                            && p.zoom == zoom
-                            && p.crop_requested == crop_requested
-                            && p.continuous == continuous
-                            && p.pages == pages =>
-                    {
-                        state.pdf_previews.remove(&tab).expect("preview presente")
+        Msg::PdfRendered(tab, result) => {
+            state.pdf_pending.remove(&tab);
+            match result {
+                Ok((rendered, stamp, page, pages, zoom, page_size)) => {
+                    let crop_requested = if state.settings.preview_crop_enabled() {
+                        state.settings.preview_crop_margins()
+                    } else {
+                        (0.0, 0.0, 0.0, 0.0)
+                    };
+                    let continuous = state.settings.preview_continuous();
+                    let mut preview = match state.pdf_previews.get(&tab) {
+                        Some(p)
+                            if p.stamp == stamp
+                                && p.zoom == zoom
+                                && p.crop_requested == crop_requested
+                                && p.continuous == continuous
+                                && p.pages == pages =>
+                        {
+                            state.pdf_previews.remove(&tab).expect("preview presente")
+                        }
+                        _ => PdfPreview {
+                            stamp,
+                            page,
+                            pages,
+                            zoom,
+                            handles: vec![None; pages],
+                            page_size,
+                            sync_marker: None,
+                            continuous,
+                            crop: (0.0, 0.0, 0.0, 0.0),
+                            crop_requested,
+                            crops: vec![(0.0, 0.0, 0.0, 0.0); pages],
+                            links: vec![Vec::new(); pages],
+                        },
+                    };
+                    preview.stamp = stamp;
+                    // Ancora = pagina correntemente desiderata:
+                    // `pdf_views` la aggiornano rotella, pulsanti e
+                    // SyncTeX; un render partito per un'ancora vecchia
+                    // non deve trascinarla (avanti o indietro).
+                    let anchored = state
+                        .pdf_views
+                        .get(&tab)
+                        .map_or_else(|| preview.page.max(page), |(p, _)| *p)
+                        .min(pages.saturating_sub(1));
+                    preview.page = anchored;
+                    preview.pages = pages;
+                    preview.zoom = zoom;
+                    preview.page_size = page_size;
+                    preview.continuous = continuous;
+                    preview.crop_requested = crop_requested;
+                    for (index, handle, crop, links) in rendered {
+                        if index < pages {
+                            preview.handles[index] = Some(handle);
+                            preview.crops[index] = crop;
+                            preview.links[index] = links;
+                        }
                     }
-                    _ => PdfPreview {
-                        stamp,
-                        page,
-                        pages,
-                        zoom,
-                        handles: vec![None; pages],
-                        page_size,
-                        sync_marker: None,
-                        continuous,
-                        crop: (0.0, 0.0, 0.0, 0.0),
-                        crop_requested,
-                        crops: vec![(0.0, 0.0, 0.0, 0.0); pages],
-                        links: vec![Vec::new(); pages],
-                    },
-                };
-                preview.stamp = stamp;
-                preview.page = page;
-                preview.pages = pages;
-                preview.zoom = zoom;
-                preview.page_size = page_size;
-                preview.continuous = continuous;
-                preview.crop_requested = crop_requested;
-                for (index, handle, crop, links) in rendered {
-                    if index < pages {
-                        preview.handles[index] = Some(handle);
-                        preview.crops[index] = crop;
-                        preview.links[index] = links;
+                    // Come upstream (`release_pixmap` fuori viewport):
+                    // oltre +/-8 pagine dall'ancora gli handle si buttano.
+                    for (index, slot) in preview.handles.iter_mut().enumerate() {
+                        if index.abs_diff(anchored) > 8 {
+                            *slot = None;
+                        }
                     }
+                    preview.crop = preview
+                        .crops
+                        .get(anchored)
+                        .copied()
+                        .unwrap_or((0.0, 0.0, 0.0, 0.0));
+                    state.pdf_previews.insert(tab, preview);
+                    state.pdf_views.insert(tab, (anchored, zoom));
+                    state.pdf_page_text = (anchored + 1).to_string();
+                    state.status = format!("Anteprima PDF: pagina {} di {pages}", anchored + 1);
                 }
-                // Come upstream (`release_pixmap` fuori viewport):
-                // oltre +/-8 pagine dall'ancora gli handle si buttano.
-                for (index, slot) in preview.handles.iter_mut().enumerate() {
-                    if index.abs_diff(page) > 8 {
-                        *slot = None;
-                    }
-                }
-                preview.crop = preview
-                    .crops
-                    .get(page)
-                    .copied()
-                    .unwrap_or((0.0, 0.0, 0.0, 0.0));
-                state.pdf_previews.insert(tab, preview);
-                state.pdf_views.insert(tab, (page, zoom));
-                state.status = format!("Anteprima PDF: pagina {} di {pages}", page + 1);
+                Err(error) => state.status = format!("Anteprima PDF: {error}"),
             }
-            Err(error) => state.status = format!("Anteprima PDF: {error}"),
-        },
+        }
         Msg::PdfPage(delta) => {
             let Some(tab) = state.active() else {
                 return Task::none();
@@ -7971,6 +8005,34 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 None => request,
             };
         }
+        Msg::PdfPageInput(value) => {
+            state.pdf_page_text = value;
+        }
+        Msg::PdfPageSubmit => {
+            if let Some(page) = state
+                .pdf_page_text
+                .trim()
+                .trim_end_matches('/')
+                .parse::<usize>()
+                .ok()
+                .filter(|page| *page >= 1)
+            {
+                let target = page - 1;
+                if let Some(tab) = state.active() {
+                    let zoom = state
+                        .pdf_views
+                        .get(&tab)
+                        .map_or(oxi_pdf::DEFAULT_SCALE, |(_, zoom)| *zoom);
+                    state.pdf_views.insert(tab, (target, zoom));
+                    state.pdf_page_text = page.to_string();
+                    let request = request_pdf_preview(state);
+                    return match pdf_page_scroll_task(state, tab, target) {
+                        Some(scroll) => Task::batch([request, scroll]),
+                        None => request,
+                    };
+                }
+            }
+        }
         Msg::PdfVisiblePage(first) => {
             let Some(tab) = state.active() else {
                 return Task::none();
@@ -7987,10 +8049,22 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return Task::none();
             }
             state.pdf_views.insert(tab, (first, zoom));
+            state.pdf_page_text = (first + 1).to_string();
             if let Some(preview) = state.pdf_previews.get_mut(&tab) {
                 preview.page = first;
             }
-            return request_pdf_preview(state);
+            // Debounce: scroll veloce = un solo render a fine burst,
+            // non uno per tacca di rotella (ogni render = pagine hayro).
+            state.pdf_window_generation = state.pdf_window_generation.wrapping_add(1);
+            let generation = state.pdf_window_generation;
+            return Task::perform(tokio::time::sleep(Duration::from_millis(120)), move |()| {
+                Msg::PdfWindowTick(generation)
+            });
+        }
+        Msg::PdfWindowTick(generation) => {
+            if generation == state.pdf_window_generation {
+                return request_pdf_preview(state);
+            }
         }
         Msg::PdfClick(page, x, y) => return sync_tex_click(state, page, x, y),
         Msg::PdfToggleLinks => {
@@ -8206,6 +8280,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 let (_, zoom) = state.pdf_views.get(&tab).copied().unwrap_or((0, 1.5));
                 let page = hit.page.saturating_sub(1);
                 state.pdf_views.insert(tab, (page, zoom));
+                state.pdf_page_text = (page + 1).to_string();
                 state.panels.right_open = true;
                 state.status = format!("SyncTeX: pagina {}", hit.page);
                 let request = request_pdf_preview(state);
@@ -9220,6 +9295,13 @@ fn pdf_window_indices(page: usize, continuous: bool, pages: usize) -> Vec<usize>
     }
 }
 
+/// Cache dell'ultima `PdfDocument` parsata (chiave: percorso+stamp):
+/// le finestre successive dell'anteprima non rileggono né riparsano
+/// il PDF (su file grandi erano secondi a ogni movimento di scroll).
+type PdfDocCacheEntry = (PathBuf, (u64, u64, u64), Arc<oxi_pdf::PdfDocument>);
+
+static PDF_DOC_CACHE: std::sync::Mutex<Option<PdfDocCacheEntry>> = std::sync::Mutex::new(None);
+
 fn request_pdf_preview(state: &mut State) -> Task<Msg> {
     let Some(tab) = state.active() else {
         return Task::none();
@@ -9235,6 +9317,7 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
         .get(&tab)
         .copied()
         .unwrap_or((0, oxi_pdf::DEFAULT_SCALE));
+    let display_w = (preview_panel_width(state) - 28.0).max(120.0);
     let continuous = state.settings.preview_continuous();
     let crop_enabled = state.settings.preview_crop_enabled();
     let show_links_flag = state.settings.preview_links_highlight();
@@ -9269,40 +9352,59 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
             return Task::none();
         }
     }
+    if state.pdf_pending.contains(&tab) {
+        return Task::none();
+    }
+    state.pdf_pending.insert(tab);
     state.status = "Rendering anteprima PDF...".to_string();
     Task::perform(
         async move {
-            let bytes = fs::read(&pdf).map_err(|error| error.to_string())?;
-            // Una sola apertura: niente re-parse per pagina.
-            let doc = oxi_pdf::PdfDocument::open(bytes).map_err(|e| e.to_string())?;
+            // Documento parsato in cache tra le finestre (re-parse a
+            // ogni scroll era la voce dominante su PDF grandi).
+            let doc = {
+                let mut slot = PDF_DOC_CACHE
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                match slot.take() {
+                    Some((cached_path, cached_stamp, cached))
+                        if cached_path == pdf && cached_stamp == stamp =>
+                    {
+                        *slot = Some((pdf.clone(), stamp, Arc::clone(&cached)));
+                        cached
+                    }
+                    _ => {
+                        let bytes = fs::read(&pdf).map_err(|error| error.to_string())?;
+                        let opened =
+                            Arc::new(oxi_pdf::PdfDocument::open(bytes).map_err(|e| e.to_string())?);
+                        *slot = Some((pdf.clone(), stamp, Arc::clone(&opened)));
+                        opened
+                    }
+                }
+            };
             let pages = doc.page_count();
             if pages == 0 {
                 return Err("il PDF non contiene pagine".to_string());
             }
             let page = wanted_page.min(pages - 1);
             let page_size = doc.page_dimensions(page).map_err(|e| e.to_string())?;
+            // Raster alla risoluzione di schermo effettiva: le pagine
+            // si mostrano sempre a larghezza pannello (Fill), quindi
+            // renderizzare oltre il fit si paga a ogni frame nel
+            // ridimensionamento del rasterizer software (~1s/frame
+            // su documenti grandi). Fit con margine x1.25.
+            let fit_zoom = display_w / page_size.0.max(1.0) * 1.25;
+            let eff_zoom = zoom.min(fit_zoom).max(0.1);
             let indices: Vec<usize> = pdf_window_indices(page, continuous, pages)
                 .into_iter()
                 .filter(|index| !have.contains(index))
                 .collect();
-            let mut rendered = Vec::with_capacity(indices.len());
-            for index in indices {
-                let eff = if crop != (0.0, 0.0, 0.0, 0.0) {
-                    crop
-                } else if crop_enabled {
-                    doc.autocrop_margins(index)
-                        .ok()
-                        .flatten()
-                        .unwrap_or((0.0, 0.0, 0.0, 0.0))
-                } else {
-                    (0.0, 0.0, 0.0, 0.0)
-                };
-                let png = if eff != (0.0, 0.0, 0.0, 0.0) {
-                    doc.render_page_png_cropped(index, zoom, eff)
-                } else {
-                    doc.render_page_png(index, zoom)
-                }
+            // Una cache hayro per tutta la finestra (font/immagini
+            // condivisi decodificati una volta sola).
+            let window = doc
+                .render_window(&indices, eff_zoom, crop, crop_enabled)
                 .map_err(|error| error.to_string())?;
+            let mut rendered = Vec::with_capacity(window.len());
+            for (index, png, eff) in window {
                 let links = if show_links_flag {
                     doc.page_links(index).unwrap_or_default()
                 } else {
@@ -12358,7 +12460,10 @@ fn preview_button<'a>(
     message: Msg,
     tip: Option<String>,
 ) -> Element<'a, Msg> {
-    let button = setting_button(label, message);
+    let button = iced::widget::button(text(label).size(11).color(c.text))
+        .on_press(message)
+        .padding(Padding::from([3.0, 6.0]))
+        .style(chrome_button_style(c, 4.0));
     match tip {
         Some(tip) => iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
             button,
@@ -12367,7 +12472,29 @@ fn preview_button<'a>(
         )
         .delay(std::time::Duration::from_millis(500))
         .into(),
-        None => button,
+        None => button.into(),
+    }
+}
+
+fn preview_button_dyn<'a>(
+    c: Chrome,
+    label: &str,
+    message: Msg,
+    tip: Option<String>,
+) -> Element<'a, Msg> {
+    let button = iced::widget::button(text(label.to_string()).size(11).color(c.text))
+        .on_press(message)
+        .padding(Padding::from([3.0, 5.0]))
+        .style(chrome_button_style(c, 4.0));
+    match tip {
+        Some(tip) => iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
+            button,
+            menu_view::tooltip_box(&tip, c.panel_alt, c.border, c.text),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .delay(std::time::Duration::from_millis(500))
+        .into(),
+        None => button.into(),
     }
 }
 
@@ -12405,6 +12532,11 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                     .padding(Padding::from(8)),
             )
             .id(MD_PREVIEW_ID)
+            .direction(iced::widget::scrollable::Direction::Vertical(
+                iced::widget::scrollable::Scrollbar::new()
+                    .width(12.0)
+                    .scroller_width(10.0),
+            ))
             .height(Length::Fill)
             .width(Length::Fill)
             .into();
@@ -12433,6 +12565,11 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
         }
         return scrollable(container(blocks).padding(Padding::from(8)))
             .id(MD_PREVIEW_ID)
+            .direction(iced::widget::scrollable::Direction::Vertical(
+                iced::widget::scrollable::Scrollbar::new()
+                    .width(12.0)
+                    .scroller_width(10.0),
+            ))
             .height(Length::Fill)
             .width(Length::Fill)
             .into();
@@ -12457,12 +12594,21 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                     ),
                     preview_button(
                         c,
-                        "⛏",
+                        "▶",
                         Msg::PreviewCompile,
                         tip("oxipad.tooltip.preview_compile")
                     ),
                     preview_button(c, "◀", Msg::PdfPage(-1), tip("tooltip.preview_prev")),
-                    text(format!("pagina {} di {}", preview.page + 1, preview.pages)).size(10),
+                    text_input("", &state.pdf_page_text)
+                        .style(qt_line_edit_style(c))
+                        .on_input(Msg::PdfPageInput)
+                        .on_submit(Msg::PdfPageSubmit)
+                        .padding(Padding::from([2.0, 4.0]))
+                        .size(11.0)
+                        .width(Length::Fixed(46.0)),
+                    text(format!("/ {}", preview.pages))
+                        .size(11)
+                        .color(c.text_dim),
                     preview_button(c, "▶", Msg::PdfPage(1), tip("tooltip.preview_next")),
                     preview_button(c, "−", Msg::PdfZoom(-0.25), tip("tooltip.preview_zoom_out")),
                     dynamic_button(
@@ -12477,41 +12623,42 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                         Msg::PdfZoomReset,
                         tip("tooltip.preview_zoom_reset")
                     ),
+                    preview_button(c, "↔", Msg::PdfFitWidth, tip("tooltip.preview_fit_width")),
+                    preview_button(c, "⛶", Msg::PdfFitPage, tip("tooltip.preview_fit_page")),
+                    preview_button(
+                        c,
+                        "↗",
+                        Msg::PdfOpenExternal,
+                        tip("tooltip.preview_open_external")
+                    ),
                 ]
-                .spacing(4)
-                .padding(Padding::from([2.0, 8.0])),
+                .spacing(3)
+                .padding(Padding::from([3.0, 6.0]))
+                .align_y(iced::Alignment::Center),
                 row![
-                    preview_button(
-                        c,
-                        "Adatta larghezza",
-                        Msg::PdfFitWidth,
-                        tip("tooltip.preview_fit_width")
-                    ),
-                    preview_button(
-                        c,
-                        "Adatta pagina",
-                        Msg::PdfFitPage,
-                        tip("tooltip.preview_fit_page")
-                    ),
-                    dynamic_button(
+                    preview_button_dyn(
                         c,
                         &on_off(state.settings.preview_crop_enabled(), "Taglio"),
                         Msg::PdfToggleCrop,
+                        None
                     ),
-                    dynamic_button(
+                    preview_button_dyn(
                         c,
                         &on_off(state.settings.preview_continuous(), "Continuo"),
                         Msg::PdfToggleContinuous,
+                        None
                     ),
-                    dynamic_button(
+                    preview_button_dyn(
                         c,
                         &on_off(state.settings.preview_sync_cursor(), "Sync"),
                         Msg::PdfToggleSync,
+                        None
                     ),
-                    dynamic_button(
+                    preview_button_dyn(
                         c,
                         &on_off(state.settings.preview_sync_highlight(), "Evidenzia"),
                         Msg::PdfToggleSyncHighlight,
+                        None
                     ),
                     preview_button(
                         c,
@@ -12531,17 +12678,13 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                         Msg::PdfToggleLinks,
                         tip("tooltip.preview_links_toggle"),
                     ),
-                    preview_button(
-                        c,
-                        "Esterno ↗",
-                        Msg::PdfOpenExternal,
-                        tip("tooltip.preview_open_external")
-                    ),
                 ]
-                .spacing(4)
-                .padding(Padding::from([0.0, 8.0])),
+                .spacing(3)
+                .padding(Padding::from([0.0, 6.0]))
+                .align_y(iced::Alignment::Center),
             ]
-            .spacing(4);
+            .spacing(3);
+
             if state.settings.preview_crop_enabled() {
                 let margins = state.settings.preview_crop_margins();
                 let values = [margins.0, margins.1, margins.2, margins.3];
@@ -12600,8 +12743,26 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                     / preview.page_size.0.max(1.0))
                 .max(80.0);
                 let total_pages = preview.pages;
+                // Solo la finestra attorno alla pagina ancora come
+                // elementi veri; il resto e' spazio (geometria totale
+                // invariata): una colonna da centinaia di pagine
+                // rendeva lo scroll a rotella lentissimo (layout
+                // completo a ogni evento).
+                let first = preview
+                    .page
+                    .saturating_sub(2)
+                    .min(total_pages.saturating_sub(1));
+                let last = (preview.page + 3).min(total_pages).max(first + 1);
                 let mut pages = column![].spacing(8).padding(Padding::from(8));
-                for (index, slot) in preview.handles.iter().enumerate() {
+                if first > 0 {
+                    pages = pages.push(
+                        Space::new()
+                            .width(Length::Fill)
+                            .height(Length::Fixed(first as f32 * (page_h + 8.0))),
+                    );
+                }
+                for (index, slot) in preview.handles[first..last].iter().enumerate() {
+                    let index = first + index;
                     match slot {
                         Some(handle) => {
                             let img = image(handle.clone())
@@ -12634,8 +12795,20 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                         }
                     }
                 }
+                if last < total_pages {
+                    pages = pages.push(
+                        Space::new()
+                            .width(Length::Fill)
+                            .height(Length::Fixed((total_pages - last) as f32 * (page_h + 8.0))),
+                    );
+                }
                 scrollable(pages)
                     .id(PDF_PREVIEW_ID)
+                    .direction(iced::widget::scrollable::Direction::Vertical(
+                        iced::widget::scrollable::Scrollbar::new()
+                            .width(12.0)
+                            .scroller_width(10.0),
+                    ))
                     .on_scroll(move |viewport| {
                         let offset = viewport.absolute_offset().y;
                         let first = ((offset - 8.0).max(0.0) / (page_h + 8.0)).floor() as usize;
@@ -12659,7 +12832,14 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                         .width(Length::Fill)
                         .height(Length::Fill);
                         stack![
-                            scrollable(img).height(Length::Fill).width(Length::Fill),
+                            scrollable(img)
+                                .direction(iced::widget::scrollable::Direction::Vertical(
+                                    iced::widget::scrollable::Scrollbar::new()
+                                        .width(12.0)
+                                        .scroller_width(10.0),
+                                ))
+                                .height(Length::Fill)
+                                .width(Length::Fill),
                             overlay,
                         ]
                         .height(Length::Fill)
@@ -16943,23 +17123,22 @@ fn latex_completion_blocked(before_caret: &str) -> bool {
             // \begin{verbatim} / \end{verbatim} (confronto senza allocazioni).
             for (word, is_begin) in [(b"begin" as &[u8], true), (b"end" as &[u8], false)] {
                 let prefix_len = word.len() + 2;
-                if bytes.len() - i >= prefix_len + 1 && bytes[i + 1..].starts_with(word) {
+                if bytes.len() - i > prefix_len && bytes[i + 1..].starts_with(word) {
                     let name_at = i + 1 + word.len();
-                    if bytes[name_at] == b'{' {
-                        if let Some(close_rel) =
+                    if bytes[name_at] == b'{'
+                        && let Some(close_rel) =
                             bytes[name_at + 1..].iter().position(|&c| c == b'}')
-                        {
-                            let name = &bytes[name_at + 1..name_at + 1 + close_rel];
-                            if VERBATIM_ENVS.contains(&name) {
-                                if is_begin {
-                                    verbatim_depth += 1;
-                                } else {
-                                    verbatim_depth = verbatim_depth.saturating_sub(1);
-                                }
-                                i = name_at + 1 + close_rel + 1;
-                                backslashes = 0;
-                                break;
+                    {
+                        let name = &bytes[name_at + 1..name_at + 1 + close_rel];
+                        if VERBATIM_ENVS.contains(&name) {
+                            if is_begin {
+                                verbatim_depth += 1;
+                            } else {
+                                verbatim_depth = verbatim_depth.saturating_sub(1);
                             }
+                            i = name_at + 1 + close_rel + 1;
+                            backslashes = 0;
+                            break;
                         }
                     }
                 }
@@ -20596,11 +20775,22 @@ impl canvas::Program<Msg> for ScrollbarProgram {
 
     fn mouse_interaction(
         &self,
-        _grab: &Self::State,
-        _bounds: Rectangle,
-        _cursor: iced::mouse::Cursor,
+        grab: &Self::State,
+        bounds: Rectangle,
+        cursor: iced::mouse::Cursor,
     ) -> iced::mouse::Interaction {
-        iced::mouse::Interaction::default()
+        if grab.is_some() {
+            return iced::mouse::Interaction::Grabbing;
+        }
+        let (y, size) = self.thumb(bounds.height);
+        let over_thumb = cursor
+            .position_in(bounds)
+            .is_some_and(|p| p.y >= y && p.y <= y + size);
+        if over_thumb {
+            iced::mouse::Interaction::Grab
+        } else {
+            iced::mouse::Interaction::Pointer
+        }
     }
 }
 
@@ -20631,7 +20821,7 @@ fn scrollbar_view_for(editor: &Editor, dark: bool, panel: Option<usize>) -> Elem
         thumb_active,
         panel,
     })
-    .width(Length::Fixed(14.0))
+    .width(Length::Fixed(16.0))
     .height(Length::Fill)
     .into()
 }
@@ -20715,21 +20905,33 @@ impl canvas::Program<Msg> for PdfClickProgram {
         bounds: Rectangle,
         _cursor: iced::mouse::Cursor,
     ) -> Vec<Geometry> {
+        // Niente da disegnare: nessun Frame (allocazione+blit di un
+        // pixmap a pagina intera per pagina, a ogni frame, era il
+        // collo principale della preview continua a CPU 100%).
+        if self.links.is_empty() && self.marker.is_none() {
+            return Vec::new();
+        }
         let mut frame = Frame::new(renderer, bounds.size());
-        for hit in &self.links {
-            let top_left = Point::new(hit.x0 * bounds.width, hit.y0 * bounds.height);
-            let size = Size::new(
-                ((hit.x1 - hit.x0) * bounds.width).max(2.0),
-                ((hit.y1 - hit.y0) * bounds.height).max(2.0),
-            );
-            frame.fill_rectangle(
-                top_left,
-                size,
+        if !self.links.is_empty() {
+            // Un solo path per tutti i rettangoli: prima un fill+stroke
+            // per link (centinaia per pagina-indice) costava ~0.7s/frame.
+            let path = canvas::Path::new(|builder| {
+                for hit in &self.links {
+                    builder.rectangle(
+                        Point::new(hit.x0 * bounds.width, hit.y0 * bounds.height),
+                        Size::new(
+                            ((hit.x1 - hit.x0) * bounds.width).max(2.0),
+                            ((hit.y1 - hit.y0) * bounds.height).max(2.0),
+                        ),
+                    );
+                }
+            });
+            frame.fill(
+                &path,
                 Color::from_rgba(30.0 / 255.0, 120.0 / 255.0, 1.0, 0.16),
             );
-            frame.stroke_rectangle(
-                top_left,
-                size,
+            frame.stroke(
+                &path,
                 canvas::Stroke::default().with_color(Color::from_rgba(
                     30.0 / 255.0,
                     120.0 / 255.0,

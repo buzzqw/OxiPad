@@ -15,6 +15,12 @@ pub const MAX_SIDE: f32 = 4096.0;
 /// Scala predefinita per l'anteprima.
 pub const DEFAULT_SCALE: f32 = 1.5;
 
+/// Margini di ritaglio in punti PDF (alto, basso, sinistra, destra).
+pub type CropMargins = (f32, f32, f32, f32);
+
+/// Pagina renderizzata di una finestra: (indice, png, margini applicati).
+pub type RenderedPage = (usize, Vec<u8>, CropMargins);
+
 #[derive(Debug)]
 pub enum PdfError {
     Parse(String),
@@ -107,9 +113,26 @@ impl PdfDocument {
         Ok(page.render_dimensions())
     }
 
-    /// Rasterizza una pagina (0-based) in PNG; la scala è limitata
-    /// come in [`render_page_png`].
-    pub fn render_page_png(&self, page_index: usize, scale: f32) -> Result<Vec<u8>, PdfError> {
+    /// Rasterizza una pagina in immagine (nessun round-trip PNG:
+    /// il pixmap hayro diventa `DynamicImage` direttamente).
+    fn render_page_image(
+        &self,
+        page_index: usize,
+        scale: f32,
+    ) -> Result<image::DynamicImage, PdfError> {
+        let cache = RenderCache::new();
+        self.render_page_image_with(page_index, scale, &cache)
+    }
+
+    /// Come [`Self::render_page_image`] con cache hayro del caller:
+    /// font/immagini condivisi tra pagine si decodificano una volta
+    /// (su documenti grandi era la voce dominante del render-finestra).
+    fn render_page_image_with<'a>(
+        &'a self,
+        page_index: usize,
+        scale: f32,
+        cache: &RenderCache<'a>,
+    ) -> Result<image::DynamicImage, PdfError> {
         let Some(page) = self.pdf.pages().get(page_index) else {
             return Err(PdfError::Empty);
         };
@@ -119,12 +142,9 @@ impl PdfDocument {
             .min(MAX_SIDE / width.max(1.0))
             .min(MAX_SIDE / height.max(1.0));
         let scale = requested.min(limit).max(0.1);
-        // Cache locale per chiamata: il suo lifetime è invariante su
-        // quello dei dati della pagina in `self.pdf`.
-        let cache = RenderCache::new();
         let pixmap = render(
             page,
-            &cache,
+            cache,
             &InterpreterSettings::default(),
             &RenderSettings::default(),
             &PixmapSettings {
@@ -133,27 +153,38 @@ impl PdfDocument {
                 bg_color: WHITE,
             },
         );
-        pixmap
-            .into_png()
-            .map_err(|error| PdfError::Render(format!("{error:?}")))
+        let (w, h) = (pixmap.width() as u32, pixmap.height() as u32);
+        // Pixmap premoltiplicato su fondo WHITE opaco: alfa 255 ovunque
+        // in pratica; se mai trasparisse, de-premoltiplica per correttezza.
+        let data = pixmap.data_as_u8_slice().to_vec();
+        if data.as_chunks::<4>().0.iter().any(|p| p[3] != 255)
+            && let Some(img) = image::RgbaImage::from_raw(w, h, data.clone())
+        {
+            let mut img = img;
+            for px in img.pixels_mut() {
+                let a = px[3].max(1) as u32;
+                if a < 255 {
+                    px[0] = ((px[0] as u32 * 255) / a).min(255) as u8;
+                    px[1] = ((px[1] as u32 * 255) / a).min(255) as u8;
+                    px[2] = ((px[2] as u32 * 255) / a).min(255) as u8;
+                }
+            }
+            return Ok(image::DynamicImage::ImageRgba8(img));
+        }
+        Ok(image::DynamicImage::ImageRgba8(
+            image::RgbaImage::from_raw(w, h, data).ok_or(PdfError::Empty)?,
+        ))
     }
 
-    /// Come [`PdfDocument::render_page_png`], con ritaglio margini
-    /// (punti PDF: alto, basso, sinistra, destra) sul render.
-    pub fn render_page_png_cropped(
-        &self,
-        page_index: usize,
-        scale: f32,
+    /// Ritaglia `img` dei margini (punti PDF: alto, basso, sinistra,
+    /// destra) rispetto alle dimensioni pagina.
+    fn crop_image(
+        img: &image::DynamicImage,
+        page_w: f32,
+        page_h: f32,
         crop: (f32, f32, f32, f32),
-    ) -> Result<Vec<u8>, PdfError> {
+    ) -> Result<image::DynamicImage, PdfError> {
         let (top, bottom, left, right) = crop;
-        if top <= 0.0 && bottom <= 0.0 && left <= 0.0 && right <= 0.0 {
-            return self.render_page_png(page_index, scale);
-        }
-        let (page_w, page_h) = self.page_dimensions(page_index)?;
-        let png = self.render_page_png(page_index, scale)?;
-        let img =
-            image::load_from_memory(&png).map_err(|error| PdfError::Render(error.to_string()))?;
         let (image_w, image_h) = (img.width(), img.height());
         let x0 = (left / page_w.max(1.0) * image_w as f32)
             .round()
@@ -170,11 +201,108 @@ impl PdfDocument {
         if x1 <= x0 || y1 <= y0 {
             return Err(PdfError::Empty);
         }
-        let cropped = image::imageops::crop_imm(&img, x0, y0, x1 - x0, y1 - y0).to_image();
-        let mut out = Vec::new();
-        cropped
-            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-            .map_err(|error| PdfError::Render(error.to_string()))?;
+        Ok(image::DynamicImage::ImageRgba8(
+            image::imageops::crop_imm(img, x0, y0, x1 - x0, y1 - y0).to_image(),
+        ))
+    }
+
+    /// Auto-crop sullo stesso bitmap: margini dai pixel non bianchi
+    /// (padding 15 pt). Ritorna (immagine ritagliata, margini applicati);
+    /// pagina vuota o ritaglio degenere = immagine intera, margini 0.
+    fn autocrop_image(
+        img: &image::DynamicImage,
+        page_w: f32,
+        page_h: f32,
+    ) -> (image::DynamicImage, (f32, f32, f32, f32)) {
+        let Some((x0, y0, x1, y1)) = content_bounds_image(img) else {
+            return (img.clone(), (0.0, 0.0, 0.0, 0.0));
+        };
+        let image_wf = img.width() as f32;
+        let image_hf = img.height() as f32;
+        let scale_x = page_w / image_wf.max(1.0);
+        let scale_y = page_h / image_hf.max(1.0);
+        let padding = 15.0f32;
+        let left = (x0 as f32 * scale_x - padding).max(0.0).min(page_w);
+        let top = (y0 as f32 * scale_y - padding).max(0.0).min(page_h);
+        let right = (page_w - x1 as f32 * scale_x - padding)
+            .max(0.0)
+            .min(page_w);
+        let bottom = (page_h - y1 as f32 * scale_y - padding)
+            .max(0.0)
+            .min(page_h);
+        let eff = (top, bottom, left, right);
+        match Self::crop_image(img, page_w, page_h, eff) {
+            Ok(cropped) => (cropped, eff),
+            Err(_) => (img.clone(), (0.0, 0.0, 0.0, 0.0)),
+        }
+    }
+
+    /// Rasterizza una pagina (0-based) in PNG; la scala è limitata
+    /// come in [`render_page_png`].
+    pub fn render_page_png(&self, page_index: usize, scale: f32) -> Result<Vec<u8>, PdfError> {
+        let img = self.render_page_image(page_index, scale)?;
+        encode_png(&img)
+    }
+
+    /// Come [`PdfDocument::render_page_png`], con ritaglio margini
+    /// (punti PDF: alto, basso, sinistra, destra) sul render.
+    pub fn render_page_png_cropped(
+        &self,
+        page_index: usize,
+        scale: f32,
+        crop: (f32, f32, f32, f32),
+    ) -> Result<Vec<u8>, PdfError> {
+        if crop == (0.0, 0.0, 0.0, 0.0) {
+            return self.render_page_png(page_index, scale);
+        }
+        let (page_w, page_h) = self.page_dimensions(page_index)?;
+        let img = self.render_page_image(page_index, scale)?;
+        let cropped = Self::crop_image(&img, page_w, page_h, crop)?;
+        encode_png(&cropped)
+    }
+
+    /// Auto-crop in un solo render: rasterizza a `scale`, ricava i
+    /// margini di contenuto dal bitmap stesso (niente seconda
+    /// rasterizzazione a 1.0 come in `autocrop_margins` libera) e
+    /// ritaglia dallo stesso bitmap. Ritorna (png, margini applicati).
+    /// Un solo encode PNG finale (prima: encode+decode+encode).
+    pub fn render_page_png_autocropped(
+        &self,
+        page_index: usize,
+        scale: f32,
+    ) -> Result<(Vec<u8>, CropMargins), PdfError> {
+        let (page_w, page_h) = self.page_dimensions(page_index)?;
+        let img = self.render_page_image(page_index, scale)?;
+        let (cropped, eff) = Self::autocrop_image(&img, page_w, page_h);
+        Ok((encode_png(&cropped)?, eff))
+    }
+
+    /// Renderizza una finestra di pagine con UNA cache hayro condivisa
+    /// (font/immagini decodificati una volta sola per tutta la finestra).
+    /// `crop` fisso (se non nullo) vince su `autocrop`.
+    /// Ritorna (indice, png, margini applicati) per pagina, in ordine.
+    pub fn render_window(
+        &self,
+        indices: &[usize],
+        scale: f32,
+        crop: (f32, f32, f32, f32),
+        autocrop: bool,
+    ) -> Result<Vec<RenderedPage>, PdfError> {
+        let cache = RenderCache::new();
+        let mut out = Vec::with_capacity(indices.len());
+        for &index in indices {
+            let img = self.render_page_image_with(index, scale, &cache)?;
+            let (img, eff) = if crop != (0.0, 0.0, 0.0, 0.0) {
+                let (page_w, page_h) = self.page_dimensions(index)?;
+                (Self::crop_image(&img, page_w, page_h, crop)?, crop)
+            } else if autocrop {
+                let (page_w, page_h) = self.page_dimensions(index)?;
+                Self::autocrop_image(&img, page_w, page_h)
+            } else {
+                (img, (0.0, 0.0, 0.0, 0.0))
+            };
+            out.push((index, encode_png(&img)?, eff));
+        }
         Ok(out)
     }
 
@@ -193,12 +321,10 @@ impl PdfDocument {
         page_index: usize,
     ) -> Result<Option<(f32, f32, f32, f32)>, PdfError> {
         let (page_w, page_h) = self.page_dimensions(page_index)?;
-        let png = self.render_page_png(page_index, 1.0)?;
-        let Some((x0, y0, x1, y1)) = content_bounds_png(&png) else {
+        let img = self.render_page_image(page_index, 1.0)?;
+        let Some((x0, y0, x1, y1)) = content_bounds_image(&img) else {
             return Ok(None);
         };
-        let img =
-            image::load_from_memory(&png).map_err(|error| PdfError::Render(error.to_string()))?;
         let (image_w, image_h) = (img.width() as f32, img.height() as f32);
         let scale_x = page_w / image_w.max(1.0);
         let scale_y = page_h / image_h.max(1.0);
@@ -656,6 +782,36 @@ fn page_links_in_doc(doc: &lopdf::Document, page_index: usize) -> Result<Vec<Pdf
         });
     }
     Ok(links)
+}
+
+/// Encode PNG in un passaggio (usato ovunque al posto di
+/// encode+decode+encode sui percorsi di preview).
+fn encode_png(img: &image::DynamicImage) -> Result<Vec<u8>, PdfError> {
+    let mut out = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .map_err(|error| PdfError::Render(error.to_string()))?;
+    Ok(out)
+}
+
+/// Come [`content_bounds_png`] ma sul bitmap grezzo (niente decode).
+/// Scansione sui chunk RGBA: divisioni solo per i pixel di contenuto.
+fn content_bounds_image(img: &image::DynamicImage) -> Option<(u32, u32, u32, u32)> {
+    let rgba = img.as_rgba8()?;
+    let width = rgba.width();
+    let raw = rgba.as_raw();
+    let mut bounds: Option<(u32, u32, u32, u32)> = None;
+    for (index, pixel) in raw.as_chunks::<4>().0.iter().enumerate() {
+        if pixel[0] < 248 || pixel[1] < 248 || pixel[2] < 248 {
+            let x = (index as u32) % width;
+            let y = (index as u32) / width;
+            let entry = bounds.get_or_insert((x, y, x + 1, y + 1));
+            entry.0 = entry.0.min(x);
+            entry.1 = entry.1.min(y);
+            entry.2 = entry.2.max(x + 1);
+            entry.3 = entry.3.max(y + 1);
+        }
+    }
+    bounds
 }
 
 /// Bounding box (pixel, `[x0, y0, x1, y1]` inclusivo-esclusivo) dei pixel
