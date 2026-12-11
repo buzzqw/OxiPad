@@ -393,6 +393,11 @@ pub enum Message {
     Drag { line: u64, column: u64 },
     /// Rotella, in righe (positivo = verso il basso).
     Scroll { lines: f32 },
+    /// Zoom carattere (Ctrl+rotella): delta in punti font, segno =
+    /// direzione (positivo ingrandisce). Il desktop lo instrada sulla
+    /// sua logica globale/per-pannello; in standalone lo applica
+    /// direttamente alle metriche.
+    Zoom(i32),
     /// Clic sul margine di piegatura della riga `line` (0-based): piega o
     /// espande la regione che vi inizia.
     ToggleFold { line: u64 },
@@ -1644,6 +1649,17 @@ impl Editor {
                 true
             }
             Message::Scroll { lines } => self.scroll(lines),
+            Message::Zoom(delta) => {
+                // Stesse proporzioni di settings::apply_metrics.
+                let size = (self.metrics.font_size + delta as f32).clamp(6.0, 96.0);
+                if (size - self.metrics.font_size).abs() < f32::EPSILON {
+                    return false;
+                }
+                self.metrics.font_size = size;
+                self.metrics.row_height = (size * 1.3).max(12.0);
+                self.metrics.char_width = size * 0.6;
+                true
+            }
             Message::ToggleFold { line } => self.toggle_fold(line as usize),
             Message::Key(input) => {
                 if !self.keyboard_enabled {
@@ -2355,6 +2371,13 @@ impl Editor {
                 self.top_line = centered.min(self.max_top_line() as u64) as usize;
             }
         }
+        // In wrap non esiste scroll orizzontale: la colonna assoluta
+        // di una riga lunga farebbe scattare left_column e il disegno
+        // delle righe visuali partirebbe dalla colonna sbagliata.
+        if self.word_wrap {
+            self.left_column = 0;
+            return;
+        }
         let column = self.display_column(line, head);
         if column < self.left_column {
             self.left_column = column;
@@ -2624,15 +2647,18 @@ impl Editor {
     /// Riga e colonna assolute sotto il punto `(x, y)` relativo al widget.
     pub fn cell_at(&self, x: f32, y: f32) -> (u64, u64) {
         let visual = (self.top_line as f32 + (y / self.metrics.row_height).floor()).max(0.0) as u64;
-        let line = if self.word_wrap {
-            self.line_at_visual_row(visual).0
+        let (line, offset_in_line) = if self.word_wrap {
+            let (line, row) = self.line_at_visual_row(visual);
+            // In wrap la x è relativa alla riga visuale: la colonna
+            // assoluta parte da visual_row_start, non da left_column.
+            (line, self.visual_row_start(line, row))
         } else {
-            visual
+            (visual, self.left_column as u64)
         };
         let column = ((x - self.text_origin_x()) / self.metrics.char_width)
             .round()
             .max(0.0);
-        (line, self.left_column as u64 + column as u64)
+        (line, offset_in_line + column as u64)
     }
 
     /// Testo visibile della riga dalla colonna `left` per `columns` celle:

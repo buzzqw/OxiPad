@@ -1,8 +1,11 @@
 //! Resa della menubar e dei menu a tendina, navigazione da tastiera.
 //!
-//! Aspetto ripreso da NotePadPQ (Qt, stile Fusion): barra piatta e compatta,
-//! voce aperta su fondo blu pieno, tendina ad angoli vivi attaccata alla
-//! barra, righe evidenziate da bordo a bordo. Layout di una voce:
+//! Aspetto ripreso da NotePadPQ (Qt, stile Fusion) per la barra, con
+//! tendine in stile elevazione (come i menu contestuali di Zed):
+//! superficie rialzata con bordo, angoli arrotondati, ombra finta
+//! sfalsata (con tiny-skia `Shadow` scurisce il riquadro), righe con
+//! evidenziazione inset arrotondata, scorciatoie in grigio attenuato e
+//! spunta in colore accent. Layout di una voce:
 //! `[casella/icona] etichetta ........ scorciatoia [▸]`; la colonna di
 //! sinistra è sempre riservata, come in Qt, così le etichette sono allineate.
 //! Le larghezze vengono dal contenuto; i sottomenu si aprono a destra o, se
@@ -76,7 +79,7 @@ fn columns(items: &[Entry]) -> Columns {
             Entry::Sep => {}
         }
     }
-    let mut width = GLYPH_COL + label_w + ROW_PAD_RIGHT + 2.0 * MENU_PAD + 2.0;
+    let mut width = GLYPH_COL + label_w + ROW_PAD_RIGHT + 2.0 * MENU_PAD + 10.0;
     if shortcut_w > 0.0 {
         width += shortcut_w + 32.0;
     }
@@ -229,7 +232,7 @@ pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
 
 /// Box del tooltip: sfondo pieno e bordo (il testo nudo iced si
 /// sovrappone illeggibile alle voci sotto il cursore).
-fn tooltip_box(tip: &str, bg: Color, border: Color, fg: Color) -> Element<'static, Msg> {
+pub(crate) fn tooltip_box(tip: &str, bg: Color, border: Color, fg: Color) -> Element<'static, Msg> {
     container(text(tip.to_string()).size(12).color(fg).width(Length::Fill))
         .width(Length::Fixed(320.0))
         .padding(6.0)
@@ -323,6 +326,11 @@ pub(crate) fn menu_overlay(state: &State) -> Element<'_, Msg> {
                 .height(Length::Fixed(height))
                 .style(move |_| container::Style {
                     background: Some(Background::Color(shadow)),
+                    border: Border {
+                        color: Color::TRANSPARENT,
+                        width: 0.0,
+                        radius: 8.0.into(),
+                    },
                     ..Default::default()
                 })
                 .into(),
@@ -395,7 +403,7 @@ fn menu_column<'a>(
                     )
                     .height(Length::Fixed(SEP_H))
                     .center_y(Length::Fixed(SEP_H))
-                    .padding(Padding::from([0.0, 4.0])),
+                    .padding(Padding::from([0.0, 8.0])),
                 );
             }
             Entry::Note(label) => {
@@ -427,13 +435,13 @@ fn menu_column<'a>(
     };
     container(body)
         .width(Length::Fixed(cols.width))
-        .padding(Padding::from([MENU_PAD, 0.0]))
+        .padding(Padding::from([MENU_PAD, 4.0]))
         .style(move |_| container::Style {
             background: Some(Background::Color(p.surface)),
             border: Border {
                 color: p.border,
                 width: 1.0,
-                radius: 0.0.into(),
+                radius: 8.0.into(),
             },
             ..Default::default()
         })
@@ -450,7 +458,13 @@ fn check_box<'a>(checked: bool, radio: bool, p: Palette, enabled: bool) -> Eleme
     };
     let size = if radio { 8.0 } else { 11.0 };
     let radius = if radio { 7.0 } else { 2.0 };
-    let color = if enabled { p.text } else { p.dim };
+    let color = if checked && enabled {
+        p.highlight
+    } else if enabled {
+        p.text
+    } else {
+        p.dim
+    };
     container(text(mark).size(size).color(color))
         .width(Length::Fixed(14.0))
         .height(Length::Fixed(14.0))
@@ -530,7 +544,7 @@ fn menu_row<'a>(
             container(
                 text(shortcut)
                     .size(SHORTCUT_SIZE)
-                    .color(if enabled { fg } else { p.dim })
+                    .color(secondary)
                     .wrapping(iced::widget::text::Wrapping::None),
             )
             .padding(Padding::default().left(32.0)),
@@ -554,6 +568,11 @@ fn menu_row<'a>(
         .padding(Padding::default().right(ROW_PAD_RIGHT))
         .style(move |_| container::Style {
             background: background.map(Background::Color),
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 4.0.into(),
+            },
             ..Default::default()
         });
     let area = mouse_area(row_box).on_enter(Msg::HoverItem {

@@ -437,6 +437,27 @@ pub fn collect_included_files(root_file: &Path, max_depth: usize) -> Vec<PathBuf
     result
 }
 
+fn fontspec_package() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"\\(?:usepackage|RequirePackage)(?:\s*\[[^\]]*\])?\s*\{[^}]*\bfontspec\b[^}]*\}",
+        )
+        .expect("constant regex is valid")
+    })
+}
+
+/// True se il preambolo carica `fontspec`: pdfLaTeX si rifiuta con un
+/// errore fatale, serve XeLaTeX/LuaLaTeX. Scansione limitata ai primi
+/// 64 KiB (il preambolo sta in testa al documento).
+pub fn document_needs_unicode_engine(content: &str) -> bool {
+    let mut end = content.len().min(65_536);
+    while !content.is_char_boundary(end) {
+        end -= 1;
+    }
+    fontspec_package().is_match(&content[..end])
+}
+
 /// `% !TeX program = ...` / `% !TeX TS-program = ...`, normalized.
 pub fn detect_latex_program(content: Option<&str>) -> Option<String> {
     let content = content?;
@@ -556,6 +577,16 @@ mod tests {
             detect_spellcheck_language(Some("% !TEX spellcheck = en-GB\n")),
             Some("en".to_string())
         );
+        assert!(document_needs_unicode_engine(
+            "\\usepackage{fontspec}\n\\setmainfont{Atkinson}\n"
+        ));
+        assert!(document_needs_unicode_engine(
+            "\\usepackage[no-math]{fontspec,unicode-math}\n"
+        ));
+        assert!(!document_needs_unicode_engine(
+            "\\usepackage{geometry}\n% richiede fontspec più sotto\n"
+        ));
+        assert!(!document_needs_unicode_engine("\\documentclass{article}\n"));
     }
 
     #[test]

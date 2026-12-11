@@ -536,6 +536,10 @@ enum Msg {
     OutlineGoto(PathBuf, u64),
     BuildStart,
     BuildDone(Result<ProcessOutput, String>),
+    /// Copia diagnostici + output di compilazione negli appunti
+    /// (il widget `text` non ha selezione: è l'unico modo di
+    /// prelevare il testo dell'errore dal pannello Build).
+    CopyBuildLog,
     BuildStream(BuildEvent),
     TerminalStream(BuildEvent),
     // Gestore «Profili di compilazione…».
@@ -1297,6 +1301,18 @@ fn resolve_document_profile(
             program = fs::read_to_string(&root)
                 .ok()
                 .and_then(|source| oxi_latex_project::detect_latex_program(Some(&source)));
+        }
+        // Senza magic comment: un preambolo con fontspec compilerebbe
+        // solo con XeLaTeX/LuaLaTeX (pdfLaTeX: errore fatale). Vale
+        // anche per il file radice quando il documento attivo è incluso.
+        if program.is_none()
+            && (oxi_latex_project::document_needs_unicode_engine(text)
+                || (root != path
+                    && fs::read_to_string(&root).is_ok_and(|source| {
+                        oxi_latex_project::document_needs_unicode_engine(&source)
+                    })))
+        {
+            program = Some("xelatex".to_string());
         }
         if let Some(program) = program
             && let Some(magic) = store.profile_for_program(&program, &project)
@@ -5817,6 +5833,21 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 open_editor_context_menu(state, None, x, y);
                 return Task::none();
             }
+            // Ctrl+rotella: stessa logica di ZoomIn/ZoomOut (globale o
+            // per pannello in split), non le metriche standalone.
+            if let EditorMsg::Zoom(delta) = action {
+                for _ in 0..delta.unsigned_abs() {
+                    let _ = run_action(
+                        state,
+                        if delta > 0 {
+                            Action::ZoomIn
+                        } else {
+                            Action::ZoomOut
+                        },
+                    );
+                }
+                return Task::none();
+            }
             if matches!(action, EditorMsg::Click { .. } | EditorMsg::Drag { .. }) {
                 state.set_editor_keyboard(true);
                 state.completion_open = false;
@@ -7302,6 +7333,29 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::BuildStart => return start_build(state),
+        Msg::CopyBuildLog => {
+            // Stessa formattazione delle righe diagnostico del pannello.
+            let mut text = String::new();
+            for diagnostic in &state.build_diagnostics {
+                text.push_str(&format!(
+                    "{}:{}:{}  {}\n",
+                    diagnostic.file.as_deref().unwrap_or("log"),
+                    diagnostic.line.unwrap_or(1),
+                    diagnostic.column.unwrap_or(1),
+                    diagnostic.message
+                ));
+            }
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&state.build_output);
+            if text.is_empty() {
+                state.status = "Log vuoto: niente da copiare".to_string();
+            } else {
+                state.status = "Log di compilazione copiato negli appunti".to_string();
+                return iced::clipboard::write(text);
+            }
+        }
         Msg::ProfilesClose => {
             state.profiles_ui = None;
             state.set_editor_keyboard(true);
@@ -9849,7 +9903,7 @@ fn view(state: &State) -> Element<'_, Msg> {
 }
 
 /// Splitter verticale (9 px) con cursore di resize e tooltip.
-fn vertical_splitter<'a>(message: Msg, tooltip_text: String) -> Element<'a, Msg> {
+fn vertical_splitter<'a>(message: Msg, tooltip_text: String, c: Chrome) -> Element<'a, Msg> {
     let area: Element<'a, Msg> = mouse_area(
         container(Space::new().width(Length::Fixed(9.0)).height(Length::Fill)).style(|_| {
             container::Style {
@@ -9863,14 +9917,15 @@ fn vertical_splitter<'a>(message: Msg, tooltip_text: String) -> Element<'a, Msg>
     .into();
     iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
         area,
-        text(tooltip_text),
+        menu_view::tooltip_box(&tooltip_text, c.panel_alt, c.border, c.text),
         iced::widget::tooltip::Position::Bottom,
     )
+    .delay(std::time::Duration::from_millis(500))
     .into()
 }
 
 /// Splitter orizzontale (9 px) con cursore di resize e tooltip.
-fn horizontal_splitter<'a>(message: Msg, tooltip_text: String) -> Element<'a, Msg> {
+fn horizontal_splitter<'a>(message: Msg, tooltip_text: String, c: Chrome) -> Element<'a, Msg> {
     let area: Element<'a, Msg> = mouse_area(
         container(Space::new().width(Length::Fill).height(Length::Fixed(9.0))).style(|_| {
             container::Style {
@@ -9884,9 +9939,10 @@ fn horizontal_splitter<'a>(message: Msg, tooltip_text: String) -> Element<'a, Ms
     .into();
     iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
         area,
-        text(tooltip_text),
+        menu_view::tooltip_box(&tooltip_text, c.panel_alt, c.border, c.text),
         iced::widget::tooltip::Position::Top,
     )
+    .delay(std::time::Duration::from_millis(500))
     .into()
 }
 
@@ -9900,11 +9956,14 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     };
     let lang = i18n::effective_language(&state.settings);
     let tip = i18n::translate_key(&lang, "oxipad.tooltip.splitter_resize");
-    let splitter_left = vertical_splitter(Msg::StartResizeLeft, tip.clone());
-    let splitter_bottom = horizontal_splitter(Msg::StartResizeBottom, tip.clone());
-    let splitter_right = vertical_splitter(Msg::StartResizeRight, tip.clone());
-    let splitter_preview_left = vertical_splitter(Msg::StartResizePreviewLeft, tip.clone());
-    let splitter_preview_bottom = horizontal_splitter(Msg::StartResizePreviewBottom, tip);
+    let splitter_chrome = chrome(state);
+    let splitter_left = vertical_splitter(Msg::StartResizeLeft, tip.clone(), splitter_chrome);
+    let splitter_bottom = horizontal_splitter(Msg::StartResizeBottom, tip.clone(), splitter_chrome);
+    let splitter_right = vertical_splitter(Msg::StartResizeRight, tip.clone(), splitter_chrome);
+    let splitter_preview_left =
+        vertical_splitter(Msg::StartResizePreviewLeft, tip.clone(), splitter_chrome);
+    let splitter_preview_bottom =
+        horizontal_splitter(Msg::StartResizePreviewBottom, tip, splitter_chrome);
     let preview_pos = state.settings.preview_position();
     let main: Element<'_, Msg> = if state.panels.right_open && !state.focus_mode {
         match preview_pos.as_str() {
@@ -10267,6 +10326,7 @@ fn project_view(state: &State) -> Element<'_, Msg> {
 }
 
 fn outline_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
     let items = state
         .active()
         .and_then(|tab| state.outline_cache.get(&tab))
@@ -10275,16 +10335,19 @@ fn outline_view(state: &State) -> Element<'_, Msg> {
     let mut list = column![].spacing(0);
     for item in items {
         let indent = f32::from(item.level.saturating_sub(1)) * 10.0;
-        list = list.push(iced::widget::tooltip(
-            mouse_area(
-                container(text(item.name.clone()).size(12).width(Length::Fill))
-                    .padding(Padding::from([3.0, 8.0 + indent]))
-                    .width(Length::Fill),
+        list = list.push(
+            iced::widget::tooltip(
+                mouse_area(
+                    container(text(item.name.clone()).size(12).width(Length::Fill))
+                        .padding(Padding::from([3.0, 8.0 + indent]))
+                        .width(Length::Fill),
+                )
+                .on_press(Msg::OutlineGoto(item.file.clone(), item.line)),
+                menu_view::tooltip_box(&item.kind, c.panel_alt, c.border, c.text),
+                iced::widget::tooltip::Position::Bottom,
             )
-            .on_press(Msg::OutlineGoto(item.file.clone(), item.line)),
-            text(item.kind.clone()),
-            iced::widget::tooltip::Position::Bottom,
-        ));
+            .delay(std::time::Duration::from_millis(500)),
+        );
     }
     if items.is_empty() {
         list = list.push(
@@ -10710,6 +10773,7 @@ fn build_view(state: &State) -> Element<'_, Msg> {
             Msg::Activate(Action::BuildAndView)
         ),
         setting_button("Interrompi", Msg::Activate(Action::StopBuild)),
+        setting_button("Copia log", Msg::CopyBuildLog),
         setting_button("Profili…", Msg::Activate(Action::BuildProfiles)),
         setting_button("Pulisci ausiliari", Msg::Activate(Action::CleanAuxNow)),
         setting_button("LSP", Msg::LspStart),
@@ -10823,7 +10887,7 @@ fn terminal_view(state: &State) -> Element<'_, Msg> {
 
 /// Pulsante della barra anteprima con tooltip nella lingua attiva.
 fn preview_button<'a>(
-    _c: Chrome,
+    c: Chrome,
     label: &'static str,
     message: Msg,
     tip: Option<String>,
@@ -10832,7 +10896,7 @@ fn preview_button<'a>(
     match tip {
         Some(tip) => iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
             button,
-            text(tip),
+            menu_view::tooltip_box(&tip, c.panel_alt, c.border, c.text),
             iced::widget::tooltip::Position::Bottom,
         )
         .delay(std::time::Duration::from_millis(500))
@@ -13790,34 +13854,28 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::ToggleLeftPanel => return update(state, Msg::ToggleLeftPanel),
         Action::LeftPanel(index) => {
+            // Voce spuntata nel menu: il click deseleziona (nasconde la
+            // scheda), anche se non è quella attiva. Voce non spuntata:
+            // la mostra e la attiva. Almeno una scheda resta visibile.
             let visible = state.settings.visible_left_indices();
-            let is_visible = visible.contains(&index);
-            let is_active = state.panels.left_open && state.panels.left_tab == index;
-            if is_visible && is_active {
-                // Clic sulla scheda attiva nel menu: la nasconde
-                // (se resta almeno un'altra scheda visibile).
+            let label = ["File", "Struttura", "Plugin", "Cerca nei file", "Progetto"][index];
+            if visible.contains(&index) {
                 if visible.len() <= 1 {
                     state.status = "Almeno un pannello deve restare visibile".to_string();
                 } else {
                     state.settings.toggle_left_panel(index);
-                    if let Some(first) = state.settings.visible_left_indices().first() {
+                    if state.panels.left_tab == index
+                        && let Some(first) = state.settings.visible_left_indices().first()
+                    {
                         state.panels.left_tab = *first;
                     }
-                    state.status = format!(
-                        "Pannello nascosto: {}",
-                        ["File", "Struttura", "Plugin", "Cerca nei file", "Progetto"][index]
-                    );
+                    state.status = format!("Pannello nascosto: {label}");
                 }
             } else {
-                if !is_visible {
-                    state.settings.toggle_left_panel(index);
-                }
+                state.settings.toggle_left_panel(index);
                 state.panels.left_open = true;
                 state.panels.left_tab = index;
-                state.status = format!(
-                    "Pannello: {}",
-                    ["File", "Struttura", "Plugin", "Cerca nei file", "Progetto"][index]
-                );
+                state.status = format!("Pannello: {label}");
             }
         }
         Action::ToggleLeftPanelSide => {
@@ -16962,20 +17020,25 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
         "Editor",
         "Aspetto",
         "File",
-        "Autocompletamento",
+        "Completamento",
         "Anteprima",
         "Build",
         "Function List",
         "Lingua",
     ];
+    // Linguette di lunghezza uguale: FillPortion(1) ciascuna riempie
+    // la larghezza del pannello (niente più "Function List" su due
+    // righe e "Lingua" tagliata fuori).
     let mut tab_row = row![].spacing(4);
     for (index, name) in tab_names.iter().enumerate() {
         let active = state.settings_tab == index;
         let bg = if active { c.panel } else { c.tab_idle };
         tab_row = tab_row.push(
             mouse_area(
-                container(text(*name).size(13).color(c.text))
-                    .padding(Padding::from([6.0, 12.0]))
+                container(text(*name).size(11).color(c.text))
+                    .width(Length::FillPortion(1))
+                    .align_x(iced::Alignment::Center)
+                    .padding(Padding::from([6.0, 4.0]))
                     .style(move |_| container::Style {
                         background: Some(Background::Color(bg)),
                         border: Border {
@@ -17540,7 +17603,7 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
         .spacing(12)
         .height(Length::Fill),
     )
-    .width(Length::Fixed(640.0))
+    .width(Length::Fixed(800.0))
     .height(Length::FillPortion(1))
     .padding(Padding::from(24))
     .style(move |_| container::Style {

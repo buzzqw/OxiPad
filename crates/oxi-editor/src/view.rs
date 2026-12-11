@@ -51,6 +51,15 @@ fn paint_editor_overlays(
     let wrap = editor.word_wrap();
     let row_index = |offset: u64| -> Option<(f32, u64, u64)> {
         let (line, col) = editor.cursor_position_of(ByteOffset(offset));
+        // In wrap la colonna restituita è relativa alla riga visuale
+        // (come il disegno del testo), altrimenti assoluta nella logica.
+        let col = if wrap {
+            let visual = editor.visual_row_of(ByteOffset(offset));
+            let within = visual - editor.visual_row_for_line(line);
+            col.saturating_sub(editor.visual_row_start(line, within))
+        } else {
+            col
+        };
         let index = if wrap {
             let visual = editor.visual_row_of(ByteOffset(offset));
             let top = editor.top_line();
@@ -69,18 +78,22 @@ fn paint_editor_overlays(
         };
         (index < rows).then_some((index as f32 * row_h, line, col))
     };
-    let x_of = |col: u64| text_x + (col.saturating_sub(left) as f32) * cell_w;
+    let x_of = |col: u64| {
+        if wrap {
+            text_x + col as f32 * cell_w
+        } else {
+            text_x + (col.saturating_sub(left) as f32) * cell_w
+        }
+    };
     // Evidenziazione coppia corrispondente (dietro/sopra il glifo).
     for &(start, stop) in editor.match_highlights() {
-        let Some((y, _, col1)) = row_index(start) else {
+        let Some((y, start_line, col1)) = row_index(start) else {
             continue;
         };
-        let (_, col2) = editor.cursor_position_of(ByteOffset(stop));
         let x1 = x_of(col1);
-        let x2 = if cursor_line_of(editor, stop) == cursor_line_of(editor, start) {
-            x_of(col2)
-        } else {
-            bounds.width
+        let x2 = match row_index(stop) {
+            Some((stop_y, stop_line, col2)) if stop_y == y && stop_line == start_line => x_of(col2),
+            _ => bounds.width,
         };
         if x2 > x1 {
             frame.fill_rectangle(
@@ -124,10 +137,6 @@ fn paint_editor_overlays(
             }
         }
     }
-}
-
-fn cursor_line_of(editor: &Editor, offset: u64) -> u64 {
-    editor.cursor_position_of(ByteOffset(offset)).0
 }
 
 fn font_for_family(family: Option<&str>) -> Font {
@@ -471,6 +480,22 @@ pub fn key_input(event: &keyboard::Event) -> Option<KeyInput> {
     }
 }
 
+/// Passi di zoom per un evento rotella: un punto font per tacca,
+/// segno positivo = rotella verso l'alto (ingrandire).
+fn wheel_zoom_steps(delta: &ScrollDelta) -> i32 {
+    let y = match delta {
+        ScrollDelta::Lines { y, .. } => *y,
+        ScrollDelta::Pixels { y, .. } => *y,
+    };
+    if y > 0.0 {
+        1
+    } else if y < 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
 struct Program<'a> {
     editor: &'a Editor,
     palette: Palette,
@@ -808,6 +833,14 @@ impl canvas::Program<Message> for Program<'_> {
             }
             iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 cursor.position_in(bounds)?;
+                // Ctrl+rotella: zoom del carattere invece dello scroll.
+                if state.modifiers.control() && editor.keyboard_enabled() {
+                    let steps = wheel_zoom_steps(delta);
+                    if steps == 0 {
+                        return None;
+                    }
+                    return Some(canvas::Action::publish(Message::Zoom(steps)).and_capture());
+                }
                 let row = editor.metrics().row_height;
                 let lines = match delta {
                     ScrollDelta::Lines { y, .. } => -y * WHEEL_LINE_PX / row,
@@ -937,6 +970,12 @@ impl canvas::Program<Message> for Program<'_> {
             for visual in top..end {
                 let (line, row_in_line) = editor.line_at_visual_row(visual);
                 let y = (visual - top) as f32 * row_h;
+                // Colonne assolute -> x relative alla riga visuale:
+                // la continuazione di una riga lungawrap inizia a
+                // text_x, non alla sua colonna assoluta nella logica.
+                let row_start = editor.visual_row_start(line, row_in_line);
+                let row_column_x =
+                    |column: u64| text_x + column.saturating_sub(row_start) as f32 * cell_w;
                 if row_in_line == 0 && gutter_w > 0.0 {
                     if editor.show_git_gutter()
                         && let Some(kind) = editor.git_marks().kind(line)
@@ -970,10 +1009,10 @@ impl canvas::Program<Message> for Program<'_> {
                     if let Some((first, last)) =
                         editor.selection_columns_for_row_of(mark, line, row_in_line)
                     {
-                        let x0 = column_x(first);
+                        let x0 = row_column_x(first);
                         frame.fill_rectangle(
                             Point::new(x0, y),
-                            Size::new(column_x(last) - x0, row_h),
+                            Size::new(row_column_x(last) - x0, row_h),
                             mark_color_paint(mark_color),
                         );
                     }
@@ -984,10 +1023,10 @@ impl canvas::Program<Message> for Program<'_> {
                     if let Some((first, last)) =
                         editor.selection_columns_for_row_of(selection, line, row_in_line)
                     {
-                        let x0 = column_x(first);
+                        let x0 = row_column_x(first);
                         frame.fill_rectangle(
                             Point::new(x0, y),
-                            Size::new(column_x(last) - x0, row_h),
+                            Size::new(row_column_x(last) - x0, row_h),
                             palette.selection,
                         );
                     }
@@ -1007,7 +1046,7 @@ impl canvas::Program<Message> for Program<'_> {
                     ) {
                         frame.fill_text(text(
                             run.text,
-                            column_x(run.column),
+                            row_column_x(run.column),
                             y,
                             palette.syntax.color(run.class),
                         ));
@@ -1026,18 +1065,16 @@ impl canvas::Program<Message> for Program<'_> {
                         columns + 1,
                     );
                     if !content.is_empty() {
-                        frame.fill_text(text(content, column_x(start_column), y, palette.text));
+                        frame.fill_text(text(content, row_column_x(start_column), y, palette.text));
                     }
                 }
                 if visual == last_visual_row(line) {
                     let content_end = editor.line_content_columns(line);
-                    if editor.show_eol()
-                        && content_end >= left
-                        && content_end < left + columns as u64
-                    {
+                    let relative_end = content_end.saturating_sub(row_start);
+                    if editor.show_eol() && relative_end < columns as u64 {
                         frame.fill_text(text(
                             "¶".to_string(),
-                            column_x(content_end),
+                            row_column_x(content_end),
                             y,
                             palette.subtle,
                         ));
@@ -1047,7 +1084,7 @@ impl canvas::Program<Message> for Program<'_> {
                     {
                         frame.fill_text(text(
                             author.to_string(),
-                            column_x(content_end + 2),
+                            row_column_x(content_end + 2),
                             y,
                             palette.subtle,
                         ));
@@ -1057,11 +1094,14 @@ impl canvas::Program<Message> for Program<'_> {
 
             if state.focused && editor.keyboard_enabled() {
                 for selection in editor.all_selections() {
-                    let (_, column) = editor.cursor_position_of(selection.head);
+                    let (caret_line, column) = editor.cursor_position_of(selection.head);
                     let visual = editor.visual_row_of(selection.head);
-                    if (top..end).contains(&visual) && column >= left {
+                    if (top..end).contains(&visual) {
+                        let within = visual - editor.visual_row_for_line(caret_line);
+                        let row_start = editor.visual_row_start(caret_line, within);
+                        let caret_x = text_x + column.saturating_sub(row_start) as f32 * cell_w;
                         frame.fill_rectangle(
-                            Point::new(column_x(column) - 1.0, (visual - top) as f32 * row_h),
+                            Point::new(caret_x - 1.0, (visual - top) as f32 * row_h),
                             Size::new(2.0, row_h),
                             palette.cursor,
                         );
@@ -1489,6 +1529,21 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn wheel_zoom_steps_segno_dalla_rotella() {
+        use iced::mouse::ScrollDelta;
+        assert_eq!(wheel_zoom_steps(&ScrollDelta::Lines { x: 0.0, y: 1.0 }), 1);
+        assert_eq!(
+            wheel_zoom_steps(&ScrollDelta::Lines { x: 0.0, y: -2.0 }),
+            -1
+        );
+        assert_eq!(
+            wheel_zoom_steps(&ScrollDelta::Pixels { x: 0.0, y: 120.0 }),
+            1
+        );
+        assert_eq!(wheel_zoom_steps(&ScrollDelta::Pixels { x: 0.0, y: 0.0 }), 0);
     }
 
     #[test]

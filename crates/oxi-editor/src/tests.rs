@@ -759,3 +759,41 @@ fn typewriter_mantiene_la_riga_al_centro() {
     editor.ensure_cursor_visible();
     assert_eq!(editor.top_line(), editor.line_count() - 10);
 }
+
+#[test]
+fn zoom_rotella_modifica_le_metriche_con_clamp() {
+    let mut e = Editor::from_text("ab\n");
+    let base = e.metrics().font_size;
+    assert!(e.handle(Message::Zoom(2)));
+    assert_eq!(e.metrics().font_size, base + 2.0);
+    assert_eq!(e.metrics().row_height, ((base + 2.0) * 1.3).max(12.0));
+    assert_eq!(e.metrics().char_width, (base + 2.0) * 0.6);
+    assert!(e.handle(Message::Zoom(1000)));
+    assert_eq!(e.metrics().font_size, 96.0);
+    assert!(!e.handle(Message::Zoom(10)), "al clamp non cambia nulla");
+    assert!(e.handle(Message::Zoom(-1000)));
+    assert_eq!(e.metrics().font_size, 6.0);
+}
+
+#[test]
+fn wrap_cell_at_somma_lo_start_della_riga_visuale() {
+    let mut e = Editor::from_text("abcdefgh\n");
+    e.set_viewport(10, 4);
+    e.set_word_wrap(true);
+    // Click sulla seconda riga visuale (start 4), una cella dal bordo.
+    let x = e.text_origin_x() + e.metrics().char_width;
+    let y = e.metrics().row_height * 1.5;
+    assert_eq!(e.cell_at(x, y), (0, 5));
+    // Prima riga visuale invariata.
+    assert_eq!(e.cell_at(x, e.metrics().row_height * 0.5), (0, 1));
+}
+
+#[test]
+fn wrap_nessuno_scroll_orizzontale() {
+    let mut e = Editor::from_text(&"x".repeat(300));
+    e.set_viewport(10, 80);
+    e.set_word_wrap(true);
+    key(&mut e, Key::End);
+    assert_eq!(e.left_column(), 0, "in wrap left_column resta 0");
+    assert_eq!(e.cursor_position(), (0, 300));
+}

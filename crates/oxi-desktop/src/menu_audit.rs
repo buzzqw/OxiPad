@@ -355,6 +355,7 @@ struct Before {
     spell_check: bool,
     read_only: bool,
     left_on_right: bool,
+    left_visible: Vec<usize>,
     preview_position: String,
 }
 
@@ -392,6 +393,7 @@ impl Before {
             spell_check: state.settings.spell_check(),
             read_only: state.active_editor().is_some_and(Editor::is_read_only),
             left_on_right: state.settings.left_panel_on_right(),
+            left_visible: state.settings.visible_left_indices(),
             preview_position: state.settings.preview_position(),
         }
     }
@@ -2465,12 +2467,14 @@ fn check(
         }
         Action::ToggleLeftPanel => ensure!(state.panels.left_open != before.left_open, "invariato"),
         Action::LeftPanel(index) => {
+            // Semantica checkbox: voce spuntata -> scheda nascosta
+            // (se era attiva, subentra la prima visibile); voce non
+            // spuntata -> scheda mostrata e attivata.
             let visible = state.settings.visible_left_indices();
-            if *index == 0 {
-                // Scheda attiva nel menu: si nasconde, attiva la prima visibile.
+            if before.left_visible.contains(index) {
                 ensure!(
-                    !visible.contains(&0) && state.panels.left_tab != 0,
-                    "scheda 0 non nascosta: visibili {visible:?}, attiva {}",
+                    !visible.contains(index) && state.panels.left_tab != *index,
+                    "scheda {index} non nascosta: visibili {visible:?}, attiva {}",
                     state.panels.left_tab
                 );
             } else {
@@ -2478,7 +2482,7 @@ fn check(
                     visible.contains(index)
                         && state.panels.left_open
                         && state.panels.left_tab == *index,
-                    "scheda non attiva"
+                    "scheda {index} non mostrata/attivata"
                 );
             }
         }
