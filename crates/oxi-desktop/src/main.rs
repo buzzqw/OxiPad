@@ -10628,10 +10628,10 @@ fn bottom_panel(state: &State) -> Element<'_, Msg> {
             state.panels.bottom_height.max(120),
         )))
         .width(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgb(0.09, 0.11, 0.14))),
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.panel)),
             border: Border {
-                color: Color::from_rgb(0.20, 0.23, 0.28),
+                color: c.border,
                 width: 1.0,
                 radius: 0.0.into(),
             },
@@ -10659,10 +10659,10 @@ fn right_panel(state: &State, vertical: bool) -> Element<'_, Msg> {
         } else {
             Length::Fixed(f32::from(state.panels.right_width.max(240)))
         })
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgb(0.09, 0.11, 0.14))),
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.panel)),
             border: Border {
-                color: Color::from_rgb(0.20, 0.23, 0.28),
+                color: c.border,
                 width: 1.0,
                 radius: 0.0.into(),
             },
