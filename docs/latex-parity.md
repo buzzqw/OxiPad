@@ -49,7 +49,6 @@
 - Math formula preview rendering.
 - Bracket-pair *colourization* by nesting depth (matching highlight
   is implemented; depth colouring is not).
-- Usage-count ranking in completion (see todo); structure
-  drag&drop and math preview remain deferred above.
-- Usage-count ranking in completion (upstream has it; settings keys
-  exist, sorting currently by source order).
+- Structure drag&drop (see above) and math preview remain deferred.
+  (Usage-count ranking and snippet tabstop cycling, initially
+  deferred here, were implemented with the completion engine.)

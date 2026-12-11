@@ -21,10 +21,11 @@ localization (it/en/de/es/fr/pl/ru/zh/hi).
 
 ## Verified (2026-12-11 milestone)
 
-- `cargo test --release --workspace`: **all green** (25 test
-  binaries; two `oxi-cwl`/`oxi-encoding` failures seen mid-run were
-  stale-cache artefacts from a deleted worktree path, fixed by
-  forced rebuild — not code defects).
+- `cargo test --release --workspace`: **all green** (Rust-only
+  workspace since the PyO3 oracle removal; desktop suite alone is
+  133 tests). The two `oxi-cwl`/`oxi-encoding` failures seen in an
+  earlier milestone were stale-cache artefacts from a deleted
+  worktree path, fixed by forced rebuild — not code defects.
 - `cargo clippy --workspace --all-targets -- -D warnings`: green.
 - `cargo fmt --all -- --check`: green.
 - `python3 tools/ledger_check.py --strict`: 67 entries, 0 errors.
@@ -59,18 +60,28 @@ machine with TeX Live before releasing.
   includes upstream auto-crop to content bounds.
 - Preferences-to-upstream parity is audited
   (`preferences_controls_match_notepadpq`,
-  `submenu_structure_matches_notepadpq`), with documented exclusions:
-  no local completion engine yet (LSP completion gated by
-  `autocomplete/enabled|lsp`; CWL directories are loaded/validated),
-  no Vim engine, tiling drag&drop, Mermaid renderer, or per-language
-  Function List presets behind their settings. The interface language
-  localizes menus and tooltips (the rest of the UI remains Italian).
+  `submenu_structure_matches_notepadpq`) and the dialog now uses the
+  upstream tabbed layout with built-in iced widgets (Checkbox,
+  PickList, Button, Radio). The local completion engine exists
+  (typing trigger, CWL/API/snippet/word/index sources, usage
+  ranking, snippet tabstop cycling); LSP stays gated by
+  `autocomplete/enabled|lsp`. Still runtime-less behind their
+  settings: Vim engine, tiling drag&drop, Mermaid renderer, and
+  per-language Function List presets. IME in the canvas editor and
+  dialog initial focus are designed but not implemented (see
+  `todo.md` §0); screen readers are blocked on iced 0.14 having no
+  accessibility plumbing. The interface language localizes menus
+  and tooltips (the rest of the UI remains Italian).
 - GitHub Actions are disabled until 2026-12-31 (CI minutes exhausted
   on maintainer request).
-- Windows/macOS builds are not yet verified.
+- Windows: `cargo check --target x86_64-pc-windows-gnu` passes for
+  `oxi-editor`/`oxi-editor-view`/`oxi-desktop` when MinGW is present
+  (audit, 2026-12-11); a full Windows build/run is not yet verified.
+  macOS is untouched.
 
 ## Recent history pointers
 
 - Decision records: [`adr/`](adr/) (0013 menu model, 0012 plugin ABI).
 - Divergences from 2.3.0: [`divergences.md`](divergences.md).
+- TeXstudio-class LaTeX audit: [`latex-parity.md`](latex-parity.md).
 - Archived session logs and analyses: [`storico/`](storico/).

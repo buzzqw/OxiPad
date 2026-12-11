@@ -74,10 +74,19 @@
       classes, file paths, minted/listings languages), CWL commands
       for loaded packages (bundled corpus embedded in `oxi-cwl` +
       user/configured/project dirs), custom commands from the project
-      index; Esc dismissal suppression like upstream. Remaining:
-      usage-count ranking, Tab cycling through snippet tabstops.
-- [ ] TeXstudio-class LaTeX parity pass (lexer + features): see the
-      audit in `docs/status.md`.
+      index; Esc dismissal suppression like upstream, usage-count
+      ranking, and Tab cycling through snippet tabstops.
+- [x] TeXstudio-class LaTeX parity pass (lexer + features): audit and
+      implemented gaps in [`latex-parity.md`](latex-parity.md)
+      (reference checker, inline diagnostics, bracket/env matching,
+      command calltip, citation details, ChkTeX quickfixes, lexer
+      markers). Still open from that audit:
+- [ ] Structure drag&drop (move sections in the outline; same-file
+      first, cross-file later — design in session notes).
+- [ ] Math preview (reduced phase 1: explicit command + image
+      overlay; needs a rendering backend, none installed here).
+- [ ] Visual tabular editor dialog (text ops exist; round-trip
+      TableModel first).
 - [ ] Vim engine behind `editor/vim_mode_enabled`; editor tiling
       drag&drop behind `view/tiling_*`; Mermaid renderer behind
       `preview/mermaid`; per-language Function List presets.
@@ -92,8 +101,12 @@
 ### 5. Platform and accessibility
 
 - [ ] Re-verify build/LSP paths on a machine with TeX Live.
-- [ ] Linux → Windows/macOS builds.
-- [ ] Accessibility and IME on the desktop; real P1/P2/P8/P9 measures.
+- [ ] Linux → Windows/macOS builds (Windows `cargo check` for
+      editor/desktop passes with MinGW present — see `status.md`;
+      full link/run and macOS unverified).
+- [ ] Accessibility and IME on the desktop (see §0; screen readers
+      need newer iced plumbing, absent in 0.14); real P1/P2/P8/P9
+      measures.
 - [ ] Re-enable GitHub Actions after 2026-12-31 (currently
       `enabled=false`, CI minutes exhausted on maintainer request).
 
@@ -102,7 +115,8 @@
 - [x] Remove Python oracle crates: `oxi-*-py` deleted, workspace and
       CI are Rust-only, ledger remapped to Rust tests (66 done / 1 cut);
       2.3.0 preserved at tag `v2.3.0-oracle`.
-- [ ] `proptest` for the remaining parsers (regex, LaTeX, CWL).
+- [x] `proptest` for CWL, LaTeX lexer and regex (14 property tests;
+      found and fixed a multibyte char-boundary panic in `oxi-cwl`).
 
 ## Useful commands
 
