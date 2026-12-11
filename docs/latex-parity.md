@@ -49,8 +49,9 @@
   in one undo step).
 - Visual tabular editor dialog (menu text ops exist).
 - Math formula preview rendering.
-- Bracket-pair *colourization* by nesting depth (matching highlight
-  is implemented; depth colouring is not).
+- Bracket-pair *colourization* by nesting depth: implemented
+  2026-12-11 (Bracket1-5 theme classes, depth from a bracket stack
+  seeded at the lexer window start).
 - Structure drag&drop (see above) and math preview remain deferred.
   (Usage-count ranking and snippet tabstop cycling, initially
   deferred here, were implemented with the completion engine.)

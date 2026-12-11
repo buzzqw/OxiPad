@@ -250,6 +250,11 @@ impl SyntaxPalette {
         set(HighlightClass::Link, 0x569cd6);
         set(HighlightClass::List, 0xd4d4d4);
         set(HighlightClass::Quote, 0x6a9955);
+        set(HighlightClass::Bracket1, 0x569cd6);
+        set(HighlightClass::Bracket2, 0xc586c0);
+        set(HighlightClass::Bracket3, 0x4ec9b0);
+        set(HighlightClass::Bracket4, 0xd7ba7d);
+        set(HighlightClass::Bracket5, 0xce9178);
         Self { colors }
     }
 
@@ -291,6 +296,11 @@ impl SyntaxPalette {
         set(HighlightClass::Link, 0x0000ff);
         set(HighlightClass::List, 0x000000);
         set(HighlightClass::Quote, 0x008000);
+        set(HighlightClass::Bracket1, 0x0451a5);
+        set(HighlightClass::Bracket2, 0xaf00db);
+        set(HighlightClass::Bracket3, 0x267f99);
+        set(HighlightClass::Bracket4, 0x795e26);
+        set(HighlightClass::Bracket5, 0xa31515);
         Self { colors }
     }
 

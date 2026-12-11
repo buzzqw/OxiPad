@@ -71,10 +71,16 @@ pub enum HighlightClass {
     Link,
     List,
     Quote,
+    // Parentesi/parentesi graffe colorate per profondità di annidamento.
+    Bracket1,
+    Bracket2,
+    Bracket3,
+    Bracket4,
+    Bracket5,
 }
 
 impl HighlightClass {
-    pub const COUNT: usize = 32;
+    pub const COUNT: usize = 37;
 
     pub const fn index(self) -> usize {
         self as usize
@@ -115,6 +121,21 @@ impl HighlightClass {
             Self::Link => "namespace",
             Self::List => "operator",
             Self::Quote => "comment",
+            Self::Bracket1 => "bracket1",
+            Self::Bracket2 => "bracket2",
+            Self::Bracket3 => "bracket3",
+            Self::Bracket4 => "bracket4",
+            Self::Bracket5 => "bracket5",
+        }
+    }
+
+    fn bracket_depth_class(depth: usize) -> Self {
+        match depth % 5 {
+            0 => Self::Bracket1,
+            1 => Self::Bracket2,
+            2 => Self::Bracket3,
+            3 => Self::Bracket4,
+            _ => Self::Bracket5,
         }
     }
 
@@ -263,6 +284,9 @@ struct Window {
     end: usize,
     /// Un byte di stile per byte del testo (id del kernel).
     styles: Vec<u8>,
+    /// Stack parentesi a `start` (solo finestra LaTeX): base per la
+    /// colorazione per profondità senza riscansionare il prefisso.
+    bracket_stack: Vec<u8>,
 }
 
 struct CodeState {
@@ -459,6 +483,7 @@ impl Highlighter {
             self.latex_window = Some(Window {
                 start: output.safe,
                 end: output.safe + output.styles.len(),
+                bracket_stack: bracket_stack_at(text, output.safe),
                 styles: output.styles,
             });
         }
@@ -467,14 +492,16 @@ impl Highlighter {
             .latex_window
             .as_ref()
             .expect("finestra appena calcolata");
-        spans_for_lines(
+        let mut result = spans_for_lines(
             text,
             line_starts,
             first,
             last,
             window,
             HighlightClass::from_latex,
-        )
+        );
+        recolor_brackets(text, line_starts, first, &mut result, window);
+        result
     }
 
     fn markdown_lines(
@@ -527,7 +554,12 @@ impl Highlighter {
         if !reusable {
             let source = &text[start..end];
             let styles = style_bytes(source, source.len(), &code.lexer);
-            code.window = Some(Window { start, end, styles });
+            code.window = Some(Window {
+                start,
+                end,
+                styles,
+                bracket_stack: Vec::new(),
+            });
         }
         let window = code.window.as_ref().expect("finestra appena calcolata");
         spans_for_lines(text, line_starts, first, last, window, |id| {
@@ -867,6 +899,152 @@ fn line_content_end(text: &str, line_starts: &[usize], line: usize) -> usize {
     end.min(text.len())
 }
 
+fn matching_pair(open: u8, close: u8) -> bool {
+    matches!((open, close), (b'{', b'}') | (b'(', b')') | (b'[', b']'))
+}
+
+/// Stack delle parentesi aperte in `text[..upto]`, ignorando escape
+/// e commenti `%` (approssimazione dichiarata per il prefisso).
+fn bracket_stack_at(text: &str, upto: usize) -> Vec<u8> {
+    let mut stack: Vec<u8> = Vec::new();
+    let bytes = text.as_bytes();
+    let mut escaped = false;
+    let mut in_comment = false;
+    for &b in &bytes[..upto.min(bytes.len())] {
+        if in_comment {
+            if b == b'\n' {
+                in_comment = false;
+            }
+            continue;
+        }
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match b {
+            b'\\' => escaped = true,
+            b'%' => in_comment = true,
+            b'{' | b'(' | b'[' => stack.push(b),
+            b'}' | b')' | b']' => {
+                if stack.last().is_some_and(|top| matching_pair(*top, b)) {
+                    stack.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+    stack
+}
+
+/// Classe di profondità per una parentesi, aggiornando lo stack.
+fn advance_bracket(stack: &mut Vec<u8>, b: u8) -> HighlightClass {
+    match b {
+        b'{' | b'(' | b'[' => {
+            let depth = stack.len();
+            stack.push(b);
+            HighlightClass::bracket_depth_class(depth)
+        }
+        _ => {
+            if stack.last().is_some_and(|top| matching_pair(*top, b)) {
+                stack.pop();
+            }
+            HighlightClass::bracket_depth_class(stack.len())
+        }
+    }
+}
+
+/// Ricolora le parentesi (classi Operator/Default) per profondità
+/// di annidamento, spezzando gli span ai caratteri parentesi.
+/// Lo stack parte da quello salvato a inizio finestra e attraversa
+/// il tratto fino alla prima riga richiesta.
+fn recolor_brackets(
+    text: &str,
+    line_starts: &[usize],
+    first: usize,
+    lines: &mut [Vec<HighlightSpan>],
+    window: &Window,
+) {
+    let bytes = text.as_bytes();
+    let mut stack = window.bracket_stack.clone();
+    // Avanza lo stack da inizio finestra alla prima riga richiesta.
+    let first_start = line_starts
+        .get(first)
+        .copied()
+        .unwrap_or(window.start)
+        .min(bytes.len());
+    let mut escaped = false;
+    let mut in_comment = false;
+    for &b in &bytes[window.start.min(bytes.len())..first_start] {
+        if in_comment {
+            if b == b'\n' {
+                in_comment = false;
+            }
+            continue;
+        }
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match b {
+            b'\\' => escaped = true,
+            b'%' => in_comment = true,
+            b'{' | b'(' | b'[' => stack.push(b),
+            b'}' | b')' | b']' => {
+                if stack.last().is_some_and(|top| matching_pair(*top, b)) {
+                    stack.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+    for (offset, spans) in lines.iter_mut().enumerate() {
+        let line = first + offset;
+        let Some(&line_start) = line_starts.get(line) else {
+            continue;
+        };
+        let taken = std::mem::take(spans);
+        let mut out: Vec<HighlightSpan> = Vec::with_capacity(taken.len());
+        for span in taken {
+            let eligible = matches!(
+                span.class,
+                HighlightClass::Operator | HighlightClass::Default
+            );
+            let mut seg_start = span.start;
+            let mut pos = span.start;
+            while pos < span.end {
+                let b = bytes[line_start + pos];
+                if eligible && matches!(b, b'{' | b'}' | b'(' | b')' | b'[' | b']') {
+                    if pos > seg_start {
+                        out.push(HighlightSpan {
+                            start: seg_start,
+                            end: pos,
+                            class: span.class,
+                        });
+                    }
+                    let class = advance_bracket(&mut stack, b);
+                    out.push(HighlightSpan {
+                        start: pos,
+                        end: pos + 1,
+                        class,
+                    });
+                    pos += 1;
+                    seg_start = pos;
+                } else {
+                    pos += 1;
+                }
+            }
+            if span.end > seg_start {
+                out.push(HighlightSpan {
+                    start: seg_start,
+                    end: span.end,
+                    class: span.class,
+                });
+            }
+        }
+        *spans = out;
+    }
+}
+
 fn spans_for_lines(
     text: &str,
     line_starts: &[usize],
@@ -946,6 +1124,19 @@ mod tests {
                 );
             }
             lines.push(classes);
+        }
+        // Stessa ricolorazione per profondità della produzione.
+        let mut stack = bracket_stack_at(text, line_starts[first]);
+        for (offset, classes) in lines.iter_mut().enumerate() {
+            let line_start = line_starts[first + offset];
+            for (pos, class) in classes.iter_mut().enumerate() {
+                let b = text.as_bytes()[line_start + pos];
+                if matches!(*class, HighlightClass::Operator | HighlightClass::Default)
+                    && matches!(b, b'{' | b'}' | b'(' | b')' | b'[' | b']')
+                {
+                    *class = advance_bracket(&mut stack, b);
+                }
+            }
         }
         lines
     }
@@ -1294,5 +1485,28 @@ mod tests {
         assert_eq!(rebuilt, editor.visible_segment(0, 0, 80));
         assert!(runs.iter().any(|run| run.class == HighlightClass::Command));
         assert!(runs.iter().all(|run| !run.text.contains('\t')));
+    }
+    #[test]
+    fn brackets_colored_by_nesting_depth() {
+        let text = "\\section{a {b (c) d} e}\ntesto {x} fuori\n";
+        let mut editor = Editor::from_text(text);
+        editor.set_highlight_mode(HighlightMode::Latex);
+        let spans = editor.highlight_lines(0, 1);
+        let class_at = |line: usize, byte: usize| {
+            spans[line]
+                .iter()
+                .find(|span| span.start <= byte && byte < span.end)
+                .map(|span| span.class)
+        };
+        // \section{ -> Bracket1, {b -> Bracket2, (c -> Bracket3, chiusure speculari.
+        assert_eq!(class_at(0, 8), Some(HighlightClass::Bracket1));
+        assert_eq!(class_at(0, 11), Some(HighlightClass::Bracket2));
+        assert_eq!(class_at(0, 14), Some(HighlightClass::Bracket3));
+        assert_eq!(class_at(0, 16), Some(HighlightClass::Bracket3));
+        assert_eq!(class_at(0, 19), Some(HighlightClass::Bracket2));
+        assert_eq!(class_at(0, 22), Some(HighlightClass::Bracket1));
+        // Seconda riga: profondita' ripartita da zero.
+        let brace = text.lines().nth(1).unwrap().find('{').unwrap();
+        assert_eq!(class_at(1, brace), Some(HighlightClass::Bracket1));
     }
 }

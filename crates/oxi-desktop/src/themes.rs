@@ -275,6 +275,11 @@ const ALL_CLASSES: [HighlightClass; HighlightClass::COUNT] = [
     HighlightClass::Link,
     HighlightClass::List,
     HighlightClass::Quote,
+    HighlightClass::Bracket1,
+    HighlightClass::Bracket2,
+    HighlightClass::Bracket3,
+    HighlightClass::Bracket4,
+    HighlightClass::Bracket5,
 ];
 
 /// Applica un tema alla palette base (dark o light secondo il tema):
