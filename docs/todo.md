@@ -39,7 +39,10 @@
       PickList (encoding/line-ending), Button internals behind the
       existing button wrappers, Radio (sort dialog), tooltip delay
       500 ms. Prototype kit in /tmp during development; inventory at
-      the session notes (no new iced features needed).
+      the session notes (no new iced features needed). Qt6/Fusion
+      styling pass: theme-aware buttons (no more fixed dark buttons
+      on light theme), `qt_line_edit_style` with focus ring on the
+      main inputs, panel tabs outlined when active.
 - [x] IME for the canvas editor (EditorWidget wrapper delegating to
       the internal Canvas, `advanced` feature on oxi-editor, commit →
       `Message::Key`, preedit passthrough to the winit overlay; ADR-0014)

@@ -10411,6 +10411,16 @@ fn panel_tab(label: &'static str, active: bool, message: Msg, c: Chrome) -> Elem
             .padding(Padding::from([5.0, 10.0]))
             .style(move |_| container::Style {
                 background: Some(background),
+                border: Border {
+                    color: if active { c.border } else { Color::TRANSPARENT },
+                    width: 1.0,
+                    radius: iced::border::Radius {
+                        top_left: 6.0,
+                        top_right: 6.0,
+                        bottom_right: 0.0,
+                        bottom_left: 0.0,
+                    },
+                },
                 ..Default::default()
             }),
     )
@@ -10763,6 +10773,7 @@ fn table_editor_overlay(state: &State) -> Element<'_, Msg> {
                     cells_row = cells_row.push(
                         container(
                             text_input("", &value)
+                                .style(qt_line_edit_style(c))
                                 .id(table_cell_id(row_index, col))
                                 .on_input(move |input| Msg::TableCellInput(row_index, col, input))
                                 .padding(Padding::from([4.0, 6.0])),
@@ -10802,6 +10813,7 @@ fn table_editor_overlay(state: &State) -> Element<'_, Msg> {
             row![
                 text("Specifica").size(12).color(c.text_dim),
                 text_input("", &model.spec)
+                    .style(qt_line_edit_style(c))
                     .id("oxi-table-spec")
                     .on_input(Msg::TableSpecInput)
                     .padding(Padding::from([4.0, 8.0]))
@@ -11035,17 +11047,20 @@ fn plugins_view(state: &State) -> Element<'_, Msg> {
 
 fn search_view(state: &State) -> Element<'_, Msg> {
     let input = text_input("Cerca nella cartella...", &state.search_query)
+        .style(qt_line_edit_style(chrome(state)))
         .id(SEARCH_INPUT)
         .on_input(Msg::SearchInput)
         .on_submit(Msg::SearchRun)
         .width(Length::Fill)
         .padding(Padding::from([4.0, 8.0]));
     let filter_input = text_input("Filtro: *.py;*.txt;*.md;*.tex", &state.search_filter)
+        .style(qt_line_edit_style(chrome(state)))
         .id(SEARCH_FILTER_INPUT)
         .on_input(Msg::SearchFilterInput)
         .width(Length::Fill)
         .padding(Padding::from([4.0, 8.0]));
     let exclude_input = text_input("Escludi: *.log;target", &state.search_exclude)
+        .style(qt_line_edit_style(chrome(state)))
         .id(SEARCH_EXCLUDE_INPUT)
         .on_input(Msg::SearchExcludeInput)
         .width(Length::Fill)
@@ -11074,6 +11089,7 @@ fn search_view(state: &State) -> Element<'_, Msg> {
     if state.search_replace_open {
         replace_row = row![
             text_input("Sostituisci con...", &state.search_replace)
+                .style(qt_line_edit_style(chrome(state)))
                 .id(SEARCH_REPLACE_INPUT)
                 .on_input(Msg::SearchReplaceInput)
                 .on_submit(Msg::SearchReplaceAsk)
@@ -11176,6 +11192,7 @@ fn spreadsheet_view(state: &State) -> Element<'_, Msg> {
     };
     let controls = row![
         text_input("Valore cella", &state.spreadsheet_cell)
+            .style(qt_line_edit_style(chrome(state)))
             .on_input(Msg::SpreadsheetInput)
             .on_submit(Msg::SpreadsheetCommit)
             .padding(Padding::from([3.0, 8.0])),
@@ -11468,6 +11485,7 @@ fn terminal_view(state: &State) -> Element<'_, Msg> {
         "Comando nella cartella del documento...",
         &state.terminal_input,
     )
+    .style(qt_line_edit_style(chrome(state)))
     .id(TERMINAL_INPUT)
     .on_input(Msg::TerminalInput)
     .on_submit(Msg::TerminalRun)
@@ -15694,6 +15712,7 @@ fn find_overlay(state: &State) -> Element<'_, Msg> {
         format!("{} di {}", state.find_index + 1, state.find_matches.len())
     };
     let input = text_input("Trova nel documento…", &state.find_query)
+        .style(qt_line_edit_style(c))
         .id(FIND_INPUT)
         .on_input(Msg::FindInput)
         .on_submit(Msg::FindStep(true))
@@ -15735,6 +15754,7 @@ fn find_overlay(state: &State) -> Element<'_, Msg> {
     }
     if state.replace_open {
         let replace = text_input("Sostituisci con…", &state.replace_text)
+            .style(qt_line_edit_style(c))
             .id(REPLACE_INPUT)
             .on_input(Msg::ReplaceInput)
             .on_submit(Msg::ReplaceOne)
@@ -16407,6 +16427,7 @@ fn completion_overlay(state: &State) -> Element<'_, Msg> {
 
 fn password_overlay(state: &State) -> Element<'_, Msg> {
     let input = text_input("Password", &state.plugin_password)
+        .style(qt_line_edit_style(chrome(state)))
         .id(PASSWORD_INPUT)
         .on_input(Msg::PluginPassword)
         .on_submit(Msg::PluginPasswordSubmit)
@@ -16447,47 +16468,142 @@ fn setting_button(label: &'static str, message: Msg) -> Element<'static, Msg> {
     iced::widget::button(text(label).size(12))
         .on_press(message)
         .padding(Padding::from([4.0, 10.0]))
-        .style(|_, status| iced::widget::button::Style {
-            background: Some(Background::Color(match status {
-                iced::widget::button::Status::Hovered => Color::from_rgb(0.26, 0.30, 0.38),
-                iced::widget::button::Status::Pressed => Color::from_rgb(0.16, 0.19, 0.24),
-                _ => Color::from_rgb(0.20, 0.23, 0.29),
-            })),
-            text_color: Color::from_rgb(0.92, 0.92, 0.92),
-            border: Border {
-                color: Color::from_rgb(0.32, 0.35, 0.41),
-                width: 1.0,
-                radius: 3.0.into(),
+        .style(
+            |theme: &iced::Theme, status: iced::widget::button::Status| {
+                // Stile pulsante Qt6/Fusion dal tema corrente (niente più
+                // bottoni scuri fissi sul tema chiaro).
+                let dark = color_lum(theme.palette().background) < 0.5;
+                let (base, fg, border) = if dark {
+                    (
+                        Color::from_rgb8(0x2f, 0x35, 0x3c),
+                        Color::from_rgb8(0xe8, 0xea, 0xec),
+                        Color::from_rgb8(0x4a, 0x52, 0x5c),
+                    )
+                } else {
+                    (
+                        Color::from_rgb8(0xec, 0xec, 0xec),
+                        Color::from_rgb8(0x1c, 0x1c, 0x1e),
+                        Color::from_rgb8(0xa8, 0xa8, 0xa8),
+                    )
+                };
+                let background = match status {
+                    iced::widget::button::Status::Hovered => {
+                        color_mix(base, Color::WHITE, if dark { 0.12 } else { 0.55 })
+                    }
+                    iced::widget::button::Status::Pressed => {
+                        color_mix(base, Color::BLACK, if dark { 0.30 } else { 0.12 })
+                    }
+                    _ => base,
+                };
+                iced::widget::button::Style {
+                    background: Some(Background::Color(background)),
+                    text_color: fg,
+                    border: Border {
+                        color: border,
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                    shadow: Default::default(),
+                    snap: false,
+                }
             },
-            shadow: Default::default(),
-            snap: false,
-        })
+        )
         .into()
 }
+fn color_lum(color: Color) -> f32 {
+    0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+}
 
+/// Miscela lineare tra due colori (`t`: 0 = a, 1 = b).
+fn color_mix(a: Color, b: Color, t: f32) -> Color {
+    Color::from_rgb(
+        a.r + (b.r - a.r) * t,
+        a.g + (b.g - a.g) * t,
+        a.b + (b.b - a.b) * t,
+    )
+}
+
+/// Pulsante in stile Qt6/Fusion: superficie appena più scura del
+/// pannello, hover schiarito, pressed scurito, bordo intenso.
 fn chrome_button_style(
     c: Chrome,
     radius: f32,
 ) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
-    move |_, status| iced::widget::button::Style {
-        background: Some(Background::Color(match status {
-            iced::widget::button::Status::Hovered => c.border,
-            iced::widget::button::Status::Pressed => c.text_dim,
-            _ => c.panel,
-        })),
-        text_color: c.text,
-        border: Border {
-            color: c.border,
-            width: 1.0,
-            radius: iced::border::Radius {
-                top_left: radius,
-                top_right: radius,
-                bottom_right: radius,
-                bottom_left: radius,
+    move |_, status| {
+        let dark = color_lum(c.panel) < 0.5;
+        // Base tra pannello e barra: `panel_alt` viene da
+        // `caret_line_bg` (giallo crema nel tema Light), non va bene
+        // come fondo pulsante. In scuro la base va schiarita verso
+        // il bianco, altrimenti il pulsante si confonde col pannello.
+        let base = color_mix(c.panel, c.bar, 0.55);
+        let base = if dark {
+            color_mix(base, Color::WHITE, 0.12)
+        } else {
+            base
+        };
+        let background = match status {
+            iced::widget::button::Status::Hovered => {
+                color_mix(base, Color::WHITE, if dark { 0.10 } else { 0.55 })
+            }
+            iced::widget::button::Status::Pressed => color_mix(
+                base,
+                if dark { Color::BLACK } else { c.text },
+                if dark { 0.30 } else { 0.12 },
+            ),
+            _ => base,
+        };
+        let border_color = if dark {
+            color_mix(c.border, Color::WHITE, 0.15)
+        } else {
+            color_mix(c.border, Color::BLACK, 0.10)
+        };
+        iced::widget::button::Style {
+            background: Some(Background::Color(background)),
+            text_color: c.text,
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: iced::border::Radius {
+                    top_left: radius,
+                    top_right: radius,
+                    bottom_right: radius,
+                    bottom_left: radius,
+                },
             },
-        },
-        shadow: Default::default(),
-        snap: false,
+            shadow: Default::default(),
+            snap: false,
+        }
+    }
+}
+
+/// Stile `text_input` Qt6/Fusion: sfondo input (bianco in chiaro,
+/// scurito in scuro), bordo del tema, anello di focus blu accent.
+fn qt_line_edit_style(
+    c: Chrome,
+) -> impl Fn(&iced::Theme, iced::widget::text_input::Status) -> iced::widget::text_input::Style {
+    move |_, status| {
+        let dark = color_lum(c.panel) < 0.5;
+        let focused = matches!(status, iced::widget::text_input::Status::Focused { .. });
+        iced::widget::text_input::Style {
+            background: Background::Color(if dark {
+                color_mix(c.panel, Color::BLACK, 0.35)
+            } else {
+                Color::WHITE
+            }),
+            border: Border {
+                color: if focused {
+                    Color::from_rgb8(0x30, 0x8c, 0xc6)
+                } else {
+                    c.border
+                },
+                width: if focused { 1.5 } else { 1.0 },
+                radius: 3.0.into(),
+            },
+            icon: c.text_dim,
+            placeholder: c.text_dim,
+            value: c.text,
+            selection: Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35),
+        }
     }
 }
 
@@ -16715,6 +16831,7 @@ fn profile_input<'a>(c: Chrome, label: &str, value: &str, field: ProfileField) -
     column![
         text(label.to_string()).size(11).color(c.text_dim),
         text_input("", value)
+            .style(qt_line_edit_style(c))
             .on_input(move |value| Msg::ProfilesField(field, value))
             .size(12)
             .padding(Padding::from([4.0, 6.0])),
@@ -17139,6 +17256,7 @@ fn color_picker_overlay(state: &State) -> Element<'_, Msg> {
             settings_divider(c),
             row![
                 text_input("Colore (#RGB, nome CSS, rgb(…))", &picker.input)
+                    .style(qt_line_edit_style(c))
                     .id(COLOR_INPUT)
                     .on_input(Msg::ColorInput)
                     .padding(Padding::from([6.0, 10.0]))
@@ -17204,6 +17322,7 @@ fn regex_tester_overlay(state: &State) -> Element<'_, Msg> {
                 .size(12)
                 .color(c.text_dim),
             text_input("Espressione regolare", &tester.pattern)
+                .style(qt_line_edit_style(c))
                 .id(REGEX_TESTER_INPUT)
                 .on_input(Msg::RegexTesterInput)
                 .padding(Padding::from([6.0, 10.0])),
@@ -17246,6 +17365,7 @@ fn ai_overlay(state: &State) -> Element<'_, Msg> {
                 .color(c.text)
                 .width(Length::Fixed(150.0)),
             text_input("", value)
+                .style(qt_line_edit_style(c))
                 .id(id)
                 .on_input(move |input| Msg::AiInput(index, input))
                 .padding(Padding::from([6.0, 10.0]))
@@ -17268,6 +17388,7 @@ fn ai_overlay(state: &State) -> Element<'_, Msg> {
             &state.ai_key_draft,
         )
         .secure(true)
+        .style(qt_line_edit_style(c))
         .id(AI_KEY_INPUT)
         .on_input(|input| Msg::AiInput(2, input))
         .padding(Padding::from([6.0, 10.0]))
@@ -17329,6 +17450,7 @@ fn languagetool_overlay(state: &State) -> Element<'_, Msg> {
                 .color(c.text)
                 .width(Length::Fixed(150.0)),
             text_input("", value)
+                .style(qt_line_edit_style(c))
                 .id(id)
                 .on_input(move |input| Msg::LtInput(index, input))
                 .padding(Padding::from([6.0, 10.0]))
@@ -17412,6 +17534,7 @@ fn formatter_overlay(state: &State) -> Element<'_, Msg> {
                     .color(c.text)
                     .width(Length::Fixed(95.0)),
                 text_input("", command)
+                    .style(qt_line_edit_style(c))
                     .id(iced::widget::Id::from(format!("oxi-fmt-{index}")))
                     .on_input(move |value| Msg::FmtInput(index as u8, value))
                     .padding(Padding::from([5.0, 8.0]))
@@ -17489,6 +17612,7 @@ fn theme_editor_overlay(state: &State) -> Element<'_, Msg> {
                     .color(c.text)
                     .width(Length::Fixed(150.0)),
                 text_input("#rrggbb", value)
+                    .style(qt_line_edit_style(c))
                     .on_input(move |input| Msg::ThemeEditorInput(index as u8, input))
                     .padding(Padding::from([6.0, 10.0]))
                     .width(Length::Fill),
@@ -17513,6 +17637,7 @@ fn theme_editor_overlay(state: &State) -> Element<'_, Msg> {
                     .color(c.text)
                     .width(Length::Fixed(150.0)),
                 text_input("Nome del tema", &state.th_name)
+                    .style(qt_line_edit_style(c))
                     .on_input(|value| Msg::ThemeEditorInput(
                         themes::THEME_UI_KEYS.len() as u8,
                         value
@@ -18480,6 +18605,7 @@ fn palette_overlay(state: &State) -> Element<'_, Msg> {
         "Cerca un comando… (es. «ordina», «salva tutto»)",
         &state.palette_query,
     )
+    .style(qt_line_edit_style(c))
     .id(PALETTE_INPUT)
     .on_input(Msg::PaletteInput)
     .on_submit(Msg::PaletteSubmit)
@@ -18844,6 +18970,7 @@ fn goto_anything_overlay(state: &State) -> Element<'_, Msg> {
         "File, riga[:colonna] o simbolo… (es. «doc», «12:5», «Introduzione»)",
         &state.goto_anything_query,
     )
+    .style(qt_line_edit_style(c))
     .id(GOTO_ANYTHING_INPUT)
     .on_input(Msg::GotoAnythingInput)
     .on_submit(Msg::GotoAnythingSubmit)
@@ -18900,6 +19027,7 @@ fn goto_overlay(state: &State) -> Element<'_, Msg> {
         &format!("Riga (1–{total}), opzionale :colonna"),
         &state.goto_query,
     )
+    .style(qt_line_edit_style(c))
     .id(GOTO_INPUT)
     .on_input(Msg::GotoInput)
     .on_submit(Msg::GotoSubmit)
@@ -18986,6 +19114,7 @@ fn prompt_overlay(state: &State) -> Element<'_, Msg> {
         return Space::new().into();
     };
     let input = text_input(&prompt.hint, &prompt.value)
+        .style(qt_line_edit_style(c))
         .id(PROMPT_INPUT)
         .on_input(Msg::PromptInput)
         .on_submit(Msg::PromptSubmit)
