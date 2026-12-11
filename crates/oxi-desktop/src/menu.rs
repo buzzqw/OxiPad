@@ -666,7 +666,7 @@ impl Entry {
 
 #[derive(Debug, Clone)]
 pub struct Menu {
-    pub title: &'static str,
+    pub title: String,
     pub items: Vec<Entry>,
 }
 
@@ -854,63 +854,63 @@ impl Builder {
 pub fn build(ctx: &Context) -> Vec<Menu> {
     let mut menus = vec![
         Menu {
-            title: "File",
+            title: "File".to_string(),
             items: file_menu(ctx),
         },
         Menu {
-            title: "Modifica",
+            title: "Modifica".to_string(),
             items: edit_menu(ctx),
         },
         Menu {
-            title: "Testo",
+            title: "Testo".to_string(),
             items: text_menu(ctx),
         },
         Menu {
-            title: "Righe",
+            title: "Righe".to_string(),
             items: line_menu(ctx),
         },
         Menu {
-            title: "Cerca",
+            title: "Cerca".to_string(),
             items: search_menu(ctx),
         },
         Menu {
-            title: "Visualizza",
+            title: "Visualizza".to_string(),
             items: view_menu(ctx),
         },
         Menu {
-            title: "Documento",
+            title: "Documento".to_string(),
             items: document_menu(ctx),
         },
         Menu {
-            title: "Strumenti",
+            title: "Strumenti".to_string(),
             items: tools_menu(ctx),
         },
     ];
     match ctx.mode {
         HighlightMode::Latex if ctx.has_doc => menus.push(Menu {
-            title: "LaTeX",
+            title: "LaTeX".to_string(),
             items: latex_menu(ctx),
         }),
         HighlightMode::Markdown if ctx.has_doc => menus.push(Menu {
-            title: "Markdown",
+            title: "Markdown".to_string(),
             items: markdown_menu(),
         }),
         _ => {}
     }
     menus.push(Menu {
-        title: "Compila",
+        title: "Compila".to_string(),
         items: build_menu(ctx),
     });
     menus.push(Menu {
-        title: "Plugin",
+        title: "Plugin".to_string(),
         items: plugin_menu(ctx),
     });
     menus.push(Menu {
-        title: "Finestre",
+        title: "Finestre".to_string(),
         items: window_menu(ctx),
     });
     menus.push(Menu {
-        title: "Aiuto",
+        title: "Aiuto".to_string(),
         items: help_menu(),
     });
     apply_shortcut_overrides(&mut menus, &ctx.shortcut_overrides);
@@ -938,7 +938,7 @@ fn apply_shortcut_overrides(menus: &mut [Menu], overrides: &BTreeMap<String, Str
         }
     }
     for menu in menus {
-        walk(menu.title, &mut menu.items, overrides);
+        walk(&menu.title, &mut menu.items, overrides);
     }
 }
 
@@ -1827,6 +1827,9 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
             Action::SplitTopBottom,
             "Ctrl+Alt+3",
         )
+        // Ctrl+Alt+R è anche "Inserisci riferimento all'etichetta
+        // successiva" in LaTeX upstream: collisione già presente in
+        // NotePadPQ, qui la scorciatoia resta alla rotazione split.
         .item("Ruota vista divisa", Action::RotateSplit, "Ctrl+Alt+R")
         .sep()
         .when(
@@ -2962,7 +2965,7 @@ pub fn leaves(menus: &[Menu]) -> Vec<(String, &Entry)> {
     }
     let mut out = Vec::new();
     for menu in menus {
-        walk(menu.title, &menu.items, &mut out);
+        walk(&menu.title, &menu.items, &mut out);
     }
     out
 }
@@ -3178,13 +3181,18 @@ mod tests {
     #[test]
     fn context_menu_follows_the_language() {
         let mut ctx = context();
-        let titles = |ctx: &Context| build(ctx).iter().map(|m| m.title).collect::<Vec<_>>();
-        assert!(titles(&ctx).contains(&"LaTeX"));
+        let titles = |ctx: &Context| {
+            build(ctx)
+                .iter()
+                .map(|m| m.title.clone())
+                .collect::<Vec<_>>()
+        };
+        assert!(titles(&ctx).contains(&"LaTeX".to_string()));
         ctx.mode = HighlightMode::Markdown;
-        assert!(titles(&ctx).contains(&"Markdown"));
-        assert!(!titles(&ctx).contains(&"LaTeX"));
+        assert!(titles(&ctx).contains(&"Markdown".to_string()));
+        assert!(!titles(&ctx).contains(&"LaTeX".to_string()));
         ctx.mode = HighlightMode::Plain;
-        assert!(!titles(&ctx).contains(&"Markdown"));
+        assert!(!titles(&ctx).contains(&"Markdown".to_string()));
     }
 
     #[test]

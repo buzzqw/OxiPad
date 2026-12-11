@@ -855,6 +855,21 @@ impl AppSettings {
         self.set("theme/active", SettingValue::String(next.to_string()))
     }
 
+    /// Lingua interfaccia esplicita (`i18n/language`); assente = auto.
+    pub fn language(&self) -> Option<String> {
+        let raw = self.file.get_str("i18n/language")?;
+        let code = raw.trim().to_ascii_lowercase();
+        (!code.is_empty()).then_some(code)
+    }
+
+    pub fn set_language(&mut self, language: Option<&str>) -> bool {
+        let value = language.unwrap_or_default();
+        if self.language().as_deref() == (!value.is_empty()).then_some(value) {
+            return false;
+        }
+        self.set("i18n/language", SettingValue::String(value.to_string()))
+    }
+
     pub fn toggle_restore_session(&mut self) -> bool {
         let value = !self.restore_session();
         self.set("file/restore_session", SettingValue::Bool(value))

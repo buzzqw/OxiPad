@@ -3927,6 +3927,45 @@ fn function_list_hidden_kinds_filter_outline() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// La scelta lingua dall'elenco localizza subito le etichette dei
+/// menu (tabella upstream) senza riavvio.
+#[test]
+fn language_choice_translates_menubar() {
+    isolate_network();
+    let env = Env::new("lingua-menu");
+    let (mut state, _rt) = fresh(&env, 1508, Doc::Tex);
+    let _ = update(&mut state, Msg::LanguageChoose);
+    assert!(state.chooser.is_some(), "elenco lingue non aperto");
+    // Indice 2 = English.
+    let _ = update(&mut state, Msg::ChooserPick(2));
+    assert_eq!(state.settings.language().as_deref(), Some("en"));
+    let menus = state.menus();
+    fn labels(menus: &[menu::Menu]) -> Vec<String> {
+        fn walk(items: &[menu::Entry], out: &mut Vec<String>) {
+            for entry in items {
+                match entry {
+                    menu::Entry::Item { label, .. } => out.push(label.clone()),
+                    menu::Entry::Sub { label, items } => {
+                        out.push(label.clone());
+                        walk(items, out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for menu in menus {
+            out.push(menu.title.clone());
+            walk(&menu.items, &mut out);
+        }
+        out
+    }
+    let labels = labels(&menus);
+    assert!(labels.iter().any(|label| label == "New"), "{labels:?}");
+    assert!(!labels.iter().any(|label| label == "Nuovo"), "{labels:?}");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// L'editor temi salva una copia personalizzata e l'attiva.
 #[test]
 fn theme_editor_saves_custom_copy_and_applies() {

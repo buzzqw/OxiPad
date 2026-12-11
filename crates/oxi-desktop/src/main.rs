@@ -48,6 +48,8 @@ use settings::AppSettings;
 
 mod css_colors;
 mod gitview;
+mod i18n;
+mod i18n_data;
 mod icons;
 mod latex_tools;
 mod menu;
@@ -426,6 +428,7 @@ enum Msg {
     FunctionListToggleKind(String),
     TaskDone(String),
     ThemeChoose,
+    LanguageChoose,
     ThemeImport,
     ThemeExport,
     ThemeImportPicked(Option<PathBuf>),
@@ -728,6 +731,7 @@ enum ChooserKind {
     Recipe,
     ProjectTask,
     Theme,
+    Language,
 }
 
 /// Stato del gestore «Profili di compilazione…».
@@ -3268,7 +3272,11 @@ impl State {
 
     fn menus(&self) -> Vec<menu::Menu> {
         let started = oxi_editor::bench::menus_begin();
-        let menus = menu::build(&self.menu_context());
+        let mut menus = menu::build(&self.menu_context());
+        let lang = i18n::effective_language(&self.settings);
+        if lang != "it" {
+            i18n::translate_menus(&mut menus, &lang);
+        }
         oxi_editor::bench::menus_built(started);
         menus
     }
@@ -4514,6 +4522,23 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.apply_settings();
                     state.status = format!("Tema: {name}");
                 }
+                ChooserKind::Language => {
+                    let chosen = match index {
+                        0 => None,
+                        1 => Some("it"),
+                        2 => Some("en"),
+                        3 => Some("de"),
+                        4 => Some("es"),
+                        5 => Some("fr"),
+                        6 => Some("pl"),
+                        _ => None,
+                    };
+                    state.settings.set_language(chosen);
+                    state.status = format!(
+                        "Lingua interfaccia: {}",
+                        i18n::language_display(&i18n::effective_language(&state.settings))
+                    );
+                }
                 ChooserKind::Citation => {
                     let Some(entry) = state.citation_keys.get(index).cloned() else {
                         return Task::none();
@@ -5453,6 +5478,23 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 title: "Tema attivo".to_string(),
                 items: themes::theme_names(),
                 kind: ChooserKind::Theme,
+                data: Vec::new(),
+            });
+            state.set_editor_keyboard(false);
+        }
+        Msg::LanguageChoose => {
+            state.chooser = Some(Chooser {
+                title: "Lingua interfaccia".to_string(),
+                items: vec![
+                    "Automatico".to_string(),
+                    "Italiano".to_string(),
+                    "English".to_string(),
+                    "Deutsch".to_string(),
+                    "Español".to_string(),
+                    "Français".to_string(),
+                    "Polski".to_string(),
+                ],
+                kind: ChooserKind::Language,
                 data: Vec::new(),
             });
             state.set_editor_keyboard(false);
@@ -13584,6 +13626,25 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                         Msg::FunctionListToggleKind((*kind).to_string()),
                     ))
                 }),
+            settings_divider(c),
+            text("Lingua").size(12).color(c.text_dim),
+            row![
+                text("Interfaccia")
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                text(i18n::language_display(
+                    &i18n::effective_language(&state.settings)
+                ))
+                .size(12)
+                .color(c.text_dim),
+                settings_button(c, "Scegli lingua…", Msg::LanguageChoose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            text("I menu seguono la lingua scelta; il resto dell'interfaccia resta in italiano finché la traduzione non è completa.")
+                .size(11)
+                .color(c.text_dim),
             text(format!("File: {}", settings.path().display()))
                 .size(11)
                 .color(c.text_dim),

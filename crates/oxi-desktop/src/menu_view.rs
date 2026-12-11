@@ -47,7 +47,7 @@ fn bar_x(menus: &[menu::Menu], index: usize) -> f32 {
         + menus
             .iter()
             .take(index)
-            .map(|m| bar_item_width(m.title))
+            .map(|m| bar_item_width(&m.title))
             .sum::<f32>()
 }
 
@@ -182,8 +182,8 @@ pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
         } else {
             (None, c.text)
         };
-        let width = bar_item_width(menu.title);
-        let item = container(text(menu.title).size(LABEL_SIZE).color(color))
+        let width = bar_item_width(&menu.title);
+        let item = container(text(menu.title.clone()).size(LABEL_SIZE).color(color))
             .width(Length::Fixed(width))
             .height(Length::Fixed(MENU_TOP))
             .center_x(Length::Fixed(width))
@@ -227,7 +227,7 @@ pub(crate) fn menu_overlay(state: &State) -> Element<'_, Msg> {
     let popup_menu;
     let (menu, origin) = if let Some(popup) = &state.popup {
         popup_menu = menu::Menu {
-            title: "",
+            title: String::new(),
             items: popup.items.clone(),
         };
         (&popup_menu, (popup.x, popup.y))
@@ -714,11 +714,11 @@ mod tests {
     fn bar_positions_are_cumulative() {
         let menus = vec![
             menu::Menu {
-                title: "File",
+                title: "File".to_string(),
                 items: Vec::new(),
             },
             menu::Menu {
-                title: "Modifica",
+                title: "Modifica".to_string(),
                 items: Vec::new(),
             },
         ];
