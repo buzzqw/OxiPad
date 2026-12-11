@@ -696,6 +696,11 @@ enum Msg {
     Paste(Option<String>),
     ClipboardUse(usize),
     RunPlugin(String, String),
+    /// Widget pannello plugin: (plugin, pannello, widget, valore).
+    PluginPanelInput(String, String, String, String),
+    PluginPanelCheck(String, String, String, bool),
+    /// Bottone pannello: (plugin, pannello, comando).
+    PluginPanelButton(String, String, String),
     PluginPassword(String),
     PluginPasswordSubmit,
     PluginPasswordCancel,
@@ -1301,6 +1306,10 @@ struct State {
     external_plugins: Vec<ExternalPlugin>,
     plugin_note: String,
     plugin_output: String,
+    /// Valori correnti dei widget dei pannelli plugin dichiarativi:
+    /// chiave (plugin, pannello, widget).
+    plugin_panel_inputs: HashMap<(String, String, String), String>,
+    plugin_panel_checks: HashMap<(String, String, String), bool>,
     pending_plugin: Option<PendingPlugin>,
     pending_compare: Option<(String, String)>,
     plugin_password: String,
@@ -2224,6 +2233,8 @@ impl State {
             external_plugins: Vec::new(),
             plugin_note: String::new(),
             plugin_output: String::new(),
+            plugin_panel_inputs: HashMap::new(),
+            plugin_panel_checks: HashMap::new(),
             pending_plugin: None,
             pending_compare: None,
             plugin_password: String::new(),
@@ -2559,8 +2570,14 @@ impl State {
         plugin: &str,
         command: &str,
         text: &str,
+        params: Option<serde_json::Value>,
     ) -> Result<PluginResult, String> {
         let mut args = self.plugin_args(text);
+        if let Some(params) = params
+            && let Some(object) = args.as_object_mut()
+        {
+            object.insert("params".to_string(), params);
+        }
         if plugin == "oxipad.ai"
             && let Some(object) = args.as_object_mut()
         {
@@ -2701,11 +2718,12 @@ impl State {
         plugin: &str,
         command: &str,
         text: String,
+        params: Option<serde_json::Value>,
     ) -> Result<String, String> {
         let title = self
             .plugin_command_info(plugin, command)
             .map_or_else(|| format!("{plugin}: {command}"), |(title, _)| title);
-        match self.run_plugin(plugin, command, &text)? {
+        match self.run_plugin(plugin, command, &text, params)? {
             PluginResult::Replacement(replacement) => {
                 self.replace_active_selection(&replacement)?;
                 Ok(format!("{title}: applicato"))
@@ -4986,6 +5004,114 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     task
 }
 
+/// Valori correnti dei widget di un pannello plugin, come `params`
+/// JSON passato al comando del bottone (con i default dichiarati).
+fn plugin_panel_params(state: &State, plugin: &str, panel: &str) -> serde_json::Value {
+    let manifest = state
+        .plugins
+        .find(plugin)
+        .map(|builtin| builtin.manifest().clone())
+        .or_else(|| {
+            state
+                .external_plugins
+                .iter()
+                .find(|entry| entry.manifest.id == plugin)
+                .map(|entry| entry.manifest.clone())
+        });
+    let mut inputs = serde_json::Map::new();
+    let mut checks = serde_json::Map::new();
+    if let Some(manifest) = manifest
+        && let Some(panel) = manifest.panels.iter().find(|entry| entry.id == panel)
+    {
+        for widget in &panel.widgets {
+            match widget {
+                oxi_plugin::PanelWidget::Input { id, .. } => {
+                    let value = state
+                        .plugin_panel_inputs
+                        .get(&(plugin.to_string(), panel.id.clone(), id.clone()))
+                        .cloned()
+                        .unwrap_or_default();
+                    inputs.insert(id.clone(), serde_json::Value::String(value));
+                }
+                oxi_plugin::PanelWidget::Checkbox { id, default, .. } => {
+                    let value = state
+                        .plugin_panel_checks
+                        .get(&(plugin.to_string(), panel.id.clone(), id.clone()))
+                        .copied()
+                        .unwrap_or(*default);
+                    checks.insert(id.clone(), serde_json::Value::Bool(value));
+                }
+                _ => {}
+            }
+        }
+    }
+    serde_json::json!({"inputs": inputs, "checks": checks})
+}
+
+fn run_plugin_message(
+    state: &mut State,
+    plugin: String,
+    command: String,
+    params: Option<serde_json::Value>,
+) -> Task<Msg> {
+    let Some(tab) = state.active() else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    if !state.documents.contains_key(&tab) {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    }
+    let takes_selection = state
+        .plugin_command_info(&plugin, &command)
+        .is_none_or(|(_, takes)| takes);
+    let Some(editor) = state.documents.get_mut(&tab) else {
+        return Task::none();
+    };
+    let selected = editor.selected_text().to_string();
+    let text = if !takes_selection {
+        String::new()
+    } else if selected.is_empty() {
+        let text = editor.text().to_string();
+        editor.set_selection(Selection {
+            anchor: oxi_editor::ByteOffset(0),
+            head: oxi_editor::ByteOffset(text.len() as u64),
+        });
+        text
+    } else {
+        selected
+    };
+    if text.is_empty() && takes_selection {
+        state.status = "Selezione vuota".to_string();
+        return Task::none();
+    }
+    if plugin == "oxipad.compare" {
+        state.pending_compare = Some((command, text));
+        return iced::clipboard::read().map(Msg::CompareClipboard);
+    }
+    if matches!(command.as_str(), "encrypt" | "decrypt") {
+        state.plugin_password.clear();
+        state.pending_plugin = Some(PendingPlugin {
+            plugin,
+            command,
+            text,
+        });
+        state.set_editor_keyboard(false);
+        return operation::focus(PASSWORD_INPUT);
+    }
+    match state.apply_plugin_command(&plugin, &command, text, params) {
+        Ok(message) => {
+            state.plugin_output = message.clone();
+            state.status = message;
+        }
+        Err(error) => {
+            state.plugin_output = error.clone();
+            state.status = error;
+        }
+    }
+    Task::none()
+}
+
 fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
     match msg {
         Msg::ToggleTop(index) => {
@@ -6512,61 +6638,21 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::RunPlugin(plugin, command) => {
-            let Some(tab) = state.active() else {
-                state.status = "Nessun documento attivo".to_string();
-                return Task::none();
-            };
-            if !state.documents.contains_key(&tab) {
-                state.status = "Nessun documento attivo".to_string();
-                return Task::none();
-            }
-            let takes_selection = state
-                .plugin_command_info(&plugin, &command)
-                .is_none_or(|(_, takes)| takes);
-            let Some(editor) = state.documents.get_mut(&tab) else {
-                return Task::none();
-            };
-            let selected = editor.selected_text().to_string();
-            let text = if !takes_selection {
-                String::new()
-            } else if selected.is_empty() {
-                let text = editor.text().to_string();
-                editor.set_selection(Selection {
-                    anchor: oxi_editor::ByteOffset(0),
-                    head: oxi_editor::ByteOffset(text.len() as u64),
-                });
-                text
-            } else {
-                selected
-            };
-            if text.is_empty() && takes_selection {
-                state.status = "Selezione vuota".to_string();
-                return Task::none();
-            }
-            if plugin == "oxipad.compare" {
-                state.pending_compare = Some((command, text));
-                return iced::clipboard::read().map(Msg::CompareClipboard);
-            }
-            if matches!(command.as_str(), "encrypt" | "decrypt") {
-                state.plugin_password.clear();
-                state.pending_plugin = Some(PendingPlugin {
-                    plugin,
-                    command,
-                    text,
-                });
-                state.set_editor_keyboard(false);
-                return operation::focus(PASSWORD_INPUT);
-            }
-            match state.apply_plugin_command(&plugin, &command, text) {
-                Ok(message) => {
-                    state.plugin_output = message.clone();
-                    state.status = message;
-                }
-                Err(error) => {
-                    state.plugin_output = error.clone();
-                    state.status = error;
-                }
-            }
+            return run_plugin_message(state, plugin, command, None);
+        }
+        Msg::PluginPanelInput(plugin, panel, widget, value) => {
+            state
+                .plugin_panel_inputs
+                .insert((plugin, panel, widget), value);
+        }
+        Msg::PluginPanelCheck(plugin, panel, widget, value) => {
+            state
+                .plugin_panel_checks
+                .insert((plugin, panel, widget), value);
+        }
+        Msg::PluginPanelButton(plugin, panel, command) => {
+            let params = plugin_panel_params(state, &plugin, &panel);
+            return run_plugin_message(state, plugin, command, Some(params));
         }
         Msg::CompareClipboard(other) => {
             let Some((command, text)) = state.pending_compare.take() else {
@@ -11147,7 +11233,122 @@ fn outline_view(state: &State) -> Element<'_, Msg> {
     scrollable(list).height(Length::Fill).into()
 }
 
+/// Righe dei pannelli dichiarativi di un plugin (widgets, non pixel).
+fn plugin_panel_rows<'a>(
+    state: &'a State,
+    plugin_id: &'a str,
+    manifest: &'a oxi_plugin::Manifest,
+    c: Chrome,
+) -> Vec<Element<'a, Msg>> {
+    let mut rows = Vec::new();
+    for panel in &manifest.panels {
+        rows.push(
+            container(text(panel.title.clone()).size(12).color(c.text))
+                .padding(Padding::from([4.0, 8.0]))
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(c.bar)),
+                    ..Default::default()
+                })
+                .into(),
+        );
+        for widget in &panel.widgets {
+            match widget {
+                oxi_plugin::PanelWidget::Label { text: label_text } => {
+                    rows.push(
+                        container(text(label_text.clone()).size(11).color(c.text_dim))
+                            .padding(Padding::from([2.0, 8.0]))
+                            .width(Length::Fill)
+                            .into(),
+                    );
+                }
+                oxi_plugin::PanelWidget::Input { id, placeholder } => {
+                    let key = (plugin_id.to_string(), panel.id.clone(), id.clone());
+                    let value = state
+                        .plugin_panel_inputs
+                        .get(&key)
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    rows.push(
+                        container(
+                            text_input(placeholder.as_str(), value)
+                                .style(qt_line_edit_style(c))
+                                .on_input(move |input| {
+                                    Msg::PluginPanelInput(
+                                        plugin_id.to_string(),
+                                        panel.id.clone(),
+                                        id.clone(),
+                                        input,
+                                    )
+                                })
+                                .padding(Padding::from([4.0, 8.0])),
+                        )
+                        .width(Length::Fill)
+                        .padding(Padding::from([2.0, 8.0]))
+                        .into(),
+                    );
+                }
+                oxi_plugin::PanelWidget::Checkbox { id, label, default } => {
+                    let key = (plugin_id.to_string(), panel.id.clone(), id.clone());
+                    let value = state
+                        .plugin_panel_checks
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(*default);
+                    rows.push(
+                        container(
+                            iced::widget::Checkbox::new(value)
+                                .label(label.clone())
+                                .on_toggle(move |checked| {
+                                    Msg::PluginPanelCheck(
+                                        plugin_id.to_string(),
+                                        panel.id.clone(),
+                                        id.clone(),
+                                        checked,
+                                    )
+                                })
+                                .size(16.0)
+                                .text_size(12.0)
+                                .style(move |_, _status| iced::widget::checkbox::Style {
+                                    background: Background::Color(c.panel),
+                                    icon_color: c.text,
+                                    border: Border {
+                                        color: c.border,
+                                        width: 1.0,
+                                        radius: 3.0.into(),
+                                    },
+                                    text_color: Some(c.text),
+                                }),
+                        )
+                        .width(Length::Fill)
+                        .padding(Padding::from([2.0, 8.0]))
+                        .into(),
+                    );
+                }
+                oxi_plugin::PanelWidget::Button { command, label } => {
+                    rows.push(
+                        container(dynamic_button(
+                            c,
+                            label,
+                            Msg::PluginPanelButton(
+                                plugin_id.to_string(),
+                                panel.id.clone(),
+                                command.clone(),
+                            ),
+                        ))
+                        .width(Length::Fill)
+                        .padding(Padding::from([2.0, 8.0]))
+                        .into(),
+                    );
+                }
+            }
+        }
+    }
+    rows
+}
+
 fn plugins_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
     let mut list = column![].spacing(2);
     for plugin in state.plugins.plugins() {
         let manifest = plugin.manifest();
@@ -11169,6 +11370,9 @@ fn plugins_view(state: &State) -> Element<'_, Msg> {
                 )
                 .on_press(Msg::RunPlugin(manifest.id.clone(), command.id.clone())),
             );
+        }
+        for row in plugin_panel_rows(state, &manifest.id, manifest, c) {
+            list = list.push(row);
         }
     }
     for plugin in &state.external_plugins {
@@ -11193,6 +11397,9 @@ fn plugins_view(state: &State) -> Element<'_, Msg> {
                     command.id.clone(),
                 )),
             );
+        }
+        for row in plugin_panel_rows(state, &plugin.manifest.id, &plugin.manifest, c) {
+            list = list.push(row);
         }
     }
     if !state.plugin_note.is_empty() {

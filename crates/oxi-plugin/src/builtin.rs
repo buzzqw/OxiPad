@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::PluginError;
-use crate::manifest::{Capability, Manifest, PluginCommand};
+use crate::manifest::{Capability, Manifest, PanelWidget, PluginCommand, PluginPanel};
 
 /// Interfaccia comune ai plugin integrati.
 pub trait BuiltinPlugin: Send + Sync {
@@ -46,7 +46,28 @@ impl TextToolsPlugin {
                     command("base64_decode", "Decodifica Base64"),
                 ],
                 vec![],
-            ),
+            )
+            .with_panels(vec![PluginPanel {
+                id: "tools".to_string(),
+                title: "Strumenti testo".to_string(),
+                widgets: vec![
+                    PanelWidget::Label {
+                        text: "Si applicano alla selezione (o a tutto il documento).".to_string(),
+                    },
+                    PanelWidget::Button {
+                        command: "sort_lines".to_string(),
+                        label: "Ordina righe".to_string(),
+                    },
+                    PanelWidget::Button {
+                        command: "unique_lines".to_string(),
+                        label: "Righe uniche".to_string(),
+                    },
+                    PanelWidget::Button {
+                        command: "trim_trailing".to_string(),
+                        label: "Rimuovi spazi finali".to_string(),
+                    },
+                ],
+            }]),
         }
     }
 }

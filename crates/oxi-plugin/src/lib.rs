@@ -46,7 +46,8 @@ pub use builtin::{
     HexPlugin, LanguageToolPlugin, RestPlugin, SpreadsheetPlugin, TextToolsPlugin, WebSearchPlugin,
 };
 pub use manifest::{
-    API_VERSION, API_VERSION_2, Capability, Manifest, PluginCommand, PluginPanel, SCHEMA_VERSION,
+    API_VERSION, API_VERSION_2, Capability, Manifest, PanelWidget, PluginCommand, PluginPanel,
+    SCHEMA_VERSION,
 };
 pub use runtime::{HostLimits, PluginCall, PluginRuntime};
 pub use signature::{PluginBundle, Verifier};

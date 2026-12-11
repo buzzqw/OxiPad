@@ -66,7 +66,11 @@
       default (`HostLimits.allow_network`).
 - [x] AI plugin dialog: endpoint/model in settings, API key in a
       dedicated `secrets.toml` (0600); env vars still take precedence.
-- [ ] Declarative plugin panels (widgets, not pixels).
+- [x] Declarative plugin panels (widgets, not pixels): manifest
+      `[[panels]]` with label/button/input/checkbox widgets rendered
+      in the Plugins panel; button clicks pass `params`
+      {inputs, checks} JSON to the command. Demo panel on the
+      built-in Text tools plugin and in samples/hello-plugin.
 
 ### 3. Autocomplete / editor leftovers
 

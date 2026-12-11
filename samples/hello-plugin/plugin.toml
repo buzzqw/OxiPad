@@ -16,3 +16,29 @@ id = "echo"
 title = "Echo selection"
 description = "Replaces the selection with itself (round-trip check)"
 takes_selection = true
+
+# Pannello dichiarativo: widget renderizzati dal desktop; il bottone
+# invoca il comando con params {"inputs": {...}, "checks": {...}}.
+[[panels]]
+id = "main"
+title = "Hello panel"
+
+[[panels.widgets]]
+type = "label"
+text = "Prova il pannello dichiarativo"
+
+[[panels.widgets]]
+type = "input"
+id = "name"
+placeholder = "Nome"
+
+[[panels.widgets]]
+type = "checkbox"
+id = "enthusiastic"
+label = "Entusiasta"
+default = false
+
+[[panels.widgets]]
+type = "button"
+command = "hello"
+label = "Di' ciao"
