@@ -204,6 +204,7 @@ pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
                 tooltip_box(&tip, c.panel_alt, c.border, c.text),
                 iced::widget::tooltip::Position::Bottom,
             )
+            .delay(std::time::Duration::from_millis(500))
             .into(),
             None => area,
         });
@@ -579,6 +580,7 @@ fn menu_row<'a>(
             tooltip_box(&tip, p.surface, p.border, p.text),
             iced::widget::tooltip::Position::FollowCursor,
         )
+        .delay(std::time::Duration::from_millis(500))
         .into(),
         None => area.into(),
     }

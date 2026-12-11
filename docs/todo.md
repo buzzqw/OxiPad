@@ -33,6 +33,17 @@
 
 ## Remaining, in order
 
+### 0. Widget kit / accessibility
+
+- [x] Built-in iced widgets integrated: Checkbox (settings toggles),
+      PickList (encoding/line-ending), Button internals behind the
+      existing button wrappers, Radio (sort dialog), tooltip delay
+      500 ms. Prototype kit in /tmp during development; inventory at
+      the session notes (no new iced features needed).
+- [ ] IME for the canvas editor (design ready: EditorWidget wrapper +
+      `advanced` feature on oxi-editor; see session design doc) and
+      initial focus for dialog fields (prompt/LT/AI/color/regex).
+
 ### 1. Interactive terminal (PTY)
 
 - [x] Persistent PTY shell (`portable-pty`): session survives between

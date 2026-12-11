@@ -483,8 +483,8 @@ enum Msg {
     SettingsPreviewDelay(i64),
     SettingsResetDefaults,
     SettingsFontFamilyPrompt,
-    SettingsEncodingChoose,
-    SettingsLineEndingChoose,
+    SettingsEncodingPick(String),
+    SettingsLineEndingPick(String),
     SettingsTerminalPrompt,
     SettingsExternalViewerPrompt,
     SettingsAutobackupDirPrompt,
@@ -823,8 +823,6 @@ enum ChooserKind {
     ProjectTask,
     Theme,
     Language,
-    DefaultEncoding,
-    DefaultLineEnding,
 }
 
 /// Stato del gestore «Profili di compilazione…».
@@ -5565,28 +5563,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         i18n::language_display(&i18n::effective_language(&state.settings))
                     );
                 }
-                ChooserKind::DefaultEncoding => {
-                    const ENCODINGS: [&str; 6] = [
-                        "UTF-8",
-                        "UTF-8-BOM",
-                        "Latin-1",
-                        "CP1252",
-                        "GB2312",
-                        "UTF-16",
-                    ];
-                    if let Some(name) = ENCODINGS.get(index) {
-                        state.settings.set_default_encoding(name);
-                        state.status = format!("Encoding predefinito: {name}");
-                    }
-                }
-                ChooserKind::DefaultLineEnding => {
-                    const ENDINGS: [&str; 3] = ["LF", "CRLF", "CR"];
-                    if let Some(name) = ENDINGS.get(index) {
-                        state.settings.set_default_line_ending_pref(name);
-                        state.apply_settings();
-                        state.status = format!("Line ending predefinito: {name}");
-                    }
-                }
                 ChooserKind::Citation => {
                     let Some(entry) = state.citation_keys.get(index).cloned() else {
                         return Task::none();
@@ -6613,36 +6589,14 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.settings.autocomplete_threshold()
             );
         }
-        Msg::SettingsEncodingChoose => {
-            state.chooser = Some(Chooser {
-                title: "Encoding predefinito".to_string(),
-                items: [
-                    "UTF-8",
-                    "UTF-8-BOM",
-                    "Latin-1",
-                    "CP1252",
-                    "GB2312",
-                    "UTF-16",
-                ]
-                .iter()
-                .map(|name| name.to_string())
-                .collect(),
-                kind: ChooserKind::DefaultEncoding,
-                data: Vec::new(),
-            });
-            state.set_editor_keyboard(false);
+        Msg::SettingsEncodingPick(name) => {
+            state.settings.set_default_encoding(&name);
+            state.status = format!("Encoding predefinito: {name}");
         }
-        Msg::SettingsLineEndingChoose => {
-            state.chooser = Some(Chooser {
-                title: "Line ending predefinito".to_string(),
-                items: ["LF", "CRLF", "CR"]
-                    .iter()
-                    .map(|name| name.to_string())
-                    .collect(),
-                kind: ChooserKind::DefaultLineEnding,
-                data: Vec::new(),
-            });
-            state.set_editor_keyboard(false);
+        Msg::SettingsLineEndingPick(name) => {
+            state.settings.set_default_line_ending_pref(&name);
+            state.apply_settings();
+            state.status = format!("Line ending predefinito: {name}");
         }
         Msg::SettingsTerminalPrompt => {
             state.prompt = Some(Prompt {
@@ -10855,6 +10809,7 @@ fn preview_button<'a>(
             text(tip),
             iced::widget::tooltip::Position::Bottom,
         )
+        .delay(std::time::Duration::from_millis(500))
         .into(),
         None => button,
     }
@@ -15753,57 +15708,67 @@ fn password_overlay(state: &State) -> Element<'_, Msg> {
 }
 
 fn setting_button(label: &'static str, message: Msg) -> Element<'static, Msg> {
-    mouse_area(
-        container(text(label).size(12))
-            .padding(Padding::from([4.0, 10.0]))
-            .style(|_| container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.20, 0.23, 0.29))),
-                border: Border {
-                    color: Color::from_rgb(0.32, 0.35, 0.41),
-                    width: 1.0,
-                    radius: 3.0.into(),
-                },
-                ..Default::default()
-            }),
-    )
-    .on_press(message)
-    .into()
+    iced::widget::button(text(label).size(12))
+        .on_press(message)
+        .padding(Padding::from([4.0, 10.0]))
+        .style(|_, status| iced::widget::button::Style {
+            background: Some(Background::Color(match status {
+                iced::widget::button::Status::Hovered => Color::from_rgb(0.26, 0.30, 0.38),
+                iced::widget::button::Status::Pressed => Color::from_rgb(0.16, 0.19, 0.24),
+                _ => Color::from_rgb(0.20, 0.23, 0.29),
+            })),
+            text_color: Color::from_rgb(0.92, 0.92, 0.92),
+            border: Border {
+                color: Color::from_rgb(0.32, 0.35, 0.41),
+                width: 1.0,
+                radius: 3.0.into(),
+            },
+            shadow: Default::default(),
+            snap: false,
+        })
+        .into()
+}
+
+fn chrome_button_style(
+    c: Chrome,
+    radius: f32,
+) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    move |_, status| iced::widget::button::Style {
+        background: Some(Background::Color(match status {
+            iced::widget::button::Status::Hovered => c.border,
+            iced::widget::button::Status::Pressed => c.text_dim,
+            _ => c.panel,
+        })),
+        text_color: c.text,
+        border: Border {
+            color: c.border,
+            width: 1.0,
+            radius: iced::border::Radius {
+                top_left: radius,
+                top_right: radius,
+                bottom_right: radius,
+                bottom_left: radius,
+            },
+        },
+        shadow: Default::default(),
+        snap: false,
+    }
 }
 
 fn settings_button(c: Chrome, label: &'static str, message: Msg) -> Element<'static, Msg> {
-    mouse_area(
-        container(text(label).size(13).color(c.text))
-            .padding(Padding::from([7.0, 16.0]))
-            .style(move |_| container::Style {
-                background: Some(Background::Color(c.panel)),
-                border: Border {
-                    color: c.border,
-                    width: 1.0,
-                    radius: 5.0.into(),
-                },
-                ..Default::default()
-            }),
-    )
-    .on_press(message)
-    .into()
+    iced::widget::button(text(label).size(13).color(c.text))
+        .on_press(message)
+        .padding(Padding::from([7.0, 16.0]))
+        .style(chrome_button_style(c, 5.0))
+        .into()
 }
 
 fn dynamic_button<'a>(c: Chrome, label: &str, message: Msg) -> Element<'a, Msg> {
-    mouse_area(
-        container(text(label.to_string()).size(12).color(c.text))
-            .padding(Padding::from([5.0, 10.0]))
-            .style(move |_| container::Style {
-                background: Some(Background::Color(c.panel)),
-                border: Border {
-                    color: c.border,
-                    width: 1.0,
-                    radius: 4.0.into(),
-                },
-                ..Default::default()
-            }),
-    )
-    .on_press(message)
-    .into()
+    iced::widget::button(text(label.to_string()).size(12).color(c.text))
+        .on_press(message)
+        .padding(Padding::from([5.0, 10.0]))
+        .style(chrome_button_style(c, 4.0))
+        .into()
 }
 
 fn settings_divider(c: Chrome) -> Element<'static, Msg> {
@@ -15823,21 +15788,43 @@ fn settings_numeric_row(
     minus: Msg,
     plus: Msg,
 ) -> Element<'static, Msg> {
+    // Spinbox Qt-like: valore centrato e frecce ▲▼ impilate a destra.
+    let mini = |glyph: &'static str, msg: Msg| {
+        mouse_area(
+            container(text(glyph).size(9).color(c.text))
+                .width(Length::Fixed(24.0))
+                .height(Length::Fixed(13.0))
+                .center_x(Length::Fixed(24.0))
+                .center_y(Length::Fixed(13.0)),
+        )
+        .on_press(msg)
+    };
     row![
         text(label.to_string())
             .size(14)
             .color(c.text)
             .width(Length::Fill),
-        settings_button(c, "−", minus),
         container(
-            text(value)
-                .size(14)
-                .color(c.text)
-                .width(Length::Fill)
-                .align_x(iced::alignment::Horizontal::Center),
+            row![
+                text(value)
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill)
+                    .align_x(iced::alignment::Horizontal::Center),
+                container(Space::new().width(Length::Fixed(1.0)).height(Length::Fill)).style(
+                    move |_| container::Style {
+                        background: Some(Background::Color(c.border)),
+                        ..Default::default()
+                    }
+                ),
+                column![mini("▲", plus), mini("▼", minus)].spacing(1),
+            ]
+            .spacing(4)
+            .align_y(iced::Alignment::Center),
         )
-        .width(Length::Fixed(72.0))
-        .padding(Padding::from([4.0, 6.0]))
+        .width(Length::Fixed(136.0))
+        .height(Length::Fixed(28.0))
+        .padding(Padding::from([2.0, 6.0]))
         .style(move |_| container::Style {
             background: Some(Background::Color(c.panel)),
             border: Border {
@@ -15847,7 +15834,6 @@ fn settings_numeric_row(
             },
             ..Default::default()
         }),
-        settings_button(c, "+", plus),
     ]
     .spacing(8)
     .align_y(iced::Alignment::Center)
@@ -15860,38 +15846,35 @@ fn settings_toggle_row(
     value: bool,
     kind: SettingKind,
 ) -> Element<'static, Msg> {
-    // Checkbox Qt-like: casella bordata con ✓ e label cliccabile.
-    let check = container(text(if value { "✓" } else { "" }).size(13).color(c.text))
-        .width(Length::Fixed(18.0))
-        .height(Length::Fixed(18.0))
-        .center_x(Length::Fixed(18.0))
-        .center_y(Length::Fixed(18.0))
-        .style(move |_| container::Style {
-            background: Some(Background::Color(c.panel)),
+    // Checkbox built-in iced (equivalente Qt): stati hover/disabled dal widget.
+    iced::widget::Checkbox::new(value)
+        .label(label.to_string())
+        .on_toggle(move |_| Msg::SettingToggle(kind))
+        .size(16.0)
+        .text_size(14.0)
+        .width(Length::Fill)
+        .style(move |_, _status| iced::widget::checkbox::Style {
+            background: Background::Color(c.panel),
+            icon_color: c.text,
             border: Border {
                 color: c.border,
                 width: 1.0,
                 radius: 3.0.into(),
             },
-            ..Default::default()
-        });
-    mouse_area(
-        container(
-            row![check, text(label.to_string()).size(14).color(c.text),]
-                .spacing(8)
-                .align_y(iced::Alignment::Center),
-        )
-        .width(Length::Fill),
-    )
-    .on_press(Msg::SettingToggle(kind))
-    .into()
+            text_color: Some(c.text),
+        })
+        .into()
 }
 
-/// Gruppo bordato con titolo (QGroupBox upstream).
 fn settings_group<'a>(c: Chrome, title: &str, body: Element<'a, Msg>) -> Element<'a, Msg> {
-    container(column![text(title.to_string()).size(13).color(c.text), body,].spacing(10))
+    let bordered = container(body)
         .width(Length::Fill)
-        .padding(12.0)
+        .padding(Padding {
+            top: 16.0,
+            bottom: 12.0,
+            left: 12.0,
+            right: 12.0,
+        })
         .style(move |_| container::Style {
             border: Border {
                 color: c.border,
@@ -15899,8 +15882,97 @@ fn settings_group<'a>(c: Chrome, title: &str, body: Element<'a, Msg>) -> Element
                 radius: 6.0.into(),
             },
             ..Default::default()
-        })
-        .into()
+        });
+    let title_bar = container(
+        container(text(title.to_string()).size(13).color(c.text))
+            .padding(Padding::from([0.0, 4.0]))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.panel)),
+                ..Default::default()
+            }),
+    )
+    .width(Length::Fill)
+    .height(Length::Fixed(18.0))
+    .center_y(Length::Fixed(18.0))
+    .padding(Padding {
+        top: 0.0,
+        bottom: 0.0,
+        left: 10.0,
+        right: 0.0,
+    });
+    stack![bordered, title_bar].width(Length::Fill).into()
+}
+
+/// Riga PickList Qt-like: label fissa + tendina built-in.
+fn choice_row(
+    c: Chrome,
+    label: &str,
+    options: Vec<String>,
+    current: String,
+    on_select: fn(String) -> Msg,
+) -> Element<'static, Msg> {
+    row![
+        text(label.to_string())
+            .size(14)
+            .color(c.text)
+            .width(Length::Fixed(220.0)),
+        iced::widget::PickList::new(options, Some(current), on_select)
+            .width(Length::Fill)
+            .padding(Padding::from([5.0, 10.0]))
+            .text_size(13.0)
+            .style(move |_, _status| iced::widget::pick_list::Style {
+                text_color: c.text,
+                placeholder_color: c.text_dim,
+                handle_color: c.text_dim,
+                background: Background::Color(c.panel),
+                border: Border {
+                    color: c.border,
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+            }),
+    ]
+    .spacing(8)
+    .align_y(iced::Alignment::Center)
+    .into()
+}
+
+/// Riga combo Qt-like: label a larghezza fissa + campo bordato con ▾.
+fn combo_row(c: Chrome, label: &str, value: String, message: Msg) -> Element<'static, Msg> {
+    mouse_area(
+        container(
+            row![
+                text(label.to_string())
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fixed(220.0)),
+                container(
+                    row![
+                        text(value).size(13).color(c.text).width(Length::Fill),
+                        text("▾").size(12).color(c.text_dim),
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding(Padding::from([5.0, 10.0]))
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(c.panel)),
+                    border: Border {
+                        color: c.border,
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                    ..Default::default()
+                }),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        )
+        .width(Length::Fill),
+    )
+    .on_press(message)
+    .into()
 }
 
 fn profile_input<'a>(c: Chrome, label: &str, value: &str, field: ProfileField) -> Element<'a, Msg> {
@@ -16852,7 +16924,12 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                         border: Border {
                             color: c.border,
                             width: 1.0,
-                            radius: 4.0.into(),
+                            radius: iced::border::Radius {
+                                top_left: 6.0,
+                                top_right: 6.0,
+                                bottom_right: 0.0,
+                                bottom_left: 0.0,
+                            },
                         },
                         ..Default::default()
                     }),
@@ -16889,22 +16966,14 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                         Msg::SettingsLeftWidth(-20),
                         Msg::SettingsLeftWidth(20),
                     ),
-                    row![
-                        text("Famiglia carattere")
-                            .size(14)
-                            .color(c.text)
-                            .width(Length::Fill),
-                        text(
-                            settings
-                                .font_family()
-                                .unwrap_or_else(|| "Automatica".to_string())
-                        )
-                        .size(12)
-                        .color(c.text_dim),
-                        settings_button(c, "Modifica…", Msg::SettingsFontFamilyPrompt),
-                    ]
-                    .spacing(8)
-                    .align_y(iced::Alignment::Center),
+                    combo_row(
+                        c,
+                        "Famiglia carattere",
+                        settings
+                            .font_family()
+                            .unwrap_or_else(|| "Automatica".to_string()),
+                        Msg::SettingsFontFamilyPrompt
+                    ),
                     settings_toggle_row(
                         c,
                         "Numeri di riga",
@@ -16997,28 +17066,30 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 "File",
                 column![
                     text("File").size(12).color(c.text_dim),
-                    row![
-                        text("Encoding predefinito")
-                            .size(14)
-                            .color(c.text)
-                            .width(Length::Fill),
-                        text(settings.default_encoding()).size(12).color(c.text_dim),
-                        settings_button(c, "Scegli…", Msg::SettingsEncodingChoose),
-                    ]
-                    .spacing(8)
-                    .align_y(iced::Alignment::Center),
-                    row![
-                        text("Line ending predefinito")
-                            .size(14)
-                            .color(c.text)
-                            .width(Length::Fill),
-                        text(settings.default_line_ending())
-                            .size(12)
-                            .color(c.text_dim),
-                        settings_button(c, "Scegli…", Msg::SettingsLineEndingChoose),
-                    ]
-                    .spacing(8)
-                    .align_y(iced::Alignment::Center),
+                    choice_row(
+                        c,
+                        "Encoding predefinito",
+                        [
+                            "UTF-8",
+                            "UTF-8-BOM",
+                            "Latin-1",
+                            "CP1252",
+                            "GB2312",
+                            "UTF-16"
+                        ]
+                        .iter()
+                        .map(|v| v.to_string())
+                        .collect(),
+                        settings.default_encoding(),
+                        Msg::SettingsEncodingPick
+                    ),
+                    choice_row(
+                        c,
+                        "Line ending predefinito",
+                        ["LF", "CRLF", "CR"].iter().map(|v| v.to_string()).collect(),
+                        settings.default_line_ending().to_string(),
+                        Msg::SettingsLineEndingPick
+                    ),
                     settings_toggle_row(
                         c,
                         "Crea backup al salvataggio (.bak)",
@@ -17088,22 +17159,16 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                         Msg::SettingsAutobackupInterval(-1),
                         Msg::SettingsAutobackupInterval(1),
                     ),
-                    row![
-                        text("Directory autobackup")
-                            .size(14)
-                            .color(c.text)
-                            .width(Length::Fill),
-                        text(if settings.autobackup_dir().is_empty() {
+                    combo_row(
+                        c,
+                        "Directory autobackup",
+                        if settings.autobackup_dir().is_empty() {
                             "accanto al file".to_string()
                         } else {
                             settings.autobackup_dir()
-                        })
-                        .size(12)
-                        .color(c.text_dim),
-                        settings_button(c, "Modifica…", Msg::SettingsAutobackupDirPrompt),
-                    ]
-                    .spacing(8)
-                    .align_y(iced::Alignment::Center),
+                        },
+                        Msg::SettingsAutobackupDirPrompt
+                    ),
                     settings_divider(c),
                     text("Sessione").size(12).color(c.text_dim),
                     settings_toggle_row(
@@ -17193,18 +17258,12 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                         Msg::SettingsAutocompleteThreshold(-1),
                         Msg::SettingsAutocompleteThreshold(1),
                     ),
-                    row![
-                        text("Directory CWL (latex/cwl_directories)")
-                            .size(14)
-                            .color(c.text)
-                            .width(Length::Fill),
-                        text(settings.cwl_directories().join("; "))
-                            .size(12)
-                            .color(c.text_dim),
-                        settings_button(c, "Modifica…", Msg::SettingsCwlPrompt),
-                    ]
-                    .spacing(8)
-                    .align_y(iced::Alignment::Center),
+                    combo_row(
+                        c,
+                        "Directory CWL (latex/cwl_directories)",
+                        settings.cwl_directories().join("; "),
+                        Msg::SettingsCwlPrompt
+                    ),
                 ]
                 .spacing(12)
                 .into(),
@@ -17235,22 +17294,14 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                         settings.preview_mermaid(),
                         SettingKind::PreviewMermaid
                     ),
-                    row![
-                        text("Visualizzatore PDF esterno")
-                            .size(14)
-                            .color(c.text)
-                            .width(Length::Fill),
-                        text(
-                            settings
-                                .preview_external_viewer()
-                                .unwrap_or_else(|| "predefinito".to_string())
-                        )
-                        .size(12)
-                        .color(c.text_dim),
-                        settings_button(c, "Modifica…", Msg::SettingsExternalViewerPrompt),
-                    ]
-                    .spacing(8)
-                    .align_y(iced::Alignment::Center),
+                    combo_row(
+                        c,
+                        "Visualizzatore PDF esterno",
+                        settings
+                            .preview_external_viewer()
+                            .unwrap_or_else(|| "predefinito".to_string()),
+                        Msg::SettingsExternalViewerPrompt
+                    ),
                 ]
                 .spacing(12)
                 .into(),
@@ -17306,22 +17357,16 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                         Msg::SettingsOutputMax(-1000),
                         Msg::SettingsOutputMax(1000),
                     ),
-                    row![
-                        text("Terminale esterno (build/terminal_cmd)")
-                            .size(14)
-                            .color(c.text)
-                            .width(Length::Fill),
-                        text(if settings.terminal_cmd().is_empty() {
+                    combo_row(
+                        c,
+                        "Terminale esterno (build/terminal_cmd)",
+                        if settings.terminal_cmd().is_empty() {
                             "automatico (pannello interno)".to_string()
                         } else {
                             settings.terminal_cmd()
-                        })
-                        .size(12)
-                        .color(c.text_dim),
-                        settings_button(c, "Modifica…", Msg::SettingsTerminalPrompt),
-                    ]
-                    .spacing(8)
-                    .align_y(iced::Alignment::Center),
+                        },
+                        Msg::SettingsTerminalPrompt
+                    ),
                 ]
                 .spacing(12)
                 .into(),
@@ -17414,9 +17459,9 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
     let panel = container(
         column![
             row![
-                text("Impostazioni").size(20).color(c.text),
+                text("Preferenze").size(16).color(c.text),
                 Space::new().width(Length::Fill),
-                settings_button(c, "Chiudi", Msg::SettingsClose),
+                settings_button(c, "✕", Msg::SettingsClose),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
@@ -17430,6 +17475,7 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
             row![
                 settings_button(c, "Ripristina predefiniti", Msg::SettingsResetDefaults),
                 Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::SettingsClose),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
@@ -18140,19 +18186,19 @@ fn sort_dialog_overlay(state: &State) -> Element<'_, Msg> {
     ]
     .spacing(6);
     for choice in SORT_CHOICES {
-        let selected = state.sort_choice == choice;
-        let marker = if selected { "●" } else { "○" };
         choices = choices.push(
-            mouse_area(
-                container(
-                    text(format!("{marker}  {}", choice.label()))
-                        .size(12)
-                        .color(c.text),
-                )
-                .padding(Padding::from([4.0, 8.0]))
-                .width(Length::Fill),
-            )
-            .on_press(Msg::SortPick(choice)),
+            iced::widget::Radio::new(choice.label(), choice, Some(state.sort_choice), |picked| {
+                Msg::SortPick(picked)
+            })
+            .text_size(12.0)
+            .width(Length::Fill)
+            .style(move |_, _status| iced::widget::radio::Style {
+                background: Background::Color(c.panel),
+                dot_color: c.text,
+                border_width: 1.0,
+                border_color: c.border,
+                text_color: Some(c.text),
+            }),
         );
     }
     let panel = container(
