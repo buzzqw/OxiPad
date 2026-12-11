@@ -925,10 +925,8 @@ fn bracket_stack_at(text: &str, upto: usize) -> Vec<u8> {
             b'\\' => escaped = true,
             b'%' => in_comment = true,
             b'{' | b'(' | b'[' => stack.push(b),
-            b'}' | b')' | b']' => {
-                if stack.last().is_some_and(|top| matching_pair(*top, b)) {
-                    stack.pop();
-                }
+            b'}' | b')' | b']' if stack.last().is_some_and(|top| matching_pair(*top, b)) => {
+                stack.pop();
             }
             _ => {}
         }
@@ -989,10 +987,8 @@ fn recolor_brackets(
             b'\\' => escaped = true,
             b'%' => in_comment = true,
             b'{' | b'(' | b'[' => stack.push(b),
-            b'}' | b')' | b']' => {
-                if stack.last().is_some_and(|top| matching_pair(*top, b)) {
-                    stack.pop();
-                }
+            b'}' | b')' | b']' if stack.last().is_some_and(|top| matching_pair(*top, b)) => {
+                stack.pop();
             }
             _ => {}
         }

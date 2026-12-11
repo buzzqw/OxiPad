@@ -766,8 +766,7 @@ pub fn parse_table_model(text: &str, cursor: usize) -> Result<ParsedTable, Strin
         // dell'ultima riga dati -> riga LaTeX spezzata su piu' righe
         // fisiche, verbatim Raw per tutto il grappolo.
         let continuation = (index..cluster_end).any(|at| split_row(&body[at]).1.is_empty());
-        for at in index..=cluster_end {
-            let raw = &body[at];
+        for raw in &body[index..=cluster_end] {
             let (content, suffix) = split_row(raw);
             let suffix_ok = suffix == "\\\\" || suffix.is_empty();
             if continuation || !suffix_ok {

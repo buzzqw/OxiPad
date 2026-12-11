@@ -28,6 +28,7 @@ fn default_name_group() -> usize {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)] // display_name/lexer_names/hierarchical: schema upstream, UI futura.
 pub struct FlPreset {
     pub language: String,
     #[serde(default)]
@@ -164,23 +165,6 @@ pub fn preset_symbols(text: &str, preset: &FlPreset) -> Vec<PresetSymbol> {
         }
     }
     symbols
-}
-
-/// Firma dei preset per la cache outline: linguaggi caricati +
-/// lista disabilitati (un preset utente nuovo invalida la cache).
-#[must_use]
-pub fn presets_signature(
-    presets: &[FlPreset],
-    disabled: &std::collections::HashSet<String>,
-) -> String {
-    let mut parts: Vec<&str> = presets
-        .iter()
-        .map(|preset| preset.language.as_str())
-        .collect();
-    parts.sort_unstable();
-    let mut disabled: Vec<&str> = disabled.iter().map(String::as_str).collect();
-    disabled.sort_unstable();
-    format!("{}|{:?}", parts.join(","), disabled)
 }
 
 #[cfg(test)]

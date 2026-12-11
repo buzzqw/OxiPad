@@ -646,7 +646,7 @@ fn page_links_in_doc(doc: &lopdf::Document, page_index: usize) -> Result<Vec<Pdf
             .and_then(|uri| uri.as_str().ok())
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
         let dest_page = match (uri.is_none(), annot.get(b"Dest")) {
-            (true, Ok(dest)) => resolve_dest(&doc, &page_ids, dest),
+            (true, Ok(dest)) => resolve_dest(doc, &page_ids, dest),
             _ => None,
         };
         links.push(PdfLink {

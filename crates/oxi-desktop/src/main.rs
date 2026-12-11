@@ -110,6 +110,9 @@ const AI_MODEL_INPUT: &str = "oxi-ai-model-input";
 const AI_KEY_INPUT: &str = "oxi-ai-key-input";
 /// Id dello scrollable del log di compilazione (inseguimento coda).
 const BUILD_LOG_ID: &str = "oxipad-build-log";
+/// Id degli scrollable anteprima (sync proporzionale / pagina).
+const MD_PREVIEW_ID: &str = "oxipad-md-preview";
+const PDF_PREVIEW_ID: &str = "oxipad-pdf-preview";
 /// Attesa dopo l'ultimo tasto prima di ricalcolare outline/anteprima.
 
 #[derive(Debug, Clone, Copy)]
@@ -481,7 +484,6 @@ enum Msg {
     InfoClose,
     CloseMenus,
     Tab(TabId),
-    PanelTab(usize, TabId),
     PanelEditor(usize, EditorMsg),
     CloseTab(TabId),
     Editor(EditorMsg),
@@ -1283,6 +1285,9 @@ struct State {
     calltip_text: String,
     /// Parole hunspell non riconosciute (squiggle ortografici).
     spell_words: Vec<String>,
+    /// Diagnostiche ortografiche dell'ultima scansione (throttled).
+    spell_diags: Vec<oxi_editor::Diagnostic>,
+    spell_last_run: Option<Instant>,
     refcheck_open: bool,
     refcheck_items: Vec<(String, String, Option<PathBuf>, u64)>,
     /// Prefisso soppresso dopo Esc (upstream: niente popup finché si
@@ -2224,6 +2229,8 @@ impl State {
             snippet_stop_index: 0,
             calltip_text: String::new(),
             spell_words: Vec::new(),
+            spell_diags: Vec::new(),
+            spell_last_run: None,
             refcheck_open: false,
             refcheck_items: Vec::new(),
             completion_suppressed_prefix: String::new(),
@@ -3025,11 +3032,39 @@ impl State {
             return;
         }
         oxi_editor::bench::outline_refreshed();
-        let Some((path, text, files)) = self.active_latex_sources() else {
+        if let Some(index) = self.completion_latex_index_fresh(tab) {
+            // Stesso indice cachato di completion/diagnostica: niente
+            // rebuild + riletture da disco a ogni tasto (gate 400 ms).
             self.project_includes.clear();
-            // File non-LaTeX: simboli via preset Function List
-            // per-linguaggio (inclusi + utente in config/function_list).
-            let items = self.preset_outline_items(tab);
+            for source in &index.sources {
+                if let Some(path) = &source.path
+                    && let Ok(canonical) = path.canonicalize()
+                {
+                    self.project_includes.insert(canonical);
+                }
+            }
+            let hidden = self.settings.hidden_kinds();
+            let latex_hidden = self.settings.latex_hidden_kinds();
+            let fallback = active_path(self);
+            let items = index
+                .sections
+                .iter()
+                .filter(|section| {
+                    !hidden.get(&section.kind).copied().unwrap_or(false)
+                        && !latex_hidden.contains(&section.kind)
+                })
+                .map(|section| OutlineItem {
+                    level: section.level,
+                    kind: section.kind.clone(),
+                    name: format!("{} {}", section.icon, section.name),
+                    line: section.line as u64,
+                    file: section
+                        .file
+                        .clone()
+                        .or_else(|| fallback.clone())
+                        .unwrap_or_default(),
+                })
+                .collect();
             self.outline_cache.insert(
                 tab,
                 OutlineCache {
@@ -3039,52 +3074,11 @@ impl State {
                 },
             );
             return;
-        };
-        self.project_includes.clear();
-        let mut sources = Vec::new();
-        let mut seen = HashSet::new();
-        for file in files {
-            let Ok(canonical) = file.canonicalize() else {
-                continue;
-            };
-            if !seen.insert(canonical.clone()) {
-                continue;
-            }
-            self.project_includes.insert(canonical);
-            let is_current = path
-                .as_ref()
-                .and_then(|path| path.canonicalize().ok())
-                .zip(file.canonicalize().ok())
-                .is_some_and(|(a, b)| a == b);
-            let content = if is_current {
-                text.clone()
-            } else {
-                fs::read_to_string(&file).unwrap_or_default()
-            };
-            sources.push(IndexedSource::new(Some(file), content));
         }
-        let index = LatexIndex::build(sources, path.clone());
-        let hidden = self.settings.hidden_kinds();
-        let latex_hidden = self.settings.latex_hidden_kinds();
-        let items = index
-            .sections
-            .iter()
-            .filter(|section| {
-                !hidden.get(&section.kind).copied().unwrap_or(false)
-                    && !latex_hidden.contains(&section.kind)
-            })
-            .map(|section| OutlineItem {
-                level: section.level,
-                kind: section.kind.clone(),
-                name: format!("{} {}", section.icon, section.name),
-                line: section.line as u64,
-                file: section
-                    .file
-                    .clone()
-                    .or_else(|| path.clone())
-                    .unwrap_or_default(),
-            })
-            .collect();
+        self.project_includes.clear();
+        // File non-LaTeX: simboli via preset Function List
+        // per-linguaggio (inclusi + utente in config/function_list).
+        let items = self.preset_outline_items(tab);
         self.outline_cache.insert(
             tab,
             OutlineCache {
@@ -3399,7 +3393,6 @@ impl State {
             None => false,
         };
         let mut diags: Vec<oxi_editor::Diagnostic> = Vec::new();
-        let spell_words = self.spell_words.clone();
         let spell_enabled = self.settings.spell_check();
         if self
             .documents
@@ -3439,41 +3432,64 @@ impl State {
             }
         }
         if spell_enabled {
-            let text = self
-                .documents
-                .get(&tab)
-                .map_or_else(String::new, |editor| editor.text().to_string());
-            let mut added = 0usize;
-            for word in &spell_words {
-                if word.is_empty() || added >= 300 {
-                    continue;
-                }
-                let mut from = 0usize;
-                while let Some(at) = text[from..].find(word.as_str()) {
-                    let start = from + at;
-                    let end = start + word.len();
-                    let before_ok = text[..start]
-                        .chars()
-                        .next_back()
-                        .is_none_or(|c| !c.is_alphanumeric() && c != '_');
-                    let after_ok = text[end..]
-                        .chars()
-                        .next()
-                        .is_none_or(|c| !c.is_alphanumeric() && c != '_');
-                    if before_ok && after_ok {
-                        diags.push(oxi_editor::Diagnostic {
-                            start: start as u64,
-                            end: end as u64,
-                            kind: oxi_editor::DiagKind::Warning,
-                        });
-                        added += 1;
-                        if added >= 300 {
-                            break;
+            // Scansione throttled (700 ms) e a passaggio singolo:
+            // prima era un `find` sull'intero testo per ogni parola
+            // hunspell a ogni refresh (O(parole x documento)).
+            let due = self
+                .spell_last_run
+                .is_none_or(|last| last.elapsed() >= Duration::from_millis(700));
+            if due {
+                self.spell_last_run = Some(Instant::now());
+                let wanted: std::collections::HashSet<&str> =
+                    self.spell_words.iter().map(String::as_str).collect();
+                let mut scanned: Vec<oxi_editor::Diagnostic> = Vec::new();
+                if !wanted.is_empty()
+                    && let Some(editor) = self.documents.get(&tab)
+                {
+                    let text = editor.text();
+                    let mut token_start: Option<usize> = None;
+                    let push_token =
+                        |from: usize, to: usize, scanned: &mut Vec<oxi_editor::Diagnostic>| {
+                            let (mut a, mut b) = (from, to);
+                            while a < b && text.as_bytes()[a] == b'\'' {
+                                a += 1;
+                            }
+                            while b > a && text.as_bytes()[b - 1] == b'\'' {
+                                b -= 1;
+                            }
+                            if a < b && wanted.contains(&text[a..b]) && scanned.len() < 300 {
+                                scanned.push(oxi_editor::Diagnostic {
+                                    start: a as u64,
+                                    end: b as u64,
+                                    kind: oxi_editor::DiagKind::Warning,
+                                });
+                            }
+                        };
+                    for (index, ch) in text.char_indices() {
+                        let word_char = ch.is_alphanumeric() || ch == '_' || ch == '\'';
+                        match (word_char, token_start) {
+                            (true, None) => token_start = Some(index),
+                            (false, Some(from)) => {
+                                push_token(from, index, &mut scanned);
+                                token_start = None;
+                                if scanned.len() >= 300 {
+                                    break;
+                                }
+                            }
+                            _ => {}
                         }
                     }
-                    from = end.max(start + 1);
+                    if let Some(from) = token_start
+                        && scanned.len() < 300
+                    {
+                        push_token(from, text.len(), &mut scanned);
+                    }
                 }
+                self.spell_diags = scanned;
             }
+            diags.extend(self.spell_diags.iter().copied());
+        } else {
+            self.spell_diags.clear();
         }
         if let Some(editor) = self.documents.get_mut(&tab) {
             editor.set_diagnostics(diags);
@@ -3483,29 +3499,31 @@ impl State {
     /// Evidenzia la coppia (parentesi/ambiente) sotto il cursore.
     fn update_bracket_match(&mut self) {
         let Some(tab) = self.active() else { return };
-        let Some(editor) = self.documents.get(&tab) else {
-            return;
-        };
-        let text = editor.text().to_string();
-        let caret = (editor.selection().head.0 as usize).min(text.len());
-        let window_start = caret.saturating_sub(32);
-        let window_end = (caret + 32).min(text.len());
-        let window = &text[window_start..window_end];
-        let near_pair = window
-            .bytes()
-            .any(|b| matches!(b, b'{' | b'}' | b'[' | b']' | b'(' | b')'))
-            || window.contains("\\begin{")
-            || window.contains("\\end{");
-        let ranges = if near_pair {
-            oxi_editor::find_matching_pair(&text, caret)
-                .map(|pair| {
-                    pair.iter()
-                        .map(|(start, stop)| (*start as u64, *stop as u64))
-                        .collect()
-                })
-                .unwrap_or_default()
-        } else {
-            Vec::new()
+        let ranges = {
+            let Some(editor) = self.documents.get(&tab) else {
+                return;
+            };
+            let text = editor.text();
+            let caret = (editor.selection().head.0 as usize).min(text.len());
+            let window_start = caret.saturating_sub(32);
+            let window_end = (caret + 32).min(text.len());
+            let window = &text[window_start..window_end];
+            let near_pair = window
+                .bytes()
+                .any(|b| matches!(b, b'{' | b'}' | b'[' | b']' | b'(' | b')'))
+                || window.contains("\\begin{")
+                || window.contains("\\end{");
+            if near_pair {
+                oxi_editor::find_matching_pair(text, caret)
+                    .map(|pair| {
+                        pair.iter()
+                            .map(|(start, stop)| (*start as u64, *stop as u64))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            }
         };
         if let Some(editor) = self.documents.get_mut(&tab) {
             editor.set_match_highlights(ranges);
@@ -3669,10 +3687,21 @@ impl State {
     /// Indice LaTeX per il completamento, con cache per tab/revisione e
     /// throttle di 400 ms tra una ricostruzione e l'altra.
     fn completion_latex_index(&mut self, tab: TabId) -> Option<Arc<LatexIndex>> {
+        self.completion_latex_index_inner(tab, false)
+    }
+
+    /// Come sopra, ma `force` ignora il gate temporale di 400 ms
+    /// (l'outline è già debounced a monte dai PanelsRefresh).
+    fn completion_latex_index_fresh(&mut self, tab: TabId) -> Option<Arc<LatexIndex>> {
+        self.completion_latex_index_inner(tab, true)
+    }
+
+    fn completion_latex_index_inner(&mut self, tab: TabId, force: bool) -> Option<Arc<LatexIndex>> {
         let revision = self.documents.get(&tab)?.revision();
         if let Some((cached_tab, cached_revision, built_at, index)) = &self.completion_latex_cache
             && *cached_tab == tab
-            && (*cached_revision == revision || built_at.elapsed() < Duration::from_millis(400))
+            && (*cached_revision == revision
+                || (!force && built_at.elapsed() < Duration::from_millis(400)))
         {
             return Some(index.clone());
         }
@@ -5097,7 +5126,27 @@ fn window_title(state: &State) -> String {
 }
 
 fn update(state: &mut State, msg: Msg) -> Task<Msg> {
-    state.menus_generation = state.menus_generation.wrapping_add(1);
+    // La cache dei menu si invalida solo per messaggi che possono
+    // cambiare il `menu::Context` (selezione, impostazioni, pannelli,
+    // profilo attivo...). I flood di eventi mouse (Pointer a ogni
+    // movimento, hover, tick orologio, scroll/resize) non li toccano:
+    // senza questo gate, passare il mouse sulla menubar ricostruiva
+    // le ~600 voci (con letture FS dei profili) a ogni evento -> CPU 100%.
+    if !matches!(
+        msg,
+        Msg::Pointer(_)
+            | Msg::PointerRelease
+            | Msg::Tick
+            | Msg::HoverTop(_)
+            | Msg::BarLeave(_)
+            | Msg::HoverItem { .. }
+            | Msg::ToolHover(_)
+            | Msg::ToolLeave(_)
+            | Msg::MenuScroll { .. }
+            | Msg::WindowResized(_)
+    ) {
+        state.menus_generation = state.menus_generation.wrapping_add(1);
+    }
     let task = update_inner(state, msg);
     state.reconcile_split();
     task
@@ -6032,13 +6081,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.update_bracket_match();
             state.update_editor_diagnostics();
         }
-        Msg::PanelTab(panel, id) => {
-            if let Some(split) = &mut state.split {
-                split.active_panel = panel;
-            }
-            state.panel_of.insert(id, panel);
-            return update(state, Msg::Tab(id));
-        }
         Msg::PanelEditor(panel, action) => {
             state.focus_panel_tab(panel);
             if let EditorMsg::ContextMenu { x, y } = action {
@@ -6222,6 +6264,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             if follow_sync {
                 state.update_calltip();
                 state.update_bracket_match();
+            }
+            if follow_sync && let Some(task) = markdown_scroll_sync_task(state) {
+                refresh_task = Task::batch([refresh_task, task]);
             }
             if follow_sync && let Some(task) = maybe_schedule_sync_follow(state) {
                 refresh_task = Task::batch([refresh_task, task]);
@@ -7867,9 +7912,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
                 // Come upstream (`release_pixmap` fuori viewport):
                 // oltre +/-8 pagine dall'ancora gli handle si buttano.
-                for index in 0..pages {
+                for (index, slot) in preview.handles.iter_mut().enumerate() {
                     if index.abs_diff(page) > 8 {
-                        preview.handles[index] = None;
+                        *slot = None;
                     }
                 }
                 preview.crop = preview
@@ -7894,7 +7939,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 page + delta as usize
             };
             state.pdf_views.insert(tab, (page, zoom));
-            return request_pdf_preview(state);
+            let request = request_pdf_preview(state);
+            return match pdf_page_scroll_task(state, tab, page) {
+                Some(scroll) => Task::batch([request, scroll]),
+                None => request,
+            };
         }
         Msg::PdfVisiblePage(first) => {
             let Some(tab) = state.active() else {
@@ -8133,7 +8182,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.pdf_views.insert(tab, (page, zoom));
                 state.panels.right_open = true;
                 state.status = format!("SyncTeX: pagina {}", hit.page);
-                return request_pdf_preview(state);
+                let request = request_pdf_preview(state);
+                return match pdf_page_scroll_task(state, tab, page) {
+                    Some(scroll) => Task::batch([request, scroll]),
+                    None => request,
+                };
             }
             Err(error) => state.status = error,
         },
@@ -11150,7 +11203,7 @@ fn table_editor_overlay(state: &State) -> Element<'_, Msg> {
         .align_y(iced::Alignment::Center);
     for col in 0..grid_cols {
         let mut group = row![].spacing(2);
-        for align in [b'l', b'c', b'r'] {
+        for align in *b"lcr" {
             let label = (align as char).to_string();
             group = group.push(dynamic_button(c, &label, Msg::TableAlign(col, align)));
         }
@@ -11257,6 +11310,7 @@ fn table_editor_overlay(state: &State) -> Element<'_, Msg> {
 /// il tab; verso un bordo crea (o riusa) la vista divisa con il tab
 /// trascinato nel pannello di quel lato.
 fn finish_tab_drag(state: &mut State, drag: TabDrag) -> Task<Msg> {
+    state.menus_generation = state.menus_generation.wrapping_add(1);
     match drag.target {
         None => Task::none(),
         Some(TabDragTarget::Panel(panel)) => {
@@ -11455,6 +11509,9 @@ fn tab_for_path(state: &mut State, path: &Path) -> Option<TabId> {
 /// = un edit/undo; tra file = insert nel target poi delete dal
 /// sorgente (due passi di undo, mai perdita di testo a metà).
 fn finish_outline_drag(state: &mut State, drag: OutlineDrag) -> Task<Msg> {
+    // Il drop modifica documenti/selezione: invalida la cache menu
+    // (il PointerRelease che lo invoca non lo fa, vedi `update`).
+    state.menus_generation = state.menus_generation.wrapping_add(1);
     let Some(target_index) = drag.target.filter(|index| *index != drag.src) else {
         return update(state, Msg::OutlineGoto(drag.file.clone(), drag.from_line));
     };
@@ -12310,6 +12367,22 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
             Theme::Light
         };
         let mermaid_on = state.settings.preview_mermaid();
+        let has_mermaid = mermaid_on
+            && cache.items.iter().any(|item| {
+                matches!(item, markdown::Item::CodeBlock { language: Some(language), .. } if language == "mermaid")
+            });
+        if !has_mermaid {
+            // Via veloce: una sola vista per tutti gli item (quella
+            // per-item ricostruisce migliaia di viste a ogni frame).
+            return scrollable(
+                container(markdown::view(cache.items.iter(), theme).map(|_uri| Msg::Nothing))
+                    .padding(Padding::from(8)),
+            )
+            .id(MD_PREVIEW_ID)
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .into();
+        }
         let mut blocks = column![].spacing(8);
         for item in &cache.items {
             let mermaid_handle = match item {
@@ -12333,6 +12406,7 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
             }
         }
         return scrollable(container(blocks).padding(Padding::from(8)))
+            .id(MD_PREVIEW_ID)
             .height(Length::Fill)
             .width(Length::Fill)
             .into();
@@ -12535,6 +12609,7 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                     }
                 }
                 scrollable(pages)
+                    .id(PDF_PREVIEW_ID)
                     .on_scroll(move |viewport| {
                         let offset = viewport.absolute_offset().y;
                         let first = ((offset - 8.0).max(0.0) / (page_h + 8.0)).floor() as usize;
@@ -16363,6 +16438,53 @@ fn function_list_filter_sig(settings: &AppSettings) -> u64 {
 
 /// Pianifica (con debounce da `preview/delay_ms`) il SyncTeX in
 /// avanti quando il cursore si muove e il follow è attivo.
+/// Scroll proporzionale dell'anteprima Markdown alla riga del
+/// cursore (frazione sul totale righe: gli item non conservano la
+/// riga sorgente, quindi sync per posizione relativa).
+fn markdown_scroll_sync_task(state: &State) -> Option<Task<Msg>> {
+    if !state.panels.right_open {
+        return None;
+    }
+    let path = active_path(state)?;
+    let extension = path
+        .extension()
+        .and_then(OsStr::to_str)?
+        .to_ascii_lowercase();
+    if !matches!(extension.as_str(), "md" | "markdown") {
+        return None;
+    }
+    let editor = state.active_editor()?;
+    let total = editor.line_count().max(1) as f32;
+    let (line, _) = editor.cursor_position();
+    let frac = ((line + 1) as f32 / total).clamp(0.0, 1.0);
+    Some(operation::snap_to(
+        MD_PREVIEW_ID,
+        iced::widget::scrollable::RelativeOffset {
+            x: None,
+            y: Some(frac),
+        },
+    ))
+}
+
+/// Task di scroll alla pagina `page` nell'anteprima PDF continua.
+fn pdf_page_scroll_task(state: &State, tab: TabId, page: usize) -> Option<Task<Msg>> {
+    let preview = state.pdf_previews.get(&tab)?;
+    if !preview.continuous {
+        return None;
+    }
+    let display_w = (preview_panel_width(state) - 16.0).max(120.0);
+    let page_h =
+        (display_w * preview.page_size.1.max(1.0) / preview.page_size.0.max(1.0)).max(80.0);
+    let y = 8.0 + page as f32 * (page_h + 8.0);
+    Some(operation::scroll_to(
+        PDF_PREVIEW_ID,
+        iced::widget::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(y),
+        },
+    ))
+}
+
 fn maybe_schedule_sync_follow(state: &mut State) -> Option<Task<Msg>> {
     if !state.settings.preview_sync_cursor() || !state.panels.right_open {
         return None;
@@ -16387,7 +16509,9 @@ fn maybe_schedule_sync_follow(state: &mut State) -> Option<Task<Msg>> {
     }
     state.preview_sync_generation += 1;
     let generation = state.preview_sync_generation;
-    let delay = Duration::from_millis(state.settings.preview_delay_ms());
+    // Il follow del cursore non aspetta l'intero debounce build:
+    // al massimo 150 ms (il setting resta per build/pannelli).
+    let delay = Duration::from_millis(state.settings.preview_delay_ms().min(150));
     Some(Task::perform(tokio::time::sleep(delay), move |()| {
         Msg::PreviewSyncTick(generation)
     }))

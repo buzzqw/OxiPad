@@ -1682,7 +1682,7 @@ impl Editor {
     }
 
     fn vim_line_start(&self, line: usize) -> usize {
-        let line = self.clamp_line(line as u64) as usize;
+        let line = self.clamp_line(line as u64);
         self.line_starts[line]
     }
 
@@ -1809,7 +1809,7 @@ impl Editor {
             Key::Enter => {
                 // CR in Normal: prima colonna non-blank della riga successiva.
                 let (line, _) = self.cursor_position();
-                let next = self.clamp_line(line + 1) as usize;
+                let next = self.clamp_line(line + 1);
                 self.vim_move(self.vim_first_nonblank(next))
             }
             Key::Backspace => {
@@ -2079,7 +2079,7 @@ impl Editor {
         if self.vim_register_linewise {
             let text = self.vim_register.trim_end_matches('\n').to_string();
             let (line, _) = self.cursor_position();
-            let next_line = self.clamp_line(line + 1) as usize;
+            let next_line = self.clamp_line(line + 1);
             let (at, payload) = if next_line as u64 > line {
                 (self.vim_line_start(next_line), format!("{text}\n"))
             } else {
