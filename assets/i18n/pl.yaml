@@ -2840,3 +2840,6 @@ strings:
   websearch.settings_action: Ustawienia wyszukiwania w sieci…
   websearch.settings_title: Ustawienia wyszukiwania w sieci
   websearch.submenu_title: Wyszukiwanie w sieci
+  oxipad.tooltip.toggle_left_panel_side: Move the side panel to the right (or left) side
+  oxipad.tooltip.set_preview_position: Choose where the preview panel appears
+  oxipad.tooltip.splitter_resize: Drag to resize the panel

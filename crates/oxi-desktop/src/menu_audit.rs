@@ -2461,10 +2461,22 @@ fn check(
         }
         Action::ToggleLeftPanel => ensure!(state.panels.left_open != before.left_open, "invariato"),
         Action::LeftPanel(index) => {
-            ensure!(
-                state.panels.left_open && state.panels.left_tab == *index,
-                "scheda non attiva"
-            );
+            let visible = state.settings.visible_left_indices();
+            if *index == 0 {
+                // Scheda attiva nel menu: si nasconde, attiva la prima visibile.
+                ensure!(
+                    !visible.contains(&0) && state.panels.left_tab != 0,
+                    "scheda 0 non nascosta: visibili {visible:?}, attiva {}",
+                    state.panels.left_tab
+                );
+            } else {
+                ensure!(
+                    visible.contains(index)
+                        && state.panels.left_open
+                        && state.panels.left_tab == *index,
+                    "scheda non attiva"
+                );
+            }
         }
         Action::ToggleBottomPanel => {
             ensure!(state.panels.bottom_open != before.bottom_open, "invariato")

@@ -3064,3 +3064,6 @@ strings:
   websearch.settings_action: Web Search Settings…
   websearch.settings_title: Web Search Settings
   websearch.submenu_title: Web Search
+  oxipad.tooltip.toggle_left_panel_side: Переместить боковую панель вправо (или влево)
+  oxipad.tooltip.set_preview_position: Выбрать, где появляется панель предпросмотра
+  oxipad.tooltip.splitter_resize: Перетащите, чтобы изменить размер панели

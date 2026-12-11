@@ -557,6 +557,9 @@ enum Msg {
     StartResizeBottom,
     StartResizeRight,
     StartResizeSplit,
+    StartResizePreviewLeft,
+    StartResizePreviewBottom,
+    SettingsLeftWidth(i64),
     WindowResized(iced::Size),
     BenchTick,
     /// Timer del ricalcolo differito di outline/anteprima.
@@ -570,6 +573,8 @@ enum ResizeKind {
     Bottom,
     Right,
     Split,
+    PreviewLeft,
+    PreviewBottom,
 }
 
 /// Orientamento della vista divisa (due pannelli editor).
@@ -3266,6 +3271,9 @@ impl State {
             shortcut_overrides: self.settings.shortcut_overrides(),
             tabs,
             plugins,
+            left_visible: self.settings.visible_left_indices(),
+            left_on_right: self.settings.left_panel_on_right(),
+            preview_position: menu::PreviewPosition::from_key(&self.settings.preview_position()),
         }
     }
 
@@ -6429,6 +6437,12 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.pending_window_close = None;
             state.pending_quit = false;
         }
+        Msg::StartResizePreviewLeft => state.resizing = Some(ResizeKind::PreviewLeft),
+        Msg::StartResizePreviewBottom => state.resizing = Some(ResizeKind::PreviewBottom),
+        Msg::SettingsLeftWidth(delta) => {
+            let width = (i64::from(state.panels.left_width) + delta).clamp(160, 600);
+            state.panels.left_width = width as u16;
+        }
         Msg::StartResizeLeft => state.resizing = Some(ResizeKind::Left),
         Msg::StartResizeBottom => state.resizing = Some(ResizeKind::Bottom),
         Msg::StartResizeRight => state.resizing = Some(ResizeKind::Right),
@@ -6438,7 +6452,23 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Pointer(position) => match state.resizing {
             Some(ResizeKind::Left) => {
                 let max = (state.window_size.0 * 0.6).max(160.0);
-                state.panels.left_width = position.x.clamp(160.0, max) as u16;
+                let x = if state.settings.left_panel_on_right() {
+                    state.window_size.0 - position.x
+                } else {
+                    position.x
+                };
+                state.panels.left_width = x.clamp(160.0, max) as u16;
+            }
+            Some(ResizeKind::PreviewLeft) => {
+                let max = (state.window_size.0 * 0.6).max(240.0);
+                state.panels.right_width = position.x.clamp(240.0, max) as u16;
+            }
+            Some(ResizeKind::PreviewBottom) => {
+                let height = state.window_size.1 - position.y;
+                let max = (state.window_size.1 * 0.7).max(120.0);
+                state
+                    .settings
+                    .set_preview_height(height.clamp(120.0, max) as u16);
             }
             Some(ResizeKind::Bottom) => {
                 let height = state.window_size.1 - position.y;
@@ -7678,6 +7708,48 @@ fn view(state: &State) -> Element<'_, Msg> {
     element
 }
 
+/// Splitter verticale (9 px) con cursore di resize e tooltip.
+fn vertical_splitter<'a>(message: Msg, tooltip_text: String) -> Element<'a, Msg> {
+    let area: Element<'a, Msg> = mouse_area(
+        container(Space::new().width(Length::Fixed(9.0)).height(Length::Fill)).style(|_| {
+            container::Style {
+                background: Some(Background::Color(Color::from_rgb(0.22, 0.25, 0.30))),
+                ..Default::default()
+            }
+        }),
+    )
+    .on_press(message)
+    .interaction(iced::mouse::Interaction::ResizingHorizontally)
+    .into();
+    iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
+        area,
+        text(tooltip_text),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .into()
+}
+
+/// Splitter orizzontale (9 px) con cursore di resize e tooltip.
+fn horizontal_splitter<'a>(message: Msg, tooltip_text: String) -> Element<'a, Msg> {
+    let area: Element<'a, Msg> = mouse_area(
+        container(Space::new().width(Length::Fill).height(Length::Fixed(9.0))).style(|_| {
+            container::Style {
+                background: Some(Background::Color(Color::from_rgb(0.22, 0.25, 0.30))),
+                ..Default::default()
+            }
+        }),
+    )
+    .on_press(message)
+    .interaction(iced::mouse::Interaction::ResizingVertically)
+    .into();
+    iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
+        area,
+        text(tooltip_text),
+        iced::widget::tooltip::Position::Top,
+    )
+    .into()
+}
+
 fn view_inner(state: &State) -> Element<'_, Msg> {
     let editor_area: Element<'_, Msg> = if state.split.is_some() {
         split_editor_area(state)
@@ -7686,55 +7758,59 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
             .height(Length::Fill)
             .into()
     };
-    let splitter_left: Element<'_, Msg> = mouse_area(
-        container(Space::new().width(Length::Fixed(5.0)).height(Length::Fill)).style(|_| {
-            container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.22, 0.25, 0.30))),
-                ..Default::default()
-            }
-        }),
-    )
-    .on_press(Msg::StartResizeLeft)
-    .into();
-    let splitter_bottom: Element<'_, Msg> = mouse_area(
-        container(Space::new().width(Length::Fill).height(Length::Fixed(5.0))).style(|_| {
-            container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.22, 0.25, 0.30))),
-                ..Default::default()
-            }
-        }),
-    )
-    .on_press(Msg::StartResizeBottom)
-    .into();
-    let splitter_right: Element<'_, Msg> = mouse_area(
-        container(Space::new().width(Length::Fixed(5.0)).height(Length::Fill)).style(|_| {
-            container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.22, 0.25, 0.30))),
-                ..Default::default()
-            }
-        }),
-    )
-    .on_press(Msg::StartResizeRight)
-    .into();
+    let lang = i18n::effective_language(&state.settings);
+    let tip = i18n::translate_key(&lang, "oxipad.tooltip.splitter_resize");
+    let splitter_left = vertical_splitter(Msg::StartResizeLeft, tip.clone());
+    let splitter_bottom = horizontal_splitter(Msg::StartResizeBottom, tip.clone());
+    let splitter_right = vertical_splitter(Msg::StartResizeRight, tip.clone());
+    let splitter_preview_left = vertical_splitter(Msg::StartResizePreviewLeft, tip.clone());
+    let splitter_preview_bottom = horizontal_splitter(Msg::StartResizePreviewBottom, tip);
+    let preview_pos = state.settings.preview_position();
     let main: Element<'_, Msg> = if state.panels.right_open && !state.focus_mode {
-        row![
-            container(editor_area).width(Length::Fill),
-            splitter_right,
-            right_panel(state),
-        ]
-        .height(Length::Fill)
-        .into()
+        match preview_pos.as_str() {
+            "bottom" => column![
+                container(editor_area).height(Length::Fill),
+                splitter_preview_bottom,
+                right_panel(state, true),
+            ]
+            .height(Length::Fill)
+            .into(),
+            "left" => row![
+                right_panel(state, false),
+                splitter_preview_left,
+                container(editor_area).width(Length::Fill),
+            ]
+            .height(Length::Fill)
+            .into(),
+            _ => row![
+                container(editor_area).width(Length::Fill),
+                splitter_right,
+                right_panel(state, false),
+            ]
+            .height(Length::Fill)
+            .into(),
+        }
     } else {
         editor_area
     };
     let main: Element<'_, Msg> = if state.panels.left_open && !state.focus_mode {
-        row![
-            left_panel(state),
-            splitter_left,
-            container(main).width(Length::Fill)
-        ]
-        .height(Length::Fill)
-        .into()
+        if state.settings.left_panel_on_right() {
+            row![
+                container(main).width(Length::Fill),
+                splitter_left,
+                left_panel(state),
+            ]
+            .height(Length::Fill)
+            .into()
+        } else {
+            row![
+                left_panel(state),
+                splitter_left,
+                container(main).width(Length::Fill)
+            ]
+            .height(Length::Fill)
+            .into()
+        }
     } else {
         main
     };
@@ -7881,57 +7957,33 @@ fn left_panel(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let width = state.panels.left_width.max(160);
     let tab = |label, active, message| panel_tab(label, active, message, c);
-    let header: Element<'_, Msg> = match left_tab_rows(width) {
-        1 => row![
-            tab("File", state.panels.left_tab == 0, Msg::LeftTab(0)),
-            tab("Outline", state.panels.left_tab == 1, Msg::LeftTab(1)),
-            tab("Plugins", state.panels.left_tab == 2, Msg::LeftTab(2)),
-            tab("Find", state.panels.left_tab == 3, Msg::LeftTab(3)),
-            tab("Progetto", state.panels.left_tab == 4, Msg::LeftTab(4)),
-            Space::new().width(Length::Fill),
-            tab("×", false, Msg::ToggleLeftPanel),
-        ]
-        .spacing(1)
-        .into(),
-        2 => column![
-            row![
-                tab("File", state.panels.left_tab == 0, Msg::LeftTab(0)),
-                tab("Outline", state.panels.left_tab == 1, Msg::LeftTab(1)),
-                tab("Plugins", state.panels.left_tab == 2, Msg::LeftTab(2)),
-            ]
-            .spacing(1),
-            row![
-                tab("Find", state.panels.left_tab == 3, Msg::LeftTab(3)),
-                tab("Progetto", state.panels.left_tab == 4, Msg::LeftTab(4)),
-                Space::new().width(Length::Fill),
-                tab("×", false, Msg::ToggleLeftPanel),
-            ]
-            .spacing(1),
-        ]
-        .spacing(1)
-        .into(),
-        _ => column![
-            row![
-                tab("File", state.panels.left_tab == 0, Msg::LeftTab(0)),
-                tab("Outline", state.panels.left_tab == 1, Msg::LeftTab(1)),
-            ]
-            .spacing(1),
-            row![
-                tab("Plugins", state.panels.left_tab == 2, Msg::LeftTab(2)),
-                tab("Find", state.panels.left_tab == 3, Msg::LeftTab(3)),
-            ]
-            .spacing(1),
-            row![
-                tab("Progetto", state.panels.left_tab == 4, Msg::LeftTab(4)),
-                Space::new().width(Length::Fill),
-                tab("×", false, Msg::ToggleLeftPanel),
-            ]
-            .spacing(1),
-        ]
-        .spacing(1)
-        .into(),
+    let visible = state.settings.visible_left_indices();
+    let active_tab = if visible.contains(&state.panels.left_tab) {
+        state.panels.left_tab
+    } else {
+        visible.first().copied().unwrap_or(0)
     };
-    let body: Element<'_, Msg> = match state.panels.left_tab {
+    let labels = ["File", "Outline", "Plugins", "Find", "Progetto"];
+    let rows = usize::from(left_tab_rows(width));
+    let per_row = visible.len().div_ceil(rows.max(1)).max(1);
+    let mut header_col = column![].spacing(1);
+    let mut chunks = visible.chunks(per_row).peekable();
+    while let Some(chunk) = chunks.next() {
+        let mut row_el = row![].spacing(1);
+        for &index in chunk {
+            row_el = row_el.push(tab(labels[index], active_tab == index, Msg::LeftTab(index)));
+        }
+        if chunks.peek().is_none() {
+            row_el = row_el.push(Space::new().width(Length::Fill)).push(tab(
+                "×",
+                false,
+                Msg::ToggleLeftPanel,
+            ));
+        }
+        header_col = header_col.push(row_el);
+    }
+    let header: Element<'_, Msg> = header_col.into();
+    let body: Element<'_, Msg> = match active_tab {
         1 => outline_view(state),
         2 => plugins_view(state),
         3 => search_view(state),
@@ -8446,7 +8498,7 @@ fn bottom_panel(state: &State) -> Element<'_, Msg> {
         .into()
 }
 
-fn right_panel(state: &State) -> Element<'_, Msg> {
+fn right_panel(state: &State, vertical: bool) -> Element<'_, Msg> {
     let c = chrome(state);
     let header = row![
         container(text("Anteprima").size(11).color(c.text_dim)).padding(Padding::from([4.0, 8.0])),
@@ -8455,8 +8507,16 @@ fn right_panel(state: &State) -> Element<'_, Msg> {
     ]
     .spacing(1);
     container(column![header, preview_view(state)].height(Length::Fill))
-        .height(Length::Fill)
-        .width(Length::Fixed(f32::from(state.panels.right_width.max(240))))
+        .height(if vertical {
+            Length::Fixed(f32::from(state.settings.preview_height()))
+        } else {
+            Length::Fill
+        })
+        .width(if vertical {
+            Length::Fill
+        } else {
+            Length::Fixed(f32::from(state.panels.right_width.max(240)))
+        })
         .style(|_| container::Style {
             background: Some(Background::Color(Color::from_rgb(0.09, 0.11, 0.14))),
             border: Border {
@@ -11259,7 +11319,50 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.close_active_panel();
         }
         Action::ToggleLeftPanel => return update(state, Msg::ToggleLeftPanel),
-        Action::LeftPanel(index) => return update(state, Msg::LeftTab(index)),
+        Action::LeftPanel(index) => {
+            let visible = state.settings.visible_left_indices();
+            let is_visible = visible.contains(&index);
+            let is_active = state.panels.left_open && state.panels.left_tab == index;
+            if is_visible && is_active {
+                // Clic sulla scheda attiva nel menu: la nasconde
+                // (se resta almeno un'altra scheda visibile).
+                if visible.len() <= 1 {
+                    state.status = "Almeno un pannello deve restare visibile".to_string();
+                } else {
+                    state.settings.toggle_left_panel(index);
+                    if let Some(first) = state.settings.visible_left_indices().first() {
+                        state.panels.left_tab = *first;
+                    }
+                    state.status = format!(
+                        "Pannello nascosto: {}",
+                        ["File", "Struttura", "Plugin", "Cerca nei file", "Progetto"][index]
+                    );
+                }
+            } else {
+                if !is_visible {
+                    state.settings.toggle_left_panel(index);
+                }
+                state.panels.left_open = true;
+                state.panels.left_tab = index;
+                state.status = format!(
+                    "Pannello: {}",
+                    ["File", "Struttura", "Plugin", "Cerca nei file", "Progetto"][index]
+                );
+            }
+        }
+        Action::ToggleLeftPanelSide => {
+            let right = !state.settings.left_panel_on_right();
+            state.settings.set_left_panel_side(right);
+            state.status = if right {
+                "Pannello laterale a destra".to_string()
+            } else {
+                "Pannello laterale a sinistra".to_string()
+            };
+        }
+        Action::SetPreviewPosition(position) => {
+            state.settings.set_preview_position(position.key());
+            state.status = format!("Anteprima: {}", position.label().to_lowercase());
+        }
         Action::ToggleBottomPanel => return update(state, Msg::ToggleBottomPanel),
         Action::BottomPanel(index) => return update(state, Msg::BottomTab(index)),
         Action::ToggleRightPanel => return update(state, Msg::ToggleRightPanel),
@@ -13520,6 +13623,13 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 settings.tab_width().to_string(),
                 Msg::SettingsTabWidth(-1),
                 Msg::SettingsTabWidth(1),
+            ),
+            settings_numeric_row(
+                c,
+                "Larghezza pannello laterale",
+                state.panels.left_width.to_string(),
+                Msg::SettingsLeftWidth(-20),
+                Msg::SettingsLeftWidth(20),
             ),
             row![
                 text("Famiglia carattere")

@@ -3054,3 +3054,6 @@ strings:
   websearch.settings_action: Impostazioni Ricerca Web…
   websearch.settings_title: Impostazioni Ricerca Web
   websearch.submenu_title: Ricerca Web
+  oxipad.tooltip.toggle_left_panel_side: Sposta il pannello laterale sul lato destro (o sinistro)
+  oxipad.tooltip.set_preview_position: Sceglie dove appare il pannello di anteprima
+  oxipad.tooltip.splitter_resize: Trascina per ridimensionare il pannello

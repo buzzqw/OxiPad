@@ -200,6 +200,10 @@ pub const KEYS: &[KeySpec] = &[
     b("view/tiling_enabled", true),
     KeySpec { key: "view/tiling_edge_ratio", kind: Kind::Float, default: Default::Float(0.25) },
     b("view/tiling_file_browser_only", false),
+    KeySpec { key: "view/left_panels", kind: Kind::StringList, default: Default::EmptyList },
+    s("view/left_side", "left"),
+    s("view/preview_position", "right"),
+    i("view/preview_height", 280),
     // toolbar
     KeySpec { key: "toolbar/items", kind: Kind::StringList, default: Default::EmptyList },
     // spellcheck, languagetool

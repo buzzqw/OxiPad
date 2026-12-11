@@ -17,6 +17,10 @@ pub struct AppSettings {
     pub note: Option<String>,
 }
 
+/// Chiavi stabili delle schede del pannello laterale
+/// (`view/left_panels`): indice = `panels.left_tab`.
+pub const LEFT_PANEL_KEYS: [&str; 5] = ["file", "outline", "plugins", "find", "project"];
+
 impl AppSettings {
     /// Carica `settings.toml`; al primo avvio importa il QSettings 2.x.
     pub fn load() -> Self {
@@ -575,6 +579,108 @@ impl AppSettings {
         .to_string();
         let saved = self.set("function_list/hidden_kinds", SettingValue::String(text));
         saved && next
+    }
+
+    /// Schede del pannello laterale visibili (chiavi stabili):
+    /// stored vuoto = tutte visibili (compatibilità file storici).
+    pub fn visible_left_indices(&self) -> Vec<usize> {
+        let stored = match self.file.get("view/left_panels") {
+            Some(SettingValue::StringList(list)) => list.clone(),
+            _ => Vec::new(),
+        };
+        if stored.is_empty() {
+            return (0..LEFT_PANEL_KEYS.len()).collect();
+        }
+        let mut indices: Vec<usize> = stored
+            .iter()
+            .filter_map(|key| {
+                LEFT_PANEL_KEYS
+                    .iter()
+                    .position(|candidate| candidate == key)
+            })
+            .collect();
+        indices.sort_unstable();
+        indices.dedup();
+        if indices.is_empty() {
+            (0..LEFT_PANEL_KEYS.len()).collect()
+        } else {
+            indices
+        }
+    }
+
+    pub fn set_visible_left_indices(&mut self, indices: &[usize]) {
+        let list: Vec<String> = indices
+            .iter()
+            .filter_map(|index| LEFT_PANEL_KEYS.get(*index).map(|key| (*key).to_string()))
+            .collect();
+        self.set("view/left_panels", SettingValue::StringList(list));
+    }
+
+    /// Alterna la visibilità di una scheda laterale; restituisce il
+    /// nuovo stato (true = ora visibile). Almeno una resta visibile.
+    pub fn toggle_left_panel(&mut self, index: usize) -> bool {
+        let mut visible = self.visible_left_indices();
+        if let Some(position) = visible.iter().position(|candidate| *candidate == index) {
+            if visible.len() <= 1 {
+                return true;
+            }
+            visible.remove(position);
+            self.set_visible_left_indices(&visible);
+            false
+        } else {
+            visible.push(index);
+            visible.sort_unstable();
+            self.set_visible_left_indices(&visible);
+            true
+        }
+    }
+
+    pub fn left_panel_on_right(&self) -> bool {
+        self.file.get_str("view/left_side").as_deref() == Some("right")
+    }
+
+    pub fn set_left_panel_side(&mut self, right: bool) -> bool {
+        let value = if right { "right" } else { "left" };
+        if self.left_panel_on_right() == right {
+            return false;
+        }
+        self.set("view/left_side", SettingValue::String(value.to_string()))
+    }
+
+    pub fn preview_position(&self) -> String {
+        let raw = self
+            .file
+            .get_str("view/preview_position")
+            .unwrap_or_default();
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "bottom" | "left" => raw.trim().to_ascii_lowercase(),
+            _ => "right".to_string(),
+        }
+    }
+
+    pub fn set_preview_position(&mut self, position: &str) -> bool {
+        if self.preview_position() == position {
+            return false;
+        }
+        self.set(
+            "view/preview_position",
+            SettingValue::String(position.to_string()),
+        )
+    }
+
+    pub fn preview_height(&self) -> u16 {
+        self.file
+            .get_int("view/preview_height")
+            .unwrap_or(280)
+            .clamp(120, 800) as u16
+    }
+
+    pub fn set_preview_height(&mut self, height: u16) -> bool {
+        let value = i64::from(height.clamp(120, 800));
+        if i64::from(self.preview_height()) == value {
+            return false;
+        }
+        self.set("view/preview_height", SettingValue::Int(value))
     }
 
     pub fn preview_delay_ms(&self) -> u64 {

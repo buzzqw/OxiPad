@@ -3064,3 +3064,6 @@ strings:
   websearch.settings_action: Web Search Settings…
   websearch.settings_title: Web Search Settings
   websearch.submenu_title: Web Search
+  oxipad.tooltip.toggle_left_panel_side: 将侧边栏移到右侧 (或左侧)
+  oxipad.tooltip.set_preview_position: 选择预览面板出现的位置
+  oxipad.tooltip.splitter_resize: 拖动以调整面板大小

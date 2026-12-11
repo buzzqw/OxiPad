@@ -3064,3 +3064,6 @@ strings:
   websearch.settings_action: Web Search Settings…
   websearch.settings_title: Web Search Settings
   websearch.submenu_title: Web Search
+  oxipad.tooltip.toggle_left_panel_side: साइड पैनल को दाईं ओर (या बाईं ओर) ले जाएँ
+  oxipad.tooltip.set_preview_position: चुनें कि पूर्वावलोकन पैनल कहाँ दिखे
+  oxipad.tooltip.splitter_resize: पैनल का आकार बदलने के लिए खींचें

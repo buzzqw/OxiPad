@@ -215,6 +215,8 @@ pub enum Action {
     StopBuild,
     BuildProfiles,
     ProjectTasks,
+    ToggleLeftPanelSide,
+    SetPreviewPosition(PreviewPosition),
     BuildProfile(String),
     BuildProfileAuto,
     NextError,
@@ -504,6 +506,8 @@ impl Action {
             Self::CheckUpdates => Some("oxipad.tooltip.check_updates"),
             Self::SupportProject => Some("oxipad.tooltip.support_project"),
             Self::About => Some("oxipad.tooltip.about"),
+            Self::ToggleLeftPanelSide => Some("oxipad.tooltip.toggle_left_panel_side"),
+            Self::SetPreviewPosition(..) => Some("oxipad.tooltip.set_preview_position"),
             _ => None,
         }
     }
@@ -902,6 +906,44 @@ pub struct PluginMenu {
     pub commands: Vec<(String, String, String)>,
 }
 
+/// Posizione del pannello di anteprima (PDF/Markdown).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PreviewPosition {
+    #[default]
+    Right,
+    Bottom,
+    Left,
+}
+
+impl PreviewPosition {
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Right => "right",
+            Self::Bottom => "bottom",
+            Self::Left => "left",
+        }
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Right => "A destra",
+            Self::Bottom => "In basso",
+            Self::Left => "A sinistra",
+        }
+    }
+
+    #[must_use]
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "bottom" => Self::Bottom,
+            "left" => Self::Left,
+            _ => Self::Right,
+        }
+    }
+}
+
 /// Stato dell'applicazione rilevante per il menu.
 #[derive(Debug, Clone)]
 pub struct Context {
@@ -969,6 +1011,11 @@ pub struct Context {
     /// `(id, titolo, attivo, modificato)`.
     pub tabs: Vec<(TabId, String, bool, bool)>,
     pub plugins: Vec<PluginMenu>,
+    /// Indici delle schede del pannello laterale visibili.
+    pub left_visible: Vec<usize>,
+    /// Il pannello laterale sta a destra invece che a sinistra.
+    pub left_on_right: bool,
+    pub preview_position: PreviewPosition,
 }
 
 struct Builder {
@@ -2018,14 +2065,19 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
     .sep();
     for (index, name) in LEFT_TABS.iter().enumerate() {
         let shortcut = if index == 0 { "Ctrl+Shift+E" } else { "" };
-        left.radio(
+        left.check(
             name,
             Action::LeftPanel(index),
             shortcut,
-            ctx.left_open && ctx.left_tab == index,
-            true,
+            ctx.left_visible.contains(&index),
         );
     }
+    left.sep().check(
+        "Pannello laterale a destra",
+        Action::ToggleLeftPanelSide,
+        "",
+        ctx.left_on_right,
+    );
     let mut bottom = Builder::new();
     bottom
         .check(
@@ -2113,11 +2165,28 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
     .sub("Pannello laterale", left.build())
     .sub("Pannello inferiore", bottom.build())
     .check(
-        "Pannello anteprima (a destra)",
+        "Pannello anteprima",
         Action::ToggleRightPanel,
         "",
         ctx.right_open,
     )
+    .sub("Posizione anteprima", {
+        let mut pos = Builder::new();
+        for position in [
+            PreviewPosition::Right,
+            PreviewPosition::Bottom,
+            PreviewPosition::Left,
+        ] {
+            pos.radio(
+                position.label(),
+                Action::SetPreviewPosition(position),
+                "",
+                ctx.preview_position == position,
+                true,
+            );
+        }
+        pos.build()
+    })
     .check(
         "Project Manager",
         Action::ToggleProjectManager,
@@ -3489,6 +3558,9 @@ mod tests {
                 name: "Testo".to_string(),
                 commands: vec![("p".into(), "c".into(), "Comando".into())],
             }],
+            left_visible: vec![0, 1, 2, 3, 4],
+            left_on_right: false,
+            preview_position: PreviewPosition::Right,
         }
     }
 
