@@ -3305,38 +3305,37 @@ impl State {
     /// (da CWL o dizionario API) nella status bar, solo quando cambia.
     fn update_calltip(&mut self) {
         let Some(tab) = self.active() else { return };
-        let (text, caret, mode) = {
+        let doc_path = active_path(self);
+        let Some(model) = self.ensure_cwl_model(doc_path.as_deref()) else {
+            return;
+        };
+        // Niente clone dell'intero documento a ogni movimento: solo
+        // la riga corrente, con borrow scoped dell'editor.
+        let command = {
             let Some(editor) = self.documents.get(&tab) else {
                 return;
             };
-            (
-                editor.text().to_string(),
-                (editor.selection().head.0 as usize).min(editor.text().len()),
-                editor.highlight_mode(),
-            )
-        };
-        if mode != HighlightMode::Latex {
-            return;
-        }
-        let line_start = text[..caret].rfind('\n').map_or(0, |nl| nl + 1);
-        let line = &text[line_start..caret];
-        let command = match completion::detect_context(line) {
-            Some(detected) => match &detected.detected {
-                completion::Detected::Brace { command }
-                | completion::Detected::Options { command } => Some(format!("\\{command}")),
-                completion::Detected::Word => {
-                    let prefix = &detected.prefix;
-                    (prefix.starts_with('\\') && prefix.len() > 1).then(|| prefix.clone())
-                }
-                _ => None,
-            },
-            None => None,
+            if editor.highlight_mode() != HighlightMode::Latex {
+                return;
+            }
+            let text = editor.text();
+            let caret = (editor.selection().head.0 as usize).min(text.len());
+            let line_start = text[..caret].rfind('\n').map_or(0, |nl| nl + 1);
+            let line = &text[line_start..caret];
+            match completion::detect_context(line) {
+                Some(detected) => match &detected.detected {
+                    completion::Detected::Brace { command }
+                    | completion::Detected::Options { command } => Some(format!("\\{command}")),
+                    completion::Detected::Word => {
+                        let prefix = &detected.prefix;
+                        (prefix.starts_with('\\') && prefix.len() > 1).then(|| prefix.clone())
+                    }
+                    _ => None,
+                },
+                None => None,
+            }
         };
         let Some(command) = command else {
-            return;
-        };
-        let doc_path = active_path(self);
-        let Some(model) = self.ensure_cwl_model(doc_path.as_deref()) else {
             return;
         };
         let tip = model
@@ -3776,13 +3775,12 @@ impl State {
             self.close_local_completion(false);
             return;
         };
-        let (text, caret, mode, read_only) = {
+        let (caret, mode, read_only) = {
             let Some(editor) = self.documents.get(&tab) else {
                 self.close_local_completion(false);
                 return;
             };
             (
-                editor.text().to_string(),
                 (editor.selection().head.0 as usize).min(editor.text().len()),
                 editor.highlight_mode(),
                 editor.is_read_only(),
@@ -3793,12 +3791,70 @@ impl State {
             return;
         }
         let is_latex = mode == HighlightMode::Latex;
-        if is_latex && latex_completion_blocked(&text[..caret]) {
+        // Input indipendenti dal testo: prima (chiamate &mut self),
+        // poi il borrow scoped dell'editor per i dati testuali —
+        // niente clone dell'intero documento a ogni tasto.
+        let doc_words = self.completion_document_words(tab);
+        let all_words = self.completion_all_words();
+        let latex_index = if is_latex {
+            self.completion_latex_index(tab)
+        } else {
+            None
+        };
+        let packages: Vec<&str> = latex_index
+            .as_ref()
+            .map(|index| index.packages.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        let doc_path = active_path(self);
+        let cwl = if is_latex {
+            self.ensure_cwl_model(doc_path.as_deref())
+        } else {
+            None
+        };
+        let (blocked, detected, file_candidates, option_candidates, open_environments, line_start) = {
+            let Some(editor) = self.documents.get(&tab) else {
+                self.close_local_completion(false);
+                return;
+            };
+            let text = editor.text();
+            let blocked = is_latex && latex_completion_blocked(&text[..caret]);
+            let line_start = text[..caret].rfind('\n').map_or(0, |nl| nl + 1);
+            let detected = completion::detect_context(&text[line_start..caret]);
+            let file_candidates = detected
+                .as_ref()
+                .map(|detected| completion_file_candidates(detected, doc_path.as_deref()))
+                .unwrap_or_default();
+            let option_candidates = detected
+                .as_ref()
+                .map(|detected| {
+                    completion_option_candidates(
+                        detected,
+                        &packages,
+                        cwl.as_deref(),
+                        doc_path.as_deref(),
+                        &text[caret..],
+                    )
+                })
+                .unwrap_or_default();
+            let open_environments = if is_latex {
+                open_environments_before(&text[..caret])
+            } else {
+                Vec::new()
+            };
+            (
+                blocked,
+                detected,
+                file_candidates,
+                option_candidates,
+                open_environments,
+                line_start,
+            )
+        };
+        if blocked {
             self.close_local_completion(false);
             return;
         }
-        let line_start = text[..caret].rfind('\n').map_or(0, |nl| nl + 1);
-        let Some(detected) = completion::detect_context(&text[line_start..caret]) else {
+        let Some(detected) = detected else {
             self.close_local_completion(false);
             return;
         };
@@ -3825,36 +3881,6 @@ impl State {
             .iter()
             .find(|(name, _)| *name == language)
             .map_or(&[], |(_, terms)| terms);
-        let doc_words = self.completion_document_words(tab);
-        let all_words = self.completion_all_words();
-        let latex_index = if is_latex {
-            self.completion_latex_index(tab)
-        } else {
-            None
-        };
-        let packages: Vec<&str> = latex_index
-            .as_ref()
-            .map(|index| index.packages.iter().map(String::as_str).collect())
-            .unwrap_or_default();
-        let doc_path = active_path(self);
-        let cwl = if is_latex {
-            self.ensure_cwl_model(doc_path.as_deref())
-        } else {
-            None
-        };
-        let file_candidates = completion_file_candidates(&detected, doc_path.as_deref());
-        let option_candidates = completion_option_candidates(
-            &detected,
-            &packages,
-            cwl.as_deref(),
-            doc_path.as_deref(),
-            &text[caret..],
-        );
-        let open_environments = if is_latex {
-            open_environments_before(&text[..caret])
-        } else {
-            Vec::new()
-        };
         let usage_map = self.settings.completion_usage_map();
         let env_usage_map = self.settings.env_usage_map();
         let inputs = completion::Inputs {
@@ -16885,55 +16911,99 @@ fn completion_language_key(mode: HighlightMode) -> &'static str {
 /// Blocco upstream: commento LaTeX ( `%` non escapato) o corpo verbatim
 /// ancora aperto prima del cursore.
 fn latex_completion_blocked(before_caret: &str) -> bool {
-    let line = before_caret.rsplit('\n').next().unwrap_or(before_caret);
+    // Passaggio singolo sui byte (prima: 7 scansioni `matches().count()`
+    // sull'intero prefisso a ogni tasto). Solo l'ultimo 1 MiB conta:
+    // un ambiente verbatim aperto oltre quella finestra è trascurato
+    // (approssimazione dichiarata, come per gli env aperti in fondo).
+    const VERBATIM_ENVS: &[&[u8]] = &[
+        b"verbatim",
+        b"Verbatim",
+        b"lstlisting",
+        b"minted",
+        b"BVerbatim",
+        b"LVerbatim",
+    ];
+    let bytes = before_caret.as_bytes();
+    let start = bytes.len().saturating_sub(1_048_576);
+    let bytes = &bytes[start..];
     let mut backslashes = 0usize;
-    for ch in line.chars() {
-        if ch == '%' && backslashes.is_multiple_of(2) {
-            return true;
+    let mut in_comment = false;
+    let mut verbatim_depth = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_comment {
+            if b == b'\n' {
+                in_comment = false;
+            }
+            i += 1;
+            continue;
         }
-        backslashes = if ch == '\\' { backslashes + 1 } else { 0 };
-    }
-    for env in [
-        "verbatim",
-        "Verbatim",
-        "lstlisting",
-        "minted",
-        "BVerbatim",
-        "LVerbatim",
-    ] {
-        let begin = format!("\\begin{{{env}}}");
-        let end = format!("\\end{{{env}}}");
-        let begins = before_caret.matches(&begin).count();
-        let ends = before_caret.matches(&end).count();
-        if begins > ends {
-            return true;
+        if b == b'\\' {
+            // \begin{verbatim} / \end{verbatim} (confronto senza allocazioni).
+            for (word, is_begin) in [(b"begin" as &[u8], true), (b"end" as &[u8], false)] {
+                let prefix_len = word.len() + 2;
+                if bytes.len() - i >= prefix_len + 1 && bytes[i + 1..].starts_with(word) {
+                    let name_at = i + 1 + word.len();
+                    if bytes[name_at] == b'{' {
+                        if let Some(close_rel) =
+                            bytes[name_at + 1..].iter().position(|&c| c == b'}')
+                        {
+                            let name = &bytes[name_at + 1..name_at + 1 + close_rel];
+                            if VERBATIM_ENVS.contains(&name) {
+                                if is_begin {
+                                    verbatim_depth += 1;
+                                } else {
+                                    verbatim_depth = verbatim_depth.saturating_sub(1);
+                                }
+                                i = name_at + 1 + close_rel + 1;
+                                backslashes = 0;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            backslashes += 1;
+            i += 1;
+            continue;
         }
+        if b == b'%' && backslashes.is_multiple_of(2) {
+            in_comment = true;
+        }
+        backslashes = 0;
+        i += 1;
     }
-    false
+    verbatim_depth > 0
 }
 
-/// Ambienti ancora aperti prima del cursore, dal più interno
-/// (per `\end{`, come upstream).
 fn open_environments_before(before_caret: &str) -> Vec<String> {
+    // Scansione byte senza allocazioni nel loop (prima: `format!` per
+    // ago a ogni backslash). Finestra limitata all'ultimo 1 MiB: gli
+    // ambienti aperti prima sono trascurati (approssimazione come
+    // in `latex_completion_blocked`).
+    let bytes_all = before_caret.as_bytes();
+    let start = bytes_all.len().saturating_sub(1_048_576);
+    let bytes = &bytes_all[start..];
     let mut stack: Vec<String> = Vec::new();
-    let bytes = before_caret.as_bytes();
     let mut i = 0usize;
     while i + 1 < bytes.len() {
         if bytes[i] == b'\\' {
-            for (word, is_begin) in [("begin", true), ("end", false)] {
-                let needle = format!("\\{word}{{");
-                if before_caret[i..].starts_with(&needle) {
-                    let name_start = i + needle.len();
-                    if let Some(close) = before_caret[name_start..].find('}') {
-                        let name = &before_caret[name_start..name_start + close];
-                        if is_begin {
-                            stack.push(name.to_string());
-                        } else if let Some(pos) = stack.iter().rposition(|open| open == name) {
-                            stack.truncate(pos);
-                        }
-                        i = name_start + close + 1;
-                        break;
+            for (word, is_begin) in [(b"begin" as &[u8], true), (b"end" as &[u8], false)] {
+                let name_at = i + 1 + word.len();
+                if bytes.len() - i >= word.len() + 2
+                    && &bytes[i + 1..name_at] == word
+                    && bytes[name_at] == b'{'
+                    && let Some(close_rel) = bytes[name_at + 1..].iter().position(|&c| c == b'}')
+                {
+                    let name = &before_caret[start + name_at + 1..start + name_at + 1 + close_rel];
+                    if is_begin {
+                        stack.push(name.to_string());
+                    } else if let Some(pos) = stack.iter().rposition(|open| open == name) {
+                        stack.truncate(pos);
                     }
+                    i = name_at + 1 + close_rel + 1;
+                    break;
                 }
             }
             i += 1;
@@ -16945,8 +17015,6 @@ fn open_environments_before(before_caret: &str) -> Vec<String> {
     stack
 }
 
-/// Percorsi dei file per gli argomenti `\input{}`, `\includegraphics{}` ecc.
-/// (relativi alla radice di progetto, due livelli, come upstream).
 fn completion_file_candidates(
     detected: &completion::DetectedContext,
     doc_path: Option<&Path>,
