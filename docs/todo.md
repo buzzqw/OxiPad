@@ -53,10 +53,17 @@
       structural audit (`submenu_structure_matches_notepadpq`): Restore
       As Reload item, Search shortcuts reassigned to upstream mapping,
       Alt+Up/Down errors, F6 Compile, task/TOC/plain-mode shortcuts.
-- [ ] Local (non-LSP) completion engine consuming
-      `autocomplete/threshold|cross_tab|snippets|api_dict` and the CWL
-      directories (loaded/validated on save; LSP completion is gated
-      by `enabled`/`lsp` today).
+- [x] Local completion engine (`completion.rs`): typing trigger with
+      `threshold`, document/cross-tab words, static API dicts and
+      snippets (generated from upstream lists), LaTeX contexts
+      (environments, options/keyvals, `\ref`/`\cite` fuzzy, packages,
+      classes, file paths, minted/listings languages), CWL commands
+      for loaded packages (bundled corpus embedded in `oxi-cwl` +
+      user/configured/project dirs), custom commands from the project
+      index; Esc dismissal suppression like upstream. Remaining:
+      usage-count ranking, Tab cycling through snippet tabstops.
+- [ ] TeXstudio-class LaTeX parity pass (lexer + features): see the
+      audit in `docs/status.md`.
 - [ ] Vim engine behind `editor/vim_mode_enabled`; editor tiling
       drag&drop behind `view/tiling_*`; Mermaid renderer behind
       `preview/mermaid`; per-language Function List presets.

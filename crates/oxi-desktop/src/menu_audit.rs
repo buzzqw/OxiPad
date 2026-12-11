@@ -4007,6 +4007,67 @@ fn preferences_controls_match_notepadpq() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// Motore locale: digitando si apre il popup (soglia), l'accettazione
+/// sostituisce il prefisso e mette il cursore dentro le graffe vuote.
+#[test]
+fn local_completion_typing_flow() {
+    isolate_network();
+    let env = Env::new("compl-locale");
+    let (mut state, _rt) = fresh(&env, 996, Doc::Tex);
+    set_text(&mut state, "");
+    for ch in ["\\", "i", "n", "c"] {
+        let _ = update(
+            &mut state,
+            Msg::Editor(EditorMsg::Key(oxi_editor::KeyInput::text(ch))),
+        );
+    }
+    assert!(
+        state.completion_open,
+        "popup locale non aperto digitando: status={:?}",
+        state.status
+    );
+    let index = state
+        .completion_items
+        .iter()
+        .position(|c| c.label.contains("includegraphics"))
+        .expect("comando includegraphics assente tra i candidati");
+    state.accept_completion(index);
+    let body = text(&state);
+    assert!(body.contains("\\includegraphics{"), "testo: {body:?}");
+    let caret = state
+        .active_editor()
+        .map(|editor| editor.selection().head.0 as usize)
+        .unwrap_or(0);
+    assert_eq!(
+        caret,
+        body.find("\\includegraphics").unwrap() + "\\includegraphics".len() + 1,
+        "cursore atteso dentro le graffe: {body:?} caret={caret}"
+    );
+    // Contesto ambienti.
+    set_text(&mut state, "\\begin{it}");
+    if let Some(tab) = state.active()
+        && let Some(editor) = state.documents.get_mut(&tab)
+    {
+        // Cursore prima della graffa di chiusura (auto-close alla digitazione).
+        let len = editor.buffer().len_bytes();
+        editor.set_selection(Selection::caret(ByteOffset(len.saturating_sub(1))));
+    }
+    state.refresh_local_completion(true);
+    assert!(state.completion_open, "popup ambienti non aperto");
+    let index = state
+        .completion_items
+        .iter()
+        .position(|c| c.label == "itemize")
+        .expect("itemize assente");
+    state.accept_completion(index);
+    assert!(
+        text(&state).contains("\\begin{itemize}"),
+        "{:?}",
+        text(&state)
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 #[test]
 fn reload_asks_before_discarding_unsaved_changes() {
     isolate_network();

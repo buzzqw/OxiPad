@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use iced::keyboard;
@@ -46,6 +47,8 @@ use oxi_synctex::{PdfToTex, SyncTex, TexToPdf};
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use settings::AppSettings;
 
+mod completion;
+mod completion_data;
 mod css_colors;
 mod gitview;
 mod i18n;
@@ -1130,6 +1133,22 @@ struct State {
     lsp_running: bool,
     lsp_completions: Vec<CompletionItem>,
     completion_open: bool,
+    /// Voci del popup locale (motore `completion.rs`); vuote se il popup
+    /// viene dai soli completamenti LSP.
+    completion_items: Vec<completion::Candidate>,
+    completion_selected: usize,
+    /// Offset byte di inizio del prefisso da sostituire all'accettazione.
+    completion_replace_start: usize,
+    /// Prefisso soppresso dopo Esc (upstream: niente popup finché si
+    /// digita lo stesso token).
+    completion_suppressed_prefix: String,
+    /// Modello CWL caricato pigramente al primo contesto LaTeX.
+    cwl_model: Option<Arc<oxi_cwl::CwlModel>>,
+    cwl_model_root: Option<PathBuf>,
+    /// Cache indice LaTeX per il completamento (tab, revisione, build).
+    completion_latex_cache: Option<(TabId, u64, Instant, Arc<LatexIndex>)>,
+    /// Cache parole documento (tab, revisione).
+    completion_words_cache: Option<(TabId, u64, Vec<String>)>,
     terminal_input: String,
     /// Cartella fissata da «Apri terminale qui»: i comandi girano lì
     /// anche cambiando tab (come il widget terminale di NotePadPQ).
@@ -2021,6 +2040,14 @@ impl State {
             lsp_running: false,
             lsp_completions: Vec::new(),
             completion_open: false,
+            completion_items: Vec::new(),
+            completion_selected: 0,
+            completion_replace_start: 0,
+            completion_suppressed_prefix: String::new(),
+            cwl_model: None,
+            cwl_model_root: None,
+            completion_latex_cache: None,
+            completion_words_cache: None,
             terminal_input: String::new(),
             terminal_dir: None,
             context_menu: None,
@@ -2984,6 +3011,298 @@ impl State {
         self.sync_file_browser_root();
         self.refresh_file_browser();
         self.refresh_project_includes();
+    }
+
+    /// Chiude il popup di completamento locale; con `suppress` ricorda il
+    /// prefisso corrente così il popup resta chiuso finché si digita lo
+    /// stesso token (dismissal upstream).
+    fn close_local_completion(&mut self, suppress: bool) {
+        if suppress
+            && self.completion_open
+            && let Some(tab) = self.active()
+            && let Some(editor) = self.documents.get(&tab)
+        {
+            let text = editor.text().to_string();
+            let caret = (editor.selection().head.0 as usize).min(text.len());
+            let line_start = text[..caret].rfind('\n').map_or(0, |nl| nl + 1);
+            if let Some(detected) = completion::detect_context(&text[line_start..caret]) {
+                self.completion_suppressed_prefix = detected.prefix;
+            }
+        }
+        self.completion_open = false;
+        self.completion_items.clear();
+        self.completion_selected = 0;
+    }
+
+    /// Carica pigramente il modello CWL (builtin + utente + configurate +
+    /// progetto) al primo contesto LaTeX, come upstream.
+    fn ensure_cwl_model(&mut self, doc_path: Option<&Path>) -> Option<Arc<oxi_cwl::CwlModel>> {
+        let root = doc_path.map(|path| {
+            resolve_project_root(path, None)
+                .parent()
+                .map_or_else(|| path.to_path_buf(), Path::to_path_buf)
+        });
+        if self.cwl_model.is_some() && self.cwl_model_root == root {
+            return self.cwl_model.clone();
+        }
+        let mut dirs: Vec<PathBuf> = vec![paths::config_dir().join("cwl")];
+        dirs.extend(
+            self.settings
+                .cwl_directories()
+                .into_iter()
+                .map(PathBuf::from),
+        );
+        if let Some(root) = &root {
+            dirs.push(root.clone());
+            dirs.push(root.join(".cwl"));
+            dirs.push(root.join("cwl"));
+        }
+        let model = Arc::new(oxi_cwl::load_model(&dirs));
+        self.cwl_model = Some(model.clone());
+        self.cwl_model_root = root;
+        Some(model)
+    }
+
+    /// Indice LaTeX per il completamento, con cache per tab/revisione e
+    /// throttle di 400 ms tra una ricostruzione e l'altra.
+    fn completion_latex_index(&mut self, tab: TabId) -> Option<Arc<LatexIndex>> {
+        let revision = self.documents.get(&tab)?.revision();
+        if let Some((cached_tab, cached_revision, built_at, index)) = &self.completion_latex_cache
+            && *cached_tab == tab
+            && (*cached_revision == revision || built_at.elapsed() < Duration::from_millis(400))
+        {
+            return Some(index.clone());
+        }
+        let (path, text, files) = self.active_latex_sources()?;
+        let mut sources = Vec::new();
+        let mut seen = HashSet::new();
+        for file in files {
+            let Ok(canonical) = file.canonicalize() else {
+                continue;
+            };
+            if !seen.insert(canonical) {
+                continue;
+            }
+            let is_current = path
+                .as_ref()
+                .and_then(|p| p.canonicalize().ok())
+                .zip(file.canonicalize().ok())
+                .is_some_and(|(a, b)| a == b);
+            let content = if is_current {
+                text.clone()
+            } else {
+                fs::read_to_string(&file).unwrap_or_default()
+            };
+            sources.push(IndexedSource::new(Some(file), content));
+        }
+        let index = Arc::new(LatexIndex::build(sources, path));
+        self.completion_latex_cache = Some((tab, revision, Instant::now(), index.clone()));
+        Some(index)
+    }
+
+    fn completion_document_words(&mut self, tab: TabId) -> Vec<String> {
+        let Some(editor) = self.documents.get(&tab) else {
+            return Vec::new();
+        };
+        let revision = editor.revision();
+        if let Some((cached_tab, cached_revision, words)) = &self.completion_words_cache
+            && *cached_tab == tab
+            && *cached_revision == revision
+        {
+            return words.clone();
+        }
+        let words = completion::extract_words(editor.text());
+        self.completion_words_cache = Some((tab, revision, words.clone()));
+        words
+    }
+
+    fn completion_all_words(&mut self) -> Vec<String> {
+        if !self.settings.autocomplete_flag("cross_tab") {
+            return Vec::new();
+        }
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        let tabs: Vec<TabId> = self.model.snapshot().tabs.iter().map(|t| t.id).collect();
+        for tab in tabs {
+            for word in self.completion_document_words(tab) {
+                if seen.insert(word.clone()) {
+                    out.push(word);
+                }
+            }
+        }
+        out
+    }
+
+    /// Ricalcola il popup locale dal contesto corrente. `force` è il
+    /// Ctrl+Spazio esplicito (soglia azzerata, suppression ignorata).
+    fn refresh_local_completion(&mut self, force: bool) {
+        if !self.settings.autocomplete_enabled() {
+            self.close_local_completion(false);
+            return;
+        }
+        let Some(tab) = self.active() else {
+            self.close_local_completion(false);
+            return;
+        };
+        let (text, caret, mode, read_only) = {
+            let Some(editor) = self.documents.get(&tab) else {
+                self.close_local_completion(false);
+                return;
+            };
+            (
+                editor.text().to_string(),
+                (editor.selection().head.0 as usize).min(editor.text().len()),
+                editor.highlight_mode(),
+                editor.is_read_only(),
+            )
+        };
+        if read_only {
+            self.close_local_completion(false);
+            return;
+        }
+        let is_latex = mode == HighlightMode::Latex;
+        if is_latex && latex_completion_blocked(&text[..caret]) {
+            self.close_local_completion(false);
+            return;
+        }
+        let line_start = text[..caret].rfind('\n').map_or(0, |nl| nl + 1);
+        let Some(detected) = completion::detect_context(&text[line_start..caret]) else {
+            self.close_local_completion(false);
+            return;
+        };
+        // Suppression da Esc: resta chiusa finché il prefisso continua
+        // il token soppresso; un token nuovo la azzera.
+        if !force && !self.completion_suppressed_prefix.is_empty() {
+            if detected
+                .prefix
+                .starts_with(&self.completion_suppressed_prefix)
+                && detected.prefix.len() >= self.completion_suppressed_prefix.len()
+            {
+                self.close_local_completion(false);
+                return;
+            }
+            self.completion_suppressed_prefix.clear();
+        }
+        let threshold = if matches!(detected.detected, completion::Detected::Word) {
+            self.settings.autocomplete_threshold().max(0) as usize
+        } else {
+            0
+        };
+        let language = completion_language_key(mode);
+        let api_terms: &[&str] = completion_data::API_TERMS
+            .iter()
+            .find(|(name, _)| *name == language)
+            .map_or(&[], |(_, terms)| terms);
+        let doc_words = self.completion_document_words(tab);
+        let all_words = self.completion_all_words();
+        let latex_index = if is_latex {
+            self.completion_latex_index(tab)
+        } else {
+            None
+        };
+        let packages: Vec<&str> = latex_index
+            .as_ref()
+            .map(|index| index.packages.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        let doc_path = active_path(self);
+        let cwl = if is_latex {
+            self.ensure_cwl_model(doc_path.as_deref())
+        } else {
+            None
+        };
+        let file_candidates = completion_file_candidates(&detected, doc_path.as_deref());
+        let option_candidates = completion_option_candidates(
+            &detected,
+            &packages,
+            cwl.as_deref(),
+            doc_path.as_deref(),
+            &text[caret..],
+        );
+        let open_environments = if is_latex {
+            open_environments_before(&text[..caret])
+        } else {
+            Vec::new()
+        };
+        let inputs = completion::Inputs {
+            words: &doc_words,
+            all_words: &all_words,
+            api_terms,
+            snippets_enabled: self.settings.autocomplete_flag("snippets"),
+            language,
+            latex_index: latex_index.as_deref(),
+            cwl: cwl.as_deref(),
+            packages: &packages,
+            file_candidates: &file_candidates,
+            option_candidates: &option_candidates,
+            open_environments: &open_environments,
+        };
+        let items = completion::candidates(&detected, &inputs, threshold, force);
+        if items.is_empty() {
+            self.close_local_completion(false);
+            return;
+        }
+        // Valore della chiave per i candidati `language=<term>`: lo
+        // start di sostituzione punta già alla parola `language`.
+        self.completion_items = items;
+        self.completion_selected = 0;
+        self.completion_replace_start = line_start + detected.replace_start_in_line;
+        self.completion_open = true;
+    }
+
+    /// Accetta la voce `index` del popup locale (o LSP se locale vuoto).
+    fn accept_completion(&mut self, index: usize) {
+        let Some(tab) = self.active() else { return };
+        let candidate = self.completion_items.get(index).cloned();
+        if let Some(candidate) = candidate {
+            let start = self.completion_replace_start;
+            if let Some(editor) = self.documents.get_mut(&tab) {
+                let caret = (editor.selection().head.0 as usize).min(editor.text().len());
+                let from = start.min(caret);
+                editor.set_selection(Selection {
+                    anchor: ByteOffset(from as u64),
+                    head: ByteOffset(caret as u64),
+                });
+                if editor.insert(&candidate.insert) {
+                    let at = from
+                        + candidate
+                            .caret_at
+                            .unwrap_or(candidate.insert.len())
+                            .min(candidate.insert.len());
+                    let len = editor.text().len();
+                    let at = at.min(len);
+                    if candidate.select_len > 0 {
+                        editor.set_selection(Selection {
+                            anchor: ByteOffset(at as u64),
+                            head: ByteOffset((at + candidate.select_len).min(len) as u64),
+                        });
+                    } else {
+                        editor.set_selection(Selection::caret(ByteOffset(at as u64)));
+                    }
+                    self.doc_stats
+                        .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+                }
+            }
+            self.model.apply(Command::SetModified {
+                tab,
+                modified: true,
+            });
+            self.close_local_completion(false);
+            return;
+        }
+        // Fallback LSP grezzo.
+        if let Some(item) = self.lsp_completions.get(index).cloned()
+            && let Some(editor) = self.documents.get_mut(&tab)
+            && editor.insert(&item.insert_text)
+        {
+            self.doc_stats
+                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+            self.model.apply(Command::SetModified {
+                tab,
+                modified: true,
+            });
+            self.status = format!("Inserito {}", item.label);
+        }
+        self.completion_open = false;
     }
 
     fn apply_settings(&mut self) {
@@ -4431,6 +4750,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         .filter(|part| !part.is_empty())
                         .collect();
                     state.settings.set_cwl_directories(&dirs);
+                    state.cwl_model = None;
+                    state.cwl_model_root = None;
                     let mut parsed = Vec::new();
                     for dir in &dirs {
                         if let Ok(entries) = fs::read_dir(dir) {
@@ -5045,6 +5366,17 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::Editor(action) => {
             let is_key = matches!(action, EditorMsg::Key(_));
+            let completion_key = matches!(
+                &action,
+                EditorMsg::Key(input)
+                    if matches!(
+                        input.key,
+                        oxi_editor::Key::Text(_)
+                            | oxi_editor::Key::Enter
+                            | oxi_editor::Key::Tab
+                            | oxi_editor::Key::Backspace
+                    )
+            );
             if is_key {
                 oxi_editor::bench::key_begin();
             }
@@ -5059,6 +5391,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             if matches!(action, EditorMsg::Click { .. } | EditorMsg::Drag { .. }) {
                 state.set_editor_keyboard(true);
+                state.completion_open = false;
+                state.completion_items.clear();
             }
             let mut refresh_task = Task::none();
             let mut follow_sync = false;
@@ -5110,6 +5444,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         }
                     }
                 }
+            }
+            if completion_key && follow_sync {
+                state.refresh_local_completion(false);
             }
             if follow_sync && let Some(task) = maybe_schedule_sync_follow(state) {
                 refresh_task = Task::batch([refresh_task, task]);
@@ -5234,8 +5571,39 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.pending_spreadsheet_save = None;
                     return Task::none();
                 }
+                if state.completion_open
+                    && matches!(
+                        key,
+                        keyboard::Key::Named(
+                            Named::ArrowDown | Named::ArrowUp | Named::Enter | Named::Tab
+                        )
+                    )
+                {
+                    let total = if state.completion_items.is_empty() {
+                        state.lsp_completions.len()
+                    } else {
+                        state.completion_items.len()
+                    };
+                    if total > 0 {
+                        match key {
+                            keyboard::Key::Named(Named::ArrowDown) => {
+                                state.completion_selected = (state.completion_selected + 1) % total;
+                            }
+                            keyboard::Key::Named(Named::ArrowUp) => {
+                                state.completion_selected =
+                                    state.completion_selected.saturating_sub(1).min(total - 1);
+                            }
+                            _ => {
+                                let index = state.completion_selected.min(total - 1);
+                                state.accept_completion(index);
+                                state.set_editor_keyboard(true);
+                            }
+                        }
+                    }
+                    return Task::none();
+                }
                 if state.completion_open && matches!(key, keyboard::Key::Named(Named::Escape)) {
-                    state.completion_open = false;
+                    state.close_local_completion(true);
                     state.set_editor_keyboard(true);
                     return Task::none();
                 }
@@ -6770,9 +7138,27 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             match result {
                 Ok(items) if !items.is_empty() => {
                     state.status = format!("LSP: {} completamenti", items.len());
+                    // Fonde gli LSP nel popup locale senza duplicare le
+                    // etichette già proposte dal motore locale.
+                    let local_labels: HashSet<String> = state
+                        .completion_items
+                        .iter()
+                        .map(|c| c.label.to_lowercase())
+                        .collect();
+                    for item in &items {
+                        if !local_labels.contains(&item.label.to_lowercase()) {
+                            state.completion_items.push(completion::Candidate {
+                                label: item.label.clone(),
+                                insert: item.insert_text.clone(),
+                                detail: item.detail.clone().unwrap_or_default(),
+                                caret_at: None,
+                                select_len: 0,
+                                kind: "lsp",
+                            });
+                        }
+                    }
                     state.lsp_completions = items;
                     state.completion_open = true;
-                    state.set_editor_keyboard(false);
                 }
                 Ok(_) => state.status = "LSP: nessun completamento".to_string(),
                 Err(error) => state.status = format!("LSP completion: {error}"),
@@ -6915,26 +7301,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             Err(error) => state.status = format!("Ortografia: {error}"),
         },
         Msg::CompletionPick(index) => {
-            let item = state.lsp_completions.get(index).cloned();
-            state.completion_open = false;
+            state.accept_completion(index);
             state.set_editor_keyboard(true);
-            if let Some(item) = item
-                && let Some(tab) = state.active()
-                && let Some(editor) = state.documents.get_mut(&tab)
-                && editor.insert(&item.insert_text)
-            {
-                state
-                    .doc_stats
-                    .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
-                state.model.apply(Command::SetModified {
-                    tab,
-                    modified: true,
-                });
-                state.status = format!("Inserito {}", item.label);
-            }
         }
         Msg::CompletionClose => {
-            state.completion_open = false;
+            state.close_local_completion(true);
             state.set_editor_keyboard(true);
         }
         Msg::SpreadsheetSelect(row, col) => {
@@ -13121,7 +13492,21 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::SyncTexForward => return sync_tex_forward(state),
         Action::LspDiagnostics => return start_lsp(state),
-        Action::LspComplete => return start_lsp_completion(state),
+        Action::LspComplete => {
+            state.refresh_local_completion(true);
+            // Fallback LSP solo se abilitato nelle Preferenze; il popup
+            // locale si apre comunque (Ctrl+Spazio esplicito upstream).
+            if state.settings.autocomplete_lsp() {
+                return start_lsp_completion(state);
+            }
+            if state.completion_open {
+                state.status = format!(
+                    "Completamento: {} suggerimenti",
+                    state.completion_items.len()
+                );
+            }
+            return Task::none();
+        }
         Action::LspHover => return start_lsp_hover(state),
         Action::LspDefinition => return start_lsp_definition(state),
         Action::LspReferences => return start_lsp_references(state),
@@ -13870,31 +14255,346 @@ fn spreadsheet_save_overlay(state: &State) -> Element<'_, Msg> {
         .into()
 }
 
-fn completion_overlay(state: &State) -> Element<'_, Msg> {
-    let mut list = column![].spacing(0);
-    for (index, item) in state.lsp_completions.iter().take(80).enumerate() {
-        let label = match &item.detail {
-            Some(detail) if !detail.is_empty() => format!("{}  · {detail}", item.label),
-            _ => item.label.clone(),
+/// Chiave del dizionario API upstream per la modalità corrente.
+fn completion_language_key(mode: HighlightMode) -> &'static str {
+    match mode {
+        HighlightMode::Latex => "latex",
+        HighlightMode::Markdown => "markdown",
+        HighlightMode::Typst | HighlightMode::Plain => "",
+        HighlightMode::Code(language) => match language.alias {
+            "python" | "py" => "python",
+            "html" => "html",
+            "css" => "css",
+            "sql" => "sql",
+            "bash" | "sh" | "shell" | "zsh" => "bash",
+            "javascript" | "js" => "javascript",
+            "typescript" | "ts" => "typescript",
+            "c" => "c",
+            "cpp" | "c++" | "cxx" => "c++",
+            "java" | "csharp" | "cs" => "cpp",
+            "yaml" | "yml" => "yaml",
+            "json" => "json",
+            _ => "",
+        },
+    }
+}
+
+/// Blocco upstream: commento LaTeX ( `%` non escapato) o corpo verbatim
+/// ancora aperto prima del cursore.
+fn latex_completion_blocked(before_caret: &str) -> bool {
+    let line = before_caret.rsplit('\n').next().unwrap_or(before_caret);
+    let mut backslashes = 0usize;
+    for ch in line.chars() {
+        if ch == '%' && backslashes.is_multiple_of(2) {
+            return true;
+        }
+        backslashes = if ch == '\\' { backslashes + 1 } else { 0 };
+    }
+    for env in [
+        "verbatim",
+        "Verbatim",
+        "lstlisting",
+        "minted",
+        "BVerbatim",
+        "LVerbatim",
+    ] {
+        let begin = format!("\\begin{{{env}}}");
+        let end = format!("\\end{{{env}}}");
+        let begins = before_caret.matches(&begin).count();
+        let ends = before_caret.matches(&end).count();
+        if begins > ends {
+            return true;
+        }
+    }
+    false
+}
+
+/// Ambienti ancora aperti prima del cursore, dal più interno
+/// (per `\end{`, come upstream).
+fn open_environments_before(before_caret: &str) -> Vec<String> {
+    let mut stack: Vec<String> = Vec::new();
+    let bytes = before_caret.as_bytes();
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'\\' {
+            for (word, is_begin) in [("begin", true), ("end", false)] {
+                let needle = format!("\\{word}{{");
+                if before_caret[i..].starts_with(&needle) {
+                    let name_start = i + needle.len();
+                    if let Some(close) = before_caret[name_start..].find('}') {
+                        let name = &before_caret[name_start..name_start + close];
+                        if is_begin {
+                            stack.push(name.to_string());
+                        } else if let Some(pos) = stack.iter().rposition(|open| open == name) {
+                            stack.truncate(pos);
+                        }
+                        i = name_start + close + 1;
+                        break;
+                    }
+                }
+            }
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+    stack.reverse();
+    stack
+}
+
+/// Percorsi dei file per gli argomenti `\input{}`, `\includegraphics{}` ecc.
+/// (relativi alla radice di progetto, due livelli, come upstream).
+fn completion_file_candidates(
+    detected: &completion::DetectedContext,
+    doc_path: Option<&Path>,
+) -> Vec<String> {
+    let completion::Detected::Brace { command } = &detected.detected else {
+        return Vec::new();
+    };
+    let exts: &[&str] = match command.as_str() {
+        "bibliography" | "addbibresource" => &[".bib"],
+        "includegraphics" | "includesvg" | "includeinkscape" => &[
+            ".png", ".jpg", ".jpeg", ".pdf", ".eps", ".svg", ".webp", ".bmp", ".gif", ".tif",
+            ".tiff",
+        ],
+        "input" | "include" | "subfile" | "subinputfrom" | "includefrom" | "subimport" => {
+            &[".tex", ".sty", ".cls"]
+        }
+        _ => return Vec::new(),
+    };
+    let Some(doc_path) = doc_path else {
+        return Vec::new();
+    };
+    let root_file = resolve_project_root(doc_path, None);
+    let base = root_file
+        .parent()
+        .map_or_else(|| doc_path.to_path_buf(), Path::to_path_buf);
+    let mut out: Vec<String> = Vec::new();
+    fn walk(dir: &Path, base: &Path, exts: &[&str], depth: usize, out: &mut Vec<String>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
         };
-        list = list.push(
-            mouse_area(
-                container(
-                    text(label)
-                        .size(12)
-                        .font(Font::MONOSPACE)
-                        .width(Length::Fill),
-                )
-                .padding(Padding::from([3.0, 8.0]))
-                .width(Length::Fill),
-            )
-            .on_press(Msg::CompletionPick(index)),
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if out.len() >= 400 {
+                return;
+            }
+            if path.is_dir() {
+                if depth < 2
+                    && !path
+                        .file_name()
+                        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+                {
+                    walk(&path, base, exts, depth + 1, out);
+                }
+            } else if path
+                .extension()
+                .and_then(OsStr::to_str)
+                .is_some_and(|ext| exts.contains(&format!(".{ext}").as_str()))
+                && let Ok(relative) = path.strip_prefix(base)
+            {
+                out.push(relative.display().to_string());
+            }
+        }
+    }
+    walk(&base, &base, exts, 0, &mut out);
+    // Anche i file del documento stesso sono possibili (root fuori base).
+    out.sort();
+    out.dedup();
+    // `\graphicspath{{dir/}}` aggiunge directory extra per includegraphics.
+    if command == "includegraphics"
+        && let Ok(text) = fs::read_to_string(doc_path)
+    {
+        for dir in graphicspath_dirs(&text) {
+            let extra = base.join(&dir);
+            let mut more = Vec::new();
+            walk(&extra, &base, exts, 0, &mut more);
+            for item in more {
+                if !out.contains(&item) {
+                    out.push(item);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Directory dichiarate da `\graphicspath{{...}{...}}` nel sorgente.
+fn graphicspath_dirs(text: &str) -> Vec<String> {
+    let mut dirs = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("\\graphicspath") {
+        rest = &rest[at + "\\graphicspath".len()..];
+        let mut chars = rest.chars().peekable();
+        let mut depth = 0i32;
+        let mut current = String::new();
+        for ch in chars.by_ref() {
+            match ch {
+                '{' => {
+                    depth += 1;
+                    if depth == 2 {
+                        current.clear();
+                    }
+                }
+                '}' => {
+                    depth -= 1;
+                    if depth == 1 && !current.trim().is_empty() {
+                        dirs.push(current.trim().to_string());
+                        current.clear();
+                    }
+                    if depth <= 0 {
+                        break;
+                    }
+                }
+                _ if depth >= 2 => current.push(ch),
+                _ => {}
+            }
+        }
+        if depth <= 0 {
+            break;
+        }
+    }
+    dirs
+}
+
+/// Opzioni candidate per il contesto `[...]`: tabelle statiche upstream
+/// fuse con le keyval CWL del comando/ambiente/pacchetto.
+fn completion_option_candidates(
+    detected: &completion::DetectedContext,
+    packages: &[&str],
+    cwl: Option<&oxi_cwl::CwlModel>,
+    _doc_path: Option<&Path>,
+    rest_of_line_after_caret: &str,
+) -> Vec<String> {
+    let completion::Detected::Options { command } = &detected.detected else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut push_all = |values: &[&str]| {
+        for value in values {
+            if !out.iter().any(|existing| existing == value) {
+                out.push((*value).to_string());
+            }
+        }
+    };
+    if let Some(env) = command
+        .strip_prefix("\\begin{")
+        .and_then(|c| c.strip_suffix('}'))
+    {
+        push_all(
+            completion_data::ENVIRONMENT_OPTIONS
+                .iter()
+                .find(|(name, _)| *name == env)
+                .map_or(&[], |(_, values)| values),
         );
+        if let Some(model) = cwl {
+            for option in model.option_candidates_for(command, packages) {
+                if !out.contains(&option) {
+                    out.push(option);
+                }
+            }
+        }
+        return out;
+    }
+    if command == "\\usepackage" {
+        // Nome del pacchetto dopo `]` sulla stessa riga, se presente.
+        let package = rest_of_line_after_caret.find(']').and_then(|close| {
+            let after = &rest_of_line_after_caret[close + 1..];
+            let after = after.trim_start();
+            after.strip_prefix('{')?.split('}').next()
+        });
+        if let Some(package) = package {
+            let values: &[&str] = completion_data::PACKAGE_OPTIONS
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(package.trim()))
+                .map_or(&[], |(_, values)| *values);
+            push_all(values);
+            return out;
+        }
+        let mut all: Vec<String> = completion_data::PACKAGE_OPTIONS
+            .iter()
+            .flat_map(|(_, values)| values.iter().map(|v| (*v).to_string()))
+            .collect();
+        all.sort();
+        all.dedup();
+        return all;
+    }
+    let name = command.trim_start_matches('\\').trim_end_matches('*');
+    push_all(
+        completion_data::COMMAND_OPTIONS
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map_or(&[], |(_, values)| values),
+    );
+    if let Some(model) = cwl {
+        for option in model.option_candidates_for(command, packages) {
+            if !out.contains(&option) {
+                out.push(option);
+            }
+        }
+    }
+    out
+}
+
+fn completion_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let mut list = column![].spacing(0);
+    let selected = state.completion_selected;
+    if !state.completion_items.is_empty() {
+        for (index, item) in state.completion_items.iter().take(80).enumerate() {
+            let label = if item.detail.is_empty() {
+                item.label.clone()
+            } else {
+                format!("{}  · {}", item.label, item.detail)
+            };
+            let highlight = index == selected;
+            list = list.push(
+                mouse_area(
+                    container(
+                        text(label)
+                            .size(12)
+                            .font(Font::MONOSPACE)
+                            .width(Length::Fill),
+                    )
+                    .padding(Padding::from([3.0, 8.0]))
+                    .width(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(if highlight {
+                            c.panel
+                        } else {
+                            c.panel_alt
+                        })),
+                        ..Default::default()
+                    }),
+                )
+                .on_press(Msg::CompletionPick(index)),
+            );
+        }
+    } else {
+        for (index, item) in state.lsp_completions.iter().take(80).enumerate() {
+            let label = match &item.detail {
+                Some(detail) if !detail.is_empty() => format!("{}  · {detail}", item.label),
+                _ => item.label.clone(),
+            };
+            list = list.push(
+                mouse_area(
+                    container(
+                        text(label)
+                            .size(12)
+                            .font(Font::MONOSPACE)
+                            .width(Length::Fill),
+                    )
+                    .padding(Padding::from([3.0, 8.0]))
+                    .width(Length::Fill),
+                )
+                .on_press(Msg::CompletionPick(index)),
+            );
+        }
     }
     let panel = container(
         column![
             row![
-                text("Completamenti LSP").size(14),
+                text("Completamenti").size(14),
                 Space::new().width(Length::Fill),
                 setting_button("×", Msg::CompletionClose),
             ],
@@ -13907,7 +14607,7 @@ fn completion_overlay(state: &State) -> Element<'_, Msg> {
     .style(move |_| container::Style {
         background: Some(Background::Color(chrome(state).panel_alt)),
         border: Border {
-            color: chrome(state).border,
+            color: c.border,
             width: 1.0,
             radius: 4.0.into(),
         },

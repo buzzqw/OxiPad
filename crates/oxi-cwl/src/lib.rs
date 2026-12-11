@@ -11,6 +11,61 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+include!(concat!(env!("OUT_DIR"), "/bundled_cwl.rs"));
+
+/// Packages parsed from the bundled corpus (`fixtures/cwl/*.cwl`).
+#[must_use]
+pub fn bundled_packages() -> Vec<CwlPackage> {
+    BUNDLED_CWL
+        .iter()
+        .map(|(name, text)| parse_cwl(text, name, None))
+        .collect()
+}
+
+/// Parses every `.cwl` file in `directories` (in order, files sorted by
+/// name); unreadable/malformed files are skipped, like the Python loader.
+#[must_use]
+pub fn load_directories(directories: &[PathBuf]) -> Vec<CwlPackage> {
+    let mut packages = Vec::new();
+    for dir in directories {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let mut paths: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.is_file()
+                    && path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("cwl"))
+            })
+            .collect();
+        paths.sort();
+        for path in paths {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let name = path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            packages.push(parse_cwl(&text, &name, path.to_str()));
+        }
+    }
+    packages
+}
+
+/// Model from bundled packages followed by the given directories
+/// (later sources win on package collisions, as upstream).
+#[must_use]
+pub fn load_model(directories: &[PathBuf]) -> CwlModel {
+    let mut packages = bundled_packages();
+    packages.extend(load_directories(directories));
+    CwlModel::from_packages(packages, &[])
+}
 
 /// One command argument as written in a CWL signature.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,0 +1,1344 @@
+//! Motore di completamento locale (port dei livelli upstream
+//! `editor/autocomplete.py`): parole documento/tutti i tab, snippet,
+//! dizionari API statici, comandi pacchetti via CWL, comandi custom
+//! dell'indice LaTeX e contesti speciali (`\begin{}`, opzioni `[...]`,
+//! argomenti `\ref{}`, `\cite{}`, `\usepackage{}`, percorsi file).
+//! Il completamento LSP resta un livello separato, richiesto solo
+//! quando abilitato nelle Preferenze.
+
+use std::collections::{HashMap, HashSet};
+
+use oxi_cwl::CwlModel;
+use oxi_latex::index::LatexIndex;
+
+use crate::completion_data as data;
+
+pub const MAX_CANDIDATES: usize = 80;
+
+/// Una voce del popup di completamento.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    /// Testo mostrato.
+    pub label: String,
+    /// Testo inserito al posto del prefisso.
+    pub insert: String,
+    /// Descrizione secondaria mostrata nel popup.
+    pub detail: String,
+    /// Offset in byte dentro `insert` dove atterra il cursore.
+    pub caret_at: Option<usize>,
+    /// Lunghezza da selezionare a `caret_at` (tabstop snippet).
+    pub select_len: usize,
+    /// Sorgente della voce (debug e test).
+    pub kind: &'static str,
+}
+
+impl Candidate {
+    fn new(label: String, insert: String, detail: String, kind: &'static str) -> Self {
+        let caret_at = if insert.starts_with('\\') {
+            caret_inside_pairs(&insert)
+        } else {
+            None
+        };
+        Self {
+            label,
+            insert,
+            detail,
+            caret_at,
+            select_len: 0,
+            kind,
+        }
+    }
+}
+
+/// Contesto editoriale rilevato sulla riga prima del cursore.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Detected {
+    /// Parola/comando generico: prefisso `[\\w\\]*$`.
+    Word,
+    /// `\begin{prefix` / `\end{prefix`.
+    Environment { is_end: bool },
+    /// Dentro `[...]` ancora aperta dopo un comando/ambiente.
+    Options { command: String },
+    /// Dentro `\cmd{prefix` (argomento contestuale).
+    Brace { command: String },
+    /// `\begin{minted}{prefix` o `\mintinline{...}{prefix`: linguaggio.
+    CodeLanguage,
+    /// `language=prefix` in `\lstset{...}`.
+    ListingsLanguage,
+}
+
+/// Risultato del rilevamento: contesto, prefisso e inizio (byte nella
+/// riga) della porzione da sostituire.
+#[derive(Debug, Clone)]
+pub struct DetectedContext {
+    pub detected: Detected,
+    pub prefix: String,
+    pub replace_start_in_line: usize,
+}
+
+fn word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_' || ch == '\\' || ch == '@'
+}
+
+/// Ultimo indice (in byte) di `needle` in `haystack`.
+fn rfind(haystack: &str, needle: &str) -> Option<usize> {
+    haystack.rfind(needle)
+}
+
+fn last_token_start(line: &str) -> usize {
+    let mut start = line.len();
+    for (index, ch) in line.char_indices().rev() {
+        if word_char(ch) {
+            start = index;
+        } else {
+            break;
+        }
+    }
+    start
+}
+
+/// Rileva il contesto di completamento dalla riga prima del cursore
+/// (equivalente di `_show_context_completion` + `_completion_prefix`
+/// upstream). `rest_of_line` serve solo per `\usepackage[opts]{pkg}`.
+#[must_use]
+pub fn detect_context(line_before_caret: &str) -> Option<DetectedContext> {
+    let line = line_before_caret;
+    // 1) Opzioni in una `[` ancora aperta dopo `\comando` o `\begin{env}`.
+    if let Some(start) = rfind(line, "[")
+        && line
+            .get(start + 1..)
+            .is_some_and(|rest| !rest.contains(']'))
+    {
+        let before = &line[..start];
+        let command = command_before_bracket(before);
+        if let Some(command) = command {
+            let token_start = line[start + 1..]
+                .rfind(',')
+                .map_or(start + 1, |comma| start + 1 + comma + 1);
+            let prefix = line[token_start..].trim_start().to_string();
+            let replace =
+                token_start + (line[token_start..].len() - line[token_start..].trim_start().len());
+            return Some(DetectedContext {
+                detected: Detected::Options { command },
+                prefix,
+                replace_start_in_line: replace,
+            });
+        }
+    }
+    // 2) Nome ambiente in \begin{...} / \end{...} (anche senza '{').
+    for (word, is_end) in [("begin", false), ("end", true)] {
+        let needle = format!("\\{word}{{");
+        if let Some(open) = rfind(line, &needle) {
+            let prefix = &line[open + needle.len()..];
+            if !prefix.contains('}') {
+                return Some(DetectedContext {
+                    detected: Detected::Environment { is_end },
+                    prefix: prefix.to_string(),
+                    replace_start_in_line: open + needle.len(),
+                });
+            }
+        }
+    }
+    // 3) Minted: \begin{minted}{linguaggio
+    if let Some(open) = rfind(line, "\\begin{minted}") {
+        let rest = &line[open + "\\begin{minted}".len()..];
+        let rest = rest.strip_prefix('[').map_or(rest, |after| {
+            after.find(']').map_or(after, |close| &after[close + 1..])
+        });
+        if let Some(prefix) = rest.strip_prefix('{') {
+            return Some(DetectedContext {
+                detected: Detected::CodeLanguage,
+                prefix: prefix.to_string(),
+                replace_start_in_line: line.len() - prefix.len(),
+            });
+        }
+    }
+    // 3b) \mintinline{linguaggio}{...} / \mint{linguaggio}{...}
+    for cmd in ["mint", "mintinline", "inputminted", "newminted"] {
+        let needle = format!("\\{cmd}{{");
+        if let Some(open) = rfind(line, &needle) {
+            let prefix = &line[open + needle.len()..];
+            if !prefix.contains('}') {
+                return Some(DetectedContext {
+                    detected: Detected::CodeLanguage,
+                    prefix: prefix.to_string(),
+                    replace_start_in_line: open + needle.len(),
+                });
+            }
+        }
+    }
+    // 3c) language= in \lstset{...}
+    if let Some(eq) = line.rfind("language") {
+        let after = &line[eq + "language".len()..];
+        if after.trim_start().starts_with('=') && line[..eq].contains("\\lstset") {
+            let value_start = eq + "language".len() + after.len() - after.trim_start().len() + 1;
+            if value_start <= line.len() {
+                let prefix = &line[value_start.min(line.len())..];
+                return Some(DetectedContext {
+                    detected: Detected::ListingsLanguage,
+                    prefix: prefix.to_string(),
+                    replace_start_in_line: eq,
+                });
+            }
+        }
+    }
+    // 4) Argomento \cmd{...} (con eventuali [opzioni] in mezzo).
+    if let Some(found) = brace_context(line) {
+        return Some(found);
+    }
+    // 5) \begin / \end ancora senza '{' (popup ambienti dedicato).
+    let start = last_token_start(line);
+    let word = &line[start..];
+    if let Some(name) = word.strip_prefix('\\') {
+        let is_end = "end".starts_with(name) && !name.is_empty();
+        if name.len() >= 2 && ("begin".starts_with(name) || "end".starts_with(name)) {
+            return Some(DetectedContext {
+                detected: Detected::Environment { is_end },
+                prefix: String::new(),
+                replace_start_in_line: line.len(),
+            });
+        }
+    }
+    // 6) Generico: parola/comando corrente.
+    let start = last_token_start(line);
+    Some(DetectedContext {
+        detected: Detected::Word,
+        prefix: line[start..].to_string(),
+        replace_start_in_line: start,
+    })
+}
+
+fn command_before_bracket(before: &str) -> Option<String> {
+    let trimmed = before.trim_end();
+    // \begin{env}[
+    if let Some(env_open) = trimmed.rfind("\\begin{")
+        && trimmed.ends_with('}')
+    {
+        let env = &trimmed[env_open + "\\begin{".len()..trimmed.len() - 1];
+        return Some(format!("\\begin{{{env}}}"));
+    }
+    // \comando[
+    let start = last_token_start(trimmed);
+    let token = &trimmed[start..];
+    if token.starts_with('\\') && token.len() > 1 {
+        return Some(token.to_string());
+    }
+    None
+}
+
+fn brace_context(line: &str) -> Option<DetectedContext> {
+    let open = rfind(line, "{")?;
+    let after = &line[open + 1..];
+    if after.contains('}') {
+        return None;
+    }
+    let before = &line[..open];
+    // Facoltativi [..] fra comando e graffa.
+    let before = if before.ends_with(']') {
+        let bracket = rfind(before, "[")?;
+        &before[..bracket]
+    } else {
+        before
+    };
+    let before = before.trim_end();
+    let start = last_token_start(before);
+    let token = &before[start..];
+    let name = token.strip_prefix('\\')?;
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '@') {
+        return None;
+    }
+    let last_comma = after.rfind(',').map_or(0, |comma| comma + 1);
+    let raw = &after[last_comma..];
+    let prefix = raw.trim_start().to_string();
+    let replace = open + 1 + last_comma + (raw.len() - raw.trim_start().len());
+    Some(DetectedContext {
+        detected: Detected::Brace {
+            command: name.to_string(),
+        },
+        prefix,
+        replace_start_in_line: replace,
+    })
+}
+
+/// Posizione del cursore dentro la prima coppia vuota `{}`/`[]`/`()`
+/// di un inserimento LaTeX (come `_place_caret_inside_completion`).
+#[must_use]
+pub fn caret_inside_pairs(insert: &str) -> Option<usize> {
+    let mut best: Option<(usize, usize)> = None;
+    for pair in ["{}", "[]", "()"] {
+        if let Some(index) = insert.find(pair) {
+            let candidate = (index, index + 1);
+            if best.is_none_or(|current| candidate.0 < current.0) {
+                best = Some(candidate);
+            }
+        }
+    }
+    best.map(|(_, at)| at)
+}
+
+/// Estrae le parole del documento (`[\w\\]{2,}` upstream, deduplicate
+/// in ordine di apparizione).
+#[must_use]
+pub fn extract_words(text: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut words = Vec::new();
+    let mut current = String::new();
+    for ch in text.chars() {
+        if word_char(ch) {
+            current.push(ch);
+        } else {
+            if current.chars().count() >= 2 && seen.insert(current.clone()) {
+                words.push(std::mem::take(&mut current));
+            } else {
+                current.clear();
+            }
+        }
+    }
+    if current.chars().count() >= 2 && seen.insert(current.clone()) {
+        words.push(current);
+    }
+    words
+}
+
+/// Punteggio fuzzy delle citazioni (port di `_fuzzy_match_score`).
+#[must_use]
+pub fn fuzzy_score(needle: &str, haystack: &str) -> i32 {
+    let needle = needle.trim().to_lowercase();
+    let haystack = haystack.to_lowercase();
+    if needle.is_empty() {
+        return 1;
+    }
+    if haystack.starts_with(&needle) {
+        return 100;
+    }
+    if let Some(pos) = haystack.find(&needle) {
+        return (80 - pos as i32).max(20);
+    }
+    let mut index: Option<usize> = None;
+    let mut gaps = 0usize;
+    for ch in needle.chars() {
+        let from = index.map_or(0, |i| i + ch.len_utf8());
+        match haystack[from..].find(ch) {
+            Some(at) => {
+                index = Some(from + at);
+                gaps += from + at;
+            }
+            None => return 0,
+        }
+    }
+    (50 - gaps as i32).max(5)
+}
+
+/// Espansione snippet: tabstop `${n:default}`, `${n}`, `$n`, `$0`,
+/// variabili `${FILENAME}`/`${DATE}`/`${CLIPBOARD}` da `vars`.
+/// I tabstop uguali sono specchi (stesso default del primo).
+#[must_use]
+pub fn expand_snippet(body: &str, vars: &HashMap<&str, String>) -> (String, usize, usize) {
+    let mut out = String::with_capacity(body.len());
+    let mut defaults: HashMap<String, String> = HashMap::new();
+    let mut first_stop: Option<(usize, usize)> = None;
+    let mut final_stop: Option<usize> = None;
+    let bytes = body.as_bytes();
+    let mut i = 0usize;
+    while i < body.len() {
+        if bytes[i] == b'$' && i + 1 < body.len() {
+            if bytes[i + 1] == b'{' {
+                if let Some(close) = body[i + 2..].find('}') {
+                    let inner = &body[i + 2..i + 2 + close];
+                    let (name, default) = match inner.split_once(':') {
+                        Some((n, d)) => (n, d.to_string()),
+                        None => (inner, String::new()),
+                    };
+                    let value = if let Some(var) = vars.get(name) {
+                        var.clone()
+                    } else if name == "0" {
+                        default.clone()
+                    } else if let Some(previous) = defaults.get(name) {
+                        previous.clone()
+                    } else {
+                        defaults.insert(name.to_string(), default.clone());
+                        default
+                    };
+                    let at = out.len();
+                    if name == "0" {
+                        final_stop = Some(at);
+                    } else if first_stop.is_none() && name.chars().all(|c| c.is_ascii_digit()) {
+                        first_stop = Some((at, value.len()));
+                    }
+                    out.push_str(&value);
+                    i += close + 3;
+                    continue;
+                }
+            } else if bytes[i + 1].is_ascii_digit() {
+                let num = (bytes[i + 1] - b'0').to_string();
+                let value = defaults.get(&num).cloned().unwrap_or_default();
+                let at = out.len();
+                if num == "0" {
+                    final_stop = Some(at);
+                } else if first_stop.is_none() {
+                    first_stop = Some((at, value.len()));
+                }
+                out.push_str(&value);
+                i += 2;
+                continue;
+            }
+        }
+        let ch_len = body[i..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&body[i..i + ch_len]);
+        i += ch_len;
+    }
+    let (caret, select) = match first_stop {
+        Some((at, len)) => (at, len),
+        None => (final_stop.unwrap_or(out.len()), 0),
+    };
+    (out, caret, select)
+}
+
+struct ParsedTerm {
+    label: String,
+    detail: String,
+}
+
+/// Spezza un termine dei dizionari API (`nome?N\ndoc`, `nome?N`, `nome`).
+fn parse_api_term(term: &str) -> ParsedTerm {
+    let (first, doc) = match term.split_once('\n') {
+        Some((head, tail)) => (head, tail.trim().to_string()),
+        None => (term, String::new()),
+    };
+    let label = match first.rsplit_once('?') {
+        Some((name, prio)) if !prio.is_empty() && prio.chars().all(|c| c.is_ascii_digit()) => {
+            name.to_string()
+        }
+        _ => first.to_string(),
+    };
+    ParsedTerm { label, detail: doc }
+}
+
+/// Input per la generazione dei candidati (tutto già caricato dal glue
+/// in `main.rs`: cache documento/indice/CWL).
+pub struct Inputs<'a> {
+    pub words: &'a [String],
+    pub all_words: &'a [String],
+    pub api_terms: &'a [&'static str],
+    pub snippets_enabled: bool,
+    pub language: &'a str,
+    pub latex_index: Option<&'a LatexIndex>,
+    pub cwl: Option<&'a CwlModel>,
+    pub packages: &'a [&'a str],
+    /// Candidati file già calcolati dal glue per gli argomenti `\input` ecc.
+    pub file_candidates: &'a [String],
+    /// Opzioni già calcolate dal glue per il contesto `[...]`.
+    pub option_candidates: &'a [String],
+    /// Ambienti aperti prima del cursore (per `\end{`), dal più interno.
+    pub open_environments: &'a [String],
+}
+
+const KNOWN_PACKAGES: &[&str] = &[
+    "amsmath",
+    "amssymb",
+    "amsthm",
+    "mathtools",
+    "bm",
+    "unicode-math",
+    "inputenc",
+    "fontenc",
+    "babel",
+    "polyglossia",
+    "lmodern",
+    "fontawesome5",
+    "microtype",
+    "geometry",
+    "layout",
+    "fullpage",
+    "a4wide",
+    "graphicx",
+    "graphics",
+    "epsfig",
+    "wrapfig",
+    "xcolor",
+    "color",
+    "soul",
+    "hyperref",
+    "url",
+    "cleveref",
+    "varioref",
+    "natbib",
+    "biblatex",
+    "cite",
+    "booktabs",
+    "tabularx",
+    "tabulary",
+    "longtable",
+    "xltabular",
+    "tabularray",
+    "multicoltab",
+    "makecell",
+    "threeparttable",
+    "multirow",
+    "multicol",
+    "array",
+    "dcolumn",
+    "hhline",
+    "colortbl",
+    "fancyhdr",
+    "titlesec",
+    "tocloft",
+    "tocbibind",
+    "caption",
+    "subcaption",
+    "float",
+    "placeins",
+    "pdflscape",
+    "listings",
+    "minted",
+    "verbatim",
+    "fancyvrb",
+    "tikz",
+    "pgf",
+    "pgfplots",
+    "pgfplotstable",
+    "tikz-cd",
+    "forest",
+    "algorithm2e",
+    "algorithmicx",
+    "algpseudocode",
+    "siunitx",
+    "physics",
+    "braket",
+    "tensor",
+    "mhchem",
+    "tcolorbox",
+    "mdframed",
+    "framed",
+    "shadethm",
+    "enumitem",
+    "paralist",
+    "tasks",
+    "imakeidx",
+    "makeidx",
+    "index",
+    "appendix",
+    "glossaries",
+    "nomencl",
+    "acronym",
+    "todonotes",
+    "changes",
+    "ulem",
+    "soulpos",
+    "parskip",
+    "setspace",
+    "leading",
+    "csquotes",
+    "epigraph",
+    "pdfpages",
+    "pdflscape",
+    "rotating",
+    "datetime2",
+    "datenumber",
+    "xparse",
+    "expl3",
+    "l3keys2e",
+    "etoolbox",
+    "ifthen",
+    "calc",
+];
+
+const DOCUMENT_CLASSES: &[&str] = &[
+    "article",
+    "book",
+    "report",
+    "letter",
+    "slides",
+    "beamer",
+    "memoir",
+    "scrartcl",
+    "scrbook",
+    "scrreprt",
+    "IEEEtran",
+    "acmart",
+    "llncs",
+    "revtex4-2",
+    "amsart",
+    "amsproc",
+    "amsbook",
+    "standalone",
+    "subfiles",
+    "tufte-book",
+    "tufte-handout",
+    "extarticle",
+    "extbook",
+    "extreport",
+];
+
+fn starts_with_ci(label: &str, prefix_key: &str) -> bool {
+    label.to_lowercase().starts_with(prefix_key)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_candidate(
+    out: &mut Vec<Candidate>,
+    seen: &mut HashSet<String>,
+    exact: &mut Option<Candidate>,
+    prefix_key: &str,
+    label: String,
+    insert: String,
+    detail: String,
+    kind: &'static str,
+    caret_at: Option<usize>,
+    select_len: usize,
+) {
+    if out.len() >= MAX_CANDIDATES {
+        return;
+    }
+    let key = label.to_lowercase();
+    if key == prefix_key {
+        if exact.is_none() {
+            let mut cand = Candidate::new(label, insert, detail, kind);
+            if caret_at.is_some() {
+                cand.caret_at = caret_at;
+            }
+            cand.select_len = select_len;
+            *exact = Some(cand);
+        }
+        return;
+    }
+    if !seen.insert(key) {
+        return;
+    }
+    let mut cand = Candidate::new(label, insert, detail, kind);
+    if caret_at.is_some() {
+        cand.caret_at = caret_at;
+    }
+    cand.select_len = select_len;
+    out.push(cand);
+}
+
+fn table_lookup<'a>(
+    table: &'a [(&'static str, &'static [&'static str])],
+    key: &str,
+) -> &'a [&'static str] {
+    let key = key.to_lowercase();
+    table
+        .iter()
+        .find(|(name, _)| name.to_lowercase() == key)
+        .map_or(&[], |(_, values)| values)
+}
+
+/// Genera i candidati per il contesto rilevato. `force` abbassa la
+/// soglia a 0 (Ctrl+Spazio esplicito, come upstream).
+#[must_use]
+pub fn candidates(
+    detected: &DetectedContext,
+    inputs: &Inputs<'_>,
+    threshold: usize,
+    force: bool,
+) -> Vec<Candidate> {
+    let prefix = &detected.prefix;
+    if !force && prefix.chars().count() < threshold {
+        return Vec::new();
+    }
+    let prefix_key = prefix.to_lowercase();
+    let mut out: Vec<Candidate> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut exact: Option<Candidate> = None;
+
+    match &detected.detected {
+        Detected::Environment { is_end } => {
+            let envs = available_environments(inputs);
+            let ordered: Vec<String> = if *is_end {
+                let mut v: Vec<String> = inputs.open_environments.to_vec();
+                for env in &envs {
+                    if !v.contains(env) {
+                        v.push(env.clone());
+                    }
+                }
+                v
+            } else {
+                envs
+            };
+            for env in ordered {
+                if starts_with_ci(&env, &prefix_key) {
+                    push_candidate(
+                        &mut out,
+                        &mut seen,
+                        &mut exact,
+                        &prefix_key,
+                        env.clone(),
+                        env,
+                        String::new(),
+                        "environment",
+                        None,
+                        0,
+                    );
+                }
+            }
+        }
+        Detected::Options { .. } => {
+            for option in option_filter(inputs.option_candidates, prefix) {
+                let insert = option.clone();
+                push_candidate(
+                    &mut out,
+                    &mut seen,
+                    &mut exact,
+                    &prefix_key,
+                    option,
+                    insert,
+                    String::new(),
+                    "option",
+                    None,
+                    0,
+                );
+            }
+        }
+        Detected::CodeLanguage | Detected::ListingsLanguage => {
+            for term in code_language_terms() {
+                if starts_with_ci(&term, &prefix_key) {
+                    let insert = if matches!(detected.detected, Detected::ListingsLanguage) {
+                        format!("language={term}")
+                    } else {
+                        term.to_string()
+                    };
+                    let replace = if matches!(detected.detected, Detected::ListingsLanguage) {
+                        // Il glue imposta replace_start sul token intero;
+                        // qui l'inserimento riscrive `language=<term>`.
+                        insert.clone()
+                    } else {
+                        term.to_string()
+                    };
+                    push_candidate(
+                        &mut out,
+                        &mut seen,
+                        &mut exact,
+                        &prefix_key,
+                        term.to_string(),
+                        replace,
+                        String::new(),
+                        "language",
+                        None,
+                        0,
+                    );
+                }
+            }
+        }
+        Detected::Brace { command } => {
+            brace_candidates(command, prefix, inputs, &mut out, &mut seen, &mut exact);
+        }
+        Detected::Word => {
+            word_candidates(prefix, inputs, &mut out, &mut seen, &mut exact);
+        }
+    }
+
+    if prefix.is_empty() {
+        out.truncate(20);
+    }
+    // La voce identica al prefisso resta in cima solo per i comandi
+    // LaTeX (upstream); se è l'unica, nessun popup.
+    // La voce identica da sola non apre il popup (upstream); con altre
+    // voci presenti resta in cima solo per i prefissi LaTeX.
+    if let Some(exact_cand) = exact
+        && prefix.starts_with('\\')
+        && !out.is_empty()
+    {
+        out.insert(0, exact_cand);
+    }
+    out
+}
+
+fn available_environments(inputs: &Inputs<'_>) -> Vec<String> {
+    let mut envs: Vec<String> = data::STANDARD_ENVIRONMENTS
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    if let Some(index) = inputs.latex_index {
+        for env in &index.custom_environments {
+            if !envs.contains(env) {
+                envs.push(env.clone());
+            }
+        }
+        for package in inputs.packages {
+            for env in table_lookup(data::PACKAGE_ENVIRONMENTS, package) {
+                if !envs.iter().any(|e| e == env) {
+                    envs.push((*env).to_string());
+                }
+            }
+        }
+    }
+    if let Some(model) = inputs.cwl {
+        for env in model.environments_for(inputs.packages) {
+            if !envs.contains(&env.name) {
+                envs.push(env.name);
+            }
+        }
+    }
+    envs.sort();
+    envs
+}
+
+/// Semantica opzioni upstream (`key=value` → valori della chiave;
+/// senza `=` → filtra per prefisso sull'ultimo token).
+#[must_use]
+pub fn option_filter(options: &[String], token: &str) -> Vec<String> {
+    let token = token.rsplit(',').next().unwrap_or(token).trim();
+    let (candidates, prefix): (Vec<String>, String) =
+        if let Some((key, value)) = token.split_once('=') {
+            let key = key.to_lowercase();
+            (
+                options
+                    .iter()
+                    .filter_map(|option| {
+                        let (k, v) = option.split_once('=')?;
+                        (k.to_lowercase() == key).then(|| v.to_string())
+                    })
+                    .collect(),
+                value.to_lowercase(),
+            )
+        } else {
+            (options.to_vec(), token.to_lowercase())
+        };
+    if prefix.is_empty() {
+        // Senza prefisso conserva l'ordine dichiarato (upstream).
+        candidates
+    } else {
+        let mut filtered: Vec<String> = candidates
+            .into_iter()
+            .filter(|c| !c.is_empty() && c.to_lowercase().starts_with(&prefix))
+            .collect();
+        filtered.sort();
+        filtered.dedup();
+        filtered
+    }
+}
+
+fn code_language_terms() -> Vec<String> {
+    // Sottoinsieme ragionevole dei termini Pygments upstream
+    // (`_code_language_terms`): i nomi con cui minted/listings le accettano.
+    [
+        "python",
+        "py",
+        "latex",
+        "tex",
+        "bibtex",
+        "html",
+        "xml",
+        "css",
+        "sql",
+        "bash",
+        "sh",
+        "shell",
+        "javascript",
+        "js",
+        "typescript",
+        "ts",
+        "c",
+        "cpp",
+        "c++",
+        "java",
+        "rust",
+        "go",
+        "markdown",
+        "json",
+        "yaml",
+        "toml",
+        "diff",
+        "makefile",
+        "cmake",
+        "dockerfile",
+        "perl",
+        "ruby",
+        "php",
+        "lua",
+        "r",
+        "matlab",
+        "octave",
+        "fortran",
+        "assembly",
+        "asm",
+        "text",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+fn brace_candidates(
+    command: &str,
+    prefix: &str,
+    inputs: &Inputs<'_>,
+    out: &mut Vec<Candidate>,
+    seen: &mut HashSet<String>,
+    exact: &mut Option<Candidate>,
+) {
+    let prefix_key = prefix.to_lowercase();
+    let cmd = command.to_lowercase();
+    let index = inputs.latex_index;
+    match cmd.as_str() {
+        "ref" | "eqref" | "pageref" | "autoref" | "cref" | "crefs" | "Cref" | "Crefs"
+        | "crefrange" | "nameref" | "namecrefs" | "lcnamecref" | "vref" | "vpageref"
+        | "cpageref" | "labelcref" => {
+            if let Some(index) = index {
+                for (key_name, hint) in &index.label_contexts {
+                    if starts_with_ci(key_name, &prefix_key) {
+                        let detail = if hint != "label" && !hint.is_empty() {
+                            hint.clone()
+                        } else {
+                            String::new()
+                        };
+                        push_candidate(
+                            out,
+                            seen,
+                            exact,
+                            &prefix_key,
+                            key_name.clone(),
+                            key_name.clone(),
+                            detail,
+                            "label",
+                            None,
+                            0,
+                        );
+                    }
+                }
+            }
+        }
+        "cite" | "citep" | "citet" | "citeauthor" | "citeyear" | "parencite" | "footcite"
+        | "textcite" | "autocite" | "fullcite" | "citetitle" | "citealt" | "citealp"
+        | "footfullcite" | "citenum" => {
+            if let Some(index) = index {
+                let mut scored: Vec<(i32, usize, String)> = index
+                    .bibtex_keys
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, key)| {
+                        let score = fuzzy_score(prefix, key);
+                        (score > 0).then_some((-score, i, key.clone()))
+                    })
+                    .collect();
+                scored.sort();
+                for (_, _, key) in scored {
+                    push_candidate(
+                        out,
+                        seen,
+                        exact,
+                        &prefix_key,
+                        key.clone(),
+                        key,
+                        String::new(),
+                        "citation",
+                        None,
+                        0,
+                    );
+                }
+            }
+        }
+        "hyperlink" | "hypertarget" => {
+            if let Some(index) = index {
+                for key in &index.hypertargets {
+                    if starts_with_ci(key, &prefix_key) {
+                        push_candidate(
+                            out,
+                            seen,
+                            exact,
+                            &prefix_key,
+                            key.clone(),
+                            key.clone(),
+                            String::new(),
+                            "hypertarget",
+                            None,
+                            0,
+                        );
+                    }
+                }
+            }
+        }
+        "begin" | "end" => {
+            for env in available_environments(inputs) {
+                if starts_with_ci(&env, &prefix_key) {
+                    push_candidate(
+                        out,
+                        seen,
+                        exact,
+                        &prefix_key,
+                        env.clone(),
+                        env,
+                        String::new(),
+                        "environment",
+                        None,
+                        0,
+                    );
+                }
+            }
+        }
+        "input" | "include" | "subfile" | "subinputfrom" | "includefrom" | "subimport"
+        | "includegraphics" | "includesvg" | "includeinkscape" | "bibliography"
+        | "addbibresource" => {
+            for file in inputs.file_candidates {
+                if starts_with_ci(file, &prefix_key) {
+                    push_candidate(
+                        out,
+                        seen,
+                        exact,
+                        &prefix_key,
+                        file.clone(),
+                        file.clone(),
+                        String::new(),
+                        "file",
+                        None,
+                        0,
+                    );
+                }
+            }
+        }
+        "usepackage" => {
+            let mut pkgs: Vec<String> = data::PACKAGE_COMMANDS
+                .iter()
+                .map(|(name, _)| (*name).to_string())
+                .collect();
+            pkgs.extend(KNOWN_PACKAGES.iter().map(|s| s.to_string()));
+            if let Some(model) = inputs.cwl {
+                pkgs.extend(model.package_names().iter().map(|s| s.to_string()));
+            }
+            pkgs.sort();
+            pkgs.dedup();
+            for package in pkgs {
+                if starts_with_ci(&package, &prefix_key) {
+                    let detail = inputs
+                        .cwl
+                        .and_then(|model| model.package(&package))
+                        .and_then(|pkg| {
+                            (!pkg.description.is_empty()).then(|| pkg.description.clone())
+                        })
+                        .unwrap_or_default();
+                    push_candidate(
+                        out,
+                        seen,
+                        exact,
+                        &prefix_key,
+                        package.clone(),
+                        package,
+                        detail,
+                        "package",
+                        None,
+                        0,
+                    );
+                }
+            }
+        }
+        "documentclass" => {
+            for class in DOCUMENT_CLASSES {
+                if starts_with_ci(class, &prefix_key) {
+                    push_candidate(
+                        out,
+                        seen,
+                        exact,
+                        &prefix_key,
+                        (*class).to_string(),
+                        (*class).to_string(),
+                        String::new(),
+                        "class",
+                        None,
+                        0,
+                    );
+                }
+            }
+        }
+        _ => {
+            // Argomento generico: nessun contesto dedicato upstream; i
+            // candidati parola possono comunque aiutare nel testo.
+            word_candidates(prefix, inputs, out, seen, exact);
+        }
+    }
+}
+
+fn word_candidates(
+    prefix: &str,
+    inputs: &Inputs<'_>,
+    out: &mut Vec<Candidate>,
+    seen: &mut HashSet<String>,
+    exact: &mut Option<Candidate>,
+) {
+    let prefix_key = prefix.to_lowercase();
+    // Snippet del linguaggio (trigger come etichetta).
+    if inputs.snippets_enabled {
+        for (lang, defs) in data::SNIPPETS {
+            if *lang != inputs.language {
+                continue;
+            }
+            for def in *defs {
+                if starts_with_ci(def.trigger, &prefix_key) {
+                    let mut cand = Candidate::new(
+                        def.trigger.to_string(),
+                        def.trigger.to_string(),
+                        def.description.to_string(),
+                        "snippet",
+                    );
+                    let (text, caret, select) = expand_snippet(def.body, &HashMap::new());
+                    cand.insert = text;
+                    cand.caret_at = Some(caret);
+                    cand.select_len = select;
+                    let key = cand.label.to_lowercase();
+                    if key == prefix_key {
+                        if exact.is_none() {
+                            *exact = Some(cand);
+                        }
+                    } else if seen.insert(key) && out.len() < MAX_CANDIDATES {
+                        out.push(cand);
+                    }
+                }
+            }
+        }
+    }
+    // Dizionario API statico del linguaggio.
+    for term in inputs.api_terms {
+        let parsed = parse_api_term(term);
+        if starts_with_ci(&parsed.label, &prefix_key) {
+            push_candidate(
+                out,
+                seen,
+                exact,
+                &prefix_key,
+                parsed.label.clone(),
+                parsed.label,
+                parsed.detail,
+                "api",
+                None,
+                0,
+            );
+        }
+    }
+    // Comandi LaTeX: pacchetti caricati (statici + CWL) e custom.
+    if inputs.language == "latex" || inputs.language == "bibtex" {
+        if let Some(index) = inputs.latex_index {
+            for term in &index.custom_command_completions {
+                let parsed = parse_api_term(term);
+                if starts_with_ci(&parsed.label, &prefix_key) {
+                    push_candidate(
+                        out,
+                        seen,
+                        exact,
+                        &prefix_key,
+                        parsed.label.clone(),
+                        parsed.label,
+                        parsed.detail,
+                        "custom-command",
+                        None,
+                        0,
+                    );
+                }
+            }
+            for env in &index.custom_environments {
+                for begin in [format!("\\begin{{{env}}}"), format!("\\end{{{env}}}")] {
+                    if starts_with_ci(&begin, &prefix_key) {
+                        push_candidate(
+                            out,
+                            seen,
+                            exact,
+                            &prefix_key,
+                            begin.clone(),
+                            begin,
+                            String::new(),
+                            "custom-env",
+                            None,
+                            0,
+                        );
+                    }
+                }
+            }
+        }
+        for package in inputs.packages {
+            for term in table_lookup(data::PACKAGE_COMMANDS, package) {
+                let parsed = parse_api_term(term);
+                if starts_with_ci(&parsed.label, &prefix_key) {
+                    push_candidate(
+                        out,
+                        seen,
+                        exact,
+                        &prefix_key,
+                        parsed.label.clone(),
+                        parsed.label,
+                        parsed.detail,
+                        "package-command",
+                        None,
+                        0,
+                    );
+                }
+            }
+        }
+        if let Some(model) = inputs.cwl {
+            for command in model.commands_for(inputs.packages) {
+                let insert = command.completion();
+                if starts_with_ci(&insert, &prefix_key) {
+                    let detail = if !command.description.is_empty() {
+                        command.description.clone()
+                    } else {
+                        command.signature.clone()
+                    };
+                    push_candidate(
+                        out,
+                        seen,
+                        exact,
+                        &prefix_key,
+                        insert.clone(),
+                        insert,
+                        detail,
+                        "cwl",
+                        None,
+                        0,
+                    );
+                }
+            }
+        }
+    }
+    // Parole del documento, poi di tutti i tab (se abilitato dal glue).
+    for word in inputs.words.iter().chain(inputs.all_words.iter()) {
+        if starts_with_ci(word, &prefix_key) {
+            push_candidate(
+                out,
+                seen,
+                exact,
+                &prefix_key,
+                word.clone(),
+                word.clone(),
+                String::new(),
+                "word",
+                None,
+                0,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inputs<'a>(
+        words: &'a [String],
+        index: Option<&'a LatexIndex>,
+        cwl: Option<&'a CwlModel>,
+        packages: &'a [&'a str],
+    ) -> Inputs<'a> {
+        Inputs {
+            words,
+            all_words: &[],
+            api_terms: &[],
+            snippets_enabled: true,
+            language: "latex",
+            latex_index: index,
+            cwl,
+            packages,
+            file_candidates: &[],
+            option_candidates: &[],
+            open_environments: &[],
+        }
+    }
+
+    #[test]
+    fn detects_contexts() {
+        let word = detect_context("\\incl").unwrap();
+        assert_eq!(word.detected, Detected::Word);
+        assert_eq!(word.prefix, "\\incl");
+        let env = detect_context("text \\begin{it").unwrap();
+        assert_eq!(env.detected, Detected::Environment { is_end: false });
+        assert_eq!(env.prefix, "it");
+        let end = detect_context("\\end{ite").unwrap();
+        assert_eq!(end.detected, Detected::Environment { is_end: true });
+        let brace = detect_context("\\ref{sec:un").unwrap();
+        assert_eq!(
+            brace.detected,
+            Detected::Brace {
+                command: "ref".to_string()
+            }
+        );
+        assert_eq!(brace.prefix, "sec:un");
+        let opt = detect_context("\\includegraphics[wid").unwrap();
+        assert_eq!(
+            opt.detected,
+            Detected::Options {
+                command: "\\includegraphics".to_string()
+            }
+        );
+        assert_eq!(opt.prefix, "wid");
+    }
+
+    #[test]
+    fn latex_command_candidates_from_bundled_cwl() {
+        let model = oxi_cwl::load_model(&[]);
+        assert!(!model.package_names().is_empty(), "CWL bundled assenti");
+        let detected = detect_context("\\incl").unwrap();
+        let words: Vec<String> = Vec::new();
+        let packages = ["graphicx"];
+        let inp = inputs(&words, None, Some(&model), &packages);
+        let out = candidates(&detected, &inp, 0, false);
+        assert!(
+            out.iter()
+                .any(|c| c.label.contains("includegraphics") && c.insert.contains("{}")),
+            "manca \\includegraphics: {:?}",
+            out.iter().map(|c| &c.label).take(10).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn environment_candidates_include_standard_and_open_first() {
+        let detected = detect_context("\\begin{it").unwrap();
+        let words: Vec<String> = Vec::new();
+        let mut inp = inputs(&words, None, None, &[]);
+        let open_envs = ["itemize".to_string()];
+        inp.open_environments = &open_envs;
+        let out = candidates(&detected, &inp, 0, false);
+        assert!(out.iter().any(|c| c.label == "itemize"));
+        let end = detect_context("\\end{it").unwrap();
+        let out = candidates(&end, &inp, 0, false);
+        assert_eq!(out.first().map(|c| c.label.as_str()), Some("itemize"));
+    }
+
+    #[test]
+    fn option_filter_handles_key_value() {
+        let options = vec![
+            "width=\\textwidth".to_string(),
+            "height=2cm".to_string(),
+            "draft".to_string(),
+        ];
+        assert_eq!(option_filter(&options, "wid"), vec!["width=\\textwidth"]);
+        assert_eq!(option_filter(&options, "width=2"), Vec::<String>::new());
+        assert_eq!(option_filter(&options, "width="), vec!["\\textwidth"]);
+        assert_eq!(option_filter(&options, ""), options);
+    }
+
+    #[test]
+    fn snippet_expansion_places_caret_on_first_tabstop() {
+        let (text, caret, select) =
+            expand_snippet("def ${1:nome}(${2:args}):\n    ${0:pass}", &HashMap::new());
+        assert_eq!(text, "def nome(args):\n    pass");
+        assert_eq!(&text[caret..caret + select], "nome");
+    }
+
+    #[test]
+    fn exact_latex_word_alone_opens_no_popup() {
+        let words = vec!["\\vfill".to_string()];
+        let detected = detect_context("\\vfill").unwrap();
+        let inp = inputs(&words, None, None, &[]);
+        let out = candidates(&detected, &inp, 0, false);
+        assert!(out.is_empty(), "popup da sola voce esatta: {out:?}");
+    }
+
+    #[test]
+    fn label_and_citation_candidates_from_index() {
+        let source = oxi_latex::index::IndexedSource::new(
+            None,
+            "\\section{A}\\label{sec:uno}\n\\cite{knuth1984}\n\\begin{customenv}x\\end{customenv}\n"
+                .to_string(),
+        );
+        let bib = oxi_latex::index::IndexedSource::new(
+            Some(std::path::PathBuf::from("refs.bib")),
+            "@book{knuth1984, author={Donald Knuth}, year={1984}}\n".to_string(),
+        );
+        let index = LatexIndex::build(vec![source, bib], None);
+        let words: Vec<String> = Vec::new();
+        let inp = inputs(&words, Some(&index), None, &[]);
+        let ref_ctx = detect_context("\\ref{sec:u").unwrap();
+        let out = candidates(&ref_ctx, &inp, 0, false);
+        assert!(out.iter().any(|c| c.label == "sec:uno"), "{out:?}");
+        let cite_ctx = detect_context("\\cite{knu").unwrap();
+        let out = candidates(&cite_ctx, &inp, 0, false);
+        assert!(out.iter().any(|c| c.label == "knuth1984"), "{out:?}");
+    }
+}
