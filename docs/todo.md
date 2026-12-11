@@ -116,7 +116,10 @@
 
 ### 5. Platform and accessibility
 
-- [ ] Re-verify build/LSP paths on a machine with TeX Live.
+- [x] Re-verify build/LSP paths on a machine with TeX Live
+      (archryzen 2026-12-11: full menu collaudo green incl. LSP
+      completion; the setup now enables the opt-in `autocomplete/lsp`
+      for that item, default off as upstream).
 - [ ] Linux → Windows/macOS builds (Windows `cargo check` for
       editor/desktop passes with MinGW present — see `status.md`;
       full link/run and macOS unverified).

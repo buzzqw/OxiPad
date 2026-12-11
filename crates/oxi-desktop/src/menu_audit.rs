@@ -761,6 +761,9 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             select(state, at, at);
         }
         Action::LspComplete => {
+            // LSP off di default (opt-in nelle Preferenze): abilitalo
+            // per collaudare il percorso texlab vero.
+            state.settings.set_autocomplete("lsp", true);
             set_text(
                 state,
                 "\\documentclass{article}\n\\begin{document}\n\\sec\n\\end{document}\n",
@@ -3007,7 +3010,17 @@ fn check(
                 .lsp_completions
                 .iter()
                 .any(|c| c.label.contains("section"));
-            ensure!(section, "\\section non proposto");
+            ensure!(
+                section,
+                "\\section non proposto: etichette={:?} status={:?}",
+                state
+                    .lsp_completions
+                    .iter()
+                    .map(|c| c.label.clone())
+                    .take(20)
+                    .collect::<Vec<_>>(),
+                state.status
+            );
             return Ok(state.status.clone());
         }
         Action::MathPreview => {
