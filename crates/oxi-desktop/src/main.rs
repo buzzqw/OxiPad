@@ -1059,6 +1059,9 @@ struct State {
     build_output: String,
     /// Righe correnti in `build_output` (tetto `build/output_max_lines`).
     build_output_lines: usize,
+    /// Cache dei menu per ciclo di update (vedi `menus()`).
+    menus_generation: u64,
+    menus_cache: RefCell<Option<(u64, Vec<menu::Menu>)>>,
     build_diagnostics: Vec<Diagnostic>,
     build_running: bool,
     /// Profilo usato dall'ultima build (per il parser degli errori).
@@ -1952,6 +1955,8 @@ impl State {
             p2_bench: None,
             build_output: String::new(),
             build_output_lines: 0,
+            menus_generation: 0,
+            menus_cache: RefCell::new(None),
             build_diagnostics: Vec::new(),
             build_running: false,
             build_profile_used: None,
@@ -3335,6 +3340,16 @@ impl State {
     }
 
     fn menus(&self) -> Vec<menu::Menu> {
+        // Una ricostruzione per ciclo di update (`menus_generation`
+        // cresce a ogni `update`): le chiamate successive nello
+        // stesso frame (menubar + tendina + dispatcher) clonano la
+        // cache invece di ricostruire e ritradurre ~600 voci.
+        let generation = self.menus_generation;
+        if let Some((cached_generation, menus)) = self.menus_cache.borrow().as_ref()
+            && *cached_generation == generation
+        {
+            return menus.clone();
+        }
         let started = oxi_editor::bench::menus_begin();
         let mut menus = menu::build(&self.menu_context());
         let lang = i18n::effective_language(&self.settings);
@@ -3342,6 +3357,7 @@ impl State {
             i18n::translate_menus(&mut menus, &lang);
         }
         oxi_editor::bench::menus_built(started);
+        *self.menus_cache.borrow_mut() = Some((generation, menus.clone()));
         menus
     }
 
@@ -4005,6 +4021,7 @@ fn window_title(state: &State) -> String {
 }
 
 fn update(state: &mut State, msg: Msg) -> Task<Msg> {
+    state.menus_generation = state.menus_generation.wrapping_add(1);
     let task = update_inner(state, msg);
     state.reconcile_split();
     task
