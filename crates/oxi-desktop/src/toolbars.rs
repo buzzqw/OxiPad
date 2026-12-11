@@ -445,19 +445,10 @@ fn flat<'a>(
     }
     tooltip(
         area,
-        container(text(tip).size(12).color(c.text))
-            .padding(Padding::from([3.0, 7.0]))
-            .style(move |_| container::Style {
-                background: Some(Background::Color(c.panel)),
-                border: Border {
-                    color: c.border,
-                    width: 1.0,
-                    radius: 0.0.into(),
-                },
-                ..Default::default()
-            }),
+        crate::menu_view::tooltip_box(tip, c.panel_alt, c.border, c.text),
         tooltip::Position::Bottom,
     )
+    .delay(std::time::Duration::from_millis(500))
     .gap(4)
     .into()
 }

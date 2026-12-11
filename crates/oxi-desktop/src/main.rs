@@ -10329,13 +10329,22 @@ fn view(state: &State) -> Element<'_, Msg> {
 
 /// Splitter verticale (9 px) con cursore di resize e tooltip.
 fn vertical_splitter<'a>(message: Msg, tooltip_text: String, c: Chrome) -> Element<'a, Msg> {
-    let area: Element<'a, Msg> = mouse_area(
-        container(Space::new().width(Length::Fixed(9.0)).height(Length::Fill)).style(|_| {
+    // Scanalatura sottile stile Qt (area di presa 9 px, linea 2 px).
+    let groove =
+        container(Space::new().width(Length::Fixed(2.0)).height(Length::Fill)).style(move |_| {
             container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.22, 0.25, 0.30))),
+                background: Some(Background::Color(c.border)),
                 ..Default::default()
             }
-        }),
+        });
+    let area: Element<'a, Msg> = mouse_area(
+        row![
+            Space::new().width(Length::Fixed(3.5)),
+            groove,
+            Space::new().width(Length::Fixed(3.5))
+        ]
+        .height(Length::Fill)
+        .align_y(iced::Alignment::Center),
     )
     .on_press(message)
     .interaction(iced::mouse::Interaction::ResizingHorizontally)
@@ -10351,13 +10360,21 @@ fn vertical_splitter<'a>(message: Msg, tooltip_text: String, c: Chrome) -> Eleme
 
 /// Splitter orizzontale (9 px) con cursore di resize e tooltip.
 fn horizontal_splitter<'a>(message: Msg, tooltip_text: String, c: Chrome) -> Element<'a, Msg> {
-    let area: Element<'a, Msg> = mouse_area(
-        container(Space::new().width(Length::Fill).height(Length::Fixed(9.0))).style(|_| {
+    let groove =
+        container(Space::new().width(Length::Fill).height(Length::Fixed(2.0))).style(move |_| {
             container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.22, 0.25, 0.30))),
+                background: Some(Background::Color(c.border)),
                 ..Default::default()
             }
-        }),
+        });
+    let area: Element<'a, Msg> = mouse_area(
+        column![
+            Space::new().height(Length::Fixed(3.5)),
+            groove,
+            Space::new().height(Length::Fixed(3.5))
+        ]
+        .width(Length::Fill)
+        .align_x(iced::Alignment::Center),
     )
     .on_press(message)
     .interaction(iced::mouse::Interaction::ResizingVertically)
@@ -12253,6 +12270,48 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+/// Linguetta documento stile Qt6: attiva con accento superiore,
+/// angoli superiori arrotondati e bordo; inattiva attenuata.
+fn doc_tab(c: Chrome, label: String, active: bool) -> Element<'static, Msg> {
+    let accent = if active {
+        Color::from_rgb8(0x30, 0x8c, 0xc6)
+    } else {
+        Color::TRANSPARENT
+    };
+    container(
+        column![
+            container(Space::new().height(Length::Fixed(2.0)))
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(accent)),
+                    ..Default::default()
+                }),
+            text(label)
+                .size(13)
+                .color(if active { c.text } else { c.text_dim }),
+        ]
+        .spacing(3)
+        .width(Length::Shrink)
+        .padding(Padding::from([4.0, 12.0]))
+        .align_x(iced::Alignment::Center),
+    )
+    .style(move |_| container::Style {
+        background: Some(Background::Color(if active { c.panel } else { c.tab_idle })),
+        border: Border {
+            color: if active { c.border } else { Color::TRANSPARENT },
+            width: 1.0,
+            radius: iced::border::Radius {
+                top_left: 6.0,
+                top_right: 6.0,
+                bottom_right: 0.0,
+                bottom_left: 0.0,
+            },
+        },
+        ..Default::default()
+    })
+    .into()
+}
+
 fn tabs_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let snapshot = state.model.snapshot();
@@ -12268,17 +12327,7 @@ fn tabs_view(state: &State) -> Element<'_, Msg> {
         } else {
             title
         };
-        let background = if active {
-            Background::Color(c.tab_active)
-        } else {
-            Background::Color(c.tab_idle)
-        };
-        let item = container(text(label).size(13))
-            .padding(Padding::from([6.0, 14.0]))
-            .style(move |_| container::Style {
-                background: Some(background),
-                ..Default::default()
-            });
+        let item = doc_tab(c, label, active);
         tabs = tabs.push(
             mouse_area(item)
                 .on_press(Msg::Tab(tab.id))
@@ -12326,17 +12375,7 @@ fn panel_tabs_view(state: &State, panel: usize) -> Element<'_, Msg> {
         } else {
             title
         };
-        let background = if active {
-            Background::Color(c.tab_active)
-        } else {
-            Background::Color(c.tab_idle)
-        };
-        let item = container(text(label).size(13))
-            .padding(Padding::from([6.0, 14.0]))
-            .style(move |_| container::Style {
-                background: Some(background),
-                ..Default::default()
-            });
+        let item = doc_tab(c, label, active);
         tabs = tabs.push(mouse_area(item).on_press(Msg::PanelTab(panel, tab.id)));
         tabs = tabs.push(
             mouse_area(container(text("×").size(13)).padding(Padding::from([4.0, 6.0])))
