@@ -1,0 +1,18 @@
+schema = 1
+id = "example.hello"
+name = "Hello"
+version = "0.1.0"
+api = 1
+capabilities = []
+
+[[commands]]
+id = "hello"
+title = "Say hello"
+description = "Shows a greeting in the Plugins panel"
+takes_selection = false
+
+[[commands]]
+id = "echo"
+title = "Echo selection"
+description = "Replaces the selection with itself (round-trip check)"
+takes_selection = true

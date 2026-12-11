@@ -280,6 +280,38 @@ mod tests {
         assert_eq!(call.logs, vec!["ciao"]);
     }
 
+    /// Carica il plugin di prova firmato (`samples/hello-plugin`)
+    /// con verifica Ed25519 e chiama entrambi i comandi. Gated:
+    /// richiede `OXIPAD_SAMPLE_PLUGIN_DIR` + `OXIPAD_PLUGIN_PUBKEY`,
+    /// altrimenti si salta (CI ermetica).
+    #[test]
+    fn sample_plugin_wasm_loads_when_present() {
+        let Ok(dir) = std::env::var("OXIPAD_SAMPLE_PLUGIN_DIR") else {
+            eprintln!("SKIP: OXIPAD_SAMPLE_PLUGIN_DIR non impostata");
+            return;
+        };
+        let Ok(pubkey) = std::env::var("OXIPAD_PLUGIN_PUBKEY") else {
+            eprintln!("SKIP: OXIPAD_PLUGIN_PUBKEY non impostata");
+            return;
+        };
+        let verifier = crate::Verifier::from_hex(&pubkey).unwrap();
+        let bundle = crate::PluginBundle::load(&dir, &verifier).unwrap();
+        assert_eq!(bundle.manifest.id, "example.hello");
+        let runtime = PluginRuntime::new(&bundle).unwrap();
+        let hello = runtime.call("hello", json!({"text": ""})).unwrap();
+        assert_eq!(
+            hello.result.get("output").and_then(|v| v.as_str()),
+            Some("Ciao da Hello!")
+        );
+        let echo = runtime
+            .call("echo", json!({"text": "roundtrip-check"}))
+            .unwrap();
+        assert_eq!(
+            echo.result.get("replacement").and_then(|v| v.as_str()),
+            Some("roundtrip-check")
+        );
+    }
+
     fn capability_wat() -> String {
         let no = r#"{"ok":true,"result":false}"#.replace('"', "\\\"");
         let yes = r#"{"ok":true,"result":true}"#.replace('"', "\\\"");

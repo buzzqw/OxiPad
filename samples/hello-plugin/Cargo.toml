@@ -1,0 +1,15 @@
+[package]
+name = "example-hello-plugin"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Example OxiPad plugin (ABI 1): hello + echo commands"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
