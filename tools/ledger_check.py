@@ -18,9 +18,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LEDGER = ROOT / "docs" / "ledger.toml"
-REQUISITI = ROOT / "docs" / "requisiti.md"
-DIVERGENZE = ROOT / "docs" / "divergenze.md"
-DECISIONI = ROOT / "docs" / "decisioni.md"
+REQUISITI = ROOT / "docs" / "storico" / "requisiti.md"
+DIVERGENZE = ROOT / "docs" / "divergences.md"
+DECISIONI = ROOT / "docs" / "storico" / "decisioni.md"
 CRATES = ROOT / "crates"
 
 STATES = {"todo", "spec", "test", "port", "review", "done", "cut"}

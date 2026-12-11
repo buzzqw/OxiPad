@@ -1,57 +1,70 @@
 # AGENTS.md
 
-Guida rapida per agenti e per chi riprende il progetto dopo una pausa.
+Quick guide for agents and anyone resuming the project after a break.
 
-## Cos'è questo repository
+## What this repository is
 
-**OxiPad** è un editor desktop Rust autonomo. Kernel, desktop, plugin e tooling
-di build sono in Rust; il repository non contiene più l'applicazione Python
-2.3.0 né il suo oracolo.
+**OxiPad** is a standalone Rust desktop editor. Kernel, desktop,
+plugins and build tooling are Rust; the repository no longer contains
+the Python 2.3.0 application or its oracle (the reference behaviour is
+captured in fixtures and differential tests).
 
-## Ordine di lettura
+## Reading order
 
-1. [`docs/stato.md`](docs/stato.md) — dove siamo e cosa è bloccato
-   - lavoro in corso sui menu: [`docs/handoff-menu.md`](docs/handoff-menu.md)
-2. [`docs/requisiti.md`](docs/requisiti.md) — cosa significa "fatto"
-3. [`docs/decisioni.md`](docs/decisioni.md) — decisioni da non prendere da soli
-4. [`docs/percorso.md`](docs/percorso.md) — fasi e gate
-5. [`docs/analisi/`](docs/analisi/) — analisi tecniche e piani
+1. [`README.md`](README.md) — product overview
+2. [`docs/status.md`](docs/status.md) — where we are and what is blocked
+3. [`docs/todo.md`](docs/todo.md) — remaining work, in order
+4. [`docs/architecture.md`](docs/architecture.md) — workspace map
+5. [`docs/handoff.md`](docs/handoff.md) — resume on another machine
+6. [`docs/adr/`](docs/adr/) — recorded decisions (do not relitigate silently)
+7. [`docs/storico/`](docs/storico/) — archived history (Italian, pre-2026-12-11)
 
-## Regole
+## Rules
 
-1. Non inventare comportamenti: contratti e test Rust sono la verità.
-2. Non riscrivere codice che funziona.
-3. Una modifica alla volta, con test mirati.
-4. Non prendere decisioni irreversibili senza registrare la scelta.
-5. Non dire "fatto" senza test verdi e numeri misurati.
+1. Do not invent behaviours: contracts and Rust tests are the truth.
+   Behavioural parity target: NotePadPQ 2.3.0 menus, submenus and
+   functions — verify against `fixtures/ui/menubar.json` +
+   `fixtures/ui/parity.tsv` and the upstream sources when needed.
+2. All new code is Rust. Prefer well-made crates with
+   Apache-2.0-compatible licences (see `docs/storico/analisi/crates-esterni.md`)
+   over hand-rolled implementations.
+3. Do not rewrite working code. One change at a time, with targeted tests.
+4. Accumulate related fixes into batches; run the test suite only at
+   milestones (compile times are high), but never claim "done"
+   without green tests and measured numbers.
+5. Do not make irreversible decisions without recording them (ADR).
+6. Work directly on `master`: commit and push there; do not create
+   feature branches unless asked.
+7. Never commit secrets, host data or user data. Tests must use
+   `OXIPAD_HOME` pointing at a temporary directory, never the real config.
 
-## Comandi
+## Commands
 
 ```bash
 cargo test --release --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 python3 tools/ledger_check.py --strict
-python3 tools/ledger_acceptance.py
-./install.sh                    # profilo `fast`: ricompila in pochi secondi
-PROFILE=release ./install.sh    # LTO completa, ~5 min: solo per distribuire
+./install.sh                    # `fast` profile: rebuilds in seconds
+PROFILE=release ./install.sh    # full LTO, ~5 min: for distribution only
 ```
 
-Eseguibili: `target/debug/oxipad`, `target/fast/oxipad`, `target/release/oxipad`;
-`install.sh` copia quello del profilo scelto in `~/.local/bin/oxipad`.
+Executables: `target/debug/oxipad`, `target/fast/oxipad`,
+`target/release/oxipad`; `install.sh` copies the chosen profile to
+`~/.local/bin/oxipad`.
 
-## Struttura
+## Structure
 
 ```text
-crates/     kernel e desktop Rust
-assets/     icone, desktop, traduzioni
-fixtures/   dati di test e tabelle generate
-docs/       documentazione operativa
-samples/    documenti di esempio
-tools/      script di sviluppo e verifica
-legacy/     codice nativo storico congelato
+crates/     Rust kernel and desktop (oxi-*)
+assets/     icons, desktop files, i18n YAML tables (assets/i18n/)
+fixtures/   test data and generated tables
+docs/       current documentation (English); docs/storico/ is archive
+samples/    sample documents and the example plugin (samples/hello-plugin/)
+tools/      development and verification scripts
+legacy/     frozen historical native code
 ```
 
-## Licenza
+## License
 
-Apache-2.0. Vedi [`LICENSE`](LICENSE) e [`NOTICE`](NOTICE).
+Apache-2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).

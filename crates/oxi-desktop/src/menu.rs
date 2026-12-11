@@ -5,7 +5,7 @@
 //! lì 494 voci, di cui una ventina collegate. Qui ogni voce corrisponde a
 //! un'[`Action`] eseguibile, spunte e abilitazioni riflettono lo stato vero e
 //! le scorciatoie mostrate sono le stesse usate dal dispatcher da tastiera
-//! (unica fonte: [`Entry::Item::shortcut`]). Vedi `docs/decisioni.md`, D-UI-1.
+//! (unica fonte: [`Entry::Item::shortcut`]). Vedi `docs/storico/decisioni.md`, D-UI-1.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;

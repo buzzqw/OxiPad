@@ -1,13 +1,15 @@
-# Formato dei plugin OxiPad
+# OxiPad plugin format
 
-> Stato: ABI 1, 2026-12-10. Decisione: [ADR-0012](adr/0012-plugin-abi-json-wasmi.md).
+> Status: ABI 1, 2026-12-11. Decision:
+> [ADR-0012](adr/0012-plugin-abi-json-wasmi.md). Worked example:
+> [`../samples/hello-plugin/`](../samples/hello-plugin/README.md).
 
-Un plugin è una directory installata in `<dati>/oxipad/plugins/<id>/`:
+A plugin is a directory installed in `<data>/oxipad/plugins/<id>/`:
 
 ```text
-plugin.toml    manifest dichiarativo
-plugin.wasm    modulo WASM (ABI 1)
-plugin.sig     firma Ed25519 di manifest+wasm (hex o base64)
+plugin.toml    declarative manifest
+plugin.wasm    WASM module (ABI 1)
+plugin.sig     Ed25519 signature of manifest+wasm (hex or base64)
 ```
 
 ## Manifest
@@ -22,26 +24,26 @@ capabilities = []          # "fs", "net", "process"
 
 [[commands]]
 id = "hello"
-title = "Saluta"
-description = "Restituisce un saluto"
+title = "Say hello"
+description = "Shows a greeting in the Plugins panel"
 takes_selection = false
 ```
 
-`schema`, `api`, `id`, `name` e `version` sono obbligatori. Gli id dei comandi
-devono essere unici.
+`schema`, `api`, `id`, `name` and `version` are required. Command
+ids must be unique.
 
 ## ABI 1
 
-Il modulo deve esportare:
+The module must export:
 
-| Export | Firma | Significato |
+| Export | Signature | Meaning |
 |---|---|---|
-| `memory` | memoria lineare | scambio dati |
-| `oxipad_abi` | `() -> i32` | deve restituire `1` |
-| `oxipad_alloc` | `(i32) -> i32` | offset per la richiesta |
-| `oxipad_call` | `(i32, i32) -> i64` | `(ptr << 32) \| len` della risposta |
+| `memory` | linear memory | data exchange |
+| `oxipad_abi` | `() -> i32` | must return `1` |
+| `oxipad_alloc` | `(i32) -> i32` | offset for the request |
+| `oxipad_call` | `(i32, i32) -> i64` | `(ptr << 32) \| len` of the response |
 
-Richiesta e risposta sono JSON UTF-8:
+Requests and responses are UTF-8 JSON:
 
 ```json
 {"command": "hello", "args": {"text": "..."}}
@@ -51,69 +53,75 @@ Richiesta e risposta sono JSON UTF-8:
 {"ok": true, "result": {"replacement": "..."}}
 ```
 
-`{"ok": false, "error": "..."}` produce un errore leggibile nella UI. Se il
-plugin non usa `replacement`, il risultato è mostrato nel pannello Plugins.
+`{"ok": false, "error": "..."}` produces a readable UI error. If
+the plugin does not use `replacement`, the result is shown in the
+Plugins panel.
 
-Import host disponibili:
+Available host imports:
 
-- `oxipad.log(ptr, len)`: aggiunge una riga ai log della chiamata;
-- `oxipad.has_capability(ptr, len) -> i32`: 1 solo per una capability
-  dichiarata nel manifest.
+- `oxipad.log(ptr, len)`: appends a line to the call logs;
+- `oxipad.has_capability(ptr, len) -> i32`: 1 only for a capability
+  declared in the manifest.
 
-Non esistono import per rete, filesystem o processi. Un modulo che li importa
-non viene istanziato: la capability è una dichiarazione, non un permesso
-implicito.
+There are no imports for network, filesystem or processes. A module
+importing them is not instantiated: capability is a declaration,
+not an implicit permission.
 
-## Sicurezza
+## Security
 
-- Firma obbligatoria prima della compilazione; un WASM alterato o un manifest
-  modificato invalidano la firma.
-- Memoria lineare limitata a 64 MiB; ogni chiamata ha un budget di fuel.
-- Nessun accesso a rete/processi/filesystem nell'ABI 1.
-- La chiave pubblica ufficiale si incorpora con
-  `OXIPAD_PLUGIN_PUBKEY=<hex>` in build. Per sviluppo si può impostare la
-  stessa variabile a runtime.
+- Signature verified before compilation; an altered WASM or a
+  modified manifest invalidates the signature.
+- Linear memory capped at 64 MiB; every call has a fuel budget.
+- No network/process/filesystem access in ABI 1.
+- The official public key is embedded with
+  `OXIPAD_PLUGIN_PUBKEY=<hex>` at build time. For development the
+  same variable can be set at runtime.
 
-## Firma e installazione
+## Signing and installation
 
 ```bash
-# genera una coppia Ed25519 (scrive la chiave privata PKCS#8)
-cargo run -p oxi-plugin --bin oxipad-plugin-sign -- generate mia.pk8
+# generate an Ed25519 key pair (writes the PKCS#8 private key)
+cargo run -p oxi-plugin --bin oxipad-plugin-sign -- generate my.pk8
 
-# mostra la chiave pubblica da incorporare
-cargo run -p oxi-plugin --bin oxipad-plugin-sign -- pubkey mia.pk8
+# show the public key to embed
+cargo run -p oxi-plugin --bin oxipad-plugin-sign -- pubkey my.pk8
 
-# firma manifest+wasm e scrive plugin.sig
-cargo run -p oxi-plugin --bin oxipad-plugin-sign -- sign mia.pk8 ./plugins/example.hello
+# sign manifest+wasm and write plugin.sig
+cargo run -p oxi-plugin --bin oxipad-plugin-sign -- sign my.pk8 ./plugins/example.hello
 ```
 
-Installazione: copiare la directory in `$XDG_DATA_HOME/oxipad/plugins/`
-(`~/.local/share/oxipad/plugins`). Con `OXIPAD_HOME` impostata, la cartella è
-`$OXIPAD_HOME/data/plugins`.
+Installation: copy the directory to
+`$XDG_DATA_HOME/oxipad/plugins/` (`~/.local/share/oxipad/plugins`).
+With `OXIPAD_HOME` set, the folder is `$OXIPAD_HOME/data/plugins`.
 
-## Plugin integrati
+## Built-in plugins
 
-Sono Rust puro e usano la stessa interfaccia (`oxi_plugin::BuiltinPlugin`):
+Pure Rust, same interface (`oxi_plugin::BuiltinPlugin`):
 
-- **Text tools** (`oxipad.text`): ordina righe, righe uniche, trim, maiuscolo,
-  minuscolo, Base64 encode/decode.
-- **Encrypt** (`oxipad.encrypt`): cifra/decifra la selezione con le buste AEAD
-  della 2.3.0 (`oxi-crypto`).
-- **Git** (`oxipad.git`): status, branch, log e diff in sola lettura.
-- **Hex viewer** (`oxipad.hex`): dump e decodifica esadecimale.
-- **Compare** (`oxipad.compare`): diff unificato con gli appunti.
-- **Formatter** (`oxipad.formatter`): rustfmt, black, prettier.
-- **REST client** (`oxipad.rest`): GET dell'URL selezionato (solo rete esplicita).
-- **Web search** (`oxipad.websearch`): ricerca Wikipedia.
-- **LanguageTool** (`oxipad.languagetool`): controllo grammaticale via HTTP.
-- **Spreadsheet CSV** (`oxipad.spreadsheet`): anteprima tabella e conversione TSV/CSV.
-  L'import XLS/XLSX/ODS legge i valori salvati (non le formule) e li porta in un
-  buffer CSV editabile.
-- **AI** (`oxipad.ai`): endpoint OpenAI-compatibile; chiave e modello da variabili
-  d'ambiente (`OXIPAD_AI_KEY`, `OXIPAD_AI_MODEL`, `OXIPAD_AI_ENDPOINT`).
-- **Database** (`oxipad.db`): SQLite in Rust puro (Limbo), sola lettura.
-- **FTP** (`oxipad.ftp`): elenco directory da URL `ftp://`.
-- **Rich text** (`oxipad.richtext`): Markdown → HTML o testo.
+- **Text tools** (`oxipad.text`): sort lines, unique lines, trim,
+  upper/lower case, Base64 encode/decode.
+- **Encrypt** (`oxipad.encrypt`): encrypt/decrypt the selection
+  with the 2.3.0 AEAD envelopes (`oxi-crypto`).
+- **Git** (`oxipad.git`): read-only status, branch, log and diff.
+- **Hex viewer** (`oxipad.hex`): hex dump and decode.
+- **Compare** (`oxipad.compare`): unified diff against the clipboard.
+- **Formatter** (`oxipad.formatter`): rustfmt, black, prettier,
+  plus native JSON/XML formatting.
+- **REST client** (`oxipad.rest`): GET of the selected URL
+  (explicit network only).
+- **Web search** (`oxipad.websearch`): Wikipedia search.
+- **LanguageTool** (`oxipad.languagetool`): grammar check via HTTP.
+- **Spreadsheet CSV** (`oxipad.spreadsheet`): table preview and
+  TSV/CSV conversion. XLS/XLSX/ODS import reads saved values (not
+  formulas) into an editable CSV buffer.
+- **AI** (`oxipad.ai`): OpenAI-compatible endpoint; key and model
+  from environment variables (`OXIPAD_AI_KEY`, `OXIPAD_AI_MODEL`,
+  `OXIPAD_AI_ENDPOINT`).
+- **Database** (`oxipad.db`): pure-Rust SQLite (Limbo), read-only.
+- **FTP** (`oxipad.ftp`): directory listing from `ftp://` URLs.
+- **Rich text** (`oxipad.richtext`): Markdown → HTML or text.
 
-I restanti plugin della 2.3.0 (AI, database, FTP, Git, PDF, spreadsheet, ...)
-vanno portati uno alla volta: il contratto è questo, non un'API Qt.
+Remaining 2.3.0 plugins are ported one at a time: the contract is
+this format, not a Qt API. The sample in `samples/hello-plugin/`
+teaches the minimal ABI and is verified by an env-gated test in
+`oxi-plugin` (`OXIPAD_SAMPLE_PLUGIN_DIR` + `OXIPAD_PLUGIN_PUBKEY`).

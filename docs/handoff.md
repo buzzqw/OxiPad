@@ -1,108 +1,53 @@
-# Ripresa da un altro computer
+# Handoff — resume development
 
-> Ultimo stato: 2026-12-10, branch `master`. Questo file è il punto di ingresso
-> per chi riprende il lavoro su un'altra macchina.
+> Updated: **2026-12-11**. State: [`status.md`](status.md).
+> Remaining work: [`todo.md`](todo.md). Product overview:
+> [`../README.md`](../README.md). Full history (Italian, archived):
+> [`storico/`](storico/).
 
-## 1. Ottenere il codice
-
-```bash
-git clone https://github.com/buzzqw/OxiPad.git
-cd OxiPad
-git log -1 --oneline          # deve essere l'ultimo commit su master
-```
-
-## 2. Build di OxiPad (Rust puro)
+## First steps on a new machine
 
 ```bash
-cargo build --release -p oxi-desktop
-./target/release/oxipad                    # GUI
-DISPLAY=:99 ./target/release/oxipad file.tex
-```
-
-Requisiti: toolchain Rust recente (edition 2024), librerie X11/Wayland per iced.
-Su Linux servono anche i pacchetti elencati in `.github/workflows/tests.yml`
-(`libxkbcommon`, `libxcb-*`, fontconfig, ...). Il binario **non usa Python**.
-
-Configurazione isolata per prove:
-
-```bash
-OXIPAD_HOME=/tmp/oxipad-home ./target/release/oxipad
-# settings in $OXIPAD_HOME/config/settings.toml
-# sessione in $OXIPAD_HOME/data/session.json
-# plugin in $OXIPAD_HOME/data/plugins/
-```
-
-## 3. Test Rust
-
-```bash
-cargo test --release                       # build predefinita: solo Rust
-cargo test --release -p oxi-desktop        # GUI + logica desktop
+git clone https://github.com/buzzqw/NotePadPQv2.git
+cd NotePadPQv2
+cargo test --release --workspace          # full suite (long)
 cargo clippy --workspace --all-targets -- -D warnings
+python3 tools/ledger_check.py --strict    # 67 entries, 0 errors
+./install.sh                               # fast profile → ~/.local/bin/oxipad
 ```
 
-`cargo test --release` non compila i crate `*-py`: sono opt-in per l'oracolo.
+Requirements: recent stable Rust (edition 2024) and the X11/Wayland
+libraries used by iced (`libxkbcommon`, `libxcb-*`, fontconfig) —
+see `.github/workflows/tests.yml`. TeX Live (`latexmk`, `pdflatex`,
+`texlab`, `pandoc`) is **optional**: without it, the collaudo skips
+build/LSP items explicitly and three tests print `SKIP:`. Re-verify
+those paths where TeX Live exists before releasing.
 
-## 4. Oracolo Python (solo se serve la parità 2.3.0)
+## Working rules
 
-```bash
-tools/install_native.sh                    # build workspace + copia moduli in core/
-QT_QPA_PLATFORM=offscreen python3 -m pytest -q tests/          # 1767 pass
-PQ_DISABLE_NATIVE=1 QT_QPA_PLATFORM=offscreen python3 -m pytest -q tests/  # 991 pass
-```
+- Work directly on `master`; commit and push there.
+- Accumulate related changes in batches; `cargo check` while
+  accumulating, run tests at milestones (compiles are slow).
+- Never commit secrets, hosts or user data. Tests must run with
+  `OXIPAD_HOME` pointing at a temporary directory.
+- Behavioural parity target: NotePadPQ 2.3.0. Contracts and Rust
+  tests are the truth; intentional differences go to
+  [`divergences.md`](divergences.md).
 
-Dipendenze in `requirements.txt`, configurazione in `pytest.ini`. Il packaging
-Python (wheel, setup.py, AppImage/deb/Flatpak, installer Windows) è stato
-rimosso: non c'è nulla da installare con `pip install -e .`.
+## Where things are
 
-## 5. CI GitHub
+| Topic | Location |
+|---|---|
+| Menubar model, tooltips | `crates/oxi-desktop/src/menu.rs`, `menu_view.rs` |
+| i18n (9 languages) | `assets/i18n/*.yaml`, `crates/oxi-desktop/src/i18n.rs` |
+| Settings schema | `crates/oxi-config/src/schema.rs`, `crates/oxi-desktop/src/settings.rs` |
+| Build profiles/diagnostics | `crates/oxi-build/src/profiles.rs`, `diagnostics.rs` |
+| Preview/SyncTeX | `crates/oxi-desktop/src/main.rs` (`preview_view`), `crates/oxi-pdf` |
+| Plugins | `crates/oxi-plugin`, example in `samples/hello-plugin/` |
+| Benchmarks | `docs/bench/lexer.md`, `docs/storico/bench/` |
 
-Le Actions sono **disattivate** su richiesta del maintainer fino a fine mese
-(minuti esauriti):
+## Known limits (see status.md)
 
-```bash
-gh workflow list --all                 # tests -> disabled_manually
-gh api repos/buzzqw/OxiPad/actions/permissions   # enabled=false
-```
-
-Per riattivare dopo il 2026-12-31:
-
-```bash
-gh api -X PUT repos/buzzqw/OxiPad/actions/permissions -F enabled=true
-gh workflow enable tests.yml
-```
-
-## 6. Cosa è già fatto
-
-- Kernel Rust: LaTeX (lexer/parser/indice/structure/labels/checker), regex,
-  BibTeX, encoding, crypto, CWL, build, search, syntax (12 lingue), text buffer.
-- OxiPad: editor canvas, highlight visibile (LaTeX/codice/Markdown), find/replace,
-  pannelli file/outline/build/terminale/preview/clipboard/dati, sessione,
-  impostazioni, PDF (hayro), splitter, albero file.
-- Plugin Rust: text tools, encrypt, Git, hex, compare, formatter, REST, websearch,
-  LanguageTool, database (Limbo), FTP, rich text, AI, spreadsheet CSV.
-- Import ODT→Markdown, XLS/XLSX/ODS→valori CSV; salvataggio solo `.md`/`.csv`
-  con avviso di perdita del formato originale.
-
-## 7. Prossimi passi consigliati
-
-1. Verifica P2 reale nel binario (timestamp del frame, non proxy).
-   (Selettore lingua per file senza estensione: fatto con `Ctrl+Alt+L` e statusbar cliccabile.)
-2. ~~Filtri glob/esclusi in Find in Files e sostituzione per file~~ (fatto: campi Filtro/Escludi nel pannello Find).
-3. ~~SyncTeX sorgente↔PDF~~ (fatto: `oxi-synctex`, pulsanti `TeX→PDF`/`PDF→TeX`).
-   (Albero di progetto con inclusi LaTeX evidenziati: fatto nel file browser.)
-4. ~~Minimap, profili build, menu, Typst base e SyncTeX inverso~~ (fatti); **word wrap** resta da collegare al renderer (serve il modello righe visuali).
-5. Client LSP persistente (oggi one-shot) e completion/hover più ricchi.
-   (Salvataggio con nome/filtro dal pannello Data: fatto con `Salva come…` CSV/TSV.)
-6. ABI 2 plugin per `fs/net/process` con sandbox; pannelli plugin dichiarativi.
-7. Migrazione dei test-oracolo a fixture Rust, poi rimozione dei crate `*-py`,
-   del Python e degli ultimi residui di packaging.
-8. Windows/macOS: build e test del binario iced.
-
-## 8. Punti aperti / limiti noti
-
-- `oxi-syntect` è uno spike misurato: 6/12 lingue, 10–130 ms su 8 KB; **non**
-  è un backend attivo. Vedi `docs/bench/syntect.md`.
-- Pygments non è un runtime: le tabelle sono fixture esportate; l'oracolo Python
-  resta solo per i test.
-- `oxi-session::Workspace` schema 1; i buffer non salvati sono inclusi.
-- GitHub Actions disattivate: non aspettarti check automatici fino a riattivazione.
+PTY interactive terminal, ABI 2, PDF links overlay and auto-crop,
+CWL user directories at runtime, Windows/macOS verification.
+GitHub Actions are disabled until 2026-12-31 (CI minutes).

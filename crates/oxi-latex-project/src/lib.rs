@@ -8,7 +8,7 @@
 //! Files are decoded as UTF-8 with replacement characters.  The Python oracle
 //! consults `chardet`; the structures searched here (commands, comments and
 //! `\input` references) are ASCII, so the choice does not affect them.  This
-//! is recorded in `docs/divergenze.md` until the encoding crate covers it.
+//! is recorded in `docs/divergences.md` until the encoding crate covers it.
 
 #![forbid(unsafe_code)]
 

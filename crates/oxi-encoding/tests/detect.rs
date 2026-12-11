@@ -59,7 +59,7 @@ fn chardet_to_label(name: &str) -> Option<&'static str> {
     })
 }
 
-/// Divergenze reali da `chardet`, documentate in `docs/divergenze.md`.
+/// Divergenze reali da `chardet`, documentate in `docs/divergences.md`.
 const DIVERGENZE: &[(&str, &str)] = &[
     // DIV-015: chardet dice GB2312, che non decodifica le sequenze a quattro
     // byte; la 2.3.0 ripiega su Latin-1. Qui: gb18030.

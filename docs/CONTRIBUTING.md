@@ -1,49 +1,50 @@
-# Contribuire
+# Contributing
 
-Grazie per l'interesse. Prima di aprire una pull request, leggi
-[`miraggio-ai.md`](miraggio-ai.md) (le regole d'oro valgono anche per gli umani)
-e [`docs/decisioni.md`](docs/decisioni.md): alcune scelte non si cambiano con una
-PR.
+Thanks for your interest. Before opening a pull request, read
+[`AGENTS.md`](../AGENTS.md) (the golden rules apply to humans too)
+and the decision records in [`adr/`](adr/): some choices should not
+be changed with a PR.
 
-## Firma dei commit (DCO)
+## Commit sign-off (DCO)
 
-Ogni commit deve essere firmato secondo il [Developer Certificate of
-Origin 1.1](https://developercertificate.org/). Aggiungi al messaggio:
+Every commit must be signed off under the
+[Developer Certificate of Origin 1.1](https://developercertificate.org/).
+Add to the message:
 
 ```
-Signed-off-by: Nome Cognome <email@example.com>
+Signed-off-by: Firstname Lastname <email@example.com>
 ```
 
-Puoi farlo automaticamente con `git commit -s`. Il `Signed-off-by` dichiara che
-hai il diritto di contribuire con quel codice e che accetti che venga
-distribuito con la licenza del progetto.
+`git commit -s` does it automatically. The `Signed-off-by` declares
+that you have the right to contribute the code and that you accept
+its distribution under the project licence.
 
-**Perché**: il progetto può cambiare licenza o offrire licenze commerciali in
-futuro. Senza un tracciamento dei diritti dei contributori, questo non sarebbe
-più possibile. Se non vuoi firmare, puoi comunque aprire issue e proporre patch
-in una issue senza fare una pull request.
+**Why**: the project may change licence or offer commercial licences
+in the future. Without contributor-rights tracking that would not be
+possible. If you do not want to sign off, you can still open issues
+and propose patches there instead of pull requests.
 
-## Licenza dei contributi
+## Licence of contributions
 
-Tutto il repository è distribuito sotto **Apache-2.0** (vedi [`LICENSE`](LICENSE)
-e [`NOTICE`](NOTICE)).
-Con il `Signed-off-by` accetti che il tuo contributo venga distribuito con
-questa licenza.
+The whole repository is distributed under **Apache-2.0** (see
+[`LICENSE`](../LICENSE) and [`NOTICE`](../NOTICE)). With the
+`Signed-off-by` you accept distribution of your contribution under
+that licence.
 
-Non copiare codice 2.3.0 nei crate nuovi non per ragioni di licenza, ma perché
-il porting è una riimplementazione verificata dai test: si porta il
-comportamento, non il testo.
+Do not copy 2.3.0 code into the new crates — not for licence reasons,
+but because the port is a test-verified reimplementation: we port
+behaviour, not text.
 
-## Prima di una pull request
+## Before a pull request
 
 ```bash
-cargo nextest run --workspace
-cargo clippy --workspace --all-features -- -D warnings
-cargo fmt --check
-cargo deny check
-reuse lint
+cargo test --release --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all -- --check
+python3 tools/ledger_check.py --strict
 ```
 
-Se una di queste fallisce, la PR non è pronta. Se hai scoperto un bug nel
-comportamento della 2.3.0, non correggerlo in silenzio: apri una divergenza in
-[`docs/divergenze.md`](docs/divergenze.md).
+If any of these fail, the PR is not ready. Tests must use
+`OXIPAD_HOME` pointing at a temporary directory, never the real
+config. If you found a bug in 2.3.0 behaviour, do not fix it
+silently: open an entry in [`divergences.md`](divergences.md).

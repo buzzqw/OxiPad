@@ -1,29 +1,26 @@
-# Ledger delle funzioni
+# Feature ledger
 
-> "Completa" non è una percentuale: è un elenco verificabile di funzioni, ognuna
-> con uno stato e un test che esiste davvero. Il ledger è il documento che rende
-> dimostrabile il requisito `C1`.
+> "Complete" is not a percentage: it is a verifiable list of
+> features, each with a state and a test that really exists. The
+> ledger is the document that makes requirement `C1` demonstrable.
 
-File: [`ledger.toml`](ledger.toml).
+File: [`ledger.toml`](ledger.toml). Validation:
+`python3 tools/ledger_check.py --strict` (also
+`tools/ledger_acceptance.py`); `docs/storico/verifica.md` has the
+historical procedure.
 
----
+## 1. Where entries come from
 
-## 1. Da dove nascono le voci
+The ledger was seeded semi-automatically from four sources, then
+reviewed by hand (automatic deduplication produces useless entries):
 
-Il ledger si semina una volta, in modo semi-automatico, da quattro fonti:
-
-1. **I manuali** (`MANUAL_EN.md`, `MANUAL_IT.md`, `MANUAL_LATEX_*.md`): una voce
-   per ogni funzione descritta in una sezione operativa.
-2. **Il codice** (`ui/main_window.py`, `addAction`, `triggered.connect`): una
-   voce per ogni azione raggiungibile dall'utente.
-3. **Le impostazioni** (`config/settings.py`): una voce per ogni chiave.
-4. **Le stringhe i18n** (`i18n/en.json`, 2064 chiavi): servono a trovare le
-   funzioni che il punto 1 e 2 hanno perso.
-
-Il seed va fatto da uno script (`tools/seed_ledger.py`, da scrivere) e poi
-**rivisto a mano**: la deduplicazione automatica produce voci inutili.
-
----
+1. **The manuals** (`MANUAL_EN.md`, archived Italian manuals): one
+   entry per feature described in an operational section.
+2. **The code** (`ui/main_window.py`, `addAction`, `triggered.connect`):
+   one entry per user-reachable action.
+3. **The settings** (`config/settings.py`): one entry per key.
+4. **The i18n strings** (`i18n/en.json`, 2064 keys): catch features
+   that points 1 and 2 missed.
 
 ## 2. Schema
 
@@ -31,66 +28,67 @@ Il seed va fatto da uno script (`tools/seed_ledger.py`, da scrivere) e poi
 schema = 1
 
 [[feature]]
-id = "latex.lexer"              # area.funzione, stabile, mai riusato
-title = "Highlighting LaTeX"    # nome utente
+id = "latex.lexer"              # area.feature, stable, never reused
+title = "Highlighting LaTeX"    # user-facing name
 area = "latex"                  # latex | editor | build | ui | plugin | data | platform
 source = ["editor/lexer_latex_custom.py", "native/latex_native.cpp"]
-crate = "oxi-latex-lexer"        # vuoto finché non è assegnato
-state = "todo"                  # vedi §3
-requirements = ["P5"]           # ID di docs/requisiti.md
-tests = []                      # percorsi test che devono esistere
-divergences = []                # ID in docs/divergenze.md
+crate = "oxi-latex-lexer"        # empty until assigned
+state = "todo"                  # see §3
+requirements = ["P5"]           # IDs in docs/storico/requisiti.md
+tests = []                      # test paths that must exist
+divergences = []                # IDs in docs/divergences.md
 notes = ""
 ```
 
-## 3. Stati
+## 3. States
 
-| Stato | Significato | Regola di validazione |
+| State | Meaning | Validation rule |
 |---|---|---|
-| `todo` | censita, non iniziata | — |
-| `spec` | firme e comportamento scritti, nessun corpo | — |
-| `test` | test portati, falliscono | i test devono esistere |
-| `port` | implementazione presente, test verdi | i test devono esistere e passare |
-| `review` | diff revisionato contro il Python | — |
-| `done` | chiusa | test esistenti **e** verdi; requisiti soddisfatti |
-| `cut` | non verrà portata | deve avere una decisione nei tagli approvati |
+| `todo` | inventoried, not started | — |
+| `spec` | signatures/behaviour written, no body | — |
+| `test` | tests ported, failing | tests must exist |
+| `port` | implementation present, tests green | tests must exist and pass |
+| `review` | diff reviewed against the Python reference | — |
+| `done` | closed | tests exist **and** pass; requirements satisfied |
+| `cut` | will not be ported | must have a decision in the approved cuts |
 
-Il passaggio a `done` è l'unico che richiede una verifica oggettiva: **il test
-esiste, il test passa, il requisito è misurato**.
+Moving to `done` is the only transition requiring objective proof:
+**the test exists, the test passes, the requirement is measured**.
 
-## 4. Validazione in CI
+## 4. CI validation
 
-`tools/ledger_check.py` (eseguibile anche a mano) verifica:
+`tools/ledger_check.py` verifies:
 
-- `id` unico, formato `area.nome`, area ammessa;
-- `state` nell'enum;
-- ogni `requirements[*]` esiste in `docs/requisiti.md`;
-- ogni `tests[*]` esiste su disco se lo stato è `test`, `port`, `review` o `done`;
-- ogni `crate` esiste in `crates/` (o è nella lista dei pianificati);
-- ogni `source[*]` esiste nell'albero 2.3.0;
-- ogni voce `cut` ha un riferimento in `docs/decisioni.md` §4;
-- nessuna voce `done` senza test;
-- `divergences[*]` esistono in `docs/divergenze.md`.
+- unique `id`, `area.name` format, allowed area;
+- `state` in the enum;
+- every `requirements[*]` exists in `docs/storico/requisiti.md`;
+- every `tests[*]` exists on disk for states `test`, `port`,
+  `review`, `done`;
+- every `crate` exists in `crates/` (or is planned);
+- every `source[*]` exists in the archived 2.3.0 tree;
+- every `cut` entry has a reference in `docs/storico/decisioni.md` §4;
+- no `done` entry without tests;
+- `divergences[*]` exist in `docs/divergences.md`.
 
 ```bash
-python tools/ledger_check.py
-# oppure in CI
-python tools/ledger_check.py --strict
+python3 tools/ledger_check.py
+python3 tools/ledger_check.py --strict
 ```
 
-## 5. Anti-pattern
+## 5. Anti-patterns
 
-- **Il ledger come sondaggio.** Le voci non sono "quello che pensiamo serva":
-  sono funzioni che esistono nella 2.3.0 o sono state esplicitamente approvate
-  come nuove.
-- **Il ledger come scusa.** Se una voce è troppo grande per essere verificata,
-  va spezzata in sotto-voci.
-- **`done` senza test.** È il modo più comune di mentire a se stessi.
-- **Voci duplicate** con nomi diversi per la stessa funzione: la deduplica è
-  lavoro umano, non automatico.
+- **The ledger as a survey.** Entries are not "what we think is
+  needed": they are features that exist in 2.3.0 or were explicitly
+  approved as new.
+- **The ledger as an excuse.** An entry too large to verify must be
+  split into sub-entries.
+- **`done` without tests.** The most common way to lie to yourself.
+- **Duplicate entries** with different names for the same feature:
+  deduplication is human work, not automatic.
 
-## 6. Rapporto col piano v1
+## 6. Relation to the v1 plan
 
-Il piano v1 parlava di "Feature Ledger" senza schema né validazione. Qui la
-differenza è che il ledger **fallisce la build** se una voce `done` non ha un
-test. È questo che trasforma "completa" da aggettivo a requisito.
+The v1 plan spoke of a "Feature Ledger" with neither schema nor
+validation. Here the difference is that the ledger **fails the
+build** if a `done` entry has no test. That is what turns
+"complete" from an adjective into a requirement.
