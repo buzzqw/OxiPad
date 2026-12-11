@@ -114,9 +114,12 @@ Pure Rust, same interface (`oxi_plugin::BuiltinPlugin`):
 - **Spreadsheet CSV** (`oxipad.spreadsheet`): table preview and
   TSV/CSV conversion. XLS/XLSX/ODS import reads saved values (not
   formulas) into an editable CSV buffer.
-- **AI** (`oxipad.ai`): OpenAI-compatible endpoint; key and model
-  from environment variables (`OXIPAD_AI_KEY`, `OXIPAD_AI_MODEL`,
-  `OXIPAD_AI_ENDPOINT`).
+- **AI** (`oxipad.ai`): OpenAI-compatible endpoint; endpoint/model
+  in Preferences → AI settings (`ai/endpoint`, `ai/model`), API key
+  in the dedicated secrets file (`secrets.toml`, 0600 permissions,
+  never in `settings.toml`). Environment variables
+  (`OXIPAD_AI_KEY`, `OXIPAD_AI_MODEL`, `OXIPAD_AI_ENDPOINT`) take
+  precedence over both.
 - **Database** (`oxipad.db`): pure-Rust SQLite (Limbo), read-only.
 - **FTP** (`oxipad.ftp`): directory listing from `ftp://` URLs.
 - **Rich text** (`oxipad.richtext`): Markdown → HTML or text.

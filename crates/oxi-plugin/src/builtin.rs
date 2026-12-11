@@ -994,12 +994,25 @@ impl BuiltinPlugin for AiPlugin {
             )));
         }
         let prompt = text_arg(args)?;
-        let endpoint = std::env::var("OXIPAD_AI_ENDPOINT")
-            .unwrap_or_else(|_| "https://api.openai.com/v1/chat/completions".to_string());
-        let key = std::env::var("OXIPAD_AI_KEY").map_err(|_| {
-            PluginError::Protocol("imposta OXIPAD_AI_KEY per usare il plugin AI".into())
-        })?;
-        let model = std::env::var("OXIPAD_AI_MODEL").unwrap_or_else(|_| "gpt-4o-mini".to_string());
+        let arg_str = |name: &str| {
+            args.get(name)
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .map(str::to_string)
+        };
+        let endpoint = arg_str("ai_endpoint")
+            .or_else(|| std::env::var("OXIPAD_AI_ENDPOINT").ok())
+            .unwrap_or_else(|| "https://api.openai.com/v1/chat/completions".to_string());
+        let key = arg_str("ai_api_key")
+            .or_else(|| std::env::var("OXIPAD_AI_KEY").ok())
+            .ok_or_else(|| {
+                PluginError::Protocol(
+                    "imposta la chiave API nelle impostazioni AI o in OXIPAD_AI_KEY".into(),
+                )
+            })?;
+        let model = arg_str("ai_model")
+            .or_else(|| std::env::var("OXIPAD_AI_MODEL").ok())
+            .unwrap_or_else(|| "gpt-4o-mini".to_string());
         let request = json!({
             "model": model,
             "messages": [{"role": "user", "content": prompt}]

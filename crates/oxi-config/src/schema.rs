@@ -86,6 +86,7 @@ pub const SECTIONS: &[&str] = &[
     "autocomplete",
     "preview",
     "rest",
+    "ai",
     "build",
     "i18n",
     "window",
@@ -224,6 +225,9 @@ pub const KEYS: &[KeySpec] = &[
     // spellcheck, languagetool
     b("spellcheck/enabled", false),
     s("spellcheck/language", "it"),
+    s("ai/api_key", ""),
+    s("ai/endpoint", ""),
+    s("ai/model", ""),
     b("languagetool/enabled", false),
     s("languagetool/endpoint", "http://127.0.0.1:8081/v2/check"),
     s("languagetool/command", "languagetool"),

@@ -794,6 +794,66 @@ impl AppSettings {
         self.file.get_bool("languagetool/enabled").unwrap_or(false)
     }
 
+    /// Endpoint OpenAI-compatibile configurato (vuoto = default plugin).
+    pub fn ai_endpoint(&self) -> String {
+        self.file.get_str("ai/endpoint").unwrap_or_default()
+    }
+
+    /// Modello AI configurato (vuoto = default plugin).
+    pub fn ai_model(&self) -> String {
+        self.file.get_str("ai/model").unwrap_or_default()
+    }
+
+    pub fn set_ai(&mut self, endpoint: &str, model: &str) -> bool {
+        let endpoint_ok = self.set(
+            "ai/endpoint",
+            SettingValue::String(endpoint.trim().to_string()),
+        );
+        let model_ok = self.set("ai/model", SettingValue::String(model.trim().to_string()));
+        endpoint_ok && model_ok
+    }
+
+    /// Chiave API AI dal file segreti dedicato (`secrets.toml`, 0600),
+    /// accanto a `settings.toml`. Mai nel file impostazioni principale.
+    pub fn ai_api_key(&self) -> String {
+        let Some(path) = self.secrets_path() else {
+            return String::new();
+        };
+        SettingsFile::load_or_default(&path)
+            .ok()
+            .and_then(|file| file.get_str("ai/api_key"))
+            .unwrap_or_default()
+    }
+
+    /// Salva la chiave API nel file segreti (permessi 0600 su Unix).
+    pub fn set_ai_api_key(&self, key: &str) -> bool {
+        let Some(path) = self.secrets_path() else {
+            return false;
+        };
+        let Ok(mut file) = SettingsFile::load_or_default(&path) else {
+            return false;
+        };
+        if file
+            .set("ai/api_key", SettingValue::String(key.trim().to_string()))
+            .is_err()
+        {
+            return false;
+        }
+        if file.save(&path).is_err() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+        true
+    }
+
+    fn secrets_path(&self) -> Option<PathBuf> {
+        self.path.parent().map(|dir| dir.join("secrets.toml"))
+    }
+
     pub fn toggle_languagetool_enabled(&mut self) -> bool {
         let value = !self.languagetool_enabled();
         self.set("languagetool/enabled", SettingValue::Bool(value))

@@ -43,8 +43,8 @@
 ### 2. Plugin ABI 2 and AI key management
 
 - [ ] ABI 2: fs/net/process imports with path sandbox and network off.
-- [ ] AI plugin: endpoint/model/key in a dialog (no env-only access),
-      secret stored with 0600 permissions.
+- [x] AI plugin dialog: endpoint/model in settings, API key in a
+      dedicated `secrets.toml` (0600); env vars still take precedence.
 - [ ] Declarative plugin panels (widgets, not pixels).
 
 ### 3. Autocomplete / editor leftovers

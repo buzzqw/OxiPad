@@ -441,6 +441,10 @@ enum Msg {
     RegexTesterClose,
     LtOpen,
     LtClose,
+    AiOpen,
+    AiClose,
+    AiSave,
+    AiInput(u8, String),
     LtSave,
     LtInput(u8, String),
     FmtOpen,
@@ -1179,6 +1183,10 @@ struct State {
     th_fields: Vec<String>,
     /// Dialogo impostazioni LanguageTool (campi bozza).
     lt_open: bool,
+    ai_open: bool,
+    ai_endpoint: String,
+    ai_model: String,
+    ai_key_draft: String,
     lt_endpoint: String,
     lt_command: String,
     lt_language: String,
@@ -2077,6 +2085,10 @@ impl State {
             color_picker: None,
             regex_tester: None,
             lt_open: false,
+            ai_open: false,
+            ai_endpoint: String::new(),
+            ai_model: String::new(),
+            ai_key_draft: String::new(),
             th_editor_open: false,
             th_name: String::new(),
             th_fields: vec![String::new(); 6],
@@ -2424,6 +2436,22 @@ impl State {
         text: &str,
     ) -> Result<PluginResult, String> {
         let mut args = self.plugin_args(text);
+        if plugin == "oxipad.ai"
+            && let Some(object) = args.as_object_mut()
+        {
+            object.insert(
+                "ai_endpoint".to_string(),
+                serde_json::Value::String(self.settings.ai_endpoint()),
+            );
+            object.insert(
+                "ai_model".to_string(),
+                serde_json::Value::String(self.settings.ai_model()),
+            );
+            object.insert(
+                "ai_api_key".to_string(),
+                serde_json::Value::String(self.settings.ai_api_key()),
+            );
+        }
         if plugin == "oxipad.languagetool"
             && let Some(object) = args.as_object_mut()
         {
@@ -6553,6 +6581,32 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(true);
             state.status = "Impostazioni LanguageTool salvate".to_string();
         }
+        Msg::AiOpen => {
+            state.ai_endpoint = state.settings.ai_endpoint();
+            state.ai_model = state.settings.ai_model();
+            state.ai_key_draft.clear();
+            state.ai_open = true;
+            state.set_editor_keyboard(false);
+        }
+        Msg::AiClose => {
+            state.ai_open = false;
+            state.set_editor_keyboard(true);
+        }
+        Msg::AiInput(field, value) => match field {
+            0 => state.ai_endpoint = value,
+            1 => state.ai_model = value,
+            _ => state.ai_key_draft = value,
+        },
+        Msg::AiSave => {
+            state.settings.set_ai(&state.ai_endpoint, &state.ai_model);
+            if !state.ai_key_draft.trim().is_empty() {
+                state.settings.set_ai_api_key(&state.ai_key_draft);
+            }
+            state.ai_key_draft.clear();
+            state.ai_open = false;
+            state.set_editor_keyboard(true);
+            state.status = "Impostazioni AI salvate".to_string();
+        }
         Msg::ThemeEditorOpen => {
             let def = themes::theme_named(&state.settings.theme_name())
                 .unwrap_or_else(|| themes::theme_named("Dark").expect("tema Dark built-in"));
@@ -9751,6 +9805,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
     if state.refcheck_open {
         root = root.push(refcheck_overlay(state));
+    }
+    if state.ai_open {
+        root = root.push(ai_overlay(state));
     }
     if state.lt_open {
         root = root.push(languagetool_overlay(state));
@@ -16013,6 +16070,83 @@ fn regex_tester_overlay(state: &State) -> Element<'_, Msg> {
 /// Overlay «Impostazioni LanguageTool» (come il dialogo plugin
 /// upstream): endpoint HTTP, comando del server locale, lingua e
 /// limite caratteri; persistiti in `languagetool/*`.
+/// Dialogo «Impostazioni AI»: endpoint/modello nelle impostazioni, chiave
+/// API nel file segreti dedicato (0600). Campo vuoto = non cambiare.
+fn ai_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let field = |label: &'static str, value: &str, index: u8| {
+        row![
+            text(label)
+                .size(13)
+                .color(c.text)
+                .width(Length::Fixed(150.0)),
+            text_input("", value)
+                .on_input(move |input| Msg::AiInput(index, input))
+                .padding(Padding::from([6.0, 10.0]))
+                .width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center)
+    };
+    let key_field = row![
+        text("Chiave API")
+            .size(13)
+            .color(c.text)
+            .width(Length::Fixed(150.0)),
+        text_input(
+            if state.settings.ai_api_key().is_empty() {
+                "non impostata"
+            } else {
+                "•••••••• (invariata se vuoto)"
+            },
+            &state.ai_key_draft,
+        )
+        .secure(true)
+        .on_input(|input| Msg::AiInput(2, input))
+        .padding(Padding::from([6.0, 10.0]))
+        .width(Length::Fill),
+    ]
+    .spacing(8)
+    .align_y(iced::Alignment::Center);
+    let panel = container(
+        column![
+            row![
+                text("Impostazioni AI").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::AiClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            field("Endpoint", &state.ai_endpoint, 0),
+            field("Modello", &state.ai_model, 1),
+            key_field,
+            text("Endpoint vuoto = OpenAI di default; modello vuoto = gpt-4o-mini. La chiave è salvata in un file segreti separato (permessi 0600), mai in settings.toml. Le variabili OXIPAD_AI_* hanno precedenza.")
+                .size(11)
+                .color(c.text_dim),
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "Salva", Msg::AiSave),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(560.0))
+    .padding(Padding::from(24))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center),
+    )
+    .on_press(Msg::AiClose)
+    .into()
+}
+
 fn languagetool_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
@@ -16744,6 +16878,14 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
             ),
             row![
                 settings_button(c, "Impostazioni LanguageTool…", Msg::LtOpen),
+                Space::new().width(Length::Fill),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            text("AI").size(12).color(c.text_dim),
+            row![
+                settings_button(c, "Impostazioni AI…", Msg::AiOpen),
                 Space::new().width(Length::Fill),
             ]
             .spacing(8)

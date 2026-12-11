@@ -4084,6 +4084,35 @@ fn terminal_display_strips_ansi_and_applies_cr() {
     assert_eq!(rendered, "XXao\nsecondX\n");
 }
 
+/// Segreti AI: la chiave vive in `secrets.toml` (0600), mai in settings.
+#[test]
+fn ai_secret_stored_outside_settings_with_0600() {
+    isolate_network();
+    let env = Env::new("ai-segreti");
+    let (state, _rt) = fresh(&env, 999, Doc::Tex);
+    assert!(state.settings.set_ai_api_key("sk-test-secret-123"));
+    assert_eq!(state.settings.ai_api_key(), "sk-test-secret-123");
+    let settings_text = fs::read_to_string(state.settings.path()).unwrap_or_default();
+    assert!(
+        !settings_text.contains("sk-test-secret-123"),
+        "chiave trapelata in settings.toml"
+    );
+    let secrets = state
+        .settings
+        .path()
+        .parent()
+        .expect("config dir")
+        .join("secrets.toml");
+    assert!(secrets.is_file(), "secrets.toml assente");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&secrets).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "permessi segreti: {mode:o}");
+    }
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// Motore locale: digitando si apre il popup (soglia), l'accettazione
 /// sostituisce il prefisso e mette il cursore dentro le graffe vuote.
 #[test]
