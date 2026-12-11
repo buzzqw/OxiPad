@@ -94,8 +94,11 @@
       `Section.end_line`, one undo step; drop indicator, Esc cancels,
       click still goes to line). Cross-file between open tabs is the
       remaining phase (design in session notes).
-- [ ] Math preview (reduced phase 1: explicit command + image
-      overlay; needs a rendering backend, none installed here).
+- [x] Math preview phase 1: explicit command (LaTeX menu
+      "Anteprima formula") on selection/formula at cursor, extraction
+      + normalization in oxi-latex, typst-CLI backend with in-memory
+      cache and graceful fallback when typst is absent. Hover-dwell
+      is phase 2.
 - [x] Visual tabular editor dialog: `TableModel` parse/generate
       round-trip in latex_tools (Rule/Raw verbatim, \multicolumn
       rejected to text ops) + grid overlay dialog applying as one

@@ -212,6 +212,15 @@ struct OutlineDrag {
     name: String,
 }
 
+/// Anteprima formula (fase 1): comando esplicito su selezione o
+/// formula al cursore, rendering via typst CLI con cache.
+#[derive(Debug, Clone)]
+struct MathPreviewState {
+    formula: String,
+    image: Option<image::Handle>,
+    error: Option<String>,
+}
+
 /// Dialog di modifica visiva di una tabella esistente.
 /// `selected` è (riga dati, colonna) per le operazioni ±riga/colonna.
 #[derive(Debug, Clone)]
@@ -580,6 +589,8 @@ enum Msg {
     TableRowDelete,
     TableColInsert,
     TableColDelete,
+    MathPreviewClose,
+    MathPreviewDone(String, Result<image::Handle, String>),
     BuildStart,
     BuildDone(Result<ProcessOutput, String>),
     /// Copia diagnostici + output di compilazione negli appunti
@@ -1172,6 +1183,8 @@ struct State {
     outline_cache: HashMap<TabId, OutlineCache>,
     outline_drag: Option<OutlineDrag>,
     table_dialog: Option<TableDialogState>,
+    math_preview: Option<MathPreviewState>,
+    math_cache: HashMap<String, image::Handle>,
     project_includes: HashSet<PathBuf>,
     markdown_cache: HashMap<TabId, MarkdownCache>,
     spreadsheet_cache: HashMap<TabId, (u64, Table)>,
@@ -2122,6 +2135,8 @@ impl State {
             outline_cache: HashMap::new(),
             outline_drag: None,
             table_dialog: None,
+            math_preview: None,
+            math_cache: HashMap::new(),
             project_includes: HashSet::new(),
             markdown_cache: HashMap::new(),
             spreadsheet_cache: HashMap::new(),
@@ -6043,6 +6058,13 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 if let Some(task) = dispatch_shortcut(state, &key, modifiers) {
                     return task;
                 }
+                if state.math_preview.is_some()
+                    && matches!(key, keyboard::Key::Named(Named::Escape))
+                {
+                    state.math_preview = None;
+                    state.set_editor_keyboard(true);
+                    return Task::none();
+                }
                 if state.table_dialog.is_some()
                     && matches!(key, keyboard::Key::Named(Named::Escape))
                 {
@@ -7856,6 +7878,28 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             return request_pdf_preview(state);
         }
+        Msg::MathPreviewClose => {
+            state.math_preview = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::MathPreviewDone(formula, result) => match result {
+            Ok(handle) => {
+                state.math_cache.insert(formula.clone(), handle.clone());
+                if let Some(preview) = &mut state.math_preview
+                    && preview.formula == formula
+                {
+                    preview.image = Some(handle);
+                    preview.error = None;
+                }
+            }
+            Err(error) => {
+                if let Some(preview) = &mut state.math_preview
+                    && preview.formula == formula
+                {
+                    preview.error = Some(error);
+                }
+            }
+        },
         Msg::PreviewCompile => {
             state.panels.right_open = true;
             return start_build(state);
@@ -10358,6 +10402,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.profiles_ui.is_some() {
         root = root.push(profiles_overlay(state));
     }
+    if state.math_preview.is_some() {
+        root = root.push(math_preview_overlay(state));
+    }
     if state.table_dialog.is_some() {
         root = root.push(table_editor_overlay(state));
     }
@@ -10605,6 +10652,127 @@ fn project_view(state: &State) -> Element<'_, Msg> {
     });
     column![header, scrollable(list).height(Length::Fill)]
         .height(Length::Fill)
+        .into()
+}
+
+fn math_preview_action(state: &mut State) -> Task<Msg> {
+    let Some(tab) = state.active() else {
+        return Task::none();
+    };
+    let Some(editor) = state.documents.get(&tab) else {
+        return Task::none();
+    };
+    let text = editor.text().to_string();
+    let selection = editor.selection();
+    let (start, end) = (
+        selection.anchor.0.min(selection.head.0) as usize,
+        selection.anchor.0.max(selection.head.0) as usize,
+    );
+    let raw = if end > start {
+        text.get(start..end).map(str::to_string)
+    } else {
+        let char_offset = text[..end.min(text.len())].chars().count();
+        oxi_latex::structure::extract_math_at(&text, char_offset)
+    };
+    let Some(raw) = raw else {
+        state.status = "Nessuna formula al cursore o nella selezione".to_string();
+        return Task::none();
+    };
+    let formula = oxi_latex::structure::normalize_math_for_preview(&raw);
+    if formula.is_empty() {
+        state.status = "Formula vuota".to_string();
+        return Task::none();
+    }
+    if formula.chars().count() > 2000 {
+        state.status = "Formula troppo lunga per l'anteprima".to_string();
+        return Task::none();
+    }
+    state.set_editor_keyboard(false);
+    if let Some(handle) = state.math_cache.get(&formula).cloned() {
+        state.math_preview = Some(MathPreviewState {
+            formula,
+            image: Some(handle),
+            error: None,
+        });
+        return Task::none();
+    }
+    if !latex_tools::probe_tool("typst").available {
+        state.math_preview = Some(MathPreviewState {
+            formula,
+            image: None,
+            error: Some(
+                "typst non trovato nel PATH: installa typst per l'anteprima formule".to_string(),
+            ),
+        });
+        state.status = "Anteprima formula: typst non disponibile".to_string();
+        return Task::none();
+    }
+    state.math_preview = Some(MathPreviewState {
+        formula: formula.clone(),
+        image: None,
+        error: Some("Rendering…".to_string()),
+    });
+    let key = formula.clone();
+    let key_done = formula.clone();
+    Task::perform(
+        async move {
+            latex_tools::render_math_png_typst(&key)
+                .map(image::Handle::from_bytes)
+                .map_err(|e| e.to_string())
+        },
+        move |result| Msg::MathPreviewDone(key_done, result),
+    )
+}
+
+/// Overlay «Anteprima formula»: immagine renderizzata (o sorgente
+/// normalizzata in fallback) con la formula in piccolo.
+fn math_preview_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(preview) = &state.math_preview else {
+        return Space::new().into();
+    };
+    let body: Element<'_, Msg> = match (&preview.image, &preview.error) {
+        (Some(handle), _) => image(handle.clone())
+            .content_fit(iced::ContentFit::Contain)
+            .width(Length::Fixed(520.0))
+            .into(),
+        (None, Some(error)) => column![
+            text(preview.formula.clone())
+                .size(14)
+                .font(Font::MONOSPACE)
+                .color(c.text),
+            text(error.clone()).size(12).color(c.text_dim),
+        ]
+        .spacing(8)
+        .into(),
+        (None, None) => text("Rendering…").size(12).color(c.text_dim).into(),
+    };
+    let panel = container(
+        column![
+            row![
+                text("Anteprima formula").size(16).color(c.text),
+                Space::new().width(Length::Fill),
+                setting_button("✕", Msg::MathPreviewClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            body,
+            text(preview.formula.clone())
+                .size(11)
+                .font(Font::MONOSPACE)
+                .color(c.text_dim),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(560.0))
+    .padding(Padding::from(24))
+    .style(move |_| overlay_style(c, dark));
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
         .into()
 }
 
@@ -15168,6 +15336,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.refresh_markdown();
             return request_pdf_preview(state);
         }
+        Action::MathPreview => return math_preview_action(state),
         Action::SyncTexForward => return sync_tex_forward(state),
         Action::LspDiagnostics => return start_lsp(state),
         Action::LspComplete => {

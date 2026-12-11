@@ -97,7 +97,7 @@ fn math_patterns() -> &'static [MathPattern] {
             (r"(?<!\\)\$\$(.+?)(?<!\\)\$\$", "dollar2"),
             (r"\\\[(.*?)\\\]", "bracket"),
             (r"\\\((.*?)\\\)", "paren"),
-            (r"\\begin\{(equation|align)(\*?)\}(.*?)\\end\{\1\2\}", "env"),
+            (r"\\begin\{(equation|align|gather|multline|alignat|flalign|eqnarray)(\*?)\}(.*?)\\end\{\1\2\}", "env"),
             (r"(?<!\$)(?<!\\)\$([^$\n]+?)(?<!\\)\$(?!\$)", "inline"),
         ];
         sources
@@ -208,6 +208,118 @@ pub fn toggle_math_delimiters(
         end_column,
         replacement,
     })
+}
+
+/// Corpo della formula matematica che contiene `char_offset`
+/// (offset in caratteri), la più piccola fra i delimitatori noti.
+/// `None` se il punto non è dentro nessuna formula.
+pub fn extract_math_at(text: &str, char_offset: usize) -> Option<String> {
+    if text.is_empty() {
+        return None;
+    }
+    let masked = mask_latex_comments(text);
+    let boundaries = char_boundaries(&masked);
+    let chars: Vec<char> = text.chars().collect();
+    let mut best: Option<(usize, usize, String)> = None;
+    for pattern in math_patterns() {
+        let Ok(mut matches) = pattern
+            .regex
+            .captures_iter(&masked)
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            continue;
+        };
+        for captures in matches.drain(..) {
+            let Some(whole) = captures.get(0) else {
+                continue;
+            };
+            let start = to_char(&boundaries, whole.start());
+            let end = to_char(&boundaries, whole.end());
+            if !(start <= char_offset && char_offset <= end) {
+                continue;
+            }
+            if best
+                .as_ref()
+                .is_none_or(|(best_start, best_end, _)| (end - start) < (best_end - best_start))
+            {
+                let body_group = if pattern.kind == "env" { 3 } else { 1 };
+                let Some(m) = captures.get(body_group) else {
+                    continue;
+                };
+                let g_start = to_char(&boundaries, m.start());
+                let g_end = to_char(&boundaries, m.end());
+                let mut body: String = chars[g_start..g_end].iter().collect();
+                if pattern.kind == "env"
+                    && captures.get(1).is_some_and(|env| env.as_str() == "alignat")
+                {
+                    // `\begin{alignat}{2}`: il conteggio colonne non è formula.
+                    let trimmed = body.trim_start();
+                    if let Some(rest) = trimmed.strip_prefix('{')
+                        && let Some(close) = rest.find('}')
+                    {
+                        body = rest[close + 1..].to_string();
+                    }
+                }
+                best = Some((start, end, body));
+            }
+        }
+    }
+    best.map(|(_, _, body)| body)
+}
+
+/// Rimuove `\name{...}` (argomento bilanciato) dal testo.
+fn remove_command_arg(text: &str, name: &str) -> String {
+    let needle = format!("\\{name}");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(found) = rest.find(&needle) {
+        out.push_str(&rest[..found]);
+        let after = &rest[found + needle.len()..];
+        let after = after.strip_prefix('*').unwrap_or(after);
+        let after_trimmed = after.trim_start_matches([' ', '\t']);
+        if let Some(group) = after_trimmed.strip_prefix('{') {
+            let mut depth = 1usize;
+            let mut consumed = 0usize;
+            for (index, ch) in group.char_indices() {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            // +1 per la `{` iniziale già strippata.
+                            consumed = index + ch.len_utf8() + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if depth == 0 {
+                rest = &after_trimmed[consumed..];
+                continue;
+            }
+        }
+        out.push_str(&rest[found..found + needle.len()]);
+        rest = &rest[found + needle.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Normalizza una formula per l'anteprima (fedeltà dichiaratamente
+/// parziale, come upstream): solo la prima riga (niente `&` né
+/// separatori multi-riga), removendo label/tag, operatorname in
+/// mathrm, `&` in spazio.
+#[must_use]
+pub fn normalize_math_for_preview(formula: &str) -> String {
+    let first_row = formula.split("\\\\").next().unwrap_or(formula);
+    let without_label = remove_command_arg(first_row, "label");
+    let without_tag = remove_command_arg(&without_label, "tag");
+    without_tag
+        .replace("\\operatorname", "\\mathrm")
+        .replace('&', " ")
+        .trim()
+        .to_string()
 }
 
 /// `(start, end, level, starred)` for real section commands, in character offsets.
@@ -533,5 +645,35 @@ mod tests {
         let mv = move_section_same_file(text, 2, 0).expect("move B* prima di A*");
         assert_eq!(mv.new_text, "\\section*{B}\ny\\section*{A}\nx\n");
         assert_eq!(mv.caret_line, 0);
+    }
+    #[test]
+    fn extract_math_inline_display_ed_env() {
+        let text =
+            "testo $x+1$ fine\n$$y^2$$\n\\[z_1\\]\n\\begin{equation}\na=b\n\\end{equation}\n";
+        let at = |needle: &str| text[..text.find(needle).unwrap()].chars().count();
+        assert_eq!(extract_math_at(text, at("x+1")).as_deref(), Some("x+1"));
+        assert_eq!(extract_math_at(text, at("y^2")).as_deref(), Some("y^2"));
+        assert_eq!(extract_math_at(text, at("z_1")).as_deref(), Some("z_1"));
+        assert_eq!(extract_math_at(text, at("a=b")).as_deref(), Some("\na=b\n"));
+        assert_eq!(extract_math_at(text, at("testo")), None);
+        assert_eq!(extract_math_at(text, at("fine")), None);
+    }
+
+    #[test]
+    fn normalize_math_rimuove_label_tag_e_separators() {
+        let raw = "\\frac{a}{b} & c \\\\\nseconda riga";
+        assert_eq!(normalize_math_for_preview(raw), "\\frac{a}{b}   c");
+        assert_eq!(
+            normalize_math_for_preview("x \\label{sec:x} + \\tag{1} y"),
+            "x  +  y"
+        );
+        assert_eq!(
+            normalize_math_for_preview("\\operatorname{rank}(A)"),
+            "\\mathrm{rank}(A)"
+        );
+        assert_eq!(
+            normalize_math_for_preview("  \\alpha + \\beta  "),
+            "\\alpha + \\beta"
+        );
     }
 }

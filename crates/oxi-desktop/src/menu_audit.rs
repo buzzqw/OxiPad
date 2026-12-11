@@ -787,6 +787,10 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             set_text(state, "prima $x+1$ dopo");
             select(state, 8, 8);
         }
+        Action::MathPreview => {
+            set_text(state, "prima $x+1$ dopo");
+            select(state, 8, 8);
+        }
         Action::RefLabel(_) => select(state, 0, 0),
         Action::InsertImage => {
             OPEN_REPLY.with(|r| *r.borrow_mut() = vec![env.file("figura.png")]);
@@ -3005,6 +3009,16 @@ fn check(
                 .any(|c| c.label.contains("section"));
             ensure!(section, "\\section non proposto");
             return Ok(state.status.clone());
+        }
+        Action::MathPreview => {
+            ensure!(
+                state.math_preview.is_some(),
+                "anteprima formula non aperta: status={:?}",
+                state.status
+            );
+            state.math_preview = None;
+            state.set_editor_keyboard(true);
+            return Ok("overlay aperto".into());
         }
         Action::LspHover => {
             ensure!(

@@ -1656,6 +1656,200 @@ fn combined_output(output: &std::process::Output) -> String {
 ///
 /// Il file temporaneo viene sempre rimosso. I formattatori restituiscono il
 /// nuovo testo in [`ToolRun::formatted`] solo se il comando è riuscito.
+/// Converte il sottoinsieme normalizzato di LaTeX-math in math Typst
+/// per l'anteprima formule (fedeltà lossy dichiarata, come upstream:
+/// comandi sconosciuti diventano identificatori). Gestione esplicita
+/// per `\frac`/`\sqrt`/`\text`/famiglie mathrm/accents comuni,
+/// `\left`/`\right` rimossi, `{...}` di gruppo -> `(...)`.
+#[must_use]
+pub fn latex_math_to_typst(formula: &str) -> String {
+    fn group(chars: &[char], mut index: usize) -> (String, usize) {
+        while index < chars.len() && chars[index].is_whitespace() {
+            index += 1;
+        }
+        if chars.get(index) != Some(&'{') {
+            return (String::new(), index);
+        }
+        let mut depth = 0usize;
+        let start = index + 1;
+        while index < chars.len() {
+            match chars[index] {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return (chars[start..index].iter().collect(), index + 1);
+                    }
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        (chars[start..].iter().collect(), chars.len())
+    }
+
+    fn convert(text: &str) -> String {
+        let chars: Vec<char> = text.chars().collect();
+        let mut out = String::new();
+        let mut i = 0usize;
+        while i < chars.len() {
+            let c = chars[i];
+            if c != '\\' {
+                match c {
+                    '{' => out.push('('),
+                    '}' => out.push(')'),
+                    '_' | '^' => {
+                        out.push(c);
+                        if chars.get(i + 1) == Some(&'{') {
+                            out.push('(');
+                            i += 1;
+                        }
+                        i += 1;
+                        continue;
+                    }
+                    _ => out.push(c),
+                }
+                i += 1;
+                continue;
+            }
+            // Comando: nome alfabetico o singolo carattere.
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_ascii_alphabetic() {
+                j += 1;
+            }
+            if j == i + 1 {
+                // Comando a un carattere (o backslash finale).
+                match chars.get(i + 1) {
+                    Some('%') => out.push('%'),
+                    Some('|') => out.push('‖'),
+                    Some(' ') | Some(',') | Some(':') => out.push(' '),
+                    _ => {}
+                }
+                i = (i + 2).min(chars.len());
+                continue;
+            }
+            let name: String = chars[i + 1..j].iter().collect();
+            i = j;
+            match name.as_str() {
+                "frac" | "dfrac" | "tfrac" => {
+                    let (num, after_num) = group(&chars, i);
+                    let (den, after_den) = group(&chars, after_num);
+                    out.push_str(&format!("({})/({})", convert(&num), convert(&den)));
+                    i = after_den;
+                }
+                "sqrt" => {
+                    let mut root_index: Option<String> = None;
+                    if chars.get(i) == Some(&'[') {
+                        let mut k = i + 1;
+                        let start = k;
+                        while k < chars.len() && chars[k] != ']' {
+                            k += 1;
+                        }
+                        root_index = Some(chars[start..k].iter().collect());
+                        i = (k + 1).min(chars.len());
+                    }
+                    let (arg, after) = group(&chars, i);
+                    match root_index {
+                        Some(n) => {
+                            out.push_str(&format!("({})^(1/({}))", convert(&arg), convert(&n)));
+                        }
+                        None => out.push_str(&format!("sqrt({})", convert(&arg))),
+                    }
+                    i = after;
+                }
+                "text" | "textrm" | "textnormal" => {
+                    let (arg, after) = group(&chars, i);
+                    out.push('"');
+                    out.push_str(&arg.replace('\\', "\\\\").replace('"', "\\\""));
+                    out.push('"');
+                    i = after;
+                }
+                "mathrm" | "mathbf" | "mathit" | "mathsf" | "mathcal" | "mathbb" | "mathfrak" => {
+                    let func = match name.as_str() {
+                        "mathrm" => "upright",
+                        "mathbf" => "bold",
+                        "mathit" => "italic",
+                        "mathsf" => "sans",
+                        "mathcal" => "cal",
+                        "mathbb" => "bb",
+                        _ => "serif",
+                    };
+                    let (arg, after) = group(&chars, i);
+                    out.push_str(&format!("{func}({})", convert(&arg)));
+                    i = after;
+                }
+                "hat" | "tilde" | "bar" | "dot" | "ddot" | "vec" | "overline" | "underline"
+                | "widehat" | "widetilde" | "check" | "breve" | "acute" | "grave" => {
+                    let func = match name.as_str() {
+                        "widehat" => "hat",
+                        "widetilde" => "tilde",
+                        _ => name.as_str(),
+                    };
+                    let (arg, after) = group(&chars, i);
+                    if arg.is_empty() && after == i {
+                        out.push_str(func);
+                    } else {
+                        out.push_str(&format!("{func}({})", convert(&arg)));
+                        i = after;
+                    }
+                }
+                "left" | "right" => {
+                    // Il delimitatore che segue resta nel flusso.
+                }
+                "cdot" => out.push_str("dot.c"),
+                "leq" | "le" => out.push_str("<="),
+                "geq" | "ge" => out.push_str(">="),
+                "neq" | "ne" => out.push_str("!="),
+                "infty" => out.push_str("infinity"),
+                _ => out.push_str(&name),
+            }
+        }
+        out
+    }
+
+    convert(formula)
+}
+
+/// Renderizza una formula (già normalizzata) in PNG via CLI `typst`
+/// su snippet temporaneo. Errore con coda dello stderr se il binario
+/// manca o il rendering fallisce (fallback UI: testo sorgente).
+pub fn render_math_png_typst(formula: &str) -> Result<Vec<u8>, String> {
+    let converted = latex_math_to_typst(formula);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("oxipad-math-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let input = dir.join("math.typ");
+    let output = dir.join("math.png");
+    let snippet = format!("#set page(width: auto, height: auto, margin: 4pt)\n$ {converted} $\n");
+    let result = (|| {
+        std::fs::write(&input, snippet).map_err(|e| e.to_string())?;
+        let run = Command::new("typst")
+            .args(["compile", "--format", "png", "--ppi", "200"])
+            .arg(&input)
+            .arg(&output)
+            .output()
+            .map_err(|e| format!("typst non avviabile: {e}"))?;
+        if !run.status.success() {
+            let stderr = String::from_utf8_lossy(&run.stderr);
+            let tail: String = stderr
+                .chars()
+                .rev()
+                .take(400)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
+            return Err(format!("typst: {tail}"));
+        }
+        std::fs::read(&output).map_err(|e| e.to_string())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
 pub fn run_external_tool(tool: &str, text: &str) -> Result<ToolRun, String> {
     let source = temporary_path("tex");
     std::fs::write(&source, text).map_err(|error| format!("File temporaneo: {error}"))?;
@@ -1988,5 +2182,37 @@ mod tests {
         if let Ok(run) = result {
             assert!(run.formatted.is_none());
         }
+    }
+    #[test]
+    fn latex_math_convertito_per_typst() {
+        assert_eq!(latex_math_to_typst("\\frac{x+1}{2}"), "(x+1)/(2)");
+        assert_eq!(latex_math_to_typst("\\alpha + \\beta"), "alpha + beta");
+        assert_eq!(latex_math_to_typst("x_{i}^{2}"), "x_(i)^(2)");
+        assert_eq!(latex_math_to_typst("\\sqrt{x}"), "sqrt(x)");
+        assert_eq!(
+            latex_math_to_typst("\\left(\\frac{a}{b}\\right)"),
+            "((a)/(b))"
+        );
+        assert_eq!(latex_math_to_typst("\\text{se x}"), "\"se x\"");
+        assert_eq!(latex_math_to_typst("\\mathrm{rank}(A)"), "upright(rank)(A)");
+        assert_eq!(latex_math_to_typst("a \\cdot b \\leq c"), "a dot.c b <= c");
+        assert_eq!(
+            latex_math_to_typst("\\hat{x} + \\vec{v}"),
+            "hat(x) + vec(v)"
+        );
+        assert_eq!(latex_math_to_typst("\\sum_{i=0}^{n} i"), "sum_(i=0)^(n) i");
+    }
+
+    #[test]
+    fn math_preview_renderizza_con_typst_se_presente() {
+        if !probe_tool("typst").available {
+            return;
+        }
+        let png = render_math_png_typst("\\frac{x+1}{2}").expect("render typst");
+        assert!(
+            png.starts_with(b"\x89PNG"),
+            "non e' un PNG: {} byte",
+            png.len()
+        );
     }
 }

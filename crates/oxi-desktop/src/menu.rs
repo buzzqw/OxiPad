@@ -236,6 +236,7 @@ pub enum Action {
     ToggleBuildOnFileChange,
     ToggleUnifiedErrors,
     Preview,
+    MathPreview,
     SyncTexForward,
     LspDiagnostics,
     LspComplete,
@@ -477,6 +478,7 @@ impl Action {
             Self::ToggleBuildOnFileChange => Some("oxipad.tooltip.toggle_build_on_file_change"),
             Self::ToggleUnifiedErrors => Some("oxipad.tooltip.toggle_unified_errors"),
             Self::Preview => Some("oxipad.tooltip.preview"),
+            Self::MathPreview => None,
             Self::SyncTexForward => Some("oxipad.tooltip.sync_tex_forward"),
             Self::LspDiagnostics => Some("oxipad.tooltip.lsp_diagnostics"),
             Self::LspComplete => Some("oxipad.tooltip.lsp_complete"),
@@ -2671,6 +2673,7 @@ fn latex_menu(ctx: &Context) -> Vec<Entry> {
         ins("\\tableofcontents", "\\tableofcontents\n"),
         Entry::Sep,
         item("Inserisci immagine…", Action::InsertImage, ""),
+        item("Anteprima formula", Action::MathPreview, ""),
         caret("Tabella rapida…", TABLE, TABLE_CARET),
         sub(
             "Avvolgi selezione",
