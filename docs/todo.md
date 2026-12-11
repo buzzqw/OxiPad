@@ -143,7 +143,9 @@
       for that item, default off as upstream).
 - [ ] Linux → Windows/macOS builds (Windows `cargo check` for
       editor/desktop passes with MinGW present — see `status.md`;
-      full link/run and macOS unverified).
+      full link/run and macOS unverified. Re-attempted 2026-12-11 on
+      archryzen: no rustup/MinGW/SDK on this Arch host, so the check
+      cannot run here; needs a Windows machine or CI after §5-CI).
 - [ ] Accessibility on the desktop (IME done, §0; screen readers
       need newer iced plumbing, absent in 0.14); real P1/P2/P8/P9
       measures.
