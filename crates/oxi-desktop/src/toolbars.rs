@@ -422,13 +422,15 @@ fn flat<'a>(
         .center_y(Length::Fixed(height - 6.0))
         .padding(Padding::from([0.0, PAD_X]))
         .style(move |_| container::Style {
-            background: hovered.then(|| Background::Color(hover_fill(dark))),
+            // Pulsanti strumento con bordo permanente (stile Qt upstream):
+            // senza hoverlo il bordo è tenue, con hover si evidenzia.
+            background: Some(Background::Color(if hovered {
+                hover_fill(dark)
+            } else {
+                c.panel
+            })),
             border: Border {
-                color: if hovered {
-                    hover_border()
-                } else {
-                    Color::TRANSPARENT
-                },
+                color: if hovered { hover_border() } else { c.border },
                 width: 1.0,
                 radius: 3.0.into(),
             },

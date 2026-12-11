@@ -201,7 +201,7 @@ pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
         bar = bar.push(match crate::i18n::tooltip_for_title(&lang, &menu.title) {
             Some(tip) => iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
                 area,
-                text(tip),
+                tooltip_box(&tip, c.panel_alt, c.border, c.text),
                 iced::widget::tooltip::Position::Bottom,
             )
             .into(),
@@ -221,6 +221,24 @@ pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
         .padding(Padding::default().left(BAR_LEFT))
         .style(move |_| container::Style {
             background: Some(Background::Color(c.bar)),
+            ..Default::default()
+        })
+        .into()
+}
+
+/// Box del tooltip: sfondo pieno e bordo (il testo nudo iced si
+/// sovrappone illeggibile alle voci sotto il cursore).
+fn tooltip_box(tip: &str, bg: Color, border: Color, fg: Color) -> Element<'static, Msg> {
+    container(text(tip.to_string()).size(12).color(fg).width(Length::Fill))
+        .width(Length::Fixed(320.0))
+        .padding(6.0)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(bg)),
+            border: Border {
+                color: border,
+                width: 1.0,
+                radius: 4.0.into(),
+            },
             ..Default::default()
         })
         .into()
@@ -558,7 +576,7 @@ fn menu_row<'a>(
     match tip {
         Some(tip) => iced::widget::tooltip(
             area,
-            text(tip),
+            tooltip_box(&tip, p.surface, p.border, p.text),
             iced::widget::tooltip::Position::FollowCursor,
         )
         .into(),

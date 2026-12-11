@@ -865,6 +865,55 @@ impl AppSettings {
         self.path.parent().map(|dir| dir.join("secrets.toml"))
     }
 
+    /// Mappa conteggi uso completamento (`latex/completion_usage_counts`).
+    pub fn completion_usage_map(&self) -> std::collections::HashMap<String, i64> {
+        parse_counts_json(
+            &self
+                .file
+                .get_str("latex/completion_usage_counts")
+                .unwrap_or_default(),
+        )
+    }
+
+    /// Mappa conteggi uso ambienti (`latex/env_usage_counts`).
+    pub fn env_usage_map(&self) -> std::collections::HashMap<String, i64> {
+        parse_counts_json(
+            &self
+                .file
+                .get_str("latex/env_usage_counts")
+                .unwrap_or_default(),
+        )
+    }
+
+    /// Registra un uso (ranking popup come upstream).
+    pub fn track_completion_usage(&mut self, category: &str, value: &str) {
+        let value = value.trim();
+        if value.is_empty() {
+            return;
+        }
+        let key = format!("{category}:{value}");
+        let mut map = self.completion_usage_map();
+        *map.entry(key).or_insert(0) += 1;
+        if map.len() > 5000 {
+            // Potatura semplice: rimuovi le voci a conteggio minimo.
+            let min = map.values().copied().min().unwrap_or(0);
+            map.retain(|_, count| *count > min);
+        }
+        let text = serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string());
+        self.set("latex/completion_usage_counts", SettingValue::String(text));
+    }
+
+    pub fn track_env_usage(&mut self, env: &str) {
+        let env = env.trim();
+        if env.is_empty() {
+            return;
+        }
+        let mut map = self.env_usage_map();
+        *map.entry(env.to_string()).or_insert(0) += 1;
+        let text = serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string());
+        self.set("latex/env_usage_counts", SettingValue::String(text));
+    }
+
     pub fn toggle_languagetool_enabled(&mut self) -> bool {
         let value = !self.languagetool_enabled();
         self.set("languagetool/enabled", SettingValue::Bool(value))
@@ -1548,6 +1597,19 @@ impl AppSettings {
         }
         true
     }
+}
+
+/// Parsa una mappa JSON `{"cat:value": n}` (tollerante).
+fn parse_counts_json(raw: &str) -> std::collections::HashMap<String, i64> {
+    let mut out = std::collections::HashMap::new();
+    if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw) {
+        for (key, value) in map {
+            if let Some(n) = value.as_i64() {
+                out.insert(key, n);
+            }
+        }
+    }
+    out
 }
 
 fn apply_metrics(settings: &AppSettings, editor: &mut Editor) {

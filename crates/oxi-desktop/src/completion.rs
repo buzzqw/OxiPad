@@ -28,6 +28,8 @@ pub struct Candidate {
     pub caret_at: Option<usize>,
     /// Lunghezza da selezionare a `caret_at` (tabstop snippet).
     pub select_len: usize,
+    /// Tabstop snippet (offset relativi, in ordine di visita Tab).
+    pub tabstops: Vec<(usize, usize)>,
     /// Sorgente della voce (debug e test).
     pub kind: &'static str,
 }
@@ -45,6 +47,7 @@ impl Candidate {
             detail,
             caret_at,
             select_len: 0,
+            tabstops: Vec::new(),
             kind,
         }
     }
@@ -332,12 +335,26 @@ pub fn fuzzy_score(needle: &str, haystack: &str) -> i32 {
 /// Espansione snippet: tabstop `${n:default}`, `${n}`, `$n`, `$0`,
 /// variabili `${FILENAME}`/`${DATE}`/`${CLIPBOARD}` da `vars`.
 /// I tabstop uguali sono specchi (stesso default del primo).
+/// Come [`expand_snippet`] ma restituisce tutti i tabstop in ordine
+/// di visita (1..n, poi 0/finale): `(testo, tabstops)`.
 #[must_use]
-pub fn expand_snippet(body: &str, vars: &HashMap<&str, String>) -> (String, usize, usize) {
+pub fn expand_snippet_full(
+    body: &str,
+    vars: &HashMap<&str, String>,
+) -> (String, Vec<(usize, usize)>) {
+    let (text, _, _, stops) = expand_snippet_inner(body, vars);
+    (text, stops)
+}
+
+fn expand_snippet_inner(
+    body: &str,
+    vars: &HashMap<&str, String>,
+) -> (String, usize, usize, Vec<(usize, usize)>) {
     let mut out = String::with_capacity(body.len());
     let mut defaults: HashMap<String, String> = HashMap::new();
     let mut first_stop: Option<(usize, usize)> = None;
     let mut final_stop: Option<usize> = None;
+    let mut stops: Vec<(String, usize, usize)> = Vec::new();
     let bytes = body.as_bytes();
     let mut i = 0usize;
     while i < body.len() {
@@ -362,8 +379,13 @@ pub fn expand_snippet(body: &str, vars: &HashMap<&str, String>) -> (String, usiz
                     let at = out.len();
                     if name == "0" {
                         final_stop = Some(at);
-                    } else if first_stop.is_none() && name.chars().all(|c| c.is_ascii_digit()) {
-                        first_stop = Some((at, value.len()));
+                    } else if name.chars().all(|c| c.is_ascii_digit()) && !name.is_empty() {
+                        if first_stop.is_none() {
+                            first_stop = Some((at, value.len()));
+                        }
+                        if !stops.iter().any(|(n, _, _)| n == name) {
+                            stops.push((name.to_string(), at, value.len()));
+                        }
                     }
                     out.push_str(&value);
                     i += close + 3;
@@ -375,8 +397,13 @@ pub fn expand_snippet(body: &str, vars: &HashMap<&str, String>) -> (String, usiz
                 let at = out.len();
                 if num == "0" {
                     final_stop = Some(at);
-                } else if first_stop.is_none() {
-                    first_stop = Some((at, value.len()));
+                } else {
+                    if first_stop.is_none() {
+                        first_stop = Some((at, value.len()));
+                    }
+                    if !stops.iter().any(|(n, _, _)| n == &num) {
+                        stops.push((num.clone(), at, value.len()));
+                    }
                 }
                 out.push_str(&value);
                 i += 2;
@@ -391,7 +418,17 @@ pub fn expand_snippet(body: &str, vars: &HashMap<&str, String>) -> (String, usiz
         Some((at, len)) => (at, len),
         None => (final_stop.unwrap_or(out.len()), 0),
     };
-    (out, caret, select)
+    stops.sort_by_key(|(name, _, _)| name.parse::<usize>().unwrap_or(usize::MAX));
+    let mut ordered: Vec<(usize, usize)> = stops.iter().map(|(_, at, len)| (*at, *len)).collect();
+    if let Some(end) = final_stop
+        && !ordered.iter().any(|(at, _)| *at == end)
+    {
+        ordered.push((end, 0));
+    }
+    if ordered.is_empty() {
+        ordered.push((caret, select));
+    }
+    (out, caret, select, ordered)
 }
 
 struct ParsedTerm {
@@ -431,6 +468,10 @@ pub struct Inputs<'a> {
     pub option_candidates: &'a [String],
     /// Ambienti aperti prima del cursore (per `\end{`), dal più interno.
     pub open_environments: &'a [String],
+    /// Conteggii uso completamento (`categoria:valore -> n`).
+    pub usage: &'a std::collections::HashMap<String, i64>,
+    /// Conteggii uso ambienti (`ambiente -> n`).
+    pub env_usage: &'a std::collections::HashMap<String, i64>,
 }
 
 const KNOWN_PACKAGES: &[&str] = &[
@@ -731,6 +772,7 @@ pub fn candidates(
     if prefix.is_empty() {
         out.truncate(20);
     }
+    sort_by_usage(&mut out, &detected.detected, inputs);
     // La voce identica al prefisso resta in cima solo per i comandi
     // LaTeX (upstream); se è l'unica, nessun popup.
     // La voce identica da sola non apre il popup (upstream); con altre
@@ -742,6 +784,86 @@ pub fn candidates(
         out.insert(0, exact_cand);
     }
     out
+}
+
+/// Riduce un'etichetta al nome comando per i conteggi uso upstream.
+pub(crate) fn usage_command(value: &str) -> &str {
+    let text = value.split("  [").next().unwrap_or(value).trim();
+    let mut end = text.len();
+    for separator in ['[', '{', '(', '<'] {
+        if let Some(at) = text.find(separator)
+            && at > 0
+        {
+            end = end.min(at);
+        }
+    }
+    &text[..end]
+}
+
+/// Categoria di ranking per contesto (nomi upstream).
+pub(crate) fn usage_category(detected: &Detected) -> Option<&'static str> {
+    match detected {
+        Detected::Word => Some("cmd"),
+        Detected::Options { .. } => Some("option"),
+        Detected::CodeLanguage | Detected::ListingsLanguage => Some("language"),
+        Detected::Environment { .. } => None,
+        Detected::Brace { command } => {
+            let cmd = command.to_lowercase();
+            match cmd.as_str() {
+                "ref" | "eqref" | "pageref" | "autoref" | "cref" | "crefs" | "crefrange"
+                | "nameref" | "namecrefs" | "lcnamecref" | "vref" | "vpageref" | "cpageref"
+                | "labelcref" | "hyperlink" | "hypertarget" => Some("label"),
+                "cite" | "citep" | "citet" | "citeauthor" | "citeyear" | "parencite"
+                | "footcite" | "textcite" | "autocite" | "fullcite" | "citetitle" | "citealt"
+                | "citealp" | "footfullcite" | "citenum" => Some("cite"),
+                "usepackage" => Some("package"),
+                "documentclass" => Some("class"),
+                "input" | "include" | "subfile" | "subinputfrom" | "includefrom" | "subimport"
+                | "includegraphics" | "includesvg" | "includeinkscape" | "bibliography"
+                | "addbibresource" => Some("file"),
+                _ => Some("cmd"),
+            }
+        }
+    }
+}
+
+/// Ordina stabilmente per uso decrescente (upstream `_sort_by_usage`).
+fn sort_by_usage(out: &mut [Candidate], detected: &Detected, inputs: &Inputs<'_>) {
+    if matches!(detected, Detected::Environment { .. }) {
+        out.sort_by_key(|cand| {
+            std::cmp::Reverse(
+                inputs
+                    .env_usage
+                    .get(cand.label.as_str())
+                    .copied()
+                    .unwrap_or(0),
+            )
+        });
+        return;
+    }
+    let Some(category) = usage_category(detected) else {
+        return;
+    };
+    let is_cmd = category == "cmd";
+    out.sort_by_key(|cand| {
+        let value = if is_cmd {
+            usage_command(&cand.label).to_string()
+        } else {
+            cand.label
+                .split("  [")
+                .next()
+                .unwrap_or(&cand.label)
+                .trim()
+                .to_string()
+        };
+        std::cmp::Reverse(
+            inputs
+                .usage
+                .get(&format!("{category}:{value}"))
+                .copied()
+                .unwrap_or(0),
+        )
+    });
 }
 
 fn available_environments(inputs: &Inputs<'_>) -> Vec<String> {
@@ -1033,10 +1155,12 @@ fn word_candidates(
                         def.description.to_string(),
                         "snippet",
                     );
-                    let (text, caret, select) = expand_snippet(def.body, &HashMap::new());
+                    let (text, stops) = expand_snippet_full(def.body, &HashMap::new());
+                    let (caret, select) = stops.first().copied().unwrap_or((text.len(), 0));
                     cand.insert = text;
                     cand.caret_at = Some(caret);
                     cand.select_len = select;
+                    cand.tabstops = stops;
                     let key = cand.label.to_lowercase();
                     if key == prefix_key {
                         if exact.is_none() {
@@ -1191,6 +1315,8 @@ mod tests {
             file_candidates: &[],
             option_candidates: &[],
             open_environments: &[],
+            usage: Box::leak(Box::new(std::collections::HashMap::new())),
+            env_usage: Box::leak(Box::new(std::collections::HashMap::new())),
         }
     }
 
@@ -1268,10 +1394,12 @@ mod tests {
 
     #[test]
     fn snippet_expansion_places_caret_on_first_tabstop() {
-        let (text, caret, select) =
-            expand_snippet("def ${1:nome}(${2:args}):\n    ${0:pass}", &HashMap::new());
+        let (text, stops) =
+            expand_snippet_full("def ${1:nome}(${2:args}):\n    ${0:pass}", &HashMap::new());
         assert_eq!(text, "def nome(args):\n    pass");
+        let (caret, select) = stops[0];
         assert_eq!(&text[caret..caret + select], "nome");
+        assert_eq!(stops.len(), 3);
     }
 
     #[test]
