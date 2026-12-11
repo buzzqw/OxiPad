@@ -42,7 +42,9 @@
 
 ### 2. Plugin ABI 2 and AI key management
 
-- [ ] ABI 2: fs/net/process imports with path sandbox and network off.
+- [x] ABI 2: fs/net/process host imports gated by capabilities,
+      sandbox-confined fs (desktop: startup cwd), network off by
+      default (`HostLimits.allow_network`).
 - [x] AI plugin dialog: endpoint/model in settings, API key in a
       dedicated `secrets.toml` (0600); env vars still take precedence.
 - [ ] Declarative plugin panels (widgets, not pixels).

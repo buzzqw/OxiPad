@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const API_VERSION: u32 = 1;
+/// ABI 2: importa gli host import `fs_read`/`fs_write`/`http_get`/`spawn`.
+pub const API_VERSION_2: u32 = 2;
 
 /// Permesso dichiarato. Le capability non dichiarate non sono visibili.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -70,9 +72,9 @@ impl Manifest {
                 self.schema
             )));
         }
-        if self.api != API_VERSION {
+        if !(API_VERSION..=API_VERSION_2).contains(&self.api) {
             return Err(crate::PluginError::Manifest(format!(
-                "api {} non supportata (attesa {API_VERSION})",
+                "api {} non supportata (attesa {API_VERSION} o {API_VERSION_2})",
                 self.api
             )));
         }

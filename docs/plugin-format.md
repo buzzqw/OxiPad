@@ -1,6 +1,6 @@
 # OxiPad plugin format
 
-> Status: ABI 1, 2026-12-11. Decision:
+> Status: ABI 1 + ABI 2, 2026-12-11. Decision:
 > [ADR-0012](adr/0012-plugin-abi-json-wasmi.md). Worked example:
 > [`../samples/hello-plugin/`](../samples/hello-plugin/README.md).
 
@@ -66,6 +66,27 @@ Available host imports:
 There are no imports for network, filesystem or processes. A module
 importing them is not instantiated: capability is a declaration,
 not an implicit permission.
+
+## ABI 2 (host imports)
+
+Manifests with `api = 2` may import additional host functions
+(same `(ptr, len) -> i64` packed-pointer JSON protocol; the guest
+`oxipad_abi()` must return the declared version, and ABI 1 modules
+importing them still fail instantiation):
+
+| Import | Capability | Request | Result |
+|---|---|---|---|
+| `oxipad.fs_read` | `fs` | `{"path"}` | `{"content": …}` (UTF-8 lossy, 1 MiB cap) |
+| `oxipad.fs_write` | `fs` | `{"path","content"}` | `{"written": bytes}` (parent dirs created in sandbox) |
+| `oxipad.http_get` | `net` + host `allow_network` | `{"url"}` | `{"status": N, "body": …}` (512 KiB cap) |
+| `oxipad.spawn` | `process` | `{"program","args":[…]}` | `{"status": exit\|null, "stdout": …}` (bare program name via PATH, sandbox cwd, 30 s timeout kill) |
+
+Filesystem access is confined to the host-configured
+`HostLimits.sandbox_root` (absolute paths and `..` escapes are
+rejected; the desktop sets it to the startup working directory).
+Network is off unless the host sets `allow_network: true`
+(desktop default: off). Without the declared capability each
+import returns `{"ok":false,"error":…}` instead of trapping.
 
 ## Security
 

@@ -10,19 +10,29 @@
 //!
 //! La firma copre `DOMAIN || manifest.toml || plugin.wasm`. Il runtime usa
 //! `wasmi` (interprete puro Rust) con memoria e fuel limitati. Le capability
-//! dichiarate sono le sole visibili al plugin; rete, filesystem e processi non
-//! hanno import host: un modulo che li importa non si istanzia.
+//! dichiarate sono le sole visibili al plugin. In ABI 1 rete, filesystem e
+//! processi non hanno import host: un modulo che li importa non si istanzia.
+//! In ABI 2 (`api = 2` nel manifest, `oxipad_abi() -> 2`) sono collegati
+//! anche gli import seguenti, gated da capability e da `HostLimits`;
+//! per `api = 1` restano non collegati e l'istanziazione fallisce.
 //!
-//! ABI (versione 1):
+//! ABI:
 //!
-//! - `oxipad_abi() -> i32` deve restituire `1`;
+//! - `oxipad_abi() -> i32` deve restituire la versione dichiarata
+//!   nel manifest (1 o 2);
 //! - `oxipad_alloc(len: i32) -> i32` restituisce un offset in memoria;
 //! - `oxipad_call(ptr: i32, len: i32) -> i64` riceve il JSON
 //!   `{"command": "...", "args": ...}` e restituisce `(ptr << 32) | len` di un
 //!   JSON.
 //!
 //! Il plugin può importare `oxipad.log(ptr, len)` e
-//! `oxipad.has_capability(ptr, len) -> i32`.
+//! `oxipad.has_capability(ptr, len) -> i32`. Con `api = 2` può inoltre
+//! importare `fs_read`/`fs_write` (capability `fs`, confinati in
+//! `HostLimits::sandbox_root`), `http_get` (capability `net` e
+//! `HostLimits::allow_network`) e `spawn` (capability `process`), tutti
+//! con firma `(ptr, len) -> i64` e risposte JSON
+//! `{"ok":true,"result":...}` / `{"ok":false,"error":"..."}` allocate
+//! dall'host tramite `oxipad_alloc`.
 
 #![forbid(unsafe_code)]
 
@@ -35,7 +45,9 @@ pub use builtin::{
     BuiltinPlugin, BuiltinRegistry, ComparePlugin, EncryptPlugin, FormatterPlugin, GitPlugin,
     HexPlugin, LanguageToolPlugin, RestPlugin, SpreadsheetPlugin, TextToolsPlugin, WebSearchPlugin,
 };
-pub use manifest::{API_VERSION, Capability, Manifest, PluginCommand, PluginPanel, SCHEMA_VERSION};
+pub use manifest::{
+    API_VERSION, API_VERSION_2, Capability, Manifest, PluginCommand, PluginPanel, SCHEMA_VERSION,
+};
 pub use runtime::{HostLimits, PluginCall, PluginRuntime};
 pub use signature::{PluginBundle, Verifier};
 

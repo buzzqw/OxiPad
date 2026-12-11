@@ -1,6 +1,9 @@
 //! Runtime WASM dei plugin: `wasmi`, memoria/fuel limitati, capability.
 
 use std::collections::HashSet;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use wasmi::{
@@ -11,10 +14,15 @@ use crate::manifest::{Capability, Manifest};
 use crate::{PluginBundle, PluginError};
 
 /// Limiti di sicurezza di una chiamata.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostLimits {
     pub memory_bytes: usize,
     pub fuel: u64,
+    /// Radice di confinamento per `fs_*` (ABI 2) e cwd di `spawn`.
+    /// `None`: nessun filesystem accessibile ai plugin.
+    pub sandbox_root: Option<PathBuf>,
+    /// Consente `http_get` (ABI 2) solo con la capability `net` dichiarata.
+    pub allow_network: bool,
 }
 
 impl Default for HostLimits {
@@ -22,9 +30,23 @@ impl Default for HostLimits {
         Self {
             memory_bytes: 64 * 1024 * 1024,
             fuel: 20_000_000,
+            sandbox_root: None,
+            allow_network: false,
         }
     }
 }
+
+/// Tetto dei contenuti letti/scritti via `fs_read`/`fs_write` (ABI 2).
+const MAX_FS_BYTES: usize = 1024 * 1024;
+/// Tetto del corpo restituito da `http_get` (ABI 2).
+const MAX_HTTP_BYTES: usize = 512 * 1024;
+/// Tetto dello stdout catturato da `spawn` (ABI 2).
+const MAX_SPAWN_BYTES: usize = 512 * 1024;
+/// Tetto della richiesta JSON degli import ABI 2 (il contenuto di
+/// `fs_write` è poi limitato a `MAX_FS_BYTES`).
+const MAX_HOST_REQUEST: i32 = 8 * 1024 * 1024;
+/// Timeout di `spawn` (ABI 2): il processo è terminato allo scadere.
+const SPAWN_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Risultato di una chiamata: JSON del plugin e log raccolti.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +59,8 @@ struct HostState {
     capabilities: HashSet<Capability>,
     logs: Vec<String>,
     limits: StoreLimits,
+    sandbox_root: Option<PathBuf>,
+    allow_network: bool,
 }
 
 /// Plugin compilato, pronto per chiamate isolate.
@@ -97,6 +121,8 @@ impl PluginRuntime {
                 limits: StoreLimitsBuilder::new()
                     .memory_size(self.limits.memory_bytes)
                     .build(),
+                sandbox_root: self.limits.sandbox_root.clone(),
+                allow_network: self.limits.allow_network,
             },
         );
         store.limiter(|state| &mut state.limits);
@@ -105,7 +131,12 @@ impl PluginRuntime {
             .map_err(|error| PluginError::Runtime(error.to_string()))?;
 
         let mut linker = Linker::new(&self.engine);
-        add_host_functions(&mut linker)?;
+        // Gli import ABI 2 sono collegati solo per i manifest api=2:
+        // un modulo api=1 che li importa non si istanzia, come in ABI 1.
+        add_host_functions(
+            &mut linker,
+            self.manifest.api == crate::manifest::API_VERSION_2,
+        )?;
         let instance = linker
             .instantiate_and_start(&mut store, &self.module)
             .map_err(|error| PluginError::Runtime(error.to_string()))?;
@@ -115,10 +146,10 @@ impl PluginRuntime {
             .map_err(|_| PluginError::Protocol("manca oxipad_abi".into()))?
             .call(&mut store, ())
             .map_err(|error| PluginError::Runtime(error.to_string()))?;
-        if abi != crate::manifest::API_VERSION as i32 {
+        if abi != self.manifest.api as i32 {
             return Err(PluginError::Protocol(format!(
-                "ABI {abi} non supportata (attesa {})",
-                crate::manifest::API_VERSION
+                "ABI {abi} non supportata (dichiarata {})",
+                self.manifest.api
             )));
         }
 
@@ -179,7 +210,7 @@ impl PluginRuntime {
     }
 }
 
-fn add_host_functions(linker: &mut Linker<HostState>) -> Result<(), PluginError> {
+fn add_host_functions(linker: &mut Linker<HostState>, abi2: bool) -> Result<(), PluginError> {
     linker
         .func_wrap(
             "oxipad",
@@ -209,6 +240,27 @@ fn add_host_functions(linker: &mut Linker<HostState>) -> Result<(), PluginError>
             },
         )
         .map_err(|error| PluginError::Runtime(error.to_string()))?;
+    if abi2 {
+        for (name, handler) in [
+            (
+                "fs_read",
+                op_fs_read as fn(&HostState, &Value) -> Result<Value, String>,
+            ),
+            ("fs_write", op_fs_write),
+            ("http_get", op_http_get),
+            ("spawn", op_spawn),
+        ] {
+            linker
+                .func_wrap(
+                    "oxipad",
+                    name,
+                    move |mut caller: Caller<'_, HostState>, pointer: i32, length: i32| {
+                        respond(&mut caller, pointer, length, handler)
+                    },
+                )
+                .map_err(|error| PluginError::Runtime(error.to_string()))?;
+        }
+    }
     Ok(())
 }
 
@@ -217,7 +269,16 @@ fn read_guest(
     pointer: i32,
     length: i32,
 ) -> Result<String, wasmi::Error> {
-    if pointer < 0 || !(0..=1024 * 1024).contains(&length) {
+    read_guest_limited(caller, pointer, length, 1024 * 1024)
+}
+
+fn read_guest_limited(
+    caller: &Caller<'_, HostState>,
+    pointer: i32,
+    length: i32,
+    max_length: i32,
+) -> Result<String, wasmi::Error> {
+    if pointer < 0 || !(0..=max_length).contains(&length) {
         return Err(wasmi::Error::new("lettura guest fuori dai limiti"));
     }
     let Some(Extern::Memory(memory)) = caller.get_export("memory") else {
@@ -228,6 +289,315 @@ fn read_guest(
         .read(caller, pointer as usize, &mut bytes)
         .map_err(|error| wasmi::Error::new(error.to_string()))?;
     String::from_utf8(bytes).map_err(|_| wasmi::Error::new("testo guest non UTF-8"))
+}
+
+/// Esegue un import ABI 2 e scrive la risposta JSON nella memoria guest
+/// (allocata con `oxipad_alloc`, come per `oxipad_call`), restituendo
+/// `(ptr << 32) | len`. Gli errori operativi diventano
+/// `{"ok":false,"error":"..."}`; solo i guasti del protocollo (memoria o
+/// alloc assenti) intrappolano.
+fn respond(
+    caller: &mut Caller<'_, HostState>,
+    pointer: i32,
+    length: i32,
+    handler: fn(&HostState, &Value) -> Result<Value, String>,
+) -> Result<i64, wasmi::Error> {
+    let payload = match read_guest_limited(caller, pointer, length, MAX_HOST_REQUEST) {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(request) => match handler(caller.data(), &request) {
+                Ok(result) => json!({"ok": true, "result": result}),
+                Err(error) => json!({"ok": false, "error": error}),
+            },
+            Err(error) => {
+                json!({"ok": false, "error": format!("richiesta JSON non valida: {error}")})
+            }
+        },
+        Err(error) => json!({"ok": false, "error": error.to_string()}),
+    };
+    write_guest_response(caller, &payload)
+}
+
+fn write_guest_response(
+    caller: &mut Caller<'_, HostState>,
+    payload: &Value,
+) -> Result<i64, wasmi::Error> {
+    let bytes = payload.to_string().into_bytes();
+    let length =
+        i32::try_from(bytes.len()).map_err(|_| wasmi::Error::new("risposta host troppo grande"))?;
+    let Some(Extern::Func(func)) = caller.get_export("oxipad_alloc") else {
+        return Err(wasmi::Error::new("manca oxipad_alloc"));
+    };
+    let alloc = func
+        .typed::<i32, i32>(&*caller)
+        .map_err(|error| wasmi::Error::new(error.to_string()))?;
+    let pointer = alloc
+        .call(&mut *caller, length)
+        .map_err(|error| wasmi::Error::new(error.to_string()))?;
+    if pointer < 0 {
+        return Err(wasmi::Error::new("alloc ha restituito un offset negativo"));
+    }
+    let Some(Extern::Memory(memory)) = caller.get_export("memory") else {
+        return Err(wasmi::Error::new("manca la memoria esportata"));
+    };
+    memory
+        .write(&mut *caller, pointer as usize, &bytes)
+        .map_err(|error| wasmi::Error::new(error.to_string()))?;
+    Ok(((pointer as u64) << 32 | length as u64) as i64)
+}
+
+fn string_field<'a>(request: &'a Value, field: &str) -> Result<&'a str, String> {
+    request
+        .get(field)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("campo '{field}' mancante o non stringa"))
+}
+
+fn require_capability(state: &HostState, capability: Capability) -> Result<(), String> {
+    if state.capabilities.contains(&capability) {
+        Ok(())
+    } else {
+        Err(format!(
+            "capability {} non dichiarata nel manifest",
+            capability.as_str()
+        ))
+    }
+}
+
+fn lossy_capped(bytes: &[u8], cap: usize) -> String {
+    String::from_utf8_lossy(&bytes[..bytes.len().min(cap)]).into_owned()
+}
+
+/// Risolve `relative` sotto la sandbox: rifiuta percorsi assoluti e
+/// componenti `..`. Restituisce il percorso lessicale (i link
+/// simbolici sono verificati da chi legge/scrive).
+fn sandbox_path(state: &HostState, relative: &str) -> Result<PathBuf, String> {
+    let root = state
+        .sandbox_root
+        .as_deref()
+        .ok_or_else(|| "nessuna sandbox configurata dall'host".to_string())?;
+    if relative.trim().is_empty() {
+        return Err("percorso vuoto".into());
+    }
+    let requested = Path::new(relative);
+    if requested.is_absolute() {
+        return Err(format!(
+            "percorso assoluto rifiutato (fuori dalla sandbox): {relative}"
+        ));
+    }
+    for component in requested.components() {
+        match component {
+            Component::ParentDir => {
+                return Err(format!("percorso fuori dalla sandbox: {relative}"));
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(format!(
+                    "percorso assoluto rifiutato (fuori dalla sandbox): {relative}"
+                ));
+            }
+            Component::Normal(_) | Component::CurDir => {}
+        }
+    }
+    Ok(root.join(requested))
+}
+
+/// Radice canonica della sandbox, creandola se manca (solo in scrittura).
+fn sandbox_root_canonical(state: &HostState, create: bool) -> Result<PathBuf, String> {
+    let root = state
+        .sandbox_root
+        .as_deref()
+        .ok_or_else(|| "nessuna sandbox configurata dall'host".to_string())?;
+    if create {
+        std::fs::create_dir_all(root)
+            .map_err(|error| format!("creazione sandbox fallita: {error}"))?;
+    }
+    std::fs::canonicalize(root).map_err(|error| format!("sandbox non accessibile: {error}"))
+}
+
+fn op_fs_read(state: &HostState, request: &Value) -> Result<Value, String> {
+    require_capability(state, Capability::Fs)?;
+    let relative = string_field(request, "path")?;
+    let target = sandbox_path(state, relative)?;
+    let root = sandbox_root_canonical(state, false)?;
+    let canonical = std::fs::canonicalize(&target)
+        .map_err(|error| format!("lettura file {relative} fallita: {error}"))?;
+    if !canonical.starts_with(&root) {
+        return Err(format!("percorso fuori dalla sandbox: {relative}"));
+    }
+    let bytes = std::fs::read(&canonical)
+        .map_err(|error| format!("lettura file {relative} fallita: {error}"))?;
+    Ok(json!({"content": lossy_capped(&bytes, MAX_FS_BYTES)}))
+}
+
+fn op_fs_write(state: &HostState, request: &Value) -> Result<Value, String> {
+    require_capability(state, Capability::Fs)?;
+    let relative = string_field(request, "path")?;
+    let content = string_field(request, "content")?;
+    if content.len() > MAX_FS_BYTES {
+        return Err(format!(
+            "contenuto troppo grande ({} byte, massimo {MAX_FS_BYTES})",
+            content.len()
+        ));
+    }
+    let _ = sandbox_path(state, relative)?;
+    let root = sandbox_root_canonical(state, true)?;
+    // Costruisce il percorso componente per componente: crea i
+    // genitori dentro la sandbox e rifiuta i link che ne escono.
+    let mut current = root.clone();
+    let components: Vec<_> = Path::new(relative)
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(name) => Some(name.to_os_string()),
+            _ => None,
+        })
+        .collect();
+    for (index, name) in components.iter().enumerate() {
+        current.push(name);
+        let last = index + 1 == components.len();
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                if last {
+                    return Err(format!("link simbolico rifiutato: {relative}"));
+                }
+                let canonical = std::fs::canonicalize(&current)
+                    .map_err(|error| format!("percorso {relative} non valido: {error}"))?;
+                if !canonical.starts_with(&root) {
+                    return Err(format!("percorso fuori dalla sandbox: {relative}"));
+                }
+                current = canonical;
+            }
+            Ok(_) if !last => {
+                let canonical = std::fs::canonicalize(&current)
+                    .map_err(|error| format!("percorso {relative} non valido: {error}"))?;
+                if !canonical.starts_with(&root) {
+                    return Err(format!("percorso fuori dalla sandbox: {relative}"));
+                }
+                current = canonical;
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if !last {
+                    std::fs::create_dir(&current)
+                        .map_err(|error| format!("creazione cartella fallita: {error}"))?;
+                }
+            }
+            Err(error) => return Err(format!("percorso {relative} non valido: {error}")),
+        }
+    }
+    std::fs::write(&current, content)
+        .map_err(|error| format!("scrittura file {relative} fallita: {error}"))?;
+    Ok(json!({"written": content.len()}))
+}
+
+fn op_http_get(state: &HostState, request: &Value) -> Result<Value, String> {
+    require_capability(state, Capability::Net)?;
+    if !state.allow_network {
+        return Err("rete disabilitata dall'host (allow_network=false)".into());
+    }
+    let url = string_field(request, "url")?;
+    match oxi_http::get(url, Duration::from_secs(20)) {
+        Ok(response) => Ok(json!({
+            "status": response.status,
+            "body": lossy_capped(response.body.as_bytes(), MAX_HTTP_BYTES),
+        })),
+        // oxi-http segnala gli status non-2xx come errore: il plugin
+        // riceve comunque status e corpo (troncato da oxi-http).
+        Err(oxi_http::HttpError::Status(status, body)) => Ok(json!({
+            "status": status,
+            "body": lossy_capped(body.as_bytes(), MAX_HTTP_BYTES),
+        })),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn op_spawn(state: &HostState, request: &Value) -> Result<Value, String> {
+    require_capability(state, Capability::Process)?;
+    let program = string_field(request, "program")?;
+    // Solo nomi di programma nudi, risolti tramite PATH: nessun
+    // separatore, così il plugin non sceglie un eseguibile per percorso.
+    if program.is_empty()
+        || program == "."
+        || program == ".."
+        || program.contains('/')
+        || program.contains('\\')
+    {
+        return Err(format!(
+            "programma non ammesso (atteso un nome senza separatori): {program}"
+        ));
+    }
+    let mut args = Vec::new();
+    if let Some(value) = request.get("args") {
+        let list = value
+            .as_array()
+            .ok_or_else(|| "campo 'args' non è un array".to_string())?;
+        for arg in list {
+            args.push(
+                arg.as_str()
+                    .ok_or_else(|| "argomenti 'args' non stringa".to_string())?
+                    .to_string(),
+            );
+        }
+    }
+    let mut command = std::process::Command::new(program);
+    command
+        .args(&args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    if let Some(root) = &state.sandbox_root {
+        command.current_dir(root);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("avvio programma {program} fallito: {error}"))?;
+    // Lo stdout è drenato in un thread (limitato a MAX_SPAWN_BYTES,
+    // il resto è scartato) così un programma prolisso non si blocca
+    // sulla pipe mentre si attende con try_wait.
+    let mut stdout = child.stdout.take().expect("stdout catturato");
+    let reader = std::thread::spawn(move || {
+        let mut captured = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    if captured.len() < MAX_SPAWN_BYTES {
+                        let end = (captured.len() + read).min(MAX_SPAWN_BYTES);
+                        captured.extend_from_slice(&chunk[..end - captured.len()]);
+                    }
+                }
+            }
+        }
+        captured
+    });
+    let deadline = Instant::now() + SPAWN_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return Err(format!(
+                    "programma {program} terminato per timeout ({} s)",
+                    SPAWN_TIMEOUT.as_secs()
+                ));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return Err(format!("attesa programma {program} fallita: {error}"));
+            }
+        }
+    };
+    let captured = reader.join().unwrap_or_default();
+    Ok(json!({
+        "status": status.code(),
+        "stdout": lossy_capped(&captured, MAX_SPAWN_BYTES),
+    }))
 }
 
 #[cfg(test)]
@@ -382,9 +752,257 @@ mod tests {
             HostLimits {
                 memory_bytes: 1024 * 1024,
                 fuel: 10_000,
+                ..HostLimits::default()
             },
         )
         .unwrap();
         assert!(runtime.call("echo", json!({})).is_err());
+    }
+
+    // --- ABI 2 -----------------------------------------------------------
+
+    fn manifest_api2(capabilities: Vec<crate::manifest::Capability>) -> Manifest {
+        let mut manifest = manifest();
+        manifest.api = crate::manifest::API_VERSION_2;
+        manifest.capabilities = capabilities;
+        manifest
+    }
+
+    fn temp_sandbox(name: &str) -> PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("oxi-plugin-{name}-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn abi2_limits(root: &Path) -> HostLimits {
+        HostLimits {
+            sandbox_root: Some(root.to_path_buf()),
+            allow_network: true,
+            ..HostLimits::default()
+        }
+    }
+
+    /// Modulo ABI 2 minimo: importa `import`, gli passa `request` e
+    /// restituisce la risposta dell'host come risposta di `oxipad_call`.
+    fn abi2_wat(import: &str, request: &str) -> String {
+        let escaped = request.replace('\\', "\\\\").replace('"', "\\\"");
+        format!(
+            r#"(module
+                (import "oxipad" "{import}" (func $imp (param i32 i32) (result i64)))
+                (memory (export "memory") 1)
+                (data (i32.const 128) "{escaped}")
+                (func (export "oxipad_abi") (result i32) i32.const 2)
+                (func (export "oxipad_alloc") (param i32) (result i32) i32.const 4096)
+                (func (export "oxipad_call") (param i32 i32) (result i64)
+                    i32.const 128
+                    i32.const {len}
+                    call $imp)
+            )"#,
+            len = request.len(),
+        )
+    }
+
+    fn run_abi2(
+        manifest: Manifest,
+        limits: HostLimits,
+        import: &str,
+        request: Value,
+    ) -> Result<PluginCall, PluginError> {
+        let wat = abi2_wat(import, &request.to_string());
+        let runtime = PluginRuntime::with_limits(manifest, wat.as_bytes(), limits).unwrap();
+        runtime.call("echo", json!({}))
+    }
+
+    fn error_text(result: &Result<PluginCall, PluginError>) -> String {
+        result.as_ref().unwrap_err().to_string()
+    }
+
+    #[test]
+    fn abi2_fs_write_then_read_roundtrips_inside_sandbox() {
+        let dir = temp_sandbox("fs-roundtrip");
+        let manifest = manifest_api2(vec![crate::manifest::Capability::Fs]);
+        let written = run_abi2(
+            manifest.clone(),
+            abi2_limits(&dir),
+            "fs_write",
+            json!({"path": "sub/nota.txt", "content": "ciao sandbox"}),
+        )
+        .unwrap()
+        .result;
+        assert_eq!(written.get("written").and_then(Value::as_u64), Some(12));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("sub/nota.txt")).unwrap(),
+            "ciao sandbox"
+        );
+        let read = run_abi2(
+            manifest,
+            abi2_limits(&dir),
+            "fs_read",
+            json!({"path": "sub/nota.txt"}),
+        )
+        .unwrap()
+        .result;
+        assert_eq!(
+            read.get("content").and_then(Value::as_str),
+            Some("ciao sandbox")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn abi2_fs_rejects_traversal_absolute_paths_and_missing_capability() {
+        let dir = temp_sandbox("fs-traversal");
+        let manifest = manifest_api2(vec![crate::manifest::Capability::Fs]);
+        for request in [
+            json!({"path": "../evil.txt", "content": "x"}),
+            json!({"path": "/tmp/evil.txt", "content": "x"}),
+            json!({"path": "sub/../../evil.txt", "content": "x"}),
+        ] {
+            let result = run_abi2(manifest.clone(), abi2_limits(&dir), "fs_write", request);
+            assert!(error_text(&result).contains("sandbox"), "{result:?}");
+        }
+        assert!(!dir.parent().unwrap().join("evil.txt").exists());
+        // Senza capability fs anche un percorso lecito è rifiutato.
+        let denied = run_abi2(
+            manifest_api2(vec![]),
+            abi2_limits(&dir),
+            "fs_read",
+            json!({"path": "nota.txt"}),
+        );
+        assert!(error_text(&denied).contains("capability fs"), "{denied:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn abi2_http_get_requires_net_capability_and_allow_network() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 1024];
+            let _ = stream.read(&mut buffer);
+            let body = "ciao http";
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        });
+        let url = format!("http://{address}/");
+        let dir = temp_sandbox("http");
+
+        let no_network = run_abi2(
+            manifest_api2(vec![crate::manifest::Capability::Net]),
+            HostLimits {
+                sandbox_root: Some(dir.clone()),
+                allow_network: false,
+                ..HostLimits::default()
+            },
+            "http_get",
+            json!({"url": url}),
+        );
+        assert!(error_text(&no_network).contains("rete"), "{no_network:?}");
+
+        let no_capability = run_abi2(
+            manifest_api2(vec![]),
+            abi2_limits(&dir),
+            "http_get",
+            json!({"url": url}),
+        );
+        assert!(
+            error_text(&no_capability).contains("capability net"),
+            "{no_capability:?}"
+        );
+
+        let fetched = run_abi2(
+            manifest_api2(vec![crate::manifest::Capability::Net]),
+            abi2_limits(&dir),
+            "http_get",
+            json!({"url": url}),
+        )
+        .unwrap()
+        .result;
+        assert_eq!(fetched.get("status").and_then(Value::as_u64), Some(200));
+        assert_eq!(
+            fetched.get("body").and_then(Value::as_str),
+            Some("ciao http")
+        );
+        server.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn abi2_spawn_echo_works_and_requires_process_capability() {
+        let dir = temp_sandbox("spawn");
+        let ran = run_abi2(
+            manifest_api2(vec![crate::manifest::Capability::Process]),
+            abi2_limits(&dir),
+            "spawn",
+            json!({"program": "echo", "args": ["ciao processo"]}),
+        )
+        .unwrap()
+        .result;
+        assert_eq!(ran.get("status").and_then(Value::as_i64), Some(0));
+        assert!(
+            ran.get("stdout")
+                .and_then(Value::as_str)
+                .unwrap()
+                .contains("ciao processo"),
+            "{ran:?}"
+        );
+
+        let denied = run_abi2(
+            manifest_api2(vec![]),
+            abi2_limits(&dir),
+            "spawn",
+            json!({"program": "echo", "args": ["ciao"]}),
+        );
+        assert!(
+            error_text(&denied).contains("capability process"),
+            "{denied:?}"
+        );
+
+        let with_path = run_abi2(
+            manifest_api2(vec![crate::manifest::Capability::Process]),
+            abi2_limits(&dir),
+            "spawn",
+            json!({"program": "/bin/echo", "args": ["ciao"]}),
+        );
+        assert!(
+            error_text(&with_path).contains("senza separatori"),
+            "{with_path:?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn abi1_module_importing_abi2_functions_is_refused() {
+        let dir = temp_sandbox("abi1-refused");
+        let wat =
+            abi2_wat("fs_read", r#"{"path":"nota.txt"}"#).replace("i32.const 2)", "i32.const 1)");
+        // Manifest api=1: gli import ABI 2 non sono collegati, il
+        // modulo non si istanzia (comportamento ABI 1 invariato).
+        let runtime =
+            PluginRuntime::with_limits(manifest(), wat.as_bytes(), abi2_limits(&dir)).unwrap();
+        assert!(runtime.call("echo", json!({})).is_err());
+        // Manifest api=2 ma guest che dichiara ABI 1: rifiutato dal
+        // controllo di versione.
+        let runtime = PluginRuntime::with_limits(
+            manifest_api2(vec![crate::manifest::Capability::Fs]),
+            wat.as_bytes(),
+            abi2_limits(&dir),
+        )
+        .unwrap();
+        assert!(runtime.call("echo", json!({})).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

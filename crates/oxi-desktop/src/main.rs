@@ -2397,9 +2397,19 @@ impl State {
             if !path.is_dir() {
                 continue;
             }
-            match PluginBundle::load(&path, &verifier)
-                .and_then(|bundle| Ok((bundle.manifest.clone(), PluginRuntime::new(&bundle)?)))
-            {
+            match PluginBundle::load(&path, &verifier).and_then(|bundle| {
+                // ABI 2: sandbox = directory corrente all'avvio;
+                // rete spenta di default (http_get richiede opt-in host).
+                let limits = oxi_plugin::HostLimits {
+                    sandbox_root: std::env::current_dir().ok(),
+                    allow_network: false,
+                    ..Default::default()
+                };
+                Ok((
+                    bundle.manifest.clone(),
+                    PluginRuntime::with_limits(bundle.manifest.clone(), &bundle.wasm, limits)?,
+                ))
+            }) {
                 Ok((manifest, runtime)) => {
                     loaded += 1;
                     self.external_plugins
