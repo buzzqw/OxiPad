@@ -107,6 +107,8 @@ const LT_MAX_INPUT: &str = "oxi-lt-max-input";
 const AI_ENDPOINT_INPUT: &str = "oxi-ai-endpoint-input";
 const AI_MODEL_INPUT: &str = "oxi-ai-model-input";
 const AI_KEY_INPUT: &str = "oxi-ai-key-input";
+/// Id dello scrollable del log di compilazione (inseguimento coda).
+const BUILD_LOG_ID: &str = "oxipad-build-log";
 /// Attesa dopo l'ultimo tasto prima di ricalcolare outline/anteprima.
 
 #[derive(Debug, Clone, Copy)]
@@ -541,6 +543,8 @@ enum Msg {
     /// prelevare il testo dell'errore dal pannello Build).
     CopyBuildLog,
     BuildStream(BuildEvent),
+    /// Lo scrollable del log ha cambiato posizione: `true` se è al fondo.
+    BuildLogScrolled(bool),
     TerminalStream(BuildEvent),
     // Gestore «Profili di compilazione…».
     ProfilesClose,
@@ -1146,6 +1150,9 @@ struct State {
     build_output: String,
     /// Righe correnti in `build_output` (tetto `build/output_max_lines`).
     build_output_lines: usize,
+    /// Il log di compilazione insegue la coda durante lo streaming,
+    /// finché l'utente non scorre su a leggere le righe vecchie.
+    build_log_follow: bool,
     /// Cache dei menu per ciclo di update (vedi `menus()`).
     menus_generation: u64,
     menus_cache: RefCell<Option<(u64, Vec<menu::Menu>)>>,
@@ -2090,6 +2097,7 @@ impl State {
             p2_bench: None,
             build_output: String::new(),
             build_output_lines: 0,
+            build_log_follow: true,
             menus_generation: 0,
             menus_cache: RefCell::new(None),
             build_diagnostics: Vec::new(),
@@ -7378,6 +7386,12 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::BuildDone(result) => return finish_build(state, result, false),
         Msg::BuildStream(BuildEvent::Partial(chunk)) => {
             append_build_output(state, &chunk);
+            if state.build_log_follow {
+                return build_log_bottom_task();
+            }
+        }
+        Msg::BuildLogScrolled(at_bottom) => {
+            state.build_log_follow = at_bottom;
         }
         Msg::BuildStream(BuildEvent::Done(result)) => {
             return finish_build(state, result, true);
@@ -9131,6 +9145,18 @@ fn start_build(state: &mut State) -> Task<Msg> {
 
 /// Accoda output al pannello build mantenendo il tetto
 /// `build/output_max_lines` (le righe più vecchie cadono).
+/// Porta lo scrollable del log in fondo (l'offset viene clampato
+/// dal widget all'altezza del contenuto corrente).
+fn build_log_bottom_task() -> Task<Msg> {
+    operation::scroll_to(
+        BUILD_LOG_ID,
+        iced::widget::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(f32::MAX),
+        },
+    )
+}
+
 fn append_build_output(state: &mut State, chunk: &str) {
     state.build_output.push_str(chunk);
     state.build_output_lines += chunk.matches('\n').count();
@@ -9196,10 +9222,15 @@ fn finish_build(
         }
     }
     state.refresh_file_browser();
+    let mut task = if state.build_log_follow {
+        build_log_bottom_task()
+    } else {
+        Task::none()
+    };
     if state.panels.right_open {
-        return request_pdf_preview(state);
+        task = Task::batch([task, request_pdf_preview(state)]);
     }
-    Task::none()
+    task
 }
 
 fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
@@ -9280,6 +9311,7 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
         state.build_cancel = cancel.clone();
         state.build_output = format!("$ {}\n", plan.display());
         state.build_output_lines = 1;
+        state.build_log_follow = true;
         return Task::perform(
             async move {
                 run_build_command(plan, dir, timeout, cancel)
@@ -9338,6 +9370,7 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
     }
     state.build_output_lines = header.matches('\n').count();
     state.build_output = header;
+    state.build_log_follow = true;
 
     use futures::StreamExt as _;
     let (sender, receiver) = futures::channel::mpsc::unbounded::<BuildEvent>();
@@ -10107,16 +10140,19 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
         root = root.push(odt_save_overlay(state));
     }
     if state.pending_quit || state.pending_window_close.is_some() {
-        root = root.push(window_close_overlay());
+        root = root.push(window_close_overlay(
+            chrome(state),
+            state.settings.is_dark(),
+        ));
     }
     if state.confirm_replace {
         root = root.push(replace_overlay(state));
     }
     if state.confirm_close.is_some() {
-        root = root.push(confirm_overlay());
+        root = root.push(confirm_overlay(chrome(state), state.settings.is_dark()));
     }
     if state.confirm_reload {
-        root = root.push(reload_overlay());
+        root = root.push(reload_overlay(chrome(state), state.settings.is_dark()));
     }
     if state.find_open {
         root = root.push(find_overlay(state));
@@ -10840,6 +10876,13 @@ fn build_view(state: &State) -> Element<'_, Msg> {
         buttons,
         diagnostics,
         scrollable(text(output).size(11).font(Font::MONOSPACE))
+            .id(BUILD_LOG_ID)
+            .on_scroll(|viewport| {
+                Msg::BuildLogScrolled(
+                    viewport.absolute_offset().y + viewport.bounds().height
+                        >= viewport.content_bounds().height - 1.0,
+                )
+            })
             .height(Length::Fill)
             .width(Length::Fill),
     ]
@@ -15130,11 +15173,13 @@ fn find_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
-fn window_close_overlay() -> Element<'static, Msg> {
+fn window_close_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
     let panel = container(
         column![
-            text("Ci sono documenti modificati non salvati.").size(15),
-            text("Chiudere comunque?").size(13),
+            text("Ci sono documenti modificati non salvati.")
+                .size(15)
+                .color(c.text),
+            text("Chiudere comunque?").size(13).color(c.text),
             row![
                 Space::new().width(Length::Fill),
                 setting_button("Annulla", Msg::CancelWindowClose),
@@ -15146,14 +15191,10 @@ fn window_close_overlay() -> Element<'static, Msg> {
     )
     .width(Length::Fixed(430.0))
     .padding(Padding::from(16))
-    .style(|_| container::Style {
-        background: Some(Background::Color(Color::from_rgb(0.14, 0.16, 0.20))),
-        border: Border {
-            color: Color::from_rgb(0.45, 0.25, 0.25),
-            width: 1.0,
-            radius: 4.0.into(),
-        },
-        ..Default::default()
+    .style(move |_| {
+        let mut style = overlay_style(c, dark);
+        style.border.color = Color::from_rgb(0.45, 0.25, 0.25);
+        style
     });
     container(panel)
         .width(Length::Fill)
@@ -15163,11 +15204,15 @@ fn window_close_overlay() -> Element<'static, Msg> {
         .into()
 }
 
-fn reload_overlay() -> Element<'static, Msg> {
+fn reload_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
     let panel = container(
         column![
-            text("Il documento ha modifiche non salvate.").size(15),
-            text("Ricaricare dal disco e scartare le modifiche?").size(13),
+            text("Il documento ha modifiche non salvate.")
+                .size(15)
+                .color(c.text),
+            text("Ricaricare dal disco e scartare le modifiche?")
+                .size(13)
+                .color(c.text),
             row![
                 Space::new().width(Length::Fill),
                 setting_button("Annulla", Msg::ReloadCancel),
@@ -15179,14 +15224,10 @@ fn reload_overlay() -> Element<'static, Msg> {
     )
     .width(Length::Fixed(460.0))
     .padding(Padding::from(16))
-    .style(|_| container::Style {
-        background: Some(Background::Color(Color::from_rgb(0.14, 0.16, 0.20))),
-        border: Border {
-            color: Color::from_rgb(0.45, 0.25, 0.25),
-            width: 1.0,
-            radius: 4.0.into(),
-        },
-        ..Default::default()
+    .style(move |_| {
+        let mut style = overlay_style(c, dark);
+        style.border.color = Color::from_rgb(0.45, 0.25, 0.25);
+        style
     });
     container(panel)
         .width(Length::Fill)
@@ -17700,9 +17741,9 @@ fn toolbar_customize_overlay(state: &State) -> Element<'_, Msg> {
         .into()
 }
 
-fn confirm_overlay() -> Element<'static, Msg> {
+fn confirm_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
     let discard = mouse_area(
-        container(text("Discard").size(13))
+        container(text("Discard").size(13).color(Color::WHITE))
             .padding(Padding::from([6.0, 16.0]))
             .style(|_| container::Style {
                 background: Some(Background::Color(Color::from_rgb(0.45, 0.20, 0.20))),
@@ -17716,12 +17757,12 @@ fn confirm_overlay() -> Element<'static, Msg> {
     )
     .on_press(Msg::ResolveClose(CloseReply::Discard));
     let cancel = mouse_area(
-        container(text("Cancel").size(13))
+        container(text("Cancel").size(13).color(c.text))
             .padding(Padding::from([6.0, 16.0]))
-            .style(|_| container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.18, 0.20, 0.24))),
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.panel_alt)),
                 border: Border {
-                    color: Color::from_rgb(0.30, 0.32, 0.36),
+                    color: c.border,
                     width: 1.0,
                     radius: 3.0.into(),
                 },
@@ -17731,22 +17772,16 @@ fn confirm_overlay() -> Element<'static, Msg> {
     .on_press(Msg::ResolveClose(CloseReply::Cancel));
     let panel = container(
         column![
-            text("Chiudere il documento senza salvare?").size(15),
+            text("Chiudere il documento senza salvare?")
+                .size(15)
+                .color(c.text),
             row![discard, cancel].spacing(8),
         ]
         .spacing(14),
     )
     .width(Length::Fixed(380.0))
     .padding(Padding::from(16))
-    .style(|_| container::Style {
-        background: Some(Background::Color(Color::from_rgb(0.14, 0.16, 0.20))),
-        border: Border {
-            color: Color::from_rgb(0.30, 0.32, 0.36),
-            width: 1.0,
-            radius: 4.0.into(),
-        },
-        ..Default::default()
-    });
+    .style(move |_| overlay_style(c, dark));
     container(panel)
         .width(Length::Fill)
         .height(Length::Fill)
