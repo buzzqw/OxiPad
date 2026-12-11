@@ -1192,6 +1192,9 @@ struct State {
     math_cache: HashMap<String, image::Handle>,
     project_includes: HashSet<PathBuf>,
     markdown_cache: HashMap<TabId, MarkdownCache>,
+    /// Diagrammi Mermaid già renderizzati (sorgente -> SVG), per
+    /// `preview/mermaid`: il rendering avviene in `refresh_markdown`.
+    mermaid_cache: HashMap<String, iced::widget::svg::Handle>,
     spreadsheet_cache: HashMap<TabId, (u64, Table)>,
     spreadsheet_imported: HashSet<TabId>,
     spreadsheet_sources: HashMap<TabId, PathBuf>,
@@ -2148,6 +2151,7 @@ impl State {
             math_cache: HashMap::new(),
             project_includes: HashSet::new(),
             markdown_cache: HashMap::new(),
+            mermaid_cache: HashMap::new(),
             spreadsheet_cache: HashMap::new(),
             spreadsheet_imported: HashSet::new(),
             spreadsheet_sources: HashMap::new(),
@@ -2765,6 +2769,30 @@ impl State {
         } else {
             Vec::new()
         };
+        if self.settings.preview_mermaid() {
+            for item in &items {
+                if let markdown::Item::CodeBlock {
+                    language: Some(language),
+                    code,
+                    ..
+                } = item
+                    && language == "mermaid"
+                    && !self.mermaid_cache.contains_key(code)
+                    && let Ok(svg) = oxmaid::render(&if code.trim_start().starts_with("---") {
+                        code.clone()
+                    } else {
+                        // Look classic: etichette come veri <text> SVG
+                        // (il neo usa foreignObject HTML, invisibile a resvg).
+                        format!("---\nconfig:\n  look: classic\n  theme: default\n---\n{code}")
+                    })
+                {
+                    self.mermaid_cache.insert(
+                        code.clone(),
+                        iced::widget::svg::Handle::from_memory(svg.into_bytes()),
+                    );
+                }
+            }
+        }
         self.markdown_cache.insert(
             tab,
             MarkdownCache {
@@ -11935,13 +11963,33 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
         } else {
             Theme::Light
         };
-        return scrollable(
-            container(markdown::view(cache.items.iter(), theme).map(|_uri| Msg::Nothing))
-                .padding(Padding::from(8)),
-        )
-        .height(Length::Fill)
-        .width(Length::Fill)
-        .into();
+        let mermaid_on = state.settings.preview_mermaid();
+        let mut blocks = column![].spacing(8);
+        for item in &cache.items {
+            let mermaid_handle = match item {
+                markdown::Item::CodeBlock {
+                    language: Some(language),
+                    code,
+                    ..
+                } if mermaid_on && language == "mermaid" => state.mermaid_cache.get(code),
+                _ => None,
+            };
+            if let Some(handle) = mermaid_handle {
+                blocks = blocks.push(
+                    iced::widget::svg(handle.clone())
+                        .width(Length::Fill)
+                        .height(Length::Fixed(320.0)),
+                );
+            } else {
+                blocks = blocks.push(
+                    markdown::view(std::iter::once(item), theme.clone()).map(|_uri| Msg::Nothing),
+                );
+            }
+        }
+        return scrollable(container(blocks).padding(Padding::from(8)))
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .into();
     }
     let pdf = project_pdf_path(state).unwrap_or_else(|| path.with_extension("pdf"));
     if pdf.is_file() {

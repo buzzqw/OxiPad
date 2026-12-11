@@ -13,6 +13,7 @@ name = "oxipad"
 path = "src/main.rs"
 
 [dependencies]
+oxmaid = "0.4"
 iced = { version = "=0.14.0", default-features = false, features = [
     "tiny-skia",
     "x11",
@@ -22,6 +23,7 @@ iced = { version = "=0.14.0", default-features = false, features = [
     "image",
     "markdown",
     "canvas",
+    "svg",
 ] }
 oxi-ui-model = { path = "../oxi-ui-model" }
 oxi-editor = { path = "../oxi-editor" }
