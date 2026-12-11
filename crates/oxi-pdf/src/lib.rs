@@ -645,6 +645,117 @@ mod tests {
         assert_eq!(links[0].rect, [100.0, 600.0, 200.0, 620.0]);
     }
 
+    fn doc_with_link_rects(rects: &[&[f32]]) -> lopdf::Document {
+        use lopdf::{Dictionary, Object, Stream};
+        let mut doc = lopdf::Document::with_version("1.5");
+        let catalog_id = doc.new_object_id();
+        let pages_id = doc.new_object_id();
+        let page_id = doc.new_object_id();
+        let content_id = doc.new_object_id();
+        let mut annot_refs = Vec::new();
+        for rect in rects {
+            let annot_id = doc.new_object_id();
+            let mut annot = Dictionary::new();
+            annot.set("Type", Object::Name(b"Annot".to_vec()));
+            annot.set("Subtype", Object::Name(b"Link".to_vec()));
+            annot.set(
+                "Rect",
+                Object::Array(rect.iter().map(|value| Object::Real(*value)).collect()),
+            );
+            let mut action = Dictionary::new();
+            action.set("S", Object::Name(b"URI".to_vec()));
+            action.set(
+                "URI",
+                Object::String(
+                    b"https://example.org".to_vec(),
+                    lopdf::StringFormat::Literal,
+                ),
+            );
+            annot.set("A", Object::Dictionary(action));
+            doc.objects.insert(annot_id, Object::Dictionary(annot));
+            annot_refs.push(Object::Reference(annot_id));
+        }
+        let mut page = Dictionary::new();
+        page.set("Type", Object::Name(b"Page".to_vec()));
+        page.set("Parent", Object::Reference(pages_id));
+        page.set(
+            "MediaBox",
+            Object::Array(vec![
+                Object::Integer(0),
+                Object::Integer(0),
+                Object::Integer(595),
+                Object::Integer(842),
+            ]),
+        );
+        page.set("Contents", Object::Reference(content_id));
+        page.set("Annots", Object::Array(annot_refs));
+        doc.objects.insert(page_id, Object::Dictionary(page));
+        doc.objects.insert(
+            content_id,
+            Object::Stream(Stream::new(Dictionary::new(), Vec::new())),
+        );
+        let mut pages = Dictionary::new();
+        pages.set("Type", Object::Name(b"Pages".to_vec()));
+        pages.set("Kids", Object::Array(vec![Object::Reference(page_id)]));
+        pages.set("Count", Object::Integer(1));
+        doc.objects.insert(pages_id, Object::Dictionary(pages));
+        let mut catalog = Dictionary::new();
+        catalog.set("Type", Object::Name(b"Catalog".to_vec()));
+        catalog.set("Pages", Object::Reference(pages_id));
+        doc.objects.insert(catalog_id, Object::Dictionary(catalog));
+        doc.trailer.set("Root", Object::Reference(catalog_id));
+        doc
+    }
+
+    #[test]
+    fn page_links_skip_non_finite_and_short_rects() {
+        let doc = doc_with_link_rects(&[
+            &[100.0, 600.0, 200.0, 620.0],
+            &[f32::NAN, 600.0, 200.0, 620.0],
+            &[100.0, f32::INFINITY, 200.0, 620.0],
+            &[100.0, 600.0, 200.0, f32::NEG_INFINITY],
+            &[100.0, 600.0],
+        ]);
+        let links = page_links_in_doc(&doc, 0).unwrap();
+        assert_eq!(links.len(), 1, "{links:?}");
+        assert_eq!(links[0].rect, [100.0, 600.0, 200.0, 620.0]);
+    }
+
+    #[test]
+    fn resolve_dest_named_cycle_terminates() {
+        use lopdf::{Dictionary, Object};
+        let mut doc = lopdf::Document::with_version("1.5");
+        let catalog_id = doc.new_object_id();
+        let page_id = doc.new_object_id();
+        let mut loop_dict = Dictionary::new();
+        loop_dict.set("D", Object::Name(b"loop".to_vec()));
+        let names = Object::Array(vec![
+            Object::String(b"ok".to_vec(), lopdf::StringFormat::Literal),
+            Object::Array(vec![Object::Reference(page_id)]),
+            Object::String(b"loop".to_vec(), lopdf::StringFormat::Literal),
+            Object::Dictionary(loop_dict),
+        ]);
+        let mut dests = Dictionary::new();
+        dests.set("Names", names);
+        let mut names_dict = Dictionary::new();
+        names_dict.set("Dests", Object::Dictionary(dests));
+        let mut catalog = Dictionary::new();
+        catalog.set("Names", Object::Dictionary(names_dict));
+        doc.objects.insert(catalog_id, Object::Dictionary(catalog));
+        doc.trailer.set("Root", Object::Reference(catalog_id));
+
+        let ok = Object::Name(b"ok".to_vec());
+        assert_eq!(resolve_dest(&doc, &[page_id], &ok), Some(0));
+        let cyclic = Object::Name(b"loop".to_vec());
+        assert_eq!(resolve_dest(&doc, &[page_id], &cyclic), None);
+
+        let self_id = doc.new_object_id();
+        let mut self_dict = Dictionary::new();
+        self_dict.set("D", Object::Reference(self_id));
+        let cyclic_dict = Object::Dictionary(self_dict);
+        assert_eq!(resolve_dest(&doc, &[page_id], &cyclic_dict), None);
+    }
+
     #[test]
     fn rejects_invalid_and_empty_input() {
         assert!(matches!(
@@ -668,6 +779,11 @@ pub struct PdfLink {
     pub dest_page: Option<usize>,
 }
 
+/// Profondità massima di risoluzione di una destinazione nominata:
+/// oltre, una dest ciclica (nome che rimanda a sé stesso) viene
+/// abbandonata invece di causare uno stack overflow.
+const MAX_DEST_DEPTH: usize = 16;
+
 /// Risolve un valore `/Dest`: riferimento pagina diretto, array
 /// destinazione, oppure nome (stringa) da cercare nel name tree.
 fn resolve_dest(
@@ -675,6 +791,18 @@ fn resolve_dest(
     pages: &[lopdf::ObjectId],
     dest: &lopdf::Object,
 ) -> Option<usize> {
+    resolve_dest_at_depth(doc, pages, dest, 0)
+}
+
+fn resolve_dest_at_depth(
+    doc: &lopdf::Document,
+    pages: &[lopdf::ObjectId],
+    dest: &lopdf::Object,
+    depth: usize,
+) -> Option<usize> {
+    if depth >= MAX_DEST_DEPTH {
+        return None;
+    }
     match dest {
         lopdf::Object::Reference(id) => pages.iter().position(|page| page == id),
         lopdf::Object::Array(items) => items.first().and_then(|first| {
@@ -701,7 +829,7 @@ fn resolve_dest(
                         _ => false,
                     };
                     if is_match {
-                        return resolve_dest(doc, pages, &entries[i + 1]);
+                        return resolve_dest_at_depth(doc, pages, &entries[i + 1], depth + 1);
                     }
                     i += 2;
                 }
@@ -710,7 +838,7 @@ fn resolve_dest(
         lopdf::Object::Dictionary(dict) => dict
             .get(b"D")
             .ok()
-            .and_then(|dest| resolve_dest(doc, pages, dest)),
+            .and_then(|dest| resolve_dest_at_depth(doc, pages, dest, depth + 1)),
         _ => None,
     }
 }
@@ -750,6 +878,9 @@ fn page_links_in_doc(doc: &lopdf::Document, page_index: usize) -> Result<Vec<Pdf
         let Some(rect_obj) = annot.get(b"Rect").ok().and_then(|o| o.as_array().ok()) else {
             continue;
         };
+        if rect_obj.len() < 4 {
+            continue;
+        }
         let mut rect = [0f32; 4];
         let mut valid = true;
         for (slot, value) in rect.iter_mut().zip(rect_obj.iter()) {
@@ -761,7 +892,7 @@ fn page_links_in_doc(doc: &lopdf::Document, page_index: usize) -> Result<Vec<Pdf
                 }
             }
         }
-        if !valid {
+        if !valid || rect.iter().any(|value| !value.is_finite()) {
             continue;
         }
         let uri = annot

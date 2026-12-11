@@ -93,7 +93,7 @@ const PALETTE_ROW_H: f32 = 27.0;
 const PALETTE_ROWS: f32 = 14.0;
 const FIND_INPUT: &str = "oxi-find-input";
 const QUICK_SEARCH_INPUT: &str = "oxi-quick-search-input";
-const TERMINAL_INPUT: &str = "oxi-terminal-input";
+const TERMINAL_SCROLL_ID: &str = "oxi-terminal-scroll";
 const PASSWORD_INPUT: &str = "oxi-plugin-password";
 const SEARCH_INPUT: &str = "oxi-search-input";
 const SEARCH_FILTER_INPUT: &str = "oxi-search-filter-input";
@@ -426,6 +426,7 @@ struct PendingPlugin {
     plugin: String,
     command: String,
     text: String,
+    params: Option<serde_json::Value>,
 }
 
 /// Eventi di un processo eseguito in streaming (build/terminale).
@@ -530,6 +531,7 @@ enum Msg {
     FmtInput(u8, String),
     FmtToggleOnSave,
     FunctionListToggleKind(String),
+    FlPresetToggle(String),
     TaskDone(String),
     ThemeChoose,
     LanguageChoose,
@@ -668,7 +670,10 @@ enum Msg {
     SaveOdtConfirm,
     SaveOdtCancel,
     SaveOdtPicked(TabId, Option<PathBuf>),
+    #[allow(dead_code)]
     TerminalInput(String),
+    TerminalFocus,
+    #[allow(dead_code)]
     TerminalRun,
     TerminalRestart,
     TerminalStop,
@@ -721,9 +726,11 @@ enum Msg {
     SearchReplaceDone(Result<(usize, usize, usize), String>),
     Paste(Option<String>),
     ClipboardUse(usize),
+    ClipboardSeed(Option<String>),
     RunPlugin(String, String),
     /// Widget pannello plugin: (plugin, pannello, widget, valore).
     PluginPanelInput(String, String, String, String),
+    PluginPanelFocus,
     PluginPanelCheck(String, String, String, bool),
     /// Bottone pannello: (plugin, pannello, comando).
     PluginPanelButton(String, String, String),
@@ -1101,8 +1108,15 @@ enum SettingKind {
 struct GitCache {
     revision: u64,
     with_blame: bool,
+    /// (mtime documento, mtime indice Git) in nanosecondi: un commit
+    /// o una modifica esterna invalida la cache anche a revisione
+    /// invariata (prima il throttle serviva marcatori stantii).
+    stamp: (u128, u128),
     snapshot: gitview::GitSnapshot,
 }
+
+/// Cache dei conteggi parole per il completamento: (tab, revisione, conteggi).
+type WordCountsCache = Option<(TabId, u64, Arc<HashMap<String, u32>>)>;
 
 struct State {
     /// Indice del menu aperto nella barra.
@@ -1260,7 +1274,7 @@ struct State {
     build_log_follow: bool,
     /// Cache dei menu per ciclo di update (vedi `menus()`).
     menus_generation: u64,
-    menus_cache: RefCell<Option<(u64, Vec<menu::Menu>)>>,
+    menus_cache: RefCell<Option<(u64, Arc<Vec<menu::Menu>>)>>,
     build_diagnostics: Vec<Diagnostic>,
     build_running: bool,
     /// Profilo usato dall'ultima build (per il parser degli errori).
@@ -1309,6 +1323,7 @@ struct State {
     completion_latex_cache: Option<(TabId, u64, Instant, Arc<LatexIndex>)>,
     /// Cache parole documento (tab, revisione).
     completion_words_cache: Option<(TabId, u64, Vec<String>)>,
+    completion_word_counts_cache: WordCountsCache,
     terminal_input: String,
     /// Cartella fissata da «Apri terminale qui»: i comandi girano lì
     /// anche cambiando tab (come il widget terminale di NotePadPQ).
@@ -1341,6 +1356,7 @@ struct State {
     fmt_saved_commands: std::collections::HashMap<String, String>,
     terminal_output: String,
     terminal_running: bool,
+    terminal_focused: bool,
     terminal_session: Option<TerminalSession>,
     terminal_pty_active: bool,
     plugins: BuiltinRegistry,
@@ -2250,6 +2266,7 @@ impl State {
             cwl_model_root: None,
             completion_latex_cache: None,
             completion_words_cache: None,
+            completion_word_counts_cache: None,
             terminal_input: String::new(),
             terminal_dir: None,
             context_menu: None,
@@ -2275,6 +2292,7 @@ impl State {
             fmt_saved_commands: formatter_settings.commands.clone(),
             terminal_output: String::new(),
             terminal_running: false,
+            terminal_focused: false,
             terminal_session: None,
             terminal_pty_active: false,
             plugins: BuiltinRegistry::new(),
@@ -2657,6 +2675,36 @@ impl State {
                 "languagetool_max_chars".to_string(),
                 serde_json::json!(self.settings.languagetool_max_chars()),
             );
+            object.insert(
+                "languagetool_command".to_string(),
+                serde_json::Value::String(self.settings.languagetool_command()),
+            );
+        }
+        if plugin == "oxipad.formatter"
+            && let Some(object) = args.as_object_mut()
+        {
+            // Senza language/command il builtin rispondeva sempre
+            // "comando non configurato": stessa logica del
+            // format-on-save (format_saved_text).
+            let mode = self
+                .active_editor()
+                .map_or(HighlightMode::Plain, |editor| editor.highlight_mode());
+            let path = active_path(self).unwrap_or_default();
+            let language = formatter_language(&mode, &path).unwrap_or_default();
+            let command = if matches!(language.as_str(), "json" | "xml") {
+                String::new()
+            } else {
+                self.fmt_saved_commands
+                    .get(&language)
+                    .filter(|command| !command.trim().is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| default_formatter_command(&language).to_string())
+            };
+            object.insert("language".to_string(), serde_json::Value::String(language));
+            object.insert(
+                "formatter_command".to_string(),
+                serde_json::Value::String(command),
+            );
         }
         let value = if let Some(builtin) = self.plugins.find(plugin) {
             builtin.call(command, &args)
@@ -2767,19 +2815,19 @@ impl State {
         command: &str,
         text: String,
         params: Option<serde_json::Value>,
-    ) -> Result<String, String> {
+    ) -> Result<(String, Option<String>), String> {
         let title = self
             .plugin_command_info(plugin, command)
             .map_or_else(|| format!("{plugin}: {command}"), |(title, _)| title);
         match self.run_plugin(plugin, command, &text, params)? {
             PluginResult::Replacement(replacement) => {
                 self.replace_active_selection(&replacement)?;
-                Ok(format!("{title}: applicato"))
+                Ok((format!("{title}: applicato"), None))
             }
             PluginResult::Output(output) => {
                 let summary = format!("{title}: completato");
-                self.info = Some((title, output));
-                Ok(summary)
+                self.info = Some((title, output.clone()));
+                Ok((summary, Some(output)))
             }
         }
     }
@@ -3743,6 +3791,22 @@ impl State {
         Some(index)
     }
 
+    fn completion_document_word_counts(&mut self, tab: TabId) -> Arc<HashMap<String, u32>> {
+        let Some(editor) = self.documents.get(&tab) else {
+            return Arc::new(HashMap::new());
+        };
+        let revision = editor.revision();
+        if let Some((cached_tab, cached_revision, counts)) = &self.completion_word_counts_cache
+            && *cached_tab == tab
+            && *cached_revision == revision
+        {
+            return Arc::clone(counts);
+        }
+        let counts = Arc::new(completion::extract_word_counts(editor.text()));
+        self.completion_word_counts_cache = Some((tab, revision, Arc::clone(&counts)));
+        counts
+    }
+
     fn completion_document_words(&mut self, tab: TabId) -> Vec<String> {
         let Some(editor) = self.documents.get(&tab) else {
             return Vec::new();
@@ -3910,7 +3974,12 @@ impl State {
             usage: &usage_map,
             env_usage: &env_usage_map,
         };
-        let items = completion::candidates(&detected, &inputs, threshold, force);
+        let scoring = completion::Scoring {
+            docfreq: self.completion_document_word_counts(tab),
+            api_dict_enabled: self.settings.autocomplete_flag("api_dict"),
+        };
+        let items =
+            completion::candidates_with_scoring(&detected, &inputs, &scoring, threshold, force);
         if items.is_empty() {
             self.close_local_completion(false);
             return;
@@ -4016,6 +4085,36 @@ impl State {
 
     /// Aggiorna marcatori git e blame del documento attivo, riusando
     /// l'ultimo esito finché la revisione dell'editor non cambia.
+    /// (mtime documento, mtime indice Git) per invalidare la cache
+    /// dei marcatori quando disco o indice cambiano.
+    fn git_stamp(path: &Path) -> (u128, u128) {
+        fn mtime_nanos(path: &Path) -> u128 {
+            path.metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |dur| dur.as_nanos())
+        }
+        let mut dir = path.parent();
+        let mut index_mtime = 0;
+        while let Some(parent) = dir {
+            let dot_git = parent.join(".git");
+            if dot_git.is_dir() {
+                index_mtime = mtime_nanos(&dot_git.join("index"));
+                break;
+            }
+            if dot_git.is_file()
+                && let Ok(text) = std::fs::read_to_string(&dot_git)
+                && let Some(gitdir) = text.trim().strip_prefix("gitdir:")
+            {
+                index_mtime = mtime_nanos(&Path::new(gitdir.trim()).join("index"));
+                break;
+            }
+            dir = parent.parent();
+        }
+        (mtime_nanos(path), index_mtime)
+    }
+
     fn ensure_git(&mut self) {
         let gutter = self.settings.git_gutter();
         let blame = self.settings.git_blame_inline();
@@ -4038,14 +4137,21 @@ impl State {
             .documents
             .get(&tab)
             .map_or(0, oxi_editor::Editor::revision);
-        let cached = self
-            .git_cache
-            .get(&tab)
-            .is_some_and(|cache| cache.revision == revision && cache.with_blame == blame);
+        let stamp = Self::git_stamp(&path);
+        let cached = self.git_cache.get(&tab).is_some_and(|cache| {
+            cache.revision == revision && cache.with_blame == blame && cache.stamp == stamp
+        });
         if !cached {
             // Git non deve partire a ogni tasto: al massimo ogni 700 ms,
-            // ma sempre quando manca del tutto un risultato per il tab.
-            let throttled = self.git_cache.contains_key(&tab)
+            // ma sempre quando manca del tutto un risultato per il tab
+            // o quando disco/indice sono cambiati (commit esterno,
+            // salvataggio): in quei casi i marcatori stantii mentono.
+            let stamp_changed = self
+                .git_cache
+                .get(&tab)
+                .is_some_and(|cache| cache.stamp != stamp);
+            let throttled = !stamp_changed
+                && self.git_cache.contains_key(&tab)
                 && self
                     .git_last_run
                     .is_some_and(|last| last.elapsed() < Duration::from_millis(700));
@@ -4057,6 +4163,7 @@ impl State {
                     GitCache {
                         revision,
                         with_blame: blame,
+                        stamp,
                         snapshot,
                     },
                 );
@@ -4464,7 +4571,7 @@ impl State {
         }
     }
 
-    fn menus(&self) -> Vec<menu::Menu> {
+    fn menus(&self) -> Arc<Vec<menu::Menu>> {
         // Una ricostruzione per ciclo di update (`menus_generation`
         // cresce a ogni `update`): le chiamate successive nello
         // stesso frame (menubar + tendina + dispatcher) clonano la
@@ -4482,7 +4589,8 @@ impl State {
             i18n::translate_menus(&mut menus, &lang);
         }
         oxi_editor::bench::menus_built(started);
-        *self.menus_cache.borrow_mut() = Some((generation, menus.clone()));
+        let menus = Arc::new(menus);
+        *self.menus_cache.borrow_mut() = Some((generation, Arc::clone(&menus)));
         menus
     }
 
@@ -5170,6 +5278,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     // movimento, hover, tick orologio, scroll/resize) non li toccano:
     // senza questo gate, passare il mouse sulla menubar ricostruiva
     // le ~600 voci (con letture FS dei profili) a ogni evento -> CPU 100%.
+    let editor_msg = matches!(msg, Msg::Editor(_));
     let flood_msg = matches!(
         msg,
         Msg::Pointer(_)
@@ -5182,12 +5291,24 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             | Msg::ToolLeave(_)
             | Msg::MenuScroll { .. }
             | Msg::WindowResized(_)
+            | Msg::Editor(_)
     );
     if !flood_msg {
         state.menus_generation = state.menus_generation.wrapping_add(1);
     }
     let task = update_inner(state, msg);
     state.reconcile_split();
+    // Con un menu aperto, le selezioni da tastiera contano per gli
+    // stati abilitati: bump solo in quel caso (altrimenti la
+    // ricostruzione dei ~600 voci avveniva a ogni tasto).
+    if editor_msg
+        && (state.open_top.is_some()
+            || state.popup.is_some()
+            || state.context_menu.is_some()
+            || state.tab_context.is_some())
+    {
+        state.menus_generation = state.menus_generation.wrapping_add(1);
+    }
     // Anteprima PDF: se il pannello è aperto su un .tex con PDF già
     // su disco (o appena compilato), renderizza subito senza
     // aspettare build/comandi — una volta per stamp/zoom grazie a
@@ -5280,23 +5401,30 @@ fn run_plugin_message(
         state.status = "Selezione vuota".to_string();
         return Task::none();
     }
-    if plugin == "oxipad.compare" {
+    let panel_other = params
+        .as_ref()
+        .and_then(|params| params.get("inputs"))
+        .and_then(|inputs| inputs.get("other"))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|other| !other.trim().is_empty());
+    if plugin == "oxipad.compare" && command == "diff" && !panel_other {
         state.pending_compare = Some((command, text));
         return iced::clipboard::read().map(Msg::CompareClipboard);
     }
-    if matches!(command.as_str(), "encrypt" | "decrypt") {
+    if plugin == "oxipad.encrypt" && matches!(command.as_str(), "encrypt" | "decrypt") {
         state.plugin_password.clear();
         state.pending_plugin = Some(PendingPlugin {
             plugin,
             command,
             text,
+            params,
         });
         state.set_editor_keyboard(false);
         return operation::focus(PASSWORD_INPUT);
     }
     match state.apply_plugin_command(&plugin, &command, text, params) {
-        Ok(message) => {
-            state.plugin_output = message.clone();
+        Ok((message, body)) => {
+            state.plugin_output = body.unwrap_or_else(|| message.clone());
             state.status = message;
         }
         Err(error) => {
@@ -6238,8 +6366,60 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             if matches!(action, EditorMsg::Click { .. } | EditorMsg::Drag { .. }) {
                 state.set_editor_keyboard(true);
+                state.terminal_focused = false;
                 state.completion_open = false;
                 state.completion_items.clear();
+            }
+            // Ctrl+C/X/V/S dall'editor: la subscription globale non
+            // li riceve (eventi catturati dal widget focussato), li
+            // gestiamo qui prima dell'editor (che li ignora).
+            if let EditorMsg::Key(input) = &action
+                && input.ctrl
+                && let oxi_editor::Key::Text(text) = &input.key
+            {
+                let has_selection = state
+                    .active_editor()
+                    .is_some_and(|editor| !editor.selected_text().is_empty());
+                match text.to_lowercase().as_str() {
+                    "c" if has_selection => return state.copy_selection(false),
+                    "x" if has_selection => return state.copy_selection(true),
+                    "v" => return iced::clipboard::read().map(Msg::Paste),
+                    "s" => return run_action(state, Action::Save),
+                    _ => {}
+                }
+            }
+            // Popup di completamento aperto: Invio/Tab accettano la
+            // scelta, Su/Giù cambiano selezione. Intercettato QUI,
+            // prima dell'editor: il widget pubblica comunque
+            // l'evento e l'Invio inseriva un newline concorrente.
+            if state.completion_open
+                && let EditorMsg::Key(input) = &action
+            {
+                let total = if state.completion_items.is_empty() {
+                    state.lsp_completions.len()
+                } else {
+                    state.completion_items.len()
+                };
+                if total > 0 {
+                    match input.key {
+                        oxi_editor::Key::Enter | oxi_editor::Key::Tab => {
+                            let index = state.completion_selected.min(total - 1);
+                            state.accept_completion(index);
+                            state.set_editor_keyboard(true);
+                            return Task::none();
+                        }
+                        oxi_editor::Key::Down => {
+                            state.completion_selected = (state.completion_selected + 1) % total;
+                            return Task::none();
+                        }
+                        oxi_editor::Key::Up => {
+                            state.completion_selected =
+                                (state.completion_selected + total - 1) % total;
+                            return Task::none();
+                        }
+                        _ => {}
+                    }
+                }
             }
             let mut refresh_task = Task::none();
             let mut follow_sync = false;
@@ -6371,6 +6551,19 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.menu_hover_switch = false;
                     state.set_editor_keyboard(false);
                     return Task::none();
+                }
+                // Terminale integrato con focus: i tasti vanno grezzi
+                // alla PTY (niente più riga/form di comando).
+                if state.terminal_focused {
+                    if matches!(key, keyboard::Key::Named(Named::Escape)) {
+                        state.terminal_focused = false;
+                        state.set_editor_keyboard(true);
+                        return Task::none();
+                    }
+                    return match terminal_key_bytes(&key, modifiers) {
+                        Some(bytes) => terminal_write_bytes(state, &bytes),
+                        None => Task::none(),
+                    };
                 }
                 if let Some(task) = dispatch_shortcut(state, &key, modifiers) {
                     return task;
@@ -6528,37 +6721,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 {
                     state.pending_spreadsheet_save = None;
                     state.set_editor_keyboard(true);
-                    return Task::none();
-                }
-                if state.completion_open
-                    && matches!(
-                        key,
-                        keyboard::Key::Named(
-                            Named::ArrowDown | Named::ArrowUp | Named::Enter | Named::Tab
-                        )
-                    )
-                {
-                    let total = if state.completion_items.is_empty() {
-                        state.lsp_completions.len()
-                    } else {
-                        state.completion_items.len()
-                    };
-                    if total > 0 {
-                        match key {
-                            keyboard::Key::Named(Named::ArrowDown) => {
-                                state.completion_selected = (state.completion_selected + 1) % total;
-                            }
-                            keyboard::Key::Named(Named::ArrowUp) => {
-                                state.completion_selected =
-                                    (state.completion_selected + total - 1) % total;
-                            }
-                            _ => {
-                                let index = state.completion_selected.min(total - 1);
-                                state.accept_completion(index);
-                                state.set_editor_keyboard(true);
-                            }
-                        }
-                    }
                     return Task::none();
                 }
                 if matches!(key, keyboard::Key::Named(Named::Tab))
@@ -6835,6 +6997,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::RunPlugin(plugin, command) => {
             return run_plugin_message(state, plugin, command, None);
         }
+        Msg::PluginPanelFocus => {
+            state.set_editor_keyboard(false);
+        }
         Msg::PluginPanelInput(plugin, panel, widget, value) => {
             state
                 .plugin_panel_inputs
@@ -6847,7 +7012,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::PluginPanelButton(plugin, panel, command) => {
             let params = plugin_panel_params(state, &plugin, &panel);
-            return run_plugin_message(state, plugin, command, Some(params));
+            let task = run_plugin_message(state, plugin, command, Some(params));
+            if state.pending_plugin.is_none() {
+                state.set_editor_keyboard(true);
+            }
+            return task;
         }
         Msg::CompareClipboard(other) => {
             let Some((command, text)) = state.pending_compare.take() else {
@@ -6891,11 +7060,18 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             };
             let password = std::mem::take(&mut state.plugin_password);
             let args_text = pending.text;
-            let result = state.plugins.run(
-                &pending.plugin,
-                &pending.command,
-                &serde_json::json!({"text": args_text, "password": password}),
-            );
+            let mut password_args = serde_json::json!({
+                "text": args_text,
+                "password": password,
+            });
+            if let Some(params) = pending.params.clone()
+                && let Some(object) = password_args.as_object_mut()
+            {
+                object.insert("params".to_string(), params);
+            }
+            let result = state
+                .plugins
+                .run(&pending.plugin, &pending.command, &password_args);
             match result {
                 Ok(value) => {
                     let replacement = value
@@ -6922,7 +7098,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
         }
-        Msg::SettingsTab(tab) => state.settings_tab = tab.min(7),
+        Msg::SettingsTab(tab) => state.settings_tab = tab.min(8),
         Msg::SettingsClose => {
             state.settings_open = false;
             state.set_editor_keyboard(true);
@@ -7284,6 +7460,15 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.fmt_open = false;
             state.set_editor_keyboard(true);
         }
+        Msg::FlPresetToggle(language) => {
+            let disabled = state.settings.toggle_disabled_preset(&language);
+            state.outline_cache.clear();
+            state.status = if disabled {
+                format!("Function List: preset {language} disabilitato")
+            } else {
+                format!("Function List: preset {language} abilitato")
+            };
+        }
         Msg::FunctionListToggleKind(kind) => {
             let hidden = state.settings.toggle_hidden_kind(&kind);
             state.outline_cache.clear();
@@ -7642,6 +7827,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::BottomTab(index) => {
             state.panels.bottom_tab = if index == 2 { 0 } else { index.min(4) };
             state.panels.bottom_open = true;
+            state.terminal_focused = false;
             state.set_editor_keyboard(true);
             if state.panels.bottom_tab == 4 {
                 state.refresh_spreadsheet();
@@ -7886,6 +8072,13 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.terminal_output.drain(..cut);
                 }
             }
+            return operation::snap_to(
+                TERMINAL_SCROLL_ID,
+                iced::widget::scrollable::RelativeOffset {
+                    x: None,
+                    y: Some(1.0),
+                },
+            );
         }
         Msg::TerminalStream(BuildEvent::Done(result)) => {
             if state.terminal_pty_active {
@@ -8038,6 +8231,17 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return Task::none();
             };
             if !state.settings.preview_continuous() {
+                return Task::none();
+            }
+            // Durante il resize del pannello la geometria cambia a
+            // ogni movimento: l'offset assoluto segnalato dallo
+            // scrollable è stale e ricalcolerebbe l'ancora a vuoto
+            // (salti a fine documento). Lo scroll di riproiezione
+            // in Msg::Pointer tiene la pagina àncora.
+            if matches!(
+                state.resizing,
+                Some(ResizeKind::PreviewLeft) | Some(ResizeKind::Right)
+            ) {
                 return Task::none();
             }
             let (current, zoom) = state.pdf_views.get(&tab).copied().unwrap_or((0, 1.5));
@@ -8416,6 +8620,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::ClipboardUse(index) => {
             if let Some(text) = state.clipboard_history.get(index).cloned() {
                 state.paste_clipboard(&text);
+            }
+        }
+        Msg::ClipboardSeed(text) => {
+            if let Some(text) = text.filter(|text| !text.is_empty()) {
+                state.remember_clipboard(&text);
             }
         }
         Msg::LspStart => return start_lsp(state),
@@ -8892,6 +9101,19 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::TerminalInput(value) => state.terminal_input = value,
+        Msg::TerminalFocus => {
+            state.terminal_focused = true;
+            state.set_editor_keyboard(false);
+            if state.terminal_session.is_none() && !state.terminal_pty_active {
+                return match spawn_terminal_pty(state) {
+                    Ok(task) => task,
+                    Err(error) => {
+                        state.status = format!("PTY non disponibile: {error}");
+                        Task::none()
+                    }
+                };
+            }
+        }
         Msg::TerminalRun => return start_terminal(state),
         Msg::TerminalRestart => {
             stop_terminal_session(state);
@@ -8929,6 +9151,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return iced::window::close(id);
             }
             if quit {
+                state.settings.flush_usage_counts();
                 return iced::exit();
             }
         }
@@ -8947,6 +9170,13 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::StartResizeRight => state.resizing = Some(ResizeKind::Right),
         Msg::StartResizeSplit => state.resizing = Some(ResizeKind::Split),
         Msg::PointerRelease => {
+            let was_preview_resize = matches!(
+                state.resizing,
+                Some(ResizeKind::PreviewLeft) | Some(ResizeKind::Right)
+            );
+            if matches!(state.resizing, Some(ResizeKind::PreviewBottom)) {
+                let _ = state.settings.save();
+            }
             state.resizing = None;
             if let Some(drag) = state.outline_drag.take() {
                 return finish_outline_drag(state, drag);
@@ -8954,59 +9184,90 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             if let Some(drag) = state.tab_drag.take() {
                 return finish_tab_drag(state, drag);
             }
+            if was_preview_resize && let Some(tab) = state.active() {
+                let page = state.pdf_views.get(&tab).map_or(0, |(page, _)| *page);
+                if let Some(task) = pdf_page_scroll_task(state, tab, page) {
+                    return task;
+                }
+            }
         }
-        Msg::WindowResized(size) => state.window_size = (size.width, size.height),
-        Msg::Pointer(position) => match state.resizing {
-            Some(ResizeKind::Left) => {
-                let max = (state.window_size.0 * 0.6).max(160.0);
-                let x = if state.settings.left_panel_on_right() {
-                    state.window_size.0 - position.x
-                } else {
-                    position.x
-                };
-                state.panels.left_width = x.clamp(160.0, max) as u16;
+        Msg::WindowResized(size) => {
+            state.window_size = (size.width, size.height);
+            if let Some(tab) = state.active() {
+                let page = state.pdf_views.get(&tab).map_or(0, |(page, _)| *page);
+                if let Some(task) = pdf_page_scroll_task(state, tab, page) {
+                    return task;
+                }
             }
-            Some(ResizeKind::PreviewLeft) => {
-                let max = (state.window_size.0 * 0.6).max(240.0);
-                state.panels.right_width = position.x.clamp(240.0, max) as u16;
-            }
-            Some(ResizeKind::PreviewBottom) => {
-                let height = state.window_size.1 - position.y;
-                let max = (state.window_size.1 * 0.7).max(120.0);
-                state
-                    .settings
-                    .set_preview_height(height.clamp(120.0, max) as u16);
-            }
-            Some(ResizeKind::Bottom) => {
-                let height = state.window_size.1 - position.y;
-                let max = (state.window_size.1 * 0.7).max(120.0);
-                state.panels.bottom_height = height.clamp(120.0, max) as u16;
-            }
-            Some(ResizeKind::Right) => {
-                let width = state.window_size.0 - position.x;
-                let max = (state.window_size.0 * 0.7).max(240.0);
-                state.panels.right_width = width.clamp(240.0, max) as u16;
-            }
-            Some(ResizeKind::Split) => {
-                let size = state.window_size;
-                if let Some(split) = &mut state.split {
-                    let extent = if split.orientation.top_bottom() {
-                        size.1
-                    } else {
-                        size.0
-                    };
-                    let position = if split.orientation.top_bottom() {
-                        position.y
+        }
+        Msg::Pointer(position) => {
+            let resizing = state.resizing;
+            match state.resizing {
+                Some(ResizeKind::Left) => {
+                    let max = (state.window_size.0 * 0.6).max(160.0);
+                    let x = if state.settings.left_panel_on_right() {
+                        state.window_size.0 - position.x
                     } else {
                         position.x
                     };
-                    let ratio = (position / extent.max(1.0) * 100.0).round() as u16;
-                    split.ratio = ratio.clamp(20, 80);
-                    state.panels.split_ratio = split.ratio;
+                    state.panels.left_width = x.clamp(160.0, max) as u16;
+                }
+                Some(ResizeKind::PreviewLeft) => {
+                    let max = (state.window_size.0 * 0.6).max(240.0);
+                    state.panels.right_width = position.x.clamp(240.0, max) as u16;
+                }
+                Some(ResizeKind::PreviewBottom) => {
+                    let height = state.window_size.1 - position.y;
+                    let max = (state.window_size.1 * 0.7).max(120.0);
+                    state
+                        .settings
+                        .set_preview_height_in_memory(height.clamp(120.0, max) as u16);
+                }
+                Some(ResizeKind::Bottom) => {
+                    let height = state.window_size.1 - position.y;
+                    let max = (state.window_size.1 * 0.7).max(120.0);
+                    state.panels.bottom_height = height.clamp(120.0, max) as u16;
+                }
+                Some(ResizeKind::Right) => {
+                    let width = state.window_size.0 - position.x;
+                    let max = (state.window_size.0 * 0.7).max(240.0);
+                    state.panels.right_width = width.clamp(240.0, max) as u16;
+                }
+                Some(ResizeKind::Split) => {
+                    let size = state.window_size;
+                    if let Some(split) = &mut state.split {
+                        let extent = if split.orientation.top_bottom() {
+                            size.1
+                        } else {
+                            size.0
+                        };
+                        let position = if split.orientation.top_bottom() {
+                            position.y
+                        } else {
+                            position.x
+                        };
+                        let ratio = (position / extent.max(1.0) * 100.0).round() as u16;
+                        split.ratio = ratio.clamp(20, 80);
+                        state.panels.split_ratio = split.ratio;
+                    }
+                }
+                None => {}
+            }
+            // Ridimensionare il pannello cambia page_h: lo scroll
+            // assoluto resta, ma la pagina sotto cambia — riporta la
+            // vista alla pagina àncora nella nuova geometria, così
+            // il resize non "butta" a fine documento.
+            if matches!(
+                resizing,
+                Some(ResizeKind::PreviewLeft) | Some(ResizeKind::Right)
+            ) && let Some(tab) = state.active()
+            {
+                let page = state.pdf_views.get(&tab).map_or(0, |(page, _)| *page);
+                if let Some(task) = pdf_page_scroll_task(state, tab, page) {
+                    return task;
                 }
             }
-            None => {}
-        },
+        }
         Msg::BenchTick => {
             let Some(bench) = &state.p2_bench else {
                 return Task::none();
@@ -10362,6 +10623,69 @@ fn terminal_dir_of(state: &State) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Scrive byte grezzi nella PTY del terminale integrato (spawn se serve).
+fn terminal_write_bytes(state: &mut State, bytes: &[u8]) -> Task<Msg> {
+    use std::io::Write as _;
+    if let Some(session) = state.terminal_session.as_mut() {
+        let _ = session.writer.write_all(bytes);
+        let _ = session.writer.flush();
+        state.terminal_running = true;
+        return Task::none();
+    }
+    match spawn_terminal_pty(state) {
+        Ok(task) => {
+            if let Some(session) = state.terminal_session.as_mut() {
+                let _ = session.writer.write_all(bytes);
+                let _ = session.writer.flush();
+                state.terminal_running = true;
+            }
+            task
+        }
+        Err(error) => {
+            state.status = format!("PTY non disponibile: {error}");
+            Task::none()
+        }
+    }
+}
+
+/// Traduce un tasto nel byte stream della PTY (terminale integrato):
+/// caratteri, Invio=CR, Backspace=DEL, frecce/control come escape.
+fn terminal_key_bytes(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Vec<u8>> {
+    match key {
+        keyboard::Key::Character(c) => {
+            if modifiers.control() && !modifiers.alt() {
+                let ch = c.chars().next()?;
+                let code = ch as u32;
+                ((64..=95).contains(&code) || ch.is_ascii_alphabetic())
+                    .then(|| vec![((ch.to_ascii_uppercase() as u8) & 0x1f)])
+            } else if modifiers.alt() && !modifiers.control() {
+                let mut bytes = vec![0x1b];
+                bytes.extend(c.bytes());
+                Some(bytes)
+            } else {
+                Some(c.bytes().collect())
+            }
+        }
+        keyboard::Key::Named(named) => match named {
+            Named::Enter => Some(b"\r".to_vec()),
+            Named::Tab => Some(b"\t".to_vec()),
+            Named::Backspace => Some(vec![0x7f]),
+            Named::ArrowUp => Some(b"\x1b[A".to_vec()),
+            Named::ArrowDown => Some(b"\x1b[B".to_vec()),
+            Named::ArrowRight => Some(b"\x1b[C".to_vec()),
+            Named::ArrowLeft => Some(b"\x1b[D".to_vec()),
+            Named::Home => Some(b"\x1b[H".to_vec()),
+            Named::End => Some(b"\x1b[F".to_vec()),
+            Named::Delete => Some(b"\x1b[3~".to_vec()),
+            Named::PageUp => Some(b"\x1b[5~".to_vec()),
+            Named::PageDown => Some(b"\x1b[6~".to_vec()),
+            Named::Space => Some(b" ".to_vec()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Avvia (o riusa) la shell persistente su PTY e scrive la riga corrente.
 /// In caso di errore di spawn ripiega sul comando one-shot precedente.
 fn start_terminal(state: &mut State) -> Task<Msg> {
@@ -10783,14 +11107,16 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.prompt.is_some() {
         root = root.push(prompt_overlay(state));
     }
-    if state.chooser.is_some() {
-        root = root.push(chooser_overlay(state));
-    }
     if state.info.is_some() {
         root = root.push(info_overlay(state));
     }
     if state.settings_open {
         root = root.push(settings_overlay(state));
+    }
+    // Il chooser deve stare sopra le Preferenze: "Scegli lingua…"
+    // lo apriva dietro il pannello impostazioni (invisibile).
+    if state.chooser.is_some() {
+        root = root.push(chooser_overlay(state));
     }
     if state.color_picker.is_some() {
         root = root.push(color_picker_overlay(state));
@@ -10892,14 +11218,18 @@ fn panel_tab(label: &'static str, active: bool, message: Msg, c: Chrome) -> Elem
 /// Righe necessarie alle schede del pannello sinistro: con la larghezza
 /// iniziale (240 px) una sola riga sborda sopra la scheda dell'editor e
 /// nasconde la ×; le schede vanno quindi a capo.
-fn left_tab_rows(width: u16) -> u8 {
-    if width >= 380 {
-        1
-    } else if width >= 190 {
-        2
-    } else {
-        3
+/// Dimensioni (numero di linguette) di ogni riga dell'intestazione
+/// del pannello laterale, bilanciate: disabilitando delle voci le
+/// rimanenti si riallineano invece di restare sparse su più righe.
+fn left_tab_row_sizes(width: u16, count: usize) -> Vec<usize> {
+    if count == 0 {
+        return Vec::new();
     }
+    let capacity = (width / 64).max(1) as usize;
+    let rows = count.div_ceil(capacity);
+    let base = count / rows;
+    let rem = count % rows;
+    (0..rows).map(|i| base + usize::from(i < rem)).collect()
 }
 
 fn left_panel(state: &State) -> Element<'_, Msg> {
@@ -10913,16 +11243,17 @@ fn left_panel(state: &State) -> Element<'_, Msg> {
         visible.first().copied().unwrap_or(0)
     };
     let labels = ["File", "Outline", "Plugins", "Find", "Progetto"];
-    let rows = usize::from(left_tab_rows(width));
-    let per_row = visible.len().div_ceil(rows.max(1)).max(1);
+    let sizes = left_tab_row_sizes(width, visible.len());
     let mut header_col = column![].spacing(1);
-    let mut chunks = visible.chunks(per_row).peekable();
-    while let Some(chunk) = chunks.next() {
+    let mut rest: &[usize] = &visible;
+    for (row_index, size) in sizes.iter().enumerate() {
+        let (chunk, tail) = rest.split_at((*size).min(rest.len()));
+        rest = tail;
         let mut row_el = row![].spacing(1);
         for &index in chunk {
             row_el = row_el.push(tab(labels[index], active_tab == index, Msg::LeftTab(index)));
         }
-        if chunks.peek().is_none() {
+        if row_index + 1 == sizes.len() {
             row_el = row_el.push(Space::new().width(Length::Fill)).push(tab(
                 "×",
                 false,
@@ -11829,21 +12160,24 @@ fn plugin_panel_rows<'a>(
                         .map(String::as_str)
                         .unwrap_or("");
                     rows.push(
-                        container(
-                            text_input(placeholder.as_str(), value)
-                                .style(qt_line_edit_style(c))
-                                .on_input(move |input| {
-                                    Msg::PluginPanelInput(
-                                        plugin_id.to_string(),
-                                        panel.id.clone(),
-                                        id.clone(),
-                                        input,
-                                    )
-                                })
-                                .padding(Padding::from([4.0, 8.0])),
+                        mouse_area(
+                            container(
+                                text_input(placeholder.as_str(), value)
+                                    .style(qt_line_edit_style(c))
+                                    .on_input(move |input| {
+                                        Msg::PluginPanelInput(
+                                            plugin_id.to_string(),
+                                            panel.id.clone(),
+                                            id.clone(),
+                                            input,
+                                        )
+                                    })
+                                    .padding(Padding::from([4.0, 8.0])),
+                            )
+                            .width(Length::Fill)
+                            .padding(Padding::from([2.0, 8.0])),
                         )
-                        .width(Length::Fill)
-                        .padding(Padding::from([2.0, 8.0]))
+                        .on_press(Msg::PluginPanelFocus)
                         .into(),
                     );
                 }
@@ -12415,36 +12749,33 @@ fn build_view(state: &State) -> Element<'_, Msg> {
 }
 
 fn terminal_view(state: &State) -> Element<'_, Msg> {
-    let input = text_input(
-        "Comando nella cartella del documento...",
-        &state.terminal_input,
-    )
-    .style(qt_line_edit_style(chrome(state)))
-    .id(TERMINAL_INPUT)
-    .on_input(Msg::TerminalInput)
-    .on_submit(Msg::TerminalRun)
-    .padding(Padding::from([4.0, 8.0]));
-    let run = setting_button("Esegui", Msg::TerminalRun);
+    let c = chrome(state);
     let ctrl_c = setting_button("Ctrl+C", Msg::TerminalCtrl('\x03'));
     let restart = setting_button("Riavvia", Msg::TerminalRestart);
     let stop = setting_button("Stop", Msg::TerminalStop);
     let clear = setting_button("Pulisci", Msg::TerminalClear);
-    let output: Element<'_, Msg> = if state.terminal_output.is_empty() {
-        text("Shell pronta: digita un comando e premi Invio")
-            .size(11)
-            .into()
+    let mut shown = if state.terminal_output.is_empty() {
+        "Shell pronta: clicca qui dentro e digita (Invio esegue, Ctrl+C interrompe)".to_string()
     } else {
-        scrollable(
-            text(terminal_display_text(&state.terminal_output))
-                .size(11)
-                .font(Font::MONOSPACE),
-        )
-        .height(Length::Fill)
-        .width(Length::Fill)
-        .into()
+        terminal_display_text(&state.terminal_output)
     };
+    if state.terminal_focused {
+        shown.push('▊');
+    }
+    let output: Element<'_, Msg> = mouse_area(
+        scrollable(
+            container(text(shown).size(11).font(Font::MONOSPACE).color(c.text))
+                .padding(Padding::from([4.0, 8.0]))
+                .width(Length::Fill),
+        )
+        .id(TERMINAL_SCROLL_ID)
+        .height(Length::Fill)
+        .width(Length::Fill),
+    )
+    .on_press(Msg::TerminalFocus)
+    .into();
     column![
-        row![input, run, ctrl_c, restart, stop, clear]
+        row![ctrl_c, restart, stop, clear]
             .spacing(6)
             .padding(Padding::from([6.0, 8.0])),
         output,
@@ -12724,16 +13055,23 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                 let vis_h = (ph - top - bottom).max(1.0);
                 page_links
                     .iter()
-                    .map(|link| {
+                    .filter_map(|link| {
                         let [x0, y0, x1, y1] = link.rect;
-                        PdfLinkHit {
+                        let hit = PdfLinkHit {
                             x0: ((x0 - left) / vis_w).clamp(0.0, 1.0),
                             y0: (((ph - top) - y1) / vis_h).clamp(0.0, 1.0),
                             x1: ((x1 - left) / vis_w).clamp(0.0, 1.0),
                             y1: (((ph - top) - y0) / vis_h).clamp(0.0, 1.0),
                             uri: link.uri.clone(),
                             dest_page: link.dest_page,
-                        }
+                        };
+                        // Coordinate NaN/inf dal PDF romperebbero il
+                        // path di disegno: scarta il link.
+                        (hit.x0.is_finite()
+                            && hit.y0.is_finite()
+                            && hit.x1.is_finite()
+                            && hit.y1.is_finite())
+                        .then_some(hit)
                     })
                     .collect()
             };
@@ -14283,6 +14621,18 @@ fn apply_text_transform(
     }
 }
 
+/// Nome di default per "Genera PDF": radice del file attivo + `.pdf`
+/// (prima, con documento senza percorso, il dialogo proponeva
+/// "senza-nome.txt").
+fn active_name_pdf(state: &State) -> String {
+    active_path(state)
+        .and_then(|path| {
+            path.file_stem()
+                .map(|stem| format!("{}.pdf", stem.to_string_lossy()))
+        })
+        .unwrap_or_else(|| "senza-nome.pdf".to_string())
+}
+
 fn active_name(state: &State) -> String {
     active_path(state)
         .and_then(|path| {
@@ -14587,6 +14937,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 state.pending_window_close = None;
             } else {
                 state.save_workspace();
+                state.settings.flush_usage_counts();
                 return iced::exit();
             }
         }
@@ -15154,6 +15505,9 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::ClipboardHistory => {
             state.panels.bottom_open = true;
             state.panels.bottom_tab = 3;
+            // Semina anche da ciò che è stato copiato fuori dall'app
+            // (la cronologia interna da sola sembrava "non fare nulla").
+            return iced::clipboard::read().map(Msg::ClipboardSeed);
         }
         Action::Preferences => state.settings_open = true,
         Action::ToolsMacroRecord => {
@@ -15532,6 +15886,13 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.git_cache.clear();
             state.ensure_git();
             state.status = on_off("Variazioni Git nel margine", state.settings.git_gutter());
+            // Accendere la vista senza mostrare lo stato del repository
+            // sembrava "non succedere nulla": apri il resoconto porcelain.
+            if state.settings.git_gutter()
+                && let Some(path) = active_path(state)
+            {
+                state.info = Some(("Stato Git".to_string(), gitview::status_report(&path)));
+            }
         }
         Action::ToggleGitBlame => {
             state.settings.toggle_git_blame_inline();
@@ -15539,6 +15900,11 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.git_cache.clear();
             state.ensure_git();
             state.status = on_off("Git Blame per riga", state.settings.git_blame_inline());
+            if state.settings.git_blame_inline()
+                && let Some(path) = active_path(state)
+            {
+                state.info = Some(("Stato Git".to_string(), gitview::status_report(&path)));
+            }
         }
         Action::ToggleTheme => return update(state, Msg::SettingToggle(SettingKind::Theme)),
         Action::ZoomIn | Action::ZoomOut | Action::ZoomReset => {
@@ -16056,7 +16422,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             return request_pdf_preview(state);
         }
         Action::GeneratePdf => {
-            let name = active_name(state);
+            let name = active_name_pdf(state);
             state.status = "Scegli dove generare il PDF...".to_string();
             return Task::perform(save_as_dialog(name), Msg::GeneratePdfPicked);
         }
@@ -17153,7 +17519,7 @@ fn latex_completion_blocked(before_caret: &str) -> bool {
         backslashes = 0;
         i += 1;
     }
-    verbatim_depth > 0
+    verbatim_depth > 0 || in_comment
 }
 
 fn open_environments_before(before_caret: &str) -> Vec<String> {
@@ -18958,6 +19324,7 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
         "Anteprima",
         "Build",
         "Function List",
+        "AI",
         "Lingua",
     ];
     // Linguette di lunghezza uguale: FillPortion(1) ciascuna riempie
@@ -19443,12 +19810,75 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                                 Msg::FunctionListToggleKind((*kind).to_string()),
                             ))
                         }),
+                    text("Preset per linguaggio").size(12).color(c.text_dim),
+                    function_presets::bundled_presets().iter().fold(
+                        column![].spacing(4),
+                        |rows, preset| {
+                            let disabled = settings.disabled_presets().contains(&preset.language);
+                            let label = if preset.display_name.is_empty() {
+                                preset.language.clone()
+                            } else {
+                                preset.display_name.clone()
+                            };
+                            rows.push(dynamic_button(
+                                c,
+                                &format!("{} {}", if disabled { "○" } else { "●" }, label),
+                                Msg::FlPresetToggle(preset.language.clone()),
+                            ))
+                        }
+                    ),
                     settings_toggle_row(
                         c,
                         "Parser di progetto per LaTeX multi-file",
                         settings.latex_prefer_project_parser(),
                         SettingKind::LatexProjectParser
                     ),
+                ]
+                .spacing(12)
+                .into(),
+            ));
+        }
+        7 => {
+            body = body.push(settings_group(
+                c,
+                "AI",
+                column![
+                    text("AI").size(12).color(c.text_dim),
+                    {
+                        let endpoint = settings.ai_endpoint();
+                        text(format!(
+                            "Endpoint: {}",
+                            if endpoint.is_empty() {
+                                "(default OpenAI)"
+                            } else {
+                                endpoint.as_str()
+                            }
+                        ))
+                        .size(12)
+                        .color(c.text)
+                    },
+                    {
+                        let model = settings.ai_model();
+                        text(format!(
+                            "Modello: {}",
+                            if model.is_empty() {
+                                "(default gpt-4o-mini)"
+                            } else {
+                                model.as_str()
+                            }
+                        ))
+                        .size(12)
+                        .color(c.text)
+                    },
+                    row![
+                        settings_button(c, "Impostazioni AI…", Msg::AiOpen),
+                        Space::new().width(Length::Fill),
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Alignment::Center),
+                    text("Le variabili d'ambiente OXIPAD_AI_* hanno precedenza sulle impostazioni salvate qui.")
+                        .size(11)
+                        .color(c.text_dim),
                 ]
                 .spacing(12)
                 .into(),
@@ -19490,15 +19920,6 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
             .align_y(iced::Alignment::Center),
 
             settings_divider(c),
-            text("AI").size(12).color(c.text_dim),
-            row![
-                settings_button(c, "Impostazioni AI…", Msg::AiOpen),
-                Space::new().width(Length::Fill),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-
-            settings_divider(c),
             text("Formatter").size(12).color(c.text_dim),
             row![
                 settings_button(c, "Impostazioni formatter…", Msg::FmtOpen),
@@ -19521,7 +19942,7 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
             .align_y(iced::Alignment::Center),
             settings_divider(c),
             tab_row,
-            scrollable(body).height(Length::Fill),
+            scrollable(body).height(Length::Shrink),
             settings_divider(c),
             text(format!("File: {}", settings.path().display()))
                 .size(11)
@@ -19535,10 +19956,10 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
             .align_y(iced::Alignment::Center),
         ]
         .spacing(12)
-        .height(Length::Fill),
+        .height(Length::Shrink),
     )
     .width(Length::Fixed(800.0))
-    .height(Length::FillPortion(1))
+    .height(Length::Shrink)
     .padding(Padding::from(24))
     .style(move |_| container::Style {
         background: Some(Background::Color(c.panel)),
@@ -20680,8 +21101,7 @@ impl ScrollbarProgram {
         ((y / span).clamp(0.0, 1.0) * (self.total - self.visible).max(0.0)).round()
     }
 
-    fn scroll_to(&self, top: f32) -> Option<canvas::Action<Msg>> {
-        let delta = top - self.top;
+    fn publish_delta(&self, delta: f32) -> Option<canvas::Action<Msg>> {
         (delta.abs() >= 1.0).then(|| {
             canvas::Action::publish(self.message(EditorMsg::Scroll { lines: delta })).and_capture()
         })
@@ -20696,8 +21116,12 @@ impl ScrollbarProgram {
 }
 
 impl canvas::Program<Msg> for ScrollbarProgram {
-    /// Distanza tra il puntatore e il bordo del cursore durante il trascinamento.
-    type State = Option<f32>;
+    /// (Distanza puntatore-bordo cursore, ultima prima riga pubblicata).
+    /// L'ultimo target pubblicato sta nello stato così gli eventi
+    /// CursorMoved ravvicinati (mouse veloci, più eventi per frame)
+    /// non ripubblicano lo stesso delta calcolato sul `top` fermo
+    /// del widget: era la causa dei salti durante il trascinamento.
+    type State = Option<(f32, f32)>;
 
     fn update(
         &self,
@@ -20713,17 +21137,24 @@ impl canvas::Program<Msg> for ScrollbarProgram {
                 let position = cursor.position_in(bounds)?;
                 let (y, size) = self.thumb(height);
                 if position.y >= y && position.y <= y + size {
-                    *grab = Some(position.y - y);
+                    *grab = Some((position.y - y, self.top));
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
                 // Clic sulla traccia: il cursore si centra sul punto.
-                *grab = Some(size / 2.0);
-                self.scroll_to(self.top_for(position.y - size / 2.0, height))
+                let target = self.top_for(position.y - size / 2.0, height);
+                *grab = Some((size / 2.0, target));
+                self.publish_delta(target - self.top)
             }
             iced::Event::Mouse(Mouse::CursorMoved { .. }) => {
-                let offset = (*grab)?;
+                let (offset, last_target) = (*grab)?;
                 let position = cursor.position()?;
-                self.scroll_to(self.top_for(position.y - bounds.y - offset, height))
+                let target = self.top_for(position.y - bounds.y - offset, height);
+                let delta = target - last_target;
+                if delta.abs() < 1.0 {
+                    return None;
+                }
+                *grab = Some((offset, target));
+                self.publish_delta(delta)
             }
             iced::Event::Mouse(Mouse::ButtonReleased(Button::Left)) => {
                 grab.take().map(|_| canvas::Action::request_redraw())
@@ -21223,7 +21654,11 @@ mod tests {
             ..bar(0.0)
         };
         assert_eq!(short.thumb(500.0), (0.0, 500.0));
-        assert!(short.scroll_to(short.top_for(300.0, 500.0)).is_none());
+        assert!(
+            short
+                .publish_delta(short.top_for(300.0, 500.0) - short.top)
+                .is_none()
+        );
     }
 
     #[test]
@@ -21254,12 +21689,16 @@ mod tests {
 
     #[test]
     fn left_panel_tabs_wrap_before_overlapping_the_editor() {
-        // 240 px (larghezza iniziale): due righe, altrimenti «Progetto» e la
-        // × finirebbero sopra la scheda dell'editor.
-        assert_eq!(left_tab_rows(240), 2);
-        assert_eq!(left_tab_rows(160), 3);
-        assert_eq!(left_tab_rows(380), 1);
-        assert_eq!(left_tab_rows(900), 1);
+        // 240 px (larghezza iniziale): due righe bilanciate, altrimenti
+        // «Progetto» e la × finirebbero sopra la scheda dell'editor.
+        assert_eq!(left_tab_row_sizes(240, 5), vec![3, 2]);
+        assert_eq!(left_tab_row_sizes(160, 5), vec![2, 2, 1]);
+        assert_eq!(left_tab_row_sizes(380, 5), vec![5]);
+        assert_eq!(left_tab_row_sizes(900, 5), vec![5]);
+        // Voci disabilitate: le rimanenti si riallineano su una riga.
+        assert_eq!(left_tab_row_sizes(240, 2), vec![2]);
+        assert_eq!(left_tab_row_sizes(240, 3), vec![3]);
+        assert!(left_tab_row_sizes(240, 0).is_empty());
     }
 
     #[test]

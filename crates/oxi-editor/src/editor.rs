@@ -400,6 +400,10 @@ pub enum Message {
         column: u64,
         extend: bool,
     },
+    /// Doppio click sinistro: seleziona la parola a riga/colonna
+    /// (stessi campi di visualizzazione di [`Message::Click`]). Su un
+    /// carattere non-parola ricade sul caret, come un click singolo.
+    SelectWord { line: u64, column: u64 },
     /// Trascinamento col tasto premuto: sposta solo `head`.
     Drag { line: u64, column: u64 },
     /// Rotella, in righe (positivo = verso il basso).
@@ -2120,6 +2124,45 @@ impl Editor {
                 self.move_head(at, extend);
                 self.ensure_cursor_visible();
                 true
+            }
+            Message::SelectWord { line, column } => {
+                let line = self.clamp_line(line);
+                let at = self.clamp_offset(self.byte_at_column(line, column as usize));
+                let is_word = |c: char| c.is_alphanumeric() || c == '_';
+                let char_at = self.text.get(at..).and_then(|rest| rest.chars().next());
+                let range = if char_at.is_some_and(is_word) {
+                    self.word_range_at(at)
+                } else if at == self.line_end(line) && at > self.line_starts[line] {
+                    // Fine riga/testo (nessun carattere-parola in `at`):
+                    // vale il carattere subito prima, sulla stessa riga,
+                    // solo se è un carattere-parola.
+                    let previous = self.prev_boundary(at);
+                    let prev_is_word = previous >= self.line_starts[line]
+                        && previous < at
+                        && self.text[previous..at].chars().next().is_some_and(is_word);
+                    if prev_is_word {
+                        self.word_range_at(at)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let before = self.selection;
+                let had_extras = !self.extra_selections.is_empty();
+                self.goal_column = None;
+                self.extra_selections.clear();
+                let selected_word = range.is_some_and(|(start, end)| start < end);
+                if let Some((start, end)) = range.filter(|(start, end)| start < end) {
+                    self.selection = Selection {
+                        anchor: ByteOffset(start as u64),
+                        head: ByteOffset(end as u64),
+                    };
+                } else {
+                    self.selection = Selection::caret(ByteOffset(at as u64));
+                }
+                self.ensure_cursor_visible();
+                selected_word || had_extras || before != self.selection
             }
             Message::Drag { line, column } => {
                 let at = self.byte_at_column(self.clamp_line(line), column as usize);

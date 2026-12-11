@@ -81,17 +81,250 @@ pub fn parse_blame(output: &str) -> BTreeMap<u64, String> {
     authors
 }
 
+/// Voce di `git status --porcelain` (v1): `staged` è X (indice),
+/// `unstaged` è Y (working tree); `??` in entrambi = file non tracciato.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoEntry {
+    pub path: String,
+    /// Nome originale in caso di rinominazione/copia (`R`/`C` in X).
+    pub orig_path: Option<String>,
+    pub staged: char,
+    pub unstaged: char,
+}
+
+impl RepoEntry {
+    pub fn is_untracked(&self) -> bool {
+        self.staged == '?' && self.unstaged == '?'
+    }
+}
+
+/// `git status --porcelain` → voci. Gestisce rinominazioni
+/// (`R  vecchio -> nuovo`), nomi quotati da git (`"file con spazi.txt"`)
+/// e nomi non quotati contenenti spazi. Righe vuote/malformate: saltate.
+pub fn parse_status_porcelain(output: &str) -> Vec<RepoEntry> {
+    let mut entries = Vec::new();
+    for line in output.lines() {
+        let mut chars = line.chars();
+        let (Some(x), Some(y)) = (chars.next(), chars.next()) else {
+            continue;
+        };
+        let Some(rest) = line.get(3..) else { continue };
+        if x == ' ' && y == ' ' && rest.trim().is_empty() {
+            continue;
+        }
+        let (orig_path, path) = if x == 'R' || x == 'C' {
+            match split_rename(rest) {
+                Some((old, new)) => (Some(unquote_path(&old)), unquote_path(&new)),
+                None => (None, unquote_path(rest)),
+            }
+        } else {
+            (None, unquote_path(rest))
+        };
+        if path.is_empty() {
+            continue;
+        }
+        entries.push(RepoEntry {
+            path,
+            orig_path,
+            staged: x,
+            unstaged: y,
+        });
+    }
+    entries
+}
+
+/// Divide `vecchio -> nuovo` rispettando i nomi quotati da git:
+/// `"vecchio nome" -> "nuovo nome"` oppure `vecchio -> nuovo`.
+fn split_rename(rest: &str) -> Option<(String, String)> {
+    if rest.starts_with('"') {
+        // Primo token quotato: cerca la chiusura non escapata.
+        let mut escaped = false;
+        for (index, ch) in rest.char_indices().skip(1) {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                let old = &rest[..=index];
+                let new = rest[index + 1..].strip_prefix(" -> ")?;
+                return Some((old.to_string(), new.to_string()));
+            }
+        }
+        None
+    } else {
+        let (old, new) = rest.split_once(" -> ")?;
+        Some((old.to_string(), new.to_string()))
+    }
+}
+
+/// Rimuove le virgolette C-style di git (`"file \"x\".txt"`, ottali `\303\251`).
+fn unquote_path(raw: &str) -> String {
+    let Some(inner) = raw
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+    else {
+        return raw.to_string();
+    };
+    let bytes = inner.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' && index + 1 < bytes.len() {
+            let next = bytes[index + 1];
+            // Ottale a tre cifre (prodotto da git per i byte non ASCII).
+            if index + 3 < bytes.len()
+                && (b'0'..=b'7').contains(&bytes[index + 1])
+                && (b'0'..=b'7').contains(&bytes[index + 2])
+                && (b'0'..=b'7').contains(&bytes[index + 3])
+            {
+                let value = (bytes[index + 1] - b'0') as u32 * 64
+                    + (bytes[index + 2] - b'0') as u32 * 8
+                    + (bytes[index + 3] - b'0') as u32;
+                out.push(value as u8);
+                index += 4;
+                continue;
+            }
+            out.push(match next {
+                b'n' => b'\n',
+                b't' => b'\t',
+                other => other,
+            });
+            index += 2;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn code_label(code: char) -> Option<&'static str> {
+    match code {
+        'M' => Some("modificato"),
+        'A' => Some("aggiunto"),
+        'D' => Some("eliminato"),
+        'R' => Some("rinominato"),
+        'C' => Some("copiato"),
+        'U' => Some("conflitto"),
+        '?' => Some("non tracciato"),
+        _ => None,
+    }
+}
+
+/// Resoconto testuale dello stato del repository (una voce per riga).
+pub fn format_repo_status(entries: &[RepoEntry]) -> String {
+    if entries.is_empty() {
+        return "Repository Git pulito: nessuna modifica.".to_string();
+    }
+    let mut text = format!(
+        "Stato Git ({} {}):\n",
+        entries.len(),
+        if entries.len() == 1 { "voce" } else { "voci" }
+    );
+    for entry in entries {
+        let mut details = Vec::new();
+        if entry.is_untracked() {
+            details.push("non tracciato".to_string());
+        } else {
+            if let Some(label) = code_label(entry.staged) {
+                details.push(format!("staged: {label}"));
+            }
+            if let Some(label) = code_label(entry.unstaged) {
+                details.push(format!("worktree: {label}"));
+            }
+        }
+        let name = match &entry.orig_path {
+            Some(orig) => format!("{orig} -> {}", entry.path),
+            None => entry.path.clone(),
+        };
+        text.push_str(&format!(
+            "{}{} {} ({})\n",
+            entry.staged,
+            entry.unstaged,
+            name,
+            details.join(", ")
+        ));
+    }
+    text.trim_end().to_string()
+}
+
+/// Voci di `git status --porcelain` per la directory data.
+/// `None` fuori da un repository o con git assente/fallito.
+pub fn repo_entries(directory: &Path) -> Option<Vec<RepoEntry>> {
+    let output = Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(directory)
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| parse_status_porcelain(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Resoconto Git per il pannello informativo: stato del repository del
+/// file (o della directory) indicata; messaggio esplicito fuori repo.
+pub fn status_report(path: &Path) -> String {
+    let directory = if path.is_dir() {
+        path.to_path_buf()
+    } else {
+        path.parent()
+            .map_or_else(|| path.to_path_buf(), Path::to_path_buf)
+    };
+    match repo_entries(&directory) {
+        Some(entries) => format_repo_status(&entries),
+        None => format!(
+            "Nessun repository Git per {} (git assente o directory fuori da un repository).",
+            directory.display()
+        ),
+    }
+}
+
 /// Interroga git sul file: diff rispetto a HEAD e, se richiesto, blame.
 /// Errori, file fuori da un repository o git assente danno un risultato vuoto.
 pub fn inspect(path: &Path, with_blame: bool) -> GitSnapshot {
     let Some(directory) = path.parent() else {
         return GitSnapshot::default();
     };
-    let diff = run_git(
-        directory,
-        &["diff", "--unified=0", "--no-color", "HEAD", "--"],
-        path,
-    );
+    // `git diff HEAD -- <file non tracciato>` è vuoto per definizione:
+    // senza questo controllo un file nuovo sembrava "pulito". Per gli
+    // untracked il diff contro /dev/null marca tutte le righe come aggiunte.
+    let untracked = run_git(directory, &["status", "--porcelain", "--"], path)
+        .as_deref()
+        .is_some_and(|out| {
+            parse_status_porcelain(out)
+                .iter()
+                .any(RepoEntry::is_untracked)
+        });
+    let diff = if untracked {
+        run_git(
+            directory,
+            &[
+                "diff",
+                "--no-index",
+                "--unified=0",
+                "--no-color",
+                "--",
+                "/dev/null",
+            ],
+            path,
+        )
+    } else {
+        // Senza alcun commit HEAD non esiste: `diff HEAD` esce con 128 e
+        // run_git dà None; ricadi sul diff dell'indice (file staged nuovi).
+        run_git(
+            directory,
+            &["diff", "--unified=0", "--no-color", "HEAD", "--"],
+            path,
+        )
+        .or_else(|| {
+            run_git(
+                directory,
+                &["diff", "--cached", "--unified=0", "--no-color", "--"],
+                path,
+            )
+        })
+    };
     let mut snapshot = GitSnapshot {
         marks: diff.as_deref().map_or_else(GitMarks::default, parse_diff),
         blame: BTreeMap::new(),
@@ -188,6 +421,134 @@ filename x.txt
         let snapshot = inspect(&file, true);
         assert!(snapshot.marks.is_empty());
         assert!(snapshot.blame.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn porcelain_modified_staged_and_both() {
+        let entries = parse_status_porcelain(" M tracked.txt\nM  staged.txt\nMM entrambi.txt\n");
+        assert_eq!(entries.len(), 3);
+        assert_eq!((entries[0].staged, entries[0].unstaged), (' ', 'M'));
+        assert_eq!(entries[0].path, "tracked.txt");
+        assert!(!entries[0].is_untracked());
+        assert_eq!((entries[1].staged, entries[1].unstaged), ('M', ' '));
+        assert_eq!(entries[1].path, "staged.txt");
+        assert_eq!((entries[2].staged, entries[2].unstaged), ('M', 'M'));
+    }
+
+    #[test]
+    fn porcelain_untracked_added_and_spaces() {
+        let entries = parse_status_porcelain(
+            "?? untracked.txt\nA  nuovo.txt\n?? \"file con spazi.txt\"\n?? nome con spazi nudo.txt\n",
+        );
+        assert_eq!(entries.len(), 4);
+        assert!(entries[0].is_untracked());
+        assert_eq!(entries[0].path, "untracked.txt");
+        assert_eq!((entries[1].staged, entries[1].unstaged), ('A', ' '));
+        assert_eq!(entries[2].path, "file con spazi.txt");
+        assert_eq!(entries[3].path, "nome con spazi nudo.txt");
+    }
+
+    #[test]
+    fn porcelain_rename_plain_and_quoted() {
+        let entries = parse_status_porcelain(
+            "R  vecchio.txt -> nuovo.txt\nR  \"vecchio nome.txt\" -> \"nuovo nome.txt\"\n",
+        );
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].orig_path.as_deref(), Some("vecchio.txt"));
+        assert_eq!(entries[0].path, "nuovo.txt");
+        assert_eq!(entries[1].orig_path.as_deref(), Some("vecchio nome.txt"));
+        assert_eq!(entries[1].path, "nuovo nome.txt");
+    }
+
+    #[test]
+    fn porcelain_empty_and_garbage_are_skipped() {
+        assert!(parse_status_porcelain("").is_empty());
+        assert!(parse_status_porcelain("\n\n").is_empty());
+        let entries = parse_status_porcelain("x\n M ok.txt\n");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, "ok.txt");
+    }
+
+    #[test]
+    fn repo_status_report_lists_each_state() {
+        let entries = vec![
+            RepoEntry {
+                path: "tracked.txt".into(),
+                orig_path: None,
+                staged: ' ',
+                unstaged: 'M',
+            },
+            RepoEntry {
+                path: "staged.txt".into(),
+                orig_path: None,
+                staged: 'M',
+                unstaged: ' ',
+            },
+            RepoEntry {
+                path: "untracked.txt".into(),
+                orig_path: None,
+                staged: '?',
+                unstaged: '?',
+            },
+            RepoEntry {
+                path: "nuovo.txt".into(),
+                orig_path: Some("vecchio.txt".into()),
+                staged: 'R',
+                unstaged: ' ',
+            },
+        ];
+        let report = format_repo_status(&entries);
+        assert!(report.contains("4 voci"), "{report}");
+        assert!(report.contains("tracked.txt"), "{report}");
+        assert!(report.contains("worktree: modificato"), "{report}");
+        assert!(report.contains("staged: modificato"), "{report}");
+        assert!(report.contains("non tracciato"), "{report}");
+        assert!(report.contains("vecchio.txt -> nuovo.txt"), "{report}");
+        assert_eq!(
+            format_repo_status(&[]),
+            "Repository Git pulito: nessuna modifica."
+        );
+    }
+
+    #[test]
+    fn inspect_marks_untracked_and_staged_without_head() {
+        fn git(dir: &Path, args: &[&str]) -> bool {
+            Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .status()
+                .is_ok_and(|s| s.success())
+        }
+        let dir = std::env::temp_dir().join(format!("oxi-gitview-repo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        if !git(&dir, &["init", "-q"]) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return; // git assente: gli altri test coprono il parsing puro
+        }
+        // Nessun commit: HEAD non esiste (diff HEAD fallisce, exit 128).
+        let untracked = dir.join("nuovo.txt");
+        std::fs::write(&untracked, "uno\ndue\n").unwrap();
+        let staged = dir.join("staged.txt");
+        std::fs::write(&staged, "in indice\n").unwrap();
+        assert!(git(&dir, &["add", "staged.txt"]));
+        let entries = repo_entries(&dir).expect("repository appena inizializzato");
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.is_untracked() && e.path == "nuovo.txt"),
+            "{entries:?}"
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.staged == 'A' && e.path == "staged.txt"),
+            "{entries:?}"
+        );
+        assert!(inspect(&untracked, false).marks.added.contains(&0));
+        assert!(inspect(&untracked, false).marks.added.contains(&1));
+        assert!(inspect(&staged, false).marks.added.contains(&0));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

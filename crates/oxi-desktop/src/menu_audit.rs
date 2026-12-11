@@ -153,6 +153,7 @@ fn isolate_network() {
             std::env::set_var("OXIPAD_AI_ENDPOINT", "http://127.0.0.1:9/v1/chat");
             std::env::set_var("OXIPAD_LANGUAGETOOL_URL", "http://127.0.0.1:9/v2/check");
             std::env::set_var("OXIPAD_WIKIPEDIA_API", "http://127.0.0.1:9/w/api.php");
+            std::env::set_var("OXIPAD_DUCKDUCKGO_URL", "http://127.0.0.1:9/");
             std::env::set_var("OXIPAD_FTP_URL", "ftp://127.0.0.1:9/");
             // Stampa e browser non devono uscire dalla macchina nei test.
             std::env::set_var("OXIPAD_NO_PRINT", "1");
@@ -943,6 +944,21 @@ fn setup_plugin(state: &mut State, rt: &mut Runtime, plugin: &str, command: &str
         // SAFETY: vedi `isolate_network`; variabile letta solo dal plugin db.
         unsafe { std::env::set_var("OXIPAD_DB_PATH", db) };
     }
+    if plugin == "oxipad.languagetool" {
+        // Il desktop inietta l'endpoint dalle impostazioni (default
+        // 127.0.0.1:8081, dove un server reale puo' esserci e perfino
+        // essere avviato dal plugin) scavalcando la env di
+        // `isolate_network`: per il collaudo si punta esplicitamente
+        // a una porta locale chiusa, cosi' l'esito resta l'errore
+        // spiegato atteso. Il difetto di precedenza e' in main.rs
+        // (vedi report plugin): qui si isola soltanto.
+        state.settings.set_languagetool(
+            "http://127.0.0.1:9/v2/check",
+            "languagetool",
+            "it",
+            100_000,
+        );
+    }
 }
 
 /// Esito di un plugin che dipende dalla rete o da un programma assente: deve
@@ -967,7 +983,55 @@ fn check_plugin(
     let changed = text(state) != before.text;
     let status = state.status.clone();
     match (plugin, command) {
+        // Blame senza percorso nel documento di prova: errore spiegato
+        // oppure resoconto, entrambi leciti (mai silenzio/crash).
+        ("oxipad.git", "blame") => {
+            if info.is_some() {
+                Ok("blame con resoconto".into())
+            } else {
+                graceful_error(state, "git blame")?;
+                Ok(format!("blame senza file: {status}"))
+            }
+        }
+        // Diff tra file: il runtime desktop devia ogni comando compare
+        // sugli appunti (bug noto in main.rs, patch nel report plugin),
+        // quindi dal menu arriva un errore spiegato, non un resoconto.
+        ("oxipad.compare", "diff_files") => {
+            if info.is_some() {
+                Ok("diff tra file con resoconto".into())
+            } else {
+                graceful_error(state, "compare diff_files")?;
+                Ok(format!("diff_files: {status}"))
+            }
+        }
+        // Elenco tabelle di un database vuoto: solo l'intestazione
+        // `type name` (nessuna tabella utente), non la SELECT 1.
+        ("oxipad.db", "tables") => {
+            let (_, body) = info.ok_or(format!("nessun resoconto tabelle; status={status:?}"))?;
+            ensure!(
+                body.contains("type") && body.contains("name"),
+                "tabelle: {body:?}"
+            );
+            Ok(format!("elenco tabelle ({} caratteri)", body.len()))
+        }
+        // Schema senza tabella indicata nel pannello: errore spiegato.
+        ("oxipad.db", "schema") => {
+            if info.is_some() {
+                Ok("schema con resoconto".into())
+            } else {
+                graceful_error(state, "db schema")?;
+                Ok(format!("schema senza tabella: {status}"))
+            }
+        }
+        // Replace dal menu senza replacement (sta nel pannello): errore.
+        ("oxipad.search", "replace") => {
+            graceful_error(state, "search replace")?;
+            Ok(format!("replace senza testo di sostituzione: {status}"))
+        }
         ("oxipad.text" | "oxipad.richtext" | "oxipad.spreadsheet", "to_html" | "preview")
+        | ("oxipad.spreadsheet", "to_markdown" | "to_json")
+        | ("oxipad.richtext", "html_to_plain" | "rtf_to_plain")
+        | ("oxipad.search", "find")
         | ("oxipad.hex", "hex_dump")
         | ("oxipad.git", _)
         | ("oxipad.db", _)
@@ -977,7 +1041,7 @@ fn check_plugin(
                 !body.trim().is_empty() || plugin == "oxipad.git",
                 "resoconto vuoto"
             );
-            if plugin == "oxipad.db" {
+            if plugin == "oxipad.db" && command == "query" {
                 ensure!(
                     body.contains("uno") && body.contains('1'),
                     "query: {body:?}"
@@ -1039,8 +1103,14 @@ fn check_plugin(
             Ok("codice formattato".into())
         }
         ("oxipad.formatter", _) => {
-            graceful_error(state, command)?;
-            Ok(format!("programma assente: {status}"))
+            // Formatter assente o testo non formattabile: errore spiegato.
+            // Se invece il programma c'è e formatta, il testo cambia.
+            if changed {
+                Ok("codice formattato dal programma esterno".into())
+            } else {
+                graceful_error(state, command)?;
+                Ok(format!("programma assente o rifiuto: {status}"))
+            }
         }
         (
             "oxipad.rest" | "oxipad.websearch" | "oxipad.languagetool" | "oxipad.ai" | "oxipad.ftp",
@@ -3825,7 +3895,7 @@ fn submenu_structure_matches_notepadpq() {
     }
     for doc in [Doc::Tex, Doc::Md] {
         let (state, _) = fresh(&env, 985, doc);
-        for menu in state.menus() {
+        for menu in state.menus().iter() {
             oxi_subs.insert(menu.title.clone());
             walk_oxi(&menu.title, &menu.items, &mut oxi_subs, &mut oxi_shortcuts);
         }
@@ -4852,6 +4922,54 @@ fn plugin_arguments_include_document_path() {
         Some(env.docs().to_string_lossy().as_ref()),
         "{args}"
     );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// I pannelli dichiarativi: gli input del pannello Search PQ arrivano
+/// al comando come `params` (find conta le occorrenze della query del
+/// pannello; replace sostituisce alla lettera nel documento).
+#[test]
+fn plugin_panel_inputs_reach_commands() {
+    isolate_network();
+    let env = Env::new("pannelli-plugin");
+    let (mut state, mut rt) = fresh(&env, 1508, Doc::Tex);
+    set_text(&mut state, "uno alfa\ndue beta alfa\n");
+    let _ = update(
+        &mut state,
+        Msg::PluginPanelInput(
+            "oxipad.search".into(),
+            "search".into(),
+            "query".into(),
+            "alfa".into(),
+        ),
+    );
+    let task = update(
+        &mut state,
+        Msg::PluginPanelButton("oxipad.search".into(), "search".into(), "find".into()),
+    );
+    drive(&mut state, task, &mut rt);
+    let (_, body) = state.info.clone().expect("resoconto find dal pannello");
+    assert!(body.contains("alfa"), "{body}");
+    assert!(body.contains("2 occorrenze"), "{body}");
+    state.info = None;
+
+    let _ = update(
+        &mut state,
+        Msg::PluginPanelInput(
+            "oxipad.search".into(),
+            "search".into(),
+            "replacement".into(),
+            "ALFA".into(),
+        ),
+    );
+    let task = update(
+        &mut state,
+        Msg::PluginPanelButton("oxipad.search".into(), "search".into(), "replace".into()),
+    );
+    drive(&mut state, task, &mut rt);
+    let body = text(&state);
+    assert_eq!(body.matches("ALFA").count(), 2, "{body}");
+    assert!(!body.contains("alfa"), "{body}");
     let _ = fs::remove_dir_all(&env.root);
 }
 

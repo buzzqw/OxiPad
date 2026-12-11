@@ -25,3 +25,5 @@ suppaftp = "13"
 pulldown-cmark = "0.13"
 similar = "2.7"
 quick-xml = { version = "0.42", features = ["encoding"] }
+ureq = "2"
+regex = "1"

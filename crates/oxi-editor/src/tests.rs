@@ -864,3 +864,75 @@ fn vim_disabled_ritorna_al_comportamento_normale() {
     assert!(e.handle(Message::Key(KeyInput::text("i".to_string()))));
     assert_eq!(e.text(), "iabc\n");
 }
+
+#[test]
+fn doppio_click_seleziona_la_parola_intera() {
+    let mut e = Editor::from_text("ciao mondo");
+    // Prima pressione e seconda (doppio-click) su 'n' di "mondo".
+    e.handle(Message::Click {
+        line: 0,
+        column: 7,
+        extend: false,
+    });
+    assert_eq!(e.cursor(), at(7));
+    assert!(e.handle(Message::SelectWord { line: 0, column: 7 }));
+    assert_eq!(e.selected_text(), "mondo");
+    assert_eq!(
+        e.selection(),
+        Selection {
+            anchor: at(5),
+            head: at(10)
+        }
+    );
+    assert_eq!(e.selection_count(), 1);
+}
+
+#[test]
+fn doppio_click_su_spazio_mette_il_caret() {
+    let mut e = Editor::from_text("ciao mondo");
+    e.handle(Message::Click {
+        line: 0,
+        column: 0,
+        extend: false,
+    });
+    assert!(e.handle(Message::SelectWord { line: 0, column: 4 }));
+    assert_eq!(e.selection(), Selection::caret(at(4)));
+    assert_eq!(e.selected_text(), "");
+    assert_eq!(e.selection_count(), 1);
+}
+
+#[test]
+fn doppio_click_a_fine_testo_e_con_caratteri_multibyte() {
+    // A fine testo/linea, senza carattere in offset: vale la parola che
+    // finisce lì (come il click sulla seconda metà dell'ultimo carattere).
+    let mut e = Editor::from_text("ciao mondo");
+    assert!(e.handle(Message::SelectWord {
+        line: 0,
+        column: 10
+    }));
+    assert_eq!(e.selected_text(), "mondo");
+
+    // Espansione su caratteri multibyte e `_`/cifre: byte corretti.
+    let mut e = Editor::from_text("mòndo foo_bar42");
+    assert!(e.handle(Message::SelectWord { line: 0, column: 2 })); // 'n' di "mòndo"
+    assert_eq!(e.selected_text(), "mòndo");
+    assert_eq!(
+        e.selection(),
+        Selection {
+            anchor: at(0),
+            head: at(6)
+        }
+    );
+    assert!(e.handle(Message::SelectWord {
+        line: 0,
+        column: 10
+    })); // 'b' di "foo_bar42"
+    assert_eq!(e.selected_text(), "foo_bar42");
+    assert_eq!(
+        e.selection(),
+        Selection {
+            anchor: at(7),
+            head: at(16)
+        }
+    );
+}

@@ -7,6 +7,111 @@ use serde_json::{Value, json};
 use crate::PluginError;
 use crate::manifest::{Capability, Manifest, PanelWidget, PluginCommand, PluginPanel};
 
+/// --- Helper comuni: pannelli dichiarativi e parametri -------------
+///
+/// Il desktop invia i valori dei widget del pannello come
+/// `args.params = {"inputs": {id: testo}, "checks": {id: bool}}`.
+/// I builtin leggono da lì (priorità) e dagli argomenti top-level
+/// (menu senza pannello, test, chiamanti programmatici).
+fn param_str(args: &Value, name: &str) -> Option<String> {
+    let from_inputs = args
+        .get("params")
+        .and_then(|p| p.get("inputs"))
+        .and_then(|i| i.get(name))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string);
+    if from_inputs.is_some() {
+        return from_inputs;
+    }
+    args.get(name)
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            args.get("params")
+                .and_then(|p| p.get(name))
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+        })
+}
+
+fn param_string_raw(args: &Value, name: &str) -> Option<String> {
+    // Come `param_str`, ma conserva anche la stringa vuota: serve dove
+    // vuoto è un valore legittimo (sostituzione con cancellazione).
+    args.get("params")
+        .and_then(|p| p.get("inputs"))
+        .and_then(|i| i.get(name))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| {
+            args.get(name)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| {
+                    args.get("params")
+                        .and_then(|p| p.get(name))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+        })
+}
+
+fn param_bool(args: &Value, name: &str, default: bool) -> bool {
+    args.get("params")
+        .and_then(|p| p.get("checks"))
+        .and_then(|c| c.get(name))
+        .and_then(Value::as_bool)
+        .or_else(|| args.get(name).and_then(Value::as_bool))
+        .or_else(|| {
+            args.get("params")
+                .and_then(|p| p.get(name))
+                .and_then(Value::as_bool)
+        })
+        .unwrap_or(default)
+}
+
+fn panel(id: &str, title: &str, widgets: Vec<PanelWidget>) -> PluginPanel {
+    PluginPanel {
+        id: id.to_string(),
+        title: title.to_string(),
+        widgets,
+    }
+}
+
+fn btn(command: &str, label: &str) -> PanelWidget {
+    PanelWidget::Button {
+        command: command.to_string(),
+        label: label.to_string(),
+    }
+}
+
+fn inp(id: &str, placeholder: &str) -> PanelWidget {
+    PanelWidget::Input {
+        id: id.to_string(),
+        placeholder: placeholder.to_string(),
+    }
+}
+
+fn chk(id: &str, label: &str, default: bool) -> PanelWidget {
+    PanelWidget::Checkbox {
+        id: id.to_string(),
+        label: label.to_string(),
+        default,
+    }
+}
+
+fn lbl(text: &str) -> PanelWidget {
+    PanelWidget::Label {
+        text: text.to_string(),
+    }
+}
+
+fn buttons_for(commands: &[(String, String)]) -> Vec<PanelWidget> {
+    commands.iter().map(|(id, t)| btn(id, t)).collect()
+}
+
 /// Interfaccia comune ai plugin integrati.
 pub trait BuiltinPlugin: Send + Sync {
     fn manifest(&self) -> &Manifest;
@@ -47,27 +152,19 @@ impl TextToolsPlugin {
                 ],
                 vec![],
             )
-            .with_panels(vec![PluginPanel {
-                id: "tools".to_string(),
-                title: "Strumenti testo".to_string(),
-                widgets: vec![
-                    PanelWidget::Label {
-                        text: "Si applicano alla selezione (o a tutto il documento).".to_string(),
-                    },
-                    PanelWidget::Button {
-                        command: "sort_lines".to_string(),
-                        label: "Ordina righe".to_string(),
-                    },
-                    PanelWidget::Button {
-                        command: "unique_lines".to_string(),
-                        label: "Righe uniche".to_string(),
-                    },
-                    PanelWidget::Button {
-                        command: "trim_trailing".to_string(),
-                        label: "Rimuovi spazi finali".to_string(),
-                    },
-                ],
-            }]),
+            .with_panels(vec![panel("tools", "Strumenti testo", {
+                let mut w = vec![lbl("Si applicano alla selezione (o a tutto il documento).")];
+                w.extend(buttons_for(&[
+                    ("sort_lines".into(), "Ordina righe".into()),
+                    ("unique_lines".into(), "Righe uniche".into()),
+                    ("trim_trailing".into(), "Rimuovi spazi finali".into()),
+                    ("uppercase".into(), "Maiuscolo".into()),
+                    ("lowercase".into(), "Minuscolo".into()),
+                    ("base64_encode".into(), "Codifica Base64".into()),
+                    ("base64_decode".into(), "Decodifica Base64".into()),
+                ]));
+                w
+            })]),
         }
     }
 }
@@ -86,30 +183,39 @@ impl BuiltinPlugin for TextToolsPlugin {
     fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
         use base64::Engine as _;
         let text = text_arg(args)?;
+        // Le operazioni per riga conservano l'eventuale newline finale:
+        // sostituire la selezione non deve mangiare l'a-capo conclusivo.
+        let trailing_nl = text.ends_with('\n');
+        let join_lines = |lines: Vec<&str>| {
+            let mut joined = lines.join("\n");
+            if trailing_nl && !joined.is_empty() {
+                joined.push('\n');
+            }
+            joined
+        };
         let replacement = match command {
             "sort_lines" => {
                 let mut lines: Vec<&str> = text.lines().collect();
                 lines.sort_unstable();
-                lines.join("\n")
+                join_lines(lines)
             }
             "unique_lines" => {
                 let mut seen = std::collections::HashSet::new();
-                text.lines()
-                    .filter(|line| seen.insert(*line))
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                join_lines(
+                    text.lines()
+                        .filter(|line| seen.insert(*line))
+                        .collect::<Vec<_>>(),
+                )
             }
-            "trim_trailing" => text
-                .lines()
-                .map(str::trim_end)
-                .collect::<Vec<_>>()
-                .join("\n"),
+            "trim_trailing" => join_lines(text.lines().map(str::trim_end).collect::<Vec<_>>()),
             "uppercase" => text.to_uppercase(),
             "lowercase" => text.to_lowercase(),
             "base64_encode" => base64::engine::general_purpose::STANDARD.encode(text),
             "base64_decode" => {
+                // Tolera spazi/a-capo nel testo incollato (selezioni multilinea).
+                let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
                 let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(text.trim())
+                    .decode(compact.trim())
                     .map_err(|_| PluginError::Protocol("Base64 non valido".into()))?;
                 String::from_utf8(bytes)
                     .map_err(|_| PluginError::Protocol("Base64 non UTF-8".into()))?
@@ -152,7 +258,17 @@ impl EncryptPlugin {
                     command("decrypt", "Decifra selezione"),
                 ],
                 vec![],
-            ),
+            )
+            .with_panels(vec![panel(
+                "encrypt",
+                "Cifra / Decifra",
+                vec![
+                    lbl("La password viene chiesta in una finestra separata. Algoritmo per la cifratura: aes-gcm (default) o chacha20."),
+                    inp("algorithm", "Algoritmo cifratura (aes-gcm|chacha20)"),
+                    btn("encrypt", "Cifra selezione"),
+                    btn("decrypt", "Decifra selezione"),
+                ],
+            )]),
         }
     }
 }
@@ -168,15 +284,40 @@ impl BuiltinPlugin for EncryptPlugin {
             .get("password")
             .and_then(Value::as_str)
             .ok_or_else(|| PluginError::Protocol("argomento `password` mancante".into()))?;
+        let algorithm = param_str(args, "algorithm")
+            .unwrap_or_else(|| "aes-gcm".to_string())
+            .to_ascii_lowercase();
         let replacement = match command {
-            "encrypt" => oxi_crypto::encrypt(oxi_crypto::Algorithm::AesGcm, text, password),
+            "encrypt" => {
+                let algo = match algorithm.as_str() {
+                    "aes-gcm" | "aesgcm" | "aes" => oxi_crypto::Algorithm::AesGcm,
+                    "chacha20" | "chacha" | "c20p" => oxi_crypto::Algorithm::ChaCha20,
+                    other => {
+                        return Err(PluginError::Protocol(format!(
+                            "algoritmo non supportato: {other} (aes-gcm|chacha20)"
+                        )));
+                    }
+                };
+                oxi_crypto::encrypt(algo, text, password)
+            }
             "decrypt" => {
-                let result = if text.contains(":AGCM") {
-                    oxi_crypto::decrypt(oxi_crypto::Algorithm::AesGcm, text, password)
-                } else {
-                    oxi_crypto::decrypt(oxi_crypto::Algorithm::ChaCha20, text, password).or_else(
-                        |_| oxi_crypto::decrypt(oxi_crypto::Algorithm::AesGcm, text, password),
-                    )
+                // Senza algoritmo esplicito si riconosce la busta (come 2.3.0);
+                // con uno esplicito lo si rispetta.
+                let explicit = param_str(args, "algorithm").map(|s| s.to_ascii_lowercase());
+                let result = match explicit.as_deref() {
+                    Some("chacha20" | "chacha" | "c20p") => {
+                        oxi_crypto::decrypt(oxi_crypto::Algorithm::ChaCha20, text, password)
+                    }
+                    Some("aes-gcm" | "aesgcm" | "aes") => {
+                        oxi_crypto::decrypt(oxi_crypto::Algorithm::AesGcm, text, password)
+                    }
+                    _ if text.contains(":AGCM") => {
+                        oxi_crypto::decrypt(oxi_crypto::Algorithm::AesGcm, text, password)
+                    }
+                    _ => oxi_crypto::decrypt(oxi_crypto::Algorithm::ChaCha20, text, password)
+                        .or_else(|_| {
+                            oxi_crypto::decrypt(oxi_crypto::Algorithm::AesGcm, text, password)
+                        }),
                 };
                 result.map_err(|error| PluginError::Protocol(error.to_string()))?
             }
@@ -216,11 +357,31 @@ impl GitPlugin {
                 vec![
                     command("status", "Stato repository"),
                     command("branch", "Branch corrente"),
+                    command("branches", "Tutti i branch"),
                     command("log", "Ultimi commit"),
                     command("diff", "Diff non committato"),
+                    command("diff_staged", "Diff staged"),
+                    command("blame", "Blame del documento"),
+                    command("config", "Configurazione locale"),
                 ],
                 vec![Capability::Process],
-            ),
+            )
+            .with_panels(vec![panel(
+                "git",
+                "Git (sola lettura)",
+                vec![
+                    lbl("Repository del documento attivo. Le azioni di scrittura (add/commit/push) sono nel pannello Git del desktop."),
+                    inp("file", "File per il blame (vuoto = documento attivo)"),
+                    btn("status", "Stato repository"),
+                    btn("branch", "Branch corrente"),
+                    btn("branches", "Tutti i branch"),
+                    btn("log", "Ultimi commit"),
+                    btn("diff", "Diff non committato"),
+                    btn("diff_staged", "Diff staged"),
+                    btn("blame", "Blame del documento"),
+                    btn("config", "Configurazione locale"),
+                ],
+            )]),
         }
     }
 }
@@ -243,16 +404,47 @@ impl BuiltinPlugin for GitPlugin {
         let (git_args, timeout) = match command {
             "status" => (vec!["status".to_string(), "--short".to_string()], 20),
             "branch" => (vec!["branch".to_string(), "--show-current".to_string()], 10),
+            "branches" => (vec!["branch".to_string(), "-a".to_string()], 10),
             "log" => (
                 vec![
                     "log".to_string(),
                     "-n".to_string(),
-                    "20".to_string(),
+                    "60".to_string(),
                     "--oneline".to_string(),
                 ],
                 20,
             ),
             "diff" => (vec!["diff".to_string(), "--".to_string()], 30),
+            "diff_staged" => (
+                vec!["diff".to_string(), "--cached".to_string(), "--".to_string()],
+                30,
+            ),
+            "config" => (
+                vec![
+                    "config".to_string(),
+                    "--local".to_string(),
+                    "--list".to_string(),
+                ],
+                10,
+            ),
+            "blame" => {
+                // File: input del pannello, argomento `file`/`path` o
+                // percorso del documento attivo (iniettato dal desktop).
+                let file = param_str(args, "file")
+                    .or_else(|| args.get("path").and_then(Value::as_str).map(str::to_string))
+                    .ok_or_else(|| {
+                        PluginError::Protocol(
+                            "blame: nessun file (documento senza percorso; indica il file nel pannello)"
+                                .into(),
+                        )
+                    })?;
+                let file_path = PathBuf::from(&file);
+                let relative = file_path
+                    .strip_prefix(&directory)
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or(file);
+                (vec!["blame".to_string(), "--".to_string(), relative], 30)
+            }
             other => {
                 return Err(PluginError::Protocol(format!(
                     "comando sconosciuto: {other}"
@@ -308,7 +500,16 @@ impl HexPlugin {
                     command("hex_decode", "Decodifica esadecimale", true),
                 ],
                 vec![],
-            ),
+            )
+            .with_panels(vec![panel(
+                "hex",
+                "Hex viewer",
+                vec![
+                    lbl("Dump della selezione (o del documento). La decodifica richiede solo cifre esadecimali e spazi."),
+                    btn("hex_dump", "Dump esadecimale"),
+                    btn("hex_decode", "Decodifica esadecimale"),
+                ],
+            )]),
         }
     }
 }
@@ -394,14 +595,33 @@ impl ComparePlugin {
             manifest: Manifest::builtin(
                 "oxipad.compare",
                 "Compare",
-                vec![PluginCommand {
-                    id: "diff".to_string(),
-                    title: "Diff con gli appunti".to_string(),
-                    description: "Confronto unificato".to_string(),
-                    takes_selection: true,
-                }],
-                vec![],
-            ),
+                vec![
+                    PluginCommand {
+                        id: "diff".to_string(),
+                        title: "Diff con gli appunti".to_string(),
+                        description: "Confronto unificato con gli appunti (o col testo nel pannello)".to_string(),
+                        takes_selection: true,
+                    },
+                    PluginCommand {
+                        id: "diff_files".to_string(),
+                        title: "Diff tra due file".to_string(),
+                        description: "Confronto unificato di due file del pannello".to_string(),
+                        takes_selection: false,
+                    },
+                ],
+                vec![Capability::Fs],
+            )
+            .with_panels(vec![panel(
+                "compare",
+                "Compare",
+                vec![
+                    lbl("Diff: contro il testo qui sotto se presente, altrimenti contro gli appunti. Diff file: percorso del secondo file; il primo è il documento attivo."),
+                    inp("other", "Testo da confrontare (per Diff)"),
+                    inp("other_file", "Secondo file (per Diff tra due file)"),
+                    btn("diff", "Diff con gli appunti"),
+                    btn("diff_files", "Diff tra due file"),
+                ],
+            )]),
         }
     }
 }
@@ -412,23 +632,75 @@ impl BuiltinPlugin for ComparePlugin {
     }
 
     fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
-        if command != "diff" {
-            return Err(PluginError::Protocol(format!(
-                "comando sconosciuto: {command}"
-            )));
-        }
-        let left = text_arg(args)?;
-        let right = args
-            .get("other")
-            .and_then(Value::as_str)
-            .ok_or_else(|| PluginError::Protocol("argomento `other` mancante".into()))?;
-        let diff = similar::TextDiff::from_lines(left, right);
+        let (left, right, left_name, right_name) = match command {
+            "diff" => {
+                let left = text_arg(args)?.to_string();
+                // Testo del pannello (`other`) oppure appunti iniettati
+                // dal desktop come argomento top-level `other`.
+                let right = param_str(args, "other")
+                    .or_else(|| param_string_raw(args, "other"))
+                    .ok_or_else(|| {
+                        PluginError::Protocol(
+                            "argomento `other` mancante (copia il testo da confrontare o inseriscilo nel pannello)"
+                                .into(),
+                        )
+                    })?;
+                (
+                    left,
+                    right,
+                    "selezione".to_string(),
+                    "confronto".to_string(),
+                )
+            }
+            "diff_files" => {
+                let first = param_str(args, "file")
+                    .or_else(|| args.get("path").and_then(Value::as_str).map(str::to_string))
+                    .ok_or_else(|| {
+                        PluginError::Protocol(
+                            "diff_files: nessun documento attivo (indica il primo file nel pannello)"
+                                .into(),
+                        )
+                    })?;
+                let second = param_str(args, "other_file").ok_or_else(|| {
+                    PluginError::Protocol(
+                        "diff_files: indica il secondo file nel campo «Secondo file»".into(),
+                    )
+                })?;
+                let read = |path: &str| {
+                    std::fs::read(path)
+                        .map_err(|error| PluginError::Protocol(format!("{path}: {error}")))
+                };
+                let a = read(&first)?;
+                let b = read(&second)?;
+                let cap = 4 * 1024 * 1024usize;
+                let to_text = |bytes: Vec<u8>| {
+                    let truncated = bytes.len() > cap;
+                    let slice = &bytes[..bytes.len().min(cap)];
+                    let mut s = String::from_utf8_lossy(slice).into_owned();
+                    if truncated {
+                        s.push_str("\n[contenuto troncato a 4 MiB]\n");
+                    }
+                    s
+                };
+                (to_text(a), to_text(b), first, second)
+            }
+            other => {
+                return Err(PluginError::Protocol(format!(
+                    "comando sconosciuto: {other}"
+                )));
+            }
+        };
+        let diff = similar::TextDiff::from_lines(&left, &right);
         let text = diff
             .unified_diff()
             .context_radius(3)
-            .header("selezione", "appunti")
+            .header(&left_name, &right_name)
             .to_string();
-        Ok(json!({ "output": text }))
+        Ok(json!({ "output": if text.trim().is_empty() {
+            "(nessuna differenza)".to_string()
+        } else {
+            text
+        } }))
     }
 }
 
@@ -458,11 +730,32 @@ impl FormatterPlugin {
                 vec![
                     command("rustfmt", "Formatta con rustfmt"),
                     command("black", "Formatta con black"),
+                    command("ruff", "Formatta con ruff"),
                     command("prettier", "Formatta con prettier"),
+                    command("gofmt", "Formatta con gofmt"),
+                    command("clang_format", "Formatta con clang-format"),
+                    command("shfmt", "Formatta con shfmt"),
+                    command("latexindent", "Formatta LaTeX con latexindent"),
                     command("format", "Formatta (comando configurato)"),
                 ],
                 vec![Capability::Process],
-            ),
+            )
+            .with_panels(vec![panel(
+                "format",
+                "Code formatter",
+                vec![
+                    lbl("Formattano la selezione (o il documento) con il formatter esterno omonimo; se manca, errore spiegato."),
+                    btn("rustfmt", "Formatta con rustfmt"),
+                    btn("black", "Formatta con black"),
+                    btn("ruff", "Formatta con ruff"),
+                    btn("prettier", "Formatta con prettier"),
+                    btn("gofmt", "Formatta con gofmt"),
+                    btn("clang_format", "Formatta con clang-format"),
+                    btn("shfmt", "Formatta con shfmt"),
+                    btn("latexindent", "Formatta LaTeX con latexindent"),
+                    btn("format", "Formatta (comando configurato)"),
+                ],
+            )]),
         }
     }
 }
@@ -478,6 +771,31 @@ impl BuiltinPlugin for FormatterPlugin {
 
         if command == "format" {
             return format_generic(args);
+        }
+        // Formatter che lavorano su stdin (niente file temporaneo).
+        let stdin_formatter: Option<(&str, Vec<String>)> = match command {
+            "gofmt" => Some(("gofmt", vec![])),
+            "clang_format" => Some(("clang-format", vec![])),
+            "shfmt" => Some(("shfmt", vec![])),
+            "latexindent" => Some(("latexindent", vec![])),
+            "ruff" => Some(("ruff", vec!["format".into(), "-".into()])),
+            _ => None,
+        };
+        if let Some((program, argv)) = stdin_formatter {
+            let text = text_arg(args)?;
+            let output = process::run_with_stdin(program, &argv, text, Duration::from_secs(30))
+                .map_err(|error| {
+                    PluginError::Protocol(format!(
+                        "{program}: {error} (programma installato? cercalo nel PATH)"
+                    ))
+                })?;
+            if output.success() {
+                return Ok(json!({ "replacement": output.stdout }));
+            }
+            return Err(PluginError::Protocol(format!(
+                "{program}: {}",
+                output.combined().trim()
+            )));
         }
         let text = text_arg(args)?;
         let original = args
@@ -623,7 +941,8 @@ fn format_xml(text: &str) -> Result<String, PluginError> {
     String::from_utf8(bytes).map_err(|error| PluginError::Protocol(format!("xml: {error}")))
 }
 
-/// Client REST minimale: GET dell'URL nella selezione.
+/// Client REST: GET di un URL e richieste generiche (metodo, header,
+/// body) dal pannello, più conversione cURL <-> file `.http`.
 pub struct RestPlugin {
     manifest: Manifest,
 }
@@ -636,20 +955,287 @@ impl Default for RestPlugin {
 
 impl RestPlugin {
     pub fn new() -> Self {
+        let command = |id: &str, title: &str, sel: bool| PluginCommand {
+            id: id.to_string(),
+            title: title.to_string(),
+            description: String::new(),
+            takes_selection: sel,
+        };
         Self {
             manifest: Manifest::builtin(
                 "oxipad.rest",
                 "REST client",
-                vec![PluginCommand {
-                    id: "get".to_string(),
-                    title: "GET dell'URL selezionato".to_string(),
-                    description: "Risposta HTTP nel pannello".to_string(),
-                    takes_selection: true,
-                }],
+                vec![
+                    command("get", "GET dell'URL selezionato", true),
+                    command("request", "Esegui la richiesta del pannello", false),
+                    command("curl_to_http", "Importa cURL come richiesta .http", true),
+                    command("http_to_curl", "Esporta la richiesta .http come cURL", true),
+                ],
                 vec![Capability::Net],
-            ),
+            )
+            .with_panels(vec![panel(
+                "rest",
+                "REST client",
+                vec![
+                    lbl("GET usa l'URL nella selezione. «Esegui la richiesta» usa i campi qui sotto (metodo, URL, header uno per riga «Nome: valore», body)."),
+                    inp("method", "Metodo (GET, POST, PUT, PATCH, DELETE, HEAD)"),
+                    inp("url", "URL (vuoto = selezione)"),
+                    inp("headers", "Header, es. Authorization: Bearer …"),
+                    inp("body", "Body della richiesta"),
+                    btn("request", "Esegui la richiesta del pannello"),
+                    btn("get", "GET dell'URL selezionato"),
+                    btn("curl_to_http", "Importa cURL come richiesta .http"),
+                    btn("http_to_curl", "Esporta la richiesta .http come cURL"),
+                ],
+            )]),
         }
     }
+}
+
+fn rest_error(error: ureq::Error) -> PluginError {
+    match error {
+        ureq::Error::Status(status, response) => PluginError::Protocol(format!(
+            "HTTP {status}: {}",
+            response
+                .into_string()
+                .unwrap_or_default()
+                .chars()
+                .take(500)
+                .collect::<String>()
+        )),
+        ureq::Error::Transport(transport) => PluginError::Protocol(format!("rete: {transport}")),
+    }
+}
+
+fn http_request(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<&str>,
+    timeout_secs: u64,
+) -> Result<Value, PluginError> {
+    use std::io::Read;
+    let method = method.trim().to_ascii_uppercase();
+    if !matches!(
+        method.as_str(),
+        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+    ) {
+        return Err(PluginError::Protocol(format!(
+            "metodo HTTP non supportato: {method}"
+        )));
+    }
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(PluginError::Protocol(
+            "URL non valido: sono ammessi solo http:// e https://".into(),
+        ));
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(timeout_secs.max(1)))
+        .user_agent(concat!("OxiPad/", env!("CARGO_PKG_VERSION")))
+        .build();
+    let mut request = agent.request(&method, url);
+    for (name, value) in headers {
+        request = request.set(name, value);
+    }
+    let started = std::time::Instant::now();
+    let result = if let Some(body) = body.filter(|b| !b.is_empty()) {
+        request.send_string(body)
+    } else {
+        request.call()
+    };
+    // Una risposta 4xx/5xx è una risposta valida per un client REST:
+    // la si mostra invece di trasformarla in errore.
+    let response = match result {
+        Ok(response) => response,
+        Err(ureq::Error::Status(_, response)) => response,
+        Err(error) => return Err(rest_error(error)),
+    };
+    let status = response.status();
+    let content_type = response
+        .header("content-type")
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(oxi_http::MAX_BODY_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| PluginError::Protocol(format!("lettura risposta: {error}")))?;
+    let truncated = bytes.len() as u64 > oxi_http::MAX_BODY_BYTES;
+    let end = if truncated {
+        let mut end = oxi_http::MAX_BODY_BYTES as usize;
+        while end > 0 && bytes[end] & 0b1100_0000 == 0b1000_0000 {
+            end -= 1;
+        }
+        end
+    } else {
+        bytes.len()
+    };
+    let mut output = format!(
+        "HTTP {status} · {content_type} · {} ms\n\n{}",
+        started.elapsed().as_millis(),
+        String::from_utf8_lossy(&bytes[..end])
+    );
+    if truncated {
+        output.push_str("\n[risposta troncata a 2 MiB]");
+    }
+    Ok(json!({ "output": output }))
+}
+
+fn parse_header_lines(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            let name = name.trim();
+            if name.is_empty() {
+                return None;
+            }
+            Some((name.to_string(), value.trim().to_string()))
+        })
+        .collect()
+}
+
+/// Tokenizza un comando cURL rispettando virgolette singole/doppie.
+fn shell_tokens(command: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut has_current = false;
+    for ch in command.chars() {
+        if escaped {
+            current.push(ch);
+            has_current = true;
+            escaped = false;
+        } else if ch == '\\' && !in_single {
+            escaped = true;
+            has_current = true;
+        } else if ch == '\'' && !in_double {
+            in_single = !in_single;
+            has_current = true;
+        } else if ch == '"' && !in_single {
+            in_double = !in_double;
+            has_current = true;
+        } else if ch.is_whitespace() && !in_single && !in_double {
+            if has_current {
+                tokens.push(std::mem::take(&mut current));
+                has_current = false;
+            }
+        } else {
+            current.push(ch);
+            has_current = true;
+        }
+    }
+    if has_current {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn curl_to_http(command: &str) -> Result<String, PluginError> {
+    let tokens = shell_tokens(command.trim().trim_end_matches('\\').trim());
+    if tokens.first().is_none_or(|t| t != "curl") {
+        return Err(PluginError::Protocol(
+            "atteso un comando che inizia con `curl`".into(),
+        ));
+    }
+    let (mut method, mut url, mut headers, mut data) = (
+        String::new(),
+        String::new(),
+        Vec::<String>::new(),
+        Vec::<String>::new(),
+    );
+    let mut i = 1;
+    while i < tokens.len() {
+        let token = tokens[i].as_str();
+        match token {
+            "-X" | "--request" => {
+                i += 1;
+                method = tokens.get(i).cloned().unwrap_or_default();
+            }
+            "-H" | "--header" => {
+                i += 1;
+                if let Some(h) = tokens.get(i) {
+                    headers.push(h.clone());
+                }
+            }
+            "-d" | "--data" | "--data-raw" | "--data-binary" | "--data-ascii" => {
+                i += 1;
+                if let Some(d) = tokens.get(i) {
+                    data.push(d.clone());
+                }
+            }
+            "--url" => {
+                i += 1;
+                url = tokens.get(i).cloned().unwrap_or_default();
+            }
+            "-u" | "--user" => {
+                i += 1;
+                if let Some(userpass) = tokens.get(i) {
+                    headers.push(format!("Authorization: Basic {userpass}"));
+                }
+            }
+            other if !other.starts_with('-') && url.is_empty() => url = other.to_string(),
+            _ => {}
+        }
+        i += 1;
+    }
+    if url.is_empty() {
+        return Err(PluginError::Protocol("cURL senza URL".into()));
+    }
+    if method.is_empty() {
+        method = if data.is_empty() {
+            "GET".to_string()
+        } else {
+            "POST".to_string()
+        };
+    }
+    let mut out = format!("{method} {url} HTTP/1.1\n");
+    for header in &headers {
+        out.push_str(header);
+        out.push('\n');
+    }
+    if !data.is_empty() {
+        out.push('\n');
+        out.push_str(&data.join("&"));
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+fn http_to_curl(text: &str) -> Result<String, PluginError> {
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or("").trim();
+    let mut parts = first.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let url = parts.next().unwrap_or("");
+    if !matches!(
+        method,
+        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+    ) || !(url.starts_with("http://") || url.starts_with("https://"))
+    {
+        return Err(PluginError::Protocol(
+            "attesa una richiesta .http: «METODO URL HTTP/1.1» nella selezione".into(),
+        ));
+    }
+    let mut out = format!("curl -X {method} '{url}'");
+    let mut body_lines: Vec<&str> = Vec::new();
+    let mut in_body = false;
+    for line in lines {
+        if in_body {
+            body_lines.push(line);
+        } else if line.trim().is_empty() {
+            in_body = true;
+        } else if line.contains(':') {
+            out.push_str(&format!(" -H '{}'", line.trim().replace('\'', "'\\''")));
+        }
+    }
+    let body = body_lines.join("\n").trim().to_string();
+    if !body.is_empty() {
+        out.push_str(&format!(" -d '{}'", body.replace('\'', "'\\''")));
+    }
+    Ok(out)
 }
 
 impl BuiltinPlugin for RestPlugin {
@@ -658,22 +1244,41 @@ impl BuiltinPlugin for RestPlugin {
     }
 
     fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
-        if command != "get" {
-            return Err(PluginError::Protocol(format!(
-                "comando sconosciuto: {command}"
-            )));
+        match command {
+            "get" => {
+                let url = param_str(args, "url")
+                    .unwrap_or_else(|| text_arg(args).unwrap_or("").trim().to_string());
+                let response = oxi_http::get(&url, std::time::Duration::from_secs(20))
+                    .map_err(|error| PluginError::Protocol(error.to_string()))?;
+                let mut output = format!(
+                    "HTTP {} · {}\n\n{}",
+                    response.status, response.content_type, response.body
+                );
+                if response.truncated {
+                    output.push_str("\n[risposta troncata a 2 MiB]");
+                }
+                Ok(json!({ "output": output }))
+            }
+            "request" => {
+                let url = param_str(args, "url")
+                    .unwrap_or_else(|| text_arg(args).unwrap_or("").trim().to_string());
+                let method = param_str(args, "method").unwrap_or_else(|| "GET".to_string());
+                let headers = parse_header_lines(&param_str(args, "headers").unwrap_or_default());
+                let body = param_string_raw(args, "body");
+                http_request(&method, &url, &headers, body.as_deref(), 20)
+            }
+            "curl_to_http" => {
+                let out = curl_to_http(text_arg(args)?)?;
+                Ok(json!({ "output": out }))
+            }
+            "http_to_curl" => {
+                let out = http_to_curl(text_arg(args)?)?;
+                Ok(json!({ "output": out }))
+            }
+            other => Err(PluginError::Protocol(format!(
+                "comando sconosciuto: {other}"
+            ))),
         }
-        let url = text_arg(args)?.trim();
-        let response = oxi_http::get(url, std::time::Duration::from_secs(20))
-            .map_err(|error| PluginError::Protocol(error.to_string()))?;
-        let mut output = format!(
-            "HTTP {} · {}\n\n{}",
-            response.status, response.content_type, response.body
-        );
-        if response.truncated {
-            output.push_str("\n[risposta troncata a 2 MiB]");
-        }
-        Ok(json!({ "output": output }))
     }
 }
 
@@ -694,14 +1299,33 @@ impl WebSearchPlugin {
             manifest: Manifest::builtin(
                 "oxipad.websearch",
                 "Web search",
-                vec![PluginCommand {
-                    id: "wikipedia".to_string(),
-                    title: "Cerca su Wikipedia".to_string(),
-                    description: "Prime voci per la selezione".to_string(),
-                    takes_selection: true,
-                }],
+                vec![
+                    PluginCommand {
+                        id: "wikipedia".to_string(),
+                        title: "Cerca su Wikipedia".to_string(),
+                        description: "Prime voci per la selezione".to_string(),
+                        takes_selection: true,
+                    },
+                    PluginCommand {
+                        id: "duckduckgo".to_string(),
+                        title: "Cerca sul web (DuckDuckGo)".to_string(),
+                        description: "Risultati web per la selezione".to_string(),
+                        takes_selection: true,
+                    },
+                ],
                 vec![Capability::Net],
-            ),
+            )
+            .with_panels(vec![panel(
+                "search",
+                "Web search",
+                vec![
+                    lbl("Cercano la selezione (o il testo nel campo Query)."),
+                    inp("query", "Query (vuoto = selezione)"),
+                    inp("lang", "Lingua Wikipedia: it, en, de… (vuoto = it)"),
+                    btn("wikipedia", "Cerca su Wikipedia"),
+                    btn("duckduckgo", "Cerca sul web (DuckDuckGo)"),
+                ],
+            )]),
         }
     }
 }
@@ -746,30 +1370,111 @@ fn parse_wikipedia(body: &str) -> Result<String, PluginError> {
     Ok(out)
 }
 
+fn decode_entities(input: &str) -> String {
+    let replacements = [
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&apos;", "'"),
+        ("&#39;", "'"),
+        ("&amp;", "&"),
+    ];
+    let mut out = input.to_string();
+    for (entity, value) in replacements {
+        out = out.replace(entity, value);
+    }
+    out
+}
+
+fn parse_duckduckgo(body: &str) -> String {
+    // html.duckduckgo.com: <a class="result__a" href="...">titolo</a>
+    // seguito da <a class="result__snippet">testo</a>.
+    let mut out = String::new();
+    let mut rest = body;
+    while let Some(start) = rest.find("result__a") {
+        let after = &rest[start..];
+        let Some(gt) = after.find('>') else { break };
+        let Some(end) = after[gt..].find("</a>") else {
+            break;
+        };
+        let title = decode_entities(&strip_html(&after[gt + 1..gt + end]));
+        let href_start = after.find("href=\"").map(|p| p + 6);
+        let href = href_start.and_then(|s| {
+            after[s..]
+                .find('"')
+                .map(|e| decode_entities(&after[s..s + e]))
+        });
+        let tail = &after[gt + end..];
+        let snippet = tail.find("result__snippet").and_then(|s| {
+            let t = &tail[s..];
+            let gt2 = t.find('>')?;
+            let end2 = t[gt2..].find("</a>")?;
+            Some(decode_entities(&strip_html(&t[gt2 + 1..gt2 + end2])))
+        });
+        out.push_str(&format!("• {title}\n"));
+        if let Some(href) = href.filter(|h| !h.is_empty()) {
+            out.push_str(&format!("  {href}\n"));
+        }
+        if let Some(snippet) = snippet {
+            out.push_str(&format!("  {}\n", snippet.trim()));
+        }
+        out.push('\n');
+        rest = tail;
+        if out.matches('•').count() >= 10 {
+            break;
+        }
+    }
+    if out.trim().is_empty() {
+        "Nessun risultato".to_string()
+    } else {
+        out
+    }
+}
+
 impl BuiltinPlugin for WebSearchPlugin {
     fn manifest(&self) -> &Manifest {
         &self.manifest
     }
 
     fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
-        if command != "wikipedia" {
-            return Err(PluginError::Protocol(format!(
-                "comando sconosciuto: {command}"
-            )));
-        }
-        let query = text_arg(args)?.trim();
+        let query_owned;
+        let query = match param_str(args, "query") {
+            Some(q) => {
+                query_owned = q;
+                query_owned.trim()
+            }
+            None => text_arg(args)?.trim(),
+        };
         if query.is_empty() {
             return Err(PluginError::Protocol("query vuota".into()));
         }
-        let url = format!(
-            "{}?action=query&list=search&srsearch={}&format=json&utf8=1",
-            std::env::var("OXIPAD_WIKIPEDIA_API")
-                .unwrap_or_else(|_| "https://it.wikipedia.org/w/api.php".to_string()),
-            oxi_http::encode_query(query)
-        );
-        let response = oxi_http::get(&url, std::time::Duration::from_secs(20))
-            .map_err(|error| PluginError::Protocol(error.to_string()))?;
-        Ok(json!({ "output": parse_wikipedia(&response.body)? }))
+        match command {
+            "wikipedia" => {
+                let lang = param_str(args, "lang")
+                    .filter(|l| l.chars().all(|c| c.is_ascii_alphabetic()))
+                    .unwrap_or_else(|| "it".to_string());
+                let endpoint = std::env::var("OXIPAD_WIKIPEDIA_API")
+                    .unwrap_or_else(|_| format!("https://{lang}.wikipedia.org/w/api.php"));
+                let url = format!(
+                    "{endpoint}?action=query&list=search&srsearch={}&format=json&utf8=1",
+                    oxi_http::encode_query(query)
+                );
+                let response = oxi_http::get(&url, std::time::Duration::from_secs(20))
+                    .map_err(|error| PluginError::Protocol(error.to_string()))?;
+                Ok(json!({ "output": parse_wikipedia(&response.body)? }))
+            }
+            "duckduckgo" => {
+                let endpoint = std::env::var("OXIPAD_DUCKDUCKGO_URL")
+                    .unwrap_or_else(|_| "https://html.duckduckgo.com/html/".to_string());
+                let url = format!("{endpoint}?q={}", oxi_http::encode_query(query));
+                let response = oxi_http::get(&url, std::time::Duration::from_secs(20))
+                    .map_err(|error| PluginError::Protocol(error.to_string()))?;
+                Ok(json!({ "output": parse_duckduckgo(&response.body) }))
+            }
+            other => Err(PluginError::Protocol(format!(
+                "comando sconosciuto: {other}"
+            ))),
+        }
     }
 }
 
@@ -796,13 +1501,165 @@ impl LanguageToolPlugin {
                     description: "Errori grammaticali e suggerimenti".to_string(),
                     takes_selection: true,
                 }],
-                vec![Capability::Net],
-            ),
+                vec![Capability::Net, Capability::Process],
+            )
+            .with_panels(vec![panel(
+                "check",
+                "LanguageTool",
+                vec![
+                    lbl("Controlla la selezione (o il documento) sul server locale, porta 8081. Comandi LaTeX, commenti e formule sono mascherati."),
+                    inp("language", "Lingua (vuoto = impostazioni, default it)"),
+                    btn("check", "Controlla la selezione"),
+                ],
+            )]),
         }
     }
 }
 
+/// Maschera il non-prosa (comandi LaTeX `\cmd{...}`, commenti `%…`,
+/// formule `$…$`/`$$…$$`, URL) sostituendo i caratteri con spazi,
+/// newline esclusi: la lunghezza in caratteri resta identica, così gli
+/// offset restituiti da LanguageTool restano validi sul testo originale.
+fn mask_languagetool_text(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut masked = chars.clone();
+    let blank = |masked: &mut Vec<char>, range: std::ops::Range<usize>| {
+        for slot in &mut masked[range] {
+            if *slot != '\n' {
+                *slot = ' ';
+            }
+        }
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '%' {
+            let start = i;
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            blank(&mut masked, start..i);
+        } else if c == '$' {
+            let double = chars.get(i + 1) == Some(&'$');
+            let start = i;
+            i += if double { 2 } else { 1 };
+            while i < chars.len()
+                && !(chars[i] == '$' && (!double || chars.get(i + 1) == Some(&'$')))
+            {
+                i += 1;
+            }
+            i = (i + if double { 2 } else { 1 }).min(chars.len());
+            blank(&mut masked, start..i);
+        } else if c == '\\' {
+            let start = i;
+            i += 1;
+            while i < chars.len() && (chars[i].is_ascii_alphabetic() || chars[i] == '*') {
+                i += 1;
+            }
+            // Argomenti obbligatori {…} subito dopo il comando.
+            while i < chars.len() && chars[i] == '{' {
+                let mut depth = 0;
+                while i < chars.len() {
+                    match chars[i] {
+                        '{' => depth += 1,
+                        '}' => {
+                            depth -= 1;
+                            i += 1;
+                            if depth == 0 {
+                                break;
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+            }
+            blank(&mut masked, start..i);
+        } else if (c == 'h' || c == 'H')
+            && text[char_byte_offset(text, i)..]
+                .to_ascii_lowercase()
+                .starts_with("http")
+        {
+            let start = i;
+            while i < chars.len() && !chars[i].is_whitespace() {
+                i += 1;
+            }
+            blank(&mut masked, start..i);
+        } else {
+            i += 1;
+        }
+    }
+    masked.into_iter().collect()
+}
+
+fn char_byte_offset(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map_or(text.len(), |(byte, _)| byte)
+}
+
+fn on_path(program: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    std::env::split_paths(&path_var)
+        .map(|dir| dir.join(program))
+        .find(|candidate| candidate.is_file())
+}
+
+fn languagetool_port(endpoint: &str) -> Option<u16> {
+    let after_scheme = endpoint.split("://").nth(1).unwrap_or(endpoint);
+    let authority = after_scheme.split('/').next().unwrap_or("");
+    authority.rsplit_once(':').and_then(|(_, p)| p.parse().ok())
+}
+
+/// Se il server locale (porta 8081) non risponde e il binario
+/// `languagetool` è nel PATH, lo avvia in background e attende che
+/// accetti connessioni (come il plugin 2.3.0). Best effort: ritorna
+/// `false` se non parte, l'errore principale resta esplicito.
+fn try_start_languagetool(endpoint: &str) -> bool {
+    if languagetool_port(endpoint) != Some(8081) {
+        return false;
+    }
+    // Distro diverse, due forme: `languagetool --http --port 8081`
+    // (pacchetto Arch/Debian) e `languagetool-server --port 8081`.
+    let candidates: Vec<(PathBuf, Vec<&str>)> = [
+        on_path("languagetool").map(|p| (p, vec!["--http", "--port", "8081"])),
+        on_path("languagetool-server").map(|p| (p, vec!["--port", "8081"])),
+        on_path("languagetool-http-server").map(|p| (p, vec!["--port", "8081"])),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    for (program, argv) in &candidates {
+        let spawned = std::process::Command::new(program)
+            .args(argv)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        if spawned.is_ok() {
+            break;
+        }
+    }
+    if candidates.is_empty() {
+        return false;
+    }
+    // L'avvio Java può richiedere decine di secondi.
+    for _ in 0..75 {
+        if std::net::TcpStream::connect(("127.0.0.1", 8081)).is_ok() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    }
+    false
+}
+
+#[cfg(test)]
 fn parse_languagetool(body: &str) -> Result<String, PluginError> {
+    parse_languagetool_in(body, "")
+}
+
+fn parse_languagetool_in(body: &str, original: &str) -> Result<String, PluginError> {
     let value: Value = serde_json::from_str(body)
         .map_err(|error| PluginError::Protocol(format!("JSON LanguageTool: {error}")))?;
     let Some(matches) = value.get("matches").and_then(Value::as_array) else {
@@ -836,8 +1693,20 @@ fn parse_languagetool(body: &str) -> Result<String, PluginError> {
         } else {
             format!(" → {}", replacements.join(", "))
         };
+        let context: String = if original.is_empty() {
+            String::new()
+        } else {
+            let chars: Vec<char> = original.chars().collect();
+            let start = (offset as usize).saturating_sub(20).min(chars.len());
+            let end = ((offset + length) as usize + 20).min(chars.len());
+            let snippet: String = chars[start..end]
+                .iter()
+                .collect::<String>()
+                .replace('\n', " ");
+            format!(" «…{snippet}…»")
+        };
         out.push_str(&format!(
-            "offset {offset} (+{length}) [{rule}] {message}{suggestion}\n"
+            "offset {offset} (+{length}) [{rule}] {message}{suggestion}{context}\n"
         ));
     }
     Ok(out)
@@ -867,27 +1736,59 @@ impl BuiltinPlugin for LanguageToolPlugin {
         } else {
             text_arg
         };
-        let endpoint = args
-            .get("languagetool_endpoint")
-            .and_then(serde_json::Value::as_str)
-            .filter(|value| !value.trim().is_empty())
-            .map(str::to_string)
+        // Maschera comandi/commenti/formule: LanguageTool vede la sola
+        // prosa, gli offset restano quelli del testo originale.
+        let masked = mask_languagetool_text(text);
+        // Precedenza: pannello → variabile d'ambiente → impostazioni
+        // iniettate dal desktop → default. Senza la priorità all'env,
+        // il default 8081 delle impostazioni oscurerebbe sempre
+        // OXIPAD_LANGUAGETOOL_URL (isolamento nei test, CI, uso headless).
+        let endpoint = param_str(args, "endpoint")
             .or_else(|| std::env::var("OXIPAD_LANGUAGETOOL_URL").ok())
+            .or_else(|| {
+                args.get("languagetool_endpoint")
+                    .and_then(Value::as_str)
+                    .filter(|v| !v.trim().is_empty())
+                    .map(str::to_string)
+            })
             .unwrap_or_else(|| "http://127.0.0.1:8081/v2/check".to_string());
-        let language = args
-            .get("languagetool_language")
-            .and_then(serde_json::Value::as_str)
-            .filter(|value| !value.trim().is_empty())
-            .map(str::to_string)
+        let language = param_str(args, "language")
+            .or_else(|| {
+                args.get("languagetool_language")
+                    .and_then(Value::as_str)
+                    .filter(|v| !v.trim().is_empty())
+                    .map(str::to_string)
+            })
             .or_else(|| std::env::var("OXIPAD_LANGUAGETOOL_LANG").ok())
             .unwrap_or_else(|| "it".to_string());
-        let response = oxi_http::post_form(
-            &endpoint,
-            &[("text", text), ("language", &language)],
-            std::time::Duration::from_secs(30),
-        )
-        .map_err(|error| PluginError::Protocol(error.to_string()))?;
-        Ok(json!({ "output": parse_languagetool(&response.body)? }))
+        let post = |endpoint: &str| {
+            oxi_http::post_form(
+                endpoint,
+                &[("text", &masked), ("language", &language)],
+                std::time::Duration::from_secs(30),
+            )
+        };
+        let response = match post(&endpoint) {
+            Ok(response) => response,
+            Err(error) => {
+                // Come il plugin 2.3.0: se il server locale non gira e
+                // il binario è del PATH, avvialo e riprova una volta.
+                if try_start_languagetool(&endpoint) {
+                    post(&endpoint).map_err(|retry| {
+                        PluginError::Protocol(format!(
+                            "LanguageTool: {retry} (server avviato in locale, endpoint {endpoint})"
+                        ))
+                    })?
+                } else {
+                    return Err(PluginError::Protocol(format!(
+                        "LanguageTool non raggiungibile a {endpoint}: {error}. \
+                         Avvia il server locale (languagetool sulla porta 8081) \
+                         o imposta l'endpoint nelle impostazioni."
+                    )));
+                }
+            }
+        };
+        Ok(json!({ "output": parse_languagetool_in(&response.body, text)? }))
     }
 }
 
@@ -918,9 +1819,23 @@ impl SpreadsheetPlugin {
                     command("preview", "Anteprima tabella"),
                     command("to_tsv", "Converti in TSV"),
                     command("to_csv", "Converti in CSV"),
+                    command("to_markdown", "Converti in tabella Markdown"),
+                    command("to_json", "Converti in JSON"),
                 ],
                 vec![],
-            ),
+            )
+            .with_panels(vec![panel(
+                "sheet",
+                "Spreadsheet CSV",
+                vec![
+                    lbl("Operano sulla selezione tabellare (CSV/TSV)."),
+                    btn("preview", "Anteprima tabella"),
+                    btn("to_tsv", "Converti in TSV"),
+                    btn("to_csv", "Converti in CSV"),
+                    btn("to_markdown", "Converti in tabella Markdown"),
+                    btn("to_json", "Converti in JSON"),
+                ],
+            )]),
         }
     }
 }
@@ -946,6 +1861,59 @@ impl BuiltinPlugin for SpreadsheetPlugin {
             })),
             "to_tsv" => Ok(json!({ "replacement": table.to_tsv() })),
             "to_csv" => Ok(json!({ "replacement": table.to_csv() })),
+            "to_markdown" => {
+                let width = table.column_count();
+                let cell = |row: usize, col: usize| {
+                    table
+                        .rows
+                        .get(row)
+                        .and_then(|r| r.get(col))
+                        .map_or("", String::as_str)
+                        .replace('|', "\\|")
+                        .replace('\n', " ")
+                };
+                let mut out = String::new();
+                if !table.rows.is_empty() {
+                    let header: Vec<String> = (0..width).map(|c| cell(0, c)).collect();
+                    out.push_str(&format!("| {} |\n", header.join(" | ")));
+                    out.push_str(&format!("|{}|\n", " --- |".repeat(width)));
+                    for row in 1..table.rows.len() {
+                        let cells: Vec<String> = (0..width).map(|c| cell(row, c)).collect();
+                        out.push_str(&format!("| {} |\n", cells.join(" | ")));
+                    }
+                }
+                Ok(json!({ "output": out }))
+            }
+            "to_json" => {
+                // Prima riga = intestazioni; oggetti JSON per riga.
+                let value = if table.rows.is_empty() {
+                    json!([])
+                } else {
+                    let headers = &table.rows[0];
+                    json!(
+                        table.rows[1..]
+                            .iter()
+                            .map(|row| {
+                                let mut object = serde_json::Map::new();
+                                for (index, header) in headers.iter().enumerate() {
+                                    let key = if header.trim().is_empty() {
+                                        format!("colonna{}", index + 1)
+                                    } else {
+                                        header.clone()
+                                    };
+                                    object.insert(
+                                        key,
+                                        json!(row.get(index).map_or("", String::as_str)),
+                                    );
+                                }
+                                Value::Object(object)
+                            })
+                            .collect::<Vec<_>>()
+                    )
+                };
+                let text = serde_json::to_string_pretty(&value).unwrap_or_default();
+                Ok(json!({ "output": text }))
+            }
             other => Err(PluginError::Protocol(format!(
                 "comando sconosciuto: {other}"
             ))),
@@ -973,11 +1941,21 @@ impl AiPlugin {
                 vec![PluginCommand {
                     id: "chat".to_string(),
                     title: "Chiedi all'AI sulla selezione".to_string(),
-                    description: "Endpoint compatibile OpenAI".to_string(),
+                    description: "Endpoint compatibile OpenAI (anche Ollama locale)".to_string(),
                     takes_selection: true,
                 }],
                 vec![Capability::Net],
-            ),
+            )
+            .with_panels(vec![panel(
+                "ai",
+                "AI Assistant",
+                vec![
+                    lbl("Il prompt è la selezione, salvo il campo Prompt. Endpoint/modello/chiave: Preferenze → AI (o variabili OXIPAD_AI_*). In locale (Ollama) la chiave non serve."),
+                    inp("prompt", "Prompt (vuoto = selezione)"),
+                    inp("system", "System prompt (opzionale)"),
+                    btn("chat", "Chiedi all'AI"),
+                ],
+            )]),
         }
     }
 }
@@ -996,7 +1974,24 @@ fn parse_ai_response(body: &str) -> Result<String, PluginError> {
         return Ok(content.to_string());
     }
     if let Some(content) = value.get("response").and_then(Value::as_str) {
+        // Ollama /api/generate
         return Ok(content.to_string());
+    }
+    if let Some(content) = value.get("output").and_then(Value::as_str) {
+        return Ok(content.to_string());
+    }
+    if let Some(content) = value
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|choices| choices.first())
+        .and_then(|choice| choice.get("text"))
+        .and_then(Value::as_str)
+    {
+        // API completions (non-chat)
+        return Ok(content.to_string());
+    }
+    if let Some(error) = value.get("error") {
+        return Err(PluginError::Protocol(format!("endpoint AI: {error}")));
     }
     Err(PluginError::Protocol(
         "risposta AI senza `choices[0].message.content`".into(),
@@ -1014,34 +2009,78 @@ impl BuiltinPlugin for AiPlugin {
                 "comando sconosciuto: {command}"
             )));
         }
-        let prompt = text_arg(args)?;
+        let prompt_owned;
+        let prompt = match param_str(args, "prompt") {
+            Some(p) => {
+                prompt_owned = p;
+                &prompt_owned
+            }
+            None => text_arg(args)?,
+        };
+        if prompt.trim().is_empty() {
+            return Err(PluginError::Protocol("prompt vuoto".into()));
+        }
+        let system = param_str(args, "system").or_else(|| {
+            args.get("ai_system")
+                .and_then(Value::as_str)
+                .filter(|v| !v.trim().is_empty())
+                .map(str::to_string)
+        });
         let arg_str = |name: &str| {
             args.get(name)
                 .and_then(Value::as_str)
                 .filter(|value| !value.trim().is_empty())
                 .map(str::to_string)
         };
-        let endpoint = arg_str("ai_endpoint")
-            .or_else(|| std::env::var("OXIPAD_AI_ENDPOINT").ok())
+        // Come documentato in docs/plugin-format.md, le variabili
+        // d'ambiente hanno precedenza sulle impostazioni iniettate.
+        let endpoint = std::env::var("OXIPAD_AI_ENDPOINT")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| arg_str("ai_endpoint"))
             .unwrap_or_else(|| "https://api.openai.com/v1/chat/completions".to_string());
-        let key = arg_str("ai_api_key")
-            .or_else(|| std::env::var("OXIPAD_AI_KEY").ok())
-            .ok_or_else(|| {
-                PluginError::Protocol(
-                    "imposta la chiave API nelle impostazioni AI o in OXIPAD_AI_KEY".into(),
-                )
-            })?;
-        let model = arg_str("ai_model")
-            .or_else(|| std::env::var("OXIPAD_AI_MODEL").ok())
+        let key = arg_str("ai_api_key").or_else(|| std::env::var("OXIPAD_AI_KEY").ok());
+        let is_local = endpoint.contains("127.0.0.1")
+            || endpoint.contains("localhost")
+            || endpoint.contains("[::1]");
+        if key.is_none() && !is_local && endpoint.contains("openai.com") {
+            return Err(PluginError::Protocol(
+                "imposta la chiave API nelle impostazioni AI o in OXIPAD_AI_KEY \
+                 (per i modelli locali su 127.0.0.1 la chiave non serve)"
+                    .into(),
+            ));
+        }
+        let model = std::env::var("OXIPAD_AI_MODEL")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| arg_str("ai_model"))
             .unwrap_or_else(|| "gpt-4o-mini".to_string());
-        let request = json!({
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}]
-        });
-        let authorization = format!("Bearer {key}");
+        let full_prompt = match &system {
+            Some(system) => format!("{system}\n\n{prompt}"),
+            None => prompt.to_string(),
+        };
+        let request = if endpoint.contains("/api/generate") {
+            // Ollama nativo
+            json!({
+                "model": model,
+                "prompt": full_prompt,
+                "stream": false
+            })
+        } else {
+            json!({
+                "model": model,
+                "messages": [{"role": "user", "content": full_prompt}]
+            })
+        };
+        let authorization = key.map(|k| format!("Bearer {k}"));
+        let headers: Vec<(&str, &str)> = authorization
+            .as_deref()
+            .map(|value| ("Authorization", value))
+            .into_iter()
+            .collect();
         let response = oxi_http::post_json(
             &endpoint,
-            &[("Authorization", authorization.as_str())],
+            &headers,
             &request.to_string(),
             std::time::Duration::from_secs(60),
         )
@@ -1067,14 +2106,41 @@ impl DatabasePlugin {
             manifest: Manifest::builtin(
                 "oxipad.db",
                 "Database",
-                vec![PluginCommand {
-                    id: "query".to_string(),
-                    title: "Esegui SELECT sul database".to_string(),
-                    description: "SQLite in sola lettura (OXIPAD_DB_PATH)".to_string(),
-                    takes_selection: true,
-                }],
-                vec![],
-            ),
+                vec![
+                    PluginCommand {
+                        id: "query".to_string(),
+                        title: "Esegui SELECT sul database".to_string(),
+                        description: "SQLite in sola lettura (OXIPAD_DB_PATH)".to_string(),
+                        takes_selection: true,
+                    },
+                    PluginCommand {
+                        id: "tables".to_string(),
+                        title: "Elenca le tabelle".to_string(),
+                        description: "Tabelle e viste del database SQLite".to_string(),
+                        takes_selection: false,
+                    },
+                    PluginCommand {
+                        id: "schema".to_string(),
+                        title: "Schema di una tabella".to_string(),
+                        description: "Colonne della tabella indicata nel pannello".to_string(),
+                        takes_selection: false,
+                    },
+                ],
+                vec![Capability::Fs],
+            )
+            .with_panels(vec![panel(
+                "db",
+                "Database (SQLite, sola lettura)",
+                vec![
+                    lbl("Query nel campo SQL o nella selezione. PostgreSQL/MySQL richiedono un driver non incluso in questo build: errore spiegato."),
+                    inp("database", "Percorso database (vuoto = OXIPAD_DB_PATH)"),
+                    inp("sql", "Query SELECT (vuoto = selezione)"),
+                    inp("table", "Tabella per lo schema"),
+                    btn("query", "Esegui SELECT"),
+                    btn("tables", "Elenca le tabelle"),
+                    btn("schema", "Schema di una tabella"),
+                ],
+            )]),
         }
     }
 }
@@ -1105,23 +2171,66 @@ impl BuiltinPlugin for DatabasePlugin {
 
     fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
         use futures::executor::block_on;
-        if command != "query" {
-            return Err(PluginError::Protocol(format!(
-                "comando sconosciuto: {command}"
-            )));
-        }
-        let sql = text_arg(args)?.trim();
+        let sql_owned: String = match command {
+            "query" => match param_str(args, "sql") {
+                Some(s) => s,
+                None => text_arg(args)?.to_string(),
+            },
+            "tables" => "SELECT type, name FROM sqlite_master \
+                 WHERE type IN ('table','view') ORDER BY name"
+                .to_string(),
+            "schema" => {
+                let table = param_str(args, "table")
+                    .or_else(|| {
+                        args.get("table")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    })
+                    .ok_or_else(|| {
+                        PluginError::Protocol(
+                            "schema: indica la tabella nel campo «Tabella per lo schema»".into(),
+                        )
+                    })?;
+                if !table.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    return Err(PluginError::Protocol(format!(
+                        "schema: nome tabella non valido: {table}"
+                    )));
+                }
+                format!("PRAGMA table_info({table})")
+            }
+            other => {
+                return Err(PluginError::Protocol(format!(
+                    "comando sconosciuto: {other}"
+                )));
+            }
+        };
+        let sql = sql_owned.trim();
         if !is_read_only_query(sql) {
             return Err(PluginError::Protocol(
                 "sono ammesse solo query SELECT/WITH/PRAGMA/EXPLAIN".into(),
             ));
         }
-        let path = args
-            .get("database")
-            .and_then(Value::as_str)
-            .map(str::to_string)
+        let path = param_str(args, "database")
+            .or_else(|| {
+                args.get("database")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
             .or_else(|| std::env::var("OXIPAD_DB_PATH").ok())
-            .ok_or_else(|| PluginError::Protocol("imposta OXIPAD_DB_PATH".into()))?;
+            .ok_or_else(|| {
+                PluginError::Protocol(
+                    "imposta OXIPAD_DB_PATH o il percorso nel pannello Database".into(),
+                )
+            })?;
+        if path.starts_with("postgres://")
+            || path.starts_with("postgresql://")
+            || path.starts_with("mysql://")
+        {
+            return Err(PluginError::Protocol(
+                "driver PostgreSQL/MySQL non incluso in questo build: è supportato solo SQLite (percorso file o :memory:)"
+                    .into(),
+            ));
+        }
         let database = block_on(limbo::Builder::new_local(&path).build())
             .map_err(|error| PluginError::Protocol(error.to_string()))?;
         let connection = database
@@ -1171,14 +2280,32 @@ impl FtpPlugin {
             manifest: Manifest::builtin(
                 "oxipad.ftp",
                 "FTP browser",
-                vec![PluginCommand {
-                    id: "list".to_string(),
-                    title: "Elenca directory FTP".to_string(),
-                    description: "URL ftp:// nella selezione".to_string(),
-                    takes_selection: true,
-                }],
+                vec![
+                    PluginCommand {
+                        id: "list".to_string(),
+                        title: "Elenca directory FTP".to_string(),
+                        description: "URL ftp:// nella selezione o nel pannello".to_string(),
+                        takes_selection: true,
+                    },
+                    PluginCommand {
+                        id: "get".to_string(),
+                        title: "Scarica file FTP".to_string(),
+                        description: "Mostra il contenuto del file all'URL ftp://".to_string(),
+                        takes_selection: true,
+                    },
+                ],
                 vec![Capability::Net],
-            ),
+            )
+            .with_panels(vec![panel(
+                "ftp",
+                "FTP browser",
+                vec![
+                    lbl("URL ftp://utente:password@host:porta/percorso nella selezione o qui sotto. Solo lettura (elenco e download)."),
+                    inp("url", "ftp://… (vuoto = selezione)"),
+                    btn("list", "Elenca directory FTP"),
+                    btn("get", "Scarica file FTP"),
+                ],
+            )]),
         }
     }
 }
@@ -1234,35 +2361,79 @@ impl BuiltinPlugin for FtpPlugin {
     }
 
     fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
-        if command != "list" {
+        if !matches!(command, "list" | "get") {
             return Err(PluginError::Protocol(format!(
                 "comando sconosciuto: {command}"
             )));
         }
-        let url = {
-            let selected = text_arg(args)?.trim().to_string();
-            if selected.is_empty() {
-                std::env::var("OXIPAD_FTP_URL")
-                    .map_err(|_| PluginError::Protocol("URL FTP mancante".into()))?
-            } else {
-                selected
+        let url = match param_str(args, "url") {
+            Some(url) => url,
+            None => {
+                let selected = text_arg(args)?.trim().to_string();
+                if selected.is_empty() {
+                    std::env::var("OXIPAD_FTP_URL")
+                        .map_err(|_| PluginError::Protocol("URL FTP mancante".into()))?
+                } else {
+                    selected
+                }
             }
         };
         let parsed = parse_ftp_url(&url)?;
-        let mut stream = suppaftp::FtpStream::connect((parsed.host.as_str(), parsed.port))
-            .map_err(|error| PluginError::Protocol(format!("FTP: {error}")))?;
+        // Timeout esplicito: un host irraggiungibile non deve bloccare
+        // l'interfaccia per minuti.
+        let address = {
+            use std::net::ToSocketAddrs;
+            (parsed.host.as_str(), parsed.port)
+                .to_socket_addrs()
+                .map_err(|error| {
+                    PluginError::Protocol(format!("FTP: risoluzione {}: {error}", parsed.host))
+                })?
+                .next()
+                .ok_or_else(|| {
+                    PluginError::Protocol(format!("FTP: host sconosciuto: {}", parsed.host))
+                })?
+        };
+        let mut stream =
+            suppaftp::FtpStream::connect_timeout(address, std::time::Duration::from_secs(15))
+                .map_err(|error| PluginError::Protocol(format!("FTP: {error}")))?;
+        stream.set_mode(suppaftp::Mode::Passive);
         stream
             .login(&parsed.user, &parsed.password)
             .map_err(|error| PluginError::Protocol(format!("FTP login: {error}")))?;
-        let lines = stream
-            .list(parsed.path.as_deref())
-            .map_err(|error| PluginError::Protocol(format!("FTP list: {error}")))?;
-        let _ = stream.quit();
-        let output = if lines.is_empty() {
-            "(directory vuota)".to_string()
+        let path = parsed.path.clone().unwrap_or_else(|| "/".to_string());
+        let output = if command == "get" {
+            if path.ends_with('/') {
+                return Err(PluginError::Protocol(format!(
+                    "FTP get: {path} è una directory (usa Elenca)"
+                )));
+            }
+            use std::io::Read;
+            let reader = stream
+                .retr_as_stream(path.as_str())
+                .map_err(|error| PluginError::Protocol(format!("FTP get: {error}")))?;
+            let mut bytes = Vec::new();
+            reader
+                .take(2 * 1024 * 1024 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|error| PluginError::Protocol(format!("FTP get: lettura: {error}")))?;
+            let truncated = bytes.len() > 2 * 1024 * 1024;
+            let mut text =
+                String::from_utf8_lossy(&bytes[..bytes.len().min(2 * 1024 * 1024)]).into_owned();
+            if truncated {
+                text.push_str("\n[file troncato a 2 MiB]");
+            }
+            text
         } else {
-            lines.join("\n")
+            let lines = stream
+                .list(Some(path.as_str()))
+                .map_err(|error| PluginError::Protocol(format!("FTP list: {error}")))?;
+            if lines.is_empty() {
+                "(directory vuota)".to_string()
+            } else {
+                lines.join("\n")
+            }
         };
+        let _ = stream.quit();
         Ok(json!({ "output": output }))
     }
 }
@@ -1293,9 +2464,24 @@ impl RichTextPlugin {
                 vec![
                     command("to_html", "Markdown → HTML"),
                     command("to_plain", "Markdown → testo"),
+                    command("html_to_plain", "HTML → testo"),
+                    command("plain_to_html", "Testo → HTML"),
+                    command("rtf_to_plain", "RTF → testo"),
                 ],
                 vec![],
-            ),
+            )
+            .with_panels(vec![panel(
+                "rich",
+                "Rich text",
+                vec![
+                    lbl("Conversioni sulla selezione (o sul documento)."),
+                    btn("to_html", "Markdown → HTML"),
+                    btn("to_plain", "Markdown → testo"),
+                    btn("html_to_plain", "HTML → testo"),
+                    btn("plain_to_html", "Testo → HTML"),
+                    btn("rtf_to_plain", "RTF → testo"),
+                ],
+            )]),
         }
     }
 }
@@ -1331,6 +2517,245 @@ fn markdown_plain(text: &str) -> String {
         .join("\n")
 }
 
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn html_to_plain_text(html: &str) -> String {
+    // Tag di blocco → a-capo; <br> → a-capo; poi via gli altri tag,
+    // entità decodificate, righe vuote multiple collassate.
+    let mut spaced = String::with_capacity(html.len());
+    let lower = html.to_ascii_lowercase();
+    let mut rest = html;
+    let mut lower_rest = lower.as_str();
+    loop {
+        let Some(open) = rest.find('<') else {
+            spaced.push_str(rest);
+            break;
+        };
+        spaced.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('>') else {
+            break;
+        };
+        let tag = lower_rest[open..open + close]
+            .trim_start_matches('<')
+            .trim();
+        if tag == "br"
+            || tag.starts_with("br ")
+            || tag.starts_with('p')
+            || tag.starts_with("div")
+            || tag.starts_with("li")
+            || tag.starts_with("tr")
+            || tag.starts_with('h')
+            || tag.starts_with("blockquote")
+        {
+            spaced.push('\n');
+        }
+        rest = &rest[open + close + 1..];
+        lower_rest = &lower_rest[open + close + 1..];
+    }
+    let decoded = decode_entities(&spaced);
+    // Collassa 3+ newline consecutive in una riga vuota singola.
+    let mut collapsed_text = decoded;
+    loop {
+        let next = collapsed_text.replace("\n\n\n", "\n\n");
+        if next == collapsed_text {
+            break;
+        }
+        collapsed_text = next;
+    }
+    collapsed_text
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+fn plain_to_html_text(text: &str) -> String {
+    let mut out = String::new();
+    for paragraph in text.split("\n\n") {
+        let body = escape_html(paragraph.trim_end());
+        if body.is_empty() {
+            continue;
+        }
+        out.push_str("<p>");
+        out.push_str(&body.replace('\n', "<br>\n"));
+        out.push_str("</p>\n");
+    }
+    out
+}
+
+fn rtf_to_plain_text(rtf: &str) -> String {
+    // Parser RTF minimale: gruppi ignorati (fonttbl/colortbl/info/
+    // stylesheet/dest), control word \par → newline, \tab → tab,
+    // \'xx → byte Latin-1. Non è un renderer: estrae il testo.
+    let bytes = rtf.as_bytes();
+    let mut out: Vec<char> = Vec::new();
+    let mut i = 0;
+    let mut skip_depth: Option<usize> = None;
+    let mut depth = 0usize;
+    // Pila: (era skip quando il gruppo è entrato)
+    let mut frames: Vec<bool> = Vec::new();
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'{' => {
+                depth += 1;
+                frames.push(skip_depth.is_some());
+                i += 1;
+                // Destinazione ignorata subito dopo l'apertura.
+                if bytes.get(i) == Some(&b'\\') {
+                    let mut j = i + 1;
+                    let word_start = j;
+                    while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+                        j += 1;
+                    }
+                    let word = &rtf[word_start..j];
+                    if matches!(
+                        word,
+                        "fonttbl"
+                            | "colortbl"
+                            | "stylesheet"
+                            | "info"
+                            | "pict"
+                            | "object"
+                            | "header"
+                            | "footer"
+                            | "footnote"
+                            | "annotation"
+                            | "themedata"
+                            | "colorschememapping"
+                            | "datastore"
+                            | "generator"
+                            | "latentstyles"
+                            | "listtable"
+                            | "listoverridetable"
+                            | "revtbl"
+                            | "rsidtbl"
+                    ) {
+                        skip_depth = Some(depth);
+                    }
+                }
+            }
+            b'}' => {
+                let _ = frames.pop();
+                if skip_depth == Some(depth) {
+                    skip_depth = None;
+                }
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b'\\' => {
+                let next = bytes.get(i + 1).copied();
+                if next == Some(b'\'') {
+                    if skip_depth.is_none()
+                        && i + 3 < bytes.len()
+                        && let Ok(byte) = u8::from_str_radix(&rtf[i + 2..i + 4], 16)
+                    {
+                        out.push(byte as char);
+                    }
+                    i += 4;
+                } else if next.is_some_and(|c| c.is_ascii_alphabetic()) {
+                    let mut j = i + 1;
+                    while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+                        j += 1;
+                    }
+                    let word = &rtf[i + 1..j];
+                    // Parametro numerico eventuale.
+                    let mut k = j;
+                    if bytes.get(k) == Some(&b'-') {
+                        k += 1;
+                    }
+                    while k < bytes.len() && bytes[k].is_ascii_digit() {
+                        k += 1;
+                    }
+                    if bytes.get(k) == Some(&b' ') {
+                        k += 1;
+                    }
+                    if skip_depth.is_none() {
+                        match word {
+                            "par" | "line" => out.push('\n'),
+                            "tab" => out.push('\t'),
+                            "u" => {
+                                // \uN (UTF-16 con fallback): salta il
+                                // carattere di fallback che segue.
+                                if bytes.get(k) == Some(&b'?') {
+                                    k += 1;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    i = k;
+                } else if next.is_some_and(|c| !c.is_ascii_alphanumeric()) {
+                    if skip_depth.is_none() {
+                        match next {
+                            Some(b'\\') => out.push('\\'),
+                            Some(b'{') => out.push('{'),
+                            Some(b'}') => out.push('}'),
+                            Some(b'~') => out.push('\u{00a0}'),
+                            Some(b'-') => out.push('\u{00ad}'),
+                            _ => {}
+                        }
+                    }
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            b'\r' | b'\n' => {
+                i += 1;
+            }
+            _ => {
+                if skip_depth.is_none() {
+                    // Apri UTF-8 multibyte a partire dal sorgente.
+                    let ch_len = utf8_len(b);
+                    let end = (i + ch_len).min(bytes.len());
+                    out.extend(String::from_utf8_lossy(&bytes[i..end]).chars());
+                    i = end;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+    }
+    let _ = skip_depth;
+    out.into_iter()
+        .collect::<String>()
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+fn utf8_len(first: u8) -> usize {
+    if first < 0x80 {
+        1
+    } else if first >> 5 == 0b110 {
+        2
+    } else if first >> 4 == 0b1110 {
+        3
+    } else if first >> 3 == 0b11110 {
+        4
+    } else {
+        1
+    }
+}
+
 impl BuiltinPlugin for RichTextPlugin {
     fn manifest(&self) -> &Manifest {
         &self.manifest
@@ -1341,6 +2766,192 @@ impl BuiltinPlugin for RichTextPlugin {
         match command {
             "to_html" => Ok(json!({ "output": markdown_html(text) })),
             "to_plain" => Ok(json!({ "replacement": markdown_plain(text) })),
+            "html_to_plain" => Ok(json!({ "output": html_to_plain_text(text) })),
+            "plain_to_html" => Ok(json!({ "replacement": plain_to_html_text(text) })),
+            "rtf_to_plain" => Ok(json!({ "output": rtf_to_plain_text(text) })),
+            other => Err(PluginError::Protocol(format!(
+                "comando sconosciuto: {other}"
+            ))),
+        }
+    }
+}
+
+/// Search PQ: ricerca avanzata nel documento (TEXT/REGEXP/LIKE),
+/// come il plugin omonimo della 2.3.0. Opera sul testo ricevuto
+/// (selezione o documento, deciso dal desktop).
+pub struct SearchPlugin {
+    manifest: Manifest,
+}
+
+impl Default for SearchPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SearchPlugin {
+    pub fn new() -> Self {
+        let command = |id: &str, title: &str| PluginCommand {
+            id: id.to_string(),
+            title: title.to_string(),
+            description: String::new(),
+            takes_selection: true,
+        };
+        Self {
+            manifest: Manifest::builtin(
+                "oxipad.search",
+                "Search PQ",
+                vec![
+                    command("find", "Trova nel documento"),
+                    command("replace", "Sostituisci nel documento"),
+                ],
+                vec![],
+            )
+            .with_panels(vec![panel(
+                "search",
+                "Search PQ",
+                vec![
+                    lbl("Modalità: text (default), regexp, like (% = qualunque sequenza, _ = un carattere). La sostituzione REGEXP accetta $1, $2…"),
+                    inp("query", "Testo da cercare"),
+                    inp("replacement", "Testo di sostituzione"),
+                    inp("mode", "Modalità: text|regexp|like"),
+                    chk("case", "Distingui maiuscole/minuscole", false),
+                    btn("find", "Trova"),
+                    btn("replace", "Sostituisci"),
+                ],
+            )]),
+        }
+    }
+}
+
+fn search_mode(args: &Value) -> Result<String, PluginError> {
+    let mode = param_str(args, "mode")
+        .unwrap_or_else(|| "text".to_string())
+        .to_ascii_lowercase();
+    match mode.as_str() {
+        "text" | "regexp" | "regex" | "like" => Ok(if mode == "regex" {
+            "regexp".into()
+        } else {
+            mode
+        }),
+        other => Err(PluginError::Protocol(format!(
+            "modalità sconosciuta: {other} (text|regexp|like)"
+        ))),
+    }
+}
+
+fn like_to_regex(pattern: &str, case_sensitive: bool) -> String {
+    let mut out = String::new();
+    if !case_sensitive {
+        out.push_str("(?i)");
+    }
+    for ch in pattern.chars() {
+        match ch {
+            '%' => out.push_str(".*"),
+            '_' => out.push('.'),
+            other => out.push_str(&regex::escape(&other.to_string())),
+        }
+    }
+    out
+}
+
+fn search_regex(
+    query: &str,
+    mode: &str,
+    case_sensitive: bool,
+) -> Result<regex::Regex, PluginError> {
+    let pattern = match mode {
+        "regexp" => {
+            if case_sensitive {
+                query.to_string()
+            } else {
+                format!("(?i){query}")
+            }
+        }
+        "like" => like_to_regex(query, case_sensitive),
+        _ => {
+            let escaped = regex::escape(query);
+            if case_sensitive {
+                escaped
+            } else {
+                format!("(?i){escaped}")
+            }
+        }
+    };
+    regex::Regex::new(&pattern)
+        .map_err(|error| PluginError::Protocol(format!("espressione non valida: {error}")))
+}
+
+fn line_of(text: &str, byte_offset: usize) -> usize {
+    text[..byte_offset.min(text.len())].matches('\n').count() + 1
+}
+
+impl BuiltinPlugin for SearchPlugin {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
+        let doc = text_arg(args)?.to_string();
+        let query = param_str(args, "query")
+            .or_else(|| {
+                args.get("query")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| doc.clone());
+        if query.is_empty() {
+            return Err(PluginError::Protocol("query vuota".into()));
+        }
+        let mode = search_mode(args)?;
+        let case_sensitive = param_bool(args, "case", false);
+        match command {
+            "find" => {
+                let re = search_regex(&query, &mode, case_sensitive)?;
+                let mut out = String::new();
+                let mut count = 0usize;
+                for m in re.find_iter(&doc) {
+                    count += 1;
+                    if count > 200 {
+                        out.push_str("… (troncato a 200 occorrenze)\n");
+                        break;
+                    }
+                    let line_text = doc.lines().nth(line_of(&doc, m.start()) - 1).unwrap_or("");
+                    out.push_str(&format!(
+                        "riga {}: {}\n",
+                        line_of(&doc, m.start()),
+                        line_text.trim()
+                    ));
+                }
+                if count == 0 {
+                    out = "Nessuna occorrenza".to_string();
+                } else {
+                    out.push_str(&format!("\n{count} occorrenze"));
+                }
+                Ok(json!({ "output": out }))
+            }
+            "replace" => {
+                let replacement = param_string_raw(args, "replacement").ok_or_else(|| {
+                    PluginError::Protocol(
+                        "testo di sostituzione mancante: indicalo nel pannello Search PQ".into(),
+                    )
+                })?;
+                let re = search_regex(&query, &mode, case_sensitive)?;
+                let replaced = if mode == "regexp" {
+                    re.replace_all(&doc, replacement.as_str()).into_owned()
+                } else {
+                    // text/like: la sostituzione è letterale.
+                    re.replace_all(&doc, regex::NoExpand(&replacement))
+                        .into_owned()
+                };
+                let count = re.find_iter(&doc).count();
+                if count == 0 {
+                    return Err(PluginError::Protocol(format!(
+                        "nessuna occorrenza di «{query}»: nulla da sostituire"
+                    )));
+                }
+                Ok(json!({ "replacement": replaced, "output_replaced": count }))
+            }
             other => Err(PluginError::Protocol(format!(
                 "comando sconosciuto: {other}"
             ))),
@@ -1377,6 +2988,7 @@ impl BuiltinRegistry {
                 Box::new(DatabasePlugin::new()),
                 Box::new(FtpPlugin::new()),
                 Box::new(RichTextPlugin::new()),
+                Box::new(SearchPlugin::new()),
             ],
         }
     }
@@ -1587,7 +3199,224 @@ mod tests {
     fn formatter_manifest_requires_process_capability() {
         let plugin = FormatterPlugin::new();
         assert!(plugin.manifest().can(Capability::Process));
-        assert_eq!(plugin.manifest().commands.len(), 4);
+        assert_eq!(plugin.manifest().commands.len(), 9);
+    }
+
+    #[test]
+    fn rest_converts_between_curl_and_http() {
+        let http = curl_to_http(
+            "curl -X POST 'https://example.org/api' -H 'Content-Type: application/json' -d '{\"a\":1}'",
+        )
+        .unwrap();
+        assert!(
+            http.starts_with("POST https://example.org/api HTTP/1.1\n"),
+            "{http}"
+        );
+        assert!(http.contains("Content-Type: application/json"));
+        assert!(http.contains("{\"a\":1}"));
+        let curl = http_to_curl(&http).unwrap();
+        assert!(
+            curl.starts_with("curl -X POST 'https://example.org/api'"),
+            "{curl}"
+        );
+        assert!(curl.contains("-H 'Content-Type: application/json'"));
+        assert!(curl_to_http("wget https://example.org").is_err());
+        assert!(http_to_curl("non una richiesta").is_err());
+    }
+
+    #[test]
+    fn duckduckgo_results_are_extracted() {
+        let body = r#"<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org">Esempio &amp; Co</a><a class="result__snippet">snip</a>"#;
+        let out = parse_duckduckgo(body);
+        assert!(out.contains("Esempio & Co"), "{out}");
+        assert!(out.contains("snip"));
+    }
+
+    #[test]
+    fn languagetool_masks_latex_preserving_offsets() {
+        let text = "\\section{Errori} testoo\n% commento\n$formula_x$ fine";
+        let masked = mask_languagetool_text(text);
+        assert_eq!(masked.chars().count(), text.chars().count());
+        assert!(masked.contains("testoo"), "{masked}");
+        assert!(!masked.contains("section"), "{masked}");
+        assert!(!masked.contains("commento"), "{masked}");
+        assert!(!masked.contains("formula_x"), "{masked}");
+    }
+
+    #[test]
+    fn encrypt_supports_chacha20_explicitly() {
+        let plugin = EncryptPlugin::new();
+        let encrypted = plugin
+            .call(
+                "encrypt",
+                &json!({"text": "segreto", "password": "pw", "algorithm": "chacha20"}),
+            )
+            .unwrap();
+        let envelope = encrypted["replacement"].as_str().unwrap();
+        assert!(envelope.contains("C20P"), "{envelope}");
+        let plain = plugin
+            .call("decrypt", &json!({"text": envelope, "password": "pw"}))
+            .unwrap();
+        assert_eq!(plain, json!({"replacement": "segreto"}));
+        assert!(
+            plugin
+                .call(
+                    "encrypt",
+                    &json!({"text": "x", "password": "pw", "algorithm": "rot13"})
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn search_find_and_replace_modes() {
+        let plugin = SearchPlugin::new();
+        let doc = "foo bar Foo\nfoobar\n";
+        let found = plugin
+            .call(
+                "find",
+                &json!({"text": doc, "params": {"inputs": {"query": "foo", "mode": "text"}, "checks": {"case": false}}}),
+            )
+            .unwrap();
+        assert!(
+            found["output"].as_str().unwrap().contains("3 occorrenze"),
+            "{found}"
+        );
+        let replaced = plugin
+            .call(
+                "replace",
+                &json!({"text": doc, "query": "f(o+)", "replacement": "[$1]", "params": {"inputs": {"mode": "regexp"}}}),
+            )
+            .unwrap();
+        assert!(
+            replaced["replacement"].as_str().unwrap().contains("[oo]"),
+            "{replaced}"
+        );
+        let like = plugin
+            .call(
+                "replace",
+                &json!({"text": doc, "query": "f%bar", "replacement": "X", "params": {"inputs": {"mode": "like"}}}),
+            )
+            .unwrap();
+        assert_eq!(like["replacement"].as_str().unwrap(), "X Foo\nX\n");
+        // Senza replacement: errore spiegato, mai no-op silenzioso.
+        assert!(plugin.call("replace", &json!({"text": doc})).is_err());
+    }
+
+    #[test]
+    fn richtext_html_and_rtf_conversions() {
+        let plugin = RichTextPlugin::new();
+        let html = plugin
+            .call(
+                "html_to_plain",
+                &json!({"text": "<p>Ciao <b>mondo</b></p><p>Seconda</p>"}),
+            )
+            .unwrap();
+        let plain = html["output"].as_str().unwrap();
+        assert!(plain.contains("Ciao mondo"), "{plain}");
+        assert!(plain.contains("Seconda"));
+        let made = plugin
+            .call("plain_to_html", &json!({"text": "a < b\n\nsecondo"}))
+            .unwrap();
+        assert!(
+            made["replacement"]
+                .as_str()
+                .unwrap()
+                .contains("<p>a &lt; b</p>")
+        );
+        let rtf = r"{\rtf1\ansi {\fonttbl {\f0 Arial;}} Ciao \par \'e8 andato\par}";
+        let out = plugin.call("rtf_to_plain", &json!({"text": rtf})).unwrap();
+        let text = out["output"].as_str().unwrap();
+        assert!(text.contains("Ciao"), "{text}");
+        assert!(text.contains("è andato"), "{text}");
+        assert!(!text.contains("fonttbl"), "{text}");
+    }
+
+    #[test]
+    fn spreadsheet_markdown_and_json() {
+        let plugin = SpreadsheetPlugin::new();
+        let md = plugin
+            .call("to_markdown", &json!({"text": "nome;valore\nx;1\n"}))
+            .unwrap();
+        assert!(
+            md["output"].as_str().unwrap().contains("| nome | valore |"),
+            "{md}"
+        );
+        let js = plugin
+            .call("to_json", &json!({"text": "nome;valore\nx;1\n"}))
+            .unwrap();
+        assert!(
+            js["output"].as_str().unwrap().contains("\"nome\": \"x\""),
+            "{js}"
+        );
+    }
+
+    #[test]
+    fn database_schema_rejects_non_sqlite_and_bad_table() {
+        let plugin = DatabasePlugin::new();
+        assert!(
+            plugin
+                .call(
+                    "query",
+                    &json!({"text": "select 1", "database": "postgres://u@h/db"})
+                )
+                .is_err()
+        );
+        assert!(
+            plugin
+                .call(
+                    "schema",
+                    &json!({"database": ":memory:", "params": {"inputs": {"table": "x;drop"}}})
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn ai_unreachable_is_a_clear_error_not_output() {
+        let plugin = AiPlugin::new();
+        let result = plugin.call(
+            "chat",
+            &json!({"text": "ciao", "ai_endpoint": "http://127.0.0.1:9/v1/chat/completions", "ai_api_key": "test"}),
+        );
+        assert!(result.is_err(), "{result:?}");
+    }
+
+    #[test]
+    fn every_builtin_has_a_panel_with_working_buttons() {
+        let registry = BuiltinRegistry::new();
+        for plugin in registry.plugins() {
+            let manifest = plugin.manifest();
+            assert!(
+                !manifest.panels.is_empty(),
+                "{} senza pannello",
+                manifest.id
+            );
+            assert!(
+                manifest.validate().is_ok(),
+                "{}: manifest non valido: {:?}",
+                manifest.id,
+                manifest.validate()
+            );
+            // Ogni comando è raggiungibile da almeno un bottone.
+            let buttoned: Vec<&str> = manifest
+                .panels
+                .iter()
+                .flat_map(|p| p.widgets.iter())
+                .filter_map(|w| match w {
+                    PanelWidget::Button { command, .. } => Some(command.as_str()),
+                    _ => None,
+                })
+                .collect();
+            for command in &manifest.commands {
+                assert!(
+                    buttoned.contains(&command.id.as_str()),
+                    "{}: comando {} senza bottone nel pannello",
+                    manifest.id,
+                    command.id
+                );
+            }
+        }
     }
 
     #[test]
@@ -1607,6 +3436,7 @@ mod tests {
         assert!(registry.find("oxipad.db").is_some());
         assert!(registry.find("oxipad.ftp").is_some());
         assert!(registry.find("oxipad.richtext").is_some());
+        assert!(registry.find("oxipad.search").is_some());
         assert!(
             registry
                 .find("oxipad.encrypt")

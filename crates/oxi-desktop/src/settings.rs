@@ -15,6 +15,20 @@ pub struct AppSettings {
     path: PathBuf,
     /// Messaggio da mostrare nella statusbar (import, errore, ...).
     pub note: Option<String>,
+    /// Cache in memoria dei conteggi completamento
+    /// (`latex/completion_usage_counts`), parsata una sola volta
+    /// al caricamento: prima `completion_usage_map()` ri-parsava
+    /// il JSON TOML a ogni refresh del popup. È la sorgente
+    /// autorevole dopo il load; `flush_usage_counts()` (o il
+    /// prossimo `set()` qualsiasi) la riversa nel file nello
+    /// stesso formato/chiavi di sempre.
+    usage_cache: std::collections::HashMap<String, i64>,
+    /// Come sopra per `latex/env_usage_counts`.
+    env_usage_cache: std::collections::HashMap<String, i64>,
+    /// `true` se la cache rispettiva ha incrementi non ancora
+    /// salvati su disco (vedi `track_*`).
+    usage_dirty: bool,
+    env_usage_dirty: bool,
 }
 
 /// Chiavi stabili delle schede del pannello laterale
@@ -30,25 +44,17 @@ impl AppSettings {
     pub fn load_from(path: PathBuf, legacy: Option<PathBuf>) -> Self {
         if path.is_file() {
             return match SettingsFile::load(&path) {
-                Ok(file) => Self {
-                    file,
+                Ok(file) => Self::from_file(file, path, None),
+                Err(error) => Self::from_file(
+                    SettingsFile::new(),
                     path,
-                    note: None,
-                },
-                Err(error) => Self {
-                    file: SettingsFile::new(),
-                    path,
-                    note: Some(format!("Impostazioni non valide: {error}")),
-                },
+                    Some(format!("Impostazioni non valide: {error}")),
+                ),
             };
         }
 
         let Some(legacy) = legacy.filter(|path| path.is_file()) else {
-            return Self {
-                file: SettingsFile::new(),
-                path,
-                note: None,
-            };
+            return Self::from_file(SettingsFile::new(), path, None);
         };
         let note = match std::fs::read_to_string(&legacy) {
             Ok(text) => {
@@ -66,7 +72,28 @@ impl AppSettings {
             Err(error) => Some(format!("Impostazioni 2.x non leggibili: {error}")),
         };
         let file = SettingsFile::load_or_default(&path).unwrap_or_default();
-        Self { file, path, note }
+        Self::from_file(file, path, note)
+    }
+
+    /// Costruisce da file già caricato, parsando una sola volta le
+    /// due mappe conteggi nella cache in memoria.
+    fn from_file(file: SettingsFile, path: PathBuf, note: Option<String>) -> Self {
+        let usage_cache = parse_counts_json(
+            &file
+                .get_str("latex/completion_usage_counts")
+                .unwrap_or_default(),
+        );
+        let env_usage_cache =
+            parse_counts_json(&file.get_str("latex/env_usage_counts").unwrap_or_default());
+        Self {
+            file,
+            path,
+            note,
+            usage_cache,
+            env_usage_cache,
+            usage_dirty: false,
+            env_usage_dirty: false,
+        }
     }
 
     pub fn save(&self) -> Result<(), oxi_config::SettingsError> {
@@ -800,6 +827,10 @@ impl AppSettings {
     /// Azzera tutte le chiavi note (come `Settings.reset_to_defaults`
     /// upstream): restano solo i default dello schema.
     pub fn reset_to_defaults(&mut self) -> bool {
+        self.usage_cache.clear();
+        self.env_usage_cache.clear();
+        self.usage_dirty = false;
+        self.env_usage_dirty = false;
         for spec in oxi_config::schema::KEYS {
             self.file.unset(spec.key);
         }
@@ -870,42 +901,86 @@ impl AppSettings {
         self.path.parent().map(|dir| dir.join("secrets.toml"))
     }
 
-    /// Mappa conteggi uso completamento (`latex/completion_usage_counts`).
+    /// Mappa conteggi uso completamento (`latex/completion_usage_counts`):
+    /// clone della cache caricata una volta al `load_from` (niente
+    /// re-parse del JSON a ogni refresh); include gli incrementi
+    /// non ancora flushati su disco.
     pub fn completion_usage_map(&self) -> std::collections::HashMap<String, i64> {
-        parse_counts_json(
-            &self
-                .file
-                .get_str("latex/completion_usage_counts")
-                .unwrap_or_default(),
-        )
+        self.usage_cache.clone()
     }
 
-    /// Mappa conteggi uso ambienti (`latex/env_usage_counts`).
+    /// Mappa conteggi uso ambienti (`latex/env_usage_counts`), come
+    /// [`Self::completion_usage_map`] ma per gli ambienti.
     pub fn env_usage_map(&self) -> std::collections::HashMap<String, i64> {
-        parse_counts_json(
-            &self
-                .file
-                .get_str("latex/env_usage_counts")
-                .unwrap_or_default(),
-        )
+        self.env_usage_cache.clone()
     }
 
-    /// Registra un uso (ranking popup come upstream).
+    /// `true` se ci sono incrementi usage non ancora salvati.
+    #[allow(dead_code)] // wiring in `main.rs` (patch documentata)
+    pub fn usage_counts_dirty(&self) -> bool {
+        self.usage_dirty || self.env_usage_dirty
+    }
+
+    /// Riversa le cache usage nel file (stesso formato/chiavi di
+    /// sempre) e salva; esplicito o implicito al prossimo `set()`.
+    /// Restituisce `false` (con `note` impostata) se il salvataggio
+    /// fallisce: i dirty restano attivi per un nuovo tentativo.
+    #[allow(dead_code)] // wiring in `main.rs` (patch documentata)
+    pub fn flush_usage_counts(&mut self) -> bool {
+        if !self.usage_counts_dirty() {
+            return true;
+        }
+        self.sync_usage_to_file();
+        match self.save() {
+            Ok(()) => {
+                self.usage_dirty = false;
+                self.env_usage_dirty = false;
+                true
+            }
+            Err(error) => {
+                self.note = Some(format!("Impostazioni non salvate: {error}"));
+                false
+            }
+        }
+    }
+
+    /// Serializza le cache sporche dentro `file` (senza salvare):
+    /// il salvataggio avviene in `set()`/`flush_usage_counts()`.
+    fn sync_usage_to_file(&mut self) {
+        if self.usage_dirty {
+            let text =
+                serde_json::to_string(&self.usage_cache).unwrap_or_else(|_| "{}".to_string());
+            let _ = self
+                .file
+                .set("latex/completion_usage_counts", SettingValue::String(text));
+        }
+        if self.env_usage_dirty {
+            let text =
+                serde_json::to_string(&self.env_usage_cache).unwrap_or_else(|_| "{}".to_string());
+            let _ = self
+                .file
+                .set("latex/env_usage_counts", SettingValue::String(text));
+        }
+    }
+
+    /// Registra un uso (ranking popup come upstream): aggiorna
+    /// solo la cache in memoria e marca sporco — niente parse,
+    /// serializzazione e salvataggio del TOML a ogni accettazione
+    /// come prima. Persistenza via `flush_usage_counts()` o il
+    /// prossimo `set()` (che sincronizza prima di salvare).
     pub fn track_completion_usage(&mut self, category: &str, value: &str) {
         let value = value.trim();
         if value.is_empty() {
             return;
         }
         let key = format!("{category}:{value}");
-        let mut map = self.completion_usage_map();
-        *map.entry(key).or_insert(0) += 1;
-        if map.len() > 5000 {
+        *self.usage_cache.entry(key).or_insert(0) += 1;
+        if self.usage_cache.len() > 5000 {
             // Potatura semplice: rimuovi le voci a conteggio minimo.
-            let min = map.values().copied().min().unwrap_or(0);
-            map.retain(|_, count| *count > min);
+            let min = self.usage_cache.values().copied().min().unwrap_or(0);
+            self.usage_cache.retain(|_, count| *count > min);
         }
-        let text = serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string());
-        self.set("latex/completion_usage_counts", SettingValue::String(text));
+        self.usage_dirty = true;
     }
 
     pub fn track_env_usage(&mut self, env: &str) {
@@ -913,10 +988,8 @@ impl AppSettings {
         if env.is_empty() {
             return;
         }
-        let mut map = self.env_usage_map();
-        *map.entry(env.to_string()).or_insert(0) += 1;
-        let text = serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string());
-        self.set("latex/env_usage_counts", SettingValue::String(text));
+        *self.env_usage_cache.entry(env.to_string()).or_insert(0) += 1;
+        self.env_usage_dirty = true;
     }
 
     pub fn toggle_languagetool_enabled(&mut self) -> bool {
@@ -925,10 +998,12 @@ impl AppSettings {
     }
 
     pub fn languagetool_endpoint(&self) -> String {
+        // Vuoto se non configurato: il plugin ripiega su env/default
+        // (un default non vuoto qui scavalcava sempre l'env).
         self.file
             .get_str("languagetool/endpoint")
             .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| "http://127.0.0.1:8081/v2/check".to_string())
+            .unwrap_or_default()
     }
 
     pub fn languagetool_command(&self) -> String {
@@ -1042,6 +1117,25 @@ impl AppSettings {
             .collect()
     }
 
+    /// Alterna l'abilitazione di un preset Function List (`disabled_presets`, CSV).
+    pub fn toggle_disabled_preset(&mut self, language: &str) -> bool {
+        let mut presets = self.disabled_presets();
+        let disabled = if presets.contains(language) {
+            presets.remove(language);
+            false
+        } else {
+            presets.insert(language.to_string());
+            true
+        };
+        let mut list: Vec<&str> = presets.iter().map(String::as_str).collect();
+        list.sort_unstable();
+        let saved = self.set(
+            "function_list/disabled_presets",
+            SettingValue::String(list.join(",")),
+        );
+        saved && disabled
+    }
+
     /// Alterna la visibilità di un tipo nella Function List.
     pub fn toggle_hidden_kind(&mut self, kind: &str) -> bool {
         let mut kinds = self.hidden_kinds();
@@ -1152,12 +1246,15 @@ impl AppSettings {
             .clamp(120, 800) as u16
     }
 
-    pub fn set_preview_height(&mut self, height: u16) -> bool {
+    /// Come `set_preview_height` ma senza salvataggio su disco:
+    /// durante il drag del bordo anteprima si aggiorna solo in
+    /// memoria, il salvataggio avviene una volta al rilascio
+    /// (prima: serialize+fsync a ogni mouse-move).
+    pub fn set_preview_height_in_memory(&mut self, height: u16) {
         let value = i64::from(height.clamp(120, 800));
-        if i64::from(self.preview_height()) == value {
-            return false;
-        }
-        self.set("view/preview_height", SettingValue::Int(value))
+        let _ = self
+            .file
+            .set("view/preview_height", SettingValue::Int(value));
     }
 
     pub fn preview_continuous(&self) -> bool {
@@ -1606,13 +1703,38 @@ impl AppSettings {
     }
 
     fn set(&mut self, key: &str, value: SettingValue) -> bool {
+        // Scrittura diretta delle chiavi usage: la cache resta la
+        // sorgente autorevole (il valore passato la sostituisce e
+        // non è più sporco). Per ogni altra chiave, riversa prima
+        // le cache sporche nel file: il salvataggio qui sotto le
+        // persiste insieme al resto (flush implicito).
+        match (key, &value) {
+            ("latex/completion_usage_counts", SettingValue::String(text)) => {
+                self.usage_cache = parse_counts_json(text);
+                self.usage_dirty = false;
+            }
+            ("latex/env_usage_counts", SettingValue::String(text)) => {
+                self.env_usage_cache = parse_counts_json(text);
+                self.env_usage_dirty = false;
+            }
+            _ => self.sync_usage_to_file(),
+        }
         if self.file.set(key, value).is_err() {
             return false;
         }
-        if let Err(error) = self.save() {
-            self.note = Some(format!("Impostazioni non salvate: {error}"));
+        match self.save() {
+            Ok(()) => {
+                self.usage_dirty = false;
+                self.env_usage_dirty = false;
+                true
+            }
+            Err(error) => {
+                self.note = Some(format!("Impostazioni non salvate: {error}"));
+                // I dirty restano attivi: il prossimo `set()` o un
+                // `flush_usage_counts()` riproverà a salvare.
+                true
+            }
         }
-        true
     }
 }
 
@@ -1805,6 +1927,61 @@ mod tests {
         fs::write(&path, "schema = 1\n\n[editor]\nfont_size = 14\n").unwrap();
         let second = AppSettings::load_from(path, Some(legacy));
         assert_eq!(second.font_size(), 14);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn usage_counts_are_cached_dirty_then_flushed() {
+        let dir = temp_dir("usage-cache");
+        let path = dir.join("settings.toml");
+        let mut settings = AppSettings::load_from(path.clone(), None);
+        settings.track_completion_usage("cmd", "\\section");
+        settings.track_completion_usage("cmd", "\\section");
+        settings.track_env_usage("itemize");
+        // Cache in memoria aggiornata subito, disco non ancora:
+        // niente salvataggio TOML a ogni accettazione.
+        assert!(settings.usage_counts_dirty());
+        assert_eq!(
+            settings.completion_usage_map().get("cmd:\\section"),
+            Some(&2)
+        );
+        assert_eq!(settings.env_usage_map().get("itemize"), Some(&1));
+        let on_disk = AppSettings::load_from(path.clone(), None);
+        assert!(on_disk.completion_usage_map().is_empty());
+        // Flush esplicito: stesso formato/chiavi, ricaricabile.
+        assert!(settings.flush_usage_counts());
+        assert!(!settings.usage_counts_dirty());
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("completion_usage_counts"), "{raw}");
+        assert!(raw.contains("env_usage_counts"), "{raw}");
+        let reloaded = AppSettings::load_from(path, None);
+        assert_eq!(
+            reloaded.completion_usage_map().get("cmd:\\section"),
+            Some(&2)
+        );
+        assert_eq!(reloaded.env_usage_map().get("itemize"), Some(&1));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn any_set_flushes_dirty_usage_counts() {
+        let dir = temp_dir("usage-set-flush");
+        let path = dir.join("settings.toml");
+        let mut settings = AppSettings::load_from(path.clone(), None);
+        settings.track_completion_usage("cmd", "\\alpha");
+        assert!(settings.usage_counts_dirty());
+        // Un `set()` qualsiasi sincronizza le cache prima di salvare.
+        assert!(settings.set_font_size(15));
+        assert!(!settings.usage_counts_dirty());
+        let reloaded = AppSettings::load_from(path, None);
+        assert_eq!(reloaded.completion_usage_map().get("cmd:\\alpha"), Some(&1));
+        assert_eq!(reloaded.font_size(), 15);
+        // Reset azzera anche le cache.
+        let mut reloaded = reloaded;
+        reloaded.track_env_usage("figure");
+        assert!(reloaded.reset_to_defaults());
+        assert!(reloaded.completion_usage_map().is_empty());
+        assert!(reloaded.env_usage_map().is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
 }

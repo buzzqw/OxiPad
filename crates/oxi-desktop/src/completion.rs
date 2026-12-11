@@ -303,6 +303,36 @@ pub fn extract_words(text: &str) -> Vec<String> {
     words
 }
 
+/// Come [`extract_words`] ma conserva le occorrenze reali di ogni
+/// token nel documento (`token -> n`, solo token da ≥2 caratteri,
+/// stessa tokenizzazione). È il segnale `docfreq` di
+/// [`Scoring`]: nessun ranking per frequenze esisteva upstream
+/// (le parole documento erano un insieme), è un miglioramento
+/// locale, non un port.
+/// Usata dal glue per alimentare `Scoring::docfreq` (wiring in
+/// `main.rs`, vedi `candidates_with_scoring`).
+#[allow(dead_code)]
+#[must_use]
+pub fn extract_word_counts(text: &str) -> HashMap<String, u32> {
+    let mut counts: HashMap<String, u32> = HashMap::new();
+    let mut current = String::new();
+    for ch in text.chars() {
+        if word_char(ch) {
+            current.push(ch);
+        } else {
+            if current.chars().count() >= 2 {
+                *counts.entry(std::mem::take(&mut current)).or_insert(0) += 1;
+            } else {
+                current.clear();
+            }
+        }
+    }
+    if current.chars().count() >= 2 {
+        *counts.entry(current).or_insert(0) += 1;
+    }
+    counts
+}
+
 /// Punteggio fuzzy delle citazioni (port di `_fuzzy_match_score`).
 #[must_use]
 pub fn fuzzy_score(needle: &str, haystack: &str) -> i32 {
@@ -434,6 +464,9 @@ fn expand_snippet_inner(
 struct ParsedTerm {
     label: String,
     detail: String,
+    /// Priorità `?N` upstream (numero più basso = priorità più alta);
+    /// `None` se il termine non la dichiara.
+    priority: Option<u32>,
 }
 
 /// Spezza un termine dei dizionari API (`nome?N\ndoc`, `nome?N`, `nome`).
@@ -442,13 +475,17 @@ fn parse_api_term(term: &str) -> ParsedTerm {
         Some((head, tail)) => (head, tail.trim().to_string()),
         None => (term, String::new()),
     };
-    let label = match first.rsplit_once('?') {
+    let (label, priority) = match first.rsplit_once('?') {
         Some((name, prio)) if !prio.is_empty() && prio.chars().all(|c| c.is_ascii_digit()) => {
-            name.to_string()
+            (name.to_string(), prio.parse().ok())
         }
-        _ => first.to_string(),
+        _ => (first.to_string(), None),
     };
-    ParsedTerm { label, detail: doc }
+    ParsedTerm {
+        label,
+        detail: doc,
+        priority,
+    }
 }
 
 /// Input per la generazione dei candidati (tutto già caricato dal glue
@@ -472,6 +509,49 @@ pub struct Inputs<'a> {
     pub usage: &'a std::collections::HashMap<String, i64>,
     /// Conteggii uso ambienti (`ambiente -> n`).
     pub env_usage: &'a std::collections::HashMap<String, i64>,
+}
+
+/// Segnali di scoring aggiuntivi, retro-compatibili: [`candidates`]
+/// usa i default (nessun docfreq, dizionario API attivo), così i
+/// call site esistenti non cambiano. Il glue può passare
+/// [`candidates_with_scoring`] con le frequenze reali nel documento
+/// e lo stato del toggle `autocomplete/api_dict`.
+///
+/// Score composito (dichiarato, solo ordinamento):
+/// `10000·accept + min(100·ln(1+docfreq), 5000) + bonus_?N`
+/// dove `bonus_?N` vale al massimo 45 (vedi `rank_candidates`):
+/// l'accettazione resta il segnale primario, docfreq è un termine
+/// logaritmico limitato (< un punto di accettazione) e la priorità
+/// `?N` dei termini API è solo un tie-breaker finale.
+#[derive(Debug, Clone)]
+pub struct Scoring {
+    /// Occorrenze reali delle parole nel documento corrente
+    /// (da [`extract_word_counts`]), chiave = token esatto.
+    pub docfreq: std::sync::Arc<std::collections::HashMap<String, u32>>,
+    /// Toggle `autocomplete/api_dict`: `false` esclude i termini
+    /// del dizionario API statico (`inputs.api_terms`).
+    pub api_dict_enabled: bool,
+}
+
+impl Default for Scoring {
+    fn default() -> Self {
+        Self {
+            docfreq: std::sync::Arc::new(std::collections::HashMap::new()),
+            api_dict_enabled: true,
+        }
+    }
+}
+
+impl Scoring {
+    /// Scoring con sole frequenze documentali (API attiva).
+    #[allow(dead_code)] // wiring in `main.rs` (patch documentata)
+    #[must_use]
+    pub fn from_docfreq(docfreq: std::collections::HashMap<String, u32>) -> Self {
+        Self {
+            docfreq: std::sync::Arc::new(docfreq),
+            api_dict_enabled: true,
+        }
+    }
 }
 
 const KNOWN_PACKAGES: &[&str] = &[
@@ -628,9 +708,10 @@ fn push_candidate(
     caret_at: Option<usize>,
     select_len: usize,
 ) {
-    if out.len() >= MAX_CANDIDATES {
-        return;
-    }
+    // Nessun cap qui: il limite (`MAX_CANDIDATES`, o 20 a prefisso
+    // vuoto) si applica in `candidates` DOPO il ranking, così i
+    // candidati più usati non vengono tagliati fuori dalle
+    // sorgenti inserite per prime.
     let key = label.to_lowercase();
     if key == prefix_key {
         if exact.is_none() {
@@ -667,10 +748,26 @@ fn table_lookup<'a>(
 
 /// Genera i candidati per il contesto rilevato. `force` abbassa la
 /// soglia a 0 (Ctrl+Spazio esplicito, come upstream).
+/// Retro-compatibile: equivale a [`candidates_with_scoring`] con
+/// [`Scoring::default`] (nessun docfreq, API attiva).
 #[must_use]
+#[allow(dead_code)]
 pub fn candidates(
     detected: &DetectedContext,
     inputs: &Inputs<'_>,
+    threshold: usize,
+    force: bool,
+) -> Vec<Candidate> {
+    candidates_with_scoring(detected, inputs, &Scoring::default(), threshold, force)
+}
+
+/// Come [`candidates`] ma con i segnali aggiuntivi di [`Scoring`]
+/// (docfreq reale nel documento, toggle dizionario API).
+#[must_use]
+pub fn candidates_with_scoring(
+    detected: &DetectedContext,
+    inputs: &Inputs<'_>,
+    scoring: &Scoring,
     threshold: usize,
     force: bool,
 ) -> Vec<Candidate> {
@@ -762,17 +859,25 @@ pub fn candidates(
             }
         }
         Detected::Brace { command } => {
-            brace_candidates(command, prefix, inputs, &mut out, &mut seen, &mut exact);
+            brace_candidates(
+                command, prefix, inputs, scoring, &mut out, &mut seen, &mut exact,
+            );
         }
         Detected::Word => {
-            word_candidates(prefix, inputs, &mut out, &mut seen, &mut exact);
+            word_candidates(prefix, inputs, scoring, &mut out, &mut seen, &mut exact);
         }
     }
 
-    if prefix.is_empty() {
-        out.truncate(20);
-    }
-    sort_by_usage(&mut out, &detected.detected, inputs);
+    // Ranking PRIMA dei cap (upstream `_sort_by_usage`, esteso con
+    // docfreq/`?N`): prima il limite scattava in `push_candidate`
+    // e a prefisso vuoto, tagliando fuori i candidati più usati
+    // provenienti dalle sorgenti tardive (CWL dopo API/pacchetti).
+    rank_candidates(&mut out, &detected.detected, inputs, scoring);
+    out.truncate(if prefix.is_empty() {
+        20
+    } else {
+        MAX_CANDIDATES
+    });
     // La voce identica al prefisso resta in cima solo per i comandi
     // LaTeX (upstream); se è l'unica, nessun popup.
     // La voce identica da sola non apre il popup (upstream); con altre
@@ -827,42 +932,120 @@ pub(crate) fn usage_category(detected: &Detected) -> Option<&'static str> {
     }
 }
 
-/// Ordina stabilmente per uso decrescente (upstream `_sort_by_usage`).
-fn sort_by_usage(out: &mut [Candidate], detected: &Detected, inputs: &Inputs<'_>) {
-    if matches!(detected, Detected::Environment { .. }) {
-        out.sort_by_key(|cand| {
-            std::cmp::Reverse(
+/// Priorità `?N` dei termini API/custom per etichetta minuscola
+/// (numero più basso = priorità più alta, formato upstream).
+fn api_priorities(inputs: &Inputs<'_>) -> HashMap<String, u32> {
+    let mut map: HashMap<String, u32> = HashMap::new();
+    let mut collect = |terms: &[&str]| {
+        for term in terms {
+            let parsed = parse_api_term(term);
+            if let Some(priority) = parsed.priority {
+                map.entry(parsed.label.to_lowercase()).or_insert(priority);
+            }
+        }
+    };
+    collect(inputs.api_terms);
+    if matches!(inputs.language, "latex" | "bibtex")
+        && let Some(index) = inputs.latex_index
+    {
+        let terms: Vec<&str> = index
+            .custom_command_completions
+            .iter()
+            .map(String::as_str)
+            .collect();
+        collect(&terms);
+    }
+    map
+}
+
+/// Occorrenze nel documento per un candidato: prova chiave esatta
+/// (valore normalizzato, poi label), poi ripiego case-insensitive
+/// sulla mappa minuscola costruita una sola volta per ranking.
+fn docfreq_lookup<'a>(
+    scoring: &'a Scoring,
+    lowered: &'a HashMap<String, u32>,
+    value: &str,
+    label: &str,
+) -> u32 {
+    scoring
+        .docfreq
+        .get(value)
+        .or_else(|| scoring.docfreq.get(label))
+        .copied()
+        .unwrap_or_else(|| {
+            lowered
+                .get(&value.to_lowercase())
+                .or_else(|| lowered.get(&label.to_lowercase()))
+                .copied()
+                .unwrap_or(0)
+        })
+}
+
+/// Ordina stabilmente per score composito decrescente (upstream
+/// `_sort_by_usage` esteso). Score intero scalato (vedi
+/// [`Scoring`]): `10000·accept + min(100·ln(1+docfreq), 5000) +
+/// bonus_?N`, con `bonus_?N = (10 − min(N,10))·5` (0 se assente).
+/// I pareggi restano nell'ordine di inserimento (sort stabile).
+fn rank_candidates(
+    out: &mut [Candidate],
+    detected: &Detected,
+    inputs: &Inputs<'_>,
+    scoring: &Scoring,
+) {
+    let is_environment = matches!(detected, Detected::Environment { .. });
+    let category = if is_environment {
+        None
+    } else {
+        match usage_category(detected) {
+            Some(category) => Some(category),
+            None => return,
+        }
+    };
+    let priorities = api_priorities(inputs);
+    let lowered_docfreq: HashMap<String, u32> = if scoring.docfreq.is_empty() {
+        HashMap::new()
+    } else {
+        scoring
+            .docfreq
+            .iter()
+            .map(|(word, count)| (word.to_lowercase(), *count))
+            .collect()
+    };
+    out.sort_by_cached_key(|cand| {
+        let (accept, value): (i64, String) = if is_environment {
+            (
                 inputs
                     .env_usage
                     .get(cand.label.as_str())
                     .copied()
                     .unwrap_or(0),
+                cand.label.clone(),
             )
-        });
-        return;
-    }
-    let Some(category) = usage_category(detected) else {
-        return;
-    };
-    let is_cmd = category == "cmd";
-    out.sort_by_key(|cand| {
-        let value = if is_cmd {
-            usage_command(&cand.label).to_string()
         } else {
-            cand.label
-                .split("  [")
-                .next()
-                .unwrap_or(&cand.label)
-                .trim()
-                .to_string()
-        };
-        std::cmp::Reverse(
-            inputs
+            let category = category.unwrap_or("cmd");
+            let value = if category == "cmd" {
+                usage_command(&cand.label).to_string()
+            } else {
+                cand.label
+                    .split("  [")
+                    .next()
+                    .unwrap_or(&cand.label)
+                    .trim()
+                    .to_string()
+            };
+            let accept = inputs
                 .usage
                 .get(&format!("{category}:{value}"))
                 .copied()
-                .unwrap_or(0),
-        )
+                .unwrap_or(0);
+            (accept, value)
+        };
+        let docfreq = docfreq_lookup(scoring, &lowered_docfreq, &value, &cand.label);
+        let docfreq_term = (((1.0 + f64::from(docfreq)).ln() * 100.0).min(5_000.0)) as i64;
+        let priority_bonus = priorities.get(&value.to_lowercase()).map_or(0, |priority| {
+            i64::from(10_u32.saturating_sub((*priority).min(10))) * 5
+        });
+        std::cmp::Reverse(accept * 10_000 + docfreq_term + priority_bonus)
     });
 }
 
@@ -949,6 +1132,7 @@ fn brace_candidates(
     command: &str,
     prefix: &str,
     inputs: &Inputs<'_>,
+    scoring: &Scoring,
     out: &mut Vec<Candidate>,
     seen: &mut HashSet<String>,
     exact: &mut Option<Candidate>,
@@ -1128,7 +1312,7 @@ fn brace_candidates(
         _ => {
             // Argomento generico: nessun contesto dedicato upstream; i
             // candidati parola possono comunque aiutare nel testo.
-            word_candidates(prefix, inputs, out, seen, exact);
+            word_candidates(prefix, inputs, scoring, out, seen, exact);
         }
     }
 }
@@ -1136,6 +1320,7 @@ fn brace_candidates(
 fn word_candidates(
     prefix: &str,
     inputs: &Inputs<'_>,
+    scoring: &Scoring,
     out: &mut Vec<Candidate>,
     seen: &mut HashSet<String>,
     exact: &mut Option<Candidate>,
@@ -1166,15 +1351,16 @@ fn word_candidates(
                         if exact.is_none() {
                             *exact = Some(cand);
                         }
-                    } else if seen.insert(key) && out.len() < MAX_CANDIDATES {
+                    } else if seen.insert(key) {
                         out.push(cand);
                     }
                 }
             }
         }
     }
-    // Dizionario API statico del linguaggio.
-    for term in inputs.api_terms {
+    // Dizionario API statico del linguaggio (toggle
+    // `autocomplete/api_dict` via `Scoring::api_dict_enabled`).
+    for term in inputs.api_terms.iter().filter(|_| scoring.api_dict_enabled) {
         let parsed = parse_api_term(term);
         if starts_with_ci(&parsed.label, &prefix_key) {
             push_candidate(
@@ -1431,5 +1617,107 @@ mod tests {
         let cite_ctx = detect_context("\\cite{knu").unwrap();
         let out = candidates(&cite_ctx, &inp, 0, false);
         assert!(out.iter().any(|c| c.label == "knuth1984"), "{out:?}");
+    }
+
+    #[test]
+    fn ranking_before_cap_keeps_most_used_late_candidate() {
+        // >MAX_CANDIDATES parole: il target, inserito per ultimo ma
+        // con uso alto, deve sopravvivere al cap e salire in cima
+        // (prima il cap in `push_candidate` lo tagliava fuori).
+        let mut words: Vec<String> = (0..100).map(|i| format!("\\w{i:03}")).collect();
+        words.push("\\wzz".to_string());
+        let mut usage = std::collections::HashMap::new();
+        usage.insert("cmd:\\wzz".to_string(), 50);
+        let detected = detect_context("\\w").unwrap();
+        let mut inp = inputs(&words, None, None, &[]);
+        inp.usage = Box::leak(Box::new(usage));
+        let out = candidates(&detected, &inp, 0, false);
+        assert_eq!(out.len(), MAX_CANDIDATES, "{out:?}");
+        assert_eq!(out.first().map(|c| c.label.as_str()), Some("\\wzz"));
+    }
+
+    #[test]
+    fn ranking_before_empty_prefix_truncate_keeps_most_used() {
+        // A prefisso vuoto il limite resta 20, ma DOPO il ranking:
+        // il target con uso alto (inserito per ultimo, dopo snippet
+        // e decine di parole) deve entrare nei 20 ed essere primo.
+        let mut words: Vec<String> = (0..50).map(|i| format!("tok{i:02}")).collect();
+        words.push("zztarget".to_string());
+        let mut usage = std::collections::HashMap::new();
+        usage.insert("cmd:zztarget".to_string(), 99);
+        let detected = detect_context("testo ").unwrap();
+        assert!(detected.prefix.is_empty());
+        let mut inp = inputs(&words, None, None, &[]);
+        inp.usage = Box::leak(Box::new(usage));
+        let out = candidates(&detected, &inp, 0, true);
+        assert_eq!(out.len(), 20, "{out:?}");
+        assert_eq!(out.first().map(|c| c.label.as_str()), Some("zztarget"));
+    }
+
+    #[test]
+    fn extract_word_counts_counts_occurrences() {
+        let counts = extract_word_counts("foo bar foo \\baz \\baz \\baz x");
+        assert_eq!(counts.get("foo"), Some(&2));
+        assert_eq!(counts.get("\\baz"), Some(&3));
+        assert_eq!(counts.get("bar"), Some(&1));
+        assert!(!counts.contains_key("x"), "token <2 caratteri: {counts:?}");
+        assert_eq!(extract_words("foo bar foo"), vec!["foo", "bar"]);
+    }
+
+    #[test]
+    fn docfreq_is_tiebreaker_but_accept_count_stays_primary() {
+        let words = vec!["\\alpha".to_string(), "\\beta".to_string()];
+        let detected = detect_context("\\").unwrap();
+        // Solo docfreq: \\beta (10 occorrenze) batte \\alpha (1).
+        let mut inp = inputs(&words, None, None, &[]);
+        let scoring = Scoring::from_docfreq(HashMap::from([
+            ("\\alpha".to_string(), 1),
+            ("\\beta".to_string(), 10),
+        ]));
+        let out = candidates_with_scoring(&detected, &inp, &scoring, 0, false);
+        assert_eq!(
+            out.first().map(|c| c.label.as_str()),
+            Some("\\beta"),
+            "{out:?}"
+        );
+        // Accettazione primaria: un uso di \\alpha batte qualunque
+        // docfreq di \\beta (termine logaritmico limitato a 5000
+        // contro i 10000 di un singolo punto di accettazione).
+        let mut usage = std::collections::HashMap::new();
+        usage.insert("cmd:\\alpha".to_string(), 1);
+        inp.usage = Box::leak(Box::new(usage));
+        let scoring = Scoring::from_docfreq(HashMap::from([
+            ("\\alpha".to_string(), 1),
+            ("\\beta".to_string(), 100_000),
+        ]));
+        let out = candidates_with_scoring(&detected, &inp, &scoring, 0, false);
+        assert_eq!(
+            out.first().map(|c| c.label.as_str()),
+            Some("\\alpha"),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn api_priority_breaks_ties_and_api_dict_toggle_gates_terms() {
+        static TERMS: &[&str] = &["\\foo?2\ndoc foo", "\\bar?1\ndoc bar"];
+        let words: Vec<String> = Vec::new();
+        let detected = detect_context("\\").unwrap();
+        let mut inp = inputs(&words, None, None, &[]);
+        inp.api_terms = TERMS;
+        // ?1 (\\bar) batte ?2 (\\foo) a parità di uso/docfreq.
+        let out = candidates(&detected, &inp, 0, false);
+        assert_eq!(
+            out.first().map(|c| c.label.as_str()),
+            Some("\\bar"),
+            "{out:?}"
+        );
+        // Toggle api_dict spento (via Scoring): nessun termine API.
+        let scoring = Scoring {
+            api_dict_enabled: false,
+            ..Scoring::default()
+        };
+        let out = candidates_with_scoring(&detected, &inp, &scoring, 0, false);
+        assert!(out.is_empty(), "api_dict spento: {out:?}");
     }
 }

@@ -17,6 +17,7 @@ use iced::widget::canvas::{self, Canvas, Frame, Geometry, Text};
 use iced::widget::text::{LineHeight, Shaping};
 use iced::window;
 use iced::{Color, Element, Font, Length, Pixels, Point, Rectangle, Renderer, Size, Task, Theme};
+use std::time::{Duration, Instant};
 
 /// Font per la famiglia richiesta (`editor/font_family`); `None`
 /// resta il monospace di sistema. `Family::Name` vuole `&'static str`:
@@ -476,7 +477,9 @@ pub fn key_input(event: &keyboard::Event) -> Option<KeyInput> {
             // Solo le scorciatoie dell'editor vengono catturate; Ctrl+S/N/W/Q...
             // devono arrivare alla subscription globale dell'applicazione.
             match c.to_lowercase().as_str() {
-                "z" | "y" | "a" => Some(named(Key::Text(c.to_string()))),
+                // c/x/v/s: passano al desktop (clipboard/salvataggio
+                // gestiti in Msg::Editor); l'editor li ignora.
+                "z" | "y" | "a" | "c" | "x" | "v" | "s" => Some(named(Key::Text(c.to_string()))),
                 _ => None,
             }
         }
@@ -506,6 +509,19 @@ fn wheel_zoom_steps(delta: &ScrollDelta) -> i32 {
     }
 }
 
+/// Doppio-click: pressione entro 450 ms dalla precedente e a meno di
+/// 8 px di distanza (posizione nei bounds del widget).
+fn is_double_click(last: Option<(Instant, Point)>, now: Instant, position: Point) -> bool {
+    let Some((at, previous)) = last else {
+        return false;
+    };
+    let Some(elapsed) = now.checked_duration_since(at) else {
+        return false;
+    };
+    elapsed <= Duration::from_millis(450)
+        && (position.x - previous.x).hypot(position.y - previous.y) < 8.0
+}
+
 struct Program<'a> {
     editor: &'a Editor,
     palette: Palette,
@@ -523,6 +539,9 @@ struct State {
     /// Focus della finestra; senza, l'IME resterebbe abilitato con la
     /// finestrella appesa dopo un alt-tab.
     window_focused: bool,
+    /// Ultimo click sinistro (istante, posizione nei bounds): serve a
+    /// riconoscere il doppio-click per la selezione della parola.
+    last_click: Option<(Instant, Point)>,
 }
 
 impl Default for State {
@@ -534,6 +553,7 @@ impl Default for State {
             modifiers: keyboard::Modifiers::default(),
             preedit: None,
             window_focused: true,
+            last_click: None,
         }
     }
 }
@@ -814,6 +834,14 @@ impl canvas::Program<Message> for Program<'_> {
                 }
                 state.dragging = true;
                 let (line, column) = editor.cell_at(position.x, position.y);
+                let now = Instant::now();
+                let double_click = is_double_click(state.last_click, now, position);
+                state.last_click = Some((now, position));
+                if double_click {
+                    return Some(
+                        canvas::Action::publish(Message::SelectWord { line, column }).and_capture(),
+                    );
+                }
                 Some(
                     canvas::Action::publish(Message::Click {
                         line,
@@ -1587,5 +1615,26 @@ mod tests {
         .expect("il wrapper pubblica comunque il messaggio");
         assert!(!e.handle(message), "read_only: handle deve scartare");
         assert_eq!(e.text(), "ab");
+    }
+
+    #[test]
+    fn doppio_click_entro_tempo_e_distanza() {
+        let now = Instant::now();
+        let last = Some((now, Point::new(10.0, 10.0)));
+        // Entro 450 ms e a meno di 8 px: doppio-click.
+        assert!(is_double_click(
+            last,
+            now + Duration::from_millis(450),
+            Point::new(17.0, 10.0)
+        ));
+        assert!(is_double_click(last, now, Point::new(13.0, 14.0)));
+        // Troppo tardi, troppo lontano (8 px non sono `< 8`) o nessun click prima.
+        assert!(!is_double_click(
+            last,
+            now + Duration::from_millis(451),
+            Point::new(10.0, 10.0)
+        ));
+        assert!(!is_double_click(last, now, Point::new(18.0, 10.0)));
+        assert!(!is_double_click(None, now, Point::new(10.0, 10.0)));
     }
 }
