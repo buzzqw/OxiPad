@@ -28,6 +28,7 @@ iced = { version = "=0.14.0", optional = true, default-features = false, feature
     "thread-pool",
     "linux-theme-detection",
     "canvas",
+    "advanced",
 ] }
 
 [[example]]

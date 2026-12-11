@@ -9,10 +9,13 @@
 //! Il canvas traduce mouse e tastiera in [`Message`]; tutta la logica sta
 //! in [`Editor::handle`].
 
+use iced::advanced::widget::{self, Widget};
+use iced::advanced::{Shell, input_method};
 use iced::keyboard::{self, key::Named};
 use iced::mouse::{self, ScrollDelta};
 use iced::widget::canvas::{self, Canvas, Frame, Geometry, Text};
 use iced::widget::text::{LineHeight, Shaping};
+use iced::window;
 use iced::{Color, Element, Font, Length, Pixels, Point, Rectangle, Renderer, Size, Task, Theme};
 
 /// Font per la famiglia richiesta (`editor/font_family`); `None`
@@ -347,13 +350,48 @@ impl Editor {
 
     /// Il widget con una tavolozza scelta dal chiamante.
     pub fn view_with(&self, palette: Palette) -> Element<'_, Message> {
-        Canvas::new(Program {
-            editor: self,
-            palette,
-        })
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        Element::new(EditorWidget::new(self, palette))
+    }
+
+    /// Rettangolo del caret primario in coordinate finestra (assolute,
+    /// come vuole `InputMethod::Enabled.cursor`): serve all'overlay IME
+    /// per ancorare la finestrella di composizione. Larghezza 1.0 come
+    /// in `text_input`/`text_editor` di iced 0.14; il risultato è
+    /// clampato dentro `bounds` (con scroll orizzontale il caret può
+    /// stare fuori a sinistra: meglio la finestrella al bordo che
+    /// coordinate negative).
+    pub fn caret_rect(&self, bounds: Rectangle) -> Rectangle {
+        let metrics = self.metrics();
+        let head = self.selection().head;
+        let (line, column) = self.cursor_position_of(head);
+        let row = if self.word_wrap() {
+            self.visual_row_of(head).saturating_sub(self.top_line())
+        } else {
+            (self.top_line()..line)
+                .filter(|r| !self.is_line_folded(*r as usize))
+                .count() as u64
+        };
+        // In wrap la colonna è assoluta nella riga logica: la x va
+        // calcolata rispetto all'inizio della riga visuale, come fa
+        // il disegno del testo (il caret disegnato usa invece la
+        // colonna assoluta: invariato, è comportamento esistente).
+        let relative = if self.word_wrap() {
+            let within = self.visual_row_of(head) - self.visual_row_for_line(line);
+            column.saturating_sub(self.visual_row_start(line, within))
+        } else {
+            column.saturating_sub(self.left_column())
+        };
+        let x = bounds.x + self.text_origin_x() + relative as f32 * metrics.char_width;
+        let y = bounds.y + row as f32 * metrics.row_height;
+        let max_x = bounds.x + (bounds.width - metrics.char_width).max(0.0);
+        let max_y = bounds.y + (bounds.height - metrics.row_height).max(0.0);
+        Rectangle::new(
+            Point::new(
+                x.clamp(bounds.x, max_x.max(bounds.x)),
+                y.clamp(bounds.y, max_y.max(bounds.y)),
+            ),
+            Size::new(1.0, metrics.row_height),
+        )
     }
 
     /// Gestisce un messaggio del componente.
@@ -444,6 +482,12 @@ struct State {
     focused: bool,
     dragging: bool,
     modifiers: keyboard::Modifiers,
+    /// Testo in composizione IME (v1: disegnato dall'overlay di
+    /// `iced_winit`, passthrough come in `text_input` iced).
+    preedit: Option<input_method::Preedit>,
+    /// Focus della finestra; senza, l'IME resterebbe abilitato con la
+    /// finestrella appesa dopo un alt-tab.
+    window_focused: bool,
 }
 
 impl Default for State {
@@ -453,7 +497,251 @@ impl Default for State {
             focused: true,
             dragging: false,
             modifiers: keyboard::Modifiers::default(),
+            preedit: None,
+            window_focused: true,
         }
+    }
+}
+
+/// Applica un evento IME allo stato; `Some(messaggio)` solo per `Commit`
+/// (mappato 1:1 sul percorso tastiera esistente, nessuna variante nuova
+/// di [`Message`]). Funzione pura (niente `Shell`/`Tree`): testabile
+/// headless. Il gate replica quello di `text_input`: widget a fuoco,
+/// finestra a fuoco, tastiera editor abilitata — altrimenti un `Commit`
+/// destinato a un campo di dialogo finirebbe anche nel documento
+/// (gli eventi IME sono broadcast a tutto il widget tree).
+fn apply_ime(
+    state: &mut State,
+    enabled: bool,
+    event: &input_method::Event,
+    font_size: f32,
+) -> Option<Message> {
+    if !state.focused || !state.window_focused || !enabled {
+        return None;
+    }
+    match event {
+        input_method::Event::Opened => {
+            state.preedit = Some(input_method::Preedit::new());
+        }
+        input_method::Event::Closed => state.preedit = None,
+        input_method::Event::Preedit(content, selection) => {
+            state.preedit = Some(input_method::Preedit {
+                content: content.clone(),
+                selection: selection.clone(),
+                text_size: Some(Pixels(font_size)),
+            });
+        }
+        input_method::Event::Commit(text) => {
+            state.preedit = None;
+            if !text.is_empty() {
+                return Some(Message::Key(KeyInput::text(text.clone())));
+            }
+        }
+    }
+    None
+}
+
+/// Strategia IME da richiedere al runtime a ogni redraw. Pura (niente
+/// `Shell`/`Tree`): testabile headless. `Disabled` se l'editor non è a
+/// fuoco, la finestra non è a fuoco o la tastiera è disattivata (dialogo
+/// aperto): è la difesa contro il merge first-wins di `InputMethod`
+/// quando un campo di dialogo chiede anch'esso `Enabled`.
+fn ime_for<'a>(
+    editor: &Editor,
+    state: &'a State,
+    bounds: Rectangle,
+) -> input_method::InputMethod<&'a str> {
+    if !state.focused || !state.window_focused || !editor.keyboard_enabled() {
+        return input_method::InputMethod::Disabled;
+    }
+    input_method::InputMethod::Enabled {
+        cursor: editor.caret_rect(bounds),
+        purpose: input_method::Purpose::Normal,
+        preedit: state.preedit.as_ref().map(input_method::Preedit::as_ref),
+    }
+}
+
+/// Wrapper attorno al `Canvas<Program>` di sempre: aggiunge solo ciò che
+/// `canvas::Program` non può esprimere — la richiesta IME al runtime
+/// (`Shell::request_input_method`, onorata solo su `RedrawRequested`) e
+/// l'intercettazione degli eventi `InputMethod` in ingresso (che lo
+/// scrivono nello `State` condiviso col `Program`). Layout, disegno,
+/// tag/stato del tree e mouse restano delegati al canvas interno, così
+/// il nodo `Tree` è identico a prima del wrapper.
+///
+/// Impl concreta su `Theme`/`Renderer` di default di iced: è ciò che usa
+/// l'applicazione (`Element<'_, Msg>` ovunque); un tema custom
+/// tipizzato richiederebbe di rendere generico anche `Program` (§7.6
+/// del design IME).
+pub struct EditorWidget<'a> {
+    canvas: Canvas<Program<'a>, Message>,
+    editor: &'a Editor,
+}
+
+impl<'a> EditorWidget<'a> {
+    pub fn new(editor: &'a Editor, palette: Palette) -> Self {
+        Self {
+            canvas: Canvas::new(Program { editor, palette })
+                .width(Length::Fill)
+                .height(Length::Fill),
+            editor,
+        }
+    }
+
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.canvas = self.canvas.width(width);
+        self
+    }
+
+    pub fn height(mut self, height: impl Into<Length>) -> Self {
+        self.canvas = self.canvas.height(height);
+        self
+    }
+}
+
+impl Widget<Message, Theme, Renderer> for EditorWidget<'_> {
+    fn tag(&self) -> widget::tree::Tag {
+        <Canvas<Program<'_>, Message> as Widget<Message, Theme, Renderer>>::tag(&self.canvas)
+    }
+
+    fn state(&self) -> widget::tree::State {
+        <Canvas<Program<'_>, Message> as Widget<Message, Theme, Renderer>>::state(&self.canvas)
+    }
+
+    fn size(&self) -> Size<Length> {
+        <Canvas<Program<'_>, Message> as Widget<Message, Theme, Renderer>>::size(&self.canvas)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut widget::Tree,
+        renderer: &Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        <Canvas<Program<'_>, Message> as Widget<Message, Theme, Renderer>>::layout(
+            &mut self.canvas,
+            tree,
+            renderer,
+            limits,
+        )
+    }
+
+    fn draw(
+        &self,
+        tree: &widget::Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        <Canvas<Program<'_>, Message> as Widget<Message, Theme, Renderer>>::draw(
+            &self.canvas,
+            tree,
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        )
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &widget::Tree,
+        layout: iced::advanced::Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        <Canvas<Program<'_>, Message> as Widget<Message, Theme, Renderer>>::mouse_interaction(
+            &self.canvas,
+            tree,
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut widget::Tree,
+        event: &iced::Event,
+        layout: iced::advanced::Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn iced::advanced::Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let enabled = self.editor.keyboard_enabled();
+        match event {
+            // IME in ingresso: intercettato prima della delega (il
+            // `Program` non lo consumerebbe); il Commit diventa
+            // `Message::Key` e viene catturato, come in `text_input`.
+            iced::Event::InputMethod(ime_event) => {
+                let (message, active) = {
+                    let state = tree.state.downcast_mut::<State>();
+                    let active = state.focused && state.window_focused && enabled;
+                    let message =
+                        apply_ime(state, enabled, ime_event, self.editor.metrics().font_size);
+                    (message, active)
+                };
+                if active {
+                    // Serve un redraw subito dopo ogni cambio di
+                    // composizione perché la richiesta IME venga
+                    // riaffermata (onora solo su RedrawRequested).
+                    shell.request_redraw();
+                }
+                if let Some(message) = message {
+                    shell.publish(message);
+                    shell.capture_event();
+                }
+                return;
+            }
+            iced::Event::Window(window::Event::Unfocused) => {
+                let state = tree.state.downcast_mut::<State>();
+                state.window_focused = false;
+                state.preedit = None;
+            }
+            iced::Event::Window(window::Event::Focused) => {
+                tree.state.downcast_mut::<State>().window_focused = true;
+            }
+            // Unico punto in cui la richiesta IME viene onorata:
+            // delegare prima, poi rileggere lo stato dal tree.
+            iced::Event::Window(window::Event::RedrawRequested(_)) => {
+                <Canvas<Program<'_>, Message> as Widget<Message, Theme, Renderer>>::update(
+                    &mut self.canvas,
+                    tree,
+                    event,
+                    layout,
+                    cursor,
+                    renderer,
+                    clipboard,
+                    shell,
+                    viewport,
+                );
+                let bounds = layout.bounds();
+                let state = tree.state.downcast_ref::<State>();
+                shell.request_input_method(&ime_for(self.editor, state, bounds));
+                return;
+            }
+            _ => {}
+        }
+        <Canvas<Program<'_>, Message> as Widget<Message, Theme, Renderer>>::update(
+            &mut self.canvas,
+            tree,
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
     }
 }
 
@@ -472,9 +760,11 @@ impl canvas::Program<Message> for Program<'_> {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let Some(position) = cursor.position_in(bounds) else {
                     state.focused = false;
+                    state.preedit = None;
                     return None;
                 };
                 state.focused = true;
+                state.preedit = None;
                 // Clic sul margine di piegatura: piega/espande la regione.
                 if editor.show_fold_margin()
                     && position.x >= editor.fold_margin_left()
@@ -765,7 +1055,7 @@ impl canvas::Program<Message> for Program<'_> {
                 }
             }
 
-            if state.focused {
+            if state.focused && editor.keyboard_enabled() {
                 for selection in editor.all_selections() {
                     let (_, column) = editor.cursor_position_of(selection.head);
                     let visual = editor.visual_row_of(selection.head);
@@ -894,7 +1184,7 @@ impl canvas::Program<Message> for Program<'_> {
             }
         }
 
-        if state.focused {
+        if state.focused && editor.keyboard_enabled() {
             for selection in editor.all_selections() {
                 let (line, column) = editor.cursor_position_of(selection.head);
                 if (top..end).contains(&line)
@@ -930,5 +1220,290 @@ impl canvas::Program<Message> for Program<'_> {
         } else {
             mouse::Interaction::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ByteOffset;
+    use crate::editor::{Editor, KeyInput, Message, Selection};
+
+    /// Bounds con origine non nulla: il rettangolo IME deve essere in
+    /// coordinate finestra (bounds già assolute dal layout).
+    fn bounds() -> Rectangle {
+        Rectangle::new(Point::new(10.0, 20.0), Size::new(400.0, 200.0))
+    }
+
+    fn approx(a: f32, b: f32) -> bool {
+        (a - b).abs() < 0.01
+    }
+
+    #[test]
+    fn caret_rect_senza_wrap_segue_riga_e_colonna() {
+        let mut e = Editor::from_text("ab\ncd\n");
+        let origin_x = e.text_origin_x();
+        let rect = e.caret_rect(bounds());
+        assert!(approx(rect.x, 10.0 + origin_x), "{rect:?}");
+        assert!(approx(rect.y, 20.0), "{rect:?}");
+        assert!(approx(rect.width, 1.0), "{rect:?}");
+        assert!(approx(rect.height, e.metrics().row_height), "{rect:?}");
+
+        // Riga 2, colonna 1 (offset 4 = 'd').
+        e.set_selection(Selection::caret(ByteOffset(4)));
+        let rect = e.caret_rect(bounds());
+        assert!(
+            approx(rect.x, 10.0 + origin_x + e.metrics().char_width),
+            "{rect:?}"
+        );
+        assert!(approx(rect.y, 20.0 + e.metrics().row_height), "{rect:?}");
+    }
+
+    #[test]
+    fn caret_rect_in_wrap_usa_la_riga_visuale_e_lo_start_di_riga() {
+        let mut e = Editor::from_text("abcdefgh\n");
+        e.set_viewport(10, 4);
+        e.set_word_wrap(true);
+        // Offset 6: seconda riga visuale (start 4), colonna relativa 2.
+        e.set_selection(Selection::caret(ByteOffset(6)));
+        let rect = e.caret_rect(Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 200.0,
+        });
+        assert!(
+            approx(rect.x, e.text_origin_x() + 2.0 * e.metrics().char_width),
+            "{rect:?}"
+        );
+        assert!(approx(rect.y, e.metrics().row_height), "{rect:?}");
+    }
+
+    #[test]
+    fn caret_rect_salta_le_righe_piegate() {
+        let mut e = Editor::from_text("a\n  b\n  c\nd\n");
+        e.fold_all();
+        assert!(e.is_line_folded(1) && e.is_line_folded(2));
+        // Caret sulla riga logica 3 ("d", offset 10): è la seconda
+        // riga disegnata (le righe 1-2 sono piegate).
+        e.set_selection(Selection::caret(ByteOffset(10)));
+        let rect = e.caret_rect(Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 200.0,
+        });
+        assert!(approx(rect.y, e.metrics().row_height), "{rect:?}");
+    }
+
+    #[test]
+    fn caret_rect_clampa_dentro_i_bounds_con_scroll_orizzontale() {
+        let mut e = Editor::from_text(&"x".repeat(300));
+        e.set_viewport(10, 80);
+        e.handle(Message::Key(KeyInput::new(Key::End)));
+        assert!(e.left_column() > 0);
+        let rect = e.caret_rect(Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 200.0,
+        });
+        assert!(
+            rect.x >= 0.0 && rect.x <= 400.0 - e.metrics().char_width,
+            "{rect:?}"
+        );
+        assert!(approx(rect.x, 400.0 - e.metrics().char_width), "{rect:?}");
+    }
+
+    #[test]
+    fn ime_for_gate_su_focus_e_tastiera() {
+        let mut e = Editor::from_text("ab\n");
+        let state = State::default();
+        assert!(matches!(
+            ime_for(&e, &state, bounds()),
+            input_method::InputMethod::Enabled {
+                purpose: input_method::Purpose::Normal,
+                preedit: None,
+                ..
+            }
+        ));
+
+        e.set_keyboard_enabled(false);
+        assert_eq!(
+            ime_for(&e, &state, bounds()),
+            input_method::InputMethod::Disabled
+        );
+        e.set_keyboard_enabled(true);
+
+        let unfocused = State {
+            focused: false,
+            ..State::default()
+        };
+        assert_eq!(
+            ime_for(&e, &unfocused, bounds()),
+            input_method::InputMethod::Disabled
+        );
+
+        let window_blurred = State {
+            window_focused: false,
+            ..State::default()
+        };
+        assert_eq!(
+            ime_for(&e, &window_blurred, bounds()),
+            input_method::InputMethod::Disabled
+        );
+    }
+
+    #[test]
+    fn ime_for_passa_il_preedit_e_il_rettangolo_del_caret() {
+        let e = Editor::from_text("ab\n");
+        let state = State {
+            preedit: Some(input_method::Preedit {
+                content: "ni".to_string(),
+                selection: Some(0..2),
+                text_size: Some(Pixels(14.0)),
+            }),
+            ..State::default()
+        };
+        match ime_for(&e, &state, bounds()) {
+            input_method::InputMethod::Enabled {
+                cursor,
+                purpose,
+                preedit,
+            } => {
+                assert_eq!(cursor, e.caret_rect(bounds()));
+                assert_eq!(purpose, input_method::Purpose::Normal);
+                let preedit = preedit.expect("preedit presente");
+                assert_eq!(preedit.content, "ni");
+                assert_eq!(preedit.selection, Some(0..2));
+                assert_eq!(preedit.text_size, Some(Pixels(14.0)));
+            }
+            other => panic!("atteso Enabled, ottenuto {other:?}"),
+        }
+    }
+
+    #[test]
+    fn apply_ime_preedit_open_close_e_commit() {
+        let mut e = Editor::from_text("ab");
+        e.set_selection(Selection::caret(ByteOffset(2)));
+        let mut state = State::default();
+
+        assert_eq!(
+            apply_ime(&mut state, true, &input_method::Event::Opened, 14.0),
+            None
+        );
+        assert_eq!(state.preedit.as_ref().map(|p| p.content.as_str()), Some(""));
+
+        assert_eq!(
+            apply_ime(
+                &mut state,
+                true,
+                &input_method::Event::Preedit("ni".to_string(), Some(0..2)),
+                14.0,
+            ),
+            None
+        );
+        let preedit = state.preedit.as_ref().expect("preedit impostato");
+        assert_eq!(preedit.content, "ni");
+        assert_eq!(preedit.selection, Some(0..2));
+        assert_eq!(preedit.text_size, Some(Pixels(14.0)));
+
+        let message = apply_ime(
+            &mut state,
+            true,
+            &input_method::Event::Commit("日本".to_string()),
+            14.0,
+        );
+        assert_eq!(message, Some(Message::Key(KeyInput::text("日本"))));
+        assert!(state.preedit.is_none());
+        // Il commit entra dal percorso tastiera esistente: una sola
+        // transazione, caret dopo l'ultimo carattere.
+        assert!(e.handle(message.unwrap()));
+        assert_eq!(e.text(), "ab日本");
+        assert_eq!(e.cursor(), ByteOffset(2 + "日本".len() as u64));
+
+        // Commit vuoto: niente messaggio.
+        state.preedit = Some(input_method::Preedit::new());
+        assert_eq!(
+            apply_ime(
+                &mut state,
+                true,
+                &input_method::Event::Commit(String::new()),
+                14.0
+            ),
+            None
+        );
+        assert!(state.preedit.is_none());
+
+        // Closed azzera il preedit.
+        state.preedit = Some(input_method::Preedit::new());
+        assert_eq!(
+            apply_ime(&mut state, true, &input_method::Event::Closed, 14.0),
+            None
+        );
+        assert!(state.preedit.is_none());
+    }
+
+    #[test]
+    fn apply_ime_ignorato_se_non_a_fuoco_o_tastiera_spenta() {
+        let mut state = State {
+            preedit: Some(input_method::Preedit {
+                content: "ni".to_string(),
+                selection: None,
+                text_size: None,
+            }),
+            ..State::default()
+        };
+        // Tastiera spenta (dialogo aperto): un Commit destinato al
+        // campo del dialogo non deve raggiungere il documento.
+        assert_eq!(
+            apply_ime(
+                &mut state,
+                false,
+                &input_method::Event::Commit("x".to_string()),
+                14.0,
+            ),
+            None
+        );
+        assert!(state.preedit.is_some(), "stato invariato se il gate blocca");
+
+        state.focused = false;
+        assert_eq!(
+            apply_ime(
+                &mut state,
+                true,
+                &input_method::Event::Commit("x".to_string()),
+                14.0,
+            ),
+            None
+        );
+
+        state.focused = true;
+        state.window_focused = false;
+        assert_eq!(
+            apply_ime(
+                &mut state,
+                true,
+                &input_method::Event::Preedit("x".to_string(), None),
+                14.0,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn apply_ime_commit_in_read_only_non_modifica() {
+        let mut e = Editor::from_text("ab");
+        e.set_read_only(true);
+        let mut state = State::default();
+        let message = apply_ime(
+            &mut state,
+            true,
+            &input_method::Event::Commit("x".to_string()),
+            14.0,
+        )
+        .expect("il wrapper pubblica comunque il messaggio");
+        assert!(!e.handle(message), "read_only: handle deve scartare");
+        assert_eq!(e.text(), "ab");
     }
 }

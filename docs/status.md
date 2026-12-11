@@ -65,13 +65,15 @@ machine with TeX Live before releasing.
   PickList, Button, Radio). The local completion engine exists
   (typing trigger, CWL/API/snippet/word/index sources, usage
   ranking, snippet tabstop cycling); LSP stays gated by
-  `autocomplete/enabled|lsp`. Still runtime-less behind their
+  `autocomplete/enabled|lsp`. IME in the canvas editor is implemented
+  via a delegating wrapper widget (ADR-0014; preedit passthrough to
+  the winit overlay, manual IBus/Fcitx5 matrix still to run, Wayland
+  needs the separate `wayland` feature decision) and every dialog
+  field gets initial focus on open. Still runtime-less behind their
   settings: Vim engine, tiling drag&drop, Mermaid renderer, and
-  per-language Function List presets. IME in the canvas editor and
-  dialog initial focus are designed but not implemented (see
-  `todo.md` §0); screen readers are blocked on iced 0.14 having no
-  accessibility plumbing. The interface language localizes menus
-  and tooltips (the rest of the UI remains Italian).
+  per-language Function List presets. Screen readers are blocked on
+  iced 0.14 having no accessibility plumbing. The interface language
+  localizes menus and tooltips (the rest of the UI remains Italian).
 - GitHub Actions are disabled until 2026-12-31 (CI minutes exhausted
   on maintainer request).
 - Windows: `cargo check --target x86_64-pc-windows-gnu` passes for

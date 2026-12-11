@@ -40,9 +40,14 @@
       existing button wrappers, Radio (sort dialog), tooltip delay
       500 ms. Prototype kit in /tmp during development; inventory at
       the session notes (no new iced features needed).
-- [ ] IME for the canvas editor (design ready: EditorWidget wrapper +
-      `advanced` feature on oxi-editor; see session design doc) and
-      initial focus for dialog fields (prompt/LT/AI/color/regex).
+- [x] IME for the canvas editor (EditorWidget wrapper delegating to
+      the internal Canvas, `advanced` feature on oxi-editor, commit →
+      `Message::Key`, preedit passthrough to the winit overlay; ADR-0014)
+      and initial focus for dialog fields (prompt incl. BibWizard next
+      fields and chooser-spawned prompts, LT, AI, color, regex;
+      formatter/theme get ids only). Manual IBus/Fcitx5 matrix on X11
+      still to run (design §8.2); Wayland IME needs the `wayland`
+      feature, separate decision.
 
 ### 1. Interactive terminal (PTY)
 
@@ -104,7 +109,7 @@
 - [ ] Linux → Windows/macOS builds (Windows `cargo check` for
       editor/desktop passes with MinGW present — see `status.md`;
       full link/run and macOS unverified).
-- [ ] Accessibility and IME on the desktop (see §0; screen readers
+- [ ] Accessibility on the desktop (IME done, §0; screen readers
       need newer iced plumbing, absent in 0.14); real P1/P2/P8/P9
       measures.
 - [ ] Re-enable GitHub Actions after 2026-12-31 (currently

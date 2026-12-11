@@ -98,6 +98,15 @@ const SEARCH_INPUT: &str = "oxi-search-input";
 const SEARCH_FILTER_INPUT: &str = "oxi-search-filter-input";
 const SEARCH_EXCLUDE_INPUT: &str = "oxi-search-exclude-input";
 const SEARCH_REPLACE_INPUT: &str = "oxi-search-replace-input";
+const COLOR_INPUT: &str = "oxi-color-input";
+const REGEX_TESTER_INPUT: &str = "oxi-regex-tester-input";
+const LT_ENDPOINT_INPUT: &str = "oxi-lt-endpoint-input";
+const LT_COMMAND_INPUT: &str = "oxi-lt-command-input";
+const LT_LANGUAGE_INPUT: &str = "oxi-lt-language-input";
+const LT_MAX_INPUT: &str = "oxi-lt-max-input";
+const AI_ENDPOINT_INPUT: &str = "oxi-ai-endpoint-input";
+const AI_MODEL_INPUT: &str = "oxi-ai-model-input";
+const AI_KEY_INPUT: &str = "oxi-ai-key-input";
 /// Attesa dopo l'ultimo tasto prima di ricalcolare outline/anteprima.
 
 #[derive(Debug, Clone, Copy)]
@@ -4523,16 +4532,14 @@ impl State {
             split.panel_tabs[split.active_panel] = Some(active);
         }
         let ids: HashSet<TabId> = snapshot.tabs.iter().map(|tab| tab.id).collect();
-        for panel in 0..2 {
-            split.panel_tabs[panel] = split.panel_tabs[panel]
-                .filter(|tab| ids.contains(tab))
-                .or_else(|| {
-                    snapshot
-                        .tabs
-                        .iter()
-                        .find(|tab| self.panel_of.get(&tab.id).copied() == Some(panel))
-                        .map(|tab| tab.id)
-                });
+        for (panel, panel_tab) in split.panel_tabs.iter_mut().enumerate() {
+            *panel_tab = panel_tab.filter(|tab| ids.contains(tab)).or_else(|| {
+                snapshot
+                    .tabs
+                    .iter()
+                    .find(|tab| self.panel_of.get(&tab.id).copied() == Some(panel))
+                    .map(|tab| tab.id)
+            });
         }
         self.panel_of.retain(|tab, _| ids.contains(tab));
         if split.panel_tabs[0].is_none() || split.panel_tabs[1].is_none() {
@@ -5409,6 +5416,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
             state.set_editor_keyboard(state.prompt.is_none());
+            if state.prompt.is_some() {
+                return operation::focus(PROMPT_INPUT);
+            }
         }
         Msg::PromptClose => {
             state.prompt = None;
@@ -5669,6 +5679,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
             state.set_editor_keyboard(state.prompt.is_none());
+            if state.prompt.is_some() {
+                return operation::focus(PROMPT_INPUT);
+            }
         }
         Msg::ChooserClose => {
             state.chooser = None;
@@ -6607,6 +6620,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 kind: PromptKind::TerminalCmd,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Msg::SettingsExternalViewerPrompt => {
             state.prompt = Some(Prompt {
@@ -6616,6 +6630,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 kind: PromptKind::ExternalViewer,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Msg::SettingsAutobackupDirPrompt => {
             state.prompt = Some(Prompt {
@@ -6625,6 +6640,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 kind: PromptKind::AutobackupDir,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Msg::SettingsCwlPrompt => {
             state.prompt = Some(Prompt {
@@ -6634,6 +6650,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 kind: PromptKind::CwlDirs,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Msg::ExternalTerminalDone(result) => {
             if let Err(error) = result {
@@ -6653,6 +6670,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 value: state.settings.font_family().unwrap_or_default(),
                 kind: PromptKind::FontFamily,
             });
+            state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Msg::ColorInput(value) => {
             if let Some(picker) = state.color_picker.as_mut() {
@@ -6688,6 +6707,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.lt_max_chars = state.settings.languagetool_max_chars().to_string();
             state.lt_open = true;
             state.set_editor_keyboard(false);
+            return operation::focus(LT_ENDPOINT_INPUT);
         }
         Msg::LtClose => {
             state.lt_open = false;
@@ -6721,6 +6741,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.ai_key_draft.clear();
             state.ai_open = true;
             state.set_editor_keyboard(false);
+            return operation::focus(AI_ENDPOINT_INPUT);
         }
         Msg::AiClose => {
             state.ai_open = false;
@@ -7466,6 +7487,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 kind: PromptKind::PreviewZoom,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Msg::PdfToggleContinuous => {
             let value = !state.settings.preview_continuous();
@@ -12870,6 +12892,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 kind: PromptKind::RemoveEveryNth,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Action::Case(case) => {
             state.edit_with(|text, sel| textops::change_case(text, sel, case));
@@ -12909,6 +12932,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 kind: PromptKind::ColumnEditor,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Action::WrapLines => {
             state.prompt = Some(Prompt {
@@ -12918,6 +12942,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 kind: PromptKind::WrapLines,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Action::SmartIndent => {
             let unit = if state.settings.use_tabs() {
@@ -12960,6 +12985,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 kind: PromptKind::WrapEnvironment,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Action::InsertLineBreak => {
             // Rispetta il fine riga del documento, come Invio nell'editor:
@@ -13344,6 +13370,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 kind: PromptKind::PlayMacroN,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Action::ToolsMacroSave => save_macro(state),
         Action::ToolsMacroLoad => load_macro(state),
@@ -13372,12 +13399,14 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 input: "#308CC6".to_string(),
             });
             state.set_editor_keyboard(false);
+            return operation::focus(COLOR_INPUT);
         }
         Action::ToolsRegexTester => {
             let pattern = state.find_query.clone();
             let report = regex_tester_report(state, &pattern);
             state.regex_tester = Some(RegexTesterState { pattern, report });
             state.set_editor_keyboard(false);
+            return operation::focus(REGEX_TESTER_INPUT);
         }
         Action::ToolsNumberConverter => {
             let initial = current_text_or_selection(state).0.trim().to_string();
@@ -13388,6 +13417,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 kind: PromptKind::NumberConverter,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Action::ToolsColumnStats => {
             let (sample, selected) = current_text_or_selection(state);
@@ -13403,6 +13433,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 kind: PromptKind::LoremIpsum,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Action::ToolsTextConverter => {
             state.chooser = Some(Chooser {
@@ -13821,6 +13852,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 kind: PromptKind::FindOpenDocuments,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Action::GotoMatch => goto_matching(state),
         Action::TogglePlainTextMode => {
@@ -14014,6 +14046,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 kind: PromptKind::IndentWidth,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Action::ToggleSpellCheck => {
             let enabled = state.settings.toggle_spell_check();
@@ -14127,6 +14160,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 kind: PromptKind::WritingGoal,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Action::ToggleTask => {
             let changed = {
@@ -14183,6 +14217,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 kind: PromptKind::PageSetup,
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
         }
         Action::Print => {
             let name = active_name(state);
@@ -14446,6 +14481,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             });
             state.set_editor_keyboard(false);
             state.status = "Rinomina simbolo: inserisci il nuovo nome".to_string();
+            return operation::focus(PROMPT_INPUT);
         }
         Action::LspFormat => return start_lsp_format(state),
         Action::Plugin(plugin, command) => return update(state, Msg::RunPlugin(plugin, command)),
@@ -16403,6 +16439,7 @@ fn color_picker_overlay(state: &State) -> Element<'_, Msg> {
             settings_divider(c),
             row![
                 text_input("Colore (#RGB, nome CSS, rgb(…))", &picker.input)
+                    .id(COLOR_INPUT)
                     .on_input(Msg::ColorInput)
                     .padding(Padding::from([6.0, 10.0]))
                     .width(Length::Fill),
@@ -16467,6 +16504,7 @@ fn regex_tester_overlay(state: &State) -> Element<'_, Msg> {
                 .size(12)
                 .color(c.text_dim),
             text_input("Espressione regolare", &tester.pattern)
+                .id(REGEX_TESTER_INPUT)
                 .on_input(Msg::RegexTesterInput)
                 .padding(Padding::from([6.0, 10.0])),
             scrollable(text(tester.report.clone()).size(12).color(c.text))
@@ -16497,12 +16535,18 @@ fn ai_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
     let field = |label: &'static str, value: &str, index: u8| {
+        let id = match index {
+            0 => AI_ENDPOINT_INPUT,
+            1 => AI_MODEL_INPUT,
+            _ => AI_KEY_INPUT,
+        };
         row![
             text(label)
                 .size(13)
                 .color(c.text)
                 .width(Length::Fixed(150.0)),
             text_input("", value)
+                .id(id)
                 .on_input(move |input| Msg::AiInput(index, input))
                 .padding(Padding::from([6.0, 10.0]))
                 .width(Length::Fill),
@@ -16524,6 +16568,7 @@ fn ai_overlay(state: &State) -> Element<'_, Msg> {
             &state.ai_key_draft,
         )
         .secure(true)
+        .id(AI_KEY_INPUT)
         .on_input(|input| Msg::AiInput(2, input))
         .padding(Padding::from([6.0, 10.0]))
         .width(Length::Fill),
@@ -16572,12 +16617,19 @@ fn languagetool_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
     let field = |label: &'static str, value: &str, index: u8| {
+        let id = match index {
+            0 => LT_ENDPOINT_INPUT,
+            1 => LT_COMMAND_INPUT,
+            2 => LT_LANGUAGE_INPUT,
+            _ => LT_MAX_INPUT,
+        };
         row![
             text(label)
                 .size(13)
                 .color(c.text)
                 .width(Length::Fixed(150.0)),
             text_input("", value)
+                .id(id)
                 .on_input(move |input| Msg::LtInput(index, input))
                 .padding(Padding::from([6.0, 10.0]))
                 .width(Length::Fill),
@@ -16660,6 +16712,7 @@ fn formatter_overlay(state: &State) -> Element<'_, Msg> {
                     .color(c.text)
                     .width(Length::Fixed(95.0)),
                 text_input("", command)
+                    .id(iced::widget::Id::from(format!("oxi-fmt-{index}")))
                     .on_input(move |value| Msg::FmtInput(index as u8, value))
                     .padding(Padding::from([5.0, 8.0]))
                     .width(Length::Fill),

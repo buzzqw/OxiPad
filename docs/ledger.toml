@@ -26,9 +26,9 @@ source = ["docs/adr/0009-buffer-rust.md", "crates/oxi-desktop/src/main.rs"]
 crate = "oxi-editor"
 state = "done"
 requirements = ["P2", "P3", "P4"]
-tests = ["crates/oxi-editor/src/tests.rs", "crates/oxi-editor/src/highlight.rs"]
+tests = ["crates/oxi-editor/src/tests.rs", "crates/oxi-editor/src/highlight.rs", "crates/oxi-editor/src/view.rs"]
 divergences = ["DIV-018"]
-notes = "Widget canvas editabile: cursore/selezione byte, tastiera, click/drag, scroll, undo/redo. Usa oxi-text (mmap per i file grandi) e sostituisce text_editor/oxi-editor-view in OxiPad. Apertura/salvataggio con encoding preservato via oxi-encoding. Highlight delle sole righe visibili (LaTeX con stato, 11 lingue di codice): 8 test differenziali, p99 0,15 ms/frame su OBSSv2."
+notes = "Widget canvas editabile: cursore/selezione byte, tastiera, click/drag, scroll, undo/redo. Usa oxi-text (mmap per i file grandi) e sostituisce text_editor/oxi-editor-view in OxiPad. Apertura/salvataggio con encoding preservato via oxi-encoding. Highlight delle sole righe visibili (LaTeX con stato, 11 lingue di codice): 8 test differenziali, p99 0,15 ms/frame su OBSSv2. IME per il canvas via wrapper delegante EditorWidget (ADR-0014): commit mappato su Message::Key, preedit in passthrough all'overlay winit, focus iniziale in tutti i dialoghi con campi di testo; 9 test puri su caret_rect/ime_for/apply_ime."
 
 [[feature]]
 id = "ui.highlight"
