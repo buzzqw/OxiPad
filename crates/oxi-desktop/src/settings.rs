@@ -1026,6 +1026,17 @@ impl AppSettings {
             .collect()
     }
 
+    /// Preset Function List disabilitati (`function_list/disabled_presets`, CSV).
+    pub fn disabled_presets(&self) -> std::collections::HashSet<String> {
+        self.file
+            .get_str("function_list/disabled_presets")
+            .unwrap_or_default()
+            .split(',')
+            .map(|kind| kind.trim().to_string())
+            .filter(|kind| !kind.is_empty())
+            .collect()
+    }
+
     /// Alterna la visibilità di un tipo nella Function List.
     pub fn toggle_hidden_kind(&mut self, kind: &str) -> bool {
         let mut kinds = self.hidden_kinds();

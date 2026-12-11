@@ -50,6 +50,7 @@ use settings::AppSettings;
 mod completion;
 mod completion_data;
 mod css_colors;
+mod function_presets;
 mod gitview;
 mod i18n;
 mod icons;
@@ -2940,6 +2941,49 @@ impl State {
         )
     }
 
+    /// Simboli dell'outline per un file non-LaTeX, dai preset
+    /// Function List (utente in `config/function_list/`, inclusi
+    /// come fallback). Lista vuota se nessun preset copre il file.
+    fn preset_outline_items(&self, tab: TabId) -> Vec<OutlineItem> {
+        let Some(path) = self
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|entry| entry.id == tab)
+            .and_then(|entry| entry.path.clone())
+        else {
+            return Vec::new();
+        };
+        let Some(editor) = self.documents.get(&tab) else {
+            return Vec::new();
+        };
+        let extension = path
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or_default();
+        let presets = function_presets::all_presets(&paths::config_dir().join("function_list"));
+        let Some(preset) = function_presets::preset_for_extension(
+            &presets,
+            extension,
+            &self.settings.disabled_presets(),
+        ) else {
+            return Vec::new();
+        };
+        let hidden = self.settings.hidden_kinds();
+        function_presets::preset_symbols(editor.text(), preset)
+            .into_iter()
+            .filter(|symbol| !hidden.get(&symbol.kind).copied().unwrap_or(false))
+            .map(|symbol| OutlineItem {
+                level: symbol.level,
+                kind: symbol.kind,
+                name: symbol.name,
+                line: symbol.line as u64,
+                file: path.clone(),
+            })
+            .collect()
+    }
+
     fn refresh_outline(&mut self) {
         let Some(tab) = self.active() else { return };
         let revision = {
@@ -2959,12 +3003,15 @@ impl State {
         oxi_editor::bench::outline_refreshed();
         let Some((path, text, files)) = self.active_latex_sources() else {
             self.project_includes.clear();
+            // File non-LaTeX: simboli via preset Function List
+            // per-linguaggio (inclusi + utente in config/function_list).
+            let items = self.preset_outline_items(tab);
             self.outline_cache.insert(
                 tab,
                 OutlineCache {
                     revision,
                     filter_sig,
-                    items: Vec::new(),
+                    items,
                 },
             );
             return;
@@ -16140,6 +16187,7 @@ fn function_list_filter_sig(settings: &AppSettings) -> u64 {
         .map(|(kind, _)| kind.clone())
         .collect();
     kinds.extend(settings.latex_hidden_kinds());
+    kinds.extend(settings.disabled_presets());
     kinds.sort();
     kinds.dedup();
     let mut hasher = DefaultHasher::new();

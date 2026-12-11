@@ -112,9 +112,13 @@
       Rust, Apache-2.0) look classic (etichette SVG, niente
       foreignObject invisibile a resvg) renderizzato nella preview
       Markdown con cache per sorgente.
+- [x] Per-language Function List presets: JSON loader compatible
+      with upstream `config/function_list/*.json` (user dir wins),
+      bundled authored presets (python/rust/markdown/bash/c_cpp/
+      javascript/go), `function_list/disabled_presets` honored;
+      symbols feed the outline for non-LaTeX files.
 - [ ] Vim engine behind `editor/vim_mode_enabled`; editor tiling
-      drag&drop behind `view/tiling_*`; per-language Function List
-      presets.
+      drag&drop behind `view/tiling_*`.
 
 ### 4. Preview leftovers
 

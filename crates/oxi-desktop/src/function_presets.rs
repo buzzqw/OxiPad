@@ -1,0 +1,218 @@
+//! Preset Function List per-linguaggio: pattern regex per riga che
+//! estraggono simboli (funzioni, classi, titoli) per l'outline.
+//!
+//! Schema JSON compatibile con NotePadPQ (`config/function_list/*.json`
+//! nel repo upstream): i file dell'utente in
+//! `$OXIPAD_HOME/config/function_list/` (o `~/.config/oxipad/...`) sono
+//! caricati e vincono su quelli inclusi a parità di `language`.
+//! I preset inclusi in `assets/function_list/` sono scritti per OxiPad.
+
+use std::path::Path;
+
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FlPattern {
+    pub regex: String,
+    pub kind: String,
+    #[serde(default = "default_name_group")]
+    pub name_group: usize,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub level: usize,
+}
+
+fn default_name_group() -> usize {
+    1
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FlPreset {
+    pub language: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default)]
+    pub lexer_names: Vec<String>,
+    #[serde(default)]
+    pub hierarchical: bool,
+    #[serde(default)]
+    pub patterns: Vec<FlPattern>,
+}
+
+/// Simbolo estratto da un preset: nome già decorato con l'icona.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetSymbol {
+    pub name: String,
+    pub kind: String,
+    /// Riga 0-based.
+    pub line: usize,
+    /// Livello 1-based per l'indentazione dell'outline.
+    pub level: u8,
+}
+
+const BUNDLED: &[&str] = &[
+    include_str!("../../../assets/function_list/python.json"),
+    include_str!("../../../assets/function_list/rust.json"),
+    include_str!("../../../assets/function_list/markdown.json"),
+    include_str!("../../../assets/function_list/bash.json"),
+    include_str!("../../../assets/function_list/c_cpp.json"),
+    include_str!("../../../assets/function_list/javascript.json"),
+    include_str!("../../../assets/function_list/go.json"),
+];
+
+/// Preset inclusi nel binario (JSON validi per costruzione: un
+/// fallimento di parse qui è un bug, si degrada a lista vuota).
+#[must_use]
+pub fn bundled_presets() -> Vec<FlPreset> {
+    BUNDLED
+        .iter()
+        .filter_map(|text| serde_json::from_str(text).ok())
+        .collect()
+}
+
+/// Preset utente da una directory `*.json` (quelli non parsabili sono
+/// ignorati: un preset rotto non deve bloccare l'outline).
+#[must_use]
+pub fn load_preset_dir(dir: &Path) -> Vec<FlPreset> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+    files.sort();
+    files
+        .iter()
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .filter_map(|path| {
+            let text = std::fs::read_to_string(path).ok()?;
+            serde_json::from_str(&text).ok()
+        })
+        .collect()
+}
+
+/// Tutti i preset applicabili: quelli utente vincono per `language`.
+#[must_use]
+pub fn all_presets(user_dir: &Path) -> Vec<FlPreset> {
+    let mut presets = load_preset_dir(user_dir);
+    let user_languages: std::collections::HashSet<String> = presets
+        .iter()
+        .map(|preset| preset.language.clone())
+        .collect();
+    presets.extend(
+        bundled_presets()
+            .into_iter()
+            .filter(|preset| !user_languages.contains(preset.language.as_str())),
+    );
+    presets
+}
+
+/// Preset per estensione file (case-insensitive), se non disabilitato.
+#[must_use]
+pub fn preset_for_extension<'a>(
+    presets: &'a [FlPreset],
+    extension: &str,
+    disabled: &std::collections::HashSet<String>,
+) -> Option<&'a FlPreset> {
+    let extension = extension.to_ascii_lowercase();
+    presets
+        .iter()
+        .filter(|preset| !disabled.contains(&preset.language))
+        .find(|preset| {
+            preset
+                .extensions
+                .iter()
+                .any(|ext| ext.eq_ignore_ascii_case(&extension))
+        })
+}
+
+/// Estrae i simboli del testo con i pattern del preset, riga per
+/// riga (come upstream): ordinati per (riga, ordine del pattern).
+#[must_use]
+pub fn preset_symbols(text: &str, preset: &FlPreset) -> Vec<PresetSymbol> {
+    let compiled: Vec<Option<fancy_regex::Regex>> = preset
+        .patterns
+        .iter()
+        .map(|pattern| fancy_regex::Regex::new(&pattern.regex).ok())
+        .collect();
+    let mut symbols = Vec::new();
+    for (line_index, line) in text.lines().enumerate() {
+        for (pattern, regex) in preset.patterns.iter().zip(compiled.iter()) {
+            let Some(regex) = regex else { continue };
+            let Ok(Some(captures)) = regex.captures(line) else {
+                continue;
+            };
+            let Some(name_match) = captures.get(pattern.name_group) else {
+                continue;
+            };
+            let name = name_match.as_str().trim();
+            if name.is_empty() {
+                continue;
+            }
+            let display = if pattern.icon.is_empty() {
+                name.to_string()
+            } else {
+                format!("{} {name}", pattern.icon)
+            };
+            symbols.push(PresetSymbol {
+                name: display,
+                kind: pattern.kind.clone(),
+                line: line_index,
+                level: (pattern.level.saturating_add(1)).min(9) as u8,
+            });
+        }
+    }
+    symbols
+}
+
+/// Firma dei preset per la cache outline: linguaggi caricati +
+/// lista disabilitati (un preset utente nuovo invalida la cache).
+#[must_use]
+pub fn presets_signature(
+    presets: &[FlPreset],
+    disabled: &std::collections::HashSet<String>,
+) -> String {
+    let mut parts: Vec<&str> = presets
+        .iter()
+        .map(|preset| preset.language.as_str())
+        .collect();
+    parts.sort_unstable();
+    let mut disabled: Vec<&str> = disabled.iter().map(String::as_str).collect();
+    disabled.sort_unstable();
+    format!("{}|{:?}", parts.join(","), disabled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_presets_parse_and_extract() {
+        let presets = bundled_presets();
+        assert!(presets.len() >= 6, "preset inclusi: {}", presets.len());
+        let no_disabled = std::collections::HashSet::new();
+        let python = preset_for_extension(&presets, "py", &no_disabled).expect("preset python");
+        let symbols = preset_symbols(
+            "def foo():\n    pass\nclass Bar:\n    def m(self):\n",
+            python,
+        );
+        assert_eq!(symbols.len(), 3);
+        assert_eq!(symbols[0].kind, "function");
+        assert_eq!(symbols[0].line, 0);
+
+        let md = preset_for_extension(&presets, "md", &no_disabled).expect("preset markdown");
+        let symbols = preset_symbols("# Titolo\ntesto\n### Sotto\n", md);
+        assert_eq!(symbols.len(), 2);
+        assert_eq!(symbols[0].level, 1);
+        assert_eq!(symbols[1].level, 3);
+    }
+
+    #[test]
+    fn disabled_preset_is_skipped() {
+        let presets = bundled_presets();
+        let disabled: std::collections::HashSet<String> =
+            ["python".to_string()].into_iter().collect();
+        assert!(preset_for_extension(&presets, "py", &disabled).is_none());
+    }
+}

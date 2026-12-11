@@ -1,0 +1,14 @@
+{
+  "language": "rust",
+  "display_name": "Rust",
+  "extensions": ["rs"],
+  "lexer_names": ["rust"],
+  "hierarchical": false,
+  "patterns": [
+    { "regex": "^\\s*(?:pub\\s+)?(?:const\\s+)?(?:async\\s+)?fn\\s+(\\w+)", "kind": "function", "name_group": 1, "icon": "ƒ", "level": 0 },
+    { "regex": "^\\s*(?:pub\\s+)?struct\\s+(\\w+)", "kind": "struct", "name_group": 1, "icon": "▸", "level": 0 },
+    { "regex": "^\\s*(?:pub\\s+)?enum\\s+(\\w+)", "kind": "enum", "name_group": 1, "icon": "≡", "level": 0 },
+    { "regex": "^\\s*(?:pub\\s+)?trait\\s+(\\w+)", "kind": "trait", "name_group": 1, "icon": "◇", "level": 0 },
+    { "regex": "^\\s*impl(?:<[^>]*>)?\\s+(\\w+)", "kind": "impl", "name_group": 1, "icon": "◆", "level": 0 }
+  ]
+}

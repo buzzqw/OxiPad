@@ -1,0 +1,13 @@
+{
+  "language": "c/c++",
+  "display_name": "C / C++",
+  "extensions": ["c", "h", "cpp", "cc", "cxx", "hpp", "hxx"],
+  "lexer_names": ["c/c++", "c"],
+  "hierarchical": false,
+  "patterns": [
+    { "regex": "^\\s*(?:class|struct)\\s+(\\w+)", "kind": "class/struct", "name_group": 1, "icon": "▸", "level": 0 },
+    { "regex": "^\\s*namespace\\s+(\\w+)", "kind": "namespace", "name_group": 1, "icon": "▦", "level": 0 },
+    { "regex": "^\\s*enum\\s+(?:class\\s+)?(\\w+)", "kind": "enum", "name_group": 1, "icon": "≡", "level": 0 },
+    { "regex": "^\\s*#define\\s+(\\w+)\\(", "kind": "macro", "name_group": 1, "icon": "#", "level": 0 }
+  ]
+}

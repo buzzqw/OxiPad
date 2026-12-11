@@ -1,0 +1,13 @@
+{
+  "language": "javascript",
+  "display_name": "JavaScript / TypeScript",
+  "extensions": ["js", "jsx", "ts", "tsx", "mjs", "cjs"],
+  "lexer_names": ["javascript", "typescript"],
+  "hierarchical": false,
+  "patterns": [
+    { "regex": "^\\s*(?:export\\s+)?(?:async\\s+)?function\\s+(\\w+)\\s*\\(", "kind": "function", "name_group": 1, "icon": "ƒ", "level": 0 },
+    { "regex": "^\\s*(?:export\\s+)?class\\s+(\\w+)", "kind": "class", "name_group": 1, "icon": "▸", "level": 0 },
+    { "regex": "^\\s*(?:export\\s+)?(?:const|let|var)\\s+(\\w+)\\s*=\\s*(?:async\\s*)?\\([^)]*\\)\\s*=>", "kind": "function", "name_group": 1, "icon": "ƒ", "level": 0 },
+    { "regex": "^\\s*(?:export\\s+)?interface\\s+(\\w+)", "kind": "interface", "name_group": 1, "icon": "◇", "level": 0 }
+  ]
+}

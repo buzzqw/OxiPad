@@ -1,0 +1,15 @@
+{
+  "language": "markdown",
+  "display_name": "Markdown",
+  "extensions": ["md", "markdown"],
+  "lexer_names": ["markdown"],
+  "hierarchical": true,
+  "patterns": [
+    { "regex": "^#\\s+(.+)$", "kind": "heading1", "name_group": 1, "icon": "#", "level": 0 },
+    { "regex": "^##\\s+(.+)$", "kind": "heading2", "name_group": 1, "icon": "##", "level": 1 },
+    { "regex": "^###\\s+(.+)$", "kind": "heading3", "name_group": 1, "icon": "###", "level": 2 },
+    { "regex": "^####\\s+(.+)$", "kind": "heading4", "name_group": 1, "icon": "####", "level": 3 },
+    { "regex": "^#####\\s+(.+)$", "kind": "heading5", "name_group": 1, "icon": "#####", "level": 4 },
+    { "regex": "^######\\s+(.+)$", "kind": "heading6", "name_group": 1, "icon": "######", "level": 5 }
+  ]
+}

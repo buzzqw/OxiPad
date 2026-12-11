@@ -1,0 +1,11 @@
+{
+  "language": "python",
+  "display_name": "Python",
+  "extensions": ["py", "pyw"],
+  "lexer_names": ["python"],
+  "hierarchical": false,
+  "patterns": [
+    { "regex": "^\\s*(?:async\\s+)?def\\s+(\\w+)\\s*\\(", "kind": "function", "name_group": 1, "icon": "ƒ", "level": 0 },
+    { "regex": "^\\s*class\\s+(\\w+)", "kind": "class", "name_group": 1, "icon": "▸", "level": 0 }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "language": "go",
+  "display_name": "Go",
+  "extensions": ["go"],
+  "lexer_names": ["go"],
+  "hierarchical": false,
+  "patterns": [
+    { "regex": "^func\\s+(?:\\([^)]*\\)\\s+)?(\\w+)\\s*\\(", "kind": "function", "name_group": 1, "icon": "ƒ", "level": 0 },
+    { "regex": "^type\\s+(\\w+)\\s+(?:struct|interface)", "kind": "type", "name_group": 1, "icon": "▸", "level": 0 }
+  ]
+}

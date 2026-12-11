@@ -4002,6 +4002,7 @@ name = "oxi-desktop"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "fancy-regex 0.14.0",
  "futures",
  "iced",
  "iced_runtime",
