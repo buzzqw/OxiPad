@@ -212,6 +212,18 @@ struct OutlineDrag {
     name: String,
 }
 
+/// Dialog di modifica visiva di una tabella esistente.
+/// `selected` è (riga dati, colonna) per le operazioni ±riga/colonna.
+#[derive(Debug, Clone)]
+struct TableDialogState {
+    tab: TabId,
+    revision: u64,
+    model: latex_tools::TableModel,
+    start: usize,
+    end: usize,
+    selected: (usize, usize),
+}
+
 #[derive(Debug, Clone)]
 struct OutlineCache {
     revision: u64,
@@ -289,16 +301,20 @@ impl GotoTarget {
     }
 }
 
+/// Pagine renderizzate nel task: (indice, handle, crop effettivo, link).
 type PdfRender = Result<
     (
-        Vec<image::Handle>,
+        Vec<(
+            usize,
+            image::Handle,
+            (f32, f32, f32, f32),
+            Vec<oxi_pdf::PdfLink>,
+        )>,
         (u64, u64, u64),
         usize,
         usize,
         f32,
         (f32, f32),
-        Vec<Vec<oxi_pdf::PdfLink>>,
-        Vec<(f32, f32, f32, f32)>,
     ),
     String,
 >;
@@ -308,8 +324,9 @@ struct PdfPreview {
     page: usize,
     pages: usize,
     zoom: f32,
-    /// Pagina corrente in singolo, tutte le pagine in continuo.
-    handles: Vec<image::Handle>,
+    /// Slot per pagina (None = non ancora renderizzata, rendering
+    /// pigro a finestra come `ensure_pixmap` upstream).
+    handles: Vec<Option<image::Handle>>,
     /// Dimensioni pagina in punti PDF (per fit e marker SyncTeX).
     page_size: (f32, f32),
     /// Ultimo hit SyncTeX avanti: (pagina 0-based, x pt, y pt).
@@ -553,6 +570,16 @@ enum Msg {
     OutlineDragStart(usize),
     /// Il puntatore è entrato nella riga outline `usize` durante un drag.
     OutlineDragHover(usize),
+    TableDialogClose,
+    TableDialogApply,
+    /// (riga nel modello, colonna, nuovo testo cella)
+    TableCellInput(usize, usize, String),
+    TableSpecInput(String),
+    TableAlign(usize, u8),
+    TableRowInsert,
+    TableRowDelete,
+    TableColInsert,
+    TableColDelete,
     BuildStart,
     BuildDone(Result<ProcessOutput, String>),
     /// Copia diagnostici + output di compilazione negli appunti
@@ -615,6 +642,9 @@ enum Msg {
     TerminalCtrl(char),
     PdfRendered(TabId, PdfRender),
     PdfPage(i32),
+    /// Prima pagina visibile nello scroll continuo (richiede le
+    /// pagine della finestra attorno ad essa).
+    PdfVisiblePage(usize),
     PdfZoom(f32),
     PdfFitWidth,
     PdfFitPage,
@@ -1141,6 +1171,7 @@ struct State {
     expanded_dirs: HashSet<PathBuf>,
     outline_cache: HashMap<TabId, OutlineCache>,
     outline_drag: Option<OutlineDrag>,
+    table_dialog: Option<TableDialogState>,
     project_includes: HashSet<PathBuf>,
     markdown_cache: HashMap<TabId, MarkdownCache>,
     spreadsheet_cache: HashMap<TabId, (u64, Table)>,
@@ -2090,6 +2121,7 @@ impl State {
             expanded_dirs: HashSet::new(),
             outline_cache: HashMap::new(),
             outline_drag: None,
+            table_dialog: None,
             project_includes: HashSet::new(),
             markdown_cache: HashMap::new(),
             spreadsheet_cache: HashMap::new(),
@@ -6011,6 +6043,13 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 if let Some(task) = dispatch_shortcut(state, &key, modifiers) {
                     return task;
                 }
+                if state.table_dialog.is_some()
+                    && matches!(key, keyboard::Key::Named(Named::Escape))
+                {
+                    state.table_dialog = None;
+                    state.set_editor_keyboard(true);
+                    return Task::none();
+                }
                 if state.outline_drag.is_some()
                     && matches!(key, keyboard::Key::Named(Named::Escape))
                 {
@@ -7334,6 +7373,74 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::ProjectOpen(path) => {
             state.open_project_file(path);
         }
+        Msg::TableDialogClose => {
+            state.table_dialog = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::TableDialogApply => return apply_table_dialog(state),
+        Msg::TableCellInput(row, col, value) => {
+            if let Some(dlg) = &mut state.table_dialog
+                && let Some(latex_tools::TableRow::Data { cells, .. }) = dlg.model.rows.get_mut(row)
+            {
+                if col >= cells.len() {
+                    cells.resize(col + 1, String::new());
+                }
+                cells[col] = value;
+                let data_index = dlg
+                    .model
+                    .data_row_indices()
+                    .iter()
+                    .position(|&r| r == row)
+                    .unwrap_or(0);
+                dlg.selected = (data_index, col);
+            }
+        }
+        Msg::TableSpecInput(value) => {
+            if let Some(dlg) = &mut state.table_dialog {
+                dlg.model.spec = value;
+            }
+        }
+        Msg::TableAlign(col, align) => {
+            if let Some(dlg) = &mut state.table_dialog
+                && !dlg.model.set_alignment(col, align)
+            {
+                state.status =
+                    "Allineamento non applicabile: colonna non semplice (p{}, X, modificatori)"
+                        .to_string();
+            }
+        }
+        Msg::TableRowInsert => {
+            if let Some(dlg) = &mut state.table_dialog {
+                let row = dlg.selected.0;
+                dlg.model.insert_row(row);
+            }
+        }
+        Msg::TableRowDelete => {
+            if let Some(dlg) = &mut state.table_dialog {
+                let row = dlg.selected.0;
+                if dlg.model.delete_row(row) {
+                    let count = dlg.model.data_row_indices().len();
+                    dlg.selected.0 = dlg.selected.0.min(count.saturating_sub(1));
+                }
+            }
+        }
+        Msg::TableColInsert => {
+            if let Some(dlg) = &mut state.table_dialog {
+                let col = dlg.selected.1;
+                if dlg.model.insert_column(col + 1) {
+                    dlg.selected.1 = col + 1;
+                }
+            }
+        }
+        Msg::TableColDelete => {
+            if let Some(dlg) = &mut state.table_dialog {
+                let col = dlg.selected.1;
+                if dlg.model.delete_column(col) {
+                    let cols = dlg.model.col_count();
+                    dlg.selected.1 = dlg.selected.1.min(cols.saturating_sub(1));
+                }
+            }
+        }
         Msg::OutlineDragStart(index) => {
             if let Some(tab) = state.active()
                 && let Some(item) = state
@@ -7480,33 +7587,65 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::PdfRendered(tab, result) => match result {
-            Ok((handles, stamp, page, pages, zoom, page_size, links, crops)) => {
-                let old_marker = state
-                    .pdf_previews
-                    .get(&tab)
-                    .and_then(|preview| preview.sync_marker)
-                    .filter(|(marker_page, _, _)| *marker_page == page);
-                state.pdf_previews.insert(
-                    tab,
-                    PdfPreview {
+            Ok((rendered, stamp, page, pages, zoom, page_size)) => {
+                let crop_requested = if state.settings.preview_crop_enabled() {
+                    state.settings.preview_crop_margins()
+                } else {
+                    (0.0, 0.0, 0.0, 0.0)
+                };
+                let continuous = state.settings.preview_continuous();
+                let mut preview = match state.pdf_previews.get(&tab) {
+                    Some(p)
+                        if p.stamp == stamp
+                            && p.zoom == zoom
+                            && p.crop_requested == crop_requested
+                            && p.continuous == continuous
+                            && p.pages == pages =>
+                    {
+                        state.pdf_previews.remove(&tab).expect("preview presente")
+                    }
+                    _ => PdfPreview {
                         stamp,
                         page,
                         pages,
                         zoom,
-                        handles,
+                        handles: vec![None; pages],
                         page_size,
-                        sync_marker: old_marker,
-                        continuous: state.settings.preview_continuous(),
-                        crop: crops.first().copied().unwrap_or((0.0, 0.0, 0.0, 0.0)),
-                        crop_requested: if state.settings.preview_crop_enabled() {
-                            state.settings.preview_crop_margins()
-                        } else {
-                            (0.0, 0.0, 0.0, 0.0)
-                        },
-                        crops,
-                        links,
+                        sync_marker: None,
+                        continuous,
+                        crop: (0.0, 0.0, 0.0, 0.0),
+                        crop_requested,
+                        crops: vec![(0.0, 0.0, 0.0, 0.0); pages],
+                        links: vec![Vec::new(); pages],
                     },
-                );
+                };
+                preview.stamp = stamp;
+                preview.page = page;
+                preview.pages = pages;
+                preview.zoom = zoom;
+                preview.page_size = page_size;
+                preview.continuous = continuous;
+                preview.crop_requested = crop_requested;
+                for (index, handle, crop, links) in rendered {
+                    if index < pages {
+                        preview.handles[index] = Some(handle);
+                        preview.crops[index] = crop;
+                        preview.links[index] = links;
+                    }
+                }
+                // Come upstream (`release_pixmap` fuori viewport):
+                // oltre +/-8 pagine dall'ancora gli handle si buttano.
+                for index in 0..pages {
+                    if index.abs_diff(page) > 8 {
+                        preview.handles[index] = None;
+                    }
+                }
+                preview.crop = preview
+                    .crops
+                    .get(page)
+                    .copied()
+                    .unwrap_or((0.0, 0.0, 0.0, 0.0));
+                state.pdf_previews.insert(tab, preview);
                 state.pdf_views.insert(tab, (page, zoom));
                 state.status = format!("Anteprima PDF: pagina {} di {pages}", page + 1);
             }
@@ -7523,6 +7662,27 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 page + delta as usize
             };
             state.pdf_views.insert(tab, (page, zoom));
+            return request_pdf_preview(state);
+        }
+        Msg::PdfVisiblePage(first) => {
+            let Some(tab) = state.active() else {
+                return Task::none();
+            };
+            if !state.settings.preview_continuous() {
+                return Task::none();
+            }
+            let (current, zoom) = state.pdf_views.get(&tab).copied().unwrap_or((0, 1.5));
+            let first = state
+                .pdf_previews
+                .get(&tab)
+                .map_or(first, |preview| first.min(preview.pages.saturating_sub(1)));
+            if first == current {
+                return Task::none();
+            }
+            state.pdf_views.insert(tab, (first, zoom));
+            if let Some(preview) = state.pdf_previews.get_mut(&tab) {
+                preview.page = first;
+            }
             return request_pdf_preview(state);
         }
         Msg::PdfClick(page, x, y) => return sync_tex_click(state, page, x, y),
@@ -8709,6 +8869,21 @@ fn preview_panel_height(state: &State) -> f32 {
     }
 }
 
+/// Finestra di pagine da tenere renderizzate attorno all'ancora:
+fn pdf_window_indices(page: usize, continuous: bool, pages: usize) -> Vec<usize> {
+    if pages == 0 {
+        return Vec::new();
+    }
+    let page = page.min(pages - 1);
+    if continuous {
+        let lo = page.saturating_sub(2);
+        let hi = (page + 2).min(pages - 1);
+        (lo..=hi).collect()
+    } else {
+        vec![page]
+    }
+}
+
 fn request_pdf_preview(state: &mut State) -> Task<Msg> {
     let Some(tab) = state.active() else {
         return Task::none();
@@ -8727,71 +8902,79 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
     let continuous = state.settings.preview_continuous();
     let crop_enabled = state.settings.preview_crop_enabled();
     let show_links_flag = state.settings.preview_links_highlight();
-    let crop = if state.settings.preview_crop_enabled() {
+    let crop = if crop_enabled {
         state.settings.preview_crop_margins()
     } else {
         (0.0, 0.0, 0.0, 0.0)
     };
-    if state.pdf_previews.get(&tab).is_some_and(|preview| {
-        preview.stamp == stamp
-            && preview.page == wanted_page
-            && preview.zoom == zoom
-            && preview.continuous == continuous
-            && preview.crop_requested == crop
-    }) {
-        return Task::none();
+    // Cache valida: renderizzare solo gli slot mancanti della finestra.
+    let (have, known_pages) = match state.pdf_previews.get(&tab) {
+        Some(preview)
+            if preview.stamp == stamp
+                && preview.zoom == zoom
+                && preview.continuous == continuous
+                && preview.crop_requested == crop =>
+        {
+            (
+                preview
+                    .handles
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, slot)| slot.is_some().then_some(index))
+                    .collect::<Vec<usize>>(),
+                Some(preview.pages),
+            )
+        }
+        _ => (Vec::new(), None),
+    };
+    if let Some(pages) = known_pages {
+        let window = pdf_window_indices(wanted_page, continuous, pages);
+        if window.iter().all(|index| have.contains(index)) {
+            return Task::none();
+        }
     }
     state.status = "Rendering anteprima PDF...".to_string();
     Task::perform(
         async move {
             let bytes = fs::read(&pdf).map_err(|error| error.to_string())?;
-            let pages = oxi_pdf::page_count(&bytes).map_err(|error| error.to_string())?;
-            let page = wanted_page.min(pages.saturating_sub(1));
-            let page_size =
-                oxi_pdf::page_dimensions(bytes.clone(), page).map_err(|e| e.to_string())?;
-            let show_links = show_links_flag;
-            let effective_crop = |bytes: &[u8], index: usize| -> (f32, f32, f32, f32) {
-                if crop != (0.0, 0.0, 0.0, 0.0) {
+            // Una sola apertura: niente re-parse per pagina.
+            let doc = oxi_pdf::PdfDocument::open(bytes).map_err(|e| e.to_string())?;
+            let pages = doc.page_count();
+            if pages == 0 {
+                return Err("il PDF non contiene pagine".to_string());
+            }
+            let page = wanted_page.min(pages - 1);
+            let page_size = doc.page_dimensions(page).map_err(|e| e.to_string())?;
+            let indices: Vec<usize> = pdf_window_indices(page, continuous, pages)
+                .into_iter()
+                .filter(|index| !have.contains(index))
+                .collect();
+            let mut rendered = Vec::with_capacity(indices.len());
+            for index in indices {
+                let eff = if crop != (0.0, 0.0, 0.0, 0.0) {
                     crop
                 } else if crop_enabled {
-                    // Auto-crop upstream: margini zero = ritaglio ai blocchi
-                    // di contenuto (+15 pt), qui via bounding box pixel.
-                    oxi_pdf::autocrop_margins(bytes, index)
+                    doc.autocrop_margins(index)
                         .ok()
                         .flatten()
                         .unwrap_or((0.0, 0.0, 0.0, 0.0))
                 } else {
                     (0.0, 0.0, 0.0, 0.0)
-                }
-            };
-            let render_one = |bytes: Vec<u8>, index: usize, eff: (f32, f32, f32, f32)| {
-                if eff != (0.0, 0.0, 0.0, 0.0) {
-                    oxi_pdf::render_page_png_cropped(bytes, index, zoom, eff)
+                };
+                let png = if eff != (0.0, 0.0, 0.0, 0.0) {
+                    doc.render_page_png_cropped(index, zoom, eff)
                 } else {
-                    oxi_pdf::render_page_png(bytes, index, zoom)
+                    doc.render_page_png(index, zoom)
                 }
-            };
-            let indices: Vec<usize> = if continuous {
-                (0..pages.min(100)).collect()
-            } else {
-                vec![page]
-            };
-            let mut handles = Vec::with_capacity(indices.len());
-            let mut crops = Vec::with_capacity(indices.len());
-            let mut links = Vec::with_capacity(indices.len());
-            for index in &indices {
-                let eff = effective_crop(&bytes, *index);
-                let png =
-                    render_one(bytes.clone(), *index, eff).map_err(|error| error.to_string())?;
-                handles.push(image::Handle::from_bytes(png));
-                crops.push(eff);
-                links.push(if show_links {
-                    oxi_pdf::page_links(&bytes, *index).unwrap_or_default()
+                .map_err(|error| error.to_string())?;
+                let links = if show_links_flag {
+                    doc.page_links(index).unwrap_or_default()
                 } else {
                     Vec::new()
-                });
+                };
+                rendered.push((index, image::Handle::from_bytes(png), eff, links));
             }
-            Ok((handles, stamp, page, pages, zoom, page_size, links, crops))
+            Ok((rendered, stamp, page, pages, zoom, page_size))
         },
         move |result| Msg::PdfRendered(tab, result),
     )
@@ -10175,6 +10358,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.profiles_ui.is_some() {
         root = root.push(profiles_overlay(state));
     }
+    if state.table_dialog.is_some() {
+        root = root.push(table_editor_overlay(state));
+    }
     if state.customize_toolbar_open {
         root = root.push(toolbar_customize_overlay(state));
     }
@@ -10409,6 +10595,248 @@ fn project_view(state: &State) -> Element<'_, Msg> {
     });
     column![header, scrollable(list).height(Length::Fill)]
         .height(Length::Fill)
+        .into()
+}
+
+fn table_cell_id(row: usize, col: usize) -> iced::widget::Id {
+    iced::widget::Id::from(format!("oxi-table-cell-{row}-{col}"))
+}
+
+/// Apre il dialog tabella sulla tabella al cursore (stesso rifiuto
+/// delle operazioni testuali se il cursore non è in una tabella).
+fn open_table_dialog(state: &mut State) -> Task<Msg> {
+    let Some(tab) = state.active() else {
+        return Task::none();
+    };
+    let Some(editor) = state.documents.get(&tab) else {
+        return Task::none();
+    };
+    let cursor = editor.selection().head.0 as usize;
+    let revision = editor.revision();
+    let text = editor.text().to_string();
+    match latex_tools::parse_table_model(&text, cursor) {
+        Ok(parsed) => {
+            let first_data = parsed
+                .model
+                .data_row_indices()
+                .first()
+                .copied()
+                .unwrap_or(0);
+            state.table_dialog = Some(TableDialogState {
+                tab,
+                revision,
+                model: parsed.model,
+                start: parsed.start,
+                end: parsed.end,
+                selected: (0, 0),
+            });
+            state.set_editor_keyboard(false);
+            operation::focus(table_cell_id(first_data, 0))
+        }
+        Err(message) => {
+            state.status = message;
+            Task::none()
+        }
+    }
+}
+
+/// Applica il modello: un solo edit sulla regione originale.
+/// Revisione cambiata (documento toccato altrove) -> abort, dialog aperto.
+fn apply_table_dialog(state: &mut State) -> Task<Msg> {
+    let Some(dlg) = &mut state.table_dialog else {
+        return Task::none();
+    };
+    let cols = dlg.model.col_count();
+    if cols == 0 {
+        state.status = "Specifica colonne vuota: correggila o annulla".to_string();
+        return Task::none();
+    }
+    // Normalizza le celle alla specifica corrente (spec editata a mano).
+    for row in &mut dlg.model.rows {
+        if let latex_tools::TableRow::Data { cells, .. } = row {
+            cells.resize(cols, String::new());
+        }
+    }
+    let generated = latex_tools::generate_table(&dlg.model);
+    let tab = dlg.tab;
+    let revision = dlg.revision;
+    let (start, end) = (dlg.start, dlg.end);
+    let Some(editor) = state.documents.get_mut(&tab) else {
+        state.table_dialog = None;
+        state.set_editor_keyboard(true);
+        return Task::none();
+    };
+    if editor.revision() != revision {
+        state.status = "Documento cambiato dall'apertura del dialog: chiudi e riaprilo".to_string();
+        return Task::none();
+    }
+    if editor.text().get(start..end) == Some(generated.as_str()) {
+        state.table_dialog = None;
+        state.set_editor_keyboard(true);
+        state.status = "Tabella invariata".to_string();
+        return Task::none();
+    }
+    if editor.is_read_only() {
+        state.status = "Documento in sola lettura".to_string();
+        return Task::none();
+    }
+    editor.set_selection(Selection {
+        anchor: ByteOffset(start as u64),
+        head: ByteOffset(end as u64),
+    });
+    if !editor.insert(&generated) {
+        state.status = "Modifica non applicata".to_string();
+        return Task::none();
+    }
+    editor.set_selection(Selection::caret(ByteOffset(start as u64)));
+    editor.ensure_cursor_visible();
+    let stats = (editor.line_count(), editor.buffer().len_bytes());
+    state.doc_stats.insert(tab, stats);
+    state.model.apply(Command::SetModified {
+        tab,
+        modified: true,
+    });
+    state.table_dialog = None;
+    state.set_editor_keyboard(true);
+    state.status = "Tabella aggiornata".to_string();
+    if state.panels.left_open && state.panels.left_tab == 1 {
+        state.refresh_outline();
+    }
+    if state.panels.right_open {
+        state.refresh_markdown();
+    }
+    Task::none()
+}
+
+/// Overlay «Modifica tabella»: griglia di `text_input` per cella.
+/// Righe Rule/Raw in sola lettura, come `spreadsheet_view` ma editabile.
+fn table_editor_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(dlg) = &state.table_dialog else {
+        return Space::new().into();
+    };
+    let model = &dlg.model;
+    let grid_cols = model
+        .col_count()
+        .max(
+            model
+                .rows
+                .iter()
+                .map(|row| match row {
+                    latex_tools::TableRow::Data { cells, .. } => cells.len(),
+                    _ => 0,
+                })
+                .max()
+                .unwrap_or(0),
+        )
+        .max(1);
+    let cell_w = 140.0;
+
+    // Riga allineamenti: l/c/r per colonna (solo token semplici).
+    let mut align_row = row![text("Allineamento").size(12).color(c.text_dim)]
+        .spacing(4)
+        .align_y(iced::Alignment::Center);
+    for col in 0..grid_cols {
+        let mut group = row![].spacing(2);
+        for align in [b'l', b'c', b'r'] {
+            let label = (align as char).to_string();
+            group = group.push(dynamic_button(c, &label, Msg::TableAlign(col, align)));
+        }
+        align_row = align_row.push(group.width(Length::Fixed(cell_w)));
+    }
+
+    let mut grid = column![align_row].spacing(4);
+    let mut data_index = 0usize;
+    for (row_index, row) in model.rows.iter().enumerate() {
+        match row {
+            latex_tools::TableRow::Rule(line) | latex_tools::TableRow::Raw(line) => {
+                grid = grid.push(text(line.clone()).size(11).color(c.text_dim));
+            }
+            latex_tools::TableRow::Data { cells, .. } => {
+                let this_data = data_index;
+                data_index += 1;
+                let mut cells_row = row![].spacing(4);
+                for col in 0..grid_cols {
+                    let value = cells.get(col).cloned().unwrap_or_default();
+                    let selected = dlg.selected == (this_data, col);
+                    cells_row = cells_row.push(
+                        container(
+                            text_input("", &value)
+                                .id(table_cell_id(row_index, col))
+                                .on_input(move |input| Msg::TableCellInput(row_index, col, input))
+                                .padding(Padding::from([4.0, 6.0])),
+                        )
+                        .width(Length::Fixed(cell_w))
+                        .style(move |_| container::Style {
+                            background: selected.then_some(Background::Color(c.panel_alt)),
+                            border: Border {
+                                color: if selected {
+                                    c.border
+                                } else {
+                                    Color::TRANSPARENT
+                                },
+                                width: 1.0,
+                                radius: 4.0.into(),
+                            },
+                            ..Default::default()
+                        }),
+                    );
+                }
+                grid = grid.push(cells_row);
+            }
+        }
+    }
+
+    let panel = container(
+        column![
+            row![
+                text(format!("Modifica tabella ({})", model.env))
+                    .size(16)
+                    .color(c.text),
+                Space::new().width(Length::Fill),
+                setting_button("✕", Msg::TableDialogClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            row![
+                text("Specifica").size(12).color(c.text_dim),
+                text_input("", &model.spec)
+                    .id("oxi-table-spec")
+                    .on_input(Msg::TableSpecInput)
+                    .padding(Padding::from([4.0, 8.0]))
+                    .width(Length::Fill),
+                text(format!("{} colonne · {} righe", grid_cols, data_index))
+                    .size(11)
+                    .color(c.text_dim),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            scrollable(grid).height(Length::Fill).width(Length::Fill),
+            row![
+                setting_button("＋ Riga", Msg::TableRowInsert),
+                setting_button("− Riga", Msg::TableRowDelete),
+                setting_button("＋ Colonna", Msg::TableColInsert),
+                setting_button("− Colonna", Msg::TableColDelete),
+                Space::new().width(Length::Fill),
+                setting_button("Annulla", Msg::TableDialogClose),
+                setting_button("Applica", Msg::TableDialogApply),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(12)
+        .height(Length::Fill),
+    )
+    .width(Length::Fixed(820.0))
+    .height(Length::FillPortion(1))
+    .padding(Padding::from(24))
+    .style(move |_| overlay_style(c, dark));
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
         .into()
 }
 
@@ -11255,7 +11683,7 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                 if !state.settings.preview_links_highlight() {
                     return Vec::new();
                 }
-                let slot = if preview.continuous { index } else { 0 };
+                let slot = index;
                 let Some(page_links) = preview.links.get(slot) else {
                     return Vec::new();
                 };
@@ -11279,37 +11707,58 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                     })
                     .collect()
             };
-            let body: Element<'_, Msg> = if preview.continuous && preview.handles.len() > 1 {
+            let body: Element<'_, Msg> = if preview.continuous && preview.pages > 1 {
                 let display_w = (preview_panel_width(state) - 16.0).max(120.0);
                 let page_h = (display_w * preview.page_size.1.max(1.0)
                     / preview.page_size.0.max(1.0))
                 .max(80.0);
+                let total_pages = preview.pages;
                 let mut pages = column![].spacing(8).padding(Padding::from(8));
-                for (index, handle) in preview.handles.iter().enumerate() {
-                    let img = image(handle.clone())
-                        .content_fit(iced::ContentFit::Contain)
-                        .width(Length::Fill)
-                        .height(Length::Fixed(page_h));
-                    let overlay = Canvas::new(PdfClickProgram {
-                        page: index,
-                        marker: marker_for(index),
-                        links: link_hits(index),
-                    })
-                    .width(Length::Fill)
-                    .height(Length::Fixed(page_h));
-                    pages = pages.push(stack![img, overlay].height(Length::Fixed(page_h)));
+                for (index, slot) in preview.handles.iter().enumerate() {
+                    match slot {
+                        Some(handle) => {
+                            let img = image(handle.clone())
+                                .content_fit(iced::ContentFit::Contain)
+                                .width(Length::Fill)
+                                .height(Length::Fixed(page_h));
+                            let overlay = Canvas::new(PdfClickProgram {
+                                page: index,
+                                marker: marker_for(index),
+                                links: link_hits(index),
+                            })
+                            .width(Length::Fill)
+                            .height(Length::Fixed(page_h));
+                            pages = pages.push(stack![img, overlay].height(Length::Fixed(page_h)));
+                        }
+                        None => {
+                            // Slot non ancora renderizzato: scatola
+                            // delle stesse dimensioni (geometria stabile).
+                            pages = pages.push(
+                                container(text("…").size(14).color(c.text_dim))
+                                    .width(Length::Fill)
+                                    .height(Length::Fixed(page_h))
+                                    .align_x(iced::Alignment::Center)
+                                    .align_y(iced::Alignment::Center)
+                                    .style(move |_| container::Style {
+                                        background: Some(Background::Color(c.panel_alt)),
+                                        ..Default::default()
+                                    }),
+                            );
+                        }
+                    }
                 }
                 scrollable(pages)
+                    .on_scroll(move |viewport| {
+                        let offset = viewport.absolute_offset().y;
+                        let first = ((offset - 8.0).max(0.0) / (page_h + 8.0)).floor() as usize;
+                        Msg::PdfVisiblePage(first.min(total_pages.saturating_sub(1)))
+                    })
                     .height(Length::Fill)
                     .width(Length::Fill)
                     .into()
             } else {
                 let page = preview.page;
-                match preview
-                    .handles
-                    .get(page)
-                    .or_else(|| preview.handles.first())
-                {
+                match preview.handles.get(page).and_then(|slot| slot.as_ref()) {
                     Some(handle) => {
                         let img = image(handle.clone())
                             .content_fit(iced::ContentFit::Contain)
@@ -11329,7 +11778,7 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                         .width(Length::Fill)
                         .into()
                     }
-                    None => text("Rendering non disponibile").size(12).into(),
+                    None => text("Rendering pagina...").size(12).into(),
                 }
             };
             return column![controls, body].height(Length::Fill).into();
@@ -13467,6 +13916,9 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             });
         }
         Action::Table(op) => {
+            if op == latex_tools::TableOp::Dialog {
+                return open_table_dialog(state);
+            }
             let mut error = None;
             let mut applied = false;
             state.edit_with(|text, sel| match latex_tools::table_edit(text, sel.1, op) {

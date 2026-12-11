@@ -93,8 +93,10 @@
       remaining phase (design in session notes).
 - [ ] Math preview (reduced phase 1: explicit command + image
       overlay; needs a rendering backend, none installed here).
-- [ ] Visual tabular editor dialog (text ops exist; round-trip
-      TableModel first).
+- [x] Visual tabular editor dialog: `TableModel` parse/generate
+      round-trip in latex_tools (Rule/Raw verbatim, \multicolumn
+      rejected to text ops) + grid overlay dialog applying as one
+      undo step. Wizard-style creation from an empty grid remains.
 - [ ] Vim engine behind `editor/vim_mode_enabled`; editor tiling
       drag&drop behind `view/tiling_*`; Mermaid renderer behind
       `preview/mermaid`; per-language Function List presets.

@@ -42,11 +42,7 @@ pub fn page_count(bytes: &[u8]) -> Result<usize, PdfError> {
 
 /// Dimensioni della pagina in punti PDF (0-based).
 pub fn page_dimensions(bytes: Vec<u8>, page_index: usize) -> Result<(f32, f32), PdfError> {
-    let pdf = Pdf::new(bytes).map_err(|error| PdfError::Parse(format!("{error:?}")))?;
-    let Some(page) = pdf.pages().get(page_index) else {
-        return Err(PdfError::Empty);
-    };
-    Ok(page.render_dimensions())
+    PdfDocument::open_render_only(bytes)?.page_dimensions(page_index)
 }
 
 /// Rasterizza la prima pagina in PNG.
@@ -66,64 +62,157 @@ pub fn render_page_png_cropped(
     scale: f32,
     crop: (f32, f32, f32, f32),
 ) -> Result<Vec<u8>, PdfError> {
-    let (top, bottom, left, right) = crop;
-    if top <= 0.0 && bottom <= 0.0 && left <= 0.0 && right <= 0.0 {
-        return render_page_png(bytes, page_index, scale);
-    }
-    let (page_w, page_h) = page_dimensions(bytes.clone(), page_index)?;
-    let png = render_page_png(bytes, page_index, scale)?;
-    let img = image::load_from_memory(&png).map_err(|error| PdfError::Render(error.to_string()))?;
-    let (image_w, image_h) = (img.width(), img.height());
-    let x0 = (left / page_w.max(1.0) * image_w as f32)
-        .round()
-        .clamp(0.0, image_w as f32) as u32;
-    let y0 = (top / page_h.max(1.0) * image_h as f32)
-        .round()
-        .clamp(0.0, image_h as f32) as u32;
-    let x1 = (image_w as f32 - right / page_w.max(1.0) * image_w as f32)
-        .round()
-        .clamp(x0 as f32 + 1.0, image_w as f32) as u32;
-    let y1 = (image_h as f32 - bottom / page_h.max(1.0) * image_h as f32)
-        .round()
-        .clamp(y0 as f32 + 1.0, image_h as f32) as u32;
-    if x1 <= x0 || y1 <= y0 {
-        return Err(PdfError::Empty);
-    }
-    let cropped = image::imageops::crop_imm(&img, x0, y0, x1 - x0, y1 - y0).to_image();
-    let mut out = Vec::new();
-    cropped
-        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-        .map_err(|error| PdfError::Render(error.to_string()))?;
-    Ok(out)
+    PdfDocument::open_render_only(bytes)?.render_page_png_cropped(page_index, scale, crop)
 }
 
 pub fn render_page_png(bytes: Vec<u8>, page_index: usize, scale: f32) -> Result<Vec<u8>, PdfError> {
-    let pdf = Pdf::new(bytes).map_err(|error| PdfError::Parse(format!("{error:?}")))?;
-    let Some(page) = pdf.pages().get(page_index) else {
-        return Err(PdfError::Empty);
-    };
-    let (width, height) = page.render_dimensions();
-    let requested = scale.max(0.1);
-    let limit = requested
-        .min(MAX_SIDE / width.max(1.0))
-        .min(MAX_SIDE / height.max(1.0));
-    let scale = requested.min(limit).max(0.1);
+    PdfDocument::open_render_only(bytes)?.render_page_png(page_index, scale)
+}
 
-    let cache = RenderCache::new();
-    let pixmap = render(
-        page,
-        &cache,
-        &InterpreterSettings::default(),
-        &RenderSettings::default(),
-        &PixmapSettings {
-            x_scale: scale,
-            y_scale: scale,
-            bg_color: WHITE,
-        },
-    );
-    pixmap
-        .into_png()
-        .map_err(|error| PdfError::Render(format!("{error:?}")))
+/// Sessione di rendering su un PDF già parsato: evita di riparsare
+/// l'intero documento (e ricopiare i byte) a ogni pagina, che su
+/// file grandi (decine di MB, centinaia di pagine) dominava il
+/// tempo di anteprima.
+pub struct PdfDocument {
+    pdf: Pdf,
+    links_doc: Option<lopdf::Document>,
+}
+
+impl PdfDocument {
+    /// Apre il documento una volta (hayro per il render, lopdf per
+    /// i link; se lopdf non riesce, i link sono semplicemente vuoti).
+    pub fn open(bytes: Vec<u8>) -> Result<Self, PdfError> {
+        let links_doc = lopdf::Document::load_mem(&bytes).ok();
+        Self::from_parts(bytes, links_doc)
+    }
+
+    fn open_render_only(bytes: Vec<u8>) -> Result<Self, PdfError> {
+        Self::from_parts(bytes, None)
+    }
+
+    fn from_parts(bytes: Vec<u8>, links_doc: Option<lopdf::Document>) -> Result<Self, PdfError> {
+        let pdf = Pdf::new(bytes).map_err(|error| PdfError::Parse(format!("{error:?}")))?;
+        Ok(Self { pdf, links_doc })
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.pdf.pages().len()
+    }
+
+    /// Dimensioni della pagina in punti PDF (0-based).
+    pub fn page_dimensions(&self, page_index: usize) -> Result<(f32, f32), PdfError> {
+        let Some(page) = self.pdf.pages().get(page_index) else {
+            return Err(PdfError::Empty);
+        };
+        Ok(page.render_dimensions())
+    }
+
+    /// Rasterizza una pagina (0-based) in PNG; la scala è limitata
+    /// come in [`render_page_png`].
+    pub fn render_page_png(&self, page_index: usize, scale: f32) -> Result<Vec<u8>, PdfError> {
+        let Some(page) = self.pdf.pages().get(page_index) else {
+            return Err(PdfError::Empty);
+        };
+        let (width, height) = page.render_dimensions();
+        let requested = scale.max(0.1);
+        let limit = requested
+            .min(MAX_SIDE / width.max(1.0))
+            .min(MAX_SIDE / height.max(1.0));
+        let scale = requested.min(limit).max(0.1);
+        // Cache locale per chiamata: il suo lifetime è invariante su
+        // quello dei dati della pagina in `self.pdf`.
+        let cache = RenderCache::new();
+        let pixmap = render(
+            page,
+            &cache,
+            &InterpreterSettings::default(),
+            &RenderSettings::default(),
+            &PixmapSettings {
+                x_scale: scale,
+                y_scale: scale,
+                bg_color: WHITE,
+            },
+        );
+        pixmap
+            .into_png()
+            .map_err(|error| PdfError::Render(format!("{error:?}")))
+    }
+
+    /// Come [`PdfDocument::render_page_png`], con ritaglio margini
+    /// (punti PDF: alto, basso, sinistra, destra) sul render.
+    pub fn render_page_png_cropped(
+        &self,
+        page_index: usize,
+        scale: f32,
+        crop: (f32, f32, f32, f32),
+    ) -> Result<Vec<u8>, PdfError> {
+        let (top, bottom, left, right) = crop;
+        if top <= 0.0 && bottom <= 0.0 && left <= 0.0 && right <= 0.0 {
+            return self.render_page_png(page_index, scale);
+        }
+        let (page_w, page_h) = self.page_dimensions(page_index)?;
+        let png = self.render_page_png(page_index, scale)?;
+        let img =
+            image::load_from_memory(&png).map_err(|error| PdfError::Render(error.to_string()))?;
+        let (image_w, image_h) = (img.width(), img.height());
+        let x0 = (left / page_w.max(1.0) * image_w as f32)
+            .round()
+            .clamp(0.0, image_w as f32) as u32;
+        let y0 = (top / page_h.max(1.0) * image_h as f32)
+            .round()
+            .clamp(0.0, image_h as f32) as u32;
+        let x1 = (image_w as f32 - right / page_w.max(1.0) * image_w as f32)
+            .round()
+            .clamp(x0 as f32 + 1.0, image_w as f32) as u32;
+        let y1 = (image_h as f32 - bottom / page_h.max(1.0) * image_h as f32)
+            .round()
+            .clamp(y0 as f32 + 1.0, image_h as f32) as u32;
+        if x1 <= x0 || y1 <= y0 {
+            return Err(PdfError::Empty);
+        }
+        let cropped = image::imageops::crop_imm(&img, x0, y0, x1 - x0, y1 - y0).to_image();
+        let mut out = Vec::new();
+        cropped
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .map_err(|error| PdfError::Render(error.to_string()))?;
+        Ok(out)
+    }
+
+    /// Link cliccabili della pagina (0-based); vuoti se il documento
+    /// lopdf non è disponibile.
+    pub fn page_links(&self, page_index: usize) -> Result<Vec<PdfLink>, PdfError> {
+        match &self.links_doc {
+            Some(doc) => page_links_in_doc(doc, page_index),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Margini di auto-crop della pagina (vedi [`autocrop_margins`]).
+    pub fn autocrop_margins(
+        &self,
+        page_index: usize,
+    ) -> Result<Option<(f32, f32, f32, f32)>, PdfError> {
+        let (page_w, page_h) = self.page_dimensions(page_index)?;
+        let png = self.render_page_png(page_index, 1.0)?;
+        let Some((x0, y0, x1, y1)) = content_bounds_png(&png) else {
+            return Ok(None);
+        };
+        let img =
+            image::load_from_memory(&png).map_err(|error| PdfError::Render(error.to_string()))?;
+        let (image_w, image_h) = (img.width() as f32, img.height() as f32);
+        let scale_x = page_w / image_w.max(1.0);
+        let scale_y = page_h / image_h.max(1.0);
+        let padding = 15.0f32;
+        let left = (x0 as f32 * scale_x - padding).max(0.0).min(page_w);
+        let top = (y0 as f32 * scale_y - padding).max(0.0).min(page_h);
+        let right = (page_w - x1 as f32 * scale_x - padding)
+            .max(0.0)
+            .min(page_w);
+        let bottom = (page_h - y1 as f32 * scale_y - padding)
+            .max(0.0)
+            .min(page_h);
+        Ok(Some((top, bottom, left, right)))
+    }
 }
 
 /// True se i byte iniziano con la firma PDF.
@@ -504,6 +593,10 @@ fn resolve_dest(
 pub fn page_links(bytes: &[u8], page_index: usize) -> Result<Vec<PdfLink>, PdfError> {
     let doc =
         lopdf::Document::load_from(bytes).map_err(|error| PdfError::Parse(format!("{error:?}")))?;
+    page_links_in_doc(&doc, page_index)
+}
+
+fn page_links_in_doc(doc: &lopdf::Document, page_index: usize) -> Result<Vec<PdfLink>, PdfError> {
     let pages_map = doc.get_pages();
     let mut page_ids: Vec<lopdf::ObjectId> = pages_map.values().copied().collect();
     page_ids.sort_by_key(|id| {
@@ -595,23 +688,5 @@ pub fn autocrop_margins(
     bytes: &[u8],
     page_index: usize,
 ) -> Result<Option<(f32, f32, f32, f32)>, PdfError> {
-    let (page_w, page_h) = page_dimensions(bytes.to_vec(), page_index)?;
-    let png = render_page_png(bytes.to_vec(), page_index, 1.0)?;
-    let Some((x0, y0, x1, y1)) = content_bounds_png(&png) else {
-        return Ok(None);
-    };
-    let img = image::load_from_memory(&png).map_err(|error| PdfError::Render(error.to_string()))?;
-    let (image_w, image_h) = (img.width() as f32, img.height() as f32);
-    let scale_x = page_w / image_w.max(1.0);
-    let scale_y = page_h / image_h.max(1.0);
-    let padding = 15.0f32;
-    let left = (x0 as f32 * scale_x - padding).max(0.0).min(page_w);
-    let top = (y0 as f32 * scale_y - padding).max(0.0).min(page_h);
-    let right = (page_w - x1 as f32 * scale_x - padding)
-        .max(0.0)
-        .min(page_w);
-    let bottom = (page_h - y1 as f32 * scale_y - padding)
-        .max(0.0)
-        .min(page_h);
-    Ok(Some((top, bottom, left, right)))
+    PdfDocument::open_render_only(bytes.to_vec())?.autocrop_margins(page_index)
 }

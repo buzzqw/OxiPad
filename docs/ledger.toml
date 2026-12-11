@@ -459,7 +459,7 @@ state = "done"
 requirements = ["P7"]
 tests = ["crates/oxi-pdf/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
 divergences = []
-notes = "Markdown renderizzato col widget nativo iced (pulldown-cmark, nessuna WebView), cache per revisione. PDF: oxi-pdf rasterizza la prima pagina con hayro (puro Rust, CPU), cache per tab e invalidazione su mtime; test con PDF minimale e pagina reale verificata."
+notes = "Markdown renderizzato col widget nativo iced (pulldown-cmark, nessuna WebView), cache per revisione. PDF: oxi-pdf rasterizza con hayro (puro Rust, CPU) tramite sessione PdfDocument (parse unico per documento, niente re-parse/clone per pagina); anteprima pigra a finestra (+/-2 pagine, evizione oltre +/-8, slot mancanti come scatole della stessa geometria) con cache per tab e invalidazione su mtime — prima pagina di un PDF da 576 pagine in <2s (verifica Xvfb 2026-12-11); test con PDF minimale e pagina reale verificata."
 
 [[feature]]
 id = "ui.synctex"

@@ -33,6 +33,8 @@ const TBLR_ENVS: &[&str] = &["tblr", "longtblr", "talltblr"];
 /// Operazione richiesta dal menu «Modifica tabelle».
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableOp {
+    /// Apre il dialog di modifica visiva (gestito dal desktop, non da `table_edit`).
+    Dialog,
     RowAbove,
     RowBelow,
     ColumnLeft,
@@ -45,6 +47,7 @@ impl TableOp {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
+            Self::Dialog => "Modifica tabella (dialog)…",
             Self::RowAbove => "Inserisci riga sopra",
             Self::RowBelow => "Inserisci riga sotto",
             Self::ColumnLeft => "Inserisci colonna sinistra",
@@ -475,6 +478,9 @@ pub fn table_edit(text: &str, cursor: usize, op: TableOp) -> Result<TableEdit, S
     let local_cursor = info.cursor_line - info.begin_line;
 
     match op {
+        TableOp::Dialog => {
+            return Err("Usa il dialog Modifica tabella".to_string());
+        }
         TableOp::RowAbove | TableOp::RowBelow => {
             let target = if is_data_row(&body[local_cursor]) {
                 local_cursor
@@ -555,6 +561,294 @@ pub fn table_edit(text: &str, cursor: usize, op: TableOp) -> Result<TableEdit, S
         text: replacement,
         selection: (start, start),
     })
+}
+
+/// Righe del corpo di una tabella per il dialog di modifica visiva.
+/// Le righe `Rule`/`Raw` viaggiano verbatim (round-trip), solo le
+/// `Data` sono editabili in griglia.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TableRow {
+    /// Riga regola (`\hline`, `\toprule`, `\cline{..}`, ...).
+    Rule(String),
+    /// Riga dati su una singola riga fisica: indentazione originale
+    /// e celle con trim esterno (`\multicolumn` esclusa dal parse).
+    Data { indent: String, cells: Vec<String> },
+    /// Riga non-dati (commenti, vuote, continuazioni di riga,
+    /// suffissi esotici dopo `\\`): verbatim, non editabile.
+    Raw(String),
+}
+
+/// Modello di una tabella esistente per il dialog di modifica.
+/// `generate_table(parse(x))` è idempotente sul whitespace
+/// normalizzato e identico a `x` per tabelle in forma canonica.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableModel {
+    pub env: String,
+    /// Specifica colonne (contenuto tra graffe, o valore `colspec=` per tblr).
+    pub spec: String,
+    /// Intervallo della specifica dentro `begin_line` (byte).
+    pub spec_start: usize,
+    pub spec_end: usize,
+    pub begin_line: String,
+    pub end_line: String,
+    pub newline: String,
+    pub trailing_newline: bool,
+    pub rows: Vec<TableRow>,
+}
+
+/// Limiti del dialog (oltre: rifiuto con messaggio, come `spreadsheet_view`).
+pub const TABLE_DIALOG_MAX_ROWS: usize = 200;
+pub const TABLE_DIALOG_MAX_COLS: usize = 32;
+
+impl TableModel {
+    #[must_use]
+    pub fn col_count(&self) -> usize {
+        column_token_starts(&self.spec).len()
+    }
+
+    /// Indici in `rows` delle righe dati, in ordine.
+    #[must_use]
+    pub fn data_row_indices(&self) -> Vec<usize> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| matches!(row, TableRow::Data { .. }).then_some(index))
+            .collect()
+    }
+
+    fn default_indent(&self) -> String {
+        self.rows
+            .iter()
+            .find_map(|row| match row {
+                TableRow::Data { indent, .. } => Some(indent.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// Inserisce una riga dati vuota dopo la riga dati `data_index`.
+    pub fn insert_row(&mut self, data_index: usize) -> bool {
+        let indices = self.data_row_indices();
+        if indices.len() >= TABLE_DIALOG_MAX_ROWS || data_index >= indices.len() {
+            return false;
+        }
+        let indent = self.default_indent();
+        let cols = self.col_count();
+        self.rows.insert(
+            indices[data_index] + 1,
+            TableRow::Data {
+                indent,
+                cells: vec![String::new(); cols],
+            },
+        );
+        true
+    }
+
+    /// Elimina la riga dati `data_index` (ne resta almeno una).
+    pub fn delete_row(&mut self, data_index: usize) -> bool {
+        let indices = self.data_row_indices();
+        if indices.len() <= 1 || data_index >= indices.len() {
+            return false;
+        }
+        self.rows.remove(indices[data_index]);
+        true
+    }
+
+    /// Inserisce una colonna vuota in posizione `col` (spec `c`).
+    /// Rifiutato per spec con ripetizione `*{n}{...}` in v1.
+    pub fn insert_column(&mut self, col: usize) -> bool {
+        if self.spec.contains('*')
+            || self.col_count() >= TABLE_DIALOG_MAX_COLS
+            || col > self.col_count()
+        {
+            return false;
+        }
+        self.spec = insert_column(&self.spec, col);
+        self.mutate_data_cells(|cells| {
+            while cells.len() < col {
+                cells.push(String::new());
+            }
+            cells.insert(col, String::new());
+        });
+        true
+    }
+
+    /// Elimina la colonna `col` (spec e celle; resta almeno una colonna).
+    pub fn delete_column(&mut self, col: usize) -> bool {
+        if self.spec.contains('*') || self.col_count() <= 1 || col >= self.col_count() {
+            return false;
+        }
+        self.spec = remove_column(&self.spec, col);
+        self.mutate_data_cells(|cells| {
+            if col < cells.len() {
+                cells.remove(col);
+            }
+        });
+        true
+    }
+
+    fn mutate_data_cells(&mut self, mut op: impl FnMut(&mut Vec<String>)) {
+        for row in &mut self.rows {
+            if let TableRow::Data { cells, .. } = row {
+                op(cells);
+            }
+        }
+    }
+
+    /// Imposta l'allineamento `l`/`c`/`r` della colonna `col`, solo per
+    /// token semplici (niente `p{..}`, `X[..]`, `>{..}p{..}`): altrove
+    /// la spec resta intatta e il dialog disabilita la scelta.
+    pub fn set_alignment(&mut self, col: usize, align: u8) -> bool {
+        if !matches!(align, b'l' | b'c' | b'r') {
+            return false;
+        }
+        let starts = column_token_starts(&self.spec);
+        let Some(&at) = starts.get(col) else {
+            return false;
+        };
+        if column_token_end(&self.spec, at) != at + 1
+            || !matches!(self.spec.as_bytes()[at], b'l' | b'c' | b'r')
+        {
+            return false;
+        }
+        self.spec
+            .replace_range(at..at + 1, &(align as char).to_string());
+        true
+    }
+}
+
+/// Tabella parsata attorno al cursore, pronta per il dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedTable {
+    pub info: TableInfo,
+    pub model: TableModel,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Parsa la tabella al cursore in un [`TableModel`] editabile.
+///
+/// Rifiuti con messaggio (mai corruzione silenziosa): nessuna tabella,
+/// `\multicolumn` su una riga dati (restano le operazioni testuali del
+/// menu), righe con più celle della specifica, oltre i limiti dialog.
+pub fn parse_table_model(text: &str, cursor: usize) -> Result<ParsedTable, String> {
+    let info = detect_table(text, cursor)
+        .ok_or_else(|| "Posiziona il cursore all'interno di una tabella".to_string())?;
+    if info.col_count == 0 || info.col_count > TABLE_DIALOG_MAX_COLS {
+        return Err("Tabella fuori dai limiti del dialog (colonne)".to_string());
+    }
+    let (start, end, body, newline) = table_region(text, &info);
+    let trailing_newline = text[start..end].ends_with('\n');
+
+    let mut rows: Vec<TableRow> = Vec::new();
+    let mut data_rows = 0usize;
+    let mut index = 1usize;
+    while index + 1 < body.len() {
+        let line = &body[index];
+        if is_rule(line) {
+            rows.push(TableRow::Rule(line.clone()));
+            index += 1;
+            continue;
+        }
+        if !is_data_row(line) {
+            rows.push(TableRow::Raw(line.clone()));
+            index += 1;
+            continue;
+        }
+        // Grappolo di righe dati consecutive: se una riga senza `\\`
+        // è seguita da un'altra riga dati è una continuation su più
+        // righe fisiche -> verbatim Raw, non editabile.
+        let mut cluster_end = index;
+        while cluster_end + 1 < body.len() && is_data_row(&body[cluster_end + 1]) {
+            cluster_end += 1;
+        }
+        // Continuation: una riga del grappolo senza terminatore prima
+        // dell'ultima riga dati -> riga LaTeX spezzata su piu' righe
+        // fisiche, verbatim Raw per tutto il grappolo.
+        let continuation = (index..cluster_end).any(|at| split_row(&body[at]).1.is_empty());
+        for at in index..=cluster_end {
+            let raw = &body[at];
+            let (content, suffix) = split_row(raw);
+            let suffix_ok = suffix == "\\\\" || suffix.is_empty();
+            if continuation || !suffix_ok {
+                rows.push(TableRow::Raw(raw.clone()));
+                continue;
+            }
+            if content.contains("\\multicolumn") {
+                return Err(
+                    "Tabella con \\multicolumn: usa le operazioni testuali dal menu Modifica tabelle"
+                        .to_string(),
+                );
+            }
+            let mut cells: Vec<String> = split_cells(content)
+                .iter()
+                .map(|cell| cell.trim().to_string())
+                .collect();
+            if cells.len() > info.col_count {
+                return Err(
+                    "Riga con più colonne della specifica: dialog non disponibile".to_string(),
+                );
+            }
+            while cells.len() < info.col_count {
+                cells.push(String::new());
+            }
+            data_rows += 1;
+            if data_rows > TABLE_DIALOG_MAX_ROWS {
+                return Err("Tabella fuori dai limiti del dialog (righe)".to_string());
+            }
+            let indent: String = raw.chars().take_while(|c| c.is_whitespace()).collect();
+            rows.push(TableRow::Data { indent, cells });
+        }
+        index = cluster_end + 1;
+    }
+
+    let model = TableModel {
+        env: info.env.clone(),
+        spec: info.col_spec.clone(),
+        spec_start: info.spec_start,
+        spec_end: info.spec_end,
+        begin_line: body.first().cloned().unwrap_or_default(),
+        end_line: body.last().cloned().unwrap_or_default(),
+        newline,
+        trailing_newline,
+        rows,
+    };
+    Ok(ParsedTable {
+        info,
+        model,
+        start,
+        end,
+    })
+}
+
+/// Rigenera il testo della regione tabella dal modello: righe
+/// `Rule`/`Raw` verbatim, dati come `indent + celle.join(" & ") + " \\\\"`.
+#[must_use]
+pub fn generate_table(model: &TableModel) -> String {
+    let mut out = String::new();
+    out.push_str(&model.begin_line[..model.spec_start]);
+    out.push_str(&model.spec);
+    out.push_str(&model.begin_line[model.spec_end..]);
+    out.push_str(&model.newline);
+    for row in &model.rows {
+        match row {
+            TableRow::Rule(line) | TableRow::Raw(line) => {
+                out.push_str(line);
+                out.push_str(&model.newline);
+            }
+            TableRow::Data { indent, cells } => {
+                out.push_str(indent);
+                out.push_str(&cells.join(" & "));
+                out.push_str(" \\\\");
+                out.push_str(&model.newline);
+            }
+        }
+    }
+    out.push_str(&model.end_line);
+    if model.trailing_newline {
+        out.push_str(&model.newline);
+    }
+    out
 }
 
 fn insert_column(spec: &str, position: usize) -> String {
@@ -1529,6 +1823,78 @@ mod tests {
         assert!(table_edit(TABLE, rule, TableOp::DeleteRow).is_err());
         let one = "\\begin{tabular}{c}\nA \\\\\n\\end{tabular}\n";
         assert!(table_edit(one, cursor_at(one, "A"), TableOp::DeleteColumn).is_err());
+    }
+
+    #[test]
+    fn table_model_round_trip_canonico() {
+        let parsed = parse_table_model(TABLE, cursor_at(TABLE, "C & D")).unwrap();
+        assert_eq!(parsed.model.env, "tabular");
+        assert_eq!(parsed.model.rows.len(), 5);
+        assert_eq!(
+            generate_table(&parsed.model),
+            TABLE,
+            "generate(parse(x)) identico per la forma canonica"
+        );
+        // Idempotenza: riparsare il generato lascia il modello invariato.
+        let again = parse_table_model(&generate_table(&parsed.model), 10).unwrap();
+        assert_eq!(again.model, parsed.model);
+    }
+
+    #[test]
+    fn table_model_round_trip_booktabs_e_tabularx() {
+        let booktabs = "\\begin{tabular}{lcr}\n\\toprule\nA & B & C \\\\\n\\midrule\n1 & 2 & 3 \\\\\n\\bottomrule\n\\end{tabular}\n";
+        let parsed = parse_table_model(booktabs, cursor_at(booktabs, "1 & 2")).unwrap();
+        assert_eq!(generate_table(&parsed.model), booktabs);
+
+        let tabularx = "\\begin{tabularx}{\\textwidth}{p{2cm}X[c]}\na & b \\\\\n\\end{tabularx}\n";
+        let parsed = parse_table_model(tabularx, cursor_at(tabularx, "a & b")).unwrap();
+        assert_eq!(generate_table(&parsed.model), tabularx);
+        assert_eq!(parsed.model.col_count(), 2);
+    }
+
+    #[test]
+    fn table_model_preserva_raw_e_rifiuta_multicolumn() {
+        // Commento, riga vuota e continuation multi-riga restano verbatim.
+        let text = "\\begin{tabular}{cc}\n% intestazione\n\nA & B \\\\\nriga lunga\ncontinuazione \\\\\nC & D \\\\\n\\end{tabular}\n";
+        let parsed = parse_table_model(text, cursor_at(text, "A & B")).unwrap();
+        assert_eq!(generate_table(&parsed.model), text);
+        assert!(matches!(parsed.model.rows[0], TableRow::Raw(_)));
+        assert!(matches!(parsed.model.rows[3], TableRow::Raw(_)));
+
+        let multi = "\\begin{tabular}{ccc}\n\\multicolumn{2}{c}{A} & B \\\\\n\\end{tabular}\n";
+        let err = parse_table_model(multi, cursor_at(multi, "multicolumn")).unwrap_err();
+        assert!(err.contains("multicolumn"), "{err}");
+    }
+
+    #[test]
+    fn table_model_mutazioni_e_allineamenti() {
+        let mut parsed = parse_table_model(TABLE, cursor_at(TABLE, "C & D")).unwrap();
+        // Aggiungi riga dopo la prima dati, colonna a destra, allinea col 0 a centro.
+        assert!(parsed.model.insert_row(0));
+        assert!(parsed.model.insert_column(2));
+        assert!(parsed.model.set_alignment(0, b'c'));
+        let text = generate_table(&parsed.model);
+        assert!(text.contains("\\begin{tabular}{|c|c|c}"), "{text}");
+        assert!(text.contains(r"A & B &  \\"), "{text}");
+        assert_eq!(parsed.model.data_row_indices().len(), 3);
+        // Elimina riga e colonna.
+        assert!(parsed.model.delete_row(1));
+        assert!(parsed.model.delete_column(2));
+        let text = generate_table(&parsed.model);
+        assert!(text.contains("\\begin{tabular}{|c|c|}"), "{text}");
+        // Allineamento su token non semplice (p{..}): rifiuto senza danni.
+        let mut px = parse_table_model(
+            "\\begin{tabularx}{\\textwidth}{p{2cm}X[c]}\na & b \\\\\n\\end{tabularx}\n",
+            30,
+        )
+        .unwrap();
+        assert!(!px.model.set_alignment(0, b'r'));
+        assert!(!px.model.set_alignment(1, b'r'));
+        // Colonna unica non eliminabile.
+        let mut one =
+            parse_table_model("\\begin{tabular}{c}\nA \\\\\n\\end{tabular}\n", 25).unwrap();
+        assert!(!one.model.delete_column(0));
+        assert!(!one.model.delete_row(0));
     }
 
     #[test]

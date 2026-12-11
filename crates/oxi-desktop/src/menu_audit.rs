@@ -1918,6 +1918,12 @@ fn check(
             let info = latex_tools::detect_table(&now, selection(state).0)
                 .ok_or("tabella non più riconosciuta")?;
             match op {
+                latex_tools::TableOp::Dialog => {
+                    ensure!(state.table_dialog.is_some(), "dialog tabella non aperto");
+                    state.table_dialog = None;
+                    state.set_editor_keyboard(true);
+                    return Ok("dialog aperto e chiuso".into());
+                }
                 latex_tools::TableOp::RowAbove => ensure!(
                     now.contains("\\midrule\n &  \\\\\nC & D"),
                     "riga sopra errata: {now:?}"
@@ -4608,7 +4614,7 @@ fn preview_controls_fit_zoom_and_toggles() {
             page: 0,
             pages: 1,
             zoom: 1.5,
-            handles: vec![handle],
+            handles: vec![Some(handle)],
             page_size: (595.0, 842.0),
             sync_marker: None,
             continuous: true,

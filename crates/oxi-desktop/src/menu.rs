@@ -3003,6 +3003,11 @@ fn latex_menu(ctx: &Context) -> Vec<Entry> {
                 Entry::Sep,
                 item("Elimina riga", Action::Table(TableOp::DeleteRow), ""),
                 item("Elimina colonna", Action::Table(TableOp::DeleteColumn), ""),
+                item(
+                    "Modifica tabella (dialog)…",
+                    Action::Table(TableOp::Dialog),
+                    "",
+                ),
             ],
         ),
         Entry::Sep,
