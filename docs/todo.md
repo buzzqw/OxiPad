@@ -122,7 +122,11 @@
       (dd/yy/dw/de/db/d$/d0), x, i/a/A/I/o/O, v, p/P, u; Esc in
       Insert returns to Normal (widget captures it only in Vim
       mode, dialogs keep their Esc). Counts and `:` commands remain.
-- [ ] Editor tiling drag&drop behind `view/tiling_*`.
+- [x] Editor tiling drag&drop behind `view/tiling_enabled`:
+      drag a document tab onto the other panel's tabs to move it,
+      or onto a window edge strip (highlighted while dragging) to
+      open/move into a split on that side; Esc cancels, plain click
+      still activates.
 
 ### 4. Preview leftovers
 

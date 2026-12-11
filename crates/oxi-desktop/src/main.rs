@@ -201,6 +201,23 @@ struct OutlineItem {
     file: PathBuf,
 }
 
+/// Destinazione di un trascinamento tab (tiling).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabDragTarget {
+    Panel(usize),
+    EdgeLeft,
+    EdgeRight,
+    EdgeTop,
+    EdgeBottom,
+}
+
+/// Trascinamento di un tab in corso (tiling drag&drop).
+#[derive(Debug, Clone)]
+struct TabDrag {
+    tab: TabId,
+    target: Option<TabDragTarget>,
+}
+
 /// Trascinamento di una voce dell'outline in corso (fase 1b:
 /// stesso file, documento attivo). `target` è l'indice di riga
 /// attualmente sotto il puntatore; None/sorgente = semplice click.
@@ -577,6 +594,9 @@ enum Msg {
     OutlineGoto(PathBuf, u64),
     /// Press su una riga outline: inizio potenziale drag (la goto
     /// parte al rilascio se non c'è stata destinazione diversa).
+    TabDragStart(TabId),
+    TabDragHoverPanel(usize),
+    TabDragEdge(TabDragTarget),
     OutlineDragStart(usize),
     /// Il puntatore è entrato nella riga outline `usize` durante un drag.
     OutlineDragHover(usize),
@@ -1190,6 +1210,7 @@ struct State {
     expanded_dirs: HashSet<PathBuf>,
     outline_cache: HashMap<TabId, OutlineCache>,
     outline_drag: Option<OutlineDrag>,
+    tab_drag: Option<TabDrag>,
     table_dialog: Option<TableDialogState>,
     math_preview: Option<MathPreviewState>,
     math_cache: HashMap<String, image::Handle>,
@@ -2149,6 +2170,7 @@ impl State {
             expanded_dirs: HashSet::new(),
             outline_cache: HashMap::new(),
             outline_drag: None,
+            tab_drag: None,
             table_dialog: None,
             math_preview: None,
             math_cache: HashMap::new(),
@@ -6261,6 +6283,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 if let Some(task) = dispatch_shortcut(state, &key, modifiers) {
                     return task;
                 }
+                if state.tab_drag.is_some() && matches!(key, keyboard::Key::Named(Named::Escape)) {
+                    state.tab_drag = None;
+                    return Task::none();
+                }
                 if state.math_preview.is_some()
                     && matches!(key, keyboard::Key::Named(Named::Escape))
                 {
@@ -7626,6 +7652,27 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
         }
+        Msg::TabDragStart(tab) => {
+            if let Some(split) = &mut state.split {
+                let panel = state.panel_of.get(&tab).copied().unwrap_or(0);
+                split.active_panel = panel;
+            }
+            let task = update(state, Msg::Tab(tab));
+            if state.settings.tiling_enabled() {
+                state.tab_drag = Some(TabDrag { tab, target: None });
+            }
+            return task;
+        }
+        Msg::TabDragHoverPanel(panel) => {
+            if let Some(drag) = &mut state.tab_drag {
+                drag.target = Some(TabDragTarget::Panel(panel));
+            }
+        }
+        Msg::TabDragEdge(edge) => {
+            if let Some(drag) = &mut state.tab_drag {
+                drag.target = Some(edge);
+            }
+        }
         Msg::OutlineDragStart(index) => {
             if let Some(tab) = state.active()
                 && let Some(item) = state
@@ -8749,6 +8796,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.resizing = None;
             if let Some(drag) = state.outline_drag.take() {
                 return finish_outline_drag(state, drag);
+            }
+            if let Some(drag) = state.tab_drag.take() {
+                return finish_tab_drag(state, drag);
             }
         }
         Msg::WindowResized(size) => state.window_size = (size.width, size.height),
@@ -10537,6 +10587,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.palette_open {
         root = root.push(palette_overlay(state));
     }
+    if state.tab_drag.is_some() && state.split.is_none() {
+        root = root.push(tab_edge_overlay(state));
+    }
     if state.goto_anything_open {
         root = root.push(goto_anything_overlay(state));
     }
@@ -11198,6 +11251,110 @@ fn table_editor_overlay(state: &State) -> Element<'_, Msg> {
         .align_x(iced::alignment::Horizontal::Center)
         .align_y(iced::alignment::Vertical::Center)
         .into()
+}
+
+/// Conclusione di un drag tab al rilascio: verso un pannello sposta
+/// il tab; verso un bordo crea (o riusa) la vista divisa con il tab
+/// trascinato nel pannello di quel lato.
+fn finish_tab_drag(state: &mut State, drag: TabDrag) -> Task<Msg> {
+    match drag.target {
+        None => Task::none(),
+        Some(TabDragTarget::Panel(panel)) => {
+            state.panel_of.insert(drag.tab, panel);
+            state.focus_panel_tab(panel);
+            state.status = format!("Tab spostato nel pannello {}", panel + 1);
+            update(state, Msg::Tab(drag.tab))
+        }
+        Some(edge) => {
+            let (orientation, dragged_panel) = match edge {
+                TabDragTarget::EdgeLeft => (SplitOrientation::SideBySide, 0),
+                TabDragTarget::EdgeRight => (SplitOrientation::SideBySide, 1),
+                TabDragTarget::EdgeTop => (SplitOrientation::TopBottom, 0),
+                TabDragTarget::EdgeBottom => (SplitOrientation::TopBottom, 1),
+                TabDragTarget::Panel(_) => unreachable!(),
+            };
+            if state.split.is_some() {
+                state.panel_of.insert(drag.tab, dragged_panel);
+                state.focus_panel_tab(dragged_panel);
+                state.status = format!("Tab spostato nel pannello {}", dragged_panel + 1);
+                return update(state, Msg::Tab(drag.tab));
+            }
+            let tabs: Vec<TabId> = state
+                .model
+                .snapshot()
+                .tabs
+                .iter()
+                .map(|tab| tab.id)
+                .collect();
+            let Some(&other) = tabs.iter().find(|tab| **tab != drag.tab) else {
+                // Un solo documento: clona come `open_split`.
+                state.open_split(orientation);
+                return Task::none();
+            };
+            for tab in &tabs {
+                state.panel_of.insert(
+                    *tab,
+                    if *tab == drag.tab {
+                        dragged_panel
+                    } else {
+                        1 - dragged_panel
+                    },
+                );
+            }
+            let (first, second) = if dragged_panel == 0 {
+                (drag.tab, other)
+            } else {
+                (other, drag.tab)
+            };
+            let mut split = SplitView::new(orientation, first, second, state.settings.font_size());
+            split.ratio = state.panels.split_ratio.clamp(20, 80);
+            split.sync_zoom = state.settings.split_sync_zoom();
+            split.active_panel = dragged_panel;
+            state.split = Some(split);
+            state.panels.split_open = true;
+            state.panels.split_top_bottom = orientation.top_bottom();
+            state.apply_split_zoom(0);
+            state.apply_split_zoom(1);
+            state.status = "Vista divisa aperta".to_string();
+            update(state, Msg::Tab(drag.tab))
+        }
+    }
+}
+
+/// Strisce ai bordi visibili solo durante un drag tab senza split:
+/// entrare in una striscia imposta la destinazione bordo.
+fn tab_edge_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let target = state.tab_drag.as_ref().and_then(|drag| drag.target);
+    let strip = |edge: TabDragTarget, width: Length, height: Length| {
+        let active = target == Some(edge);
+        mouse_area(
+            container(Space::new().width(width).height(height)).style(move |_| container::Style {
+                background: Some(Background::Color(if active {
+                    Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35)
+                } else {
+                    Color::TRANSPARENT
+                })),
+                ..Default::default()
+            }),
+        )
+        .on_enter(Msg::TabDragEdge(edge))
+        .interaction(iced::mouse::Interaction::ResizingHorizontally)
+    };
+    let _ = c;
+    column![
+        strip(TabDragTarget::EdgeTop, Length::Fill, Length::Fixed(28.0)),
+        row![
+            strip(TabDragTarget::EdgeLeft, Length::Fixed(28.0), Length::Fill),
+            Space::new().width(Length::Fill).height(Length::Fill),
+            strip(TabDragTarget::EdgeRight, Length::Fixed(28.0), Length::Fill),
+        ]
+        .height(Length::Fill),
+        strip(TabDragTarget::EdgeBottom, Length::Fill, Length::Fixed(28.0)),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
 }
 
 /// Byte di inizio della riga `line` (0-based) in `text`.
@@ -12502,7 +12659,10 @@ fn tabs_view(state: &State) -> Element<'_, Msg> {
         let item = doc_tab(c, label, active);
         tabs = tabs.push(
             mouse_area(item)
-                .on_press(Msg::Tab(tab.id))
+                .on_press(Msg::TabDragStart(tab.id))
+                .on_enter(Msg::TabDragHoverPanel(
+                    state.panel_of.get(&tab.id).copied().unwrap_or(0),
+                ))
                 .on_right_press(Msg::TabContextMenu(tab.id)),
         );
         tabs = tabs.push(
@@ -12548,7 +12708,11 @@ fn panel_tabs_view(state: &State, panel: usize) -> Element<'_, Msg> {
             title
         };
         let item = doc_tab(c, label, active);
-        tabs = tabs.push(mouse_area(item).on_press(Msg::PanelTab(panel, tab.id)));
+        tabs = tabs.push(
+            mouse_area(item)
+                .on_press(Msg::TabDragStart(tab.id))
+                .on_enter(Msg::TabDragHoverPanel(panel)),
+        );
         tabs = tabs.push(
             mouse_area(container(text("×").size(13)).padding(Padding::from([4.0, 6.0])))
                 .on_press(Msg::CloseTab(tab.id)),

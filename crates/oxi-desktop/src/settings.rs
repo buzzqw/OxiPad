@@ -203,6 +203,11 @@ impl AppSettings {
 
     /// Sincronizzazione dello zoom tra i pannelli della vista divisa
     /// (`view/split_sync_zoom`, come NotePadPQ).
+    /// Drag&drop dei tab per il tiling (`view/tiling_enabled`).
+    pub fn tiling_enabled(&self) -> bool {
+        self.file.get_bool("view/tiling_enabled").unwrap_or(true)
+    }
+
     pub fn split_sync_zoom(&self) -> bool {
         self.file.get_bool("view/split_sync_zoom").unwrap_or(false)
     }
