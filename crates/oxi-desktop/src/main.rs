@@ -274,6 +274,8 @@ type PdfRender = Result<
         usize,
         f32,
         (f32, f32),
+        Vec<Vec<oxi_pdf::PdfLink>>,
+        Vec<(f32, f32, f32, f32)>,
     ),
     String,
 >;
@@ -291,6 +293,12 @@ struct PdfPreview {
     sync_marker: Option<(usize, f32, f32)>,
     continuous: bool,
     crop: (f32, f32, f32, f32),
+    /// CROP richiesto dalle impostazioni (per il confronto cache).
+    crop_requested: (f32, f32, f32, f32),
+    /// Crop effettivo per pagina renderizzata (auto-crop incluso).
+    crops: Vec<(f32, f32, f32, f32)>,
+    /// Link per pagina renderizzata (allineati a `handles`).
+    links: Vec<Vec<oxi_pdf::PdfLink>>,
 }
 
 #[derive(Debug, Clone)]
@@ -588,6 +596,8 @@ enum Msg {
     PreviewSyncTick(u64),
     ExternalDone(String),
     PdfClick(usize, f32, f32),
+    PdfLinkOpen(Option<String>, Option<usize>),
+    PdfToggleLinks,
     SyncTexForward,
     SyncTexForwardDone(TabId, Result<TexToPdf, String>),
     SyncTexBackward,
@@ -7207,7 +7217,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::PdfRendered(tab, result) => match result {
-            Ok((handles, stamp, page, pages, zoom, page_size)) => {
+            Ok((handles, stamp, page, pages, zoom, page_size, links, crops)) => {
                 let old_marker = state
                     .pdf_previews
                     .get(&tab)
@@ -7224,11 +7234,14 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         page_size,
                         sync_marker: old_marker,
                         continuous: state.settings.preview_continuous(),
-                        crop: if state.settings.preview_crop_enabled() {
+                        crop: crops.first().copied().unwrap_or((0.0, 0.0, 0.0, 0.0)),
+                        crop_requested: if state.settings.preview_crop_enabled() {
                             state.settings.preview_crop_margins()
                         } else {
                             (0.0, 0.0, 0.0, 0.0)
                         },
+                        crops,
+                        links,
                     },
                 );
                 state.pdf_views.insert(tab, (page, zoom));
@@ -7250,6 +7263,29 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             return request_pdf_preview(state);
         }
         Msg::PdfClick(page, x, y) => return sync_tex_click(state, page, x, y),
+        Msg::PdfToggleLinks => {
+            let value = state.settings.toggle_preview_links_highlight();
+            state.status = on_off("Evidenzia link PDF", value);
+            if let Some(tab) = state.active() {
+                state.pdf_previews.remove(&tab);
+            }
+            return request_pdf_preview(state);
+        }
+        Msg::PdfLinkOpen(uri, dest_page) => {
+            if let Some(uri) = uri {
+                state.status = format!("Link: {uri}");
+                open_url(&uri);
+            } else if let Some(dest) = dest_page
+                && let Some(tab) = state.active()
+            {
+                let zoom = state
+                    .pdf_views
+                    .get(&tab)
+                    .map_or(oxi_pdf::DEFAULT_SCALE, |(_, zoom)| *zoom);
+                state.pdf_views.insert(tab, (dest, zoom));
+                return request_pdf_preview(state);
+            }
+        }
         Msg::PdfZoom(delta) => {
             let Some(tab) = state.active() else {
                 return Task::none();
@@ -8419,6 +8455,8 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
         .copied()
         .unwrap_or((0, oxi_pdf::DEFAULT_SCALE));
     let continuous = state.settings.preview_continuous();
+    let crop_enabled = state.settings.preview_crop_enabled();
+    let show_links_flag = state.settings.preview_links_highlight();
     let crop = if state.settings.preview_crop_enabled() {
         state.settings.preview_crop_margins()
     } else {
@@ -8429,7 +8467,7 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
             && preview.page == wanted_page
             && preview.zoom == zoom
             && preview.continuous == continuous
-            && preview.crop == crop
+            && preview.crop_requested == crop
     }) {
         return Task::none();
     }
@@ -8441,27 +8479,49 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
             let page = wanted_page.min(pages.saturating_sub(1));
             let page_size =
                 oxi_pdf::page_dimensions(bytes.clone(), page).map_err(|e| e.to_string())?;
-            let render_one = |bytes: Vec<u8>, index: usize| {
+            let show_links = show_links_flag;
+            let effective_crop = |bytes: &[u8], index: usize| -> (f32, f32, f32, f32) {
                 if crop != (0.0, 0.0, 0.0, 0.0) {
-                    oxi_pdf::render_page_png_cropped(bytes, index, zoom, crop)
+                    crop
+                } else if crop_enabled {
+                    // Auto-crop upstream: margini zero = ritaglio ai blocchi
+                    // di contenuto (+15 pt), qui via bounding box pixel.
+                    oxi_pdf::autocrop_margins(bytes, index)
+                        .ok()
+                        .flatten()
+                        .unwrap_or((0.0, 0.0, 0.0, 0.0))
+                } else {
+                    (0.0, 0.0, 0.0, 0.0)
+                }
+            };
+            let render_one = |bytes: Vec<u8>, index: usize, eff: (f32, f32, f32, f32)| {
+                if eff != (0.0, 0.0, 0.0, 0.0) {
+                    oxi_pdf::render_page_png_cropped(bytes, index, zoom, eff)
                 } else {
                     oxi_pdf::render_page_png(bytes, index, zoom)
                 }
             };
-            let handles = if continuous {
-                let last = pages.min(100);
-                let mut out = Vec::with_capacity(last);
-                for index in 0..last {
-                    let png =
-                        render_one(bytes.clone(), index).map_err(|error| error.to_string())?;
-                    out.push(image::Handle::from_bytes(png));
-                }
-                out
+            let indices: Vec<usize> = if continuous {
+                (0..pages.min(100)).collect()
             } else {
-                let png = render_one(bytes, page).map_err(|error| error.to_string())?;
-                vec![image::Handle::from_bytes(png)]
+                vec![page]
             };
-            Ok((handles, stamp, page, pages, zoom, page_size))
+            let mut handles = Vec::with_capacity(indices.len());
+            let mut crops = Vec::with_capacity(indices.len());
+            let mut links = Vec::with_capacity(indices.len());
+            for index in &indices {
+                let eff = effective_crop(&bytes, *index);
+                let png =
+                    render_one(bytes.clone(), *index, eff).map_err(|error| error.to_string())?;
+                handles.push(image::Handle::from_bytes(png));
+                crops.push(eff);
+                links.push(if show_links {
+                    oxi_pdf::page_links(&bytes, *index).unwrap_or_default()
+                } else {
+                    Vec::new()
+                });
+            }
+            Ok((handles, stamp, page, pages, zoom, page_size, links, crops))
         },
         move |result| Msg::PdfRendered(tab, result),
     )
@@ -10748,6 +10808,12 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                     ),
                     preview_button(
                         c,
+                        "\u{1f517}",
+                        Msg::PdfToggleLinks,
+                        tip("tooltip.preview_links_toggle"),
+                    ),
+                    preview_button(
+                        c,
                         "Esterno ↗",
                         Msg::PdfOpenExternal,
                         tip("tooltip.preview_open_external")
@@ -10781,6 +10847,34 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                     ))
                 })
             };
+            let link_hits = |index: usize| -> Vec<PdfLinkHit> {
+                if !state.settings.preview_links_highlight() {
+                    return Vec::new();
+                }
+                let slot = if preview.continuous { index } else { 0 };
+                let Some(page_links) = preview.links.get(slot) else {
+                    return Vec::new();
+                };
+                let eff = preview.crops.get(slot).copied().unwrap_or(preview.crop);
+                let (top, bottom, left, right) = eff;
+                let (pw, ph) = preview.page_size;
+                let vis_w = (pw - left - right).max(1.0);
+                let vis_h = (ph - top - bottom).max(1.0);
+                page_links
+                    .iter()
+                    .map(|link| {
+                        let [x0, y0, x1, y1] = link.rect;
+                        PdfLinkHit {
+                            x0: ((x0 - left) / vis_w).clamp(0.0, 1.0),
+                            y0: (((ph - top) - y1) / vis_h).clamp(0.0, 1.0),
+                            x1: ((x1 - left) / vis_w).clamp(0.0, 1.0),
+                            y1: (((ph - top) - y0) / vis_h).clamp(0.0, 1.0),
+                            uri: link.uri.clone(),
+                            dest_page: link.dest_page,
+                        }
+                    })
+                    .collect()
+            };
             let body: Element<'_, Msg> = if preview.continuous && preview.handles.len() > 1 {
                 let display_w = (preview_panel_width(state) - 16.0).max(120.0);
                 let page_h = (display_w * preview.page_size.1.max(1.0)
@@ -10795,6 +10889,7 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                     let overlay = Canvas::new(PdfClickProgram {
                         page: index,
                         marker: marker_for(index),
+                        links: link_hits(index),
                     })
                     .width(Length::Fill)
                     .height(Length::Fixed(page_h));
@@ -10818,6 +10913,7 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                         let overlay = Canvas::new(PdfClickProgram {
                             page,
                             marker: marker_for(page),
+                            links: link_hits(page),
                         })
                         .width(Length::Fill)
                         .height(Length::Fill);
@@ -18240,10 +18336,23 @@ fn minimap_view(editor: &Editor, background: Color, line: Color, hover: bool) ->
     .into()
 }
 
+/// Rettangolo di un link in frazioni dell'immagine renderizzata.
+#[derive(Debug, Clone)]
+struct PdfLinkHit {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    uri: Option<String>,
+    dest_page: Option<usize>,
+}
+
 struct PdfClickProgram {
     page: usize,
     /// Marker SyncTeX in frazioni della pagina (x, y in 0..1).
     marker: Option<(f32, f32)>,
+    /// Link cliccabili in frazioni dell'immagine (overlay upstream).
+    links: Vec<PdfLinkHit>,
 }
 
 impl canvas::Program<Msg> for PdfClickProgram {
@@ -18271,6 +18380,16 @@ impl canvas::Program<Msg> for PdfClickProgram {
             } else {
                 0.0
             };
+            if let Some(hit) = self
+                .links
+                .iter()
+                .find(|hit| x >= hit.x0 && x <= hit.x1 && y >= hit.y0 && y <= hit.y1)
+            {
+                return Some(
+                    canvas::Action::publish(Msg::PdfLinkOpen(hit.uri.clone(), hit.dest_page))
+                        .and_capture(),
+                );
+            }
             return Some(canvas::Action::publish(Msg::PdfClick(self.page, x, y)).and_capture());
         }
         None
@@ -18285,6 +18404,28 @@ impl canvas::Program<Msg> for PdfClickProgram {
         _cursor: iced::mouse::Cursor,
     ) -> Vec<Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
+        for hit in &self.links {
+            let top_left = Point::new(hit.x0 * bounds.width, hit.y0 * bounds.height);
+            let size = Size::new(
+                ((hit.x1 - hit.x0) * bounds.width).max(2.0),
+                ((hit.y1 - hit.y0) * bounds.height).max(2.0),
+            );
+            frame.fill_rectangle(
+                top_left,
+                size,
+                Color::from_rgba(30.0 / 255.0, 120.0 / 255.0, 1.0, 0.16),
+            );
+            frame.stroke_rectangle(
+                top_left,
+                size,
+                canvas::Stroke::default().with_color(Color::from_rgba(
+                    30.0 / 255.0,
+                    120.0 / 255.0,
+                    1.0,
+                    0.82,
+                )),
+            );
+        }
         if let Some((mx, my)) = self.marker {
             let x = (mx * bounds.width).clamp(0.0, (bounds.width - 10.0).max(0.0));
             let y = (my * bounds.height).clamp(0.0, (bounds.height - 10.0).max(0.0));

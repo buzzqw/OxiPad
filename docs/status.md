@@ -53,13 +53,10 @@ machine with TeX Live before releasing.
 
 ## Known limitations
 
-- PDF link highlighting toggle is persisted but the link overlay is
-  not drawn yet; margin crop covers the manual case (auto-crop from
-  text blocks is not ported).
-- Terminal/build processes are stream-based pipes (stdin is
-  `/dev/null` for builds; the terminal panel runs one-shot commands
-  in the document folder). A persistent PTY shell with interactive
-  stdin is planned.
+- Terminal builds keep piped stdout (`/dev/null` stdin); the
+  terminal panel itself is a persistent PTY shell with interactive
+  stdin. PDF links are highlighted/clickable and margin crop
+  includes upstream auto-crop to content bounds.
 - Preferences-to-upstream parity is audited
   (`preferences_controls_match_notepadpq`,
   `submenu_structure_matches_notepadpq`), with documented exclusions:

@@ -353,6 +353,84 @@ mod tests {
     }
 
     #[test]
+    fn autocrop_margins_shrink_page() {
+        let pdf = text_pdf("hello world");
+        let margins = autocrop_margins(&pdf, 0).unwrap().expect("margini");
+        let (top, bottom, left, right) = margins;
+        assert!(left < 595.0 && right < 595.0 && top < 842.0 && bottom < 842.0);
+        assert!(left >= 0.0 && top >= 0.0);
+    }
+
+    #[test]
+    fn page_links_extract_uri_annotations() {
+        use lopdf::{Dictionary, Object, Stream};
+        let mut doc = lopdf::Document::with_version("1.5");
+        let catalog_id = doc.new_object_id();
+        let pages_id = doc.new_object_id();
+        let page_id = doc.new_object_id();
+        let content_id = doc.new_object_id();
+        let annot_id = doc.new_object_id();
+        let mut annot = Dictionary::new();
+        annot.set("Type", Object::Name(b"Annot".to_vec()));
+        annot.set("Subtype", Object::Name(b"Link".to_vec()));
+        annot.set(
+            "Rect",
+            Object::Array(vec![
+                Object::Real(100.0),
+                Object::Real(600.0),
+                Object::Real(200.0),
+                Object::Real(620.0),
+            ]),
+        );
+        let mut action = Dictionary::new();
+        action.set("S", Object::Name(b"URI".to_vec()));
+        action.set(
+            "URI",
+            Object::String(
+                b"https://example.org".to_vec(),
+                lopdf::StringFormat::Literal,
+            ),
+        );
+        annot.set("A", Object::Dictionary(action));
+        doc.objects.insert(annot_id, Object::Dictionary(annot));
+        let mut page = Dictionary::new();
+        page.set("Type", Object::Name(b"Page".to_vec()));
+        page.set("Parent", Object::Reference(pages_id));
+        page.set(
+            "MediaBox",
+            Object::Array(vec![
+                Object::Integer(0),
+                Object::Integer(0),
+                Object::Integer(595),
+                Object::Integer(842),
+            ]),
+        );
+        page.set("Contents", Object::Reference(content_id));
+        page.set("Annots", Object::Array(vec![Object::Reference(annot_id)]));
+        doc.objects.insert(page_id, Object::Dictionary(page));
+        doc.objects.insert(
+            content_id,
+            Object::Stream(Stream::new(Dictionary::new(), Vec::new())),
+        );
+        let mut pages = Dictionary::new();
+        pages.set("Type", Object::Name(b"Pages".to_vec()));
+        pages.set("Kids", Object::Array(vec![Object::Reference(page_id)]));
+        pages.set("Count", Object::Integer(1));
+        doc.objects.insert(pages_id, Object::Dictionary(pages));
+        let mut catalog = Dictionary::new();
+        catalog.set("Type", Object::Name(b"Catalog".to_vec()));
+        catalog.set("Pages", Object::Reference(pages_id));
+        doc.objects.insert(catalog_id, Object::Dictionary(catalog));
+        doc.trailer.set("Root", Object::Reference(catalog_id));
+        let mut buf = Vec::new();
+        doc.save_to(&mut buf).unwrap();
+        let links = page_links(&buf, 0).unwrap();
+        assert_eq!(links.len(), 1, "{links:?}");
+        assert_eq!(links[0].uri.as_deref(), Some("https://example.org"));
+        assert_eq!(links[0].rect, [100.0, 600.0, 200.0, 620.0]);
+    }
+
+    #[test]
     fn rejects_invalid_and_empty_input() {
         assert!(matches!(
             render_first_page_png(b"non un pdf".to_vec(), 1.0),
@@ -361,4 +439,179 @@ mod tests {
         assert!(looks_like_pdf(&minimal_pdf()));
         assert!(!looks_like_pdf(b"nope"));
     }
+}
+
+/// Un collegamento cliccabile della pagina (annotazione `/Link`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PdfLink {
+    /// Rettangolo in punti PDF: `[x0, y0, x1, y1]` con origine in basso
+    /// a sinistra (coordinate PDF native).
+    pub rect: [f32; 4],
+    /// URL esterno (`/A << /URI ... >>`), se presente.
+    pub uri: Option<String>,
+    /// Pagina di destinazione 0-based (`/Dest` esplicita o nominata).
+    pub dest_page: Option<usize>,
+}
+
+/// Risolve un valore `/Dest`: riferimento pagina diretto, array
+/// destinazione, oppure nome (stringa) da cercare nel name tree.
+fn resolve_dest(
+    doc: &lopdf::Document,
+    pages: &[lopdf::ObjectId],
+    dest: &lopdf::Object,
+) -> Option<usize> {
+    match dest {
+        lopdf::Object::Reference(id) => pages.iter().position(|page| page == id),
+        lopdf::Object::Array(items) => items.first().and_then(|first| {
+            first
+                .as_reference()
+                .ok()
+                .and_then(|id| pages.iter().position(|page| page == &id))
+        }),
+        lopdf::Object::Name(name) | lopdf::Object::String(name, _) => doc
+            .catalog()
+            .ok()
+            .and_then(|catalog| catalog.get(b"Names").ok())
+            .and_then(|names| names.as_dict().ok())
+            .and_then(|names| names.get(b"Dests").ok())
+            .and_then(|dests| dests.as_dict().ok())
+            .and_then(|dests| dests.get(b"Names").ok())
+            .and_then(|names| names.as_array().ok())
+            .and_then(|entries| {
+                let mut i = 0;
+                while i + 1 < entries.len() {
+                    let is_match = match &entries[i] {
+                        lopdf::Object::String(key, _) => key == name,
+                        lopdf::Object::Name(key) => key == name,
+                        _ => false,
+                    };
+                    if is_match {
+                        return resolve_dest(doc, pages, &entries[i + 1]);
+                    }
+                    i += 2;
+                }
+                None
+            }),
+        lopdf::Object::Dictionary(dict) => dict
+            .get(b"D")
+            .ok()
+            .and_then(|dest| resolve_dest(doc, pages, dest)),
+        _ => None,
+    }
+}
+
+/// Link cliccabili di una pagina (0-based), in ordine di annotazione.
+pub fn page_links(bytes: &[u8], page_index: usize) -> Result<Vec<PdfLink>, PdfError> {
+    let doc =
+        lopdf::Document::load_from(bytes).map_err(|error| PdfError::Parse(format!("{error:?}")))?;
+    let pages_map = doc.get_pages();
+    let mut page_ids: Vec<lopdf::ObjectId> = pages_map.values().copied().collect();
+    page_ids.sort_by_key(|id| {
+        pages_map
+            .iter()
+            .find(|(_, page)| *page == id)
+            .map(|(number, _)| *number)
+            .unwrap_or(u32::MAX)
+    });
+    let Some(page_id) = page_ids.get(page_index) else {
+        return Err(PdfError::Empty);
+    };
+    let annotations = doc
+        .get_page_annotations(*page_id)
+        .map_err(|error| PdfError::Parse(format!("{error:?}")))?;
+    let mut links = Vec::new();
+    for annot in annotations {
+        let subtype = annot
+            .get(b"Subtype")
+            .ok()
+            .and_then(|object| object.as_name().ok());
+        if subtype != Some(b"Link".as_slice()) {
+            continue;
+        }
+        let Some(rect_obj) = annot.get(b"Rect").ok().and_then(|o| o.as_array().ok()) else {
+            continue;
+        };
+        let mut rect = [0f32; 4];
+        let mut valid = true;
+        for (slot, value) in rect.iter_mut().zip(rect_obj.iter()) {
+            match value.as_f32().or_else(|_| value.as_i64().map(|i| i as f32)) {
+                Ok(number) => *slot = number,
+                Err(_) => {
+                    valid = false;
+                    break;
+                }
+            }
+        }
+        if !valid {
+            continue;
+        }
+        let uri = annot
+            .get(b"A")
+            .ok()
+            .and_then(|action| action.as_dict().ok())
+            .and_then(|action| action.get(b"URI").ok())
+            .and_then(|uri| uri.as_str().ok())
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+        let dest_page = match (uri.is_none(), annot.get(b"Dest")) {
+            (true, Ok(dest)) => resolve_dest(&doc, &page_ids, dest),
+            _ => None,
+        };
+        links.push(PdfLink {
+            rect,
+            uri,
+            dest_page,
+        });
+    }
+    Ok(links)
+}
+
+/// Bounding box (pixel, `[x0, y0, x1, y1]` inclusivo-esclusivo) dei pixel
+/// non bianchi di un PNG renderizzato; `None` se la pagina è vuota.
+#[must_use]
+pub fn content_bounds_png(png: &[u8]) -> Option<(u32, u32, u32, u32)> {
+    let img = image::load_from_memory(png).ok()?;
+    let rgb = img.to_rgb8();
+    let (width, height) = (rgb.width(), rgb.height());
+    let mut bounds: Option<(u32, u32, u32, u32)> = None;
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = rgb.get_pixel(x, y);
+            if pixel[0] < 248 || pixel[1] < 248 || pixel[2] < 248 {
+                let entry = bounds.get_or_insert((x, y, x + 1, y + 1));
+                entry.0 = entry.0.min(x);
+                entry.1 = entry.1.min(y);
+                entry.2 = entry.2.max(x + 1);
+                entry.3 = entry.3.max(y + 1);
+            }
+        }
+    }
+    bounds
+}
+
+/// Margini di auto-crop (punti: alto, basso, sinistra, destra) dai blocchi
+/// di contenuto della pagina, con 15 pt di margine come upstream
+/// (`page.get_text("blocks")` + padding 15). `None` se pagina vuota.
+pub fn autocrop_margins(
+    bytes: &[u8],
+    page_index: usize,
+) -> Result<Option<(f32, f32, f32, f32)>, PdfError> {
+    let (page_w, page_h) = page_dimensions(bytes.to_vec(), page_index)?;
+    let png = render_page_png(bytes.to_vec(), page_index, 1.0)?;
+    let Some((x0, y0, x1, y1)) = content_bounds_png(&png) else {
+        return Ok(None);
+    };
+    let img = image::load_from_memory(&png).map_err(|error| PdfError::Render(error.to_string()))?;
+    let (image_w, image_h) = (img.width() as f32, img.height() as f32);
+    let scale_x = page_w / image_w.max(1.0);
+    let scale_y = page_h / image_h.max(1.0);
+    let padding = 15.0f32;
+    let left = (x0 as f32 * scale_x - padding).max(0.0).min(page_w);
+    let top = (y0 as f32 * scale_y - padding).max(0.0).min(page_h);
+    let right = (page_w - x1 as f32 * scale_x - padding)
+        .max(0.0)
+        .min(page_w);
+    let bottom = (page_h - y1 as f32 * scale_y - padding)
+        .max(0.0)
+        .min(page_h);
+    Ok(Some((top, bottom, left, right)))
 }

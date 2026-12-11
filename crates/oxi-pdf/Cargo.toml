@@ -17,3 +17,5 @@ fontdb = "0.16"
 # Solo decodifica/codifica PNG per il ritaglio margini (crop).
 image = { version = "0.25", default-features = false, features = ["png"] }
 ttf-parser = "0.25"
+# Solo lettura annotazioni/link (estrazione, non rendering).
+lopdf = "0.39"

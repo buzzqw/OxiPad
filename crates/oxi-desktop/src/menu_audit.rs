@@ -4609,6 +4609,9 @@ fn preview_controls_fit_zoom_and_toggles() {
             sync_marker: None,
             continuous: true,
             crop: (0.0, 0.0, 0.0, 0.0),
+            crop_requested: (0.0, 0.0, 0.0, 0.0),
+            crops: vec![(0.0, 0.0, 0.0, 0.0)],
+            links: vec![Vec::new()],
         },
     );
     state.pdf_views.insert(tab, (0, 1.5));

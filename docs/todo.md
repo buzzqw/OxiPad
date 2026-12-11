@@ -71,8 +71,10 @@
 
 ### 4. Preview leftovers
 
-- [ ] PDF links overlay (`preview/links_highlight` toggle exists).
-- [ ] Auto-crop to text blocks when all crop margins are zero.
+- [x] PDF links overlay (`preview/links_highlight`): annotations via
+      `lopdf`, highlighted rects, URI/destination click-through.
+- [x] Auto-crop to content bounds when all crop margins are zero
+      (pixel bounding box + 15 pt padding, upstream semantics).
 
 ### 5. Platform and accessibility
 

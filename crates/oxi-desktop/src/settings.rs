@@ -632,6 +632,17 @@ impl AppSettings {
         value
     }
 
+    pub fn preview_links_highlight(&self) -> bool {
+        self.file
+            .get_bool("preview/links_highlight")
+            .unwrap_or(true)
+    }
+
+    pub fn toggle_preview_links_highlight(&mut self) -> bool {
+        let value = !self.preview_links_highlight();
+        self.set("preview/links_highlight", SettingValue::Bool(value)) && value
+    }
+
     pub fn preview_mermaid(&self) -> bool {
         self.file.get_bool("preview/mermaid").unwrap_or(false)
     }
