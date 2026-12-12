@@ -267,7 +267,7 @@ fn tab_of(state: &State, path: &Path) -> Option<TabId> {
         .map(|tab| tab.id)
 }
 
-fn text(state: &State) -> String {
+pub(crate) fn text(state: &State) -> String {
     state
         .active_editor()
         .map(|e| e.text().to_string())
@@ -281,7 +281,7 @@ fn selection(state: &State) -> (usize, usize) {
     })
 }
 
-fn select(state: &mut State, a: usize, b: usize) {
+pub(crate) fn select(state: &mut State, a: usize, b: usize) {
     if let Some(editor) = state.active_editor_mut() {
         editor.set_selection(Selection {
             anchor: ByteOffset(a as u64),
@@ -296,7 +296,7 @@ fn select_all(state: &mut State) {
 }
 
 /// Sostituisce il testo del documento attivo (come una digitazione).
-fn set_text(state: &mut State, body: &str) {
+pub(crate) fn set_text(state: &mut State, body: &str) {
     select_all(state);
     state.edit_with(|t, _| {
         Some(textops::Edit {
@@ -1994,6 +1994,10 @@ fn check(
         }
         Action::FormatterPreferences => {
             ensure!(state.fmt_open, "preferenze formatter non aperte");
+        }
+        Action::EncryptText | Action::DecryptText => {
+            ensure!(state.crypto.is_some(), "dialogo cifratura non aperto");
+            state.crypto = None;
         }
         Action::InsertDateTime => {
             let added = &now[before.text.len()..];

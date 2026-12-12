@@ -4063,6 +4063,7 @@ dependencies = [
  "oxi-bibtex",
  "oxi-build",
  "oxi-config",
+ "oxi-crypto",
  "oxi-cwl",
  "oxi-editor",
  "oxi-encoding",

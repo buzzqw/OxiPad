@@ -61,6 +61,7 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | F-09 senza pandoc (ripiego Rust) | ✅ | `oxi-build/src/markdown_doc.rs`: DOCX (OOXML con stili, numerazione, tabelle), ODT e frammento LaTeX dall'AST di `pulldown-cmark`; elenchi annidati, codice, citazioni e tabelle. Test `docx_contains_structure_styles_and_tables`, `odt_round_trips_through_the_odf_reader`, `latex_escapes_and_maps_structure` |
 | 2026-12-12 | G-06 «Esporta come PDF» impaginato | ✅ | `oxi-pdf/src/rich.rs` dispone i blocchi Markdown con krilla: titoli, enfasi, elenchi con rientro, tabelle con bordi e intestazione ripetuta a pagina nuova, codice su sfondo, citazioni e righe; testo vettoriale selezionabile, carta/margini di «Imposta pagina». Test `rich_pdf_is_a_valid_document`, `long_content_paginates`, `markdown_export_pdf_keeps_headings_lists_and_tables` |
 | 2026-12-12 | P-02 formatter nel menu Strumenti | ✅ | «Format Document» (Ctrl+Alt+Shift+D), «Format Selection» (Ctrl+Alt+Shift+S) e «Preferenze Formatter…» con le icone di upstream (`sparkles`, `file-check`, `settings`); usano il comando configurato per linguaggio, la formattazione nativa JSON/XML e il format-on-save. Il documento intero viene selezionato prima della sostituzione, la selezione è obbligatoria per «Format Selection». Test `every_menu_item_works`, `menu_icons_match_notepadpq` |
+| 2026-12-12 | P-03 Cifra/Decifra nel menu Strumenti | 🟡 | Sottomenu «Cifra/Decifra» con «Cifra testo selezionato…» (Ctrl+Shift+E) e «Decifra testo selezionato…» (Ctrl+Shift+W), icone `lock`/`keyboard`; dialogo con algoritmo, password (mostra/nascondi), formati legacy e shift Cesare; selezione o intero documento, annullabile. Formati: AES-256-GCM, ChaCha20-Poly1305, legacy GCM/ChaCha, XOR e Cesare, byte-compatibili con NotePadPQ (`oxi-crypto`). Le scorciatoie doppie si risolvono sul contesto: con una selezione attiva vince cifra/decifra (DEC-4). **Aperto**: i legacy AES-CBC/128-CBC, 3DES-CBC e DES-CBC non hanno ancora un lettore Rust. Test `crypto_dialog_round_trips_the_whole_document`, `every_menu_item_works`, `menu_icons_match_notepadpq` |
 
 Test: `oxi-desktop` 270 passati, `oxi-editor` 106; `oxi-config` verde (aggiunta la sezione `include_list` mancante); clippy pulito su tutto il workspace.
 
@@ -656,7 +657,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Frequenza parole... |  | NV | sì |  |
 | Obiettivo di scrittura... |  | PARZ | sì | campo di testo semplice: D-12 |
 
-### Menu Strumenti — 24 voci (MANCA 3, NV 16, PARZ 2, ✅ 3)
+### Menu Strumenti — 24 voci (MANCA 0, NV 16, PARZ 3, ✅ 5)
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
@@ -681,9 +682,9 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Format Document | Ctrl+Alt+Shift+D | ✅ | sì | plugin formatter, intero documento: P-02 |
 | Format Selection | Ctrl+Alt+Shift+S | ✅ | sì | plugin formatter, solo selezione: P-02 |
 | Preferenze Formatter… |  | ✅ | sì | comandi per linguaggio e format-on-save: P-02 |
-| Cifra/Decifra |  | MANCA | NO | non è in Strumenti; esiste solo come plugin a pulsanti: P-03 |
-| ↳ Cifra testo selezionato… | Ctrl+Shift+E | MANCA | NO | dialogo password/algoritmo e Ctrl+Shift+E: P-03 |
-| ↳ Decifra testo selezionato… | Ctrl+Shift+W | MANCA | NO | Ctrl+Shift+W: P-03 |
+| Cifra/Decifra |  | ✅ | sì | sottomenu come upstream: P-03 |
+| ↳ Cifra testo selezionato… | Ctrl+Shift+E | ✅ | sì | AES-256-GCM e ChaCha20-Poly1305 (Ctrl+Shift+E con selezione vince sul file browser): P-03 |
+| ↳ Decifra testo selezionato… | Ctrl+Shift+W | PARZ | sì | moderni, legacy GCM/ChaCha, XOR e Cesare; **mancano** i legacy AES-CBC/3DES/DES nel lettore Rust: P-03 |
 
 ### Menu Compila/Esegui — 24 voci (NV 24)
 

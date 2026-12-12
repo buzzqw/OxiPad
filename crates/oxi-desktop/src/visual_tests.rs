@@ -151,7 +151,6 @@ fn oxi_icons(
 /// Voci di NotePadPQ non ancora realizzate (vedi `claude-oxipad.md`):
 /// l'elenco può solo accorciarsi.
 const NOT_YET: &[&str] = &[
-    "Strumenti › Cifra/Decifra",
     "Plugin › AI Assistant",
     "Plugin › Cronologia appunti",
     "Plugin › Confronta e unisci",

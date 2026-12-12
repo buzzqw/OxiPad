@@ -519,6 +519,7 @@ pub(crate) fn for_submenu(items: &[Entry]) -> Option<&'static str> {
         _ => None,
     })?;
     Some(match first {
+        Action::EncryptText | Action::DecryptText => "lock",
         Action::SplitSideBySide => "columns-2",
         Action::SetIndentTabs(_) => "sliders",
         Action::Plugin(id, _) => match id.strip_prefix("oxipad.")? {
@@ -584,6 +585,8 @@ pub(crate) fn for_action(action: &Action) -> Option<&'static str> {
         A::FormatDocument | A::FormatSelection => "file-check",
         A::FormatExternal => "sparkles",
         A::FormatterPreferences => "settings",
+        A::EncryptText => "lock",
+        A::DecryptText => "keyboard",
         A::Case(Case::Upper) => "type",
         A::Case(Case::Lower) => "pilcrow",
         A::Case(Case::Title) => "list-ordered",

@@ -91,6 +91,10 @@ pub enum Action {
     FormatSelection,
     /// «Preferenze Formatter…»: dialoghi dei comandi per linguaggio.
     FormatterPreferences,
+    /// «Cifra testo selezionato…» (Ctrl+Shift+E).
+    EncryptText,
+    /// «Decifra testo selezionato…» (Ctrl+Shift+W).
+    DecryptText,
     WrapEnvironment,
     InsertLineBreak,
     Wrap(&'static str, &'static str),
@@ -2599,6 +2603,27 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
             "Ctrl+Alt+Shift+S",
         )
         .item("Preferenze Formatter…", Action::FormatterPreferences, "")
+        .sub(
+            "Cifra/Decifra",
+            vec![
+                Entry::Item {
+                    label: "Cifra testo selezionato…".to_string(),
+                    action: Action::EncryptText,
+                    shortcut: "Ctrl+Shift+E".into(),
+                    check: None,
+                    enabled: doc,
+                    radio: false,
+                },
+                Entry::Item {
+                    label: "Decifra testo selezionato…".to_string(),
+                    action: Action::DecryptText,
+                    shortcut: "Ctrl+Shift+W".into(),
+                    check: None,
+                    enabled: doc,
+                    radio: false,
+                },
+            ],
+        )
         // Extra di OxiPad.
         .sep()
         .item("Apri impostazioni (file)…", Action::OpenSettingsFile, "");
@@ -3486,21 +3511,37 @@ impl Chord {
 /// Azione associata alla scorciatoia premuta, se esiste.
 #[must_use]
 pub fn action_for(menus: &[Menu], pressed: &Chord) -> Option<Action> {
-    leaves(menus)
-        .into_iter()
-        .find_map(|(_, entry)| match entry {
-            Entry::Item {
-                action,
-                shortcut,
-                enabled,
-                ..
-            } if *enabled
-                && Chord::parse(shortcut.as_ref()).is_some_and(|chord| chord.matches(pressed)) =>
-            {
-                Some(action.clone())
-            }
-            _ => None,
-        })
+    action_for_context(menus, pressed, false)
+}
+
+/// Come [`action_for`]; con `prefer_crypto` le scorciatoie doppie di
+/// NotePadPQ (Ctrl+Shift+E/W) vanno a cifra/decifra invece che al file
+/// browser o a «Chiudi tutto». La scelta dipende dal contesto: una
+/// selezione attiva è la condizione in cui upstream cifra davvero.
+#[must_use]
+pub fn action_for_context(menus: &[Menu], pressed: &Chord, prefer_crypto: bool) -> Option<Action> {
+    if prefer_crypto {
+        let crypto = leaves(menus)
+            .into_iter()
+            .find_map(|(_, entry)| match entry {
+                Entry::Item {
+                    action: action @ (Action::EncryptText | Action::DecryptText),
+                    shortcut,
+                    enabled,
+                    ..
+                } if *enabled
+                    && Chord::parse(shortcut.as_ref())
+                        .is_some_and(|chord| chord.matches(pressed)) =>
+                {
+                    Some(action.clone())
+                }
+                _ => None,
+            });
+        if crypto.is_some() {
+            return crypto;
+        }
+    }
+    action_for(menus, pressed)
 }
 
 #[cfg(test)]
@@ -3631,7 +3672,19 @@ mod tests {
             );
             if let Some((other, other_action)) = seen.get(shortcut.as_ref()) {
                 // La stessa azione può comparire in due menu (es. Palette).
-                assert_eq!(other_action, action, "{shortcut}: {path} e {other}");
+                // NotePadPQ ha anche scorciatoie doppie reali (DEC-4):
+                // Ctrl+Shift+E/W per cifra/decifra e file browser/chiudi.
+                let upstream_duplicate = matches!(
+                    (shortcut.as_ref(), action, other_action),
+                    ("Ctrl+Shift+E", Action::EncryptText, Action::LeftPanel(0))
+                        | ("Ctrl+Shift+E", Action::LeftPanel(0), Action::EncryptText)
+                        | ("Ctrl+Shift+W", Action::DecryptText, Action::CloseAll)
+                        | ("Ctrl+Shift+W", Action::CloseAll, Action::DecryptText)
+                );
+                assert!(
+                    upstream_duplicate || other_action == action,
+                    "{shortcut}: {path} e {other}"
+                );
             }
             seen.insert(shortcut.to_string(), (path, action.clone()));
         }

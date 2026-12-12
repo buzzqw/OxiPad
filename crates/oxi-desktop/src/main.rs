@@ -121,6 +121,7 @@ const FIND_INPUT: &str = "oxi-find-input";
 const QUICK_SEARCH_INPUT: &str = "oxi-quick-search-input";
 const TERMINAL_SCROLL_ID: &str = "oxi-terminal-scroll";
 const PASSWORD_INPUT: &str = "oxi-plugin-password";
+const CRYPTO_PASSWORD_INPUT: &str = "oxi-crypto-password";
 const SEARCH_INPUT: &str = "oxi-search-input";
 const SEARCH_FILTER_INPUT: &str = "oxi-search-filter-input";
 const SEARCH_EXCLUDE_INPUT: &str = "oxi-search-exclude-input";
@@ -629,6 +630,14 @@ enum Msg {
     SortClose,
     PromptInput(String),
     PromptStep(i64),
+    CryptoOpen(bool),
+    CryptoClose,
+    CryptoAlgorithm(usize),
+    CryptoPassword(String),
+    CryptoToggleShow,
+    CryptoToggleLegacy,
+    CryptoShift(String),
+    CryptoSubmit,
     PromptSubmit,
     PromptClose,
     ColumnDialog(column_dialog::Edit),
@@ -1151,6 +1160,48 @@ struct Prompt {
     hint: String,
     value: String,
     kind: PromptKind,
+}
+
+/// Dialogo «Cifra/Decifra testo selezionato» (plugin Encrypt di
+/// NotePadPQ): algoritmo, password, formati legacy e shift Cesare.
+#[derive(Debug, Clone)]
+struct CryptoDialog {
+    decrypt: bool,
+    algorithm: usize,
+    password: String,
+    show: bool,
+    legacy: bool,
+    shift: String,
+}
+
+impl CryptoDialog {
+    fn new(decrypt: bool) -> Self {
+        Self {
+            decrypt,
+            algorithm: 0,
+            password: String::new(),
+            show: false,
+            legacy: false,
+            shift: "13".to_string(),
+        }
+    }
+
+    fn algorithms(&self) -> Vec<&'static str> {
+        let mut out = vec!["AES-256-GCM", "ChaCha20-Poly1305"];
+        if self.decrypt && self.legacy {
+            out.extend([
+                "Legacy AES-256-GCM",
+                "Legacy ChaCha20-Poly1305",
+                "Legacy XOR",
+                "Legacy Caesar cipher",
+            ]);
+        }
+        out
+    }
+
+    fn caesar(&self) -> bool {
+        self.algorithms().get(self.algorithm) == Some(&"Legacy Caesar cipher")
+    }
 }
 
 /// Voce di un menu popup contestuale generico (outline, file browser,
@@ -2074,6 +2125,7 @@ struct State {
     sort_choice: SortChoice,
     /// Richiesta numerica/testuale («Rimuovi ogni N-esima», ecc.).
     prompt: Option<Prompt>,
+    crypto: Option<CryptoDialog>,
     column_dialog: Option<column_dialog::Dialog>,
     /// Elenco di scelte (conversioni di testo, sessioni, ...).
     chooser: Option<Chooser>,
@@ -3148,6 +3200,7 @@ impl State {
             sort_dialog: false,
             sort_choice: SortChoice::default(),
             prompt: None,
+            crypto: None,
             column_dialog: None,
             chooser: None,
             citation_keys: Vec::new(),
@@ -4195,6 +4248,7 @@ impl State {
             || self.confirm_reload
             || self.pending_quit
             || self.prompt.is_some()
+            || self.crypto.is_some()
             || self.info.is_some()
             || self.chooser.is_some()
             || self.bib_wizard.is_some()
@@ -7136,6 +7190,45 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 prompt.value = (current + delta).clamp(0, 100_000).to_string();
             }
         }
+        Msg::CryptoOpen(decrypt) => {
+            state.crypto = Some(CryptoDialog::new(decrypt));
+            state.info = None;
+            state.chooser = None;
+            state.set_editor_keyboard(false);
+            return operation::focus(CRYPTO_PASSWORD_INPUT);
+        }
+        Msg::CryptoClose => {
+            state.crypto = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::CryptoAlgorithm(index) => {
+            if let Some(dialog) = &mut state.crypto {
+                dialog.algorithm = index;
+            }
+        }
+        Msg::CryptoPassword(value) => {
+            if let Some(dialog) = &mut state.crypto {
+                dialog.password = value;
+            }
+        }
+        Msg::CryptoToggleShow => {
+            if let Some(dialog) = &mut state.crypto {
+                dialog.show = !dialog.show;
+            }
+        }
+        Msg::CryptoToggleLegacy => {
+            if let Some(dialog) = &mut state.crypto {
+                dialog.legacy = !dialog.legacy;
+                let count = dialog.algorithms().len();
+                dialog.algorithm = dialog.algorithm.min(count.saturating_sub(1));
+            }
+        }
+        Msg::CryptoShift(value) => {
+            if let Some(dialog) = &mut state.crypto {
+                dialog.shift = value.chars().filter(char::is_ascii_digit).collect();
+            }
+        }
+        Msg::CryptoSubmit => return submit_crypto(state),
         Msg::PromptSubmit => {
             let Some(prompt) = state.prompt.take() else {
                 return Task::none();
@@ -8329,6 +8422,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_flag!(goto_open);
                     close_flag!(goto_anything_open);
                     close_opt!(prompt);
+                    close_opt!(crypto);
                     close_opt!(chooser);
                     close_opt!(bib_wizard);
                     close_opt!(color_picker);
@@ -14564,6 +14658,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.prompt.is_some() {
         root = root.push(prompt_overlay(state));
     }
+    if state.crypto.is_some() {
+        root = root.push(crypto_overlay(state));
+    }
     if state.info.is_some() {
         root = root.push(info_overlay(state));
     }
@@ -19342,6 +19439,8 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::FormatExternal => return run_formatter(state, true),
         Action::FormatSelection => return run_formatter(state, false),
         Action::FormatterPreferences => return update(state, Msg::FmtOpen),
+        Action::EncryptText => return update(state, Msg::CryptoOpen(false)),
+        Action::DecryptText => return update(state, Msg::CryptoOpen(true)),
         Action::FormatDocument => {
             let detected = state
                 .active_editor()
@@ -21253,6 +21352,118 @@ fn default_formatter_command(language: &str) -> &'static str {
         .iter()
         .find(|(lang, _)| *lang == language)
         .map_or("", |(_, default)| default)
+}
+
+/// Applica cifratura o decifratura al testo selezionato (o all'intero
+/// documento, come il plugin Encrypt di NotePadPQ). Gli algoritmi
+/// moderni e i formati legacy autenticati, XOR e Cesare passano da
+/// [`oxi_crypto`], compatibile byte per byte con l'originale.
+fn submit_crypto(state: &mut State) -> Task<Msg> {
+    use oxi_crypto::Algorithm;
+    let Some(dialog) = state.crypto.take() else {
+        return Task::none();
+    };
+    state.set_editor_keyboard(true);
+    let Some(editor) = state.active_editor_mut() else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    let selected = editor.selected_text().to_string();
+    let (text, whole) = if selected.is_empty() {
+        (editor.text().to_string(), true)
+    } else {
+        (selected, false)
+    };
+    if text.is_empty() {
+        state.status = "Cifra/Decifra: nessun testo".to_string();
+        return Task::none();
+    }
+    let algorithms = dialog.algorithms();
+    let Some(algorithm) = algorithms.get(dialog.algorithm).copied() else {
+        state.status = "Cifra/Decifra: algoritmo non valido".to_string();
+        return Task::none();
+    };
+    let caesar = dialog.caesar();
+    if !caesar && dialog.password.is_empty() {
+        state.info = Some((
+            if dialog.decrypt { "Decifra" } else { "Cifra" }.to_string(),
+            "Password richiesta".to_string(),
+        ));
+        return Task::none();
+    }
+    let result: Result<String, String> = if dialog.decrypt {
+        match algorithm {
+            "AES-256-GCM" => oxi_crypto::decrypt(Algorithm::AesGcm, &text, &dialog.password)
+                .map_err(|error| error.to_string()),
+            "ChaCha20-Poly1305" => {
+                oxi_crypto::decrypt(Algorithm::ChaCha20, &text, &dialog.password)
+                    .map_err(|error| error.to_string())
+            }
+            "Legacy AES-256-GCM" => {
+                oxi_crypto::legacy_decrypt(Algorithm::AesGcm, &text, &dialog.password)
+                    .map_err(|error| error.to_string())
+            }
+            "Legacy ChaCha20-Poly1305" => {
+                oxi_crypto::legacy_decrypt(Algorithm::ChaCha20, &text, &dialog.password)
+                    .map_err(|error| error.to_string())
+            }
+            "Legacy XOR" => {
+                oxi_crypto::xor_decrypt(&text, &dialog.password).map_err(|error| error.to_string())
+            }
+            "Legacy Caesar cipher" => {
+                let shift = dialog
+                    .shift
+                    .trim()
+                    .parse::<i32>()
+                    .unwrap_or(13)
+                    .clamp(1, 25);
+                Ok(oxi_crypto::caesar_decrypt(&text, shift))
+            }
+            other => Err(format!("algoritmo non supportato: {other}")),
+        }
+    } else {
+        match algorithm {
+            "AES-256-GCM" => Ok(oxi_crypto::encrypt(
+                Algorithm::AesGcm,
+                &text,
+                &dialog.password,
+            )),
+            "ChaCha20-Poly1305" => Ok(oxi_crypto::encrypt(
+                Algorithm::ChaCha20,
+                &text,
+                &dialog.password,
+            )),
+            other => Err(format!("algoritmo non supportato: {other}")),
+        }
+    };
+    match result {
+        Ok(output) => {
+            if whole && let Some(editor) = state.active_editor_mut() {
+                let length = editor.buffer().len_bytes();
+                editor.set_selection(Selection {
+                    anchor: oxi_editor::ByteOffset(0),
+                    head: oxi_editor::ByteOffset(length),
+                });
+            }
+            match state.replace_active_selection(&output) {
+                Ok(()) => {
+                    state.status = if dialog.decrypt {
+                        format!("Testo decifrato con {algorithm}")
+                    } else {
+                        format!("Testo cifrato con {algorithm}")
+                    };
+                }
+                Err(error) => state.status = format!("Cifra/Decifra non applicato: {error}"),
+            }
+        }
+        Err(error) => {
+            state.info = Some((
+                if dialog.decrypt { "Decifra" } else { "Cifra" }.to_string(),
+                error,
+            ));
+        }
+    }
+    Task::none()
 }
 
 /// «Format Document» / «Format Selection» del plugin formatter.
@@ -25829,6 +26040,95 @@ fn prompt_overlay(state: &State) -> Element<'_, Msg> {
     modal_layer(panel.into(), dark, Msg::PromptClose)
 }
 
+/// Dialogo «Cifra/Decifra»: algoritmo, password (con mostra/nascondi),
+/// formati legacy in decifratura e shift Cesare.
+fn crypto_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(dialog) = &state.crypto else {
+        return Space::new().into();
+    };
+    let algorithms = dialog.algorithms();
+    let mut choices = column![].spacing(2);
+    for (index, algorithm) in algorithms.iter().enumerate() {
+        let label = format!(
+            "{} {algorithm}",
+            if index == dialog.algorithm {
+                "●"
+            } else {
+                "○"
+            }
+        );
+        choices = choices.push(dynamic_button(c, &label, Msg::CryptoAlgorithm(index)));
+    }
+    let field = text_input("Password / chiave di cifratura", &dialog.password)
+        .style(qt_line_edit_style(c))
+        .id(CRYPTO_PASSWORD_INPUT)
+        .secure(!dialog.show)
+        .on_input(Msg::CryptoPassword)
+        .on_submit(Msg::CryptoSubmit)
+        .padding(Padding::from([6.0, 10.0]));
+    let mut body = column![
+        row![
+            text(if dialog.decrypt {
+                "Decifra testo"
+            } else {
+                "Cifra testo"
+            })
+            .size(14)
+            .color(c.text)
+            .width(Length::Fill),
+            setting_button("✕", Msg::CryptoClose),
+        ]
+        .align_y(iced::alignment::Vertical::Center)
+        .spacing(8),
+        settings_divider(c),
+        text("Algoritmo").size(12).color(c.text_dim),
+        choices,
+        row![
+            field,
+            setting_button(
+                if dialog.show { "Nascondi" } else { "Mostra" },
+                Msg::CryptoToggleShow
+            ),
+        ]
+        .spacing(6)
+        .align_y(iced::alignment::Vertical::Center),
+    ]
+    .spacing(8);
+    if dialog.decrypt {
+        body = body.push(setting_button(
+            if dialog.legacy {
+                "☑ Formati legacy"
+            } else {
+                "☐ Formati legacy"
+            },
+            Msg::CryptoToggleLegacy,
+        ));
+    }
+    if dialog.caesar() {
+        body = body.push(
+            text_input("Shift Cesare (1-25)", &dialog.shift)
+                .style(qt_line_edit_style(c))
+                .on_input(Msg::CryptoShift)
+                .padding(Padding::from([6.0, 10.0])),
+        );
+    }
+    body = body.push(
+        row![
+            Space::new().width(Length::Fill),
+            settings_button(c, "Annulla", Msg::CryptoClose),
+            settings_button(c, "OK", Msg::CryptoSubmit),
+        ]
+        .spacing(8),
+    );
+    let panel = container(body)
+        .width(Length::Fixed(520.0))
+        .padding(Padding::from(16))
+        .style(move |_| overlay_style(c, dark));
+    modal_layer(panel.into(), dark, Msg::CryptoClose)
+}
+
 fn chooser_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
@@ -26069,7 +26369,10 @@ fn dispatch_shortcut(
         return Some(run_action(state, Action::Bar(langbar::BarCmd::AskLink)));
     }
     let menus = state.commands();
-    let action = menu::action_for(&menus, &pressed)?;
+    let prefer_crypto = state
+        .active_editor()
+        .is_some_and(|editor| !editor.selected_text().is_empty());
+    let action = menu::action_for_context(&menus, &pressed, prefer_crypto)?;
     if action.editor_native() || (action.needs_editor_focus() && !state.editor_keyboard) {
         return None;
     }
@@ -26982,6 +27285,26 @@ mod tests {
             "una ri…"
         );
         assert_eq!(minimap_excerpt("breve\n", 20), "breve");
+    }
+
+    #[test]
+    fn crypto_dialog_round_trips_the_whole_document() {
+        use crate::menu_audit::{Doc, Env, fresh, select, set_text, text};
+        let env = Env::new("crypto-dialog");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        set_text(&mut state, "ciao mondo");
+        select(&mut state, 0, 10);
+        let _ = update(&mut state, Msg::CryptoOpen(false));
+        state.crypto.as_mut().unwrap().password = "segreta".to_string();
+        let _ = update(&mut state, Msg::CryptoSubmit);
+        let encrypted = text(&state);
+        assert!(encrypted.starts_with("NPQ1:AGCM:"), "{encrypted}");
+        assert!(!encrypted.contains("ciao mondo"));
+        select(&mut state, 0, encrypted.len());
+        let _ = update(&mut state, Msg::CryptoOpen(true));
+        state.crypto.as_mut().unwrap().password = "segreta".to_string();
+        let _ = update(&mut state, Msg::CryptoSubmit);
+        assert_eq!(text(&state), "ciao mondo");
     }
 
     #[test]
