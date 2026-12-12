@@ -121,9 +121,23 @@ fn export_via_pandoc(
                 message.to_string()
             })
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(
-            "Pandoc non trovato. Installalo per abilitare la conversione documenti.".to_string(),
-        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // Come upstream (markdown + htmldocx), senza pandoc il Markdown
+            // viene convertito in Rust puro. Gli altri formati di ingresso
+            // non hanno un ripiego strutturale e restano un errore chiaro.
+            if fmt_in == "markdown" {
+                match ext {
+                    "docx" => return crate::markdown_doc::write_docx(content, dest),
+                    "odt" => return crate::markdown_doc::write_odt(content, dest),
+                    "tex" => return crate::markdown_doc::write_latex(content, dest),
+                    _ => {}
+                }
+            }
+            Err(
+                "Pandoc non trovato. Installalo per abilitare la conversione documenti."
+                    .to_string(),
+            )
+        }
         Err(error) => Err(error.to_string()),
     }
 }

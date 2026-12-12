@@ -628,6 +628,7 @@ enum Msg {
     SortSubmit,
     SortClose,
     PromptInput(String),
+    PromptStep(i64),
     PromptSubmit,
     PromptClose,
     ColumnDialog(column_dialog::Edit),
@@ -1217,6 +1218,25 @@ enum PromptKind {
     PasteImageName,
     /// Nuova branca Git dal menu della scheda Git.
     GitNewBranch,
+}
+
+impl PromptKind {
+    /// Campi che in NotePadPQ sono una casella numerica intera (`getInt`).
+    fn integer(self) -> bool {
+        matches!(
+            self,
+            Self::RemoveEveryNth
+                | Self::PlayMacroN
+                | Self::WritingGoal
+                | Self::IndentWidth
+                | Self::WrapLines
+        )
+    }
+
+    /// Campi numerici che ammettono anche decimali o `%` (zoom).
+    fn numeric(self) -> bool {
+        self.integer() || matches!(self, Self::PreviewZoom)
+    }
 }
 
 /// Elenco di scelte di uno strumento (es. conversioni di testo).
@@ -7096,7 +7116,24 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::PromptInput(value) => {
             if let Some(prompt) = &mut state.prompt {
-                prompt.value = value;
+                prompt.value = if prompt.kind.integer() {
+                    value.chars().filter(char::is_ascii_digit).collect()
+                } else if prompt.kind.numeric() {
+                    value
+                        .chars()
+                        .filter(|ch| ch.is_ascii_digit() || *ch == '.' || *ch == '%')
+                        .collect()
+                } else {
+                    value
+                };
+            }
+        }
+        Msg::PromptStep(delta) => {
+            if let Some(prompt) = &mut state.prompt
+                && prompt.kind.integer()
+            {
+                let current = prompt.value.trim().parse::<i64>().unwrap_or(0);
+                prompt.value = (current + delta).clamp(0, 100_000).to_string();
             }
         }
         Msg::PromptSubmit => {
@@ -13137,7 +13174,11 @@ fn start_export(state: &mut State, format: ExportFormat, path: PathBuf) -> Task<
         })
         .unwrap_or_else(|| "documento".to_string());
     let bytes: Result<Vec<u8>, String> = match format {
-        ExportFormat::Pdf => Ok(page_pdf_for(&state.settings, &text)),
+        ExportFormat::Pdf => Ok(if markdown_document {
+            markdown_pdf_for(&state.settings, &text)
+        } else {
+            page_pdf_for(&state.settings, &text)
+        }),
         ExportFormat::Html => Ok(export_html(&text, markdown_document, &title).into_bytes()),
         ExportFormat::Docx | ExportFormat::Odt | ExportFormat::Tex => {
             return export_as::convert(state, format, path);
@@ -17667,6 +17708,62 @@ fn apply_update(path: &Path) -> Result<String, String> {
     Ok(backup_note)
 }
 
+/// PDF del Markdown impaginato (titoli, elenchi, tabelle, codice) con
+/// gli stessi formato e margini di «Imposta pagina». È il percorso di
+/// «Esporta come PDF» della barra Markdown, dove NotePadPQ stampa
+/// l'HTML reso e non il sorgente.
+fn markdown_pdf_for(settings: &AppSettings, text: &str) -> Vec<u8> {
+    let blocks = oxi_build::markdown_doc::parse(text);
+    let rich = rich_blocks(&blocks);
+    let (paper, _) = settings.page_setup();
+    let margins_pt = settings.page_margins_mm().map(|mm| mm * 72.0 / 25.4);
+    oxi_pdf::rich_pdf(&rich, &paper, margins_pt, settings.page_landscape())
+}
+
+fn rich_blocks(blocks: &[oxi_build::markdown_doc::Block]) -> Vec<oxi_pdf::RichBlock> {
+    use oxi_build::markdown_doc::Block;
+    blocks
+        .iter()
+        .map(|block| match block {
+            Block::Heading { level, runs } => oxi_pdf::RichBlock::Heading {
+                level: *level,
+                runs: rich_runs(runs),
+            },
+            Block::Paragraph(runs) => oxi_pdf::RichBlock::Paragraph(rich_runs(runs)),
+            Block::Quote(blocks) => oxi_pdf::RichBlock::Quote(rich_blocks(blocks)),
+            Block::Code { text, .. } => oxi_pdf::RichBlock::Code(text.clone()),
+            Block::List {
+                ordered,
+                start,
+                items,
+            } => oxi_pdf::RichBlock::List {
+                ordered: *ordered,
+                start: *start,
+                items: items.iter().map(|item| rich_blocks(item)).collect(),
+            },
+            Block::Table { header, rows } => oxi_pdf::RichBlock::Table {
+                header: header.iter().map(|cell| rich_runs(cell)).collect(),
+                rows: rows
+                    .iter()
+                    .map(|row| row.iter().map(|cell| rich_runs(cell)).collect())
+                    .collect(),
+            },
+            Block::Rule => oxi_pdf::RichBlock::Rule,
+        })
+        .collect()
+}
+
+fn rich_runs(runs: &[oxi_build::markdown_doc::Run]) -> Vec<oxi_pdf::RichRun> {
+    runs.iter()
+        .map(|run| oxi_pdf::RichRun {
+            text: run.text.clone(),
+            bold: run.bold,
+            italic: run.italic,
+            code: run.code,
+        })
+        .collect()
+}
+
 /// PDF di stampa con formato e margini di «Imposta pagina» (mm → pt).
 fn page_pdf_for(settings: &AppSettings, text: &str) -> Vec<u8> {
     let (paper, _) = settings.page_setup();
@@ -19242,6 +19339,9 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 "Rientro intelligente: nessuna modifica".to_string()
             };
         }
+        Action::FormatExternal => return run_formatter(state, true),
+        Action::FormatSelection => return run_formatter(state, false),
+        Action::FormatterPreferences => return update(state, Msg::FmtOpen),
         Action::FormatDocument => {
             let detected = state
                 .active_editor()
@@ -21153,6 +21253,46 @@ fn default_formatter_command(language: &str) -> &'static str {
         .iter()
         .find(|(lang, _)| *lang == language)
         .map_or("", |(_, default)| default)
+}
+
+/// «Format Document» / «Format Selection» del plugin formatter.
+///
+/// Usa il comando `format` del plugin: risolve il comando configurato
+/// dall'utente (Preferenze Formatter) e, se è vuoto, la formattazione
+/// nativa JSON/XML. Per il documento intero la selezione viene estesa a
+/// tutto il testo, così la sostituzione copre l'intero contenuto.
+fn run_formatter(state: &mut State, whole_document: bool) -> Task<Msg> {
+    let mode = state
+        .active_editor()
+        .map_or(HighlightMode::Plain, Editor::highlight_mode);
+    let path = active_path(state).unwrap_or_default();
+    if formatter_language(&mode, &path).is_none() {
+        state.status = "Formatter: linguaggio non riconosciuto per questo documento".to_string();
+        return Task::none();
+    }
+    if whole_document {
+        let Some(editor) = state.active_editor_mut() else {
+            state.status = "Nessun documento attivo".to_string();
+            return Task::none();
+        };
+        let length = editor.buffer().len_bytes();
+        editor.set_selection(Selection {
+            anchor: oxi_editor::ByteOffset(0),
+            head: oxi_editor::ByteOffset(length),
+        });
+    } else if state
+        .active_editor()
+        .is_none_or(|editor| editor.selected_text().is_empty())
+    {
+        state.status = "Format Selection: seleziona prima il testo da formattare".to_string();
+        return Task::none();
+    }
+    run_plugin_message(
+        state,
+        "oxipad.formatter".to_string(),
+        "format".to_string(),
+        None,
+    )
 }
 
 /// Chiave linguaggio del formatter per un documento (come la mappa
@@ -25641,12 +25781,26 @@ fn prompt_overlay(state: &State) -> Element<'_, Msg> {
     let Some(prompt) = &state.prompt else {
         return Space::new().into();
     };
-    let input = text_input(&prompt.hint, &prompt.value)
-        .style(qt_line_edit_style(c))
-        .id(PROMPT_INPUT)
-        .on_input(Msg::PromptInput)
-        .on_submit(Msg::PromptSubmit)
-        .padding(Padding::from([6.0, 10.0]));
+    let input: Element<'_, Msg> = {
+        let field = text_input(&prompt.hint, &prompt.value)
+            .style(qt_line_edit_style(c))
+            .id(PROMPT_INPUT)
+            .on_input(Msg::PromptInput)
+            .on_submit(Msg::PromptSubmit)
+            .padding(Padding::from([6.0, 10.0]));
+        if prompt.kind.integer() {
+            row![
+                setting_button("−", Msg::PromptStep(-1)),
+                field,
+                setting_button("+", Msg::PromptStep(1)),
+            ]
+            .spacing(6)
+            .align_y(iced::alignment::Vertical::Center)
+            .into()
+        } else {
+            field.into()
+        }
+    };
     let panel = container(
         column![
             row![
@@ -26828,6 +26982,31 @@ mod tests {
             "una ri…"
         );
         assert_eq!(minimap_excerpt("breve\n", 20), "breve");
+    }
+
+    #[test]
+    fn markdown_export_pdf_keeps_headings_lists_and_tables() {
+        let markdown = "# Titolo\n\nTesto **forte** e `codice`.\n\n\
+             - voce uno\n- voce due\n\n\
+             | A | B |\n|---|---|\n| 1 | 2 |\n\n```rust\nfn main() {}\n```\n";
+        let blocks = oxi_build::markdown_doc::parse(markdown);
+        let rich = rich_blocks(&blocks);
+        assert!(
+            rich.iter()
+                .any(|block| matches!(block, oxi_pdf::RichBlock::Heading { level: 1, .. }))
+        );
+        assert!(
+            rich.iter()
+                .any(|block| matches!(block, oxi_pdf::RichBlock::List { ordered: false, .. }))
+        );
+        assert!(rich.iter().any(|block| matches!(
+            block,
+            oxi_pdf::RichBlock::Table { header, .. } if header.len() == 2
+        )));
+        let bytes = oxi_pdf::rich_pdf(&rich, "A4", [40.0, 40.0, 40.0, 40.0], false);
+        assert!(oxi_pdf::looks_like_pdf(&bytes), "PDF non valido");
+        let document = oxi_pdf::PdfDocument::open(bytes).unwrap();
+        assert!(document.page_count() >= 1);
     }
 
     #[test]

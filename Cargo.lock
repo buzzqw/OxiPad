@@ -4013,8 +4013,11 @@ name = "oxi-build"
 version = "0.1.0"
 dependencies = [
  "nix 0.29.0",
+ "oxi-odf",
+ "pulldown-cmark 0.13.6",
  "regex",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

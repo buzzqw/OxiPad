@@ -85,6 +85,12 @@ pub enum Action {
     WrapLines,
     SmartIndent,
     FormatDocument,
+    /// «Format Document» del plugin formatter (intero documento).
+    FormatExternal,
+    /// «Format Selection» del plugin formatter.
+    FormatSelection,
+    /// «Preferenze Formatter…»: dialoghi dei comandi per linguaggio.
+    FormatterPreferences,
     WrapEnvironment,
     InsertLineBreak,
     Wrap(&'static str, &'static str),
@@ -362,7 +368,7 @@ impl Action {
             Self::ColumnEditor => Some("oxipad.tooltip.column_editor"),
             Self::WrapLines => Some("oxipad.tooltip.wrap_lines"),
             Self::SmartIndent => Some("oxipad.tooltip.smart_indent"),
-            Self::FormatDocument => Some("oxipad.tooltip.format_document"),
+            Self::FormatDocument | Self::FormatExternal => Some("oxipad.tooltip.format_document"),
             Self::WrapEnvironment => Some("oxipad.tooltip.wrap_environment"),
             Self::InsertLineBreak => Some("oxipad.tooltip.insert_line_break"),
             Self::Insert(..) => Some("oxipad.tooltip.insert"),
@@ -2579,6 +2585,20 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
         .item("Preferenze...", Action::Preferences, "Ctrl+Alt+P")
         .sep()
         .when(doc, "Apri terminale qui", Action::ToolsOpenTerminal, "")
+        // Voci aggiunte dal plugin formatter di NotePadPQ.
+        .when(
+            doc,
+            "Format Document",
+            Action::FormatExternal,
+            "Ctrl+Alt+Shift+D",
+        )
+        .when(
+            doc,
+            "Format Selection",
+            Action::FormatSelection,
+            "Ctrl+Alt+Shift+S",
+        )
+        .item("Preferenze Formatter…", Action::FormatterPreferences, "")
         // Extra di OxiPad.
         .sep()
         .item("Apri impostazioni (file)…", Action::OpenSettingsFile, "");

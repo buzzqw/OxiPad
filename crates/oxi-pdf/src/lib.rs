@@ -5,6 +5,9 @@
 
 #![forbid(unsafe_code)]
 
+pub mod rich;
+pub use rich::{RichBlock, RichRun, rich_pdf};
+
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;

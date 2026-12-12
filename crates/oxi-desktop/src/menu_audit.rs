@@ -1987,6 +1987,14 @@ fn check(
                 "non annullabile"
             );
         }
+        Action::FormatExternal | Action::FormatSelection => {
+            // Il programma esterno può mancare: la voce deve comunque
+            // rispondere con un esito (formattato o errore spiegato).
+            ensure!(!state.status.is_empty(), "nessun esito dal formatter");
+        }
+        Action::FormatterPreferences => {
+            ensure!(state.fmt_open, "preferenze formatter non aperte");
+        }
         Action::InsertDateTime => {
             let added = &now[before.text.len()..];
             let ok = added.len() == 19

@@ -7,6 +7,7 @@
 pub mod aux;
 pub mod diagnostics;
 pub mod export;
+pub mod markdown_doc;
 pub mod process;
 pub mod profiles;
 pub mod tasks;

@@ -600,7 +600,7 @@ mod tests {
             ..Info::default()
         };
         let items = items(&info);
-        let mut expected = vec![
+        let expected = vec![
             "~Taglia",
             "~Copia",
             "Incolla",
