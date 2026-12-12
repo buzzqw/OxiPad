@@ -73,7 +73,9 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 
 **Sessione 2026-12-12 (pomeriggio/sera):** chiusi in questo giro F-09 senza pandoc, G-06 PDF Markdown impaginato, D-12 caselle numeriche, P-02 formatter, P-03 cifra/decifra, E-07 tooltip LaTeX, E-08 aiuto contestuale F1, scrollbar dell'editor, barra di stato/orologio, P-08 commit/push/pull/stash, F-05 schede Build, P-11 visualizzatore PDF, nomi/icone del menu Plugin, LanguageTool e «Apri foglio…». Confronto visivo reale in §5.
 
-Test (profilo `fast`, fine sessione 2026-12-12): `oxi-desktop` **279 passati**, `oxi-editor` **112**, `oxi-build` **57**, `oxi-pdf` **14**; `cargo fmt --all -- --check` e clippy `-D warnings` verdi sui crate toccati. Il collaudo `every_menu_item_works` esegue 625 voci (20 saltate per programmi mancanti).
+Test (profilo `fast`, fine sessione 2026-12-12): `oxi-desktop` **279 passati**, `oxi-editor` **112**, `oxi-build` **57**, `oxi-pdf` **14**, `oxi-plugin` **40**; `cargo fmt --all -- --check` e clippy `-D warnings` verdi sui crate toccati. Il collaudo `every_menu_item_works` esegue 625 voci (20 saltate per programmi mancanti).
+
+Scostamenti voluti: i titoli Markdown sono colorati col token `Heading` del tema (NotePadPQ li lascia al colore base), per leggibilità; le scorciatoie doppie Ctrl+Shift+E/W sono risolte sul contesto (selezione attiva → cifra/decifra, altrimenti file browser/chiudi tutto); il visualizzatore PDF è una finestra modale invece di una scheda.
 
 Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 
