@@ -260,6 +260,7 @@ pub const KEYS: &[KeySpec] = &[
     // function_list
     s("function_list/latex_hidden_kinds", ""),
     s("function_list/disabled_presets", ""),
+    s("include_list/ref_folders", "{}"),
     b("function_list/latex_prefer_project_parser", true),
     s("function_list/hidden_kinds", "{}"),
 ];

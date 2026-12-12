@@ -553,6 +553,15 @@ fn relative(state: &State, path: &std::path::Path) -> String {
         .to_string()
 }
 
+/// Il dialogo «Inserisci immagine» con il file già scelto.
+pub(crate) fn open_latex_image(state: &mut State, file: String) -> Task<Msg> {
+    let spec = ImageSpec {
+        file,
+        ..Default::default()
+    };
+    open(state, BarDialog::LatexImage(Box::new(spec)))
+}
+
 fn open(state: &mut State, dialog: BarDialog) -> Task<Msg> {
     state.bar_dialog = Some(dialog);
     state.set_editor_keyboard(false);

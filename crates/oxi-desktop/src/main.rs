@@ -59,6 +59,7 @@ mod function_presets;
 mod gitview;
 mod i18n;
 mod icons;
+mod include_list;
 mod incremental;
 mod langbar;
 mod latex_tools;
@@ -917,8 +918,7 @@ enum Msg {
     ProjectRemoveFile(PathBuf),
     ProjectAddFilePick,
     ProjectAddPicked(Option<PathBuf>),
-    IncludeInsert(String, PathBuf),
-    IncludeRefresh,
+    Include(include_list::Edit),
     GitRefresh,
     GitSnapshotDone(Option<(PathBuf, Vec<gitview::RepoEntry>, Option<String>)>),
     GitStage(PathBuf, bool),
@@ -2103,6 +2103,8 @@ struct State {
     file_browser_entries: Vec<FileEntry>,
     expanded_dirs: HashSet<PathBuf>,
     outline_filter: String,
+    include_filter: String,
+    include_scan: Option<include_list::Scan>,
     outline_sorted: bool,
     outline_cache: HashMap<TabId, OutlineCache>,
     outline_drag: Option<OutlineDrag>,
@@ -3147,6 +3149,8 @@ impl State {
             file_browser_entries: Vec::new(),
             expanded_dirs: HashSet::new(),
             outline_filter: String::new(),
+            include_filter: String::new(),
+            include_scan: None,
             outline_sorted: false,
             outline_cache: HashMap::new(),
             outline_drag: None,
@@ -6601,6 +6605,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         state.find_index = state.find_index.min(matches.len().saturating_sub(1));
         state.find_matches = matches;
     }
+    if state.panels.dock_open(5) && (!flood_msg || editor_msg) {
+        include_list::refresh(state, false);
+    }
     if state.incremental.is_some() && (!flood_msg || editor_msg) {
         incremental::refresh(state);
     }
@@ -9822,12 +9829,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::ProjectAddPicked(None) => {}
-        Msg::IncludeRefresh => {
-            state.popup_menu = None;
-            state.set_editor_keyboard(true);
-            state.refresh_project_includes();
-            state.status = "Elenco degli inclusi aggiornato".to_string();
-        }
+        Msg::Include(edit) => return include_list::update(state, edit),
         Msg::GitRefresh => {
             let dir = state.file_browser_root.clone();
             return Task::perform(
@@ -9912,34 +9914,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             Err(error) => state.status = format!("Git: {error}"),
         },
-        Msg::IncludeInsert(kind, target) => {
-            state.popup_menu = None;
-            state.set_editor_keyboard(true);
-            let Some(dir) =
-                active_path(state).and_then(|path| path.parent().map(std::path::Path::to_path_buf))
-            else {
-                state.status = "Documento senza percorso: inserimento non riuscito".to_string();
-                return Task::none();
-            };
-            let relative = target
-                .strip_prefix(&dir)
-                .unwrap_or(&target)
-                .to_string_lossy()
-                .replace('\\', "/");
-            let relative = match kind.as_str() {
-                "bibliography" => relative
-                    .strip_suffix(".bib")
-                    .unwrap_or(&relative)
-                    .to_string(),
-                _ => relative
-                    .strip_suffix(".tex")
-                    .unwrap_or(&relative)
-                    .to_string(),
-            };
-            let snippet = format!("\\{kind}{{{relative}}}");
-            state.edit_with(|text, sel| Some(textops::insert(text, sel, &snippet, None)));
-            state.status = format!("Inserito {snippet}");
-        }
         Msg::TableDialogClose => {
             state.table_dialog = None;
             state.set_editor_keyboard(true);
@@ -14788,7 +14762,7 @@ fn dock_column(state: &State, right: bool, width: Length) -> Element<'_, Msg> {
             2 => plugins_view(state),
             3 => search_view(state),
             4 => project_view(state),
-            5 => include_list_view(state),
+            5 => include_list::view(state),
             6 => git_view(state),
             _ => file_browser_view(state),
         };
@@ -14921,81 +14895,6 @@ fn file_browser_view(state: &State) -> Element<'_, Msg> {
 
 /// Pannello Include List: file inclusi dal progetto LaTeX (come upstream),
 /// con inserimento rapido di `\include`/`\input`/`\bibliography`.
-fn include_list_view(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
-    let mut files: Vec<PathBuf> = state.project_includes.iter().cloned().collect();
-    files.sort();
-    let mut list = column![].spacing(0);
-    for path in &files {
-        let name = path.file_name().map_or_else(
-            || path.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        let is_bib = path.extension().is_some_and(|ext| ext == "bib");
-        let mut items = vec![
-            PopupItem::Item("Vai al file".to_string(), Msg::ProjectOpen(path.clone())),
-            PopupItem::Item(
-                "Inserisci \\include".to_string(),
-                Msg::IncludeInsert("include".to_string(), path.clone()),
-            ),
-            PopupItem::Item(
-                "Inserisci \\input".to_string(),
-                Msg::IncludeInsert("input".to_string(), path.clone()),
-            ),
-        ];
-        if is_bib {
-            items.push(PopupItem::Item(
-                "Inserisci \\bibliography".to_string(),
-                Msg::IncludeInsert("bibliography".to_string(), path.clone()),
-            ));
-        }
-        items.push(PopupItem::Item("Aggiorna".to_string(), Msg::IncludeRefresh));
-        list = list.push(
-            mouse_area(
-                container(
-                    column![
-                        text(name).size(12).font(Font::MONOSPACE),
-                        text(path.display().to_string()).size(9),
-                    ]
-                    .spacing(0),
-                )
-                .width(Length::Fill)
-                .padding(Padding::from([3.0, 8.0]))
-                .style(move |_| container::Style {
-                    background: None,
-                    ..Default::default()
-                }),
-            )
-            .on_press(Msg::ProjectOpen(path.clone()))
-            .on_right_press(Msg::PopupOpen(items)),
-        );
-    }
-    if files.is_empty() {
-        list = list.push(
-            container(text("Nessun file incluso: apri il documento LaTeX principale").size(11))
-                .padding(Padding::from([6.0, 8.0])),
-        );
-    }
-    let header = container(
-        row![
-            text("File inclusi").size(11),
-            Space::new().width(Length::Fill),
-            panel_tab("⟳", false, Msg::IncludeRefresh, c),
-            text(format!("{}", files.len())).size(10),
-        ]
-        .spacing(4)
-        .padding(Padding::from([4.0, 6.0])),
-    )
-    .width(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(Background::Color(c.panel_alt)),
-        ..Default::default()
-    });
-    column![header, scrollable(list).height(Length::Fill)]
-        .height(Length::Fill)
-        .into()
-}
-
 /// Scheda Git: stato del repository in sezioni (staged / da preparare /
 /// non tracciati) con stage/unstage per file e menu della branca.
 fn git_view(state: &State) -> Element<'_, Msg> {

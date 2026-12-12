@@ -42,9 +42,10 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | Menu allungati da voci in più (segnalazione) | ✅ | Le aggiunte di OxiPad ripetevano voci e allungavano i menu (Visualizza: 7 in più, con due sottomenu doppioni). La barra ora non aggiunge voci a Modifica, Cerca e Visualizza (test `the_bar_adds_nothing_to_notepadpq`); gli altri comandi solo di OxiPad restano nella palette e con le scorciatoie. DEC-7 rivista: gli extra non stanno nei menu. Restano in più: «Profilo attivo» (fino a F-05), «Pannello Git» nel sottomenu Git, i sottomenu dei plugin (fase P) |
 | 2026-12-12 | F-06 ricerca incrementale | ✅ | Barra come `ui/incremental_search.py` (conteggio, Aa, `.*`, `\b`, ▲ ▼ ✕, F3/Shift+F3/Esc), prima voce di Cerca, Ctrl+Shift+F2. Differenza voluta: modificando il documento si aggiornano le evidenziazioni senza spostare il cursore (upstream salta all'occorrenza). Test `options_change_what_matches`, `incremental_search_bar_finds_while_typing` |
 | 2026-12-12 | F-02 lista delle funzioni | ✅ | Filtro, ordine A-Z/per riga, aggiorna, numero di riga, gruppi per tipo o albero per livelli, conteggio. I 22 preset sono quelli di NotePadPQ (stesso autore; il file là è EUPL, qui entra sotto Apache-2.0: da confermare). Test `outline::tests`, `every_upstream_preset_compiles`, `function_list_has_filter_sort_and_line_numbers` |
+| 2026-12-12 | F-03 lista degli include | ✅ | Come `ui/include_list.py`: stato ✓/⚠/?, gruppi per comando, immagini e link Markdown, cartella di confronto per documento con i file non inclusi e il loro inserimento, filtro, riepilogo, anteprima immagine nel suggerimento. Test `include_list::tests`, `include_list_shows_state_and_offers_the_unused_files` |
 | 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test: `oxi-desktop` 250 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+Test: `oxi-desktop` 253 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
 
 Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 
@@ -535,7 +536,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Modifiche Git a margine (gutter) |  | NV | sì |  |
 | Git Blame inline (autore per riga) |  | NV | sì |  |
 | Lista delle funzioni | Ctrl+Alt+G | OK | sì | F-02 |
-| Lista degli include | Ctrl+Shift+I | PARZ | sì | mancano scelta cartella, pulisci, filtro: F-03 |
+| Lista degli include | — | OK | sì | F-03 |
 | Struttura JSON/XML | Ctrl+Shift+J | MANCA | — | pannello albero con modifica valori e formattazione: F-10 |
 
 ### Menu Documento — 88 voci (NV 86, PARZ 2)

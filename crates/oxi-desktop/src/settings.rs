@@ -1031,6 +1031,20 @@ impl AppSettings {
 
     /// Percorso del database SQLite del plugin Database (vuoto = nessuno;
     /// `OXIPAD_DB_PATH` resta come override da ambiente nel plugin).
+    /// Cartelle di confronto del pannello Include, per documento (JSON).
+    pub fn include_ref_folders(&self) -> String {
+        self.file
+            .get_str("include_list/ref_folders")
+            .unwrap_or_default()
+    }
+
+    pub fn set_include_ref_folders(&mut self, json: &str) -> bool {
+        self.set(
+            "include_list/ref_folders",
+            SettingValue::String(json.to_string()),
+        )
+    }
+
     pub fn database_path(&self) -> String {
         self.file
             .get_str("plugin/database_path")

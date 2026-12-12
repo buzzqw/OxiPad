@@ -813,3 +813,36 @@ fn function_list_has_filter_sort_and_line_numbers() {
         "il filtro non agisce"
     );
 }
+
+/// Include: stato dei file, gruppi, cartella di confronto e inserimento.
+#[test]
+fn include_list_shows_state_and_offers_the_unused_files() {
+    isolate_network();
+    let env = Env::new("vista-include");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    state.edit_with(|source, _| {
+        Some(textops::Edit {
+            start: 0,
+            end: source.len(),
+            text: "\\input{manca}\n".to_string(),
+            selection: (0, 0),
+        })
+    });
+    let other = env.file("avanzo.tex");
+    std::fs::write(&other, "x").unwrap();
+    let folder = other.parent().unwrap().to_path_buf();
+    let _ = run_action(&mut state, Action::LeftPanel(5));
+    let _ = update(
+        &mut state,
+        Msg::Include(include_list::Edit::FolderPicked(Some(folder))),
+    );
+    for label in ["\\input  (1)  ⚠1", "⚠  manca  (riga 1)", "📄  avanzo.tex"] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+    let _ = update(
+        &mut state,
+        Msg::Include(include_list::Edit::Insert("input", other)),
+    );
+    let text = state.active_editor().unwrap().text().to_string();
+    assert!(text.contains("\\input{avanzo}"), "{text}");
+}
