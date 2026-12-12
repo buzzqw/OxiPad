@@ -565,6 +565,14 @@ impl AppSettings {
         self.set("file/defer_tabs_threshold_mb", SettingValue::Int(value))
     }
 
+    pub fn autobackup_max_per_file(&self) -> usize {
+        let value = self
+            .file
+            .get_int("file/autobackup_max_per_file")
+            .unwrap_or(20);
+        usize::try_from(value).unwrap_or(20)
+    }
+
     pub fn autobackup_enabled(&self) -> bool {
         self.file
             .get_bool("file/autobackup_enabled")

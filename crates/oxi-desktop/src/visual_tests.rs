@@ -997,3 +997,48 @@ fn json_panel_edits_the_document() {
         "{\n  \"z\": 7,\n  \"a\": \"x\"\n}\n"
     );
 }
+
+/// Cronologia locale: ogni salvataggio lascia uno snapshot, il ripristino
+/// chiede conferma e rimette quel contenuto.
+#[test]
+fn local_history_lists_and_restores_saved_versions() {
+    use local_history::Edit;
+    isolate_network();
+    let env = Env::new("vista-cronologia");
+    let (mut state, _) = fresh(&env, 1, Doc::Md);
+    state.settings.toggle_autobackup_enabled();
+    let save = |state: &mut State, text: &str| {
+        state.edit_with(|source, _| {
+            Some(textops::Edit {
+                start: 0,
+                end: source.len(),
+                text: text.to_string(),
+                selection: (0, 0),
+            })
+        });
+        let tab = state.active().unwrap();
+        state.save_tab(tab);
+    };
+    save(&mut state, "prima\n");
+    save(&mut state, "seconda\n");
+    let _ = run_action(&mut state, Action::LocalHistory);
+    for label in [
+        "Ripristina questo snapshot",
+        "Chiudi",
+        "Snapshot di: note.md",
+    ] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+    let send = |state: &mut State, edit| {
+        let _ = update(state, Msg::History(edit));
+    };
+    send(&mut state, Edit::Select(1));
+    send(&mut state, Edit::Restore);
+    assert!(visible(&state, "Sì").is_some(), "nessuna conferma");
+    send(&mut state, Edit::Confirm);
+    assert_eq!(state.active_editor().unwrap().text(), "prima\n");
+    assert_eq!(
+        std::fs::read_to_string(env.file("note.md")).unwrap(),
+        "prima\n"
+    );
+}

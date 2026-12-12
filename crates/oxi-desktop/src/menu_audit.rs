@@ -2627,6 +2627,9 @@ fn check(
                 editor.blame_author(0)
             );
         }
+        Action::LocalHistory => {
+            ensure!(state.history.is_some(), "cronologia non aperta");
+        }
         Action::ToggleProjectManager => {
             ensure!(state.panels.dock_open(4), "Project Manager non aperto");
         }

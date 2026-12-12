@@ -67,6 +67,7 @@ mod incremental;
 mod json_xml;
 mod langbar;
 mod latex_tools;
+mod local_history;
 mod menu;
 #[cfg(test)]
 mod menu_audit;
@@ -931,6 +932,7 @@ enum Msg {
     Include(include_list::Edit),
     Forwarded(Vec<PathBuf>),
     JsonXml(json_xml::Edit),
+    History(local_history::Edit),
     GitRefresh,
     GitSnapshotDone(Option<(PathBuf, Vec<gitview::RepoEntry>, Option<String>)>),
     GitStage(PathBuf, bool),
@@ -2121,6 +2123,7 @@ struct State {
     expanded_dirs: HashSet<PathBuf>,
     outline_filter: String,
     include_filter: String,
+    history: Option<local_history::History>,
     json_xml: Option<json_xml::Panel>,
     json_view: json_xml::View,
     project: project::Project,
@@ -3170,6 +3173,7 @@ impl State {
             expanded_dirs: HashSet::new(),
             outline_filter: String::new(),
             include_filter: String::new(),
+            history: None,
             json_xml: None,
             json_view: Default::default(),
             project: saved_project,
@@ -4133,6 +4137,7 @@ impl State {
     fn dialog_open(&self) -> bool {
         self.print.is_some()
             || self.bar_dialog.is_some()
+            || self.history.is_some()
             || self.settings_open
             || self.column_dialog.is_some()
             || self.spell_review.is_some()
@@ -6270,6 +6275,43 @@ impl State {
         }
     }
 
+    /// Rilegge da disco il documento della scheda.
+    fn reload_tab(&mut self, tab: TabId, path: &Path) {
+        match Editor::open(path) {
+            Ok(mut editor) => {
+                self.settings.apply(&mut editor);
+                editor.set_keyboard_enabled(self.editor_keyboard);
+                self.doc_stats
+                    .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+                self.documents.insert(tab, editor);
+                self.model.apply(Command::SetModified {
+                    tab,
+                    modified: false,
+                });
+                self.refresh_outline();
+                self.refresh_markdown();
+                self.status = format!("Ricaricato {}", path.display());
+            }
+            Err(error) => self.status = format!("{}: {error}", path.display()),
+        }
+    }
+
+    /// Il testo della scheda nella codifica con cui va scritto.
+    fn encoded(&self, tab: TabId) -> Result<Vec<u8>, String> {
+        let text = self
+            .documents
+            .get(&tab)
+            .ok_or_else(|| "scheda chiusa".to_string())?
+            .text();
+        if let Some(choice) = self.encodings.get(&tab) {
+            choice.encode(text).map_err(|error| error.to_string())
+        } else if let Some(detection) = self.detections.get(&tab) {
+            oxi_encoding::encode_text(text, detection).map_err(|error| error.to_string())
+        } else {
+            Ok(text.as_bytes().to_vec())
+        }
+    }
+
     fn save_tab(&mut self, tab: TabId) {
         if self.readonly.contains(&tab) {
             self.status = "File in sola lettura: salvataggio rifiutato".to_string();
@@ -6349,28 +6391,12 @@ impl State {
             replacement.set_selection(Selection::caret(replacement.offset_for(line, column)));
             self.documents.insert(tab, replacement);
         }
-        let Some(editor) = self.documents.get(&tab) else {
-            return;
-        };
-        let text = editor.text();
-        let bytes = if let Some(choice) = self.encodings.get(&tab) {
-            match choice.encode(text) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    self.status = format!("Errore salvando {}: {error}", path.display());
-                    return;
-                }
+        let bytes = match self.encoded(tab) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.status = format!("Errore salvando {}: {error}", path.display());
+                return;
             }
-        } else if let Some(detection) = self.detections.get(&tab) {
-            match oxi_encoding::encode_text(text, detection) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    self.status = format!("Errore salvando {}: {error}", path.display());
-                    return;
-                }
-            }
-        } else {
-            text.as_bytes().to_vec()
         };
         if self.settings.backup_on_save() && path.exists() {
             let mut backup_os = path.clone().into_os_string();
@@ -6410,6 +6436,7 @@ impl State {
         }
         self.status = format!("Salvato {}", path.display());
         self.settings.push_recent(&path);
+        local_history::snapshot(self, &path, &bytes);
         chktex_after_save(self, &path);
     }
 
@@ -8247,6 +8274,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_flag!(search_replace_open);
                     close_flag!(settings_open);
                     close_opt!(column_dialog);
+                    close_opt!(history);
                     close_opt!(spell_review);
                     close_flag!(palette_open);
                     close_flag!(goto_open);
@@ -9848,6 +9876,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Include(edit) => return include_list::update(state, edit),
         Msg::Forwarded(paths) => return single_instance::open(state, paths),
         Msg::JsonXml(edit) => return json_xml::update(state, edit),
+        Msg::History(edit) => return local_history::update(state, edit),
         Msg::GitRefresh => {
             let dir = state.file_browser_root.clone();
             return Task::perform(
@@ -14659,6 +14688,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.print.is_some() {
         root = root.push(print::overlay(state));
     }
+    if state.history.is_some() {
+        root = root.push(local_history::view(state));
+    }
     if state.open_top.is_some() || state.popup.is_some() {
         root = root.push(menu_overlay(state));
     }
@@ -17375,29 +17407,8 @@ fn active_path(state: &State) -> Option<PathBuf> {
 /// Ricarica il documento attivo dal disco, scartando il buffer corrente.
 /// Chiamata solo dopo la conferma quando il tab è modificato.
 fn reload_active(state: &mut State) -> Task<Msg> {
-    let Some(tab) = state.active() else {
-        return Task::none();
-    };
-    let Some(path) = active_path(state) else {
-        return Task::none();
-    };
-    match Editor::open(&path) {
-        Ok(mut editor) => {
-            state.settings.apply(&mut editor);
-            editor.set_keyboard_enabled(state.editor_keyboard);
-            state
-                .doc_stats
-                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
-            state.documents.insert(tab, editor);
-            state.model.apply(Command::SetModified {
-                tab,
-                modified: false,
-            });
-            state.refresh_outline();
-            state.refresh_markdown();
-            state.status = format!("Ricaricato {}", path.display());
-        }
-        Err(error) => state.status = format!("{}: {error}", path.display()),
+    if let (Some(tab), Some(path)) = (state.active(), active_path(state)) {
+        state.reload_tab(tab, &path);
     }
     Task::none()
 }
@@ -17457,6 +17468,7 @@ fn autobackup_tick(state: &mut State) {
         None
     };
     let snapshot = state.model.snapshot();
+    let mut copies = Vec::new();
     for tab in snapshot.tabs.iter().filter(|tab| tab.modified) {
         let (Some(path), Some(editor)) = (&tab.path, state.documents.get(&tab.id)) else {
             continue;
@@ -17475,6 +17487,12 @@ fn autobackup_tick(state: &mut State) {
             PathBuf::from(autosave)
         };
         let _ = fs::write(&target, editor.text());
+        copies.push((tab.id, path.clone()));
+    }
+    for (tab, path) in copies {
+        if let Ok(bytes) = state.encoded(tab) {
+            local_history::snapshot(state, &path, &bytes);
+        }
     }
     // Pruning: conserva solo gli `.autosave` più recenti nella cartella
     // di backup (`file/autobackup_max_total`, 0 = nessun limite).
@@ -19495,6 +19513,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 state.status = "Nessuna \\label nel documento".to_string();
             }
         }
+        Action::LocalHistory => return local_history::update(state, local_history::Edit::Open),
         Action::InsertImage => {
             return Task::perform(image_dialog(active_path(state)), Msg::ImagePicked);
         }

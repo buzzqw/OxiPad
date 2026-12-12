@@ -177,6 +177,7 @@ pub enum Action {
     /// Anteprima PDF/Markdown nel pannello a destra.
     ToggleRightPanel,
     ToggleProjectManager,
+    LocalHistory,
     ToggleShowWhitespace,
     ToggleShowEol,
     ToggleFocusMode,
@@ -1529,6 +1530,13 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
             "Ricarica dal disco",
             Action::Reload,
             "Ctrl+Shift+R",
+            None,
+            ctx.has_path,
+        )
+        .push(
+            "Cronologia locale…",
+            Action::LocalHistory,
+            "",
             None,
             ctx.has_path,
         )
