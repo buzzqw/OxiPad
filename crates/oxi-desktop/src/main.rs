@@ -2120,6 +2120,8 @@ struct State {
     expanded_dirs: HashSet<PathBuf>,
     outline_filter: String,
     include_filter: String,
+    /// Ultimo testo copiato da una selezione rettangolare.
+    rectangle_clipboard: Option<String>,
     export_cancel: Option<process::CancelHandle>,
     history: Option<local_history::History>,
     json_xml: Option<json_xml::Panel>,
@@ -3171,6 +3173,7 @@ impl State {
             expanded_dirs: HashSet::new(),
             outline_filter: String::new(),
             include_filter: String::new(),
+            rectangle_clipboard: None,
             export_cancel: None,
             history: None,
             json_xml: None,
@@ -3762,16 +3765,21 @@ impl State {
         let text = self
             .documents
             .get(&tab)
-            .map(|editor| editor.selected_text().to_string())
+            .map(|editor| editor.copy_text())
             .unwrap_or_default();
         if text.is_empty() {
             self.status = "Nessuna selezione".to_string();
             return Task::none();
         }
         self.remember_clipboard(&text);
+        self.rectangle_clipboard = self
+            .documents
+            .get(&tab)
+            .filter(|editor| editor.is_rectangular())
+            .map(|_| text.clone());
         if cut
             && let Some(editor) = self.documents.get_mut(&tab)
-            && editor.insert("")
+            && editor.delete_selected()
         {
             self.doc_stats
                 .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
@@ -3808,6 +3816,7 @@ impl State {
         } else {
             None
         };
+        let block = self.rectangle_clipboard.as_deref() == Some(text);
         let inserted = if let Some(smart) = smart {
             smart
         } else if self.settings.auto_indent_paste() && text.contains('\n') {
@@ -3816,7 +3825,12 @@ impl State {
         } else {
             text.to_string()
         };
-        if editor.insert(&inserted) {
+        let pasted = if block {
+            editor.paste_rectangle(text)
+        } else {
+            editor.insert(&inserted)
+        };
+        if pasted {
             self.doc_stats
                 .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
             self.model.apply(Command::SetModified {
@@ -26557,7 +26571,7 @@ fn status_info(state: &State) -> statusbar::Info {
         label => label,
     });
     let selection = editor.and_then(|e| {
-        let text = e.selected_text();
+        let text = e.copy_text();
         (!text.is_empty()).then(|| {
             let lines = text.matches('\n').count() + 1;
             (text.chars().count(), lines, text.len())

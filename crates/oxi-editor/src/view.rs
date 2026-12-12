@@ -632,6 +632,8 @@ struct Program<'a> {
 struct State {
     focused: bool,
     dragging: bool,
+    /// Il trascinamento in corso è rettangolare (Alt).
+    rectangle: bool,
     modifiers: keyboard::Modifiers,
     /// Testo in composizione IME (v1: disegnato dall'overlay di
     /// `iced_winit`, passthrough come in `text_input` iced).
@@ -650,6 +652,7 @@ impl Default for State {
         Self {
             focused: true,
             dragging: false,
+            rectangle: false,
             modifiers: keyboard::Modifiers::default(),
             preedit: None,
             window_focused: true,
@@ -904,6 +907,28 @@ impl Widget<Message, Theme, Renderer> for EditorWidget<'_> {
     }
 }
 
+/// Alt+Shift+freccia (senza Ctrl): selezione rettangolare da tastiera.
+fn rectangle_key(event: &keyboard::Event) -> Option<Key> {
+    let keyboard::Event::KeyPressed {
+        key: keyboard::Key::Named(named),
+        modifiers,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    if !(modifiers.alt() && modifiers.shift()) || modifiers.control() {
+        return None;
+    }
+    match named {
+        Named::ArrowUp => Some(Key::Up),
+        Named::ArrowDown => Some(Key::Down),
+        Named::ArrowLeft => Some(Key::Left),
+        Named::ArrowRight => Some(Key::Right),
+        _ => None,
+    }
+}
+
 /// Il canvas cattura i tasti solo se ha il fuoco **e** l'editor è abilitato.
 /// Con un menu o un dialogo aperto la tastiera è disattivata e i tasti
 /// devono restare disponibili alla subscription globale (`keyboard::listen`
@@ -945,7 +970,19 @@ impl canvas::Program<Message> for Program<'_> {
                     }
                 }
                 state.dragging = true;
+                state.rectangle = state.modifiers.alt();
                 let (line, column) = editor.cell_at(position.x, position.y);
+                if state.rectangle {
+                    state.last_click = None;
+                    return Some(
+                        canvas::Action::publish(Message::RectStart {
+                            line,
+                            column,
+                            extend: state.modifiers.shift(),
+                        })
+                        .and_capture(),
+                    );
+                }
                 let now = Instant::now();
                 let double_click = is_double_click(state.last_click, now, position);
                 state.last_click = Some((now, position));
@@ -979,7 +1016,11 @@ impl canvas::Program<Message> for Program<'_> {
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { position }) if state.dragging => {
                 let (line, column) = editor.cell_at(position.x - bounds.x, position.y - bounds.y);
-                Some(canvas::Action::publish(Message::Drag { line, column }))
+                Some(canvas::Action::publish(if state.rectangle {
+                    Message::RectDrag { line, column }
+                } else {
+                    Message::Drag { line, column }
+                }))
             }
             iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 cursor.position_in(bounds)?;
@@ -1026,6 +1067,9 @@ impl canvas::Program<Message> for Program<'_> {
                         canvas::Action::publish(Message::Key(KeyInput::new(Key::Escape)))
                             .and_capture(),
                     );
+                }
+                if let Some(key) = rectangle_key(event) {
+                    return Some(canvas::Action::publish(Message::RectKey(key)).and_capture());
                 }
                 let input = key_input(event)?;
                 Some(canvas::Action::publish(Message::Key(input)).and_capture())

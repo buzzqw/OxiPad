@@ -408,6 +408,17 @@ pub enum Message {
     SelectWord { line: u64, column: u64 },
     /// Trascinamento col tasto premuto: sposta solo `head`.
     Drag { line: u64, column: u64 },
+    /// Alt+clic: inizio di una selezione rettangolare (con Shift, parte
+    /// dal cursore).
+    RectStart {
+        line: u64,
+        column: u64,
+        extend: bool,
+    },
+    /// Alt+trascina: l'altro angolo del rettangolo.
+    RectDrag { line: u64, column: u64 },
+    /// Alt+Shift+freccia: estende il rettangolo di una riga o colonna.
+    RectKey(Key),
     /// Rotella, in righe (positivo = verso il basso).
     Scroll { lines: f32 },
     /// Zoom carattere (Ctrl+rotella): delta in punti font, segno =
@@ -495,6 +506,8 @@ pub struct Editor {
     /// Cursori/selezioni aggiuntive del multi-cursore (la primaria è
     /// [`Editor::selection`]).
     extra_selections: Vec<Selection>,
+    /// Angoli (riga, colonna) della selezione rettangolare in corso.
+    rectangle: Option<[(u64, u64); 2]>,
     /// Colonna desiderata per Su/Giù/PagSu/PagGiù.
     goal_column: Option<usize>,
     top_line: usize,
@@ -595,6 +608,7 @@ impl Editor {
             line_starts: vec![0],
             selection: Selection::default(),
             extra_selections: Vec::new(),
+            rectangle: None,
             goal_column: None,
             top_line: 0,
             left_column: 0,
@@ -2386,8 +2400,52 @@ impl Editor {
 
     /// Applica un messaggio. Restituisce `true` se lo stato è cambiato.
     pub fn handle(&mut self, message: Message) -> bool {
+        if matches!(
+            message,
+            Message::Click { .. } | Message::SelectWord { .. } | Message::Key(_)
+        ) {
+            self.rectangle = None;
+        }
         match message {
             Message::ContextMenu { .. } => false,
+            Message::RectStart {
+                line,
+                column,
+                extend,
+            } => {
+                let anchor = if extend {
+                    self.cursor_position()
+                } else {
+                    (self.clamp_line(line) as u64, column)
+                };
+                self.select_rectangle(anchor, (line, column));
+                true
+            }
+            Message::RectDrag { line, column } => {
+                let anchor = self
+                    .rectangle
+                    .map_or_else(|| self.cursor_position(), |corners| corners[0]);
+                self.select_rectangle(anchor, (line, column));
+                true
+            }
+            Message::RectKey(key) => {
+                if !self.keyboard_enabled {
+                    return false;
+                }
+                let [anchor, (mut line, mut column)] = self.rectangle.unwrap_or_else(|| {
+                    let at = self.cursor_position();
+                    [at, at]
+                });
+                match key {
+                    Key::Up => line = line.saturating_sub(1),
+                    Key::Down => line += 1,
+                    Key::Left => column = column.saturating_sub(1),
+                    Key::Right => column += 1,
+                    _ => return false,
+                }
+                self.select_rectangle(anchor, (line, column));
+                true
+            }
             Message::Click {
                 line,
                 column,
@@ -2488,6 +2546,102 @@ impl Editor {
     }
 
     /// Sostituisce la selezione con `text` (una transazione).
+    /// Una selezione per riga fra le due colonne; le righe corte si fermano
+    /// alla loro fine (niente spazio virtuale, come upstream).
+    fn select_rectangle(&mut self, anchor: (u64, u64), head: (u64, u64)) {
+        let head = (self.clamp_line(head.0) as u64, head.1);
+        let (top, bottom) = (anchor.0.min(head.0), anchor.0.max(head.0));
+        let mut extras = Vec::new();
+        for line in top..=bottom {
+            let selection = Selection {
+                anchor: self.offset_for(line, anchor.1),
+                head: self.offset_for(line, head.1),
+            };
+            if line == head.0 {
+                self.selection = selection;
+            } else {
+                extras.push(selection);
+            }
+        }
+        self.extra_selections = extras;
+        self.rectangle = Some([anchor, head]);
+        self.goal_column = None;
+        self.ensure_cursor_visible();
+    }
+
+    pub fn is_rectangular(&self) -> bool {
+        self.rectangle.is_some() && !self.extra_selections.is_empty()
+    }
+
+    /// Testo di tutte le selezioni, dall'alto in basso, una per riga.
+    pub fn copy_text(&self) -> String {
+        if self.extra_selections.is_empty() {
+            return self.selected_text().to_string();
+        }
+        let mut ranges = self.selection_ranges();
+        ranges.sort_unstable();
+        let parts: Vec<&str> = ranges
+            .iter()
+            .map(|(start, end)| &self.text[*start..*end])
+            .collect();
+        if parts.iter().all(|part| part.is_empty()) {
+            String::new()
+        } else {
+            parts.join("\n")
+        }
+    }
+
+    /// Cancella il contenuto di tutte le selezioni (Taglia).
+    pub fn delete_selected(&mut self) -> bool {
+        if self.extra_selections.is_empty() {
+            return self.insert("");
+        }
+        let empty = vec![String::new(); self.selection_count()];
+        self.replace_selections_with(&empty)
+    }
+
+    /// Incolla un blocco copiato in rettangolo: una riga del blocco per riga
+    /// del documento, tutte alla colonna del cursore.
+    pub fn paste_rectangle(&mut self, block: &str) -> bool {
+        self.extra_selections.clear();
+        let start = self.selection.start();
+        let (line, column) = self.cursor_position_of(start);
+        let (end_line, _) = self.cursor_position_of(self.selection.end());
+        let mut text = self.text.clone();
+        let mut edits = Vec::new();
+        let count = self.line_starts.len() as u64;
+        let mut tail = String::new();
+        for (index, part) in block.split('\n').enumerate() {
+            let target = line + index as u64;
+            if target < count {
+                let at = self.offset_for(target, column).0 as usize;
+                let have = self.cursor_position_of(ByteOffset(at as u64)).1;
+                let pad = " ".repeat(column.saturating_sub(have) as usize);
+                edits.push((at, format!("{pad}{part}")));
+            } else {
+                tail.push('\n');
+                tail.push_str(&" ".repeat(column as usize));
+                tail.push_str(part);
+            }
+        }
+        // Dal fondo: le posizioni precedenti restano valide.
+        text.push_str(&tail);
+        for (at, part) in edits.iter().rev() {
+            text.insert_str(*at, part);
+        }
+        // La selezione sparisce insieme all'inserimento (stessa riga).
+        if line == end_line && !self.selection.is_empty() {
+            let from = start.0 as usize + edits.first().map_or(0, |(_, part)| part.len());
+            let length = (self.selection.end().0 - start.0) as usize;
+            text.replace_range(from..from + length, "");
+        }
+        let len = self.text.len();
+        let changed = self.replace(0, len, &text);
+        let caret = self.offset_for(line, column);
+        self.set_selection(Selection::caret(caret));
+        changed
+    }
+
     pub fn insert(&mut self, text: &str) -> bool {
         let (start, end) = self.selected_range();
         self.replace(start, end, text)

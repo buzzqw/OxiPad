@@ -1697,3 +1697,52 @@ fn word_under_cursor_highlights_whole_occurrences_only() {
     editor.update_word_highlights(false);
     assert!(editor.word_highlights().is_empty());
 }
+
+fn drag_rectangle(editor: &mut Editor, from: (u64, u64), to: (u64, u64)) {
+    editor.handle(Message::RectStart {
+        line: from.0,
+        column: from.1,
+        extend: false,
+    });
+    editor.handle(Message::RectDrag {
+        line: to.0,
+        column: to.1,
+    });
+}
+
+#[test]
+fn alt_drag_selects_a_rectangle_and_types_on_every_line() {
+    let mut editor = Editor::from_text("abcdef\nxy\nmnopqr\n");
+    drag_rectangle(&mut editor, (0, 1), (2, 4));
+    assert!(editor.is_rectangular());
+    // La riga corta si ferma alla sua fine: niente spazio virtuale.
+    assert_eq!(editor.copy_text(), "bcd\ny\nnop");
+    assert!(editor.handle(Message::Key(KeyInput::text("-"))));
+    assert_eq!(editor.text(), "a-ef\nx-\nm-qr\n");
+}
+
+#[test]
+fn rectangle_cut_and_column_paste() {
+    let mut editor = Editor::from_text("abc\ndef\n");
+    drag_rectangle(&mut editor, (0, 1), (1, 2));
+    assert_eq!(editor.copy_text(), "b\ne");
+    assert!(editor.delete_selected());
+    assert_eq!(editor.text(), "ac\ndf\n");
+    editor.set_selection(Selection::caret(ByteOffset(2)));
+    assert!(editor.paste_rectangle("1\n2\n3"));
+    assert_eq!(editor.text(), "ac1\ndf2\n  3");
+}
+
+#[test]
+fn alt_shift_arrows_extend_the_rectangle() {
+    let mut editor = Editor::from_text("abc\ndef\n");
+    editor.handle(Message::RectKey(Key::Right));
+    editor.handle(Message::RectKey(Key::Down));
+    assert_eq!(editor.copy_text(), "a\nd");
+    editor.handle(Message::Click {
+        line: 0,
+        column: 0,
+        extend: false,
+    });
+    assert!(!editor.is_rectangular());
+}
