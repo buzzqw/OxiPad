@@ -45,7 +45,10 @@ fn paint_editor_overlays(
     row_h: f32,
     cell_w: f32,
 ) {
-    if editor.diagnostics().is_empty() && editor.match_highlights().is_empty() {
+    if editor.diagnostics().is_empty()
+        && editor.match_highlights().is_empty()
+        && editor.word_highlights().is_empty()
+    {
         return;
     }
     let rows = (bounds.height / row_h).floor() as u64;
@@ -87,6 +90,25 @@ fn paint_editor_overlays(
             text_x + (col.saturating_sub(left) as f32) * cell_w
         }
     };
+    // Parola sotto il cursore: solo le occorrenze nelle righe visibili.
+    let visible_from = editor.offset_for(editor.top_line(), 0).0;
+    let visible_to = editor.offset_for(editor.top_line() + rows + 1, 0).0;
+    for &(start, stop) in editor.word_highlights() {
+        if stop < visible_from || start > visible_to.max(visible_from) {
+            continue;
+        }
+        let (Some((y, _, col1)), Some((stop_y, _, col2))) = (row_index(start), row_index(stop))
+        else {
+            continue;
+        };
+        if stop_y == y && col2 > col1 {
+            frame.fill_rectangle(
+                Point::new(x_of(col1), y),
+                Size::new(x_of(col2) - x_of(col1), row_h),
+                Color::from_rgba(0.35, 0.6, 0.95, 0.28),
+            );
+        }
+    }
     // Evidenziazione coppia corrispondente (dietro/sopra il glifo).
     for &(start, stop) in editor.match_highlights() {
         let Some((y, start_line, col1)) = row_index(start) else {

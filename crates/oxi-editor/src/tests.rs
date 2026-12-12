@@ -1674,3 +1674,26 @@ fn point_size_drives_pixel_metrics() {
     assert_eq!(metrics.row_height, 19.0);
     assert!((metrics.char_width - 8.8).abs() < 0.01);
 }
+
+#[test]
+fn word_under_cursor_highlights_whole_occurrences_only() {
+    let mut editor = Editor::from_text("uno unoxx uno_2 uno\n");
+    let caret = |editor: &mut Editor, at: u64| {
+        editor.set_selection(Selection::caret(ByteOffset(at)));
+        editor.update_word_highlights(true);
+        editor.word_highlights().to_vec()
+    };
+    assert_eq!(caret(&mut editor, 1), [(0, 3), (16, 19)]);
+    // Sul bordo della parola, con la selezione o da spenta: niente.
+    assert!(caret(&mut editor, 0).is_empty());
+    assert!(caret(&mut editor, 3).is_empty());
+    editor.set_selection(Selection {
+        anchor: ByteOffset(0),
+        head: ByteOffset(2),
+    });
+    editor.update_word_highlights(true);
+    assert!(editor.word_highlights().is_empty());
+    editor.set_selection(Selection::caret(ByteOffset(1)));
+    editor.update_word_highlights(false);
+    assert!(editor.word_highlights().is_empty());
+}

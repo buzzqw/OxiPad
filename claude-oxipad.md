@@ -37,9 +37,11 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | D-07 impostazioni pagina | ✅ | Formato (anche personalizzato), orientamento, unità mm/pollici/punti, margini con decimali, pagine per foglio e ordine (passati a CUPS), miniatura del foglio. Test `units_convert_margins_and_custom_paper`, `print_dialogs_show_every_control` |
 | 2026-12-12 | D-08 stampa | ✅ | Opzioni come `ui/print_options_dialog.py` (4 preset, intestazione e piè a tre campi, linee, carattere, segnaposto), poi stampante, copie e intervallo; invio con `lp`. Corpo nel font dell'editor |
 | 2026-12-12 | D-09 anteprima di stampa e PDF | ✅ | Anteprima in finestra navigabile (pagine, zoom, Stampa) invece che nel pannello. «Genera PDF» resta testo semplice, come upstream (`setPlainText`: la riga «syntax highlighting» di D-09 era un errore di analisi), e ora apre il file generato |
+| 2026-12-12 | Difetto: chiavi fuori schema | ✅ | Una chiave non registrata in `oxi-config` non si salvava, senza errori: riesecuzione automatica, sincronizzazione inversa, percentuale dei bordi (D-02) e unità, margini decimali, pagine per foglio e ordine (D-07) si perdevano al riavvio. Registrate; il test `every_written_key_is_in_the_schema` lo impedisce |
+| 2026-12-12 | E-01 evidenziazione automatica | ✅ | Parola sotto il cursore (intera, maiuscole distinte, non sul bordo né con selezione, fino a 200 kB), voce in Cerca con la preferenza `editor/smart_highlight_enabled`. Test `word_under_cursor_highlights_whole_occurrences_only` |
 | 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test: `oxi-desktop` 241 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+Test: `oxi-desktop` 243 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
 
 Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 
@@ -482,7 +484,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Prossimo bookmark | F2 | NV | sì |  |
 | Bookmark precedente | Shift+F2 | NV | sì |  |
 | Rimuovi tutti i bookmark |  | NV | sì |  |
-| Evidenziazione automatica parola |  | MANCA | — | evidenziazione automatica delle occorrenze: E-01 |
+| Evidenziazione automatica parola |  | OK | sì | E-01 |
 | Evidenzia in Rosso (Ctrl+1) | Ctrl+1 | NV | sì |  |
 | Evidenzia in Verde (Ctrl+2) | Ctrl+2 | NV | sì |  |
 | Evidenzia in Blu (Ctrl+3) | Ctrl+3 | NV | sì |  |

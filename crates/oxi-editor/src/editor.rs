@@ -533,6 +533,8 @@ pub struct Editor {
     diagnostics: Vec<Diagnostic>,
     /// Intervalli della coppia sotto il cursore (matching parentesi/amb.).
     match_highlights: Vec<(u64, u64)>,
+    /// Occorrenze della parola sotto il cursore.
+    word_highlights: Vec<(u64, u64)>,
     /// Riga guida verticale visiva (`editor/edge_column`); 0 = spenta.
     edge_column: usize,
     /// Zona morta typewriter in righe (`editor/typewriter_deadzone`).
@@ -615,6 +617,7 @@ impl Editor {
             typewriter_mode: false,
             diagnostics: Vec::new(),
             match_highlights: Vec::new(),
+            word_highlights: Vec::new(),
             edge_column: 0,
             typewriter_deadzone: 0,
             show_git_gutter: true,
@@ -1080,6 +1083,46 @@ impl Editor {
     #[must_use]
     pub fn match_highlights(&self) -> &[(u64, u64)] {
         &self.match_highlights
+    }
+
+    /// «Evidenziazione automatica parola»: tutte le occorrenze intere della
+    /// parola in cui si trova il cursore. Niente con una selezione, con il
+    /// cursore sul bordo della parola o su file oltre 200 kB (come upstream).
+    pub fn update_word_highlights(&mut self, enabled: bool) {
+        self.word_highlights.clear();
+        let selection = self.selection;
+        if !enabled || selection.anchor != selection.head || self.text().len() > 200_000 {
+            return;
+        }
+        let text = self.text();
+        let caret = (selection.head.0 as usize).min(text.len());
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let (before, after) = text.split_at(caret);
+        if !before.chars().next_back().is_some_and(word) || !after.chars().next().is_some_and(word)
+        {
+            return;
+        }
+        let start = caret - (before.len() - before.trim_end_matches(word).len());
+        let end = caret + (after.len() - after.trim_start_matches(word).len());
+        let needle = &text[start..end];
+        if needle.chars().count() < 2 {
+            return;
+        }
+        let found = text
+            .match_indices(needle)
+            .filter(|(at, hit)| {
+                !text[..*at].chars().next_back().is_some_and(word)
+                    && !text[at + hit.len()..].chars().next().is_some_and(word)
+            })
+            .map(|(at, hit)| (at as u64, (at + hit.len()) as u64))
+            .take(5000)
+            .collect();
+        self.word_highlights = found;
+    }
+
+    #[must_use]
+    pub fn word_highlights(&self) -> &[(u64, u64)] {
+        &self.word_highlights
     }
 
     pub fn set_show_git_gutter(&mut self, show: bool) {

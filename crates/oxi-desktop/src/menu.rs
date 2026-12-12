@@ -198,6 +198,7 @@ pub enum Action {
     ToggleSmartTypography,
     ToggleParagraphFocus,
     ToggleFollowFile,
+    ToggleSmartHighlight,
     FoldAll,
     UnfoldAll,
     SetLineEnding(LineEndingChoice),
@@ -1009,6 +1010,7 @@ pub struct Context {
     pub smart_typography: bool,
     pub paragraph_focus: bool,
     pub follow_file: bool,
+    pub smart_highlight: bool,
     pub eol: &'static str,
     pub bom: bool,
     pub encoding: &'static str,
@@ -1841,6 +1843,13 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
         // NotePadPQ): la pulizia marchi da tastiera passa dal dispatcher
         // solo con l'editor focalizzato e marchi presenti.
         .when(doc, "Rimuovi tutti i mark", Action::ClearMarks, "")
+        .sep()
+        .check(
+            "Evidenziazione automatica parola",
+            Action::ToggleSmartHighlight,
+            "",
+            ctx.smart_highlight,
+        )
         // Extra di OxiPad.
         .sep()
         .item("Sostituisci nei file…", Action::ReplaceInFiles, "");
@@ -3425,6 +3434,7 @@ mod tests {
             smart_typography: false,
             paragraph_focus: false,
             follow_file: false,
+            smart_highlight: true,
             eol: "LF",
             bom: false,
             encoding: "UTF-8",

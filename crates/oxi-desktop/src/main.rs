@@ -4641,6 +4641,10 @@ impl State {
     /// Evidenzia la coppia (parentesi/ambiente) sotto il cursore.
     fn update_bracket_match(&mut self) {
         let Some(tab) = self.active() else { return };
+        let smart = self.settings.smart_highlight();
+        if let Some(editor) = self.documents.get_mut(&tab) {
+            editor.update_word_highlights(smart);
+        }
         let ranges = {
             let Some(editor) = self.documents.get(&tab) else {
                 return;
@@ -5755,6 +5759,7 @@ impl State {
             smart_typography: self.settings.smart_typography(),
             paragraph_focus: self.settings.paragraph_focus(),
             follow_file: self.settings.follow_file(),
+            smart_highlight: self.settings.smart_highlight(),
             eol,
             bom,
             encoding,
@@ -20467,6 +20472,17 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.status = format!(
                 "Focus paragrafo: {}",
                 if value { "attivo" } else { "disattivo" }
+            );
+        }
+        Action::ToggleSmartHighlight => {
+            let enabled = !state.settings.smart_highlight();
+            state.settings.set_smart_highlight(enabled);
+            for editor in state.documents.values_mut() {
+                editor.update_word_highlights(enabled);
+            }
+            state.status = format!(
+                "Evidenziazione automatica parola: {}",
+                if enabled { "attiva" } else { "disattivata" }
             );
         }
         Action::ToggleFollowFile => {

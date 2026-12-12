@@ -1716,6 +1716,17 @@ impl AppSettings {
         changed
     }
 
+    /// «Evidenziazione automatica parola» (`editor/smart_highlight_enabled`).
+    pub fn smart_highlight(&self) -> bool {
+        self.file
+            .get_bool("editor/smart_highlight_enabled")
+            .unwrap_or(true)
+    }
+
+    pub fn set_smart_highlight(&mut self, value: bool) -> bool {
+        self.set("editor/smart_highlight_enabled", SettingValue::Bool(value))
+    }
+
     /// Margini in mm con i decimali; in mancanza, quelli interi.
     pub fn page_margins_mm(&self) -> [f32; 4] {
         let (_, whole) = self.page_setup();
@@ -2030,6 +2041,40 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Una chiave fuori dallo schema non si salva e non dà errore: ogni
+    /// chiave scritta nel sorgente deve essere registrata.
+    #[test]
+    fn every_written_key_is_in_the_schema() {
+        let source = include_str!("settings.rs");
+        let source = source.split("\n#[cfg(test)]").next().unwrap();
+        let written = regex::Regex::new(r#""([a-z][a-z_]*/[a-z0-9_]+)""#).unwrap();
+        let missing: std::collections::BTreeSet<&str> = written
+            .captures_iter(source)
+            .map(|found| found.get(1).unwrap().as_str())
+            .filter(|key| oxi_config::schema::spec(key).is_none())
+            .collect();
+        assert!(missing.is_empty(), "chiavi fuori schema: {missing:?}");
+    }
+
+    #[test]
+    fn page_setup_extras_are_saved() {
+        let dir = temp_dir("pagina");
+        let path = dir.join("settings.toml");
+        let mut settings = AppSettings::load_from(path.clone(), None);
+        settings.set_page_margins_mm([12.5, 10.0, 8.0, 9.0]);
+        settings.set_page_unit("in");
+        settings.set_pages_per_sheet(4, "rltb");
+        settings.set_smart_highlight(false);
+        let again = AppSettings::load_from(path, None);
+        assert_eq!(again.page_margins_mm(), [12.5, 10.0, 8.0, 9.0]);
+        assert_eq!(again.page_unit(), "in");
+        assert_eq!(
+            (again.pages_per_sheet(), again.page_order()),
+            (4, "rltb".into())
+        );
+        assert!(!again.smart_highlight());
     }
 
     #[test]

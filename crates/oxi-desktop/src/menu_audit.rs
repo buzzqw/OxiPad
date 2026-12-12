@@ -355,6 +355,7 @@ struct Before {
     auto_indent_paste: bool,
     auto_close: bool,
     spell_check: bool,
+    smart_highlight: bool,
     read_only: bool,
     left_on_right: bool,
     preview_position: String,
@@ -392,6 +393,7 @@ impl Before {
             auto_indent_paste: state.settings.auto_indent_paste(),
             auto_close: state.settings.auto_close(),
             spell_check: state.settings.spell_check(),
+            smart_highlight: state.settings.smart_highlight(),
             read_only: state.active_editor().is_some_and(Editor::is_read_only),
             left_on_right: state.settings.left_panel_on_right(),
             preview_position: state.settings.preview_position(),
@@ -2850,6 +2852,12 @@ fn check(
             ensure!(
                 state.active_editor().is_some_and(Editor::paragraph_focus),
                 "editor non aggiornato"
+            );
+        }
+        Action::ToggleSmartHighlight => {
+            ensure!(
+                state.settings.smart_highlight() != before.smart_highlight,
+                "opzione invariata"
             );
         }
         Action::ToggleFollowFile => {

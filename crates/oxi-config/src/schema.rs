@@ -129,6 +129,7 @@ pub const KEYS: &[KeySpec] = &[
     b("editor/smart_typography", false),
     b("editor/paragraph_focus", false),
     b("editor/follow_file", false),
+    b("editor/smart_highlight_enabled", true),
     s("editor/shortcut_overrides", "{}"),
     // theme
     s("theme/active", "Dark"),
@@ -161,6 +162,13 @@ pub const KEYS: &[KeySpec] = &[
     i("file/page_margin_bottom", 20),
     i("file/page_margin_left", 25),
     i("file/page_margin_right", 25),
+    s("file/page_margins_mm", ""),
+    s("file/page_unit", "mm"),
+    i("file/pages_per_sheet", 1),
+    s("file/page_order", "lrtb"),
+    b("build/auto_rerun", true),
+    b("preview/sync_reverse", true),
+    i("view/tiling_edge_percent", 25),
     // file_browser, search
     b("file_browser/follow_active_file", true),
     b("search/auto_refresh_results", true),
