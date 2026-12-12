@@ -277,6 +277,45 @@ impl AppSettings {
         self.file.get_bool("view/tiling_enabled").unwrap_or(true)
     }
 
+    /// Parte dell'editor, in percento, che al bordo attiva la divisione.
+    pub fn tiling_edge_percent(&self) -> i64 {
+        self.file
+            .get_int("view/tiling_edge_percent")
+            .unwrap_or(25)
+            .clamp(10, 45)
+    }
+
+    pub fn set_tiling_edge_percent(&mut self, value: i64) -> bool {
+        let value = value.clamp(10, 45);
+        value != self.tiling_edge_percent()
+            && self.set("view/tiling_edge_percent", SettingValue::Int(value))
+    }
+
+    pub fn toggle_tiling(&mut self) -> bool {
+        let value = !self.tiling_enabled();
+        self.set("view/tiling_enabled", SettingValue::Bool(value)) && value
+    }
+
+    /// «Riesegui LaTeX se servono più passaggi».
+    pub fn auto_rerun(&self) -> bool {
+        self.file.get_bool("build/auto_rerun").unwrap_or(true)
+    }
+
+    pub fn toggle_auto_rerun(&mut self) -> bool {
+        let value = !self.auto_rerun();
+        self.set("build/auto_rerun", SettingValue::Bool(value)) && value
+    }
+
+    /// «Clic nel PDF → sorgente».
+    pub fn preview_sync_reverse(&self) -> bool {
+        self.file.get_bool("preview/sync_reverse").unwrap_or(true)
+    }
+
+    pub fn toggle_preview_sync_reverse(&mut self) -> bool {
+        let value = !self.preview_sync_reverse();
+        self.set("preview/sync_reverse", SettingValue::Bool(value)) && value
+    }
+
     pub fn split_sync_zoom(&self) -> bool {
         self.file.get_bool("view/split_sync_zoom").unwrap_or(false)
     }
@@ -728,7 +767,7 @@ impl AppSettings {
     }
 
     pub fn preview_mermaid(&self) -> bool {
-        self.file.get_bool("preview/mermaid").unwrap_or(false)
+        self.file.get_bool("preview/mermaid").unwrap_or(true)
     }
 
     pub fn toggle_preview_mermaid(&mut self) -> bool {

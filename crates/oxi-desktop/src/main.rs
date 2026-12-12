@@ -724,13 +724,18 @@ enum Msg {
     ResolveClose(CloseReply),
     ReloadConfirm,
     ReloadCancel,
+    /// Annulla: chiude e rimette le impostazioni di quando si è aperto.
     SettingsClose,
+    SettingsOk,
+    SettingsApply,
+    SettingsTilingEdge(i64),
+    SettingsTerminalPick(String),
     SettingsTab(usize),
     SettingsFont(i64),
     SettingsTabWidth(i64),
     SettingsPreviewDelay(i64),
     SettingsResetDefaults,
-    SettingsFontFamilyPrompt,
+    SettingsFontFamilyPick(String),
     SettingsEncodingPick(String),
     SettingsLineEndingPick(String),
     SettingsTerminalPrompt,
@@ -1145,8 +1150,6 @@ enum PromptKind {
     MacroSave,
     /// «Salva sessione corrente…».
     SessionSave,
-    /// «Famiglia carattere»: nome famiglia font (vuoto = automatica).
-    FontFamily,
     /// «Zoom personalizzato»: percentuale di zoom anteprima.
     PreviewZoom,
     /// «Obiettivo di scrittura…».
@@ -1958,6 +1961,9 @@ enum SettingKind {
     LatexProjectParser,
     AutoIndent,
     AutocompleteEnabled,
+    Tiling,
+    AutoRerun,
+    PreviewSyncReverse,
 }
 
 /// Ultimo esito git per documento (invalidato dalla revisione dell'editor).
@@ -2160,6 +2166,13 @@ struct State {
     build_running: bool,
     /// Profilo usato dall'ultima build (per il parser degli errori).
     build_profile_used: Option<BuildProfile>,
+    /// Comando dell'ultima compilazione e ripetizioni automatiche fatte.
+    build_command_line: String,
+    build_reruns: u8,
+    /// Impostazioni e larghezza pannello all'apertura delle Preferenze.
+    settings_backup: Option<Box<(AppSettings, u16)>>,
+    /// Famiglie di caratteri a spaziatura fissa installate.
+    mono_fonts: Vec<String>,
     /// Profili di compilazione (default, utente e progetto).
     profile_store: ProfileStore,
     /// Gestore profili aperto.
@@ -3183,6 +3196,10 @@ impl State {
             build_diagnostics: Vec::new(),
             build_running: false,
             build_profile_used: None,
+            build_command_line: String::new(),
+            build_reruns: 0,
+            settings_backup: None,
+            mono_fonts: Vec::new(),
             profile_store,
             profiles_ui: None,
             build_cancel: process::CancelHandle::new(),
@@ -7119,17 +7136,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 PromptKind::SessionSave => {
                     save_named_session(state, &prompt.value);
                 }
-                PromptKind::FontFamily => {
-                    let family = prompt.value.trim();
-                    state
-                        .settings
-                        .set_font_family((!family.is_empty()).then_some(family));
-                    state.apply_settings();
-                    state.status = match state.settings.font_family() {
-                        Some(family) => format!("Famiglia carattere: {family}"),
-                        None => "Famiglia carattere: automatica".to_string(),
-                    };
-                }
                 PromptKind::TerminalCmd => {
                     state.settings.set_terminal_cmd(prompt.value.trim());
                     state.status = if state.settings.terminal_cmd().is_empty() {
@@ -8226,7 +8232,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     return Task::none();
                 }
                 if state.settings_open && matches!(key, keyboard::Key::Named(Named::Escape)) {
-                    state.settings_open = false;
+                    cancel_preferences(state);
                     return Task::none();
                 }
                 if state.toolbar_dialog.is_some()
@@ -8703,9 +8709,25 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::SettingsTab(tab) => state.settings_tab = tab.min(8),
-        Msg::SettingsClose => {
+        Msg::SettingsClose => cancel_preferences(state),
+        Msg::SettingsOk => {
+            state.settings_backup = None;
             state.settings_open = false;
             state.set_editor_keyboard(true);
+        }
+        Msg::SettingsApply => {
+            state.settings_backup =
+                Some(Box::new((state.settings.clone(), state.panels.left_width)));
+            state.status = "Preferenze applicate".to_string();
+        }
+        Msg::SettingsTilingEdge(delta) => {
+            let value = state.settings.tiling_edge_percent() + delta;
+            state.settings.set_tiling_edge_percent(value);
+        }
+        Msg::SettingsTerminalPick(label) => {
+            if let Some((_, command)) = TERMINALS.iter().find(|(name, _)| *name == label) {
+                state.settings.set_terminal_cmd(command);
+            }
         }
         Msg::SettingsFont(delta) => {
             let size = state.settings.font_size() + delta;
@@ -8861,15 +8883,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.status = "Autosave alla perdita di focus".to_string();
             }
         }
-        Msg::SettingsFontFamilyPrompt => {
-            state.prompt = Some(Prompt {
-                title: "Famiglia carattere".to_string(),
-                hint: "Nome famiglia font (vuoto = automatica)".to_string(),
-                value: state.settings.font_family().unwrap_or_default(),
-                kind: PromptKind::FontFamily,
-            });
-            state.set_editor_keyboard(false);
-            return operation::focus(PROMPT_INPUT);
+        Msg::SettingsFontFamilyPick(name) => {
+            let family = if name == AUTO_FONT { "" } else { name.as_str() };
+            state.settings.set_font_family(Some(family));
+            state.apply_settings();
         }
         Msg::ColorInput(value) => {
             if let Some(picker) = state.color_picker.as_mut() {
@@ -9529,6 +9546,15 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::AutoIndent => {
                     state.settings.toggle_auto_indent();
                 }
+                SettingKind::Tiling => {
+                    state.settings.toggle_tiling();
+                }
+                SettingKind::AutoRerun => {
+                    state.settings.toggle_auto_rerun();
+                }
+                SettingKind::PreviewSyncReverse => {
+                    state.settings.toggle_preview_sync_reverse();
+                }
                 SettingKind::AutocompleteEnabled => {
                     let value = !state.settings.autocomplete_enabled();
                     state.settings.set_autocomplete("enabled", value);
@@ -9536,6 +9562,17 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             state.apply_settings();
             state.status = match kind {
+                SettingKind::Tiling => on_off(
+                    "Divisione col trascinamento",
+                    state.settings.tiling_enabled(),
+                ),
+                SettingKind::AutoRerun => {
+                    on_off("Riesecuzione automatica", state.settings.auto_rerun())
+                }
+                SettingKind::PreviewSyncReverse => on_off(
+                    "Clic nel PDF → sorgente",
+                    state.settings.preview_sync_reverse(),
+                ),
                 SettingKind::Theme => format!("Tema: {}", state.settings.theme_name()),
                 SettingKind::LineNumbers => {
                     on_off("Numeri di riga", state.settings.show_line_numbers())
@@ -10397,7 +10434,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return request_pdf_preview(state);
             }
         }
-        Msg::PdfClick(page, x, y) => return sync_tex_click(state, page, x, y),
+        Msg::PdfClick(page, x, y) => {
+            if state.settings.preview_sync_reverse() {
+                return sync_tex_click(state, page, x, y);
+            }
+        }
         Msg::PdfToggleLinks => {
             let value = state.settings.toggle_preview_links_highlight();
             state.status = on_off("Evidenzia link PDF", value);
@@ -13001,6 +13042,86 @@ enum BuildMode {
     Build,
 }
 
+const AUTO_FONT: &str = "Automatica";
+
+/// Preset del terminale esterno (`ui/preferences.py`).
+const TERMINALS: [(&str, &str); 10] = [
+    ("Automatico (rileva il terminale installato)", ""),
+    ("gnome-terminal", "gnome-terminal --working-directory={DIR}"),
+    ("konsole", "konsole --workdir {DIR}"),
+    ("xfce4-terminal", "xfce4-terminal --working-directory={DIR}"),
+    ("tilix", "tilix --working-directory={DIR}"),
+    ("alacritty", "alacritty --working-directory {DIR}"),
+    ("kitty", "kitty --directory={DIR}"),
+    ("lxterminal", "lxterminal --working-directory={DIR}"),
+    ("mate-terminal", "mate-terminal --working-directory={DIR}"),
+    ("xterm", "xterm -e 'cd {DIR}; exec bash'"),
+];
+
+/// Famiglie a spaziatura fissa installate, in ordine alfabetico.
+fn monospace_families() -> Vec<String> {
+    let mut fonts = fontdb::Database::new();
+    fonts.load_system_fonts();
+    let mut names: Vec<String> = fonts
+        .faces()
+        .filter(|face| face.monospaced)
+        .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn open_preferences(state: &mut State) {
+    if state.mono_fonts.is_empty() {
+        state.mono_fonts = monospace_families();
+    }
+    state.settings_backup = Some(Box::new((state.settings.clone(), state.panels.left_width)));
+    state.settings_open = true;
+}
+
+/// Annulla: le modifiche sono già visibili, quindi si rimette la copia.
+fn cancel_preferences(state: &mut State) {
+    if let Some(backup) = state.settings_backup.take() {
+        let (settings, width) = *backup;
+        state.settings = settings;
+        state.panels.left_width = width;
+        if let Err(error) = state.settings.save() {
+            state.status = format!("Impostazioni non salvate: {error}");
+        }
+        state.apply_settings();
+    }
+    state.settings_open = false;
+    state.set_editor_keyboard(true);
+}
+
+/// Il log chiede un altro passaggio e il motore non lo fa da sé
+/// (`core/build_manager.py`).
+fn needs_rerun(command: &str, output: &str) -> bool {
+    use std::sync::LazyLock;
+    static HINT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)Rerun to get cross-references right|Label\(s\) may have changed|Rerun LaTeX|\(re\)run\s+LaTeX|rerun[^\n]*cross-references",
+        )
+        .expect("espressione costante")
+    });
+    static ENGINES: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)\b(pdflatex|xelatex|lualatex|pdftex|xetex|luatex|platex|uplatex|latex)\b",
+        )
+        .expect("espressione costante")
+    });
+    let lower = command.to_ascii_lowercase();
+    !["latexmk", "tectonic", "arara"]
+        .iter()
+        .any(|tool| lower.contains(tool))
+        && ENGINES.is_match(command)
+        && HINT.is_match(output)
+}
+
+/// Numero massimo di ripetizioni automatiche.
+const MAX_AUTO_RERUNS: u8 = 3;
+
 fn start_build(state: &mut State) -> Task<Msg> {
     start_build_mode(state, BuildMode::Compile)
 }
@@ -13253,8 +13374,10 @@ fn finish_build(
     streamed: bool,
 ) -> Task<Msg> {
     state.build_running = false;
+    let mut succeeded = false;
     match result {
         Ok(output) => {
+            succeeded = !output.cancelled && !output.timed_out && output.status == Some(0);
             let text = output.combined();
             if !streamed {
                 append_build_output(state, &text);
@@ -13297,6 +13420,16 @@ fn finish_build(
         }
     }
     state.refresh_file_browser();
+    if let Some(attempt) = rerun_wanted(state, succeeded) {
+        let task = start_build_mode(state, BuildMode::Compile);
+        state.build_reruns = attempt;
+        append_build_output(
+            state,
+            &format!("Riferimenti cambiati: rieseguo LaTeX ({attempt}/{MAX_AUTO_RERUNS})…\n"),
+        );
+        return task;
+    }
+    state.build_reruns = 0;
     let mut task = if state.build_log_follow {
         build_log_bottom_task()
     } else {
@@ -13306,6 +13439,25 @@ fn finish_build(
         task = Task::batch([task, request_pdf_preview(state)]);
     }
     task
+}
+
+/// Il prossimo tentativo di riesecuzione, se la build appena finita lo vuole.
+fn rerun_wanted(state: &State, succeeded: bool) -> Option<u8> {
+    (state.settings.auto_rerun() && succeeded && state.build_reruns < MAX_AUTO_RERUNS)
+        .then(|| {
+            // La coda dell'output o, se troncata, quella del `.log`.
+            let log = active_path(state)
+                .and_then(|path| fs::read(path.with_extension("log")).ok())
+                .map(|bytes| {
+                    let tail = bytes.len().saturating_sub(65_536);
+                    String::from_utf8_lossy(&bytes[tail..]).into_owned()
+                })
+                .unwrap_or_default();
+            needs_rerun(&state.build_command_line, &state.build_output)
+                || needs_rerun(&state.build_command_line, &log)
+        })
+        .filter(|wanted| *wanted)
+        .map(|_| state.build_reruns + 1)
 }
 
 fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
@@ -13385,6 +13537,7 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
         let cancel = process::CancelHandle::new();
         state.build_cancel = cancel.clone();
         state.build_output = format!("$ {}\n", plan.display());
+        state.build_command_line = plan.display();
         state.build_output_lines = 1;
         state.build_log_follow = true;
         return Task::perform(
@@ -15616,33 +15769,37 @@ fn finish_tab_drag(state: &mut State, drag: TabDrag) -> Task<Msg> {
 /// Strisce ai bordi visibili solo durante un drag tab senza split:
 /// entrare in una striscia imposta la destinazione bordo.
 fn tab_edge_overlay(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
     let target = state.tab_drag.as_ref().and_then(|drag| drag.target);
+    let edge = state.settings.tiling_edge_percent() as u16;
     let strip = |edge: TabDragTarget, width: Length, height: Length| {
         let active = target == Some(edge);
         mouse_area(
-            container(Space::new().width(width).height(height)).style(move |_| container::Style {
-                background: Some(Background::Color(if active {
-                    Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35)
-                } else {
-                    Color::TRANSPARENT
-                })),
-                ..Default::default()
-            }),
+            container(Space::new().width(Length::Fill).height(Length::Fill))
+                .width(width)
+                .height(height)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(if active {
+                        Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35)
+                    } else {
+                        Color::TRANSPARENT
+                    })),
+                    ..Default::default()
+                }),
         )
         .on_enter(Msg::TabDragEdge(edge))
         .interaction(iced::mouse::Interaction::ResizingHorizontally)
     };
-    let _ = c;
+    let side = Length::FillPortion(edge);
+    let middle = Length::FillPortion(100 - 2 * edge);
     column![
-        strip(TabDragTarget::EdgeTop, Length::Fill, Length::Fixed(28.0)),
+        strip(TabDragTarget::EdgeTop, Length::Fill, side),
         row![
-            strip(TabDragTarget::EdgeLeft, Length::Fixed(28.0), Length::Fill),
-            Space::new().width(Length::Fill).height(Length::Fill),
-            strip(TabDragTarget::EdgeRight, Length::Fixed(28.0), Length::Fill),
+            strip(TabDragTarget::EdgeLeft, side, Length::Fill),
+            Space::new().width(middle).height(Length::Fill),
+            strip(TabDragTarget::EdgeRight, side, Length::Fill),
         ]
-        .height(Length::Fill),
-        strip(TabDragTarget::EdgeBottom, Length::Fill, Length::Fixed(28.0)),
+        .height(middle),
+        strip(TabDragTarget::EdgeBottom, Length::Fill, side),
     ]
     .width(Length::Fill)
     .height(Length::Fill)
@@ -19987,7 +20144,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             // (la cronologia interna da sola sembrava "non fare nulla").
             return iced::clipboard::read().map(Msg::ClipboardSeed);
         }
-        Action::Preferences => state.settings_open = true,
+        Action::Preferences => open_preferences(state),
         Action::OpenSettingsFile => {
             let path = state.settings.path().to_path_buf();
             if state.open_path_at(path.clone(), 1, 1) {
@@ -24639,7 +24796,6 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 c,
                 "Editor",
                 column![
-                    text("Editor").size(12).color(c.text_dim),
                     settings_numeric_row(
                         c,
                         "Dimensione carattere",
@@ -24661,13 +24817,16 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                         Msg::SettingsLeftWidth(-20),
                         Msg::SettingsLeftWidth(20),
                     ),
-                    combo_row(
+                    choice_row(
                         c,
                         "Famiglia carattere",
+                        std::iter::once(AUTO_FONT.to_string())
+                            .chain(state.mono_fonts.iter().cloned())
+                            .collect(),
                         settings
                             .font_family()
-                            .unwrap_or_else(|| "Automatica".to_string()),
-                        Msg::SettingsFontFamilyPrompt
+                            .unwrap_or_else(|| AUTO_FONT.to_string()),
+                        Msg::SettingsFontFamilyPick
                     ),
                     settings_toggle_row(
                         c,
@@ -24719,6 +24878,21 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                         Msg::SettingsTypewriterDeadzone(-1),
                         Msg::SettingsTypewriterDeadzone(1),
                     ),
+                    settings_divider(c),
+                    text("Editor tiling").size(12).color(c.text_dim),
+                    settings_toggle_row(
+                        c,
+                        "Dividi l'editor trascinando i file sui bordi",
+                        settings.tiling_enabled(),
+                        SettingKind::Tiling
+                    ),
+                    settings_numeric_row(
+                        c,
+                        "Zona di split (%)",
+                        settings.tiling_edge_percent().to_string(),
+                        Msg::SettingsTilingEdge(-5),
+                        Msg::SettingsTilingEdge(5),
+                    ),
                 ]
                 .spacing(12)
                 .into(),
@@ -24729,7 +24903,6 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 c,
                 "Aspetto",
                 column![
-                    text("Aspetto").size(12).color(c.text_dim),
                     row![
                         text("Tema attivo")
                             .size(14)
@@ -24766,7 +24939,6 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 c,
                 "File",
                 column![
-                    text("File").size(12).color(c.text_dim),
                     choice_row(
                         c,
                         "Encoding predefinito",
@@ -24894,7 +25066,6 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 c,
                 "Autocompletamento",
                 column![
-                    text("Autocompletamento").size(12).color(c.text_dim),
                     settings_toggle_row(
                         c,
                         "Abilita autocompletamento",
@@ -24975,7 +25146,6 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 c,
                 "Anteprima",
                 column![
-                    text("Anteprima").size(12).color(c.text_dim),
                     settings_numeric_row(
                         c,
                         "Ritardo anteprima (ms)",
@@ -24988,6 +25158,12 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                         "Sincronizzazione cursore ↔ anteprima",
                         settings.preview_sync_cursor(),
                         SettingKind::PreviewSyncCursor
+                    ),
+                    settings_toggle_row(
+                        c,
+                        "Clic nel PDF → sorgente (SyncTeX inverso)",
+                        settings.preview_sync_reverse(),
+                        SettingKind::PreviewSyncReverse
                     ),
                     settings_toggle_row(
                         c,
@@ -25013,7 +25189,6 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 c,
                 "Build",
                 column![
-                    text("Build").size(12).color(c.text_dim),
                     settings_toggle_row(
                         c,
                         "Salva prima di compilare",
@@ -25044,6 +25219,12 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                         settings.unified_errors(),
                         SettingKind::UnifiedErrors
                     ),
+                    settings_toggle_row(
+                        c,
+                        "Riesegui automaticamente LaTeX se servono più passaggi",
+                        settings.auto_rerun(),
+                        SettingKind::AutoRerun
+                    ),
                     settings_numeric_row(
                         c,
                         "Timeout compilazione (s, 0 = mai)",
@@ -25058,9 +25239,21 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                         Msg::SettingsOutputMax(-1000),
                         Msg::SettingsOutputMax(1000),
                     ),
+                    settings_divider(c),
+                    text("Terminale esterno").size(12).color(c.text_dim),
+                    choice_row(
+                        c,
+                        "Terminale",
+                        TERMINALS.iter().map(|(name, _)| name.to_string()).collect(),
+                        TERMINALS
+                            .iter()
+                            .find(|(_, command)| *command == settings.terminal_cmd())
+                            .map_or(String::new(), |(name, _)| name.to_string()),
+                        Msg::SettingsTerminalPick
+                    ),
                     combo_row(
                         c,
-                        "Terminale esterno (build/terminal_cmd)",
+                        "Comando personalizzato ({DIR} = cartella)",
                         if settings.terminal_cmd().is_empty() {
                             "automatico (pannello interno)".to_string()
                         } else {
@@ -25078,7 +25271,6 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 c,
                 "Function List",
                 column![
-                    text("Function List").size(12).color(c.text_dim),
                     FUNCTION_LIST_KINDS
                         .iter()
                         .fold(column![].spacing(4), |rows, kind| {
@@ -25123,7 +25315,6 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                 c,
                 "AI",
                 column![
-                    text("AI").size(12).color(c.text_dim),
                     {
                         let endpoint = settings.ai_endpoint();
                         text(format!(
@@ -25166,7 +25357,6 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
         }
         _ => {
             body = body.push(settings_group(c, "Lingua", column![
-            text("Lingua").size(12).color(c.text_dim),
             row![
                 text("Interfaccia")
                     .size(14)
@@ -25230,7 +25420,9 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
             row![
                 settings_button(c, "Ripristina predefiniti", Msg::SettingsResetDefaults),
                 Space::new().width(Length::Fill),
-                settings_button(c, "Chiudi", Msg::SettingsClose),
+                settings_button(c, "OK", Msg::SettingsOk),
+                settings_button(c, "Annulla", Msg::SettingsClose),
+                settings_button(c, "Applica", Msg::SettingsApply),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),

@@ -613,3 +613,49 @@ fn dragging_a_tab_over_another_reorders_them() {
         "rilasciato: non si muove"
     );
 }
+
+/// Preferenze come in NotePadPQ: OK, Annulla (rimette com'era) e Applica.
+#[test]
+fn preferences_cancel_restores_and_apply_keeps() {
+    isolate_network();
+    let env = Env::new("vista-preferenze");
+    let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
+    let _ = run_action(&mut state, Action::Preferences);
+    for label in ["OK", "Annulla", "Applica"] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+    let size = state.settings.font_size();
+    let _ = update(&mut state, Msg::SettingsFont(2));
+    ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);
+    assert!(!state.settings_open);
+    assert_eq!(state.settings.font_size(), size, "Annulla non ripristina");
+    let points = state.active_editor().unwrap().metrics().font_size;
+    assert_eq!(points, size as f32, "l'editor non è tornato indietro");
+
+    let _ = run_action(&mut state, Action::Preferences);
+    let _ = update(&mut state, Msg::SettingsFont(2));
+    let _ = update(&mut state, Msg::SettingsApply);
+    let _ = update(&mut state, Msg::SettingsClose);
+    assert_eq!(state.settings.font_size(), size + 2);
+
+    let _ = run_action(&mut state, Action::Preferences);
+    let _ = update(&mut state, Msg::SettingsFont(1));
+    let _ = update(&mut state, Msg::SettingsOk);
+    assert!(!state.settings_open);
+    assert_eq!(state.settings.font_size(), size + 3);
+}
+
+/// LaTeX a passaggio singolo si ripete quando il log lo chiede; gli
+/// strumenti che si gestiscono da soli no.
+#[test]
+fn latex_reruns_only_when_asked_and_needed() {
+    let log = "LaTeX Warning: Label(s) may have changed. Rerun to get cross-references right.";
+    assert!(needs_rerun("pdflatex -synctex=1 doc.tex", log));
+    assert!(needs_rerun("lualatex doc.tex", "Please (re)run LaTeX"));
+    assert!(!needs_rerun("latexmk -pdf doc.tex", log));
+    assert!(!needs_rerun(
+        "pdflatex doc.tex",
+        "Output written on doc.pdf"
+    ));
+    assert!(!needs_rerun("python3 doc.py", log));
+}
