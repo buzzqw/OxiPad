@@ -431,7 +431,7 @@ pub struct Metrics {
     /// `None` = monospace di sistema.
     pub font_family: Option<String>,
     pub font_size: f32,
-    /// Altezza fissa di una riga.
+    /// Altezza fissa di una riga, in pixel.
     pub row_height: f32,
     /// Larghezza di una cella (font monospace).
     pub char_width: f32,
@@ -441,11 +441,27 @@ pub struct Metrics {
     pub tab_width: usize,
 }
 
+impl Metrics {
+    /// Corpo del testo in pixel: `font_size` è in punti (96 dpi).
+    #[must_use]
+    pub fn pixel_size(&self) -> f32 {
+        self.font_size * 4.0 / 3.0
+    }
+
+    /// Imposta il corpo in punti e le misure che ne derivano.
+    pub fn set_point_size(&mut self, points: f32) {
+        self.font_size = points;
+        let px = self.pixel_size();
+        self.row_height = (px * 1.3).floor().max(12.0);
+        self.char_width = px * 0.6;
+    }
+}
+
 impl Default for Metrics {
     fn default() -> Self {
         Self {
             font_family: None,
-            font_size: 14.0,
+            font_size: 10.5,
             row_height: 18.0,
             // DejaVu Sans Mono / Fira Mono: avanzamento ~0,6 em.
             char_width: 14.0 * 0.6,
@@ -947,6 +963,40 @@ impl Editor {
 
     pub fn show_line_numbers(&self) -> bool {
         self.show_line_numbers
+    }
+
+    /// Colonne in cui disegnare le guide di indentazione della riga: i
+    /// multipli del tab prima del primo carattere. Una riga vuota segue il
+    /// blocco che la circonda.
+    #[must_use]
+    pub fn indent_guides(&self, line: u64) -> Vec<u64> {
+        /// Righe vuote esaminate al massimo cercando il blocco.
+        const REACH: u64 = 50;
+        let tab = self.metrics.tab_width.max(1) as u64;
+        // Colonna del primo carattere; `None` per una riga bianca.
+        let indent = |line: u64| -> Option<u64> {
+            let text = self.line_text(line);
+            let mut column = 0;
+            for c in text.chars() {
+                match c {
+                    ' ' => column += 1,
+                    '\t' => column += tab - column % tab,
+                    '\r' | '\n' => return None,
+                    _ => return Some(column),
+                }
+            }
+            None
+        };
+        let total = self.line_count();
+        let depth = indent(line).unwrap_or_else(|| {
+            let above = (line.saturating_sub(REACH)..line).rev().find_map(indent);
+            let below = (line + 1..total.min(line + REACH)).find_map(indent);
+            above.unwrap_or(0).min(below.unwrap_or(0))
+        });
+        (1..)
+            .map(|step| step * tab)
+            .take_while(|column| *column < depth)
+            .collect()
     }
 
     pub fn set_show_fold_margin(&mut self, show: bool) {
@@ -2348,9 +2398,7 @@ impl Editor {
                 if (size - self.metrics.font_size).abs() < f32::EPSILON {
                     return false;
                 }
-                self.metrics.font_size = size;
-                self.metrics.row_height = (size * 1.3).max(12.0);
-                self.metrics.char_width = size * 0.6;
+                self.metrics.set_point_size(size);
                 true
             }
             Message::ToggleFold { line } => self.toggle_fold(line as usize),

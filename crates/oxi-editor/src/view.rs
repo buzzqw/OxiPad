@@ -206,6 +206,9 @@ pub struct Palette {
     pub cursor: Color,
     /// Testo fuori dal paragrafo del cursore (focus paragrafo).
     pub dim_text: Color,
+    /// Sfondo della riga del cursore e guide di indentazione.
+    pub current_line: Color,
+    pub guide: Color,
     /// Indicatori git nel gutter: aggiunta, modifica, cancellazione.
     pub git_added: Color,
     pub git_modified: Color,
@@ -394,6 +397,8 @@ impl Default for Palette {
             gutter_text: Color::from_rgb(0.45, 0.50, 0.58),
             text: Color::from_rgb(0.86, 0.88, 0.92),
             selection: Color::from_rgb(0.22, 0.32, 0.48),
+            current_line: Color::from_rgb8(0x2a, 0x2d, 0x2e),
+            guide: Color::from_rgb8(0x40, 0x40, 0x40),
             cursor: Color::from_rgb(0.95, 0.80, 0.30),
             dim_text: Color::from_rgb(0.42, 0.44, 0.48),
             git_added: Color::from_rgb8(0x3f, 0xb9, 0x50),
@@ -415,6 +420,8 @@ impl Palette {
             gutter_text: Color::from_rgb8(0x80, 0x80, 0x80),
             text: Color::from_rgb8(0x00, 0x00, 0x00),
             selection: Color::from_rgb8(0x33, 0x99, 0xff),
+            current_line: Color::from_rgb8(0xff, 0xfb, 0xdd),
+            guide: Color::from_rgb8(0xd0, 0xd0, 0xd0),
             cursor: Color::from_rgb8(0x00, 0x00, 0x00),
             dim_text: Color::from_rgb8(0xb9, 0xb9, 0xb9),
             git_added: Color::from_rgb8(0x1a, 0x7f, 0x37),
@@ -807,8 +814,12 @@ impl Widget<Message, Theme, Renderer> for EditorWidget<'_> {
                 let (message, active) = {
                     let state = tree.state.downcast_mut::<State>();
                     let active = state.focused && state.window_focused && enabled;
-                    let message =
-                        apply_ime(state, enabled, ime_event, self.editor.metrics().font_size);
+                    let message = apply_ime(
+                        state,
+                        enabled,
+                        ime_event,
+                        self.editor.metrics().pixel_size(),
+                    );
                     (message, active)
                 };
                 if active {
@@ -1030,11 +1041,12 @@ impl canvas::Program<Message> for Program<'_> {
         }
 
         let left = editor.left_column();
+        let caret_line = editor.cursor_position_of(editor.selection().head).0;
         let text_with_font = |content: String, x: f32, y: f32, color: Color, run_font: Font| Text {
             content,
             position: Point::new(x, y),
             color,
-            size: Pixels(metrics.font_size),
+            size: Pixels(metrics.pixel_size()),
             line_height: LineHeight::Absolute(Pixels(row_h)),
             font: run_font,
             shaping: Shaping::Advanced,
@@ -1110,6 +1122,22 @@ impl canvas::Program<Message> for Program<'_> {
                 let row_start = editor.visual_row_start(line, row_in_line);
                 let row_column_x =
                     |column: u64| text_x + column.saturating_sub(row_start) as f32 * cell_w;
+                if line == caret_line {
+                    frame.fill_rectangle(
+                        Point::new(gutter_w, y),
+                        Size::new(bounds.width - gutter_w, row_h),
+                        palette.current_line,
+                    );
+                }
+                if row_in_line == 0 {
+                    for column in editor.indent_guides(line) {
+                        frame.fill_rectangle(
+                            Point::new(row_column_x(column), y),
+                            Size::new(1.0, row_h),
+                            palette.guide,
+                        );
+                    }
+                }
                 if row_in_line == 0 && gutter_w > 0.0 {
                     if editor.show_git_gutter()
                         && let Some(kind) = editor.git_marks().kind(line)
@@ -1286,6 +1314,22 @@ impl canvas::Program<Message> for Program<'_> {
             let dim =
                 dim_range.is_some_and(|(first, last)| line < first as u64 || line > last as u64);
             let text_color = if dim { palette.dim_text } else { palette.text };
+            if line == caret_line {
+                frame.fill_rectangle(
+                    Point::new(gutter_w, y),
+                    Size::new(bounds.width - gutter_w, row_h),
+                    palette.current_line,
+                );
+            }
+            for column in editor.indent_guides(line) {
+                if column >= left {
+                    frame.fill_rectangle(
+                        Point::new(column_x(column), y),
+                        Size::new(1.0, row_h),
+                        palette.guide,
+                    );
+                }
+            }
             for selection in
                 std::iter::once(editor.selection()).chain(editor.extra_selections().iter().copied())
             {

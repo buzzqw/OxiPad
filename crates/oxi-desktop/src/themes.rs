@@ -384,6 +384,8 @@ pub fn apply_to_palette(def: &ThemeDef, base: &Palette) -> Palette {
     palette.text = color(ui("editor_fg"), base.text);
     palette.selection = color(ui("selection_bg"), base.selection);
     palette.cursor = color(ui("caret_fg"), base.cursor);
+    palette.current_line = color(ui("caret_line_bg"), base.current_line);
+    palette.guide = color(ui("whitespace_fg"), base.guide);
     palette.dim_text = color(ui("margin_fg"), base.dim_text);
     palette.subtle = color(ui("whitespace_fg"), base.subtle);
     {
@@ -401,7 +403,13 @@ pub fn apply_to_palette(def: &ThemeDef, base: &Palette) -> Palette {
                 .get(class.theme_key())
                 .and_then(|v| parse_hex_color(v))
             {
-                syntax.set_background(class, Some(iced::Color::from_rgb8(r, g, b)));
+                // Uno sfondo uguale a quello dell'editor coprirebbe riga
+                // corrente, guide e selezione senza cambiare nulla.
+                let background = iced::Color::from_rgb8(r, g, b);
+                syntax.set_background(
+                    class,
+                    (background != palette.background).then_some(background),
+                );
             }
             if let Some(&(bold, italic)) = def.token_styles.get(class.theme_key()) {
                 syntax.set_style(class, bold, italic);
@@ -415,6 +423,21 @@ pub fn apply_to_palette(def: &ThemeDef, base: &Palette) -> Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_background_never_repaints_the_editor_background() {
+        for name in theme_names() {
+            let def = theme_named(&name).unwrap();
+            let palette = apply_to_palette(&def, &Palette::default());
+            for class in ALL_CLASSES {
+                assert_ne!(
+                    palette.syntax.background(class),
+                    Some(palette.background),
+                    "{name}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn builtin_themes_load_with_dark_and_light() {

@@ -1136,8 +1136,11 @@ fn zoom_rotella_modifica_le_metriche_con_clamp() {
     let base = e.metrics().font_size;
     assert!(e.handle(Message::Zoom(2)));
     assert_eq!(e.metrics().font_size, base + 2.0);
-    assert_eq!(e.metrics().row_height, ((base + 2.0) * 1.3).max(12.0));
-    assert_eq!(e.metrics().char_width, (base + 2.0) * 0.6);
+    assert_eq!(
+        e.metrics().row_height,
+        ((base + 2.0) * 4.0 / 3.0 * 1.3).floor().max(12.0)
+    );
+    assert_eq!(e.metrics().char_width, e.metrics().pixel_size() * 0.6);
     assert!(e.handle(Message::Zoom(1000)));
     assert_eq!(e.metrics().font_size, 96.0);
     assert!(!e.handle(Message::Zoom(10)), "al clamp non cambia nulla");
@@ -1646,4 +1649,28 @@ fn typing_at_end_of_large_document_stays_correct() {
     model.pop();
     assert_eq!(e.text(), model);
     assert_eq!(e.line_text(10_001), "new");
+}
+
+/// Le guide di indentazione stanno ai multipli della larghezza del tab,
+/// anche sulle righe vuote in mezzo a un blocco.
+#[test]
+fn indent_guides_follow_the_indentation() {
+    let e = Editor::from_text("a\n        b\n\n        c\n\td\ne\n");
+    assert!(e.indent_guides(0).is_empty());
+    assert_eq!(e.indent_guides(1), [4]);
+    assert_eq!(e.indent_guides(2), [4]);
+    assert!(e.indent_guides(4).is_empty());
+    assert!(e.indent_guides(5).is_empty());
+}
+
+/// La dimensione è in punti, come in NotePadPQ: 11 pt sono 14,7 px a 96 dpi
+/// e l'interlinea è di circa 19 px.
+#[test]
+fn point_size_drives_pixel_metrics() {
+    let mut metrics = Editor::from_text("").metrics().clone();
+    metrics.set_point_size(11.0);
+    assert_eq!(metrics.font_size, 11.0);
+    assert!((metrics.pixel_size() - 14.666).abs() < 0.01);
+    assert_eq!(metrics.row_height, 19.0);
+    assert!((metrics.char_width - 8.8).abs() < 0.01);
 }

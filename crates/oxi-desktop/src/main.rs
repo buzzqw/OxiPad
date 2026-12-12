@@ -6153,9 +6153,7 @@ impl State {
         };
         if let Some(editor) = self.documents.get_mut(&tab) {
             let mut metrics = editor.metrics().clone();
-            metrics.font_size = size as f32;
-            metrics.row_height = (size as f32 * 1.3).max(12.0);
-            metrics.char_width = size as f32 * 0.6;
+            metrics.set_point_size(size as f32);
             editor.set_metrics(metrics);
         }
     }

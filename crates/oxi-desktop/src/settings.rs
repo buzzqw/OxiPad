@@ -1902,9 +1902,7 @@ fn apply_metrics(settings: &AppSettings, editor: &mut Editor) {
     metrics.font_family = settings.font_family();
     editor.set_default_eol(settings.default_line_ending());
     let font_size = settings.font_size() as f32;
-    metrics.font_size = font_size;
-    metrics.row_height = (font_size * 1.3).max(12.0);
-    metrics.char_width = font_size * 0.6;
+    metrics.set_point_size(font_size);
     metrics.tab_width = settings.tab_width();
     editor.set_metrics(metrics);
     editor.set_show_line_numbers(settings.show_line_numbers());
@@ -1955,7 +1953,7 @@ mod tests {
         assert!(settings.set_font_size(16));
         settings.apply(&mut editor);
         assert_eq!(editor.metrics().font_size, 16.0);
-        assert!((editor.metrics().row_height - 20.8).abs() < 0.01);
+        assert_eq!(editor.metrics().row_height, 27.0);
         fs::remove_dir_all(dir).unwrap();
     }
 
