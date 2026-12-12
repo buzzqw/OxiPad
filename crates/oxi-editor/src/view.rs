@@ -644,6 +644,8 @@ struct State {
     /// Ultimo click sinistro (istante, posizione nei bounds): serve a
     /// riconoscere il doppio-click per la selezione della parola.
     last_click: Option<(Instant, Point)>,
+    /// Ultima cella sorvolata: evita un messaggio per ogni pixel.
+    hover_cell: Option<(u64, u64)>,
 }
 
 impl Default for State {
@@ -657,6 +659,7 @@ impl Default for State {
             preedit: None,
             window_focused: true,
             last_click: None,
+            hover_cell: None,
         }
     }
 }
@@ -1013,6 +1016,22 @@ impl canvas::Program<Message> for Program<'_> {
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.dragging = false;
                 None
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { position }) if !state.dragging => {
+                let cell = cursor
+                    .position_in(bounds)
+                    .map(|point| editor.cell_at(point.x, point.y));
+                if cell == state.hover_cell {
+                    return None;
+                }
+                state.hover_cell = cell;
+                return Some(canvas::Action::publish(match cell {
+                    Some((line, column)) => Message::Hover { line, column },
+                    None => Message::Hover {
+                        line: u64::MAX,
+                        column: 0,
+                    },
+                }));
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { position }) if state.dragging => {
                 let (line, column) = editor.cell_at(position.x - bounds.x, position.y - bounds.y);

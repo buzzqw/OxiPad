@@ -68,6 +68,7 @@ mod incremental;
 mod json_xml;
 mod langbar;
 mod latex_tools;
+mod latex_tooltips;
 mod local_history;
 mod menu;
 #[cfg(test)]
@@ -2374,6 +2375,8 @@ struct State {
     /// anche cambiando tab (come il widget terminale di NotePadPQ).
     terminal_dir: Option<PathBuf>,
     context_menu: Option<EditorContextMenu>,
+    /// Comando LaTeX sotto il puntatore e la sua documentazione.
+    latex_hover: Option<(String, latex_tooltips::Entry)>,
     tab_context: Option<TabId>,
     color_picker: Option<ColorPickerState>,
     number_converter: Option<NumberConverterState>,
@@ -3373,6 +3376,7 @@ impl State {
             terminal_input: String::new(),
             terminal_dir: None,
             context_menu: None,
+            latex_hover: None,
             tab_context: None,
             color_picker: None,
             number_converter: None,
@@ -8014,6 +8018,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::Editor(action) => {
+            if let EditorMsg::Hover { line, column } = action {
+                update_latex_hover(state, line, column);
+                return Task::none();
+            }
+            state.latex_hover = None;
             let is_key = matches!(action, EditorMsg::Key(_));
             let completion_key = matches!(
                 &action,
@@ -14640,6 +14649,13 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
 
     let mut root = stack![base];
+    if state.latex_hover.is_some()
+        && !state.dialog_open()
+        && state.open_top.is_none()
+        && state.context_menu.is_none()
+    {
+        root = root.push(latex_tooltip_overlay(state));
+    }
     if state.palette_open {
         root = root.push(palette_overlay(state));
     }
@@ -26129,6 +26145,99 @@ fn crypto_overlay(state: &State) -> Element<'_, Msg> {
     modal_layer(panel.into(), dark, Msg::CryptoClose)
 }
 
+/// Aggiorna il tooltip LaTeX dal puntatore: comando sotto la cella,
+/// documentazione dalla tabella upstream. Fuori dal LaTeX non mostra
+/// nulla.
+fn update_latex_hover(state: &mut State, line: u64, column: u64) {
+    state.latex_hover = None;
+    if line == u64::MAX {
+        return;
+    }
+    let Some(editor) = state.active_editor() else {
+        return;
+    };
+    if editor.highlight_mode() != HighlightMode::Latex {
+        return;
+    }
+    let offset = editor.offset_for(line, column).0 as usize;
+    let Some(command) = latex_tooltips::command_at(editor.text(), offset) else {
+        return;
+    };
+    if let Some(entry) = latex_tooltips::lookup(&command) {
+        state.latex_hover = Some((command, entry.clone()));
+    }
+}
+
+fn latex_tooltip_style(c: Chrome, dark: bool) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(if dark {
+            c.panel_alt
+        } else {
+            Color::from_rgb(0.99, 0.96, 0.84)
+        })),
+        border: Border {
+            color: if dark {
+                c.border
+            } else {
+                Color::from_rgb(0.78, 0.68, 0.0)
+            },
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+/// Riquadro della documentazione del comando LaTeX, ancorato al puntatore
+/// e tenuto dentro la finestra.
+fn latex_tooltip_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some((command, entry)) = &state.latex_hover else {
+        return Space::new().into();
+    };
+    let mut body = column![
+        text(&entry.signature)
+            .size(13)
+            .font(Font {
+                weight: iced::font::Weight::Bold,
+                ..Font::DEFAULT
+            })
+            .color(c.text),
+        text(&entry.description).size(11).color(c.text),
+    ]
+    .spacing(4);
+    if !entry.package.is_empty() {
+        body = body.push(
+            text(format!("Pacchetto: {}", entry.package))
+                .size(10)
+                .color(c.text_dim),
+        );
+    }
+    if !entry.example.is_empty() {
+        body = body.push(
+            text(&entry.example)
+                .size(10)
+                .font(Font::MONOSPACE)
+                .color(c.text),
+        );
+    }
+    body = body.push(text(format!("\\{command}")).size(9).color(c.text_dim));
+    let panel = container(body)
+        .width(Length::Fixed(440.0))
+        .padding(Padding::from(10))
+        .style(move |_| latex_tooltip_style(c, dark));
+    let width = 456.0;
+    let (pointer_x, pointer_y) = state.pointer_pos;
+    let x = (pointer_x + 16.0).min((state.window_size.0 - width).max(0.0));
+    let y = (pointer_y + 18.0).min((state.window_size.1 - 190.0).max(0.0));
+    column![
+        Space::new().height(Length::Fixed(y)),
+        row![Space::new().width(Length::Fixed(x)), panel],
+    ]
+    .into()
+}
+
 fn chooser_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
@@ -27285,6 +27394,38 @@ mod tests {
             "una ri…"
         );
         assert_eq!(minimap_excerpt("breve\n", 20), "breve");
+    }
+
+    #[test]
+    fn hover_on_a_latex_command_shows_the_upstream_tooltip() {
+        use crate::menu_audit::{Doc, Env, fresh, set_text};
+        let env = Env::new("latex-tooltip");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        set_text(&mut state, "\\documentclass[11pt]{article}\n\\frac{a}{b}\n");
+        update_latex_hover(&mut state, 0, 4);
+        let (command, entry) = state.latex_hover.clone().expect("tooltip sul comando");
+        assert_eq!(command, "documentclass");
+        assert!(entry.signature.contains("documentclass"));
+        // Sulla barra rovesciata e dentro l'argomento lo stesso comando;
+        // sul testo normale e sulla doppia barra nessun tooltip.
+        update_latex_hover(&mut state, 0, 0);
+        assert_eq!(
+            state
+                .latex_hover
+                .as_ref()
+                .map(|(command, _)| command.as_str()),
+            Some("documentclass")
+        );
+        update_latex_hover(&mut state, 0, 20);
+        assert!(state.latex_hover.is_none());
+        update_latex_hover(&mut state, 1, 3);
+        assert_eq!(
+            state
+                .latex_hover
+                .as_ref()
+                .map(|(command, _)| command.as_str()),
+            Some("frac")
+        );
     }
 
     #[test]

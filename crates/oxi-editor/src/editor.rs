@@ -433,6 +433,9 @@ pub enum Message {
     Key(KeyInput),
     /// Click destro: posizione rispetto ai bounds del widget.
     ContextMenu { x: f32, y: f32 },
+    /// Puntatore fermo su una cella (riga/colonna di visualizzazione):
+    /// il desktop lo usa per i tooltip dei comandi LaTeX.
+    Hover { line: u64, column: u64 },
 }
 
 /// Metriche di resa a griglia monospace, in pixel.
@@ -2407,7 +2410,7 @@ impl Editor {
             self.rectangle = None;
         }
         match message {
-            Message::ContextMenu { .. } => false,
+            Message::ContextMenu { .. } | Message::Hover { .. } => false,
             Message::RectStart {
                 line,
                 column,
