@@ -64,6 +64,7 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | P-03 Cifra/Decifra nel menu Strumenti | 🟡 | Sottomenu «Cifra/Decifra» con «Cifra testo selezionato…» (Ctrl+Shift+E) e «Decifra testo selezionato…» (Ctrl+Shift+W), icone `lock`/`keyboard`; dialogo con algoritmo, password (mostra/nascondi), formati legacy e shift Cesare; selezione o intero documento, annullabile. Formati: AES-256-GCM, ChaCha20-Poly1305, legacy GCM/ChaCha, XOR e Cesare, byte-compatibili con NotePadPQ (`oxi-crypto`). Le scorciatoie doppie si risolvono sul contesto: con una selezione attiva vince cifra/decifra (DEC-4). **Aperto**: i legacy AES-CBC/128-CBC, 3DES-CBC e DES-CBC non hanno ancora un lettore Rust. Test `crypto_dialog_round_trips_the_whole_document`, `every_menu_item_works`, `menu_icons_match_notepadpq` |
 | 2026-12-12 | E-07 tooltip dei comandi LaTeX | ✅ | Al passaggio del mouse su un comando in modalità LaTeX compare la scheda di NotePadPQ: firma, descrizione, pacchetto ed esempio. I 339 comandi sono estratti dal sorgente upstream in `fixtures/ui/npq_latex_tooltips.json` da `tools/npq_latex_tooltips.py` (stessa riserva di licenza EUPL dei preset, da chiarire); `latex_tooltips::command_at` riconosce nome e barra rovesciata, ignora `\\`. Il riquadro si ancora al puntatore, resta nella finestra e sparisce con menu/dialoghi. Test `finds_the_command_under_the_pointer`, `table_has_upstream_documentation`, `hover_on_a_latex_command_shows_the_upstream_tooltip` |
 | 2026-12-12 | Grafica: scrollbar, barra di stato, orologio | ✅ | Confronto reale affiancato sotto Xvfb (immagine in §5): barre di scorrimento verticale/orizzontale nell'editor (prima assenti), separatori visibili nella barra di stato, giorno dell'orologio con l'iniziale maiuscola come `QLocale`, finestra predefinita 1200×750 come upstream. Resta il cursore delle scrollbar senza le frecce di Qt. Test `scrollbars_clamp_to_the_document_and_track_the_longest_line`, `status_bar_shows_the_upstream_fields`, `clock_has_date_day_and_time` |
+| 2026-12-12 | E-08 Aiuto contestuale F1 | ✅ | F1 apre un dialogo che indicizza il manuale (`docs/manuali/MANUAL_EN.md`, incorporato): titoli di sezione e, per una ricerca non vuota, il testo in grassetto. La query iniziale è la selezione o la parola sotto il cursore; Invio apre la prima voce, il clic una qualsiasi, e il manuale si apre alla riga. F1 non è più l'hover LSP (resta nel menu Compila/Esegui senza scorciatoia). Icona `help-circle`. Test `context_help_searches_the_manual_and_opens_a_section`, `every_menu_item_works`, `menu_icons_match_notepadpq` |
 
 Test: `oxi-desktop` 270 passati, `oxi-editor` 106; `oxi-config` verde (aggiunta la sezione `include_list` mancante); clippy pulito su tutto il workspace.
 
@@ -268,7 +269,7 @@ Suggerimento tecnico: un piccolo costruttore di moduli (`Form { fields: Vec<Fiel
 | E-05 | Sincronizzazione `\begin{…}`/`\end{…}` rinominando | `_on_cursor_env_rename` |
 | E-06 | Ortografia che ignora comandi e argomenti LaTeX | Sul file di prova OxiPad segnala 13 parole (`documentclass`, `begin`, `ref`…), upstream 1. Filtrare sui token del lexer. Valutare un correttore in Rust (`zspell`; verificare i dizionari italiani) invece di `hunspell` esterno |
 | E-07 ✅ | Tooltip al passaggio: comandi LaTeX | 339 comandi dalla tabella upstream (`fixtures/ui/npq_latex_tooltips.json`), firma/descrizione/pacchetto/esempio; il riquadro segue il puntatore. Restano da valutare i tooltip su immagini e formule |
-| E-08 | Aiuto contestuale F1 | Decidere la convivenza con l'hover LSP |
+| E-08 ✅ | Aiuto contestuale F1 | Dialogo con indice del manuale (titoli + grassetti), ricerca dalla selezione/parola sotto il cursore, apertura alla riga; l'hover LSP resta senza F1 |
 | E-09 | Formula in linea al cursore (2.3.1) | |
 | E-10 | Istanza singola | Socket locale: aprire un secondo file deve riusare la finestra (l'ho cercata nel codice e non c'è) |
 | E-11 | Trascinamento immagine in LaTeX/Markdown | `FileDropped` esiste; verificare il ramo immagini |
@@ -977,11 +978,11 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | ↳ ↳ Esegui nomencl |  | NV | — |  |
 | ↳ ✓ Acceleratore C++ LaTeX attivo |  | OK | — | non applicabile: in Rust il lexer è già nativo |
 
-### Menu Aiuto — 6 voci (MANCA 1, NV 4, OK 1)
+### Menu Aiuto — 6 voci (MANCA 0, NV 4, OK 1, ✅ 1)
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
-| Aiuto contestuale | F1 | MANCA | NO | F1 in OxiPad è l'hover LSP: E-08 |
+| Aiuto contestuale | F1 | ✅ | sì | ricerca nel manuale per titoli e grassetti, salto alla sezione: E-08 |
 | Manuale |  | NV | sì |  |
 | Informazioni su NotePadPQ... |  | NV | sì |  |
 | Informazioni su Qt... |  | OK | **NO** | non applicabile |

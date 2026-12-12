@@ -161,7 +161,6 @@ const NOT_YET: &[&str] = &[
     "Plugin › Editor Rich Text",
     "Plugin › Cerca PQ",
     "Plugin › Foglio di calcolo",
-    "Aiuto › Aiuto contestuale",
     // Non applicabile.
     "Aiuto › Informazioni su Qt",
 ];

@@ -123,6 +123,9 @@ const QUICK_SEARCH_INPUT: &str = "oxi-quick-search-input";
 const TERMINAL_SCROLL_ID: &str = "oxi-terminal-scroll";
 const PASSWORD_INPUT: &str = "oxi-plugin-password";
 const CRYPTO_PASSWORD_INPUT: &str = "oxi-crypto-password";
+const HELP_INPUT: &str = "oxi-help-input";
+/// Manuale incorporato: F1 funziona anche installato fuori dal sorgente.
+const MANUAL_TEXT: &str = include_str!("../../../docs/manuali/MANUAL_EN.md");
 const SEARCH_INPUT: &str = "oxi-search-input";
 const SEARCH_FILTER_INPUT: &str = "oxi-search-filter-input";
 const SEARCH_EXCLUDE_INPUT: &str = "oxi-search-exclude-input";
@@ -639,6 +642,10 @@ enum Msg {
     CryptoToggleLegacy,
     CryptoShift(String),
     CryptoSubmit,
+    HelpOpen,
+    HelpClose,
+    HelpQuery(String),
+    HelpPick(usize),
     PromptSubmit,
     PromptClose,
     ColumnDialog(column_dialog::Edit),
@@ -1165,6 +1172,20 @@ struct Prompt {
 
 /// Dialogo «Cifra/Decifra testo selezionato» (plugin Encrypt di
 /// NotePadPQ): algoritmo, password, formati legacy e shift Cesare.
+/// Voce dell'indice del manuale (titolo o grassetto).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HelpEntry {
+    label: String,
+    line: usize,
+}
+
+/// Dialogo «Aiuto contestuale» (F1): ricerca nel manuale.
+#[derive(Debug, Clone)]
+struct HelpDialog {
+    query: String,
+    entries: Vec<HelpEntry>,
+}
+
 #[derive(Debug, Clone)]
 struct CryptoDialog {
     decrypt: bool,
@@ -2127,6 +2148,7 @@ struct State {
     /// Richiesta numerica/testuale («Rimuovi ogni N-esima», ecc.).
     prompt: Option<Prompt>,
     crypto: Option<CryptoDialog>,
+    help: Option<HelpDialog>,
     column_dialog: Option<column_dialog::Dialog>,
     /// Elenco di scelte (conversioni di testo, sessioni, ...).
     chooser: Option<Chooser>,
@@ -3204,6 +3226,7 @@ impl State {
             sort_choice: SortChoice::default(),
             prompt: None,
             crypto: None,
+            help: None,
             column_dialog: None,
             chooser: None,
             citation_keys: Vec::new(),
@@ -4253,6 +4276,7 @@ impl State {
             || self.pending_quit
             || self.prompt.is_some()
             || self.crypto.is_some()
+            || self.help.is_some()
             || self.info.is_some()
             || self.chooser.is_some()
             || self.bib_wizard.is_some()
@@ -7233,6 +7257,26 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::CryptoSubmit => return submit_crypto(state),
+        Msg::HelpOpen => {
+            let query = help_query_from_cursor(state);
+            state.help = Some(HelpDialog {
+                entries: help_index(&query),
+                query,
+            });
+            state.set_editor_keyboard(false);
+            return operation::focus(HELP_INPUT);
+        }
+        Msg::HelpClose => {
+            state.help = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::HelpQuery(value) => {
+            if let Some(help) = &mut state.help {
+                help.query = value;
+                help.entries = help_index(&help.query);
+            }
+        }
+        Msg::HelpPick(index) => pick_help(state, index),
         Msg::PromptSubmit => {
             let Some(prompt) = state.prompt.take() else {
                 return Task::none();
@@ -8432,6 +8476,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_flag!(goto_anything_open);
                     close_opt!(prompt);
                     close_opt!(crypto);
+                    close_opt!(help);
                     close_opt!(chooser);
                     close_opt!(bib_wizard);
                     close_opt!(color_picker);
@@ -14677,6 +14722,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.crypto.is_some() {
         root = root.push(crypto_overlay(state));
     }
+    if state.help.is_some() {
+        root = root.push(help_overlay(state));
+    }
     if state.info.is_some() {
         root = root.push(info_overlay(state));
     }
@@ -19455,6 +19503,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::FormatExternal => return run_formatter(state, true),
         Action::FormatSelection => return run_formatter(state, false),
         Action::FormatterPreferences => return update(state, Msg::FmtOpen),
+        Action::ContextHelp => return update(state, Msg::HelpOpen),
         Action::EncryptText => return update(state, Msg::CryptoOpen(false)),
         Action::DecryptText => return update(state, Msg::CryptoOpen(true)),
         Action::FormatDocument => {
@@ -21368,6 +21417,109 @@ fn default_formatter_command(language: &str) -> &'static str {
         .iter()
         .find(|(lang, _)| *lang == language)
         .map_or("", |(_, default)| default)
+}
+
+/// Indice del manuale: titoli di sezione e, per una ricerca non vuota,
+/// anche il testo in grassetto, come F1 di NotePadPQ.
+fn help_index(query: &str) -> Vec<HelpEntry> {
+    let needle = query.trim().to_lowercase();
+    let mut entries = Vec::new();
+    let mut section = String::new();
+    let mut seen_bold: HashSet<String> = HashSet::new();
+    for (line, text) in MANUAL_TEXT.lines().enumerate() {
+        let trimmed = text.trim_start();
+        let hashes = trimmed.bytes().take_while(|byte| *byte == b'#').count();
+        if (1..=4).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ') {
+            let title = trimmed[hashes..].trim();
+            if title.is_empty() {
+                continue;
+            }
+            section = title.to_string();
+            if needle.is_empty() || title.to_lowercase().contains(&needle) {
+                entries.push(HelpEntry {
+                    label: format!("{}{}", "  ".repeat(hashes - 1), title),
+                    line,
+                });
+            }
+            continue;
+        }
+        if needle.is_empty() {
+            continue;
+        }
+        let mut rest = text;
+        while let Some(start) = rest.find("**") {
+            let after = &rest[start + 2..];
+            let Some(end) = after.find("**") else { break };
+            let bold = after[..end].trim();
+            rest = &after[end + 2..];
+            if bold.len() < 2 || bold.len() > 60 || bold.contains('*') {
+                continue;
+            }
+            let key = bold.to_lowercase();
+            if !seen_bold.insert(key.clone()) || !key.contains(&needle) {
+                continue;
+            }
+            let label = if section.is_empty() {
+                bold.to_string()
+            } else {
+                format!("{bold}  —  {section}")
+            };
+            entries.push(HelpEntry { label, line });
+        }
+    }
+    entries.truncate(60);
+    entries
+}
+
+/// Parola da cercare con F1: selezione, altrimenti parola sotto il cursore.
+fn help_query_from_cursor(state: &State) -> String {
+    let Some(editor) = state.active_editor() else {
+        return String::new();
+    };
+    let selected = editor.selected_text().trim();
+    if !selected.is_empty() {
+        return selected
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_string();
+    }
+    let (line, column) = editor.cursor_position();
+    let text = editor.line_text(line);
+    let chars: Vec<char> = text.chars().collect();
+    let is_word = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '-');
+    let mut start = (column as usize).min(chars.len());
+    let mut end = start;
+    while start > 0 && is_word(chars[start - 1]) {
+        start -= 1;
+    }
+    while end < chars.len() && is_word(chars[end]) {
+        end += 1;
+    }
+    chars[start..end]
+        .iter()
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Apre il manuale sulla voce scelta.
+fn pick_help(state: &mut State, index: usize) {
+    let Some(help) = state.help.take() else {
+        return;
+    };
+    let Some(entry) = help.entries.get(index).cloned() else {
+        state.help = Some(help);
+        return;
+    };
+    state.set_editor_keyboard(true);
+    open_manual(state);
+    if let Some(editor) = state.active_editor_mut() {
+        let at = textops::offset_of_line(editor.text(), entry.line + 1, 1);
+        editor.set_selection(Selection::caret(ByteOffset(at as u64)));
+        editor.ensure_cursor_visible();
+    }
+    state.status = format!("Manuale: {}", entry.label.trim());
 }
 
 /// Applica cifratura o decifratura al testo selezionato (o all'intero
@@ -26056,6 +26208,56 @@ fn prompt_overlay(state: &State) -> Element<'_, Msg> {
     modal_layer(panel.into(), dark, Msg::PromptClose)
 }
 
+/// Dialogo «Aiuto contestuale»: ricerca nell'indice del manuale.
+fn help_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(help) = &state.help else {
+        return Space::new().into();
+    };
+    let input = text_input("Cerca un argomento nel manuale…", &help.query)
+        .style(qt_line_edit_style(c))
+        .id(HELP_INPUT)
+        .on_input(Msg::HelpQuery)
+        .on_submit(Msg::HelpPick(0))
+        .padding(Padding::from([6.0, 10.0]));
+    let mut list = column![].spacing(2);
+    for (index, entry) in help.entries.iter().enumerate() {
+        list = list.push(dynamic_button(c, &entry.label, Msg::HelpPick(index)));
+    }
+    if help.entries.is_empty() {
+        list = list.push(
+            text("Nessun argomento trovato nel manuale")
+                .size(11)
+                .color(c.text_dim),
+        );
+    }
+    let panel = container(
+        column![
+            row![
+                text("Aiuto contestuale")
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                setting_button("✕", Msg::HelpClose),
+            ]
+            .align_y(iced::alignment::Vertical::Center)
+            .spacing(8),
+            settings_divider(c),
+            input,
+            scrollable(list).height(Length::Fixed(340.0)),
+            text("Invio: apri la prima voce  ·  Esc: chiudi")
+                .size(10)
+                .color(c.text_dim),
+        ]
+        .spacing(8),
+    )
+    .width(Length::Fixed(640.0))
+    .padding(Padding::from(16))
+    .style(move |_| overlay_style(c, dark));
+    modal_layer(panel.into(), dark, Msg::HelpClose)
+}
+
 /// Dialogo «Cifra/Decifra»: algoritmo, password (con mostra/nascondi),
 /// formati legacy in decifratura e shift Cesare.
 fn crypto_overlay(state: &State) -> Element<'_, Msg> {
@@ -27394,6 +27596,35 @@ mod tests {
             "una ri…"
         );
         assert_eq!(minimap_excerpt("breve\n", 20), "breve");
+    }
+
+    #[test]
+    fn context_help_searches_the_manual_and_opens_a_section() {
+        let headings = help_index("");
+        assert!(headings.len() > 50, "indice del manuale vuoto");
+        let export = help_index("export");
+        assert!(
+            export
+                .iter()
+                .any(|entry| entry.label.to_lowercase().contains("export")),
+            "nessuna voce per export: {export:?}"
+        );
+        use crate::menu_audit::{Doc, Env, fresh, select, set_text, text};
+        let env = Env::new("context-help");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        set_text(&mut state, "export the document\n");
+        select(&mut state, 0, 0);
+        assert_eq!(help_query_from_cursor(&state), "export");
+        let _ = update(&mut state, Msg::HelpOpen);
+        assert!(state.help.is_some());
+        assert!(!state.help.as_ref().unwrap().entries.is_empty());
+        let _ = update(&mut state, Msg::HelpPick(0));
+        assert!(state.help.is_none());
+        assert!(
+            active_path(&state).is_some_and(|path| path.ends_with("MANUAL_EN.md")),
+            "manuale non aperto"
+        );
+        assert!(text(&state).contains("NotePadPQ"));
     }
 
     #[test]

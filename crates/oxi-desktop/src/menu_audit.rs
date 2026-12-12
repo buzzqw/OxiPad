@@ -1999,6 +1999,10 @@ fn check(
             ensure!(state.crypto.is_some(), "dialogo cifratura non aperto");
             state.crypto = None;
         }
+        Action::ContextHelp => {
+            ensure!(state.help.is_some(), "aiuto contestuale non aperto");
+            state.help = None;
+        }
         Action::InsertDateTime => {
             let added = &now[before.text.len()..];
             let ok = added.len() == 19

@@ -262,6 +262,8 @@ pub enum Action {
     LspDiagnostics,
     LspComplete,
     LspHover,
+    /// «Aiuto contestuale» (F1): ricerca nel manuale.
+    ContextHelp,
     LspDefinition,
     LspCodeActions,
     LspReferences,
@@ -3306,7 +3308,7 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
             "",
         )
         .when(doc, "Completamento LSP", Action::LspComplete, "Ctrl+Space")
-        .when(doc, "Informazioni al cursore (LSP)", Action::LspHover, "F1")
+        .when(doc, "Informazioni al cursore (LSP)", Action::LspHover, "")
         .when(
             doc,
             "Azioni rapide (LSP)…",
@@ -3385,7 +3387,9 @@ fn window_menu(ctx: &Context) -> Vec<Entry> {
 
 fn help_menu() -> Vec<Entry> {
     let mut b = Builder::new();
-    b.item("Manuale", Action::Manual, "")
+    b.item("Aiuto contestuale", Action::ContextHelp, "F1")
+        .sep()
+        .item("Manuale", Action::Manual, "")
         .sep()
         .item("Informazioni su OxiPad...", Action::About, "")
         .sep()
