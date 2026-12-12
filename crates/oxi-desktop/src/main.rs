@@ -55,6 +55,7 @@ mod context_menu;
 mod css_colors;
 mod customize_toolbar;
 mod env_sync;
+mod file_browser;
 mod find_dock;
 mod function_presets;
 mod gitview;
@@ -786,9 +787,14 @@ enum Msg {
     LeftTab(usize),
     BottomTab(usize),
     FileBrowserUp,
+    FileBrowserSelect(PathBuf),
+    FileBrowserHome,
+    FileBrowserChoose,
+    FileBrowserChosen(Option<PathBuf>),
+    FileBrowserFollow,
+    FileBrowserSort,
     FileBrowserOpen(PathBuf),
     FileBrowserToggle(PathBuf),
-    FileBrowserRefresh,
     ProjectOpen(PathBuf),
     OutlineGoto(PathBuf, u64),
     /// Press su una riga outline: inizio potenziale drag (la goto
@@ -1226,6 +1232,7 @@ enum ChooserKind {
     Language,
     ExportFormat,
     BibStyle,
+    DeleteFile,
 }
 
 /// Stato del gestore «Profili di compilazione…».
@@ -2108,6 +2115,8 @@ struct State {
     expanded_dirs: HashSet<PathBuf>,
     outline_filter: String,
     include_filter: String,
+    file_browser_selected: Option<PathBuf>,
+    file_browser_descending: bool,
     env_watch: Option<env_sync::Watch>,
     include_scan: Option<include_list::Scan>,
     outline_sorted: bool,
@@ -2971,47 +2980,43 @@ fn collect_browser_entries(
     directory: &Path,
     depth: usize,
     expanded: &HashSet<PathBuf>,
+    descending: bool,
     out: &mut Vec<FileEntry>,
 ) {
-    if depth > 6 {
-        return;
-    }
     let Ok(read) = fs::read_dir(directory) else {
         return;
     };
     let mut entries: Vec<FileEntry> = read
         .flatten()
-        .filter_map(|entry| {
+        .map(|entry| {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             let is_dir = path.is_dir();
-            if is_dir && BROWSER_SKIP.contains(&name.as_str()) {
-                return None;
-            }
             let canonical = if is_dir {
                 None
             } else {
                 path.canonicalize().ok()
             };
-            Some(FileEntry {
+            FileEntry {
                 path,
                 name,
                 is_dir,
                 depth,
                 canonical,
-            })
+            }
         })
         .collect();
     entries.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        b.is_dir.cmp(&a.is_dir).then_with(|| {
+            let order = a.name.to_lowercase().cmp(&b.name.to_lowercase());
+            if descending { order.reverse() } else { order }
+        })
     });
     for entry in entries {
         let expand = entry.is_dir && expanded.contains(&entry.path);
         out.push(entry.clone());
         if expand {
-            collect_browser_entries(&entry.path, depth + 1, expanded, out);
+            collect_browser_entries(&entry.path, depth + 1, expanded, descending, out);
         }
     }
 }
@@ -3155,6 +3160,8 @@ impl State {
             expanded_dirs: HashSet::new(),
             outline_filter: String::new(),
             include_filter: String::new(),
+            file_browser_selected: None,
+            file_browser_descending: false,
             env_watch: None,
             include_scan: None,
             outline_sorted: false,
@@ -3519,6 +3526,7 @@ impl State {
         if !self.settings.follow_active_file() {
             return;
         }
+        self.file_browser_selected = None;
         if let Some(path) = active_path(self) {
             self.file_browser_root = path
                 .parent()
@@ -3535,6 +3543,7 @@ impl State {
             &self.file_browser_root,
             0,
             &self.expanded_dirs,
+            self.file_browser_descending,
             &mut entries,
         );
         self.file_browser_entries = entries;
@@ -6897,6 +6906,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(true);
         }
         Msg::Tick => {
+            // Al posto del watcher di Qt: l'albero visibile si rilegge.
+            if state.panels.dock_open(0) {
+                state.refresh_file_browser();
+            }
             if state
                 .toast
                 .as_ref()
@@ -7367,6 +7380,12 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return Task::none();
             };
             match chooser.kind {
+                ChooserKind::DeleteFile => {
+                    state.set_editor_keyboard(true);
+                    if let Some(path) = chooser.data.first() {
+                        file_browser::delete(state, Path::new(path));
+                    }
+                }
                 ChooserKind::Sessions => {
                     if index == 0 {
                         state.prompt = Some(Prompt {
@@ -9661,9 +9680,26 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::FileBrowserUp => {
             if let Some(parent) = state.file_browser_root.parent() {
-                state.file_browser_root = parent.to_path_buf();
-                state.refresh_file_browser();
+                let parent = parent.to_path_buf();
+                file_browser::set_root(state, parent);
             }
+        }
+        Msg::FileBrowserHome => {
+            if let Some(home) = std::env::var_os("HOME") {
+                file_browser::set_root(state, PathBuf::from(home));
+            }
+        }
+        Msg::FileBrowserChoose => return file_browser::choose(state),
+        Msg::FileBrowserChosen(folder) => {
+            if let Some(folder) = folder {
+                file_browser::set_root(state, folder);
+            }
+        }
+        Msg::FileBrowserFollow => file_browser::toggle_follow(state),
+        Msg::FileBrowserSelect(path) => state.file_browser_selected = Some(path),
+        Msg::FileBrowserSort => {
+            state.file_browser_descending = !state.file_browser_descending;
+            state.refresh_file_browser();
         }
         Msg::FileBrowserOpen(path) => {
             if path.is_dir() {
@@ -9680,10 +9716,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.expanded_dirs.insert(path);
             }
             state.refresh_file_browser();
-        }
-        Msg::FileBrowserRefresh => {
-            state.refresh_file_browser();
-            state.refresh_project_includes();
         }
         Msg::PopupOpen(items) => show_popup(state, items),
         Msg::CopyText(text) => {
@@ -9788,34 +9820,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(false);
             return operation::focus(PROMPT_INPUT);
         }
-        Msg::FileBrowserDelete(path) => {
-            state.popup_menu = None;
-            state.set_editor_keyboard(true);
-            let result = if path.is_dir() {
-                fs::remove_dir_all(&path)
-            } else {
-                fs::remove_file(&path)
-            };
-            state.status = match result {
-                Ok(()) => format!("Eliminato {}", path.display()),
-                Err(error) => format!("Eliminazione non riuscita: {error}"),
-            };
-            state.refresh_file_browser();
-            state.refresh_project_includes();
-        }
+        Msg::FileBrowserDelete(path) => file_browser::ask_delete(state, &path),
         Msg::FileBrowserSetRoot(path) => {
-            state.popup_menu = None;
             state.set_editor_keyboard(true);
-            let root = if path.is_dir() {
-                path
-            } else {
-                path.parent()
-                    .map_or_else(|| path.clone(), Path::to_path_buf)
-            };
-            state.file_browser_root = root;
-            state.refresh_file_browser();
-            state.refresh_project_includes();
-            state.status = format!("Radice: {}", state.file_browser_root.display());
+            file_browser::set_root(state, path);
         }
         Msg::ProjectOpen(path) => {
             state.open_project_file(path);
@@ -14780,7 +14788,7 @@ fn dock_column(state: &State, right: bool, width: Length) -> Element<'_, Msg> {
             4 => project_view(state),
             5 => include_list::view(state),
             6 => git_view(state),
-            _ => file_browser_view(state),
+            _ => file_browser::view(state),
         };
         column = column.push(
             container(column![title, body].height(Length::Fill)).height(Length::FillPortion(1)),
@@ -14801,116 +14809,6 @@ fn dock_column(state: &State, right: bool, width: Length) -> Element<'_, Msg> {
         .into()
 }
 
-fn file_browser_view(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
-    let mut list = column![].spacing(0);
-    for entry in &state.file_browser_entries {
-        let expanded = entry.is_dir && state.expanded_dirs.contains(&entry.path);
-        let included = entry
-            .canonical
-            .as_ref()
-            .is_some_and(|path| state.project_includes.contains(path));
-        let icon = if entry.is_dir {
-            if expanded { "▾" } else { "▸" }
-        } else if included {
-            "◆"
-        } else {
-            "·"
-        };
-        let indent = 8.0 + entry.depth as f32 * 12.0;
-        let item = mouse_area(
-            container(
-                text(format!("{icon} {}", entry.name))
-                    .size(12)
-                    .font(if entry.is_dir {
-                        Font::DEFAULT
-                    } else {
-                        Font::MONOSPACE
-                    }),
-            )
-            .width(Length::Fill)
-            .padding(Padding::from([3.0, indent]))
-            .style(move |_| container::Style {
-                background: if included {
-                    Some(Background::Color(c.panel_alt))
-                } else {
-                    None
-                },
-                ..Default::default()
-            }),
-        )
-        .on_press(if entry.is_dir {
-            Msg::FileBrowserToggle(entry.path.clone())
-        } else {
-            Msg::FileBrowserOpen(entry.path.clone())
-        })
-        .on_right_press({
-            let dir = if entry.is_dir {
-                entry.path.clone()
-            } else {
-                entry
-                    .path
-                    .parent()
-                    .map_or_else(|| state.file_browser_root.clone(), Path::to_path_buf)
-            };
-            let root_target = dir.clone();
-            let reveal_dir = entry
-                .path
-                .parent()
-                .map_or_else(|| state.file_browser_root.clone(), Path::to_path_buf);
-            Msg::PopupOpen(vec![
-                PopupItem::Item(
-                    "Apri".to_string(),
-                    if entry.is_dir {
-                        Msg::FileBrowserToggle(entry.path.clone())
-                    } else {
-                        Msg::FileBrowserOpen(entry.path.clone())
-                    },
-                ),
-                PopupItem::Item(
-                    "Nuovo file".to_string(),
-                    Msg::FileBrowserNewFile(dir.clone()),
-                ),
-                PopupItem::Item("Nuova cartella".to_string(), Msg::FileBrowserNewFolder(dir)),
-                PopupItem::Item(
-                    "Rinomina…".to_string(),
-                    Msg::FileBrowserRename(entry.path.clone()),
-                ),
-                PopupItem::Item(
-                    "Elimina".to_string(),
-                    Msg::FileBrowserDelete(entry.path.clone()),
-                ),
-                PopupItem::Sep,
-                PopupItem::Item(
-                    "Imposta come root".to_string(),
-                    Msg::FileBrowserSetRoot(root_target),
-                ),
-                PopupItem::Item(
-                    "Mostra nel file manager".to_string(),
-                    Msg::OpenExternalUrl(format!("file://{}", reveal_dir.display())),
-                ),
-            ])
-        });
-        list = list.push(item);
-    }
-    if state.file_browser_entries.is_empty() {
-        list = list
-            .push(container(text("Cartella vuota").size(11)).padding(Padding::from([6.0, 8.0])));
-    }
-    let header = row![
-        panel_tab("..", false, Msg::FileBrowserUp, c),
-        panel_tab("⟳", false, Msg::FileBrowserRefresh, c),
-        text(state.file_browser_root.display().to_string()).size(10),
-    ]
-    .spacing(4)
-    .padding(Padding::from([4.0, 4.0]));
-    column![header, scrollable(list).height(Length::Fill)]
-        .height(Length::Fill)
-        .into()
-}
-
-/// Pannello Include List: file inclusi dal progetto LaTeX (come upstream),
-/// con inserimento rapido di `\include`/`\input`/`\bibliography`.
 /// Scheda Git: stato del repository in sezioni (staged / da preparare /
 /// non tracciati) con stage/unstage per file e menu della branca.
 fn git_view(state: &State) -> Element<'_, Msg> {

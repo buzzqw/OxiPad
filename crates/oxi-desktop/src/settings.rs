@@ -979,6 +979,13 @@ impl AppSettings {
             .unwrap_or(true)
     }
 
+    pub fn set_follow_active_file(&mut self, follow: bool) -> bool {
+        self.set(
+            "file_browser/follow_active_file",
+            SettingValue::Bool(follow),
+        )
+    }
+
     /// Tetto totale dei file `.autosave` conservati nella cartella di
     /// backup (`file/autobackup_max_total`); 0 = nessun pruning.
     pub fn autobackup_max_total(&self) -> usize {

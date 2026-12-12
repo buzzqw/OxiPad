@@ -896,3 +896,25 @@ fn dropped_images_are_inserted_not_opened() {
     let copies = std::fs::read_dir(env.file("assets")).unwrap().count();
     assert_eq!(copies, 1);
 }
+
+/// File browser: barra con percorso, Home, cartella, su e segui; eliminare
+/// chiede conferma e annullando il file resta.
+#[test]
+fn file_browser_asks_before_deleting() {
+    isolate_network();
+    let env = Env::new("vista-browser");
+    let (mut state, _) = fresh(&env, 1, Doc::Md);
+    let _ = run_action(&mut state, Action::LeftPanel(0));
+    for label in ["🏠", "📂", "⬆", "📍", "Nome ▲", "note.md"] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+    let file = env.file("note.md");
+    let _ = update(&mut state, Msg::FileBrowserDelete(file.clone()));
+    assert!(visible(&state, "Sposta nel cestino").is_some());
+    assert!(file.exists(), "eliminato senza conferma");
+    let _ = update(&mut state, Msg::ChooserClose);
+    assert!(state.chooser.is_none() && file.exists());
+
+    let _ = update(&mut state, Msg::FileBrowserUp);
+    assert!(!state.settings.follow_active_file(), "segui resta acceso");
+}
