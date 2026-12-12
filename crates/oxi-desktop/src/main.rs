@@ -113,6 +113,15 @@ const BUILD_LOG_ID: &str = "oxipad-build-log";
 /// Id degli scrollable anteprima (sync proporzionale / pagina).
 const MD_PREVIEW_ID: &str = "oxipad-md-preview";
 const PDF_PREVIEW_ID: &str = "oxipad-pdf-preview";
+/// Oltre questa soglia l'anteprima Markdown ricca (un widget iced per
+/// blocco, layout completo a ogni frame) viene sostituita dalla
+/// sorgente in un editor virtualizzato: su 50k righe la vista ricca
+/// costruiva ~10k widget per frame (~800 MB di RAM solo per aprirla).
+const MD_RICH_PREVIEW_MAX_ITEMS: usize = 600;
+/// Raggio (in pagine) degli handle PDF trattenuti attorno all'ancora:
+/// oltre, pixel/link/crop si buttano (scroll lungo un PDF da 500
+/// pagine tratteneva altrimenti ogni pagina visitata).
+const PDF_PREVIEW_KEEP_RADIUS: usize = 6;
 /// Attesa dopo l'ultimo tasto prima di ricalcolare outline/anteprima.
 
 #[derive(Debug, Clone, Copy)]
@@ -285,6 +294,42 @@ struct OutlineCache {
 struct MarkdownCache {
     revision: u64,
     items: Vec<markdown::Item>,
+    /// `Some` = documento troppo grande per la vista ricca: `items`
+    /// resta vuoto e l'anteprima mostra questo editor read-only con
+    /// la sorgente Markdown (disegna solo le righe visibili).
+    source_editor: Option<Editor>,
+}
+
+/// Vero se la vista ricca costerebbe troppi widget: il conteggio righe
+/// (controllo pre-parse, blocchi ≤ righe a meno di espansioni) o quello
+/// dei blocchi parsati supera la soglia.
+fn markdown_use_source_fallback(line_count: u64, item_count: usize) -> bool {
+    line_count as usize > MD_RICH_PREVIEW_MAX_ITEMS || item_count > MD_RICH_PREVIEW_MAX_ITEMS
+}
+
+/// Editor read-only con evidenziazione Markdown per il fallback.
+fn markdown_source_editor(text: &str) -> Editor {
+    let mut editor = Editor::from_text(text);
+    editor.set_read_only(true);
+    editor.set_highlight_mode(HighlightMode::Markdown);
+    editor
+}
+
+/// Butta handle, crop e link delle pagine fuori dal raggio trattenuto
+/// attorno all'ancora (prima restavano i link per sempre e il raggio
+/// si applicava solo all'arrivo di un render).
+fn prune_pdf_preview(preview: &mut PdfPreview, anchored: usize) {
+    for index in 0..preview.handles.len() {
+        if index.abs_diff(anchored) > PDF_PREVIEW_KEEP_RADIUS {
+            preview.handles[index] = None;
+            if let Some(slot) = preview.crops.get_mut(index) {
+                *slot = (0.0, 0.0, 0.0, 0.0);
+            }
+            if let Some(slot) = preview.links.get_mut(index) {
+                slot.clear();
+            }
+        }
+    }
 }
 
 /// Una voce dell'overlay «Vai a…»: file, riga del documento attivo o simbolo.
@@ -466,6 +511,56 @@ enum UpdateEvent {
     Done(Result<PathBuf, String>),
 }
 
+/// Formato scelto per «File › Esporta come…».
+///
+/// L'elenco rispecchia upstream (NotePadPQ 2.3.0: DOCX, ODT, HTML,
+/// LaTeX via pandoc, vedi `oxi_build::export`) più PDF (lo stesso
+/// impaginato di «Genera PDF») e TXT (il vecchio comportamento).
+/// Solo formati con un writer reale nel workspace sono offerti.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExportFormat {
+    Pdf,
+    Docx,
+    Odt,
+    Html,
+    Tex,
+    Txt,
+}
+
+impl ExportFormat {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Pdf => "pdf",
+            Self::Docx => "docx",
+            Self::Odt => "odt",
+            Self::Html => "html",
+            Self::Tex => "tex",
+            Self::Txt => "txt",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Pdf => "PDF",
+            Self::Docx => "Word DOCX",
+            Self::Odt => "OpenDocument Text",
+            Self::Html => "HTML",
+            Self::Tex => "LaTeX",
+            Self::Txt => "Testo semplice",
+        }
+    }
+}
+
+/// Formati offerti dal selettore di «Esporta come…», in ordine di elenco.
+const EXPORT_FORMATS: &[ExportFormat] = &[
+    ExportFormat::Pdf,
+    ExportFormat::Docx,
+    ExportFormat::Odt,
+    ExportFormat::Html,
+    ExportFormat::Tex,
+    ExportFormat::Txt,
+];
+
 #[derive(Debug, Clone)]
 enum Msg {
     ToggleTop(usize),
@@ -518,6 +613,9 @@ enum Msg {
     PanelEditor(usize, EditorMsg),
     CloseTab(TabId),
     Editor(EditorMsg),
+    /// Eventi dell'editor sorgente dell'anteprima Markdown grande
+    /// (fallback): instradati alla cache, mai al documento vero.
+    MarkdownPreviewEditor(EditorMsg),
     Key(keyboard::Event),
     PaletteInput(String),
     PaletteSubmit,
@@ -534,7 +632,8 @@ enum Msg {
     OpenPicked(Vec<PathBuf>),
     ComparePicked(Option<PathBuf>),
     WikilinkPicked(Option<PathBuf>),
-    ExportPicked(Option<PathBuf>),
+    /// Esito del dialogo di salvataggio dopo la scelta del formato.
+    ExportFormatPicked(ExportFormat, Option<PathBuf>),
     ExportFinished(String),
     GeneratePdfPicked(Option<PathBuf>),
     ContextMenuRun(Action),
@@ -767,6 +866,13 @@ enum Msg {
     GitBranchesDone(Vec<String>),
     GitCheckout(String),
     GitNewBranchPrompt,
+    PageSetupPaper(String),
+    PageSetupOrientation(bool),
+    PageSetupMargin(u8, String),
+    PageSetupSave,
+    PageSetupClose,
+    PrintNow,
+    PrintClose,
     #[allow(dead_code)]
     TerminalRun,
     TerminalRestart,
@@ -1013,7 +1119,7 @@ enum PromptKind {
     /// «BibTeX Wizard…»: valore del campo corrente di [`State::bib_wizard`].
     BibWizardField,
     /// «Imposta pagina…»: formato;margini in mm.
-    PageSetup,
+
     /// «Editor scorciatoie…»: chord per la voce scelta.
     ShortcutChord,
     /// «Comando terminale esterno»: es. `gnome-terminal --working-directory={DIR}`.
@@ -1064,6 +1170,7 @@ enum ChooserKind {
     ProjectTask,
     Theme,
     Language,
+    ExportFormat,
 }
 
 /// Stato del gestore «Profili di compilazione…».
@@ -1471,6 +1578,8 @@ struct State {
     file_op_target: Option<PathBuf>,
     /// Immagine dagli appunti in attesa del nome file (smart-paste LaTeX).
     pending_clipboard_image: Option<(u32, u32, Vec<u8>)>,
+    /// PDF generato per l'«Anteprima di stampa» della scheda indicata.
+    print_preview: Option<(TabId, PathBuf)>,
     /// Azioni rapide LSP dell'ultimo controllo (popup di scelta).
     lsp_code_actions: Vec<oxi_lsp::LspCodeAction>,
     /// Simboli workspace LSP fusi nel «Vai a…» per la query corrente.
@@ -1480,6 +1589,15 @@ struct State {
     settings_mtime: Option<std::time::SystemTime>,
     /// Istantanea della scheda Git: `(root, voci, branca corrente)`.
     git_tab_snapshot: Option<(PathBuf, Vec<gitview::RepoEntry>, Option<String>)>,
+    /// Dialogo Imposta pagina aperto con bozze correnti.
+    page_setup_open: bool,
+    page_paper_draft: String,
+    page_margins_draft: [String; 4],
+    page_landscape_draft: bool,
+    /// Dialogo Stampa aperto.
+    print_open: bool,
+    /// Etichetta stampante predefinita rilevata all'apertura dei dialoghi.
+    page_printer: String,
     /// Zoom del pannello laterale/inferiore a tutto campo.
     panel_zoom: bool,
     /// Toast corrente: `(testo, mostrato il, azione)`.
@@ -2473,11 +2591,23 @@ impl State {
             popup_menu: None,
             file_op_target: None,
             pending_clipboard_image: None,
+            print_preview: None,
             lsp_code_actions: Vec::new(),
             goto_lsp_symbols: Vec::new(),
             goto_lsp_generation: 0,
             settings_mtime: None,
             git_tab_snapshot: None,
+            page_setup_open: false,
+            page_paper_draft: "A4".to_string(),
+            page_margins_draft: [
+                "20".to_string(),
+                "20".to_string(),
+                "25".to_string(),
+                "25".to_string(),
+            ],
+            page_landscape_draft: false,
+            print_open: false,
+            page_printer: String::new(),
             panel_zoom: false,
             toast: None,
             welcome: false,
@@ -3145,11 +3275,24 @@ impl State {
                 }
             }
         }
+        // Documento enorme: la vista ricca costruirebbe migliaia di
+        // widget (RAM e frame alle stelle). Si mostra la sorgente con
+        // l'editor virtualizzato (solo righe visibili).
+        let source_editor = if markdown_use_source_fallback(editor.line_count(), items.len()) {
+            Some(markdown_source_editor(editor.text()))
+        } else {
+            None
+        };
         self.markdown_cache.insert(
             tab,
             MarkdownCache {
                 revision: editor.revision(),
-                items,
+                items: if source_editor.is_some() {
+                    Vec::new()
+                } else {
+                    items
+                },
+                source_editor,
             },
         );
     }
@@ -5739,7 +5882,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     // movimento, hover, tick orologio, scroll/resize) non li toccano:
     // senza questo gate, passare il mouse sulla menubar ricostruiva
     // le ~600 voci (con letture FS dei profili) a ogni evento -> CPU 100%.
-    let editor_msg = matches!(msg, Msg::Editor(_));
+    let editor_msg = matches!(msg, Msg::Editor(_) | Msg::MarkdownPreviewEditor(_));
     let flood_msg = matches!(
         msg,
         Msg::Pointer(_)
@@ -5753,6 +5896,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             | Msg::MenuScroll { .. }
             | Msg::WindowResized(_)
             | Msg::Editor(_)
+            | Msg::MarkdownPreviewEditor(_)
     );
     if !flood_msg {
         state.menus_generation = state.menus_generation.wrapping_add(1);
@@ -6013,6 +6157,83 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::ToastDismiss => {
             state.toast = None;
+        }
+        Msg::PageSetupPaper(paper) => {
+            state.page_paper_draft = paper;
+        }
+        Msg::PageSetupOrientation(landscape) => {
+            state.page_landscape_draft = landscape;
+        }
+        Msg::PageSetupMargin(index, value) => {
+            if let Some(slot) = state.page_margins_draft.get_mut(usize::from(index)) {
+                *slot = value;
+            }
+        }
+        Msg::PageSetupSave => {
+            let margins: Option<[i64; 4]> = state
+                .page_margins_draft
+                .iter()
+                .map(|v| v.trim().parse::<i64>().ok())
+                .collect::<Option<Vec<_>>>()
+                .map(|v| [v[0], v[1], v[2], v[3]]);
+            match margins {
+                Some(margins) => {
+                    state
+                        .settings
+                        .set_page_setup(&state.page_paper_draft.clone(), margins);
+                    state
+                        .settings
+                        .set_page_orientation(state.page_landscape_draft);
+                    state.page_setup_open = false;
+                    state.set_editor_keyboard(true);
+                    let orient = if state.page_landscape_draft {
+                        "orizzontale"
+                    } else {
+                        "verticale"
+                    };
+                    state.status = format!(
+                        "Imposta pagina: {} {orient} · margini {} {} {} {} mm",
+                        state.page_paper_draft, margins[0], margins[1], margins[2], margins[3]
+                    );
+                    show_toast(
+                        state,
+                        format!("Imposta pagina: {} {orient}", state.page_paper_draft),
+                        None,
+                    );
+                }
+                None => {
+                    state.status = "Margini non validi: usa numeri in mm".to_string();
+                }
+            }
+        }
+        Msg::PageSetupClose => {
+            state.page_setup_open = false;
+            state.set_editor_keyboard(true);
+        }
+        Msg::PrintNow => {
+            state.print_open = false;
+            state.set_editor_keyboard(true);
+            let name = active_name(state);
+            let body = state
+                .active_editor()
+                .map(|editor| editor.text().to_string());
+            match body {
+                Some(text) => match print_document(&name, &text, &state.settings) {
+                    Ok(note) => {
+                        state.status = note.clone();
+                        show_toast(state, note, None);
+                    }
+                    Err(error) => {
+                        state.status = error.clone();
+                        show_toast(state, error, None);
+                    }
+                },
+                None => state.status = "Nessun documento da stampare".to_string(),
+            }
+        }
+        Msg::PrintClose => {
+            state.print_open = false;
+            state.set_editor_keyboard(true);
         }
         Msg::WelcomeAct(action) => {
             state.welcome = false;
@@ -6556,26 +6777,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         }
                     }
                 }
-                PromptKind::PageSetup => {
-                    let raw = prompt.value.trim();
-                    let (paper, rest) = raw.split_once(';').unwrap_or((raw, ""));
-                    let margins: Vec<i64> = rest
-                        .split([',', ';'])
-                        .filter_map(|part| part.trim().parse::<i64>().ok())
-                        .collect();
-                    if !paper.trim().is_empty() && margins.len() == 4 {
-                        let margins = [margins[0], margins[1], margins[2], margins[3]];
-                        state.settings.set_page_setup(paper, margins);
-                        state.status = format!(
-                            "Imposta pagina: {} · margini {} {} {} {} mm",
-                            paper, margins[0], margins[1], margins[2], margins[3]
-                        );
-                    } else {
-                        state.status =
-                            "Imposta pagina: usa «Formato;sup,inf,sin,des» (es. A4;20,20,25,25)"
-                                .to_string();
-                    }
-                }
+
                 PromptKind::ShortcutChord => {
                     let Some(target) = state.shortcut_edit_target.take() else {
                         return Task::none();
@@ -6781,6 +6983,17 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         "Lingua interfaccia: {}",
                         i18n::language_display(&i18n::effective_language(&state.settings))
                     );
+                }
+                ChooserKind::ExportFormat => {
+                    let Some(format) = EXPORT_FORMATS.get(index).copied() else {
+                        return Task::none();
+                    };
+                    let name = export_name_for(state, format);
+                    state.status =
+                        format!("Esporta come {}: scegli dove salvare...", format.label());
+                    return Task::perform(save_as_dialog(name), move |path| {
+                        Msg::ExportFormatPicked(format, path)
+                    });
                 }
                 ChooserKind::Citation => {
                     let Some(entry) = state.citation_keys.get(index).cloned() else {
@@ -7051,6 +7264,15 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 unsaved: UnsavedPolicy::Ask,
             });
             state.close_menus();
+        }
+        Msg::MarkdownPreviewEditor(action) => {
+            // Sorgente dell'anteprima Markdown grande (read-only).
+            if let Some(tab) = state.active()
+                && let Some(cache) = state.markdown_cache.get_mut(&tab)
+                && let Some(editor) = cache.source_editor.as_mut()
+            {
+                let _ = editor.handle(action);
+            }
         }
         Msg::Editor(action) => {
             let is_key = matches!(action, EditorMsg::Key(_));
@@ -7671,41 +7893,12 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             };
             insert_wikilink(state, &path);
         }
-        Msg::ExportPicked(path) => {
+        Msg::ExportFormatPicked(format, path) => {
             let Some(path) = path else {
                 state.status = "Esportazione annullata".to_string();
                 return Task::none();
             };
-            let Some(editor) = state.active_editor() else {
-                state.status = "Nessun documento attivo".to_string();
-                return Task::none();
-            };
-            let text = editor.text().to_string();
-            let src_ext = active_path(state)
-                .and_then(|path| {
-                    path.extension()
-                        .map(|ext| ext.to_string_lossy().into_owned())
-                })
-                .map(|ext| format!(".{}", ext.to_ascii_lowercase()))
-                .unwrap_or_default();
-            let fmt_in = oxi_build::export::pandoc_input_format(&src_ext);
-            state.status = "Esportazione in corso…".to_string();
-            return Task::perform(
-                async move {
-                    let (sender, receiver) = futures::channel::oneshot::channel();
-                    std::thread::spawn(move || {
-                        let result = match oxi_build::export::export_text_as(&text, fmt_in, &path) {
-                            Ok(()) => format!("Esportato in {}", path.display()),
-                            Err(error) => format!("Esportazione non riuscita: {error}"),
-                        };
-                        let _ = sender.send(result);
-                    });
-                    receiver
-                        .await
-                        .unwrap_or_else(|_| "Esportazione interrotta".to_string())
-                },
-                Msg::ExportFinished,
-            );
+            return start_export(state, format, path);
         }
         Msg::ExportFinished(message) => {
             state.status = message;
@@ -7725,8 +7918,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.status = "Nessun documento attivo".to_string();
                 return Task::none();
             };
-            let (paper, margins) = state.settings.page_setup();
-            let bytes = page_pdf(editor.text(), &paper, margins);
+            let bytes = page_pdf_for(&state.settings, editor.text());
             match fs::write(&path, bytes) {
                 Ok(()) => state.status = format!("PDF generato in {}", path.display()),
                 Err(error) => state.status = format!("Generazione PDF non riuscita: {error}"),
@@ -9229,12 +9421,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         }
                     }
                     // Come upstream (`release_pixmap` fuori viewport):
-                    // oltre +/-8 pagine dall'ancora gli handle si buttano.
-                    for (index, slot) in preview.handles.iter_mut().enumerate() {
-                        if index.abs_diff(anchored) > 8 {
-                            *slot = None;
-                        }
-                    }
+                    // oltre il raggio attorno all'ancora gli handle si buttano.
+                    prune_pdf_preview(&mut preview, anchored);
                     preview.crop = preview
                         .crops
                         .get(anchored)
@@ -11023,6 +11211,17 @@ fn preview_panel_width(state: &State) -> f32 {
     }
 }
 
+/// Geometria della pagina nel pannello: larghezza = punti PDF × zoom
+/// (1.0 = 100%), altezza proporzionale. Con lo zoom di fit la larghezza
+/// coincide col pannello; oltre, il pannello scorre in orizzontale.
+fn pdf_page_metrics(preview: &PdfPreview, panel_w: f32) -> (f32, f32) {
+    let _fit_w = (panel_w - 16.0).max(120.0);
+    let zoom = preview.zoom.clamp(0.1, 4.0);
+    let page_w = (preview.page_size.0 * zoom).max(40.0);
+    let page_h = (page_w * preview.page_size.1.max(1.0) / preview.page_size.0.max(1.0)).max(40.0);
+    (page_w, page_h)
+}
+
 fn preview_panel_height(state: &State) -> f32 {
     if state.settings.preview_position() == "bottom" {
         f32::from(state.settings.preview_height())
@@ -11057,17 +11256,22 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
     let Some(tab) = state.active() else {
         return Task::none();
     };
-    let Some(pdf) = project_pdf_path(state) else {
+    let pdf = match &state.print_preview {
+        Some((preview_tab, path)) if *preview_tab == tab => Some(path.clone()),
+        _ => project_pdf_path(state),
+    };
+    let Some(pdf) = pdf else {
         return Task::none();
     };
     let Some(stamp) = pdf_stamp(&pdf) else {
         return Task::none();
     };
-    let (wanted_page, zoom) = state
-        .pdf_views
-        .get(&tab)
-        .copied()
-        .unwrap_or((0, oxi_pdf::DEFAULT_SCALE));
+    // Zoom esplicito solo se già scelto (pulsanti/percentuale); al primo
+    // render si adatta alla larghezza del pannello, nota la pagina.
+    let (wanted_page, zoom_opt) = match state.pdf_views.get(&tab).copied() {
+        Some((page, zoom)) => (page, Some(zoom)),
+        None => (0, None),
+    };
     let display_w = (preview_panel_width(state) - 28.0).max(120.0);
     let continuous = state.settings.preview_continuous();
     let crop_enabled = state.settings.preview_crop_enabled();
@@ -11081,7 +11285,7 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
     let (have, known_pages) = match state.pdf_previews.get(&tab) {
         Some(preview)
             if preview.stamp == stamp
-                && preview.zoom == zoom
+                && zoom_opt.is_none_or(|zoom| (preview.zoom - zoom).abs() < 0.001)
                 && preview.continuous == continuous
                 && preview.crop_requested == crop =>
         {
@@ -11143,8 +11347,12 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
             // renderizzare oltre il fit si paga a ogni frame nel
             // ridimensionamento del rasterizer software (~1s/frame
             // su documenti grandi). Fit con margine x1.25.
-            let fit_zoom = display_w / page_size.0.max(1.0) * 1.25;
-            let eff_zoom = zoom.min(fit_zoom).max(0.1);
+            // Scala rispetto ai punti PDF (1.0 = 100%). Al primo render
+            // adatta alla larghezza; il raster non viene più bloccato al
+            // fit, altrimenti ingrandire non mostrava alcun dettaglio.
+            let zoom =
+                zoom_opt.unwrap_or_else(|| (display_w / page_size.0.max(1.0)).clamp(0.1, 4.0));
+            let eff_zoom = zoom.clamp(0.1, 3.0);
             let indices: Vec<usize> = pdf_window_indices(page, continuous, pages)
                 .into_iter()
                 .filter(|index| !have.contains(index))
@@ -11982,6 +12190,207 @@ fn show_toast(state: &mut State, text: String, action: Option<Msg>) {
         return;
     }
     state.toast = Some((text, Instant::now(), action.map(Box::new)));
+}
+
+/// Nome file proposto per l'esportazione nel formato scelto.
+fn export_name_for(state: &State, format: ExportFormat) -> String {
+    let stem = active_path(state)
+        .and_then(|path| {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or_else(|| "documento".to_string());
+    format!("{stem}.{}", format.extension())
+}
+
+/// Escape minimo per contenuti XML (DOCX/ODT/HTML).
+fn xml_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// DOCX minimo (OOXML): un paragrafo per riga di testo.
+fn export_docx(text: &str) -> Result<Vec<u8>, String> {
+    use std::io::{Cursor, Write as _};
+    let mut paragraphs = String::new();
+    for line in text.lines() {
+        paragraphs.push_str(&format!(
+            "<w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+            xml_escape(line)
+        ));
+    }
+    let document = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+         <w:body>{paragraphs}<w:sectPr/></w:body></w:document>"
+    );
+    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+         <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+         <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+         <Override PartName=\"/word/document.xml\" \
+         ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\
+         </Types>";
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+         <Relationship Id=\"rId1\" \
+         Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" \
+         Target=\"word/document.xml\"/></Relationships>";
+    let mut buffer = Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut buffer);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file("[Content_Types].xml", options)
+            .map_err(|error| error.to_string())?;
+        zip.write_all(content_types.as_bytes())
+            .map_err(|error| error.to_string())?;
+        zip.start_file("_rels/.rels", options)
+            .map_err(|error| error.to_string())?;
+        zip.write_all(rels.as_bytes())
+            .map_err(|error| error.to_string())?;
+        zip.start_file("word/document.xml", options)
+            .map_err(|error| error.to_string())?;
+        zip.write_all(document.as_bytes())
+            .map_err(|error| error.to_string())?;
+        zip.finish().map_err(|error| error.to_string())?;
+    }
+    Ok(buffer.into_inner())
+}
+
+/// ODT minimo (ODF 1.2): un paragrafo per riga di testo.
+fn export_odt(text: &str) -> Result<Vec<u8>, String> {
+    use std::io::{Cursor, Write as _};
+    let mut paragraphs = String::new();
+    for line in text.lines() {
+        paragraphs.push_str(&format!("<text:p>{}</text:p>", xml_escape(line)));
+    }
+    let content = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <office:document-content \
+         xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
+         xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" \
+         office:version=\"1.2\"><office:body><office:text>{paragraphs}</office:text>\
+         </office:body></office:document-content>"
+    );
+    let manifest = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <manifest:manifest \
+         xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\" \
+         manifest:version=\"1.2\">\
+         <manifest:file-entry manifest:full-path=\"/\" \
+         manifest:media-type=\"application/vnd.oasis.opendocument.text\"/>\
+         <manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\"/>\
+         </manifest:manifest>";
+    let mut buffer = Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut buffer);
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        // Il mimetype deve essere la prima voce, senza compressione.
+        zip.start_file("mimetype", stored)
+            .map_err(|error| error.to_string())?;
+        zip.write_all(b"application/vnd.oasis.opendocument.text")
+            .map_err(|error| error.to_string())?;
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file("content.xml", options)
+            .map_err(|error| error.to_string())?;
+        zip.write_all(content.as_bytes())
+            .map_err(|error| error.to_string())?;
+        zip.start_file("META-INF/manifest.xml", options)
+            .map_err(|error| error.to_string())?;
+        zip.write_all(manifest.as_bytes())
+            .map_err(|error| error.to_string())?;
+        zip.finish().map_err(|error| error.to_string())?;
+    }
+    Ok(buffer.into_inner())
+}
+
+/// HTML autonomo: Markdown convertito (pulldown-cmark, tabelle GFM),
+/// altrimenti testo semplice in un blocco `pre`.
+fn export_html(text: &str, markdown_document: bool, title: &str) -> String {
+    let body = if markdown_document {
+        let mut options = pulldown_cmark::Options::empty();
+        options.insert(pulldown_cmark::Options::ENABLE_TABLES);
+        options.insert(pulldown_cmark::Options::ENABLE_STRIKETHROUGH);
+        options.insert(pulldown_cmark::Options::ENABLE_TASKLISTS);
+        let parser = pulldown_cmark::Parser::new_ext(text, options);
+        let mut html = String::new();
+        pulldown_cmark::html::push_html(&mut html, parser);
+        html
+    } else {
+        format!("<pre>{}</pre>", xml_escape(text))
+    };
+    format!(
+        "<!DOCTYPE html>\n<html lang=\"it\"><head><meta charset=\"utf-8\">\
+         <title>{}</title><style>body{{font-family:sans-serif;max-width:52rem;\
+         margin:2rem auto;line-height:1.5;padding:0 1rem}}\
+         pre{{background:#f4f4f4;padding:.8rem;overflow:auto}}\
+         code{{font-family:monospace}}</style></head><body>\n{body}\n</body></html>\n",
+        xml_escape(title)
+    )
+}
+
+/// Esegue l'esportazione nel formato scelto e scrive il file.
+fn start_export(state: &mut State, format: ExportFormat, path: PathBuf) -> Task<Msg> {
+    let Some(text) = state
+        .active_editor()
+        .map(|editor| editor.text().to_string())
+    else {
+        state.status = "Nessun documento da esportare".to_string();
+        return Task::none();
+    };
+    let markdown_document = active_path(state).is_some_and(|path| {
+        path.extension()
+            .and_then(OsStr::to_str)
+            .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown"))
+    });
+    let title = active_path(state)
+        .and_then(|path| {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "documento".to_string());
+    let bytes = match format {
+        ExportFormat::Txt | ExportFormat::Tex => Ok(text.into_bytes()),
+        ExportFormat::Pdf => Ok(page_pdf_for(&state.settings, &text)),
+        ExportFormat::Html => Ok(export_html(&text, markdown_document, &title).into_bytes()),
+        ExportFormat::Docx => export_docx(&text),
+        ExportFormat::Odt => export_odt(&text),
+    };
+    let message =
+        match bytes.and_then(|bytes| fs::write(&path, bytes).map_err(|error| error.to_string())) {
+            Ok(()) => {
+                let note = format!("Esportato {} in {}", format.label(), path.display());
+                show_toast(state, note.clone(), None);
+                note
+            }
+            Err(error) => format!("Esportazione non riuscita: {error}"),
+        };
+    state.status = message.clone();
+    Task::perform(async move { message }, Msg::ExportFinished)
+}
+
+/// Apre il dialogo «Imposta pagina» con le bozze dagli attuali valori.
+fn open_page_setup_dialog(state: &mut State) {
+    let (paper, margins) = state.settings.page_setup();
+    state.page_paper_draft = paper;
+    state.page_margins_draft = margins.map(|m| m.to_string());
+    state.page_landscape_draft = state.settings.page_landscape();
+    state.page_printer = default_printer_label();
+    state.page_setup_open = true;
+    state.set_editor_keyboard(false);
 }
 
 fn finish_build(
@@ -13307,6 +13716,12 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
     if state.popup_menu.is_some() {
         root = root.push(popup_overlay(state));
+    }
+    if state.page_setup_open {
+        root = root.push(page_setup_overlay(state));
+    }
+    if state.print_open {
+        root = root.push(print_overlay(state));
     }
     if state.open_top.is_some() || state.popup.is_some() {
         root = root.push(menu_overlay(state));
@@ -15505,6 +15920,11 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
         let Some(cache) = state.markdown_cache.get(&tab) else {
             return text("Anteprima in aggiornamento...").size(12).into();
         };
+        if let Some(editor) = &cache.source_editor {
+            // Fallback per documenti enormi: sorgente virtualizzata.
+            let palette = theme_palette(&state.settings);
+            return editor.view_with(palette).map(Msg::MarkdownPreviewEditor);
+        }
         let theme = if state.settings.is_dark() {
             Theme::Dark
         } else {
@@ -15565,7 +15985,12 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
             .width(Length::Fill)
             .into();
     }
-    let pdf = project_pdf_path(state).unwrap_or_else(|| path.with_extension("pdf"));
+    let pdf = match (&state.print_preview, state.active()) {
+        (Some((preview_tab, preview_path)), Some(tab)) if *preview_tab == tab => {
+            preview_path.clone()
+        }
+        _ => project_pdf_path(state).unwrap_or_else(|| path.with_extension("pdf")),
+    };
     if pdf.is_file() {
         let Some(tab) = state.active() else {
             return text("Nessun documento attivo").size(12).into();
@@ -15736,10 +16161,11 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                     .collect()
             };
             let body: Element<'_, Msg> = if preview.continuous && preview.pages > 1 {
-                let display_w = (preview_panel_width(state) - 16.0).max(120.0);
-                let page_h = (display_w * preview.page_size.1.max(1.0)
-                    / preview.page_size.0.max(1.0))
-                .max(80.0);
+                let panel_w = (preview_panel_width(state) - 16.0).max(120.0);
+                let (page_w, page_h) = pdf_page_metrics(preview, preview_panel_width(state));
+                // Sopra la larghezza del pannello si scorre anche in
+                // orizzontale (zoom > fit).
+                let needs_hscroll = page_w > panel_w + 0.5;
                 let total_pages = preview.pages;
                 // Solo la finestra attorno alla pagina ancora come
                 // elementi veri; il resto e' spazio (geometria totale
@@ -15764,17 +16190,23 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                     match slot {
                         Some(handle) => {
                             let img = image(handle.clone())
-                                .content_fit(iced::ContentFit::Contain)
-                                .width(Length::Fill)
+                                .content_fit(iced::ContentFit::Fill)
+                                .width(Length::Fixed(page_w))
                                 .height(Length::Fixed(page_h));
                             let overlay = Canvas::new(PdfClickProgram {
                                 page: index,
                                 marker: marker_for(index),
                                 links: link_hits(index),
                             })
-                            .width(Length::Fill)
+                            .width(Length::Fixed(page_w))
                             .height(Length::Fixed(page_h));
-                            pages = pages.push(stack![img, overlay].height(Length::Fixed(page_h)));
+                            let page_el: Element<'_, Msg> =
+                                stack![img, overlay].height(Length::Fixed(page_h)).into();
+                            pages = pages.push(
+                                container(page_el)
+                                    .width(Length::Fill)
+                                    .align_x(iced::Alignment::Center),
+                            );
                         }
                         None => {
                             // Slot non ancora renderizzato: scatola
@@ -15800,13 +16232,22 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                             .height(Length::Fixed((total_pages - last) as f32 * (page_h + 8.0))),
                     );
                 }
+                let scrollbar = || {
+                    iced::widget::scrollable::Scrollbar::new()
+                        .width(12.0)
+                        .scroller_width(10.0)
+                };
+                let direction = if needs_hscroll {
+                    iced::widget::scrollable::Direction::Both {
+                        vertical: scrollbar(),
+                        horizontal: scrollbar(),
+                    }
+                } else {
+                    iced::widget::scrollable::Direction::Vertical(scrollbar())
+                };
                 scrollable(pages)
                     .id(PDF_PREVIEW_ID)
-                    .direction(iced::widget::scrollable::Direction::Vertical(
-                        iced::widget::scrollable::Scrollbar::new()
-                            .width(12.0)
-                            .scroller_width(10.0),
-                    ))
+                    .direction(direction)
                     .on_scroll(move |viewport| {
                         let offset = viewport.absolute_offset().y;
                         let first = ((offset - 8.0).max(0.0) / (page_h + 8.0)).floor() as usize;
@@ -16448,31 +16889,55 @@ fn apply_update(path: &Path) -> Result<String, String> {
 }
 
 /// PDF di stampa con formato e margini di «Imposta pagina» (mm → pt).
-fn page_pdf(text: &str, paper: &str, margins_mm: [i64; 4]) -> Vec<u8> {
-    let margins_pt = margins_mm.map(|mm| mm as f32 * 72.0 / 25.4);
-    oxi_pdf::text_pdf_with_page(text, paper, margins_pt)
+fn page_pdf_for(settings: &AppSettings, text: &str) -> Vec<u8> {
+    let (paper, margins) = settings.page_setup();
+    let margins_pt = margins.map(|mm| mm as f32 * 72.0 / 25.4);
+    oxi_pdf::text_pdf_with_page_oriented(text, &paper, margins_pt, settings.page_landscape())
 }
 
 /// Stampa il documento con `lpr` su un PDF temporaneo impaginato secondo
 /// «Imposta pagina» (formato/margini rispettati dal MediaBox). Nei test la
 /// stampa è simulata (`OXIPAD_NO_PRINT`) per non inviare nulla alla stampante.
-fn print_document(
-    name: &str,
-    text: &str,
-    paper: &str,
-    margins_mm: [i64; 4],
-) -> Result<String, String> {
+/// Etichetta della stampante predefinita (`lpstat -d`), o fallback
+/// generico quando CUPS non è presente/leggibile.
+fn default_printer_label() -> String {
+    let label = std::process::Command::new("lpstat")
+        .arg("-d")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| {
+            let text = String::from_utf8_lossy(&out.stdout);
+            text.split(':')
+                .nth(1)
+                .map_or_else(String::new, |name| name.trim().to_string())
+        })
+        .unwrap_or_default();
+    if label.is_empty() {
+        "Predefinita di sistema (CUPS)".to_string()
+    } else {
+        label
+    }
+}
+
+fn print_document(name: &str, text: &str, settings: &AppSettings) -> Result<String, String> {
+    let (paper, margins_mm) = settings.page_setup();
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
     let path =
         std::env::temp_dir().join(format!("oxipad-print-{}-{stamp}.pdf", std::process::id()));
-    let pdf = page_pdf(text, paper, margins_mm);
+    let pdf = page_pdf_for(settings, text);
     fs::write(&path, pdf).map_err(|error| format!("Stampa: {error}"))?;
     if std::env::var_os("OXIPAD_NO_PRINT").is_some() {
         let _ = fs::remove_file(&path);
+        let orient = if settings.page_landscape() {
+            "orizzontale"
+        } else {
+            "verticale"
+        };
         return Ok(format!(
-            "Stampa simulata: {name} ({} righe, {paper} margini {} {} {} {} mm, lpr non invocato nei test)",
+            "Stampa simulata: {name} ({} righe, {paper} {orient} margini {} {} {} {} mm, lpr non invocato nei test)",
             text.lines().count(),
             margins_mm[0],
             margins_mm[1],
@@ -16480,15 +16945,22 @@ fn print_document(
             margins_mm[3]
         ));
     }
-    let result = std::process::Command::new("lpr").arg(&path).status();
-    let _ = fs::remove_file(&path);
-    match result {
-        Ok(status) if status.success() => Ok(format!("Stampa inviata: {name}")),
-        Ok(status) => Err(format!("Stampa: lpr è uscito con {status}")),
-        Err(error) => Err(format!(
-            "Stampa non disponibile: lpr non installato ({error})"
-        )),
+    // `lpr` prima, `lp` come fallback (stesso spooler CUPS).
+    let mut last_error = String::new();
+    for program in ["lpr", "lp"] {
+        match std::process::Command::new(program).arg(&path).status() {
+            Ok(status) if status.success() => {
+                let _ = fs::remove_file(&path);
+                return Ok(format!("Stampa inviata: {name}"));
+            }
+            Ok(status) => last_error = format!("{program} è uscito con {status}"),
+            Err(error) => last_error = format!("{program} non disponibile ({error})"),
+        }
     }
+    let _ = fs::remove_file(&path);
+    Err(format!(
+        "Stampa non riuscita: {last_error} — verifica che CUPS sia attivo (lpstat -d)"
+    ))
 }
 
 /// Apre un URL con `xdg-open`; nei test registra solo l'URL.
@@ -18901,28 +19373,37 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::ToggleLeftPanel => return update(state, Msg::ToggleLeftPanel),
         Action::LeftPanel(index) => {
-            // Voce spuntata nel menu: il click deseleziona (nasconde la
-            // scheda), anche se non è quella attiva. Voce non spuntata:
-            // la mostra e la attiva. Almeno una scheda resta visibile.
+            // Click su una scheda non attiva (o nascosta): la mostra e la
+            // attiva. Click sulla scheda già attiva e visibile: la nasconde.
+            // Almeno una scheda resta visibile.
             let visible = state.settings.visible_left_indices();
             let label = menu::LEFT_TABS[index];
-            if visible.contains(&index) {
+            let already_shown = visible.contains(&index)
+                && state.panels.left_open
+                && state.panels.left_tab == index;
+            if already_shown {
                 if visible.len() <= 1 {
                     state.status = "Almeno un pannello deve restare visibile".to_string();
                 } else {
                     state.settings.toggle_left_panel(index);
-                    if state.panels.left_tab == index
-                        && let Some(first) = state.settings.visible_left_indices().first()
-                    {
+                    if let Some(first) = state.settings.visible_left_indices().first() {
                         state.panels.left_tab = *first;
                     }
                     state.status = format!("Pannello nascosto: {label}");
                 }
             } else {
-                state.settings.toggle_left_panel(index);
+                if !visible.contains(&index) {
+                    state.settings.toggle_left_panel(index);
+                }
                 state.panels.left_open = true;
                 state.panels.left_tab = index;
                 state.status = format!("Pannello: {label}");
+                if index == 1
+                    && let Some(tab) = state.active()
+                {
+                    state.outline_cache.remove(&tab);
+                    state.refresh_outline();
+                }
                 if index == 6 {
                     return update(state, Msg::GitRefresh);
                 }
@@ -19325,31 +19806,15 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.status = "Indicatori di errore rimossi".to_string();
         }
         Action::PageSetup => {
-            let (paper, margins) = state.settings.page_setup();
-            state.prompt = Some(Prompt {
-                title: "Imposta pagina".to_string(),
-                hint: "Formato;margini sup,inf,sin,des in mm (es. A4;20,20,25,25)".to_string(),
-                value: format!(
-                    "{paper};{},{},{},{}",
-                    margins[0], margins[1], margins[2], margins[3]
-                ),
-                kind: PromptKind::PageSetup,
-            });
-            state.set_editor_keyboard(false);
-            return operation::focus(PROMPT_INPUT);
+            open_page_setup_dialog(state);
         }
         Action::Print => {
-            let name = active_name(state);
-            let body = state
-                .active_editor()
-                .map(|editor| editor.text().to_string());
-            let (paper, margins) = state.settings.page_setup();
-            match body {
-                Some(text) => match print_document(&name, &text, &paper, margins) {
-                    Ok(note) => state.status = note,
-                    Err(error) => state.status = error,
-                },
-                None => state.status = "Nessun documento da stampare".to_string(),
+            if state.active_editor().is_none() {
+                state.status = "Nessun documento da stampare".to_string();
+            } else {
+                state.page_printer = default_printer_label();
+                state.print_open = true;
+                state.set_editor_keyboard(false);
             }
         }
         Action::RestoreRecentPick => {
@@ -19372,9 +19837,43 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
         }
         Action::PrintPreview => {
-            state.panels.right_open = true;
-            state.refresh_markdown();
-            return request_pdf_preview(state);
+            // Come il dialogo Qt: anteprima impaginata del testo corrente
+            // secondo «Imposta pagina», anche senza build compilata.
+            let Some(tab) = state.active() else {
+                state.status = "Nessun documento attivo".to_string();
+                return Task::none();
+            };
+            let Some(text) = state
+                .active_editor()
+                .map(|editor| editor.text().to_string())
+            else {
+                state.status = "Nessun documento attivo".to_string();
+                return Task::none();
+            };
+            let (paper, margins) = state.settings.page_setup();
+            let stamp = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos());
+            let path = std::env::temp_dir().join(format!(
+                "oxipad-print-preview-{}-{stamp}.pdf",
+                std::process::id()
+            ));
+            match fs::write(&path, page_pdf_for(&state.settings, &text)) {
+                Ok(()) => {
+                    state.print_preview = Some((tab, path));
+                    state.panels.right_open = true;
+                    state.refresh_markdown();
+                    state.status = format!(
+                        "Anteprima di stampa: {paper}, margini {} {} {} {} mm",
+                        margins[0], margins[1], margins[2], margins[3]
+                    );
+                    return request_pdf_preview(state);
+                }
+                Err(error) => {
+                    state.status = format!("Anteprima di stampa non riuscita: {error}");
+                    return Task::none();
+                }
+            }
         }
         Action::GeneratePdf => {
             let name = active_name_pdf(state);
@@ -19382,9 +19881,23 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             return Task::perform(save_as_dialog(name), Msg::GeneratePdfPicked);
         }
         Action::ExportAs => {
-            let name = active_name(state);
-            state.status = "Scegli dove esportare...".to_string();
-            return Task::perform(save_as_dialog(name), Msg::ExportPicked);
+            if state.active_editor().is_none() {
+                state.status = "Nessun documento da esportare".to_string();
+            } else {
+                state.chooser = Some(Chooser {
+                    title: "Esporta come".to_string(),
+                    items: EXPORT_FORMATS
+                        .iter()
+                        .map(|f| f.label().to_string())
+                        .collect(),
+                    kind: ChooserKind::ExportFormat,
+                    data: EXPORT_FORMATS
+                        .iter()
+                        .map(|f| f.extension().to_string())
+                        .collect(),
+                });
+                state.set_editor_keyboard(false);
+            }
         }
         Action::Build => return start_build(state),
         Action::Run => return start_build_mode(state, BuildMode::Run),
@@ -24139,6 +24652,148 @@ fn sort_dialog_overlay(state: &State) -> Element<'_, Msg> {
             .align_y(iced::alignment::Vertical::Center),
     )
     .on_press(Msg::SortClose)
+    .into()
+}
+
+/// Dialogo «Imposta pagina» (formato, orientamento, margini, stampante),
+/// sul modello dei dialoghi Qt di NotePadPQ.
+fn page_setup_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let paper_button = |paper: &'static str| {
+        let mark = if state.page_paper_draft == paper {
+            "✓ "
+        } else {
+            ""
+        };
+        dynamic_button(
+            c,
+            &format!("{mark}{paper}"),
+            Msg::PageSetupPaper(paper.to_string()),
+        )
+    };
+    let orient_button = |label: &'static str, landscape: bool| {
+        let mark = if state.page_landscape_draft == landscape {
+            "✓ "
+        } else {
+            ""
+        };
+        dynamic_button(
+            c,
+            &format!("{mark}{label}"),
+            Msg::PageSetupOrientation(landscape),
+        )
+    };
+    let margin_field = |label: &'static str, index: u8| {
+        column![
+            text(label).size(11).color(c.text_dim),
+            text_input("mm", &state.page_margins_draft[usize::from(index)])
+                .style(qt_line_edit_style(c))
+                .on_input(move |value| Msg::PageSetupMargin(index, value))
+                .padding(Padding::from([5.0, 8.0])),
+        ]
+        .spacing(2)
+        .width(Length::FillPortion(1))
+    };
+    let panel = container(
+        column![
+            text("Imposta pagina").size(18).color(c.text),
+            text("Formato carta").size(12).color(c.text_dim),
+            row![
+                paper_button("A3"),
+                paper_button("A4"),
+                paper_button("A5"),
+                paper_button("B5"),
+                paper_button("Letter"),
+                paper_button("Legal"),
+            ]
+            .spacing(6),
+            text("Orientamento").size(12).color(c.text_dim),
+            row![
+                orient_button("Verticale", false),
+                orient_button("Orizzontale", true),
+            ]
+            .spacing(6),
+            text("Margini (mm)").size(12).color(c.text_dim),
+            row![
+                margin_field("Superiore", 0),
+                margin_field("Inferiore", 1),
+                margin_field("Sinistro", 2),
+                margin_field("Destro", 3),
+            ]
+            .spacing(8),
+            text(format!("Stampante: {}", state.page_printer))
+                .size(12)
+                .color(c.text_dim),
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "Annulla", Msg::PageSetupClose),
+                settings_button(c, "Salva", Msg::PageSetupSave),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(520.0))
+    .padding(Padding::from(20))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(mouse_area(panel).on_press(Msg::PanelPress))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center),
+    )
+    .on_press(Msg::PageSetupClose)
+    .into()
+}
+
+/// Dialogo «Stampa»: stampante predefinita e impostazione di pagina,
+/// conferma esplicita prima dell'invio allo spooler.
+fn print_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let (paper, margins) = state.settings.page_setup();
+    let orient = if state.settings.page_landscape() {
+        "orizzontale"
+    } else {
+        "verticale"
+    };
+    let panel = container(
+        column![
+            text("Stampa").size(18).color(c.text),
+            text(format!("Documento: {}", active_name(state)))
+                .size(13)
+                .color(c.text),
+            text(format!("Stampante: {}", state.page_printer))
+                .size(12)
+                .color(c.text_dim),
+            text(format!(
+                "Pagina: {paper} {orient} · margini {} {} {} {} mm",
+                margins[0], margins[1], margins[2], margins[3]
+            ))
+            .size(12)
+            .color(c.text_dim),
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "Annulla", Msg::PrintClose),
+                settings_button(c, "Stampa", Msg::PrintNow),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(440.0))
+    .padding(Padding::from(20))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(mouse_area(panel).on_press(Msg::PanelPress))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center),
+    )
+    .on_press(Msg::PrintClose)
     .into()
 }
 

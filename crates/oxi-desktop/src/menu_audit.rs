@@ -349,6 +349,7 @@ struct Before {
     git_blame: bool,
     dark: bool,
     left_open: bool,
+    left_tab: usize,
     bottom_open: bool,
     right_open: bool,
     auto_indent: bool,
@@ -387,6 +388,7 @@ impl Before {
             git_blame: state.settings.git_blame_inline(),
             dark: state.settings.is_dark(),
             left_open: state.panels.left_open,
+            left_tab: state.panels.left_tab,
             bottom_open: state.panels.bottom_open,
             right_open: state.panels.right_open,
             auto_indent: state.settings.auto_indent(),
@@ -1589,16 +1591,32 @@ fn check(
         }
         Action::PrintPreview => {
             ensure!(state.panels.right_open, "anteprima non aperta");
+            let (tab, pdf) = state
+                .print_preview
+                .clone()
+                .ok_or("PDF di anteprima di stampa non generato")?;
+            ensure!(tab == state.active().unwrap(), "scheda anteprima errata");
+            ensure!(pdf.is_file(), "file anteprima assente: {}", pdf.display());
+            let bytes = fs::read(&pdf).map_err(|e| e.to_string())?;
+            ensure!(bytes.starts_with(b"%PDF-"), "anteprima non è un PDF");
         }
         Action::PageSetup => {
-            ensure!(state.prompt.is_some(), "imposta pagina non aperto");
-            let _ = update(state, Msg::PromptInput("A5;10,10,15,15".to_string()));
-            let _ = update(state, Msg::PromptSubmit);
-            ensure!(state.prompt.is_none(), "richiesta non chiusa");
+            ensure!(state.page_setup_open, "dialogo imposta pagina non aperto");
+            let _ = update(state, Msg::PageSetupPaper("A5".to_string()));
+            let _ = update(state, Msg::PageSetupOrientation(true));
+            for (index, value) in ["10", "10", "15", "15"].iter().enumerate() {
+                let _ = update(
+                    state,
+                    Msg::PageSetupMargin(index as u8, (*value).to_string()),
+                );
+            }
+            let _ = update(state, Msg::PageSetupSave);
+            ensure!(!state.page_setup_open, "dialogo non chiuso");
             let (paper, margins) = state.settings.page_setup();
             ensure!(
-                paper == "A5" && margins == [10, 10, 15, 15],
-                "impostazione non salvata: {paper} {margins:?}"
+                paper == "A5" && margins == [10, 10, 15, 15] && state.settings.page_landscape(),
+                "impostazione non salvata: {paper} {margins:?} landscape={}",
+                state.settings.page_landscape()
             );
             ensure!(
                 state.status.contains("A5"),
@@ -1607,6 +1625,9 @@ fn check(
             );
         }
         Action::Print => {
+            ensure!(state.print_open, "dialogo stampa non aperto");
+            let _ = update(state, Msg::PrintNow);
+            ensure!(!state.print_open, "dialogo stampa non chiuso");
             ensure!(
                 state.status.contains("Stampa"),
                 "stampa non eseguita: {:?}",
@@ -1629,8 +1650,31 @@ fn check(
             );
         }
         Action::ExportAs => {
-            let exported = fs::read_to_string(env.file("esportato.txt")).unwrap_or_default();
-            ensure!(exported == TEX, "contenuto esportato diverso");
+            let chooser = state.chooser.as_ref().ok_or("chooser formati non aperto")?;
+            ensure!(
+                chooser.kind == ChooserKind::ExportFormat,
+                "chooser sbagliato: {:?}",
+                chooser.kind
+            );
+            ensure!(
+                chooser.items.len() == EXPORT_FORMATS.len(),
+                "formati elencati: {}",
+                chooser.items.len()
+            );
+            let txt = EXPORT_FORMATS
+                .iter()
+                .position(|format| matches!(format, ExportFormat::Txt))
+                .ok_or("formato Testo semplice assente")?;
+            let target = env.file("esportato.txt");
+            SAVE_REPLY.with(|r| *r.borrow_mut() = Some(target.clone()));
+            let task = update(state, Msg::ChooserPick(txt));
+            drive(state, task, rt);
+            let exported = fs::read_to_string(&target).unwrap_or_default();
+            ensure!(
+                exported == TEX,
+                "contenuto esportato diverso ({} byte)",
+                exported.len()
+            );
         }
         Action::ProjectTasks => {
             ensure!(state.chooser.is_some(), "elenco attività non aperto");
@@ -2580,11 +2624,13 @@ fn check(
         }
         Action::ToggleLeftPanel => ensure!(state.panels.left_open != before.left_open, "invariato"),
         Action::LeftPanel(index) => {
-            // Semantica checkbox: voce spuntata -> scheda nascosta
-            // (se era attiva, subentra la prima visibile); voce non
-            // spuntata -> scheda mostrata e attivata.
+            // Scheda gia' attiva e visibile -> il click la nasconde (e
+            // subentra la prima rimasta). Altrimenti la mostra e la attiva.
             let visible = state.settings.visible_left_indices();
-            if before.left_visible.contains(index) {
+            let already_shown = before.left_visible.contains(index)
+                && before.left_open
+                && before.left_tab == *index;
+            if already_shown {
                 ensure!(
                     !visible.contains(index) && state.panels.left_tab != *index,
                     "scheda {index} non nascosta: visibili {visible:?}, attiva {}",
@@ -2595,7 +2641,8 @@ fn check(
                     visible.contains(index)
                         && state.panels.left_open
                         && state.panels.left_tab == *index,
-                    "scheda {index} non mostrata/attivata"
+                    "scheda {index} non mostrata/attivata (visibili {visible:?}, attiva {})",
+                    state.panels.left_tab
                 );
             }
         }
@@ -3263,8 +3310,7 @@ fn missing_tool(action: &Action) -> Option<&'static str> {
         | Action::Run
         | Action::BuildOnly
         | Action::BuildAndView
-        | Action::Preview
-        | Action::PrintPreview => &["latexmk", "pdflatex"],
+        | Action::Preview => &["latexmk", "pdflatex"],
         Action::SyncTexForward => &["latexmk", "synctex"],
         Action::LspDiagnostics
         | Action::LspComplete
@@ -3714,6 +3760,93 @@ fn every_action_variant_is_in_a_menu_or_allowlisted() {
     for name in NOT_IN_MENU {
         assert!(ALL.contains(name), "allowlist: {name} non è una variante");
     }
+}
+
+/// Voce «Visualizza › Pannello laterale › Struttura»: con un'altra scheda
+/// attiva deve MOSTRARE e attivare la Struttura (non nasconderla).
+#[test]
+fn left_panel_menu_activates_structure_tab() {
+    isolate_network();
+    let env = Env::new("pannello-struttura");
+    let (mut state, _) = fresh(&env, 994, Doc::Tex);
+    assert_eq!(state.panels.left_tab, 0, "partenza: scheda File");
+    let _ = update(&mut state, Msg::Activate(Action::LeftPanel(1)));
+    assert!(state.panels.left_open, "pannello non aperto");
+    assert_eq!(state.panels.left_tab, 1, "Struttura non attivata");
+    assert!(
+        state.settings.visible_left_indices().contains(&1),
+        "scheda Struttura nascosta invece che mostrata"
+    );
+    let items = state
+        .active()
+        .and_then(|tab| state.outline_cache.get(&tab))
+        .map(|cache| cache.items.len())
+        .unwrap_or(0);
+    assert!(items > 0, "struttura vuota dopo l'attivazione");
+    // Secondo click sulla scheda attiva: la nasconde di nuovo.
+    let _ = update(&mut state, Msg::Activate(Action::LeftPanel(1)));
+    assert!(
+        !state.settings.visible_left_indices().contains(&1),
+        "secondo click deve nascondere la scheda"
+    );
+    assert_ne!(state.panels.left_tab, 1);
+    // Regressione segnalata: OBSSv2.tex (3 MB) deve mostrare la struttura.
+    let obss = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/OBSSv2.tex");
+    if obss.is_file() {
+        assert!(state.open_path_at(obss, 1, 1), "OBSSv2 non aperto");
+        let _ = update(&mut state, Msg::Activate(Action::LeftPanel(1)));
+        assert_eq!(state.panels.left_tab, 1);
+        let items = state
+            .active()
+            .and_then(|tab| state.outline_cache.get(&tab))
+            .map(|cache| cache.items.len())
+            .unwrap_or(0);
+        assert!(items >= 10, "struttura OBSSv2 vuota o quasi: {items} voci");
+    }
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// «Esporta come…»: scelta del formato, scrittura reale e contenuto
+/// coerente (PDF, HTML, DOCX/ODT come ZIP, TXT).
+#[test]
+fn export_writes_each_format() {
+    isolate_network();
+    let env = Env::new("esporta");
+    let (mut state, mut rt) = fresh(&env, 995, Doc::Md);
+    let task = run_action(&mut state, Action::ExportAs);
+    drive(&mut state, task, &mut rt);
+    let chooser = state.chooser.as_ref().expect("chooser formati non aperto");
+    assert_eq!(chooser.kind, ChooserKind::ExportFormat);
+    assert_eq!(chooser.items.len(), EXPORT_FORMATS.len());
+    let cases: [(usize, &str); 4] = [(0, "pdf"), (3, "html"), (1, "docx"), (5, "txt")];
+    for (index, extension) in cases {
+        let target = env.file(&format!("esportato.{extension}"));
+        let _ = fs::remove_file(&target);
+        SAVE_REPLY.with(|reply| *reply.borrow_mut() = Some(target.clone()));
+        let _ = update(&mut state, Msg::Activate(Action::ExportAs));
+        let task = update(&mut state, Msg::ChooserPick(index));
+        drive(&mut state, task, &mut rt);
+        let bytes = fs::read(&target)
+            .unwrap_or_else(|error| panic!("{extension}: file non scritto ({error})"));
+        match extension {
+            "pdf" => assert!(bytes.starts_with(b"%PDF-"), "pdf non valido"),
+            "html" => {
+                let text = String::from_utf8_lossy(&bytes);
+                assert!(text.contains("<html"), "{text:.80}");
+                assert!(text.contains("Titolo"), "contenuto markdown mancante");
+            }
+            "docx" | "odt" => {
+                assert!(bytes.starts_with(b"PK"), "{extension} non è uno ZIP");
+                assert!(bytes.len() > 200, "{extension} troppo piccolo");
+            }
+            _ => assert!(
+                String::from_utf8_lossy(&bytes).contains("Titolo"),
+                "testo esportato vuoto"
+            ),
+        }
+    }
+    SAVE_REPLY.with(|reply| *reply.borrow_mut() = None);
+    let _ = fs::remove_dir_all(&env.root);
 }
 
 #[test]

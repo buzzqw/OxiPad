@@ -1699,6 +1699,23 @@ impl AppSettings {
         )
     }
 
+    /// Orientamento pagina (`file/page_orientation`): true = orizzontale.
+    pub fn page_landscape(&self) -> bool {
+        self.file
+            .get_str("file/page_orientation")
+            .is_some_and(|value| value.eq_ignore_ascii_case("landscape"))
+    }
+
+    pub fn set_page_orientation(&mut self, landscape: bool) -> bool {
+        if self.page_landscape() == landscape {
+            return false;
+        }
+        self.set(
+            "file/page_orientation",
+            SettingValue::String(if landscape { "landscape" } else { "portrait" }.to_string()),
+        )
+    }
+
     pub fn set_page_setup(&mut self, paper: &str, margins: [i64; 4]) -> bool {
         let paper = paper.trim();
         if paper.is_empty() {

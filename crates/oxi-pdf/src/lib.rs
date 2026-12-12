@@ -357,12 +357,18 @@ const LINE_HEIGHT: f32 = 14.0;
 /// (`QPrinter.setPageSize`). Nome ignoto → A4.
 #[must_use]
 pub fn paper_size_pt(paper: &str) -> (f32, f32) {
+    paper_size_pt_oriented(paper, false)
+}
+
+/// Come [`paper_size_pt`] con orientamento: orizzontale scambia i lati.
+#[must_use]
+pub fn paper_size_pt_oriented(paper: &str, landscape: bool) -> (f32, f32) {
     let name: String = paper
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .collect::<String>()
         .to_ascii_uppercase();
-    match name.as_str() {
+    let (width, height) = match name.as_str() {
         "A3" => (842.0, 1191.0),
         "A5" => (420.0, 595.0),
         "A6" => (298.0, 420.0),
@@ -370,6 +376,11 @@ pub fn paper_size_pt(paper: &str) -> (f32, f32) {
         "LEGAL" => (612.0, 1008.0),
         "B5" => (499.0, 709.0),
         _ => (PAGE_WIDTH, PAGE_HEIGHT),
+    };
+    if landscape && width < height {
+        (height, width)
+    } else {
+        (width, height)
     }
 }
 
@@ -471,7 +482,18 @@ pub fn text_pdf(text: &str) -> Vec<u8> {
 /// Margini assurdi (area di stampa nulla) ricadono sul margine uniforme.
 #[must_use]
 pub fn text_pdf_with_page(text: &str, paper: &str, margins_pt: [f32; 4]) -> Vec<u8> {
-    let (page_width, page_height) = paper_size_pt(paper);
+    text_pdf_with_page_oriented(text, paper, margins_pt, false)
+}
+
+/// Come [`text_pdf_with_page`] con orientamento esplicito.
+#[must_use]
+pub fn text_pdf_with_page_oriented(
+    text: &str,
+    paper: &str,
+    margins_pt: [f32; 4],
+    landscape: bool,
+) -> Vec<u8> {
+    let (page_width, page_height) = paper_size_pt_oriented(paper, landscape);
     let [top, bottom, left, right] = margins_pt.map(|m| m.clamp(0.0, 400.0));
     let (left, right, top, bottom) =
         if page_width - left - right < 120.0 || page_height - top - bottom < LINE_HEIGHT * 2.0 {
@@ -597,6 +619,8 @@ mod tests {
         assert_eq!(paper_size_pt(" letter "), (612.0, 792.0));
         assert_eq!(paper_size_pt("Legal"), (612.0, 1008.0));
         assert_eq!(paper_size_pt("sconosciuto"), (595.0, 842.0));
+        assert_eq!(paper_size_pt_oriented("A4", true), (842.0, 595.0));
+        assert_eq!(paper_size_pt_oriented("A4", false), (595.0, 842.0));
         // Margini ampi → più pagine; margini assurdi → ricadono su quelli base.
         let text = "riga di testo\n".repeat(120);
         let wide = text_pdf_with_page(&text, "A4", [300.0, 300.0, 200.0, 200.0]);
@@ -696,6 +720,146 @@ mod tests {
         assert_eq!(links.len(), 1, "{links:?}");
         assert_eq!(links[0].uri.as_deref(), Some("https://example.org"));
         assert_eq!(links[0].rect, [100.0, 600.0, 200.0, 620.0]);
+    }
+
+    /// Link interni: `/A << /S /GoTo /D [...] >>` (azione) e `/Dest`
+    /// diretto o per nome devono risolvere la pagina di destinazione.
+    #[test]
+    fn page_links_resolve_goto_action_and_named_dest() {
+        use lopdf::{Dictionary, Object, Stream};
+        let mut doc = lopdf::Document::with_version("1.5");
+        let catalog_id = doc.new_object_id();
+        let pages_id = doc.new_object_id();
+        let first_id = doc.new_object_id();
+        let second_id = doc.new_object_id();
+        let content_id = doc.new_object_id();
+        let goto_action_id = doc.new_object_id();
+        let direct_dest_id = doc.new_object_id();
+        let named_dest_id = doc.new_object_id();
+        let rect = || {
+            Object::Array(vec![
+                Object::Real(10.0),
+                Object::Real(10.0),
+                Object::Real(120.0),
+                Object::Real(30.0),
+            ])
+        };
+        // 1) azione GoTo con destinazione esplicita alla seconda pagina.
+        let mut action = Dictionary::new();
+        action.set("S", Object::Name(b"GoTo".to_vec()));
+        action.set(
+            "D",
+            Object::Array(vec![
+                Object::Reference(second_id),
+                Object::Name(b"Fit".to_vec()),
+            ]),
+        );
+        let mut goto_annot = Dictionary::new();
+        goto_annot.set("Type", Object::Name(b"Annot".to_vec()));
+        goto_annot.set("Subtype", Object::Name(b"Link".to_vec()));
+        goto_annot.set("Rect", rect());
+        goto_annot.set("A", Object::Dictionary(action));
+        doc.objects
+            .insert(goto_action_id, Object::Dictionary(goto_annot));
+        // 2) /Dest diretto con riferimento pagina.
+        let mut direct = Dictionary::new();
+        direct.set("Type", Object::Name(b"Annot".to_vec()));
+        direct.set("Subtype", Object::Name(b"Link".to_vec()));
+        direct.set("Rect", rect());
+        direct.set("Dest", Object::Reference(second_id));
+        doc.objects
+            .insert(direct_dest_id, Object::Dictionary(direct));
+        // 3) /Dest per nome, risolto dall'albero Names.
+        let mut named = Dictionary::new();
+        named.set("Type", Object::Name(b"Annot".to_vec()));
+        named.set("Subtype", Object::Name(b"Link".to_vec()));
+        named.set("Rect", rect());
+        named.set("Dest", Object::Name(b"cap2".to_vec()));
+        doc.objects.insert(named_dest_id, Object::Dictionary(named));
+        let mut first = Dictionary::new();
+        first.set("Type", Object::Name(b"Page".to_vec()));
+        first.set("Parent", Object::Reference(pages_id));
+        first.set(
+            "MediaBox",
+            Object::Array(vec![
+                Object::Integer(0),
+                Object::Integer(0),
+                Object::Integer(595),
+                Object::Integer(842),
+            ]),
+        );
+        first.set("Contents", Object::Reference(content_id));
+        first.set(
+            "Annots",
+            Object::Array(vec![
+                Object::Reference(goto_action_id),
+                Object::Reference(direct_dest_id),
+                Object::Reference(named_dest_id),
+            ]),
+        );
+        doc.objects.insert(first_id, Object::Dictionary(first));
+        let mut second = Dictionary::new();
+        second.set("Type", Object::Name(b"Page".to_vec()));
+        second.set("Parent", Object::Reference(pages_id));
+        second.set(
+            "MediaBox",
+            Object::Array(vec![
+                Object::Integer(0),
+                Object::Integer(0),
+                Object::Integer(595),
+                Object::Integer(842),
+            ]),
+        );
+        second.set("Contents", Object::Reference(content_id));
+        doc.objects.insert(second_id, Object::Dictionary(second));
+        doc.objects.insert(
+            content_id,
+            Object::Stream(Stream::new(Dictionary::new(), Vec::new())),
+        );
+        let mut pages = Dictionary::new();
+        pages.set("Type", Object::Name(b"Pages".to_vec()));
+        pages.set(
+            "Kids",
+            Object::Array(vec![
+                Object::Reference(first_id),
+                Object::Reference(second_id),
+            ]),
+        );
+        pages.set("Count", Object::Integer(2));
+        doc.objects.insert(pages_id, Object::Dictionary(pages));
+        let mut names_dict = Dictionary::new();
+        names_dict.set(
+            "Names",
+            Object::Array(vec![
+                Object::String(b"cap2".to_vec(), lopdf::StringFormat::Literal),
+                Object::Array(vec![
+                    Object::Reference(second_id),
+                    Object::Name(b"Fit".to_vec()),
+                ]),
+            ]),
+        );
+        let names = {
+            let mut names = Dictionary::new();
+            names.set("Dests", Object::Dictionary(names_dict));
+            names
+        };
+        let mut catalog = Dictionary::new();
+        catalog.set("Type", Object::Name(b"Catalog".to_vec()));
+        catalog.set("Pages", Object::Reference(pages_id));
+        catalog.set("Names", Object::Dictionary(names));
+        doc.objects.insert(catalog_id, Object::Dictionary(catalog));
+        doc.trailer.set("Root", Object::Reference(catalog_id));
+        let mut buf = Vec::new();
+        doc.save_to(&mut buf).unwrap();
+        let links = page_links(&buf, 0).unwrap();
+        assert_eq!(links.len(), 3, "{links:?}");
+        for link in &links {
+            assert_eq!(
+                link.dest_page,
+                Some(1),
+                "destinazione non risolta: {link:?}"
+            );
+        }
     }
 
     fn doc_with_link_rects(rects: &[&[f32]]) -> lopdf::Document {
@@ -948,16 +1112,32 @@ fn page_links_in_doc(doc: &lopdf::Document, page_index: usize) -> Result<Vec<Pdf
         if !valid || rect.iter().any(|value| !value.is_finite()) {
             continue;
         }
-        let uri = annot
-            .get(b"A")
-            .ok()
-            .and_then(|action| action.as_dict().ok())
+        // L'azione può essere un dizionario (`/A <<...>>`) o un array di
+        // azioni: `/URI` per i link esterni, `/D` per le destinazioni
+        // interne (GoTo). Il `/Dest` diretto sull'annotazione è la forma
+        // più vecchia; molti PDF usano solo l'azione.
+        let action = annot.get(b"A").ok().and_then(|action| {
+            action.as_dict().ok().or_else(|| {
+                action
+                    .as_array()
+                    .ok()
+                    .and_then(|actions| actions.first())
+                    .and_then(|first| first.as_dict().ok())
+            })
+        });
+        let uri = action
             .and_then(|action| action.get(b"URI").ok())
             .and_then(|uri| uri.as_str().ok())
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
-        let dest_page = match (uri.is_none(), annot.get(b"Dest")) {
-            (true, Ok(dest)) => resolve_dest(doc, &page_ids, dest),
-            _ => None,
+        let dest_page = if uri.is_some() {
+            None
+        } else if let Some(dest) = action.and_then(|action| action.get(b"D").ok()) {
+            resolve_dest(doc, &page_ids, dest)
+        } else {
+            annot
+                .get(b"Dest")
+                .ok()
+                .and_then(|dest| resolve_dest(doc, &page_ids, dest))
         };
         links.push(PdfLink {
             rect,

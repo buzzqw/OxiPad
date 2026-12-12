@@ -59,6 +59,8 @@ futures = { version = "0.3", default-features = false, features = ["std"] }
 ureq = { version = "2", features = ["json"] }
 sha2 = "0.10"
 arboard = { version = "3", features = ["image-data"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 iced_runtime = "=0.14.0"

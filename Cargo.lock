@@ -4049,6 +4049,7 @@ dependencies = [
  "oxi-ui-model",
  "oxmaid",
  "portable-pty",
+ "pulldown-cmark 0.13.6",
  "regex",
  "rfd",
  "serde",
@@ -4058,6 +4059,7 @@ dependencies = [
  "similar",
  "tokio",
  "ureq",
+ "zip",
 ]
 
 [[package]]
