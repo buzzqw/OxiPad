@@ -104,7 +104,9 @@ fn latex_preview_without_pdf_shows_the_structure() {
     let tab = state.active().unwrap();
     let section = state.outline_cache[&tab].items[0].name.clone();
     assert!(section.ends_with("Uno"), "{section}");
-    assert!(visible(&state, &section).is_some(), "struttura assente");
+    let line = state.outline_cache[&tab].items[0].line + 1;
+    let row = format!("{section}  ({line})");
+    assert!(visible(&state, &row).is_some(), "struttura assente");
 }
 
 /// Riferimento esportato dal NotePadPQ vivo (`tools/npq_export.py`).
@@ -791,4 +793,23 @@ fn incremental_search_bar_finds_while_typing() {
     ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);
     assert!(state.incremental.is_none(), "Esc non chiude la barra");
     assert!(state.active_editor().unwrap().find_highlights().is_empty());
+}
+
+/// Lista delle funzioni: filtro, ordinamento, aggiorna, numeri di riga e
+/// gruppi per i linguaggi senza gerarchia, coi preset di NotePadPQ.
+#[test]
+fn function_list_has_filter_sort_and_line_numbers() {
+    isolate_network();
+    let env = Env::new("vista-funzioni");
+    let (mut state, _) = fresh(&env, 1, Doc::Rs);
+    let _ = run_action(&mut state, Action::LeftPanel(1));
+    state.refresh_outline();
+    for label in ["A↓", "↻", "— FUNCTION —"] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+    let _ = update(&mut state, Msg::OutlineFilter("zzz".into()));
+    assert!(
+        visible(&state, "— FUNCTION —").is_none(),
+        "il filtro non agisce"
+    );
 }

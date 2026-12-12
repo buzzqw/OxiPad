@@ -66,6 +66,7 @@ mod menu;
 #[cfg(test)]
 mod menu_audit;
 mod menu_view;
+mod outline;
 mod paths;
 mod print;
 mod profiles_panel;
@@ -301,6 +302,8 @@ struct OutlineCache {
     /// Firma dei filtri Function List attivi al calcolo.
     filter_sig: u64,
     items: Vec<OutlineItem>,
+    /// Senza gerarchia: le voci stanno in gruppi per tipo.
+    grouped: bool,
 }
 
 struct MarkdownCache {
@@ -904,6 +907,8 @@ enum Msg {
     ClipboardRemove(usize),
     ClipboardClearHistory,
     OutlineRefresh,
+    OutlineFilter(String),
+    OutlineSort,
     FileBrowserNewFile(PathBuf),
     FileBrowserNewFolder(PathBuf),
     FileBrowserRename(PathBuf),
@@ -2097,6 +2102,8 @@ struct State {
     file_browser_root: PathBuf,
     file_browser_entries: Vec<FileEntry>,
     expanded_dirs: HashSet<PathBuf>,
+    outline_filter: String,
+    outline_sorted: bool,
     outline_cache: HashMap<TabId, OutlineCache>,
     outline_drag: Option<OutlineDrag>,
     tab_drag: Option<TabDrag>,
@@ -3139,6 +3146,8 @@ impl State {
             file_browser_root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             file_browser_entries: Vec::new(),
             expanded_dirs: HashSet::new(),
+            outline_filter: String::new(),
+            outline_sorted: false,
             outline_cache: HashMap::new(),
             outline_drag: None,
             tab_drag: None,
@@ -4047,7 +4056,7 @@ impl State {
     /// Simboli dell'outline per un file non-LaTeX, dai preset
     /// Function List (utente in `config/function_list/`, inclusi
     /// come fallback). Lista vuota se nessun preset copre il file.
-    fn preset_outline_items(&self, tab: TabId) -> Vec<OutlineItem> {
+    fn preset_outline_items(&self, tab: TabId) -> (Vec<OutlineItem>, bool) {
         let Some(path) = self
             .model
             .snapshot()
@@ -4056,10 +4065,10 @@ impl State {
             .find(|entry| entry.id == tab)
             .and_then(|entry| entry.path.clone())
         else {
-            return Vec::new();
+            return Default::default();
         };
         let Some(editor) = self.documents.get(&tab) else {
-            return Vec::new();
+            return Default::default();
         };
         let extension = path
             .extension()
@@ -4071,10 +4080,10 @@ impl State {
             extension,
             &self.settings.disabled_presets(),
         ) else {
-            return Vec::new();
+            return Default::default();
         };
         let hidden = self.settings.hidden_kinds();
-        function_presets::preset_symbols(editor.text(), preset)
+        let items = function_presets::preset_symbols(editor.text(), preset)
             .into_iter()
             .filter(|symbol| !hidden.get(&symbol.kind).copied().unwrap_or(false))
             .map(|symbol| OutlineItem {
@@ -4084,7 +4093,8 @@ impl State {
                 line: symbol.line as u64,
                 file: path.clone(),
             })
-            .collect()
+            .collect();
+        (items, !preset.hierarchical)
     }
 
     /// C'è un dialogo modale aperto (ricerca e palette non lo sono).
@@ -4191,6 +4201,7 @@ impl State {
                     revision,
                     filter_sig,
                     items,
+                    grouped: false,
                 },
             );
             return;
@@ -4198,13 +4209,14 @@ impl State {
         self.project_includes.clear();
         // File non-LaTeX: simboli via preset Function List
         // per-linguaggio (inclusi + utente in config/function_list).
-        let items = self.preset_outline_items(tab);
+        let (items, grouped) = self.preset_outline_items(tab);
         self.outline_cache.insert(
             tab,
             OutlineCache {
                 revision,
                 filter_sig,
                 items,
+                grouped,
             },
         );
     }
@@ -9672,6 +9684,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.clipboard_history.clear();
             state.status = "Cronologia appunti svuotata".to_string();
         }
+        Msg::OutlineFilter(filter) => {
+            state.outline_filter = filter;
+            state.set_editor_keyboard(false);
+        }
+        Msg::OutlineSort => state.outline_sorted = !state.outline_sorted,
         Msg::OutlineRefresh => {
             state.popup_menu = None;
             state.set_editor_keyboard(true);
@@ -15883,11 +15900,25 @@ fn breadcrumb_view(state: &State) -> Option<Element<'_, Msg>> {
 
 fn outline_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
-    let items = state
-        .active()
-        .and_then(|tab| state.outline_cache.get(&tab))
-        .map(|cache| cache.items.as_slice())
-        .unwrap_or(&[]);
+    let cache = state.active().and_then(|tab| state.outline_cache.get(&tab));
+    let items = cache.map(|cache| cache.items.as_slice()).unwrap_or(&[]);
+    let grouped = cache.is_some_and(|cache| cache.grouped);
+    let active = active_path(state);
+    let symbols: Vec<outline::Symbol> = items
+        .iter()
+        .map(|item| {
+            let other = active
+                .as_ref()
+                .filter(|path| !item.file.as_os_str().is_empty() && **path != item.file)
+                .and_then(|_| item.file.file_name())
+                .map_or_else(String::new, |name| format!("{}: ", name.to_string_lossy()));
+            outline::Symbol {
+                level: item.level,
+                kind: item.kind.clone(),
+                label: format!("{other}{}  ({})", item.name, item.line + 1),
+            }
+        })
+        .collect();
     // Preselezione alla Zed: evidenzia la voce che contiene il cursore.
     let cursor_line = state
         .active_editor()
@@ -15895,8 +15926,22 @@ fn outline_view(state: &State) -> Element<'_, Msg> {
         .unwrap_or(0);
     let current = items.iter().rposition(|item| item.line <= cursor_line);
     let mut list = column![].spacing(0);
-    for (index, item) in items.iter().enumerate() {
-        let indent = f32::from(item.level.saturating_sub(1)) * 10.0;
+    for row in outline::rows(
+        &symbols,
+        grouped,
+        &state.outline_filter,
+        state.outline_sorted,
+    ) {
+        let indent = f32::from(row.depth) * 10.0;
+        let Some(index) = row.index else {
+            list = list.push(
+                container(text(row.text).size(11).color(c.text_dim))
+                    .padding(Padding::from([3.0, 8.0 + indent]))
+                    .width(Length::Fill),
+            );
+            continue;
+        };
+        let item = &items[index];
         let drag = state.outline_drag.as_ref();
         let is_target = drag.is_some_and(|d| d.target == Some(index) && d.src != index);
         let is_source = drag.is_some_and(|d| d.src == index) || current == Some(index);
@@ -15913,7 +15958,7 @@ fn outline_view(state: &State) -> Element<'_, Msg> {
         list = list.push(
             iced::widget::tooltip(
                 mouse_area(
-                    container(text(item.name.clone()).size(12).width(Length::Fill))
+                    container(text(row.text).size(12).width(Length::Fill))
                         .padding(Padding::from([3.0, 8.0 + indent]))
                         .width(Length::Fill)
                         .style(move |_| container::Style {
@@ -15936,11 +15981,40 @@ fn outline_view(state: &State) -> Element<'_, Msg> {
     }
     if items.is_empty() {
         list = list.push(
-            container(text("Nessuna sezione: apri un file LaTeX").size(11))
-                .padding(Padding::from([6.0, 8.0])),
+            container(text("Nessuna funzione trovata").size(11)).padding(Padding::from([6.0, 8.0])),
         );
     }
-    scrollable(list).height(Length::Fill).into()
+    let filter = text_input("Filtra funzioni…", &state.outline_filter)
+        .on_input(Msg::OutlineFilter)
+        .style(qt_line_edit_style(c))
+        .size(12)
+        .padding(Padding::from([3.0, 8.0]));
+    let top = row![
+        filter,
+        dynamic_button(
+            c,
+            if state.outline_sorted { "1↓" } else { "A↓" },
+            Msg::OutlineSort
+        ),
+        dynamic_button(c, "↻", Msg::OutlineRefresh),
+    ]
+    .spacing(4)
+    .padding(4)
+    .align_y(iced::Alignment::Center);
+    let extension = active
+        .as_ref()
+        .and_then(|path| path.extension())
+        .map_or_else(String::new, |ext| format!(".{}", ext.to_string_lossy()));
+    let info = text(format!("{} simboli trovati  {extension}", items.len()))
+        .size(11)
+        .color(c.text_dim);
+    column![
+        top,
+        scrollable(list).height(Length::Fill),
+        container(info).padding(Padding::from([2.0, 8.0])),
+    ]
+    .height(Length::Fill)
+    .into()
 }
 
 /// Righe dei pannelli dichiarativi di un plugin (widgets, non pixel).

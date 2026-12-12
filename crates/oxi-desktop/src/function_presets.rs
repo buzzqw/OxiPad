@@ -5,7 +5,7 @@
 //! nel repo upstream): i file dell'utente in
 //! `$OXIPAD_HOME/config/function_list/` (o `~/.config/oxipad/...`) sono
 //! caricati e vincono su quelli inclusi a parità di `language`.
-//! I preset inclusi in `assets/function_list/` sono scritti per OxiPad.
+//! I preset inclusi in `assets/function_list/` sono quelli di NotePadPQ.
 
 use std::path::Path;
 
@@ -55,13 +55,28 @@ pub struct PresetSymbol {
 }
 
 const BUNDLED: &[&str] = &[
-    include_str!("../../../assets/function_list/python.json"),
-    include_str!("../../../assets/function_list/rust.json"),
-    include_str!("../../../assets/function_list/markdown.json"),
     include_str!("../../../assets/function_list/bash.json"),
     include_str!("../../../assets/function_list/c_cpp.json"),
-    include_str!("../../../assets/function_list/javascript.json"),
+    include_str!("../../../assets/function_list/csharp.json"),
+    include_str!("../../../assets/function_list/css.json"),
     include_str!("../../../assets/function_list/go.json"),
+    include_str!("../../../assets/function_list/html.json"),
+    include_str!("../../../assets/function_list/java.json"),
+    include_str!("../../../assets/function_list/javascript.json"),
+    include_str!("../../../assets/function_list/kotlin.json"),
+    include_str!("../../../assets/function_list/latex.json"),
+    include_str!("../../../assets/function_list/lua.json"),
+    include_str!("../../../assets/function_list/markdown.json"),
+    include_str!("../../../assets/function_list/perl.json"),
+    include_str!("../../../assets/function_list/php.json"),
+    include_str!("../../../assets/function_list/python.json"),
+    include_str!("../../../assets/function_list/r.json"),
+    include_str!("../../../assets/function_list/ruby.json"),
+    include_str!("../../../assets/function_list/rust.json"),
+    include_str!("../../../assets/function_list/sql.json"),
+    include_str!("../../../assets/function_list/swift.json"),
+    include_str!("../../../assets/function_list/typescript.json"),
+    include_str!("../../../assets/function_list/yaml.json"),
 ];
 
 /// Preset inclusi nel binario (JSON validi per costruzione: un
@@ -160,8 +175,10 @@ pub fn preset_symbols(text: &str, preset: &FlPreset) -> Vec<PresetSymbol> {
                 name: display,
                 kind: pattern.kind.clone(),
                 line: line_index,
-                level: (pattern.level.saturating_add(1)).min(9) as u8,
+                level: pattern.level.min(9) as u8,
             });
+            // Come upstream: il primo pattern che corrisponde chiude la riga.
+            break;
         }
     }
     symbols
@@ -170,6 +187,22 @@ pub fn preset_symbols(text: &str, preset: &FlPreset) -> Vec<PresetSymbol> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_upstream_preset_compiles() {
+        let presets = bundled_presets();
+        assert_eq!(presets.len(), 22);
+        for preset in &presets {
+            for pattern in &preset.patterns {
+                assert!(
+                    fancy_regex::Regex::new(&pattern.regex).is_ok(),
+                    "{}: {}",
+                    preset.language,
+                    pattern.regex
+                );
+            }
+        }
+    }
 
     #[test]
     fn bundled_presets_parse_and_extract() {

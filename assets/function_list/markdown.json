@@ -1,15 +1,15 @@
 {
   "language": "markdown",
   "display_name": "Markdown",
-  "extensions": ["md", "markdown"],
+  "extensions": ["md", "markdown", "mdown", "mkd"],
   "lexer_names": ["markdown"],
   "hierarchical": true,
   "patterns": [
-    { "regex": "^#\\s+(.+)$", "kind": "heading1", "name_group": 1, "icon": "#", "level": 0 },
-    { "regex": "^##\\s+(.+)$", "kind": "heading2", "name_group": 1, "icon": "##", "level": 1 },
-    { "regex": "^###\\s+(.+)$", "kind": "heading3", "name_group": 1, "icon": "###", "level": 2 },
-    { "regex": "^####\\s+(.+)$", "kind": "heading4", "name_group": 1, "icon": "####", "level": 3 },
-    { "regex": "^#####\\s+(.+)$", "kind": "heading5", "name_group": 1, "icon": "#####", "level": 4 },
-    { "regex": "^######\\s+(.+)$", "kind": "heading6", "name_group": 1, "icon": "######", "level": 5 }
+    {"regex": "^#{1}\\s+(.*)", "kind": "h1", "name_group": 1, "icon": "📖", "level": 1},
+    {"regex": "^#{2}\\s+(.*)", "kind": "h2", "name_group": 1, "icon": "●", "level": 2},
+    {"regex": "^#{3}\\s+(.*)", "kind": "h3", "name_group": 1, "icon": "○", "level": 3},
+    {"regex": "^#{4}\\s+(.*)", "kind": "h4", "name_group": 1, "icon": "·", "level": 4},
+    {"regex": "^#{5}\\s+(.*)", "kind": "h5", "name_group": 1, "icon": "▸", "level": 5},
+    {"regex": "^#{6}\\s+(.*)", "kind": "h6", "name_group": 1, "icon": "▹", "level": 6}
   ]
 }
