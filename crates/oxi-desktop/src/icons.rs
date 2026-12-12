@@ -518,6 +518,12 @@ pub(crate) fn for_submenu(items: &[Entry]) -> Option<&'static str> {
         Entry::Item { action, .. } => Some(action),
         _ => None,
     })?;
+    // Sottomenu che upstream lascia senza icona.
+    if let Action::Plugin(id, _) = first
+        && matches!(id.as_str(), "oxipad.languagetool" | "oxipad.websearch")
+    {
+        return None;
+    }
     Some(match first {
         Action::EncryptText | Action::DecryptText => "lock",
         Action::PdfViewerOpen => "file-text",

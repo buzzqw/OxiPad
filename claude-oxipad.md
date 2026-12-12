@@ -69,6 +69,7 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | F-05 schede del pannello Build | 🟡 | Il pannello ha ora le schede interne **Log / Errori / Diagnostica / Task** come upstream: Errori elenca i diagnostici del log (clic e «Correggi»), Diagnostica i marcatori inline dell'editor con riga/colonna e salto, Task le attività `tasks.json`/progetto con comando ed esecuzione tramite il meccanismo esistente. Test `build_panel_switches_between_log_errors_diagnostics_and_tasks` | **Aperto**: comando personalizzato con Esegui/Stop/PTY/riavvio e stdin dal pannello, Override del profilo, «Analizza log con AI» (F-05) |
 | 2026-12-12 | P-11 Visualizzatore PDF | 🟡 | «Plugin › Visualizzatore PDF › Apri PDF…» apre un visualizzatore con rendering reale (hayro), pagina precedente/successiva, zoom −/+ e percentuale, file e pagina nell'intestazione; Esc/× chiudono. Differenza dichiarata: finestra modale invece di una scheda come upstream (P-11). Test `pdf_viewer_opens_navigates_and_closes`, `every_menu_item_works`, `menu_icons_match_notepadpq` |
 | 2026-12-12 | Menu Plugin: nomi e icone di upstream | ✅ | Rinominati i plugin come NotePadPQ («AI Assistant», «Confronta e unisci…», «Navigatore FTP/SFTP/SMB», «Visualizzatore Hex», «LanguageTool locale», «Cerca PQ», «Foglio di calcolo», «Ricerca Web», «REST Client») e aggiunta l'icona `clipboard` a «Cronologia appunti». `NOT_YET` scende a due voci: Rich Text (fuori ambito) e About Qt (non applicabile). Restano le voci dei sottomenu dei plugin non ancora realizzate (connessioni DB, impostazioni LanguageTool, «Apri foglio…», Web Search). Test `menu_icons_match_notepadpq`, `every_menu_item_works` |
+| 2026-12-12 | LanguageTool e Foglio di calcolo nel menu | ✅ | «LanguageTool locale» ha «Attiva controllo LanguageTool» (impostazione), «Controlla documento corrente» (plugin) e «Impostazioni...» (dialogo); il sottomenu resta senza icona come upstream. «Foglio di calcolo › Apri foglio…» apre CSV/TSV/Excel/ODS. Il dialogo del foglio ora passa dal meccanismo testabile (`cfg(test)`), prima apriva un dialogo reale anche nei test. Test `every_menu_item_works`, `menu_icons_match_notepadpq` |
 
 Test: `oxi-desktop` 270 passati, `oxi-editor` 106; `oxi-config` verde (aggiunta la sezione `include_list` mancante); clippy pulito su tutto il workspace.
 
@@ -726,7 +727,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Formatta documento (LSP) | Ctrl+Alt+Shift+F | NV | sì |  |
 | Mostra diagnostici |  | NV | sì |  |
 
-### Menu Plugin — 28 voci (MANCA 9, OK 4, PARZ 13, ✅ 2)
+### Menu Plugin — 28 voci (MANCA 5, OK 4, PARZ 12, ✅ 7)
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
@@ -741,10 +742,10 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Navigatore FTP/SFTP/SMB |  | PARZ | **NO** | solo FTP elenca/scarica; niente SFTP/SMB: P-07 |
 | Git |  | PARZ | sì | sola lettura + stage/branch; niente commit/push/pull: P-08 |
 | Visualizzatore Hex | Ctrl+Alt+H | PARZ | **NO** | dump testuale della selezione: P-09 |
-| LanguageTool locale |  | PARZ | — | controllo singolo con output testuale: P-10 |
-| ↳ Attiva controllo LanguageTool |  | MANCA | — | vedi voce superiore |
-| ↳ Controlla documento corrente |  | MANCA | — | vedi voce superiore |
-| ↳ Impostazioni... |  | MANCA | — | vedi voce superiore |
+| LanguageTool locale |  | ✅ | — | controllo con output, attiva/disattiva e impostazioni: P-10 |
+| ↳ Attiva controllo LanguageTool |  | ✅ | — | impostazione persistente |
+| ↳ Controlla documento corrente |  | ✅ | — | plugin LanguageTool |
+| ↳ Impostazioni... |  | ✅ | — | dialogo impostazioni |
 | Visualizzatore PDF |  | ✅ | sì | rendering reale con pagine e zoom; finestra modale invece di scheda (differenza dichiarata): P-11 |
 | ↳ Apri PDF… |  | ✅ | — | sceglie il file e apre il visualizzatore: P-11 |
 | REST Client | Ctrl+Alt+R | PARZ | sì | una richiesta da testo: P-12 |
@@ -754,7 +755,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | ↳ Scarica dipendenze Jodit… |  | OK | — | fuori ambito (decisione del 2026-12-12) |
 | Cerca PQ | Ctrl+Alt+F | PARZ | **NO** | P-14 |
 | Foglio di calcolo |  | PARZ | **NO** | griglia CSV minima: P-15 |
-| ↳ Apri foglio... |  | MANCA | — | vedi voce superiore |
+| ↳ Apri foglio... |  | ✅ | — | CSV/TSV/Excel/ODS: P-15 |
 | Ricerca Web |  | PARZ | — | solo Wikipedia e DuckDuckGo: P-16 |
 | ↳ Web Search |  | MANCA | — | vedi voce superiore |
 | ↳ Impostazioni Ricerca Web… |  | MANCA | — | vedi voce superiore |

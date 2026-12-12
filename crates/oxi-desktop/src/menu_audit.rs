@@ -458,6 +458,11 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             }
         }
         Action::Open => OPEN_REPLY.with(|r| *r.borrow_mut() = vec![env.file("extra.txt")]),
+        Action::SpreadsheetOpen => {
+            let path = env.file("foglio.csv");
+            let _ = fs::write(&path, "a,b\n1,2\n");
+            OPEN_REPLY.with(|reply| *reply.borrow_mut() = vec![path]);
+        }
         Action::PdfViewerOpen => {
             let path = env.file("viewer.pdf");
             let _ = fs::write(&path, oxi_pdf::text_pdf("ciao PDF"));
@@ -2011,6 +2016,19 @@ fn check(
         Action::PdfViewerOpen => {
             ensure!(state.pdf_viewer.is_some(), "visualizzatore PDF non aperto");
             state.pdf_viewer = None;
+        }
+        Action::LtToggle => {
+            ensure!(
+                !state.status.is_empty(),
+                "nessun esito dal toggle LanguageTool"
+            );
+        }
+        Action::LtSettings => {
+            ensure!(state.lt_open, "impostazioni LanguageTool non aperte");
+            state.lt_open = false;
+        }
+        Action::SpreadsheetOpen => {
+            ensure!(!state.status.is_empty(), "nessun esito da «Apri foglio…»");
         }
         Action::InsertDateTime => {
             let added = &now[before.text.len()..];

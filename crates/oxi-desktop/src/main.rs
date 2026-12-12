@@ -11805,19 +11805,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.status = format!("Foglio salvato come {}", path.display());
         }
         Msg::SpreadsheetImport => {
-            return Task::perform(
-                async {
-                    rfd::AsyncFileDialog::new()
-                        .add_filter(
-                            "Fogli",
-                            &["csv", "tsv", "txt", "xlsx", "xls", "ods", "xlsb"],
-                        )
-                        .pick_file()
-                        .await
-                        .map(|handle| handle.path().to_path_buf())
-                },
-                Msg::SpreadsheetImported,
-            );
+            return Task::perform(open_sheet_dialog(), Msg::SpreadsheetImported);
         }
         Msg::SpreadsheetImported(path) => {
             if let Some(path) = path {
@@ -19352,6 +19340,21 @@ async fn open_file_dialog() -> Option<PathBuf> {
         .map(|handle| handle.path().to_path_buf())
 }
 
+/// File dialog per aprire un foglio (CSV/TSV/Excel/ODS).
+async fn open_sheet_dialog() -> Option<PathBuf> {
+    #[cfg(test)]
+    return menu_audit::dialog_open().into_iter().next();
+    #[cfg(not(test))]
+    rfd::AsyncFileDialog::new()
+        .add_filter(
+            "Fogli",
+            &["csv", "tsv", "txt", "xlsx", "xls", "ods", "xlsb"],
+        )
+        .pick_file()
+        .await
+        .map(|handle| handle.path().to_path_buf())
+}
+
 /// File dialog del «Visualizzatore PDF» (filtro PDF).
 async fn open_pdf_dialog() -> Option<PathBuf> {
     #[cfg(test)]
@@ -19880,6 +19883,14 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::FormatterPreferences => return update(state, Msg::FmtOpen),
         Action::ContextHelp => return update(state, Msg::HelpOpen),
         Action::PdfViewerOpen => return update(state, Msg::PdfViewerOpen),
+        Action::LtToggle => {
+            return update(state, Msg::SettingToggle(SettingKind::LanguageToolEnabled));
+        }
+        Action::LtSettings => return update(state, Msg::LtOpen),
+        Action::SpreadsheetOpen => {
+            state.status = "Apri foglio: scegli il file…".to_string();
+            return update(state, Msg::SpreadsheetImport);
+        }
         Action::EncryptText => return update(state, Msg::CryptoOpen(false)),
         Action::DecryptText => return update(state, Msg::CryptoOpen(true)),
         Action::FormatDocument => {

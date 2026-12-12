@@ -266,6 +266,12 @@ pub enum Action {
     ContextHelp,
     /// «Visualizzatore PDF › Apri PDF…».
     PdfViewerOpen,
+    /// LanguageTool: attiva/disattiva il controllo.
+    LtToggle,
+    /// LanguageTool: impostazioni.
+    LtSettings,
+    /// Foglio di calcolo: apri un file.
+    SpreadsheetOpen,
     LspDefinition,
     LspCodeActions,
     LspReferences,
@@ -3341,6 +3347,24 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
         // Il pannello Git si apre da qui: in Visualizza upstream non c'è.
         if plugin.name == "Git" {
             items.push(action_item("Pannello Git", Action::LeftPanel(6)));
+        }
+        if plugin.name == "LanguageTool locale" {
+            items.push(action_item(
+                "Attiva controllo LanguageTool",
+                Action::LtToggle,
+            ));
+            items.push(Entry::Item {
+                label: "Controlla documento corrente".to_string(),
+                action: Action::Plugin("oxipad.languagetool".to_string(), "check".to_string()),
+                shortcut: "".into(),
+                check: None,
+                enabled: ctx.has_doc,
+                radio: false,
+            });
+            items.push(action_item("Impostazioni...", Action::LtSettings));
+        }
+        if plugin.name == "Foglio di calcolo" {
+            items.push(action_item("Apri foglio…", Action::SpreadsheetOpen));
         }
         b.sub(&plugin.name, items);
     }
