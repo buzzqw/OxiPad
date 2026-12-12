@@ -1,6 +1,6 @@
-# NotePadPQ: User Manual
+# OxiPad: User Manual
 
-> Version 2.0.0: Advanced text editor based on **QScintilla/PyQt6**
+> Version 0.1.0: Advanced text editor based on **Rust/iced**
 > Platforms: Linux, Windows, FreeBSD
 
 ---

@@ -331,7 +331,7 @@ impl BuiltinPlugin for EncryptPlugin {
     }
 }
 
-/// Git: comandi di sola lettura sul repository del documento attivo.
+/// Git: comandi di lettura sul repository del documento attivo.
 pub struct GitPlugin {
     manifest: Manifest,
 }
@@ -368,9 +368,9 @@ impl GitPlugin {
             )
             .with_panels(vec![panel(
                 "git",
-                "Git (sola lettura)",
+                "Git",
                 vec![
-                    lbl("Repository del documento attivo. Nel pannello Git del desktop ci sono stage e rami; commit, push e pull non ci sono ancora."),
+                    lbl("Repository del documento attivo. Il pannello Git del desktop ha stage, prepara tutto, commit, push, pull, fetch, stash e ripristino dello stash."),
                     inp("file", "File per il blame (vuoto = documento attivo)"),
                     btn("status", "Stato repository"),
                     btn("branch", "Branch corrente"),

@@ -459,6 +459,45 @@ pub fn stage_path(root: &Path, relative: &Path, stage: bool) -> Result<(), Strin
     Ok(())
 }
 
+/// Prepara tutte le modifiche (`git add -A`).
+pub fn stage_all(root: &Path) -> Result<String, String> {
+    git_ok(root, &["add", "-A"])
+}
+
+/// Commit con messaggio (`git commit -m`).
+pub fn commit(root: &Path, message: &str) -> Result<String, String> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err("Messaggio di commit vuoto".to_string());
+    }
+    git_ok(root, &["commit", "-m", message])
+}
+
+/// Push della branca corrente (`git push`).
+pub fn push(root: &Path) -> Result<String, String> {
+    git_ok(root, &["push"])
+}
+
+/// Pull della branca corrente (`git pull`).
+pub fn pull(root: &Path) -> Result<String, String> {
+    git_ok(root, &["pull"])
+}
+
+/// Aggiorna i riferimenti remoti (`git fetch --prune`).
+pub fn fetch(root: &Path) -> Result<String, String> {
+    git_ok(root, &["fetch", "--prune"])
+}
+
+/// Salva le modifiche in uno stash (`git stash push -u`).
+pub fn stash(root: &Path) -> Result<String, String> {
+    git_ok(root, &["stash", "push", "-u", "-m", "OxiPad"])
+}
+
+/// Ripristina lo stash più recente (`git stash pop`).
+pub fn stash_pop(root: &Path) -> Result<String, String> {
+    git_ok(root, &["stash", "pop"])
+}
+
 /// Checkout di una branca esistente, con guardia sull'albero sporco.
 pub fn checkout_branch(root: &Path, branch: &str) -> Result<(), String> {
     let entries = repo_entries(root).unwrap_or_default();
@@ -756,5 +795,31 @@ filename x.txt
         assert!(local_branches(&dir).iter().any(|b| b == "feature-x"));
         checkout_branch(&dir, "feature-x").unwrap();
         let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod action_tests {
+    use super::*;
+
+    #[test]
+    fn stages_and_commits_in_a_temporary_repository() {
+        let dir = std::env::temp_dir().join(format!("oxipad-git-actions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        git_ok(&dir, &["init", "-q"]).unwrap();
+        git_ok(&dir, &["config", "user.email", "test@example.invalid"]).unwrap();
+        git_ok(&dir, &["config", "user.name", "OxiPad Test"]).unwrap();
+        std::fs::write(dir.join("nota.txt"), "ciao\n").unwrap();
+        stage_all(&dir).unwrap();
+        let output = commit(&dir, "primo commit").unwrap();
+        assert!(output.contains("primo commit"), "{output}");
+        let log = git_ok(&dir, &["log", "-1", "--pretty=%s"]).unwrap();
+        assert_eq!(log.trim(), "primo commit");
+        std::fs::write(dir.join("nota.txt"), "ciao di nuovo\n").unwrap();
+        stage_all(&dir).unwrap();
+        let diff = git_ok(&dir, &["diff", "--cached", "--name-only"]).unwrap();
+        assert!(diff.contains("nota.txt"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

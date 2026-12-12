@@ -963,6 +963,15 @@ enum Msg {
     GitOpDone(Result<(), String>),
     GitBranchMenu,
     GitBranchesDone(Vec<String>),
+    GitActionsMenu,
+    GitCommitPrompt,
+    GitStageAll,
+    GitPush,
+    GitPull,
+    GitFetch,
+    GitStash,
+    GitStashPop,
+    GitCommandDone(Result<String, String>),
     GitCheckout(String),
     GitNewBranchPrompt,
     Print(print::Edit),
@@ -1291,6 +1300,8 @@ enum PromptKind {
     PasteImageName,
     /// Nuova branca Git dal menu della scheda Git.
     GitNewBranch,
+    /// Messaggio del commit Git.
+    GitCommit,
 }
 
 impl PromptKind {
@@ -7442,6 +7453,22 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         }
                     }
                 }
+                PromptKind::GitCommit => {
+                    let message = prompt.value.trim().to_string();
+                    let Some((root, _, _)) = state.git_tab_snapshot.clone() else {
+                        state.status = "Nessun repository Git".to_string();
+                        return Task::none();
+                    };
+                    if message.is_empty() {
+                        state.status = "Commit annullato: messaggio vuoto".to_string();
+                        return Task::none();
+                    }
+                    state.status = "Commit in corso…".to_string();
+                    return Task::perform(
+                        async move { gitview::commit(&root, &message) },
+                        Msg::GitCommandDone,
+                    );
+                }
                 PromptKind::GitNewBranch => {
                     let name = prompt.value.trim().to_string();
                     let Some((root, _, _)) = state.git_tab_snapshot.clone() else {
@@ -10099,6 +10126,53 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 async move { gitview::stage_path(&root, &relative, stage) },
                 Msg::GitOpDone,
             );
+        }
+        Msg::GitActionsMenu => {
+            if state.git_tab_snapshot.is_none() {
+                state.status = "Nessun repository Git per questa cartella".to_string();
+                return Task::none();
+            }
+            show_popup(
+                state,
+                vec![
+                    PopupItem::Item("Prepara tutte le modifiche".to_string(), Msg::GitStageAll),
+                    PopupItem::Item("Commit…".to_string(), Msg::GitCommitPrompt),
+                    PopupItem::Sep,
+                    PopupItem::Item("Push".to_string(), Msg::GitPush),
+                    PopupItem::Item("Pull".to_string(), Msg::GitPull),
+                    PopupItem::Item("Fetch".to_string(), Msg::GitFetch),
+                    PopupItem::Sep,
+                    PopupItem::Item("Stash".to_string(), Msg::GitStash),
+                    PopupItem::Item("Ripristina stash".to_string(), Msg::GitStashPop),
+                ],
+            );
+        }
+        Msg::GitCommitPrompt => {
+            state.popup_menu = None;
+            state.prompt = Some(Prompt {
+                title: "Commit Git".to_string(),
+                hint: "Messaggio del commit".to_string(),
+                value: String::new(),
+                kind: PromptKind::GitCommit,
+            });
+            state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
+        }
+        Msg::GitStageAll => return run_git_menu_command(state, gitview::stage_all),
+        Msg::GitPush => return run_git_menu_command(state, gitview::push),
+        Msg::GitPull => return run_git_menu_command(state, gitview::pull),
+        Msg::GitFetch => return run_git_menu_command(state, gitview::fetch),
+        Msg::GitStash => return run_git_menu_command(state, gitview::stash),
+        Msg::GitStashPop => return run_git_menu_command(state, gitview::stash_pop),
+        Msg::GitCommandDone(result) => {
+            match result {
+                Ok(output) => {
+                    let last = output.lines().last().unwrap_or("completato");
+                    state.status = format!("Git: {last}");
+                }
+                Err(error) => state.status = format!("Git: {error}"),
+            }
+            return update(state, Msg::GitRefresh);
         }
         Msg::GitCheckout(branch) => {
             state.popup_menu = None;
@@ -14974,6 +15048,20 @@ fn dock_column(state: &State, right: bool, width: Length) -> Element<'_, Msg> {
         .into()
 }
 
+/// Esegue un'operazione Git del menu azioni sulla radice del pannello.
+fn run_git_menu_command(
+    state: &mut State,
+    operation: fn(&Path) -> Result<String, String>,
+) -> Task<Msg> {
+    state.popup_menu = None;
+    let Some((root, _, _)) = state.git_tab_snapshot.clone() else {
+        state.status = "Nessun repository Git per questa cartella".to_string();
+        return Task::none();
+    };
+    state.status = "Operazione Git in corso…".to_string();
+    Task::perform(async move { operation(&root) }, Msg::GitCommandDone)
+}
+
 /// Scheda Git: stato del repository in sezioni (staged / da preparare /
 /// non tracciati) con stage/unstage per file e menu della branca.
 fn git_view(state: &State) -> Element<'_, Msg> {
@@ -14994,6 +15082,7 @@ fn git_view(state: &State) -> Element<'_, Msg> {
         row![
             dynamic_button(c, &format!("⑂ {branch_label} ▾"), Msg::GitBranchMenu),
             Space::new().width(Length::Fill),
+            dynamic_button(c, "Azioni ▾", Msg::GitActionsMenu),
             panel_tab("⟳", false, Msg::GitRefresh, c),
         ]
         .spacing(4)
@@ -26221,9 +26310,21 @@ fn help_overlay(state: &State) -> Element<'_, Msg> {
         .on_input(Msg::HelpQuery)
         .on_submit(Msg::HelpPick(0))
         .padding(Padding::from([6.0, 10.0]));
-    let mut list = column![].spacing(2);
+    let mut list = column![].spacing(1);
     for (index, entry) in help.entries.iter().enumerate() {
-        list = list.push(dynamic_button(c, &entry.label, Msg::HelpPick(index)));
+        list = list.push(
+            mouse_area(
+                container(
+                    text(entry.label.clone())
+                        .size(11)
+                        .color(c.text)
+                        .width(Length::Fill),
+                )
+                .padding(Padding::from([4.0, 8.0]))
+                .width(Length::Fill),
+            )
+            .on_press(Msg::HelpPick(index)),
+        );
     }
     if help.entries.is_empty() {
         list = list.push(
