@@ -465,8 +465,8 @@ fn latex_tools(state: &BarState) -> Vec<Tool> {
             Snippet::Footnote,
         ),
         Tool::Split {
-            face: Face::Text("Cite / Bib".to_string()),
-            tip: "Cite / Bib",
+            face: Face::Text("Cita / Bib".to_string()),
+            tip: "Cita / Bib",
             action: Action::Bar(BarCmd::AskCite("\\cite")),
             items: vec![
                 item("\\cite{}", BarCmd::AskCite("\\cite")),
@@ -793,6 +793,21 @@ pub(crate) fn lang_toolbar_top(state: &State) -> f32 {
         y += TOOLBAR_H + 1.0;
     }
     y
+}
+
+/// Altezza delle fasce sopra l'area dell'editor: menubar, barra principale,
+/// barra del linguaggio e striscia delle schede. Le zone di drop della vista
+/// divisa partono da qui: coperte le schede, ogni trascinamento di tab
+/// apriva lo split invece di riordinare.
+pub(crate) fn editor_top(state: &State) -> f32 {
+    let mut y = MENU_TOP + 1.0;
+    if state.settings.toolbar() && !state.focus_mode {
+        y += TOOLBAR_H + 1.0;
+    }
+    if !state.focus_mode && lang_toolbar_view(state).is_some() {
+        y += LANG_TOOLBAR_H + 1.0;
+    }
+    y + 34.0
 }
 
 /// Voci del menu a tendina dello strumento `tool` per il documento attivo.

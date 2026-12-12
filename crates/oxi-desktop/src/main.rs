@@ -100,6 +100,9 @@ use toolbars::{lang_toolbar_view, toolbar_view};
 const TITLE: &str = "OxiPad";
 // Misure della menubar in stile Qt Fusion (NotePadPQ).
 const MENU_TOP: f32 = 26.0;
+
+/// Larghezza dei prompt dei menu (dialogo a un campo).
+const PROMPT_W: f32 = 460.0;
 const ITEM_H: f32 = 25.0;
 const SEP_H: f32 = 7.0;
 const NOTE_H: f32 = 21.0;
@@ -271,7 +274,14 @@ enum TabDragTarget {
 struct TabDrag {
     tab: TabId,
     target: Option<TabDragTarget>,
+    /// Punto della pressione: sotto questa distanza resta un clic.
+    origin: (f32, f32),
+    /// Il puntatore ha superato la soglia di trascinamento.
+    moved: bool,
 }
+
+/// Distanza (px) oltre la quale un clic su una scheda è un trascinamento.
+const TAB_DRAG_THRESHOLD: f32 = 6.0;
 
 /// Trascinamento di una voce dell'outline in corso (fase 1b:
 /// stesso file, documento attivo). `target` è l'indice di riga
@@ -6001,6 +6011,9 @@ impl State {
     /// Chiude la vista divisa e torna a un solo pannello.
     fn close_split_view(&mut self) -> bool {
         let Some(split) = self.split.take() else {
+            // Lo stato salvato poteva dire «aperta» senza split: allinealo,
+            // altrimenti la sessione la riapre al prossimo avvio.
+            self.panels.split_open = false;
             self.status = "Nessuna vista divisa".to_string();
             return false;
         };
@@ -7827,10 +7840,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 .iter()
                 .find(|entry| entry.id == tab)
                 .and_then(|entry| entry.path.clone());
-            let pinned = path
-                .as_ref()
-                .is_some_and(|path| state.settings.pinned_paths().contains(path));
-            let items = context_menu::tab_items(tab, path.is_some(), pinned);
+            let items = context_menu::tab_items(tab, path.is_some());
             open_context_popup(state, items);
             state.tab_context = Some(tab);
         }
@@ -7838,30 +7848,16 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.tab_context = None;
             state.set_editor_keyboard(true);
             match action {
-                Action::OpenContainingFolder | Action::PinRecentToggle => {
-                    let path = state
+                Action::OpenContainingFolder => {
+                    match state
                         .model
                         .snapshot()
                         .tabs
                         .iter()
                         .find(|entry| entry.id == tab)
-                        .and_then(|entry| entry.path.clone());
-                    match path {
-                        Some(path) if matches!(action, Action::OpenContainingFolder) => {
-                            state.status = open_containing_folder(&path);
-                        }
-                        Some(path) => {
-                            let pinned = state.settings.toggle_pinned(&path);
-                            state.status = format!(
-                                "{}: {}",
-                                if pinned {
-                                    "Fissato nei recenti"
-                                } else {
-                                    "Rimosso dai fissati"
-                                },
-                                path.display()
-                            );
-                        }
+                        .and_then(|entry| entry.path.clone())
+                    {
+                        Some(path) => state.status = open_containing_folder(&path),
                         None => state.status = "Documento senza percorso".to_string(),
                     }
                 }
@@ -10048,6 +10044,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::TabHover(over) => {
+            // Un clic non è un trascinamento: niente riordino né cambio
+            // pannello finché il puntatore non si è mosso davvero.
+            if !state.tab_drag.as_ref().is_some_and(|drag| drag.moved) {
+                return Task::none();
+            }
             let panel = state.panel_of.get(&over).copied().unwrap_or(0);
             if let Some(drag) = &mut state.tab_drag {
                 drag.target = Some(TabDragTarget::Panel(panel));
@@ -10076,12 +10077,19 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             let task = update(state, Msg::Tab(tab));
             if state.settings.tiling_enabled() {
-                state.tab_drag = Some(TabDrag { tab, target: None });
+                state.tab_drag = Some(TabDrag {
+                    tab,
+                    target: None,
+                    origin: state.pointer_pos,
+                    moved: false,
+                });
             }
             return task;
         }
         Msg::TabDragEdge(edge) => {
-            if let Some(drag) = &mut state.tab_drag {
+            if let Some(drag) = &mut state.tab_drag
+                && drag.moved
+            {
                 drag.target = Some(edge);
             }
         }
@@ -11699,6 +11707,13 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::Pointer(position) => {
             state.pointer_pos = (position.x, position.y);
+            if let Some(drag) = &mut state.tab_drag {
+                let dx = position.x - drag.origin.0;
+                let dy = position.y - drag.origin.1;
+                if dx * dx + dy * dy >= TAB_DRAG_THRESHOLD * TAB_DRAG_THRESHOLD {
+                    drag.moved = true;
+                }
+            }
             let resizing = state.resizing;
             match state.resizing {
                 Some(ResizeKind::Left) => {
@@ -14493,7 +14508,7 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.palette_open {
         root = root.push(palette_overlay(state));
     }
-    if state.tab_drag.is_some() && state.split.is_none() {
+    if state.tab_drag.as_ref().is_some_and(|drag| drag.moved) && state.split.is_none() {
         root = root.push(tab_edge_overlay(state));
     }
     if state.goto_anything_open {
@@ -15235,6 +15250,9 @@ fn table_editor_overlay(state: &State) -> Element<'_, Msg> {
 /// trascinato nel pannello di quel lato.
 fn finish_tab_drag(state: &mut State, drag: TabDrag) -> Task<Msg> {
     state.menus_generation = state.menus_generation.wrapping_add(1);
+    if !drag.moved {
+        return Task::none();
+    }
     match drag.target {
         None => Task::none(),
         Some(TabDragTarget::Panel(panel)) => {
@@ -15302,7 +15320,11 @@ fn finish_tab_drag(state: &mut State, drag: TabDrag) -> Task<Msg> {
 /// Strisce ai bordi visibili solo durante un drag tab senza split:
 /// entrare in una striscia imposta la destinazione bordo.
 fn tab_edge_overlay(state: &State) -> Element<'_, Msg> {
-    let target = state.tab_drag.as_ref().and_then(|drag| drag.target);
+    let target = state
+        .tab_drag
+        .as_ref()
+        .filter(|drag| drag.moved)
+        .and_then(|drag| drag.target);
     let edge = state.settings.tiling_edge_percent() as u16;
     let strip = |edge: TabDragTarget, width: Length, height: Length| {
         let active = target == Some(edge);
@@ -15325,14 +15347,20 @@ fn tab_edge_overlay(state: &State) -> Element<'_, Msg> {
     let side = Length::FillPortion(edge);
     let middle = Length::FillPortion(100 - 2 * edge);
     column![
-        strip(TabDragTarget::EdgeTop, Length::Fill, side),
-        row![
-            strip(TabDragTarget::EdgeLeft, side, Length::Fill),
-            Space::new().width(middle).height(Length::Fill),
-            strip(TabDragTarget::EdgeRight, side, Length::Fill),
+        // Le schede non sono zona di drop: coprirle faceva aprire lo split a
+        // ogni trascinamento di tab (anche solo per riordinarle).
+        Space::new().height(Length::Fixed(toolbars::editor_top(state))),
+        column![
+            strip(TabDragTarget::EdgeTop, Length::Fill, side),
+            row![
+                strip(TabDragTarget::EdgeLeft, side, Length::Fill),
+                Space::new().width(middle).height(Length::Fill),
+                strip(TabDragTarget::EdgeRight, side, Length::Fill),
+            ]
+            .height(middle),
+            strip(TabDragTarget::EdgeBottom, Length::Fill, side),
         ]
-        .height(middle),
-        strip(TabDragTarget::EdgeBottom, Length::Fill, side),
+        .height(Length::Fill),
     ]
     .width(Length::Fill)
     .height(Length::Fill)
@@ -19900,21 +19928,6 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::OpenContainingFolder => match active_path(state) {
             Some(path) => state.status = open_containing_folder(&path),
-            None => state.status = "Nessun documento attivo".to_string(),
-        },
-        Action::PinRecentToggle => match active_path(state) {
-            Some(path) => {
-                let pinned = state.settings.toggle_pinned(&path);
-                state.status = format!(
-                    "{}: {}",
-                    if pinned {
-                        "Fissato nei recenti"
-                    } else {
-                        "Rimosso dai fissati"
-                    },
-                    path.display()
-                );
-            }
             None => state.status = "Nessun documento attivo".to_string(),
         },
         Action::Palette => {
@@ -25490,6 +25503,8 @@ fn goto_anything_overlay(state: &State) -> Element<'_, Msg> {
 /// Stile comune dei pannelli sovrapposti (palette, trova, vai a riga).
 /// Niente `Shadow`: con tiny-skia viene disegnata sopra il contenuto.
 fn overlay_style(c: Chrome, dark: bool) -> container::Style {
+    // Bordo e raggio marcati: un dialogo deve staccarsi dal documento, come
+    // la finestra Qt di NotePadPQ.
     container::Style {
         background: Some(Background::Color(if dark {
             c.panel_alt
@@ -25497,9 +25512,9 @@ fn overlay_style(c: Chrome, dark: bool) -> container::Style {
             Color::WHITE
         })),
         border: Border {
-            color: c.border,
-            width: 1.0,
-            radius: 8.0.into(),
+            color: color_mix(c.border, c.text_dim, 0.45),
+            width: 2.0,
+            radius: 10.0.into(),
         },
         ..Default::default()
     }
@@ -25593,6 +25608,33 @@ fn sort_dialog_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+/// Sfondo di un dialogo modale: attenua la finestra e centra il pannello,
+/// così il dialogo si vede subito (in Qt è la finestra separata con ombra).
+fn modal_layer<'a>(panel: Element<'a, Msg>, dark: bool, close: Msg) -> Element<'a, Msg> {
+    let scrim = if dark {
+        Color::from_rgba8(0x00, 0x00, 0x00, 0.45)
+    } else {
+        Color::from_rgba8(0x00, 0x00, 0x00, 0.18)
+    };
+    mouse_area(
+        container(
+            container(mouse_area(panel).on_press(Msg::PanelPress))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(scrim)),
+            ..Default::default()
+        }),
+    )
+    .on_press(close)
+    .into()
+}
+
 fn prompt_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
@@ -25607,7 +25649,16 @@ fn prompt_overlay(state: &State) -> Element<'_, Msg> {
         .padding(Padding::from([6.0, 10.0]));
     let panel = container(
         column![
-            text(prompt.title.clone()).size(13).color(c.text),
+            row![
+                text(prompt.title.clone())
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                setting_button("✕", Msg::PromptClose),
+            ]
+            .align_y(iced::alignment::Vertical::Center)
+            .spacing(8),
+            settings_divider(c),
             input,
             row![
                 Space::new().width(Length::Fill),
@@ -25616,20 +25667,12 @@ fn prompt_overlay(state: &State) -> Element<'_, Msg> {
             ]
             .spacing(8),
         ]
-        .spacing(8),
+        .spacing(10),
     )
-    .width(Length::Fixed(420.0))
+    .width(Length::Fixed(PROMPT_W))
     .padding(Padding::from(16))
     .style(move |_| overlay_style(c, dark));
-    mouse_area(
-        container(mouse_area(panel).on_press(Msg::PanelPress))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(iced::alignment::Horizontal::Center)
-            .align_y(iced::alignment::Vertical::Center),
-    )
-    .on_press(Msg::PromptClose)
-    .into()
+    modal_layer(panel.into(), dark, Msg::PromptClose)
 }
 
 fn chooser_overlay(state: &State) -> Element<'_, Msg> {
@@ -25651,6 +25694,16 @@ fn chooser_overlay(state: &State) -> Element<'_, Msg> {
     }
     let panel = container(
         column![
+            row![
+                text(chooser.title.clone())
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                setting_button("✕", Msg::ChooserClose),
+            ]
+            .align_y(iced::alignment::Vertical::Center)
+            .spacing(8),
+            settings_divider(c),
             list,
             row![
                 Space::new().width(Length::Fill),
@@ -25660,18 +25713,10 @@ fn chooser_overlay(state: &State) -> Element<'_, Msg> {
         ]
         .spacing(10),
     )
-    .width(Length::Fixed(360.0))
+    .width(Length::Fixed(420.0))
     .padding(Padding::from(16))
     .style(move |_| overlay_style(c, dark));
-    mouse_area(
-        container(mouse_area(panel).on_press(Msg::PanelPress))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(iced::alignment::Horizontal::Center)
-            .align_y(iced::alignment::Vertical::Center),
-    )
-    .on_press(Msg::ChooserClose)
-    .into()
+    modal_layer(panel.into(), dark, Msg::ChooserClose)
 }
 
 fn info_overlay(state: &State) -> Element<'_, Msg> {
@@ -25688,6 +25733,7 @@ fn info_overlay(state: &State) -> Element<'_, Msg> {
                 settings_button(c, "Chiudi", Msg::InfoClose),
             ]
             .align_y(iced::alignment::Vertical::Center),
+            settings_divider(c),
             scrollable(
                 text(body.clone())
                     .size(12)
@@ -25702,15 +25748,7 @@ fn info_overlay(state: &State) -> Element<'_, Msg> {
     .max_height(state.window_size.1 - 120.0)
     .padding(Padding::from(16))
     .style(move |_| overlay_style(c, dark));
-    mouse_area(
-        container(mouse_area(panel).on_press(Msg::PanelPress))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill),
-    )
-    .on_press(Msg::InfoClose)
-    .into()
+    modal_layer(panel.into(), dark, Msg::InfoClose)
 }
 
 /// Tasto premuto in forma di [`menu::Chord`]; `None` per i tasti che non

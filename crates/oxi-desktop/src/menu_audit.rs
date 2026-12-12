@@ -2769,15 +2769,6 @@ fn check(
                 state.status
             );
         }
-        Action::PinRecentToggle => {
-            let path = active_path(state).expect("documento attivo");
-            let pinned = state.settings.pinned_paths().contains(&path);
-            ensure!(
-                pinned == state.status.starts_with("Fissato nei recenti"),
-                "toggle fissati incoerente: pinned={pinned}, status={}",
-                state.status
-            );
-        }
         Action::ToggleBottomPanel => {
             ensure!(state.panels.bottom_open != before.bottom_open, "invariato")
         }
@@ -3807,7 +3798,6 @@ fn every_action_variant_is_in_a_menu_or_allowlisted() {
         "ToggleLeftPanelSide",
         "SetPreviewPosition",
         "OpenContainingFolder",
-        "PinRecentToggle",
         "BuildProfile",
         "BuildProfileAuto",
         "NextError",
@@ -3864,7 +3854,6 @@ fn every_action_variant_is_in_a_menu_or_allowlisted() {
     const NOT_IN_MENU: &[&str] = &[
         // Solo nel menu contestuale della scheda (come upstream).
         "OpenContainingFolder",
-        "PinRecentToggle",
     ];
     let mut present = std::collections::HashSet::new();
     for doc in [Doc::Tex, Doc::Md, Doc::Rs] {
@@ -5451,11 +5440,8 @@ fn context_menus_run_actions() {
     let tab = state.active().unwrap();
     let _ = update(&mut state, Msg::TabContextMenu(tab));
     assert_eq!(state.tab_context, Some(tab));
-    let _ = update(&mut state, Msg::TabContextRun(Action::PinRecentToggle, tab));
+    let _ = update(&mut state, Msg::TabContextRun(Action::CloneDocument, tab));
     assert!(state.tab_context.is_none(), "menu tab non chiuso");
-    let pinned = state.settings.pinned_paths();
-    assert_eq!(pinned.len(), 1, "pin assente: {pinned:?}");
-    assert!(pinned[0].ends_with("doc.tex"), "{pinned:?}");
     let _ = fs::remove_dir_all(&env.root);
 }
 

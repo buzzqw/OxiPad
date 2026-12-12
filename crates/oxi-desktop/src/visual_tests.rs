@@ -211,50 +211,200 @@ fn menu_icons_match_notepadpq() {
     );
 }
 
+// ── Riferimento vivo di barre e contestuali (A-01) ───────────────────────
+
+const NPQ_TOOLBARS: &str = include_str!("../../../fixtures/ui/npq_toolbars.tsv");
+const NPQ_CONTEXT: &str = include_str!("../../../fixtures/ui/npq_context.tsv");
+
+fn fixture_rows(text: &'static str) -> Vec<Vec<&'static str>> {
+    text.lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| line.split('\t').collect())
+        .collect()
+}
+
+/// Icona o etichetta come la vede NotePadPQ: `file-plus` oppure `"Testo"`.
+fn fixture_face(icon: &str, text: &str) -> String {
+    if icon.is_empty() {
+        format!("\"{text}\"")
+    } else {
+        icon.trim_end_matches(".svg").to_string()
+    }
+}
+
+fn upstream_bar(name: &str) -> Vec<(bool, String)> {
+    fixture_rows(NPQ_TOOLBARS)
+        .into_iter()
+        .filter(|cells| cells[0] == name && cells[2] != "menu-item")
+        .map(|cells| match cells[2] {
+            "sep" => (false, "|".to_string()),
+            "split" => (true, fixture_face(cells[3], cells[4])),
+            _ => (false, fixture_face(cells[3], cells[4])),
+        })
+        .collect()
+}
+
+fn oxi_face(face: &Face) -> String {
+    match face {
+        Face::Icon(name) => name.to_string(),
+        Face::Text(label) => format!("\"{label}\""),
+    }
+}
+
+fn oxi_language_bar(mode: HighlightMode) -> Vec<(bool, String)> {
+    toolbars::tools(mode, &BarState::default())
+        .into_iter()
+        .map(|tool| match tool {
+            Tool::Sep => (false, "|".to_string()),
+            Tool::Button { face, .. } => (false, oxi_face(&face)),
+            Tool::Split { face, .. } => (true, oxi_face(&face)),
+        })
+        .collect()
+}
+
+fn oxi_main_bar() -> Vec<(bool, String)> {
+    let catalog = toolbars::toolbar_items();
+    toolbars::default_toolbar_items()
+        .into_iter()
+        .map(|key| {
+            if key == "|" {
+                return (false, "|".to_string());
+            }
+            let item = catalog
+                .iter()
+                .find(|item| item.key == key)
+                .unwrap_or_else(|| panic!("manca «{key}» dal catalogo"));
+            let face = crate::icons::for_action(&item.action)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("\"{}\"", item.label));
+            (false, face)
+        })
+        .collect()
+}
+
+/// Ogni pulsante delle tre barre, nell'ordine e con l'icona del riferimento.
+#[test]
+fn toolbars_match_the_live_reference() {
+    assert_eq!(
+        oxi_main_bar(),
+        upstream_bar("principale"),
+        "barra principale"
+    );
+    assert_eq!(
+        oxi_language_bar(HighlightMode::Markdown),
+        upstream_bar("markdown"),
+        "barra Markdown"
+    );
+    assert_eq!(
+        oxi_language_bar(HighlightMode::Latex),
+        upstream_bar("latex"),
+        "barra LaTeX"
+    );
+    for mode in [HighlightMode::Markdown, HighlightMode::Latex] {
+        for (_, face) in oxi_language_bar(mode) {
+            let icon = face.trim_matches('"');
+            if face.starts_with('"') || icon == "|" {
+                continue;
+            }
+            assert!(crate::icons::handle(icon).is_some(), "manca {icon}");
+        }
+    }
+}
+
+/// Le voci di un menu contestuale, in forma piatta come la fixture.
+fn flat_context(prefix: &str, items: &[menu::Entry], out: &mut Vec<String>) {
+    for entry in items {
+        match entry {
+            menu::Entry::Sep => out.push(format!("{}|sep", prefix.trim_end_matches(" › "))),
+            menu::Entry::Note(text) => out.push(format!("{prefix}{text}")),
+            menu::Entry::Item { label, .. } => {
+                out.push(format!("{prefix}{}", norm_ctx_path(label)));
+            }
+            menu::Entry::Sub { label, items } => {
+                let path = format!("{prefix}{}", norm_ctx_path(label));
+                out.push(path.clone());
+                flat_context(&format!("{path} › "), items, out);
+            }
+        }
+    }
+}
+
+/// «Cerca su… "testo"» cambia col testo: il confronto guarda la voce.
+fn norm_ctx_path(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix("Cerca su…") {
+        return match rest.split_once(" › ") {
+            Some((_, tail)) => format!("Cerca su… › {tail}"),
+            None => "Cerca su…".to_string(),
+        };
+    }
+    path.to_string()
+}
+
+fn upstream_context(name: &str) -> Vec<String> {
+    fixture_rows(NPQ_CONTEXT)
+        .into_iter()
+        .filter(|cells| cells[0] == name)
+        .map(|cells| norm_ctx_path(cells[1]))
+        .collect()
+}
+
+fn oxi_context(info: context_menu::Info) -> Vec<String> {
+    let mut flat = Vec::new();
+    flat_context("", &context_menu::items(&info), &mut flat);
+    flat
+}
+
+/// Menu contestuali di editor (LaTeX, tabella, Markdown) e scheda.
+#[test]
+fn context_menus_match_the_live_reference() {
+    let tex = oxi_context(context_menu::Info {
+        line: "\\documentclass{article}".into(),
+        column: 8,
+        latex: true,
+        word: "documentclass".into(),
+        ..context_menu::Info::default()
+    });
+    assert_eq!(tex, upstream_context("editor-tex"), "editor LaTeX");
+
+    let table = "nome\tvalore\nalpha\t1\nbeta\t2\n";
+    let tabular = oxi_context(context_menu::Info {
+        selection: table.into(),
+        line: table.lines().next().unwrap_or("").into(),
+        column: 8,
+        ..context_menu::Info::default()
+    });
+    assert_eq!(
+        tabular,
+        upstream_context("editor-tabella"),
+        "editor tabella"
+    );
+
+    let md = "# Titolo\n\nTesto con [[destinazione]] e `codice`.\n";
+    let line = md.lines().nth(2).unwrap_or("");
+    let markdown = oxi_context(context_menu::Info {
+        selection: md.into(),
+        line: line.into(),
+        column: line.find("[[destinazione]]").unwrap_or(0) + 3,
+        markdown: true,
+        wikilink: Some("destinazione".into()),
+        ..context_menu::Info::default()
+    });
+    assert_eq!(
+        markdown,
+        upstream_context("editor-markdown"),
+        "editor Markdown"
+    );
+
+    let mut tab = Vec::new();
+    flat_context("", &context_menu::tab_items(TabId(0), true), &mut tab);
+    assert_eq!(tab, upstream_context("scheda"), "menu della scheda");
+}
+
 // ── Barre LaTeX e Markdown (G-05, G-06) ──────────────────────────────────
 
 use crate::bar_dialogs::{BarDialog, BarMsg, Field, Pick};
 use crate::langbar::{BarCmd, Snippet, TableOp};
 use crate::toolbars::{self, BarState, Face, Tool};
-
-fn faces(mode: HighlightMode) -> Vec<String> {
-    toolbars::tools(mode, &BarState::default())
-        .into_iter()
-        .map(|tool| match tool {
-            Tool::Sep => "|".to_string(),
-            Tool::Button { face, .. } | Tool::Split { face, .. } => match face {
-                Face::Icon(name) => name.to_string(),
-                Face::Text(label) => format!("\"{label}\""),
-            },
-        })
-        .collect()
-}
-
-/// Ordine, gruppi e icone di `_add_md_actions` / `_add_latex_actions`.
-#[test]
-fn language_bars_have_the_buttons_of_notepadpq() {
-    assert_eq!(
-        faces(HighlightMode::Markdown).join(" "),
-        "heading-1 heading-2 heading-3 | bold italic underline strikethrough | \
-         quote code code-2 | list list-ordered list-checks separator-horizontal | \
-         table-2 link image | list-tree git-branch link external-link | \
-         align-left align-center align-right | table-2 | file-pdf file-code | \
-         eye list-tree type"
-    );
-    assert_eq!(
-        faces(HighlightMode::Latex).join(" "),
-        "\"sezione\" \"normalsize\" | bold italic strikethrough | sigma | \
-         image table table-2 | \"Ambiente\" | bookmark link type \"Cite / Bib\" | \
-         play fast-forward square | eye list-tree type"
-    );
-    for mode in [HighlightMode::Markdown, HighlightMode::Latex] {
-        for face in faces(mode) {
-            if face != "|" && !face.starts_with('"') {
-                assert!(crate::icons::handle(&face).is_some(), "manca {face}");
-            }
-        }
-    }
-}
 
 fn bar(state: &mut State, command: BarCmd) {
     let _ = update(state, Msg::Activate(Action::Bar(command)));
@@ -604,7 +754,9 @@ fn dragging_a_tab_over_another_reorders_them() {
     let before = order(&state);
     assert!(before.len() > 1);
     let (first, last) = (before[0], before[before.len() - 1]);
+    state.pointer_pos = (200.0, 100.0);
     let _ = update(&mut state, Msg::TabDragStart(first));
+    let _ = update(&mut state, Msg::Pointer(iced::Point::new(260.0, 140.0)));
     let _ = update(&mut state, Msg::TabHover(last));
     assert_eq!(order(&state).last(), Some(&first));
     let _ = update(&mut state, Msg::PointerRelease);
@@ -614,6 +766,68 @@ fn dragging_a_tab_over_another_reorders_them() {
         Some(&first),
         "rilasciato: non si muove"
     );
+}
+
+/// I prompt dei menu devono stare al centro della finestra e mostrare il
+/// titolo: prima erano riquadri anonimi dentro l'area sbagliata.
+#[test]
+fn prompt_dialog_is_centered_in_the_window() {
+    isolate_network();
+    let env = Env::new("vista-prompt");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    state.prompt = Some(Prompt {
+        title: "Rimuovi ogni N-esima riga".into(),
+        hint: "N".into(),
+        value: "2".into(),
+        kind: PromptKind::RemoveEveryNth,
+    });
+    let bounds =
+        visible(&state, "Rimuovi ogni N-esima riga").expect("il titolo del prompt non è visibile");
+    // Il titolo sta a 16 px dal bordo del pannello; il pannello è largo
+    // PROMPT_W e deve essere centrato nella finestra.
+    let panel_left = bounds.x - 16.0;
+    let expected = (WINDOW.0 - PROMPT_W) / 2.0;
+    assert!(
+        (panel_left - expected).abs() <= 2.0,
+        "prompt non centrato: pannello a {panel_left}, atteso {expected}"
+    );
+}
+
+/// Le zone di drop della vista divisa partono sotto la striscia delle
+/// schede: coperte, ogni trascinamento di tab apriva lo split.
+#[test]
+fn split_drop_zones_start_below_the_tab_strip() {
+    isolate_network();
+    let env = Env::new("vista-drop");
+    let (state, _) = fresh(&env, 1, Doc::Tex);
+    let above_tabs = 26.0 + 1.0 + toolbars::TOOLBAR_H + 1.0 + 34.0;
+    assert!(toolbars::editor_top(&state) >= above_tabs);
+    if toolbars::lang_toolbar_view(&state).is_some() {
+        assert!(
+            toolbars::editor_top(&state) >= above_tabs + toolbars::LANG_TOOLBAR_H + 1.0,
+            "la barra del linguaggio non è esclusa dalle zone di drop"
+        );
+    }
+}
+
+/// Un clic su una scheda non deve aprire la vista divisa: le strisce dei
+/// bordi compaiono solo dopo un vero trascinamento.
+#[test]
+fn clicking_a_tab_does_not_open_the_split_view() {
+    isolate_network();
+    let env = Env::new("vista-clic-scheda");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    assert!(state.split.is_none());
+    let first = state.model.snapshot().tabs[0].id;
+    state.pointer_pos = (300.0, 20.0);
+    let _ = update(&mut state, Msg::TabDragStart(first));
+    // Il puntatore resta fermo: la striscia del bordo superiore è sotto di
+    // lui, ma non è un trascinamento.
+    let _ = update(&mut state, Msg::TabDragEdge(TabDragTarget::EdgeTop));
+    let _ = update(&mut state, Msg::PointerRelease);
+    assert!(state.split.is_none(), "un clic ha aperto la vista divisa");
+    assert!(!state.panels.split_open);
+    assert_eq!(state.model.snapshot().tabs[0].id, first);
 }
 
 /// Preferenze come in NotePadPQ: OK, Annulla (rimette com'era) e Applica.

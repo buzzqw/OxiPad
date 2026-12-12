@@ -1955,26 +1955,6 @@ impl AppSettings {
         }
     }
 
-    /// Alterna il pin di un file; restituisce il nuovo stato.
-    pub fn toggle_pinned(&mut self, path: &Path) -> bool {
-        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        let text = path.to_string_lossy().into_owned();
-        let mut list: Vec<String> = self
-            .pinned_paths()
-            .into_iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-        let now_pinned = if list.contains(&text) {
-            list.retain(|candidate| candidate != &text);
-            false
-        } else {
-            list.insert(0, text);
-            true
-        };
-        self.set("file/pinned_paths", SettingValue::StringList(list));
-        now_pinned
-    }
-
     pub fn reset_font_size(&mut self) -> bool {
         self.set_font_size(11)
     }

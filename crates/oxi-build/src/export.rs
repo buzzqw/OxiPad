@@ -9,7 +9,8 @@
 
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::process::CancelHandle;
 
@@ -82,8 +83,17 @@ fn export_via_pandoc(
     cancel: &CancelHandle,
 ) -> Result<(), String> {
     let suffix = if fmt_in == "markdown" { ".md" } else { ".txt" };
-    let tmp_path =
-        std::env::temp_dir().join(format!("oxipad-export-{}{}", std::process::id(), suffix));
+    // Nome unico: due esportazioni nello stesso processo (test in parallelo,
+    // o una nuova dopo un annullamento) non devono cancellarsi il file.
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.subsec_nanos());
+    let tmp_path = std::env::temp_dir().join(format!(
+        "oxipad-export-{}-{sequence}-{nanos}{suffix}",
+        std::process::id()
+    ));
     let write_result = fs::write(&tmp_path, content);
     if let Err(error) = write_result {
         return Err(error.to_string());

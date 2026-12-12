@@ -353,19 +353,6 @@ pub(crate) fn items(info: &Info) -> Vec<Entry> {
         out.push(sub(format!("Cerca su… \"{shown}\""), engines));
     }
 
-    // Aggiunte di OxiPad.
-    out.push(Entry::Sep);
-    let colors = (1..=5u8)
-        .map(|color| {
-            std_item(
-                &format!("Colore {color}"),
-                Action::MarkWithColor(color),
-                true,
-            )
-        })
-        .collect();
-    out.push(sub("Segna con colore", colors));
-    out.push(std_item("Rimuovi tutti i mark", Action::ClearMarks, true));
     out
 }
 
@@ -382,7 +369,7 @@ pub(crate) fn popup_items(items: &[PopupItem]) -> Vec<Entry> {
 }
 
 /// Voci del menu di una scheda, nell'ordine di NotePadPQ.
-pub(crate) fn tab_items(tab: TabId, has_path: bool, pinned: bool) -> Vec<Entry> {
+pub(crate) fn tab_items(tab: TabId, has_path: bool) -> Vec<Entry> {
     let entry = |label: &str, action: Action, on: bool| {
         let mut entry = item(label, Cmd::Tab(Box::new(action), tab));
         if let Entry::Item { enabled, .. } = &mut entry {
@@ -393,26 +380,17 @@ pub(crate) fn tab_items(tab: TabId, has_path: bool, pinned: bool) -> Vec<Entry> 
     vec![
         entry("Chiudi", Action::Close, true),
         entry("Chiudi gli altri", Action::CloseOthers, true),
-        entry("Chiudi tutti", Action::CloseAll, true),
+        entry("Chiudi tutto", Action::CloseAll, true),
         Entry::Sep,
-        entry("Copia percorso del file", Action::CopyPath, has_path),
+        entry("Copia percorso file", Action::CopyPath, has_path),
         entry(
-            "Apri cartella contenente",
+            "Apri directory contenente",
             Action::OpenContainingFolder,
             has_path,
         ),
         entry("Apri terminale qui", Action::ToolsOpenTerminal, has_path),
         Entry::Sep,
         entry("Clona documento", Action::CloneDocument, true),
-        entry(
-            if pinned {
-                "Rimuovi dai fissati"
-            } else {
-                "Fissa nei recenti"
-            },
-            Action::PinRecentToggle,
-            has_path,
-        ),
     ]
 }
 
@@ -613,8 +591,6 @@ mod tests {
             .unwrap_or_else(|| panic!("manca il sottomenu {name}"))
     }
 
-    const OWN: [&str; 2] = ["Segna con colore ▸", "Rimuovi tutti i mark"];
-
     #[test]
     fn plain_click_has_the_upstream_entries_in_order() {
         let info = Info {
@@ -634,9 +610,7 @@ mod tests {
             "Seleziona tutto",
             "Chiedi all'AI ▸",
             "Cerca su… \"ciao\" ▸",
-            "—",
         ];
-        expected.extend(OWN);
         assert_eq!(labels(&items), expected);
         assert_eq!(
             labels(sub(&items, "Cerca su")),

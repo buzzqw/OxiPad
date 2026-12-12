@@ -1,0 +1,93 @@
+# generato da tools/npq_export.py — non modificare a mano
+# contesto	percorso	icona	scorciatoia	selezionabile	abilitata
+editor-tex	Taglia			False	False
+editor-tex	Copia			False	False
+editor-tex	Incolla			False	True
+editor-tex	|sep				
+editor-tex	Vai alla corrispondenza (parentesi/ambiente)			False	True
+editor-tex	|sep				
+editor-tex	Apri texdoc: documentclass			False	True
+editor-tex	Apri documentazione CTAN: documentclass			False	True
+editor-tex	|sep				
+editor-tex	Seleziona tutto			False	True
+editor-tex	Chiedi all'AI			False	True
+editor-tex	Chiedi all'AI › Chiedi sul file corrente			False	True
+editor-tex	Chiedi all'AI › Chiedi sulla selezione			False	True
+editor-tex	Chiedi all'AI|sep				
+editor-tex	Chiedi all'AI › Spiega			False	True
+editor-tex	Chiedi all'AI › Refactoring			False	True
+editor-tex	Chiedi all'AI › Docstring			False	True
+editor-tex	Chiedi all'AI › Correggi bug			False	True
+editor-tex	Chiedi all'AI › Ottimizza			False	True
+editor-tex	Cerca su… "\documentclass"			False	True
+editor-tex	Cerca su… "\documentclass" › Wikipedia			False	True
+editor-tex	Cerca su… "\documentclass" › Google			False	True
+editor-tex	Cerca su… "\documentclass" › StackOverflow			False	True
+editor-tex	Cerca su… "\documentclass" › Reddit			False	True
+editor-tex	Cerca su… "\documentclass" › DuckDuckGo			False	True
+editor-tex	Cerca su… "\documentclass" › GitHub			False	True
+editor-tabella	Converti in tabella			False	True
+editor-tabella	Converti in tabella › Markdown			False	True
+editor-tabella	Converti in tabella › Markdown › Prima riga come intestazione			False	True
+editor-tabella	Converti in tabella › Markdown › Tutte le righe come dati			False	True
+editor-tabella	Converti in tabella › LaTeX tabularx			False	True
+editor-tabella	Converti in tabella › LaTeX tabularx › Prima riga come intestazione			False	True
+editor-tabella	Converti in tabella › LaTeX tabularx › Tutte le righe come dati			False	True
+editor-tabella	|sep				
+editor-tabella	Taglia			False	True
+editor-tabella	Copia			False	True
+editor-tabella	Incolla			False	True
+editor-tabella	|sep				
+editor-tabella	Vai alla corrispondenza (parentesi/ambiente)			False	True
+editor-tabella	|sep				
+editor-tabella	Seleziona tutto			False	True
+editor-tabella	Chiedi all'AI			False	True
+editor-tabella	Chiedi all'AI › Chiedi sul file corrente			False	True
+editor-tabella	Chiedi all'AI › Chiedi sulla selezione			False	True
+editor-tabella	Chiedi all'AI|sep				
+editor-tabella	Chiedi all'AI › Spiega			False	True
+editor-tabella	Chiedi all'AI › Refactoring			False	True
+editor-tabella	Chiedi all'AI › Docstring			False	True
+editor-tabella	Chiedi all'AI › Correggi bug			False	True
+editor-tabella	Chiedi all'AI › Ottimizza			False	True
+editor-tabella	Cerca su… "nome valore alpha 1 beta 2"			False	True
+editor-tabella	Cerca su… "nome valore alpha 1 beta 2" › Wikipedia			False	True
+editor-tabella	Cerca su… "nome valore alpha 1 beta 2" › Google			False	True
+editor-tabella	Cerca su… "nome valore alpha 1 beta 2" › StackOverflow			False	True
+editor-tabella	Cerca su… "nome valore alpha 1 beta 2" › Reddit			False	True
+editor-tabella	Cerca su… "nome valore alpha 1 beta 2" › DuckDuckGo			False	True
+editor-tabella	Cerca su… "nome valore alpha 1 beta 2" › GitHub			False	True
+editor-markdown	Taglia			False	True
+editor-markdown	Copia			False	True
+editor-markdown	Incolla			False	True
+editor-markdown	|sep				
+editor-markdown	Vai alla corrispondenza (parentesi/ambiente)			False	True
+editor-markdown	|sep				
+editor-markdown	Apri wikilink: [[destinazione]]			False	True
+editor-markdown	|sep				
+editor-markdown	Seleziona tutto			False	True
+editor-markdown	Chiedi all'AI			False	True
+editor-markdown	Chiedi all'AI › Chiedi sul file corrente			False	True
+editor-markdown	Chiedi all'AI › Chiedi sulla selezione			False	True
+editor-markdown	Chiedi all'AI|sep				
+editor-markdown	Chiedi all'AI › Spiega			False	True
+editor-markdown	Chiedi all'AI › Refactoring			False	True
+editor-markdown	Chiedi all'AI › Docstring			False	True
+editor-markdown	Chiedi all'AI › Correggi bug			False	True
+editor-markdown	Chiedi all'AI › Ottimizza			False	True
+editor-markdown	Cerca su… "# Titolo  Testo con [[destinaz…"			False	True
+editor-markdown	Cerca su… "# Titolo  Testo con [[destinaz…" › Wikipedia			False	True
+editor-markdown	Cerca su… "# Titolo  Testo con [[destinaz…" › Google			False	True
+editor-markdown	Cerca su… "# Titolo  Testo con [[destinaz…" › StackOverflow			False	True
+editor-markdown	Cerca su… "# Titolo  Testo con [[destinaz…" › Reddit			False	True
+editor-markdown	Cerca su… "# Titolo  Testo con [[destinaz…" › DuckDuckGo			False	True
+editor-markdown	Cerca su… "# Titolo  Testo con [[destinaz…" › GitHub			False	True
+scheda	Chiudi			False	True
+scheda	Chiudi gli altri			False	True
+scheda	Chiudi tutto			False	True
+scheda	|sep				
+scheda	Copia percorso file			False	True
+scheda	Apri directory contenente			False	True
+scheda	Apri terminale qui			False	True
+scheda	|sep				
+scheda	Clona documento			False	True

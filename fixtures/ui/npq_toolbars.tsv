@@ -1,0 +1,156 @@
+# generato da tools/npq_export.py — non modificare a mano
+# barra	indice	tipo	icona	testo	suggerimento	scorciatoia	selezionabile
+principale	0	button	file-plus.svg	Nuovo	Nuovo	Ctrl+N	False
+principale	1	button	folder-open.svg	Apri	Apri	Ctrl+O	False
+principale	2	button	save.svg	Salva	Salva	Ctrl+S	False
+principale	3	button	database.svg	Salva tutto	Salva tutto	Ctrl+Shift+S	False
+principale	4	sep					
+principale	5	button	search.svg	Cerca	Cerca	Ctrl+Shift+F	False
+principale	6	button	refresh-cw.svg	Sostituisci	Sostituisci	Ctrl+H	False
+principale	7	sep					
+principale	8	button	undo.svg	Annulla	Annulla	Ctrl+Z	False
+principale	9	button	redo.svg	Ripeti	Ripeti	Ctrl+Y	False
+principale	10	sep					
+principale	11	button	play.svg	Compila	Compila	F6	False
+principale	12	button	fast-forward.svg	Esegui	Esegui	F5	False
+markdown	0	button	heading-1.svg		Intestazione 1		False
+markdown	1	button	heading-2.svg		Intestazione 2		False
+markdown	2	button	heading-3.svg		Intestazione 3		False
+markdown	3	sep					
+markdown	4	button	bold.svg	Grassetto	Grassetto	Ctrl+B	False
+markdown	5	button	italic.svg	Corsivo	Corsivo	Ctrl+I	False
+markdown	6	button	underline.svg		Sottolineato		False
+markdown	7	button	strikethrough.svg	Barrato	Barrato	Ctrl+Shift+X	False
+markdown	8	sep					
+markdown	9	button	quote.svg		Citazione		False
+markdown	10	button	code.svg		Codice inline		False
+markdown	11	button	code-2.svg		Blocco di codice		False
+markdown	12	sep					
+markdown	13	button	list.svg		Lista puntata		False
+markdown	14	button	list-ordered.svg		Lista numerata		False
+markdown	15	button	list-checks.svg		Lista attività		False
+markdown	16	button	separator-horizontal.svg		Linea orizzontale		False
+markdown	17	sep					
+markdown	18	split	table-2.svg		Tabella		False
+markdown › Tabella	menu-item		Inserisci tabella…				True
+markdown › Tabella	sep						
+markdown › Tabella	menu-item		Inserisci riga sopra				True
+markdown › Tabella	menu-item		Inserisci riga sotto				True
+markdown › Tabella	menu-item		Inserisci colonna a sinistra				True
+markdown › Tabella	menu-item		Inserisci colonna a destra				True
+markdown › Tabella	sep						
+markdown › Tabella	menu-item		Elimina riga				True
+markdown › Tabella	menu-item		Elimina colonna				True
+markdown	19	button	link.svg		Link  Ctrl+Shift+K		False
+markdown	20	button	image.svg		Immagine		False
+markdown	21	sep					
+markdown	22	button	list-tree.svg		Inserisci/aggiorna indice Markdown		False
+markdown	23	split	git-branch.svg		Inserisci diagramma Mermaid		False
+markdown › Inserisci diagramma Mermaid	menu-item		Flowchart				True
+markdown › Inserisci diagramma Mermaid	menu-item		Sequence				True
+markdown › Inserisci diagramma Mermaid	menu-item		Class diagram				True
+markdown › Inserisci diagramma Mermaid	menu-item		State diagram				True
+markdown › Inserisci diagramma Mermaid	menu-item		Entity relationship				True
+markdown › Inserisci diagramma Mermaid	menu-item		Gantt				True
+markdown › Inserisci diagramma Mermaid	sep						
+markdown › Inserisci diagramma Mermaid	menu-item		Valida diagrammi Mermaid				True
+markdown	24	button	link.svg		Inserisci wikilink Markdown		False
+markdown	25	button	external-link.svg		Mostra backlink Markdown		False
+markdown	26	sep					
+markdown	27	button	align-left.svg		Allinea a sinistra		False
+markdown	28	button	align-center.svg		Centra		False
+markdown	29	button	align-right.svg		Allinea a destra		False
+markdown	30	sep					
+markdown	31	button	table-2.svg	Allinea Tabella	Allinea Tabella	Alt+T	False
+markdown	32	sep					
+markdown	33	button	file-pdf.svg		Esporta come PDF Formattato		False
+markdown	34	button	file-code.svg		Esporta come HTML		False
+markdown	35	sep					
+markdown	36	button	eye.svg	Mostra/Nascondi anteprima	Mostra/Nascondi anteprima	F12	True
+markdown	37	button	list-tree.svg		Struttura		True
+markdown	38	button	type.svg	Conteggio parole	Conteggio parole		False
+latex	0	split		sezione	Struttura sezione		False
+latex › sezione	menu-item		parte				True
+latex › sezione	menu-item		capitolo				True
+latex › sezione	menu-item		sezione				True
+latex › sezione	menu-item		sottosezione				True
+latex › sezione	menu-item		sottosottosezione				True
+latex › sezione	menu-item		paragrafo				True
+latex › sezione	menu-item		sottoparagrafo				True
+latex › sezione	menu-item		parte*				True
+latex › sezione	menu-item		capitolo*				True
+latex › sezione	menu-item		sezione*				True
+latex › sezione	menu-item		sottosezione*				True
+latex › sezione	menu-item		sottosottosezione*				True
+latex › sezione	menu-item		paragrafo*				True
+latex › sezione	menu-item		sottoparagrafo*				True
+latex	1	split		normalsize	Dimensione testo		False
+latex › normalsize	menu-item		tiny				True
+latex › normalsize	menu-item		scriptsize				True
+latex › normalsize	menu-item		footnotesize				True
+latex › normalsize	menu-item		piccola				True
+latex › normalsize	menu-item		normalsize				True
+latex › normalsize	menu-item		large				True
+latex › normalsize	menu-item		Large				True
+latex › normalsize	menu-item		LARGE				True
+latex › normalsize	menu-item		huge				True
+latex › normalsize	menu-item		Huge				True
+latex	2	sep					
+latex	3	button	bold.svg	Grassetto	Grassetto	Ctrl+B	False
+latex	4	button	italic.svg	Corsivo	Corsivo	Ctrl+I	False
+latex	5	button	strikethrough.svg	Barrato	Barrato	Ctrl+Shift+X	False
+latex	6	sep					
+latex	7	split	sigma.svg		Matematica inline  $…$		False
+latex › Matematica inline  $…$	menu-item		$…$  (inline)				True
+latex › Matematica inline  $…$	menu-item		\[…\]  (blocco)				True
+latex › Matematica inline  $…$	sep						
+latex › Matematica inline  $…$	menu-item		\begin{equation}  (equazione numerata)				True
+latex › Matematica inline  $…$	menu-item		\begin{align}  (allineata)				True
+latex › Matematica inline  $…$	menu-item		\begin{gather}  (raccolta)				True
+latex	8	sep					
+latex	9	button	image.svg		Inserisci immagine		False
+latex	10	split	table.svg		Tabella		False
+latex › Tabella	menu-item		Tabella rapida…				True
+latex › Tabella	sep						
+latex › Tabella	menu-item		Inserisci riga sopra				True
+latex › Tabella	menu-item		Inserisci riga sotto				True
+latex › Tabella	menu-item		Inserisci colonna a sinistra				True
+latex › Tabella	menu-item		Inserisci colonna a destra				True
+latex › Tabella	sep						
+latex › Tabella	menu-item		Elimina riga				True
+latex › Tabella	menu-item		Elimina colonna				True
+latex	11	button	table-2.svg	Allinea Tabella	Allinea Tabella	Alt+T	False
+latex	12	sep					
+latex	13	split		Ambiente	Avvolgi in ambiente		False
+latex › Ambiente	menu-item		center  (↔)				True
+latex › Ambiente	menu-item		flushleft  (←)				True
+latex › Ambiente	menu-item		flushright  (→)				True
+latex › Ambiente	sep						
+latex › Ambiente	menu-item		figure				True
+latex › Ambiente	menu-item		table				True
+latex › Ambiente	menu-item		minipage				True
+latex › Ambiente	menu-item		multicols				True
+latex › Ambiente	sep						
+latex › Ambiente	menu-item		framed				True
+latex › Ambiente	menu-item		verbatim				True
+latex › Ambiente	sep						
+latex › Ambiente	menu-item		Personalizzato…				True
+latex	14	sep					
+latex	15	button	bookmark.svg		\label{}  (etichetta)		False
+latex	16	button	link.svg		\ref{}  (riferimento)		False
+latex	17	button	type.svg		Nota a piè di pagina  \footnote{}		False
+latex	18	split		Cita / Bib	Cita / Bib		False
+latex › Cita / Bib	menu-item		\cite{}				True
+latex › Cita / Bib	menu-item		\citet{}				True
+latex › Cita / Bib	menu-item		\citep{}				True
+latex › Cita / Bib	menu-item		\nocite{*}				True
+latex › Cita / Bib	menu-item		\bibliography{}				True
+latex › Cita / Bib	menu-item		\bibliographystyle{}				True
+latex	19	sep					
+latex	20	button	play.svg	Compila	Compila	F6	False
+latex	21	button	fast-forward.svg	Esegui	Esegui	F5	False
+latex	22	button	square.svg	Interrompi	Interrompi		False
+latex	23	sep					
+latex	24	button	eye.svg	Mostra/Nascondi anteprima	Mostra/Nascondi anteprima	F12	True
+latex	25	button	list-tree.svg		Struttura		True
+latex	26	button	type.svg	Conteggio parole	Conteggio parole		False

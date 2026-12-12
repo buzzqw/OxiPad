@@ -306,6 +306,9 @@ pub(crate) fn menu_overlay(state: &State) -> Element<'_, Msg> {
     let mut y = origin.1;
     let mut parent_w = 0.0;
     let mut path: Vec<usize> = Vec::new();
+    // I menu contestuali e i popup delle barre in NotePadPQ non hanno icone:
+    // solo le tendine della barra dei menu le mostrano.
+    let show_icons = state.popup.is_none();
     for depth in 0..=state.open_path.len() {
         let items = items_at(menu, &path);
         if items.is_empty() {
@@ -357,6 +360,7 @@ pub(crate) fn menu_overlay(state: &State) -> Element<'_, Msg> {
         ));
         layers = layers.push(positioned(
             menu_column(
+                show_icons,
                 items,
                 &path,
                 &cols,
@@ -393,6 +397,7 @@ fn positioned<'a>(content: Element<'a, Msg>, x: f32, y: f32) -> Element<'a, Msg>
 
 #[allow(clippy::too_many_arguments)]
 fn menu_column<'a>(
+    show_icons: bool,
     items: &[Entry],
     prefix: &[usize],
     cols: &Columns,
@@ -431,7 +436,7 @@ fn menu_column<'a>(
                 );
             }
             Entry::Item { .. } | Entry::Sub { .. } => {
-                col = col.push(menu_row(entry, path, cols, p, hovered, lang));
+                col = col.push(menu_row(entry, path, cols, p, hovered, lang, show_icons));
             }
         }
     }
@@ -505,6 +510,7 @@ fn menu_row<'a>(
     p: Palette,
     hovered: Option<&[usize]>,
     lang: &str,
+    show_icons: bool,
 ) -> Element<'a, Msg> {
     let is_hovered = hovered == Some(path.as_slice());
     let enabled = entry.is_selectable();
@@ -529,7 +535,7 @@ fn menu_row<'a>(
         p.text
     };
     let secondary = if lit { p.on_highlight } else { p.dim };
-    let icon = entry_icon(entry).and_then(|name| match entry {
+    let icon = if !show_icons { None } else { entry_icon(entry) }.and_then(|name| match entry {
         Entry::Item {
             action: Action::MarkWithColor(color),
             ..

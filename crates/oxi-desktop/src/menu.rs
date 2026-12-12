@@ -231,7 +231,6 @@ pub enum Action {
     ToggleLeftPanelSide,
     SetPreviewPosition(PreviewPosition),
     OpenContainingFolder,
-    PinRecentToggle,
     BuildProfile(String),
     BuildProfileAuto,
     NextError,

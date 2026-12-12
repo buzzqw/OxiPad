@@ -96,6 +96,7 @@ pub const SECTIONS: &[&str] = &[
     "languagetool",
     "latex",
     "function_list",
+    "include_list",
     "plugin",
     "project",
 ];
