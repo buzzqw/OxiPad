@@ -734,6 +734,16 @@ impl Editor {
         self.use_tabs
     }
 
+    /// Nome del modo Vim in corso; vuoto se il motore è spento.
+    pub fn vim_label(&self) -> &'static str {
+        match (self.vim_enabled, self.vim_mode) {
+            (false, _) => "",
+            (true, VimMode::Normal) => "NORMAL",
+            (true, VimMode::Insert) => "INSERT",
+            (true, VimMode::Visual) => "VISUAL",
+        }
+    }
+
     /// True se la modalità overwrite è attiva (tasto Insert).
     pub fn insert_mode(&self) -> bool {
         self.overwrite

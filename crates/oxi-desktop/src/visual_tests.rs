@@ -460,3 +460,28 @@ fn context_menu_answers_to_the_keyboard() {
     ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);
     assert!(state.popup.is_none() && state.context_menu.is_none());
 }
+
+/// La barra di stato ha i campi di NotePadPQ e segue il documento.
+#[test]
+fn status_bar_shows_the_upstream_fields() {
+    isolate_network();
+    let env = Env::new("vista-stato");
+    let (mut state, _) = fresh(&env, 1, Doc::Md);
+    replace_all(&mut state, "uno due\ntre", 0);
+    let _ = run_action(&mut state, Action::SelectAll);
+    for label in [
+        "INS",
+        "LF",
+        "UTF-8",
+        "Markdown",
+        "(selezione: 11 caratteri, 2 righe)",
+        "Riga 2, Col 4",
+    ] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+    // I messaggi spariscono dopo qualche secondo.
+    state.status = "Fatto".to_string();
+    assert!(visible(&state, "Fatto").is_some());
+    state.status_since -= Duration::from_secs(5);
+    assert!(visible(&state, "Fatto").is_none());
+}

@@ -65,6 +65,7 @@ mod menu_view;
 mod paths;
 mod profiles_panel;
 mod settings;
+mod statusbar;
 mod tabular_text;
 mod textops;
 mod themes;
@@ -961,7 +962,6 @@ enum Msg {
     SearchFilterInput(String),
     SearchExcludeInput(String),
     SearchToggleCase,
-    CycleHighlight,
     SearchRun,
     SearchDone(Result<Vec<SearchHit>, String>),
     SearchOpen(PathBuf, u64),
@@ -1999,7 +1999,7 @@ struct State {
     /// Menu a tendina aperto da un pulsante della barra LaTeX/Markdown.
     popup: Option<Popup>,
     clock: String,
-    usage: Option<String>,
+    usage: Option<usage::Usage>,
     cpu_sample: Option<usage::CpuSample>,
     goto_open: bool,
     goto_query: String,
@@ -2036,6 +2036,8 @@ struct State {
     replace_text: String,
     info: Option<(String, String)>,
     status: String,
+    /// Quando è comparso il messaggio (sparisce dopo pochi secondi).
+    status_since: Instant,
     model: Model,
     documents: HashMap<TabId, Editor>,
     doc_stats: HashMap<TabId, (u64, u64)>,
@@ -3082,7 +3084,8 @@ impl State {
             replace_open: false,
             replace_text: String::new(),
             info: None,
-            status: "Ready".to_string(),
+            status: String::new(),
+            status_since: Instant::now(),
             model: Model::new(Options::default()),
             documents: HashMap::new(),
             doc_stats: HashMap::new(),
@@ -6562,7 +6565,11 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     if !flood_msg {
         state.menus_generation = state.menus_generation.wrapping_add(1);
     }
+    let before = state.status.clone();
     let task = update_inner(state, msg);
+    if state.status != before {
+        state.status_since = Instant::now();
+    }
     state.reconcile_split();
     // Con un menu aperto, le selezioni da tastiera contano per gli
     // stati abilitati: bump solo in quel caso (altrimenti la
@@ -10773,7 +10780,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::SearchToggleCase => state.search_case = !state.search_case,
         Msg::SearchToggleRegex => state.search_regex = !state.search_regex,
         Msg::SearchToggleWholeWord => state.search_whole_word = !state.search_whole_word,
-        Msg::CycleHighlight => cycle_highlight(state),
         Msg::SearchRun => return start_search(state),
         Msg::SearchDone(result) => {
             state.search_running = false;
@@ -27229,67 +27235,138 @@ fn editor_view(state: &State) -> Element<'_, Msg> {
     base
 }
 
+fn status_info(state: &State) -> statusbar::Info {
+    let tab = state.active();
+    let editor = tab.and_then(|tab| state.documents.get(&tab));
+    let (line, column) = editor.map_or((0, 0), oxi_editor::Editor::cursor_position);
+    let detection = tab.and_then(|tab| state.detections.get(&tab));
+    let line_ending = detection.map_or_else(
+        || state.settings.default_line_ending_name(),
+        |d| match d.line_ending {
+            oxi_encoding::LineEnding::CrLf => "CRLF",
+            oxi_encoding::LineEnding::Cr => "CR",
+            _ => "LF",
+        },
+    );
+    let language = editor.map_or("Text", |e| match highlight_mode_label(e.highlight_mode()) {
+        "Plain" => "Text",
+        label => label,
+    });
+    let selection = editor.and_then(|e| {
+        let text = e.selected_text();
+        (!text.is_empty()).then(|| {
+            let lines = text.matches('\n').count() + 1;
+            (text.chars().count(), lines, text.len())
+        })
+    });
+    let word_goal = (state.writing_goal > 0)
+        .then_some(editor)
+        .flatten()
+        .map(|e| (e.text().split_whitespace().count(), state.writing_goal));
+    // Zoom: scarto dalla dimensione predefinita del carattere.
+    let size = match &state.split {
+        Some(split) => split.zoom[split.active_panel],
+        None => state.settings.font_size(),
+    };
+    statusbar::Info {
+        read_only: editor.is_some_and(oxi_editor::Editor::is_read_only),
+        overwrite: editor.is_some_and(oxi_editor::Editor::insert_mode),
+        vim: editor.map_or("", oxi_editor::Editor::vim_label),
+        zoom: size - 11,
+        line_ending,
+        encoding: detection.map_or("UTF-8", |d| d.label).to_string(),
+        language: language.to_string(),
+        word_goal,
+        selection,
+        line: usize::try_from(line).unwrap_or(0) + 1,
+        column: usize::try_from(column).unwrap_or(0) + 1,
+    }
+}
+
+/// Durata dei messaggi a sinistra, come nella 2.x.
+const STATUS_TIMEOUT: Duration = Duration::from_secs(4);
+
 fn status_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
-    let (lines, bytes) = state
-        .active()
-        .and_then(|tab| state.doc_stats.get(&tab).copied())
-        .unwrap_or((0, 0));
-    let tab = state.active();
-    let (line, column) = tab
-        .and_then(|tab| state.documents.get(&tab))
-        .map(|editor| editor.cursor_position())
-        .unwrap_or((0, 0));
-    let encoding = tab
-        .and_then(|tab| state.detections.get(&tab))
-        .map(|detection| detection.label)
-        .unwrap_or("UTF-8");
-    let language = tab
-        .and_then(|tab| state.documents.get(&tab))
-        .map(|editor| highlight_mode_label(editor.highlight_mode()))
-        .unwrap_or("Plain");
-    let overwrite = tab
-        .and_then(|tab| state.documents.get(&tab))
-        .is_some_and(|editor| editor.insert_mode());
-    let mut details = format!(
-        "{lines} righe  ·  {bytes} byte  ·  {encoding}  ·  Ln {}, Col {}",
-        line + 1,
-        column + 1
-    );
-    if overwrite {
-        details.push_str("  ·  SOVRASCRIVI");
-    }
+    let message = if state.status_since.elapsed() < STATUS_TIMEOUT {
+        state.status.as_str()
+    } else {
+        ""
+    };
+    let mut bar = row![text(message).size(12)]
+        .spacing(6)
+        .align_y(iced::alignment::Vertical::Center)
+        .padding(Padding::from([4.0, 12.0]));
     if state.settings.git_blame_inline()
-        && let Some(info) = tab
+        && let Some(editor) = state.active_editor()
+        && let Some(info) = state
+            .active()
             .and_then(|tab| state.git_cache.get(&tab))
-            .and_then(|cache| cache.snapshot.blame_info.get(&line))
+            .and_then(|cache| cache.snapshot.blame_info.get(&editor.cursor_position().0))
+        && !info.author.is_empty()
     {
         let short_sha: String = info.sha.chars().take(7).collect();
         let date = chrono::DateTime::from_timestamp(info.time, 0)
             .map_or_else(String::new, |dt| dt.format("%Y-%m-%d").to_string());
-        if !info.author.is_empty() {
-            details.push_str(&format!("  ·  {} {short_sha} {date}", info.author));
+        bar = bar.push(
+            text(format!("{} {short_sha} {date}", info.author))
+                .size(12)
+                .color(c.text_dim),
+        );
+    }
+    bar = bar.push(Space::new().width(Length::Fill));
+    let separator = move || {
+        container(Space::new())
+            .width(Length::Fixed(1.0))
+            .height(Length::Fixed(14.0))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.border)),
+                ..Default::default()
+            })
+    };
+    let info = status_info(state);
+    for (index, field) in statusbar::fields(&info).into_iter().enumerate() {
+        if index > 0 {
+            bar = bar.push(separator());
         }
+        let mut label = text(field).size(12);
+        if index == statusbar::GOAL_FIELD
+            && let Some((words, goal)) = info.word_goal
+        {
+            let (r, g, b) = statusbar::goal_color(words, goal);
+            let tip = format!(
+                "{}% — {words} / {goal} parole",
+                statusbar::percent(words, goal)
+            );
+            label = label.color(Color::from_rgb8(r, g, b));
+            bar = bar.push(status_tooltip(state, label.into(), tip));
+            continue;
+        }
+        bar = bar.push(label);
     }
     if let Some(usage) = &state.usage {
-        details.push_str("  ·  ");
-        details.push_str(usage);
+        bar = bar.push(separator()).push(status_tooltip(
+            state,
+            text(usage.line()).size(12).into(),
+            usage.tooltip(),
+        ));
     }
-    container(
-        row![
-            text(&state.status).size(12),
-            Space::new().width(Length::Fill),
-            setting_button(language, Msg::CycleHighlight),
-            text(details).size(12),
-        ]
-        .spacing(8)
-        .padding(Padding::from([4.0, 12.0])),
+    container(bar)
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.bar)),
+            ..Default::default()
+        })
+        .into()
+}
+
+fn status_tooltip<'a>(state: &State, content: Element<'a, Msg>, tip: String) -> Element<'a, Msg> {
+    let c = chrome(state);
+    iced::widget::tooltip(
+        content,
+        menu_view::tooltip_box(&tip, c.panel, c.border, c.text),
+        iced::widget::tooltip::Position::Top,
     )
-    .width(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(Background::Color(c.bar)),
-        ..Default::default()
-    })
     .into()
 }
 

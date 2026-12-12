@@ -23,9 +23,10 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | G-05 barra LaTeX | ✅ | Pulsanti, ordine, icone e comportamento di upstream (`toolbars.rs`, `langbar.rs`, `bar_dialogs.rs`): sezione/dimensione con valore corrente, ambienti, label/ref/cite/bibliography con richiesta, dialogo immagine (+`graphicx`), «Tabella rapida» completa, righe/colonne ±, Compila/Esegui/Interrompi. Codice di tabella e immagine confrontato con i dialoghi veri (`tools/npq_dialog_oracle.py`, 15 casi) |
 | 2026-12-12 | G-06 barra Markdown | 🟡 | Tutti i pulsanti con le icone e il comportamento di upstream (titoli, liste, link Ctrl+Shift+K, immagine, griglia tabella, Mermaid + validazione, TOC, wikilink, backlink, allineamenti, export). **Aperto**: «Esporta come PDF» stampa il sorgente, non il Markdown impaginato (upstream sì) |
 | 2026-12-12 | G-08 menu contestuali | ✅ | Menu contestuali di editor e schede resi come i menu (stesso componente, mouse e frecce); «Converti in tabella» (Markdown/LaTeX, con o senza intestazione: 11 casi confrontati con upstream), «Lingua dizionario», «Chiedi all'AI» (7 voci), «Cerca su…» (6 motori), texdoc/CTAN e «Vai alla definizione», wikilink, LanguageTool. Differenze dichiarate: Wikipedia e le risposte AI escono in una finestra di testo e non in un pannello web (vedi P-*); in coda restano le voci di OxiPad «Segna con colore» e «Rimuovi tutti i mark». Test in `context_menu.rs` e `visual_tests.rs` |
+| 2026-12-12 | G-09 barra di stato | ✅ | Stessi campi, ordine, testi e separatori (`statusbar.rs`), RAM/CPU di processo e sistema con suggerimento, messaggi che spariscono dopo 4 s; in più l'autore della riga (git blame), se attivo. Test `statusbar::tests`, `status_bar_shows_the_upstream_fields` |
 | 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test: `oxi-desktop` 212 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+Test: `oxi-desktop` 217 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
 
 Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 
@@ -164,7 +165,7 @@ Ordine già uguale. Restano: icone da tema (G-01), icone nella finestra «Person
 Aspetto da menu (non pulsanti incorniciati), sottomenu: «Chiedi all'AI» (7 voci), «Cerca su…» (Wikipedia, Google, StackOverflow, Reddit, DuckDuckGo, GitHub), texdoc/CTAN sui comandi LaTeX. Stesso componente dei menu principali.
 
 ### G-09 Barra di stato
-Upstream: `INS | LF | UTF-8 | lexer | Riga 1, Col 1 | RAM usata/totale | CPU x/y`, ogni campo cliccabile. OxiPad: «Ready» in inglese, niente INS né LF; il clic sul linguaggio **scorre** i linguaggi (`Msg::CycleHighlight`) invece di aprire una scelta.
+Upstream: messaggio a sinistra (4 s), poi `sola lettura | INS | vim | zoom | LF | UTF-8 | lexer | obiettivo | selezione | Riga 1, Col 1 | RAM app / usata / totale | CPU app / sistema`. OxiPad aveva «Ready» in inglese, niente INS né LF, e il clic sul linguaggio scorreva i linguaggi. (Correzione: in upstream i campi **non** sono cliccabili, contrariamente a quanto scritto nella prima stesura.)
 
 ### G-10 Disposizione dei pannelli
 Upstream parte con i dock chiusi e separati. OxiPad parte con una colonna a 7 schede su 3 righe. Serve un sistema a dock (`pane_grid` di iced): posizione, visibilità e dimensione per pannello, persistite.
