@@ -50,6 +50,7 @@ use settings::AppSettings;
 mod bar_dialogs;
 mod completion;
 mod completion_data;
+mod context_menu;
 mod css_colors;
 mod function_presets;
 mod gitview;
@@ -64,6 +65,7 @@ mod menu_view;
 mod paths;
 mod profiles_panel;
 mod settings;
+mod tabular_text;
 mod textops;
 mod themes;
 mod tools;
@@ -641,8 +643,6 @@ enum Msg {
     Bar(bar_dialogs::BarMsg),
     ExportFinished(String),
     GeneratePdfPicked(Option<PathBuf>),
-    ContextMenuRun(Action),
-    ContextMenuClose,
     TabContextMenu(TabId),
     TabContextRun(Action, TabId),
     ColorInput(String),
@@ -877,8 +877,6 @@ enum Msg {
     ResetPanelSize(ResizeKind),
     SpellAddWord(String),
     SpellIgnoreWord(String),
-    /// Salto semantico LaTeX alla definizione di label/citazione al cursore.
-    SemanticJump,
     /// Apre il wikilink Markdown indicato (relativo al documento).
     OpenWikilink(String),
     OpenExternalUrl(String),
@@ -1229,13 +1227,8 @@ struct ProfilesUi {
     message: String,
 }
 
-/// Menu contestuale dell'editor: pannello sorgente (`None` =
-/// editor principale) e posizione rispetto al canvas.
-struct EditorContextMenu {
-    panel: Option<usize>,
-    x: f32,
-    y: f32,
-}
+/// Menu contestuale dell'editor aperto (le voci sono in `popup`).
+struct EditorContextMenu;
 
 /// Stato del selettore colore (traduttore upstream).
 struct ColorPickerState {
@@ -2249,8 +2242,6 @@ struct State {
     terminal_dir: Option<PathBuf>,
     context_menu: Option<EditorContextMenu>,
     tab_context: Option<TabId>,
-    /// Puntatore al momento del clic destro sulla scheda.
-    tab_context_at: (f32, f32),
     color_picker: Option<ColorPickerState>,
     number_converter: Option<NumberConverterState>,
     lorem: Option<LoremState>,
@@ -3240,7 +3231,6 @@ impl State {
             terminal_dir: None,
             context_menu: None,
             tab_context: None,
-            tab_context_at: (0.0, 0.0),
             color_picker: None,
             number_converter: None,
             lorem: None,
@@ -6416,6 +6406,8 @@ impl State {
             self.set_editor_keyboard(true);
         }
         self.popup = None;
+        self.context_menu = None;
+        self.tab_context = None;
         self.bar_hover = None;
         self.open_top = None;
         self.open_path.clear();
@@ -6953,7 +6945,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.open_path = path;
         }
         Msg::HoverItem { path, has_sub } => {
-            if state.open_top.is_some() {
+            if state.open_top.is_some() || state.popup.is_some() {
                 let column_depth = path.len().saturating_sub(1);
                 state.open_path = if has_sub {
                     path.clone()
@@ -7768,11 +7760,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.sync_cursor_from(panel);
             return task;
         }
-        Msg::ContextMenuRun(action) => {
-            state.context_menu = None;
-            state.set_editor_keyboard(true);
-            return run_action(state, action);
-        }
         Msg::SpellReplace(start, end, replacement) => {
             state.context_menu = None;
             state.set_editor_keyboard(true);
@@ -7819,11 +7806,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.update_editor_diagnostics();
             state.status = format!("«{word}» ignorata nella sessione");
         }
-        Msg::SemanticJump => {
-            state.context_menu = None;
-            state.set_editor_keyboard(true);
-            semantic_jump(state);
-        }
         Msg::OpenWikilink(target) => {
             state.context_menu = None;
             state.set_editor_keyboard(true);
@@ -7834,15 +7816,20 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(true);
             state.status = open_url(&url);
         }
-        Msg::ContextMenuClose => {
-            state.context_menu = None;
-            state.tab_context = None;
-            state.set_editor_keyboard(true);
-        }
         Msg::TabContextMenu(tab) => {
+            let path = state
+                .model
+                .snapshot()
+                .tabs
+                .iter()
+                .find(|entry| entry.id == tab)
+                .and_then(|entry| entry.path.clone());
+            let pinned = path
+                .as_ref()
+                .is_some_and(|path| state.settings.pinned_paths().contains(path));
+            let items = context_menu::tab_items(tab, path.is_some(), pinned);
+            open_context_popup(state, items);
             state.tab_context = Some(tab);
-            state.tab_context_at = state.pointer_pos;
-            state.set_editor_keyboard(false);
         }
         Msg::TabContextRun(action, tab) => {
             state.tab_context = None;
@@ -8131,7 +8118,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         return Task::none();
                     }
                 }
-                if state.open_top.is_some()
+                if (state.open_top.is_some() || state.popup.is_some())
                     && let Some(task) = menu_view::menu_key(state, &key)
                 {
                     return task;
@@ -8194,14 +8181,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 if state.popup_menu.is_some() && matches!(key, keyboard::Key::Named(Named::Escape))
                 {
                     state.popup_menu = None;
-                    state.set_editor_keyboard(true);
-                    return Task::none();
-                }
-                if (state.context_menu.is_some() || state.tab_context.is_some())
-                    && matches!(key, keyboard::Key::Named(Named::Escape))
-                {
-                    state.context_menu = None;
-                    state.tab_context = None;
                     state.set_editor_keyboard(true);
                     return Task::none();
                 }
@@ -12639,10 +12618,7 @@ fn apply_lsp_edits(state: &mut State, path: &Path, edits: &[oxi_lsp::TextEdit]) 
     fs::write(path, updated).is_ok()
 }
 
-/// Parola (range byte, testo) attorno al cursore; solo lettere/underscore.
-fn word_at_cursor(editor: &oxi_editor::Editor) -> Option<(usize, usize, String)> {
-    let text = editor.text();
-    let at = editor.cursor().0 as usize;
+fn word_at(text: &str, at: usize) -> Option<(usize, usize, String)> {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let start = text[..at.min(text.len())]
         .char_indices()
@@ -12739,43 +12715,8 @@ fn wikilink_at_cursor(editor: &oxi_editor::Editor) -> Option<String> {
     (!target.is_empty()).then(|| target.to_string())
 }
 
-/// Chiave LaTeX al cursore dentro `\cmd{...}`: `(chiave, è_citazione)`.
-fn latex_key_at_cursor(editor: &oxi_editor::Editor) -> Option<(String, bool)> {
-    let text = editor.text();
-    let at = editor.cursor().0 as usize;
-    let upto = &text[..at.min(text.len())];
-    let open = upto.rfind('{')?;
-    let after = &text[at.min(text.len())..];
-    let close_rel = after.find('}')?;
-    let key = text[open + 1..at + close_rel].trim().to_string();
-    if key.is_empty() || key.contains('\n') {
-        return None;
-    }
-    // Comando prima della graffa (lettere e `*`).
-    let before = &upto[..open];
-    let cmd_start = before
-        .char_indices()
-        .rev()
-        .find(|&(_, c)| !(c.is_alphabetic() || c == '*'))
-        .map_or(0, |(i, c)| i + c.len_utf8());
-    let cmd = before[cmd_start..].trim_start_matches('\\');
-    let is_cite = cmd.starts_with("cite");
-    let is_ref = matches!(
-        cmd,
-        "ref" | "eqref" | "pageref" | "autoref" | "cref" | "Cref"
-    );
-    (is_cite || is_ref).then_some((key, is_cite))
-}
-
 /// Salto semantico: `\ref{key}` → `\label{key}`; `\cite{key}` → voce `.bib`.
-fn semantic_jump(state: &mut State) {
-    let Some(editor) = state.active_editor() else {
-        return;
-    };
-    let Some((key, is_cite)) = latex_key_at_cursor(editor) else {
-        state.status = "Nessun riferimento \\ref/\\cite al cursore".to_string();
-        return;
-    };
+fn semantic_jump_to(state: &mut State, key: &str, is_cite: bool) {
     let Some((path, text, files)) = state.active_latex_sources() else {
         state.status = "Nessun progetto LaTeX attivo".to_string();
         return;
@@ -13777,6 +13718,7 @@ fn open_editor_context_menu(state: &mut State, panel: Option<usize>, x: f32, y: 
         Some(panel) => state.split_panel_tab(panel),
         None => state.active(),
     };
+    let mut clicked = None;
     if let Some(tab) = tab
         && let Some(editor) = state.documents.get_mut(&tab)
     {
@@ -13790,9 +13732,65 @@ fn open_editor_context_menu(state: &mut State, panel: Option<usize>, x: f32, y: 
         if offset.0 < start || offset.0 > end {
             editor.set_selection(Selection::caret(offset));
         }
+        clicked = Some(offset.0 as usize);
     }
-    state.context_menu = Some(EditorContextMenu { panel, x, y });
+    let items = context_menu::items(&editor_context_info(state, clicked));
+    open_context_popup(state, items);
+    state.context_menu = Some(EditorContextMenu);
+}
+
+/// Un menu contestuale è un menu a comparsa nel punto del clic.
+fn open_context_popup(state: &mut State, items: Vec<menu::Entry>) {
+    state.close_menus();
+    let (x, y) = state.pointer_pos;
+    state.popup = Some(Popup { items, x, y });
+    state.menu_generation = state.menu_generation.wrapping_add(1);
     state.set_editor_keyboard(false);
+}
+
+fn editor_context_info(state: &State, clicked: Option<usize>) -> context_menu::Info {
+    let Some(editor) = state.active_editor() else {
+        return context_menu::Info::default();
+    };
+    let text = editor.text();
+    let at = clicked
+        .unwrap_or_else(|| editor.cursor().0 as usize)
+        .min(text.len());
+    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let word = word_at(text, at);
+    let mode = editor.highlight_mode();
+    let spell_language = state
+        .settings
+        .spell_check()
+        .then(|| state.settings.dictionary_language());
+    // Suggerimenti solo per le parole sottolineate come errate.
+    let misspelled = spell_language.as_ref().and_then(|code| {
+        let (start, end, word) = word.clone()?;
+        state
+            .spell_words
+            .iter()
+            .any(|w| w.eq_ignore_ascii_case(&word))
+            .then(|| {
+                let suggestions = spell_suggestions(&word, code);
+                (start, end, word, suggestions)
+            })
+    });
+    context_menu::Info {
+        selection: editor.selected_text().to_string(),
+        read_only: editor.is_read_only(),
+        word: word.map(|(_, _, w)| w).unwrap_or_default(),
+        spell_language,
+        misspelled,
+        line: text[line_start..line_end].to_string(),
+        column: at - line_start,
+        latex: mode == HighlightMode::Latex,
+        markdown: mode == HighlightMode::Markdown,
+        wikilink: (mode == HighlightMode::Markdown)
+            .then(|| wikilink_at_cursor(editor))
+            .flatten(),
+        language_tool: languagetool_entries_at(&state.plugin_output, text, at),
+    }
 }
 
 fn open_containing_folder(path: &Path) -> String {
@@ -14648,10 +14646,6 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
     if state.popup_menu.is_some() {
         root = root.push(popup_overlay(state));
-    }
-    // Alla radice: dentro la barra schede veniva tagliato a 34 px.
-    if let Some(tab) = state.tab_context {
-        root = root.push(tab_context_overlay(state, tab));
     }
     if state.bar_dialog.is_some() {
         root = root.push(bar_dialogs::overlay(state));
@@ -17440,10 +17434,7 @@ fn panel_editor_view(state: &State, panel: usize) -> Element<'_, Msg> {
             ..Default::default()
         })
         .into();
-    match &state.context_menu {
-        Some(cm) if cm.panel == Some(panel) => stack![base, editor_context_overlay(state)].into(),
-        _ => base,
-    }
+    base
 }
 
 /// Editor con striscia dei tab e scrollbar propri, per la vista divisa.
@@ -20442,6 +20433,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             return operation::focus(PROMPT_INPUT);
         }
         Action::GotoMatch => goto_matching(state),
+        Action::Context(cmd) => return context_menu::run(state, cmd),
         Action::TogglePlainTextMode => {
             let path = active_path(state);
             if let Some(tab) = state.active()
@@ -24658,319 +24650,6 @@ fn popup_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
-fn editor_context_overlay(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
-    let dark = state.settings.is_dark();
-    let Some(cm) = &state.context_menu else {
-        return Space::new().into();
-    };
-    let item = |label: &'static str, action: Action| {
-        settings_button(c, label, Msg::ContextMenuRun(action))
-    };
-    let item_dyn = |label: String, message: Msg| dynamic_button(c, &label, message);
-    let item_off = |label: &'static str| {
-        container(text(label).size(13).color(c.text_dim))
-            .padding(Padding::from([7.0, 16.0]))
-            .width(Length::Fill)
-            .into()
-    };
-    let item_off_short = |label: &str| {
-        container(text(label.to_string()).size(13).color(c.text_dim))
-            .padding(Padding::from([7.0, 16.0]))
-            .width(Length::Fill)
-            .into()
-    };
-    let editor = state.active_editor();
-    let has_selection = editor.is_some_and(|e| !e.selection().is_empty());
-    let read_only = editor.is_some_and(|e| e.is_read_only());
-    let spell_on = state.settings.spell_check();
-    let word = editor.and_then(word_at_cursor).filter(|(_, _, w)| {
-        w.chars().count() >= 3 && !w.chars().all(|c| !c.is_alphabetic() || c.is_uppercase())
-    });
-    let is_markdown = editor.is_some_and(|e| e.highlight_mode() == HighlightMode::Markdown);
-    let is_latex = editor.is_some_and(|e| e.highlight_mode() == HighlightMode::Latex);
-    let wikilink = if is_markdown {
-        editor.and_then(wikilink_at_cursor)
-    } else {
-        None
-    };
-    let latex_key = if is_latex {
-        editor.and_then(latex_key_at_cursor)
-    } else {
-        None
-    };
-    let selection_text = editor
-        .map(|e| e.selected_text().to_string())
-        .unwrap_or_default();
-    let tabular = {
-        let lines: Vec<&str> = selection_text.lines().filter(|l| !l.is_empty()).collect();
-        lines.len() >= 2
-            && (selection_text.contains('\t')
-                || lines.iter().all(|l| l.contains(',') || l.contains(';')))
-    };
-    let mut items: Vec<Element<'_, Msg>> = Vec::new();
-    if has_selection && !read_only {
-        items.push(item("Taglia", Action::Cut));
-    } else {
-        items.push(item_off("Taglia"));
-    }
-    if has_selection {
-        items.push(item("Copia", Action::Copy));
-    } else {
-        items.push(item_off("Copia"));
-    }
-    items.push(item("Incolla", Action::Paste));
-    items.push(settings_divider(c));
-    items.push(item("Seleziona tutto", Action::SelectAll));
-    if spell_on {
-        items.push(settings_divider(c));
-        let current = state.settings.dictionary_language();
-        for (code, label) in [
-            ("it", "Italiano"),
-            ("en", "English"),
-            ("de", "Deutsch"),
-            ("fr", "Français"),
-            ("es", "Español"),
-            ("pl", "Polski"),
-        ] {
-            let mark = if current == code { "✓ " } else { "  " };
-            items.push(item_dyn(
-                format!("Dizionario: {mark}{label}"),
-                Msg::ContextMenuRun(Action::SetDictionary(code)),
-            ));
-        }
-        if let Some((start, end, ref word_text)) = word {
-            let code = state.settings.dictionary_language();
-            for suggestion in spell_suggestions(word_text, &code) {
-                items.push(item_dyn(
-                    suggestion.clone(),
-                    Msg::SpellReplace(start, end, suggestion),
-                ));
-            }
-            items.push(item_dyn(
-                format!("Aggiungi «{word_text}» al dizionario"),
-                Msg::SpellAddWord(word_text.clone()),
-            ));
-            items.push(item_dyn(
-                format!("Ignora «{word_text}»"),
-                Msg::SpellIgnoreWord(word_text.clone()),
-            ));
-        }
-    }
-    if let Some(editor_ref) = editor {
-        let caret = editor_ref.cursor().0 as usize;
-        let lt = languagetool_entries_at(&state.plugin_output, editor_ref.text(), caret);
-        if !lt.is_empty() {
-            items.push(settings_divider(c));
-            for (start, end, message, suggestions) in &lt {
-                items.push(item_off_short(&format!("LanguageTool: {message}")));
-                items.push(item_dyn(
-                    "Seleziona nel documento".to_string(),
-                    Msg::SpellSelect(*start, *end),
-                ));
-                for suggestion in suggestions {
-                    items.push(item_dyn(
-                        format!("Sostituisci con: {suggestion}"),
-                        Msg::SpellReplace(*start, *end, suggestion.clone()),
-                    ));
-                }
-            }
-        }
-    }
-    if tabular {
-        items.push(settings_divider(c));
-        items.push(item(
-            "Converti in tabella Markdown",
-            Action::ConvertTableMarkdown,
-        ));
-        items.push(item(
-            "Converti in tabella LaTeX tabularx",
-            Action::ConvertTableLatex,
-        ));
-    }
-    items.push(settings_divider(c));
-    items.push(item("Vai al corrispondente", Action::GotoMatch));
-    if let Some(target) = wikilink {
-        items.push(item_dyn(
-            format!("Apri wikilink «{target}»"),
-            Msg::OpenWikilink(target),
-        ));
-    }
-    if latex_key.is_some() {
-        items.push(item_dyn(
-            "Vai alla definizione".to_string(),
-            Msg::SemanticJump,
-        ));
-    }
-    if let Some((_, _, word_text)) = &word {
-        items.push(settings_divider(c));
-        items.push(item_dyn(
-            format!("texdoc: {word_text}"),
-            Msg::OpenExternalUrl(format!("https://texdoc.org/serve/{word_text}/0")),
-        ));
-        items.push(item_dyn(
-            format!("CTAN: {word_text}"),
-            Msg::OpenExternalUrl(format!(
-                "https://ctan.org/search?phrase={}",
-                word_text.replace(' ', "%20")
-            )),
-        ));
-    }
-    items.push(settings_divider(c));
-    items.push(item_dyn(
-        "Chiedi all'AI".to_string(),
-        Msg::ContextMenuRun(Action::Plugin("oxipad.ai".to_string(), "chat".to_string())),
-    ));
-    items.push(item_dyn(
-        "Cerca su Wikipedia".to_string(),
-        Msg::ContextMenuRun(Action::Plugin(
-            "oxipad.websearch".to_string(),
-            "wikipedia".to_string(),
-        )),
-    ));
-    items.push(item_dyn(
-        "Cerca sul web (DuckDuckGo)".to_string(),
-        Msg::ContextMenuRun(Action::Plugin(
-            "oxipad.websearch".to_string(),
-            "duckduckgo".to_string(),
-        )),
-    ));
-    items.push(settings_divider(c));
-    for color in 1..=5u8 {
-        let label: &'static str = match color {
-            1 => "Segna con colore 1",
-            2 => "Segna con colore 2",
-            3 => "Segna con colore 3",
-            4 => "Segna con colore 4",
-            _ => "Segna con colore 5",
-        };
-        items.push(item(label, Action::MarkWithColor(color)));
-    }
-    items.push(item("Rimuovi tutti i mark", Action::ClearMarks));
-    let count = items.len();
-    let mut list = column![].spacing(4);
-    for entry in items {
-        list = list.push(entry);
-    }
-    let panel_content: Element<'_, Msg> = if count > 14 {
-        scrollable(list).height(Length::Fixed(480.0)).into()
-    } else {
-        list.into()
-    };
-    let panel = container(panel_content)
-        .width(Length::Fixed(290.0))
-        .padding(Padding::from(10))
-        .style(move |_| overlay_style(c, dark));
-    mouse_area(
-        container(
-            column![
-                Space::new().height(Length::Fixed(cm.y.max(0.0))),
-                row![
-                    Space::new().width(Length::Fixed(cm.x.max(0.0))),
-                    mouse_area(panel).on_press(Msg::PanelPress)
-                ],
-            ]
-            .width(Length::Fill)
-            .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill),
-    )
-    .on_press(Msg::ContextMenuClose)
-    .into()
-}
-
-/// Menu contestuale di una scheda: apri cartella, pin nei recenti,
-/// chiusura e ricarica del documento.
-/// Ingombro del menu contestuale della scheda, per tenerlo in finestra.
-const TAB_CONTEXT_SIZE: (f32, f32) = (240.0, 420.0);
-
-fn tab_context_overlay(state: &State, tab: TabId) -> Element<'_, Msg> {
-    let c = chrome(state);
-    let dark = state.settings.is_dark();
-    let path = state
-        .model
-        .snapshot()
-        .tabs
-        .iter()
-        .find(|entry| entry.id == tab)
-        .and_then(|entry| entry.path.clone());
-    let pinned = path
-        .as_ref()
-        .is_some_and(|path| state.settings.pinned_paths().contains(path));
-    let item = |label: &'static str, action: Action| {
-        settings_button(c, label, Msg::TabContextRun(action, tab))
-    };
-    let item_off = |label: &'static str| {
-        container(text(label).size(13).color(c.text_dim))
-            .padding(Padding::from([7.0, 16.0]))
-            .width(Length::Fill)
-            .into()
-    };
-    let has_path = path.is_some();
-    let mut rows: Vec<Element<'_, Msg>> = vec![
-        item("Chiudi", Action::Close),
-        item("Chiudi gli altri", Action::CloseOthers),
-        item("Chiudi tutti", Action::CloseAll),
-        settings_divider(c),
-    ];
-    if has_path {
-        rows.push(item("Copia percorso del file", Action::CopyPath));
-        rows.push(item(
-            "Apri cartella contenente",
-            Action::OpenContainingFolder,
-        ));
-        rows.push(item("Apri terminale qui", Action::ToolsOpenTerminal));
-    } else {
-        rows.push(item_off("Copia percorso del file"));
-        rows.push(item_off("Apri cartella contenente"));
-        rows.push(item_off("Apri terminale qui"));
-    }
-    rows.push(settings_divider(c));
-    rows.push(item("Clona documento", Action::CloneDocument));
-    if pinned {
-        rows.push(item("Rimuovi dai fissati", Action::PinRecentToggle));
-    } else {
-        rows.push(item("Fissa nei recenti", Action::PinRecentToggle));
-    }
-    let mut list = column![].spacing(4);
-    for entry in rows {
-        list = list.push(entry);
-    }
-    let panel = container(list)
-        .width(Length::Fixed(240.0))
-        .padding(Padding::from(10))
-        .style(move |_| overlay_style(c, dark));
-    // Dove si è cliccato, restando dentro la finestra.
-    let x = state
-        .tab_context_at
-        .0
-        .min(state.window_size.0 - TAB_CONTEXT_SIZE.0)
-        .max(0.0);
-    let y = state
-        .tab_context_at
-        .1
-        .min(state.window_size.1 - TAB_CONTEXT_SIZE.1)
-        .max(0.0);
-    mouse_area(
-        container(
-            column![
-                Space::new().height(Length::Fixed(y)),
-                row![
-                    Space::new().width(Length::Fixed(x)),
-                    mouse_area(panel).on_press(Msg::PanelPress)
-                ],
-            ]
-            .width(Length::Fill)
-            .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill),
-    )
-    .on_press(Msg::ContextMenuClose)
-    .into()
-}
-
 fn settings_overlay(state: &State) -> Element<'_, Msg> {
     let settings = &state.settings;
     let c = chrome(state);
@@ -27547,10 +27226,7 @@ fn editor_view(state: &State) -> Element<'_, Msg> {
             ..Default::default()
         })
         .into();
-    match &state.context_menu {
-        Some(cm) if cm.panel.is_none() => stack![base, editor_context_overlay(state)].into(),
-        _ => base,
-    }
+    base
 }
 
 fn status_view(state: &State) -> Element<'_, Msg> {

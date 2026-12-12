@@ -1,0 +1,91 @@
+[
+ {
+  "text": "nome\tetà\nAda\t36\nAlan\t41",
+  "results": {
+   "md_header": "| nome | età |\n|------|-----|\n| Ada  | 36  |\n| Alan | 41  |",
+   "tex_header": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XX}\n\\toprule\n\\textbf{nome} & \\textbf{età} \\\\\n\\midrule\nAda & 36 \\\\\nAlan & 41 \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}",
+   "md_data": "| 1    | 2   |\n|------|-----|\n| nome | età |\n| Ada  | 36  |\n| Alan | 41  |",
+   "tex_data": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XX}\n\\toprule\n\\textbf{1} & \\textbf{2} \\\\\n\\midrule\nnome & età \\\\\nAda & 36 \\\\\nAlan & 41 \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}"
+  }
+ },
+ {
+  "text": "a,b,c\n1,2,3\n4,5,6",
+  "results": {
+   "md_header": "| a   | b   | c   |\n|-----|-----|-----|\n| 1   | 2   | 3   |\n| 4   | 5   | 6   |",
+   "tex_header": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XXX}\n\\toprule\n\\textbf{a} & \\textbf{b} & \\textbf{c} \\\\\n\\midrule\n1 & 2 & 3 \\\\\n4 & 5 & 6 \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}",
+   "md_data": "| 1   | 2   | 3   |\n|-----|-----|-----|\n| a   | b   | c   |\n| 1   | 2   | 3   |\n| 4   | 5   | 6   |",
+   "tex_data": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XXX}\n\\toprule\n\\textbf{1} & \\textbf{2} & \\textbf{3} \\\\\n\\midrule\na & b & c \\\\\n1 & 2 & 3 \\\\\n4 & 5 & 6 \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}"
+  }
+ },
+ {
+  "text": "a;b\n1;2",
+  "results": {
+   "md_header": "| a   | b   |\n|-----|-----|\n| 1   | 2   |",
+   "tex_header": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XX}\n\\toprule\n\\textbf{a} & \\textbf{b} \\\\\n\\midrule\n1 & 2 \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}",
+   "md_data": "| 1   | 2   |\n|-----|-----|\n| a   | b   |\n| 1   | 2   |",
+   "tex_data": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XX}\n\\toprule\n\\textbf{1} & \\textbf{2} \\\\\n\\midrule\na & b \\\\\n1 & 2 \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}"
+  }
+ },
+ {
+  "text": "| x | y |\n|---|---|\n| 1 | 2 |",
+  "results": {
+   "md_header": "| x   | y   |\n|-----|-----|\n| 1   | 2   |",
+   "tex_header": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XX}\n\\toprule\n\\textbf{x} & \\textbf{y} \\\\\n\\midrule\n1 & 2 \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}",
+   "md_data": "| 1   | 2   |\n|-----|-----|\n| x   | y   |\n| 1   | 2   |",
+   "tex_data": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XX}\n\\toprule\n\\textbf{1} & \\textbf{2} \\\\\n\\midrule\nx & y \\\\\n1 & 2 \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}"
+  }
+ },
+ {
+  "text": "uno  due  tre\nalfa  beta  gamma",
+  "results": {
+   "md_header": "| uno  | due  | tre   |\n|------|------|-------|\n| alfa | beta | gamma |",
+   "tex_header": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XXX}\n\\toprule\n\\textbf{uno} & \\textbf{due} & \\textbf{tre} \\\\\n\\midrule\nalfa & beta & gamma \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}",
+   "md_data": "| 1    | 2    | 3     |\n|------|------|-------|\n| uno  | due  | tre   |\n| alfa | beta | gamma |",
+   "tex_data": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XXX}\n\\toprule\n\\textbf{1} & \\textbf{2} & \\textbf{3} \\\\\n\\midrule\nuno & due & tre \\\\\nalfa & beta & gamma \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}"
+  }
+ },
+ {
+  "text": "k\t\tv\nlungo nome\t5",
+  "results": {
+   "md_header": "| k          | v   |\n|------------|-----|\n| lungo nome | 5   |",
+   "tex_header": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XX}\n\\toprule\n\\textbf{k} & \\textbf{v} \\\\\n\\midrule\nlungo nome & 5 \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}",
+   "md_data": "| 1          | 2   |\n|------------|-----|\n| k          | v   |\n| lungo nome | 5   |",
+   "tex_data": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XX}\n\\toprule\n\\textbf{1} & \\textbf{2} \\\\\n\\midrule\nk & v \\\\\nlungo nome & 5 \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}"
+  }
+ },
+ {
+  "text": "a|b\n1|2\nnota senza separatore",
+  "results": {
+   "md_header": "| a                     | b   |\n|-----------------------|-----|\n| 1                     | 2   |\n| nota senza separatore |     |",
+   "tex_header": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XX}\n\\toprule\n\\textbf{a} & \\textbf{b} \\\\\n\\midrule\n1 & 2 \\\\\nnota senza separatore &  \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}",
+   "md_data": "| 1                     | 2   |\n|-----------------------|-----|\n| a                     | b   |\n| 1                     | 2   |\n| nota senza separatore |     |",
+   "tex_data": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XX}\n\\toprule\n\\textbf{1} & \\textbf{2} \\\\\n\\midrule\na & b \\\\\n1 & 2 \\\\\nnota senza separatore &  \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}"
+  }
+ },
+ {
+  "text": "100%,a_b,#1\n{x},$y,~z^",
+  "results": {
+   "md_header": "| 100% | a_b | #1  |\n|------|-----|-----|\n| {x}  | $y  | ~z^ |",
+   "tex_header": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XXX}\n\\toprule\n\\textbf{100\\%} & \\textbf{a\\_b} & \\textbf{\\#1} \\\\\n\\midrule\n\\{x\\} & \\$y & \\textasciitilde{}z\\textasciicircum{} \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}",
+   "md_data": "| 1    | 2   | 3   |\n|------|-----|-----|\n| 100% | a_b | #1  |\n| {x}  | $y  | ~z^ |",
+   "tex_data": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XXX}\n\\toprule\n\\textbf{1} & \\textbf{2} & \\textbf{3} \\\\\n\\midrule\n100\\% & a\\_b & \\#1 \\\\\n\\{x\\} & \\$y & \\textasciitilde{}z\\textasciicircum{} \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}"
+  }
+ },
+ {
+  "text": "solo testo\nsenza tabella",
+  "results": {}
+ },
+ {
+  "text": "una riga, sola",
+  "results": {}
+ },
+ {
+  "text": "h1\th2\n\n1\t2\n3",
+  "results": {
+   "md_header": "| h1  | h2  |\n|-----|-----|\n| 1   | 2   |\n| 3   |     |",
+   "tex_header": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XX}\n\\toprule\n\\textbf{h1} & \\textbf{h2} \\\\\n\\midrule\n1 & 2 \\\\\n3 &  \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}",
+   "md_data": "| 1   | 2   |\n|-----|-----|\n| h1  | h2  |\n| 1   | 2   |\n| 3   |     |",
+   "tex_data": "% Richiede: \\usepackage{tabularx,booktabs}\n\\begin{table}[htbp]\n\\centering\n\\begin{tabularx}{\\textwidth}{XX}\n\\toprule\n\\textbf{1} & \\textbf{2} \\\\\n\\midrule\nh1 & h2 \\\\\n1 & 2 \\\\\n3 &  \\\\\n\\bottomrule\n\\end{tabularx}\n\\caption{}\n\\label{tab:}\n\\end{table}"
+  }
+ }
+]

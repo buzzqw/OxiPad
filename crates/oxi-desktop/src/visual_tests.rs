@@ -373,3 +373,90 @@ fn markdown_bar_dialogs_write_into_the_document() {
     send(&mut state, BarMsg::Cancel);
     assert!(state.bar_dialog.is_none());
 }
+
+/// Il menu contestuale è un menu vero (stessa resa dei menu della barra) e
+/// il sottomenu «Converti in tabella» agisce sulla selezione.
+#[test]
+fn editor_context_menu_is_a_menu_and_converts_tables() {
+    isolate_network();
+    let env = Env::new("vista-contesto");
+    let (mut state, _) = fresh(&env, 1, Doc::Md);
+    replace_all(&mut state, "a,b\n1,2", 0);
+    let _ = run_action(&mut state, Action::SelectAll);
+    let _ = update(
+        &mut state,
+        Msg::Editor(EditorMsg::ContextMenu { x: 20.0, y: 8.0 }),
+    );
+    for label in [
+        "Converti in tabella",
+        "Taglia",
+        "Seleziona tutto",
+        "Chiedi all'AI",
+        "Cerca su… \"a,b 1,2\"",
+    ] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+    let convert = context_menu::Cmd::Convert {
+        header: true,
+        latex: false,
+    };
+    let _ = update(&mut state, Msg::Activate(Action::Context(convert)));
+    assert_eq!(
+        state.active_editor().unwrap().text(),
+        "| a   | b   |\n|-----|-----|\n| 1   | 2   |"
+    );
+    assert!(state.popup.is_none() && state.context_menu.is_none());
+}
+
+/// Passando col mouse su una voce con sottomenu, anche nei menu contestuali
+/// il sottomenu si apre.
+#[test]
+fn context_submenus_open_on_hover() {
+    isolate_network();
+    let env = Env::new("vista-sottomenu");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    let _ = update(
+        &mut state,
+        Msg::Editor(EditorMsg::ContextMenu { x: 20.0, y: 8.0 }),
+    );
+    let index = state
+        .popup
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .position(
+            |entry| matches!(entry, menu::Entry::Sub { label, .. } if label == "Chiedi all'AI"),
+        )
+        .unwrap();
+    assert!(visible(&state, "Spiega").is_none());
+    let _ = update(
+        &mut state,
+        Msg::HoverItem {
+            path: vec![index],
+            has_sub: true,
+        },
+    );
+    assert!(visible(&state, "Spiega").is_some(), "sottomenu chiuso");
+}
+
+/// I menu contestuali si usano anche da tastiera, come quelli di Qt.
+#[test]
+fn context_menu_answers_to_the_keyboard() {
+    isolate_network();
+    let env = Env::new("vista-contesto-tasti");
+    let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
+    let _ = update(
+        &mut state,
+        Msg::Editor(EditorMsg::ContextMenu { x: 20.0, y: 8.0 }),
+    );
+    ensure_key(&mut state, &mut rt, keyboard::key::Named::ArrowDown);
+    // La prima voce attiva: «Taglia» e «Copia» sono spente senza selezione.
+    let hovered = state.menu_hover.clone().expect("nessuna voce scelta");
+    assert!(matches!(
+        &state.popup.as_ref().unwrap().items[hovered[0]],
+        menu::Entry::Item { label, .. } if label == "Incolla"
+    ));
+    ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);
+    assert!(state.popup.is_none() && state.context_menu.is_none());
+}

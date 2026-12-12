@@ -695,8 +695,17 @@ fn menu_scroll_task(
 /// Navigazione a menu aperto. `None` se il tasto non riguarda il menu.
 pub(crate) fn menu_key(state: &mut State, key: &keyboard::Key) -> Option<Task<Msg>> {
     let menus = state.menus();
-    let top = state.open_top?;
-    let menu = menus.get(top)?;
+    // Menu a comparsa (contestuale o di una barra): stessa tastiera, senza
+    // menu vicini a cui passare.
+    let popup_menu = state.popup.as_ref().map(|popup| menu::Menu {
+        title: String::new(),
+        items: popup.items.clone(),
+    });
+    let top = state.open_top.unwrap_or(0);
+    let menu = match &popup_menu {
+        Some(menu) => menu,
+        None => menus.get(state.open_top?)?,
+    };
     let hover = state.menu_hover.clone().unwrap_or_default();
     let level: Vec<usize> = if hover.is_empty() {
         state.open_path.clone()
@@ -734,6 +743,9 @@ pub(crate) fn menu_key(state: &mut State, key: &keyboard::Key) -> Option<Task<Ms
         });
     };
     let switch_top = |state: &mut State, forward: bool| {
+        if popup_menu.is_some() {
+            return;
+        }
         let n = menus.len();
         let next = if forward {
             (top + 1) % n

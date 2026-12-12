@@ -1160,6 +1160,7 @@ fn check(
 ) -> Result<String, String> {
     let now = text(state);
     match action {
+        Action::Context(_) => return Err("voce contestuale fuori posto".into()),
         Action::New => {
             ensure!(
                 tab_count(state) == before.tabs + 1 && now.is_empty(),
@@ -5372,7 +5373,12 @@ fn context_menus_run_actions() {
     );
     assert!(state.context_menu.is_some(), "menu contestuale non aperto");
     assert_eq!(selection(&state), (0, 3), "selezione spostata dal click");
-    let _ = update(&mut state, Msg::ContextMenuRun(Action::MarkWithColor(1)));
+    let _ = update(
+        &mut state,
+        Msg::Activate(Action::Context(crate::context_menu::Cmd::Run(Box::new(
+            Action::MarkWithColor(1),
+        )))),
+    );
     assert!(
         state.context_menu.is_none(),
         "menu non chiuso dopo l'azione"
@@ -5386,7 +5392,12 @@ fn context_menus_run_actions() {
         &mut state,
         Msg::Editor(EditorMsg::ContextMenu { x: 5.0, y: 5.0 }),
     );
-    let _ = update(&mut state, Msg::ContextMenuRun(Action::ClearMarks));
+    let _ = update(
+        &mut state,
+        Msg::Activate(Action::Context(crate::context_menu::Cmd::Run(Box::new(
+            Action::ClearMarks,
+        )))),
+    );
     assert!(state.active_editor().unwrap().marks().is_empty());
     let tab = state.active().unwrap();
     let _ = update(&mut state, Msg::TabContextMenu(tab));

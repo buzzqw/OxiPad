@@ -24,7 +24,7 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | G-06 barra Markdown | 🟡 | Tutti i pulsanti con le icone e il comportamento di upstream (titoli, liste, link Ctrl+Shift+K, immagine, griglia tabella, Mermaid + validazione, TOC, wikilink, backlink, allineamenti, export). **Aperto**: «Esporta come PDF» stampa il sorgente, non il Markdown impaginato (upstream sì) |
 | 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test: `oxi-desktop` 204 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+Test: `oxi-desktop` 212 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
 
 Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 
@@ -260,6 +260,7 @@ Il documento di progetto punta alla 2.3.0, ma la versione che usi ora è la 2.3.
 
 | ID | Intervento | Perché |
 |---|---|---|
+| G-08 | ✅ | Menu contestuali di editor e schede resi come i menu (stesso componente, mouse e frecce); «Converti in tabella» (Markdown/LaTeX, con o senza intestazione: 11 casi confrontati con upstream), «Lingua dizionario», «Chiedi all'AI» (7 voci), «Cerca su…» (6 motori), texdoc/CTAN e «Vai alla definizione», wikilink, LanguageTool. Differenze dichiarate: Wikipedia e le risposte AI escono in una finestra di testo e non in un pannello web (vedi P-*); in coda restano le voci di OxiPad «Segna con colore» e «Rimuovi tutti i mark» |
 | A-01 | **Riferimento vero**: script (nel repo, sotto `tools/`) che avvia NotePadPQ con i plugin ed esporta menu, contestuali, toolbar, icone e scorciatoie in `fixtures/ui/`. Un test confronta il modello di OxiPad con la fixture: voce, ordine, sottomenu, icona, scorciatoia | La mancanza diventa un test rosso, non un'opinione |
 | A-02 | **Collaudo visivo**: scenari che aprono ogni menu, dialogo e pannello e salvano un'immagine (valutare `iced_test`, altrimenti Xvfb). Immagine di riferimento upstream accanto | X-1, X-2, X-3 sarebbero emersi subito |
 | A-03 | **Pila di modali** `Vec<Modal>` con `enum Modal`: Esc e ordine di disegno gestiti in un solo punto, `match` esaustivo | Sostituisce decine di `Option`/`bool` nello `State` |

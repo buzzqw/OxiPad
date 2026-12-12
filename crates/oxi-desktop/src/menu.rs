@@ -20,6 +20,8 @@ use crate::textops::{Case, LineOp};
 /// Comandi eseguibili da menu, palette, toolbar e scorciatoie.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    /// Voce di un menu contestuale.
+    Context(crate::context_menu::Cmd),
     // File
     New,
     NewFromTemplate(Template),
