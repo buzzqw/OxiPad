@@ -18,15 +18,20 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | X-3 menu della scheda invisibile | ✅ | `tab_context_menu_is_fully_visible`; ora si apre dove si clicca |
 | 2026-12-12 | X-4 segnaposto nell'anteprima `.tex` | ✅ | `latex_preview_without_pdf_shows_the_structure` |
 | 2026-12-12 | X-5 testo falso del plugin Git | ✅ | testo corretto; commit/push restano in P-08 |
+| 2026-12-12 | G-01 icone | ✅ | SVG lucide colorati dal tema, una sola funzione `Action → icona` (`icons.rs`); verificato a video |
+| 2026-12-12 | G-02 menu | 🟡 | Etichette, ordine, separatori e sottomenu di NotePadPQ; extra di OxiPad in coda a ogni menu; «Compila/Esegui»; Ctrl+F = Ricerca rapida. Test `menu_icons_match_notepadpq`: restano solo le voci non ancora realizzate (elenco `NOT_YET`) e i plugin |
+| 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test di `oxi-desktop`: 187 passati (182 + 5 nuovi); clippy pulito su `oxi-desktop` e `oxi-plugin`.
+Test: `oxi-desktop` 187 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+
+Scelte prese strada facendo (dimmi se non ti vanno): le scorciatoie personalizzate salvate sono indicizzate per etichetta, quindi quelle assegnate alle voci rinominate vanno rifatte; «Aiuto contestuale» ora risulta mancante (prima era fatta coincidere con l'hover LSP); «Lista degli include» resta senza scorciatoia perché Ctrl+Shift+I è «Aumenta indentazione» (DEC-4).
 
 ## 0. Verdetto
 
 **La parità non c'è, e la distanza è grande.** Lo scheletro è buono: quasi tutte le voci di menu esistono, i kernel di testo sono solidi, i 182 test di `oxi-desktop` passano. Ma:
 
 - molte funzioni dichiarate «chiuse» sono versioni ridotte (un campo di testo al posto di un dialogo, un elenco al posto di un pannello);
-- 159 delle 190 voci di menu che upstream mostra con un'icona non l'hanno;
+- ~~159 delle 190 voci di menu con icona non l'avevano~~ (risolto, G-01);
 - gran parte dei plugin è una bozza testuale;
 - ci sono difetti visibili al primo avvio che nessun test può vedere (la prima voce di **ogni** menu è coperta).
 
@@ -34,11 +39,11 @@ Test di `oxi-desktop`: 187 passati (182 + 5 nuovi); clippy pulito su `oxi-deskto
 |---|---|
 | Voci confrontate | 540 |
 | Mancanti | 23 |
-| Presenti ma parziali | 42 |
+| Presenti ma parziali | 41 |
 | Presenti ma coperte o sostanzialmente rotte | 1 |
 | Allineate e verificate | 0 |
 | Non applicabili o fuori ambito | 8 |
-| **Collegate ma non verificate da me nel comportamento** | 466 |
+| **Collegate ma non verificate da me nel comportamento** | 467 |
 
 L'ultima riga è importante: «la voce esiste» non significa «fa la stessa cosa». I conteggi esatti per menu sono nelle intestazioni dell'appendice.
 
@@ -344,7 +349,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | ↳ ↳ beamer |  | NV | — |  |
 | ↳ ↳ report |  | NV | — |  |
 | Apri... | Ctrl+O | NV | sì |  |
-| Apri file selezionato | Ctrl+Shift+O | NV | **NO** |  |
+| Apri file selezionato | Ctrl+Shift+O | NV | sì |  |
 | File recenti |  | NV | — |  |
 | ↳ Nessun risultato trovato per "". |  | OK | — | non applicabile: segnaposto dell'export Qt (elenco vuoto): in OxiPad «File › File recenti» è dinamico |
 | Salva | Ctrl+S | NV | sì |  |
@@ -352,15 +357,15 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Salva tutto | Ctrl+Shift+S | NV | sì |  |
 | Ricarica dal disco | Ctrl+Shift+R | NV | sì |  |
 | Cronologia locale… |  | MANCA | — | novità 2.3.1: F-11 |
-| Confronta con file salvato |  | NV | **NO** |  |
+| Confronta con file salvato |  | NV | sì |  |
 | Ripristina come |  | NV | — |  |
 | ↳ Ricarica dal disco |  | NV | — |  |
 | ↳ File recenti |  | NV | — |  |
-| Proprietà | Ctrl+Shift+V | OK | **NO** | dialogo visto |
+| Proprietà | Ctrl+Shift+V | OK | sì | dialogo visto |
 | Impostazioni pagina |  | PARZ | — | mancano unità, pagine per foglio, ordine pagine, anteprima; Esc non chiude (X2): D-07 |
-| Stampa... | Ctrl+P | PARZ | **NO** | solo conferma + lpr: mancano preset, intestazione/piè, token, font, dialogo stampante; Esc non chiude: D-08 |
-| Anteprima di stampa |  | PARZ | **NO** | PDF nel pannello invece del dialogo di anteprima navigabile: D-09 |
-| Genera PDF |  | PARZ | **NO** | generatore testuale minimo: D-09 |
+| Stampa... | Ctrl+P | PARZ | sì | solo conferma + lpr: mancano preset, intestazione/piè, token, font, dialogo stampante; Esc non chiude: D-08 |
+| Anteprima di stampa |  | PARZ | sì | PDF nel pannello invece del dialogo di anteprima navigabile: D-09 |
+| Genera PDF |  | PARZ | sì | generatore testuale minimo: D-09 |
 | Esporta come… |  | PARZ | — | DOCX/ODT = un paragrafo per riga; upstream usa pandoc e conserva la struttura: F-09 |
 | Chiudi | Ctrl+W | NV | sì |  |
 | Chiudi gli altri |  | NV | sì |  |
@@ -376,7 +381,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Taglia | Ctrl+X | NV | sì |  |
 | Copia | Ctrl+C | NV | sì |  |
 | Incolla | Ctrl+V | NV | sì |  |
-| Elimina | Del | NV | **NO** |  |
+| Elimina | Del | NV | sì |  |
 | Seleziona tutto | Ctrl+A | NV | sì |  |
 | Copia percorso file |  | NV | sì |  |
 | Copia nome file |  | NV | sì |  |
@@ -392,60 +397,60 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
-| Grassetto | Ctrl+B | NV | **NO** | tooltip che la copriva corretto (X-1) |
-| Corsivo | Ctrl+I | NV | **NO** |  |
-| Barrato | Ctrl+Shift+X | NV | **NO** |  |
-| Avvolgi in Ambiente... | Alt+E | PARZ | **NO** | campo di testo semplice: D-12 |
+| Grassetto | Ctrl+B | NV | sì | tooltip che la copriva corretto (X-1) |
+| Corsivo | Ctrl+I | NV | sì |  |
+| Barrato | Ctrl+Shift+X | NV | sì |  |
+| Avvolgi in Ambiente... | Alt+E | PARZ | sì | campo di testo semplice: D-12 |
 | Commenta/Decommenta riga | Ctrl+E | NV | sì |  |
-| Commenta riga(e) |  | NV | **NO** |  |
-| Decommenta riga(e) |  | NV | **NO** |  |
-| Allinea Tabella | Alt+T | NV | **NO** |  |
+| Commenta riga(e) |  | NV | sì |  |
+| Decommenta riga(e) |  | NV | sì |  |
+| Allinea Tabella | Alt+T | NV | sì |  |
 | Converti in tabella |  | NV | — |  |
 | ↳ Markdown | Ctrl+Alt+T | NV | — |  |
 | ↳ LaTeX tabularx |  | NV | — |  |
 | Aumenta indentazione | Ctrl+Shift+I | NV | sì |  |
 | Diminuisci indentazione | Ctrl+U | NV | sì |  |
-| Indentazione intelligente |  | NV | **NO** |  |
-| Rimuovi spazi finali |  | NV | **NO** |  |
-| Converti tab in spazi |  | NV | **NO** |  |
-| Converti spazi in tab |  | NV | **NO** |  |
-| Column editor… | Alt+C | NV | **NO** |  |
-| Unisci righe |  | NV | **NO** |  |
-| Interruzione riga |  | NV | **NO** |  |
-| Riflusso righe/blocco |  | NV | **NO** |  |
-| MAIUSCOLO |  | NV | **NO** |  |
-| minuscolo |  | NV | **NO** |  |
-| Prima Lettera Maiuscola |  | NV | **NO** |  |
-| iNVERTI mAIUSCOLO/mINUSCOLO | Ctrl+Alt+U | NV | **NO** |  |
+| Indentazione intelligente |  | NV | sì |  |
+| Rimuovi spazi finali |  | NV | sì |  |
+| Converti tab in spazi |  | NV | sì |  |
+| Converti spazi in tab |  | NV | sì |  |
+| Column editor… | Alt+C | NV | sì |  |
+| Unisci righe |  | NV | sì |  |
+| Interruzione riga |  | NV | sì |  |
+| Riflusso righe/blocco |  | NV | sì |  |
+| MAIUSCOLO |  | NV | sì |  |
+| minuscolo |  | NV | sì |  |
+| Prima Lettera Maiuscola |  | NV | sì |  |
+| iNVERTI mAIUSCOLO/mINUSCOLO | Ctrl+Alt+U | NV | sì |  |
 | Inserisci data/ora |  | NV | sì |  |
-| Formatta documento | Alt+Shift+F | NV | **NO** |  |
+| Formatta documento | Alt+Shift+F | NV | sì |  |
 
 ### Menu Righe — 13 voci (NV 13)
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
-| Ordina righe... |  | NV | **NO** | tooltip che la copriva corretto (X-1) |
-| Ordina righe crescente |  | NV | **NO** |  |
-| Ordina righe decrescente |  | NV | **NO** |  |
-| Ordina per lunghezza (↑) |  | NV | **NO** |  |
-| Ordina per lunghezza (↓) |  | NV | **NO** |  |
-| Ordina casualmente |  | NV | **NO** |  |
-| Rimuovi righe duplicate (ordinate) |  | NV | **NO** |  |
-| Rimuovi righe duplicate (in ordine) |  | NV | **NO** |  |
-| Rimuovi righe uniche |  | NV | **NO** |  |
-| Mantieni righe uniche |  | NV | **NO** |  |
-| Rimuovi righe vuote |  | NV | **NO** |  |
-| Rimuovi righe solo spazi |  | NV | **NO** |  |
-| Rimuovi ogni N-esima riga... |  | NV | **NO** |  |
+| Ordina righe... |  | NV | sì | tooltip che la copriva corretto (X-1) |
+| Ordina righe crescente |  | NV | sì |  |
+| Ordina righe decrescente |  | NV | sì |  |
+| Ordina per lunghezza (↑) |  | NV | sì |  |
+| Ordina per lunghezza (↓) |  | NV | sì |  |
+| Ordina casualmente |  | NV | sì |  |
+| Rimuovi righe duplicate (ordinate) |  | NV | sì |  |
+| Rimuovi righe duplicate (in ordine) |  | NV | sì |  |
+| Rimuovi righe uniche |  | NV | sì |  |
+| Mantieni righe uniche |  | NV | sì |  |
+| Rimuovi righe vuote |  | NV | sì |  |
+| Rimuovi righe solo spazi |  | NV | sì |  |
+| Rimuovi ogni N-esima riga... |  | NV | sì |  |
 
-### Menu Cerca — 23 voci (MANCA 2, NV 15, PARZ 6)
+### Menu Cerca — 23 voci (MANCA 2, NV 16, PARZ 5)
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
 | Ricerca incrementale | Ctrl+Shift+F2 | MANCA | — | barra di ricerca incrementale: F-06 |
 | Elenco dei comandi... | Ctrl+Shift+P | NV | sì | tooltip che la copriva corretto (X-1) |
 | Vai a... (file, riga, simbolo) | Ctrl+Shift+G | NV | sì |  |
-| Ricerca rapida... | Ctrl+F | PARZ | — | non è nel menu Cerca: Ctrl+F apre la barra in Visualizza |
+| Ricerca rapida... | Ctrl+F | NV | — | ora è nel menu Cerca con Ctrl+F (porta il cursore nella barra rapida) |
 | Cerca... | Ctrl+Shift+F | PARZ | sì | riquadro flottante invece del dock a 4 schede con tabella risultati: D-01 |
 | Cerca successivo | F3 | NV | sì |  |
 | Cerca precedente | Shift+F3 | NV | sì |  |
@@ -453,71 +458,71 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Cerca e Sostituisci nella directory... | Ctrl+Alt+F | PARZ | sì | colonna laterale stretta invece della scheda del dock: D-01 |
 | Cerca e Sostituisci nei documenti aperti | Ctrl+Shift+H | PARZ | — | prompt testuale invece della scheda con sostituzione: D-01 |
 | Vai alla riga... | Ctrl+G | NV | sì |  |
-| Vai alla corrispondenza (parentesi/ambiente) | Ctrl+] | NV | **NO** |  |
-| Aggiungi/Rimuovi bookmark | Ctrl+F2 | NV | **NO** |  |
-| Prossimo bookmark | F2 | NV | **NO** |  |
-| Bookmark precedente | Shift+F2 | NV | **NO** |  |
-| Rimuovi tutti i bookmark |  | NV | **NO** |  |
+| Vai alla corrispondenza (parentesi/ambiente) | Ctrl+] | NV | sì |  |
+| Aggiungi/Rimuovi bookmark | Ctrl+F2 | NV | sì |  |
+| Prossimo bookmark | F2 | NV | sì |  |
+| Bookmark precedente | Shift+F2 | NV | sì |  |
+| Rimuovi tutti i bookmark |  | NV | sì |  |
 | Evidenziazione automatica parola |  | MANCA | — | evidenziazione automatica delle occorrenze: E-01 |
-| Evidenzia in Rosso (Ctrl+1) | Ctrl+1 | NV | **NO** |  |
-| Evidenzia in Verde (Ctrl+2) | Ctrl+2 | NV | **NO** |  |
-| Evidenzia in Blu (Ctrl+3) | Ctrl+3 | NV | **NO** |  |
-| Evidenzia in Arancione (Ctrl+4) | Ctrl+4 | NV | **NO** |  |
-| Evidenzia in Viola (Ctrl+5) | Ctrl+5 | NV | **NO** |  |
-| Rimuovi tutti i mark | Ctrl+0 | PARZ | **NO** | manca la scorciatoia Ctrl+0 (in OxiPad è lo zoom predefinito) |
+| Evidenzia in Rosso (Ctrl+1) | Ctrl+1 | NV | sì |  |
+| Evidenzia in Verde (Ctrl+2) | Ctrl+2 | NV | sì |  |
+| Evidenzia in Blu (Ctrl+3) | Ctrl+3 | NV | sì |  |
+| Evidenzia in Arancione (Ctrl+4) | Ctrl+4 | NV | sì |  |
+| Evidenzia in Viola (Ctrl+5) | Ctrl+5 | NV | sì |  |
+| Rimuovi tutti i mark | Ctrl+0 | PARZ | sì | manca la scorciatoia Ctrl+0 (in OxiPad è lo zoom predefinito) |
 
 ### Menu Visualizza — 38 voci (BUG 1, MANCA 1, NV 27, PARZ 9)
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
-| Barra degli strumenti |  | NV | **NO** | tooltip che la copriva corretto (X-1) |
+| Barra degli strumenti |  | NV | sì | tooltip che la copriva corretto (X-1) |
 | Personalizza barra degli strumenti… |  | PARZ | sì | lista unica invece di Disponibili/Correnti; catalogo ridotto (statico): D-11 |
 | Barra di ricerca rapida |  | NV | — |  |
-| Toolbar linguaggio (LaTeX/Markdown) | Ctrl+Shift+L | BUG | **NO** | barra testuale e incompleta: G-05/G-06 |
-| Barra di stato |  | PARZ | **NO** | la barra c'è, il contenuto differisce: G-09 |
-| Numeri di riga |  | NV | **NO** |  |
-| Margine piega |  | NV | **NO** |  |
-| Mostra spazi e tab |  | NV | **NO** |  |
-| Mostra fine riga |  | NV | **NO** |  |
-| Minimappa |  | NV | **NO** |  |
-| Minimap: anteprima hover |  | NV | **NO** |  |
-| Pannello compilazione e terminale | Ctrl+` | PARZ | **NO** | mancano schede Errori/Diagnostica/Task, riga comando, Override: F-05 |
-| Terminale | Ctrl+Shift+` | PARZ | **NO** | non è un emulatore di terminale (niente colori/cursore/TUI): F-04 |
-| File Browser | Ctrl+Shift+E | PARZ | **NO** | elenco piatto: mancano Home, apri cartella, segui file, colonne: F-07 |
-| Gestione progetti |  | PARZ | **NO** | mancano Nuovo/Apri/Salva progetto e gruppi nel pannello: F-08 |
-| Pannello caratteri |  | NV | **NO** |  |
+| Toolbar linguaggio (LaTeX/Markdown) | Ctrl+Shift+L | BUG | sì | voce e icona allineate; la barra resta da completare: G-05/G-06 |
+| Barra di stato |  | PARZ | sì | la barra c'è, il contenuto differisce: G-09 |
+| Numeri di riga |  | NV | sì |  |
+| Margine piega |  | NV | sì |  |
+| Mostra spazi e tab |  | NV | sì |  |
+| Mostra fine riga |  | NV | sì |  |
+| Minimappa |  | NV | sì |  |
+| Minimap: anteprima hover |  | NV | sì |  |
+| Pannello compilazione e terminale | Ctrl+` | PARZ | sì | mancano schede Errori/Diagnostica/Task, riga comando, Override: F-05 |
+| Terminale | Ctrl+Shift+` | PARZ | sì | non è un emulatore di terminale (niente colori/cursore/TUI): F-04 |
+| File Browser | Ctrl+Shift+E | PARZ | sì | elenco piatto: mancano Home, apri cartella, segui file, colonne: F-07 |
+| Gestione progetti |  | PARZ | sì | mancano Nuovo/Apri/Salva progetto e gruppi nel pannello: F-08 |
+| Pannello caratteri |  | NV | sì |  |
 | Riferimenti LaTeX globali |  | NV | — |  |
-| Mostra/Nascondi anteprima | F12 | PARZ | **NO** | PDF e Markdown ok; per un .tex senza PDF mostra il sorgente e «renderer in arrivo»: F-01 |
-| Ingrandisci | Ctrl+= | NV | **NO** |  |
-| Rimpicciolisci | Ctrl+- | NV | **NO** |  |
-| Zoom predefinito | Ctrl+0 | NV | **NO** |  |
-| Vista divisa |  | NV | **NO** |  |
-| ↳ Dividi vista (sinistra/destra) | Ctrl+Alt+2 | NV | **NO** |  |
-| ↳ Dividi vista (sopra/sotto) | Ctrl+Alt+3 | NV | **NO** |  |
-| ↳ Ruota split view | Ctrl+Alt+R | NV | **NO** |  |
-| ↳ Sposta tab nell'altro pannello | Ctrl+Alt+M | NV | **NO** |  |
-| ↳ Sincronizza cursore tra pannelli |  | NV | **NO** |  |
-| ↳ Sincronizza zoom tra pannelli |  | NV | **NO** |  |
-| ↳ Chiudi split view | Ctrl+Alt+1 | NV | **NO** |  |
+| Mostra/Nascondi anteprima | F12 | PARZ | sì | PDF e Markdown ok; per un .tex senza PDF mostra il sorgente e «renderer in arrivo»: F-01 |
+| Ingrandisci | Ctrl+= | NV | sì |  |
+| Rimpicciolisci | Ctrl+- | NV | sì |  |
+| Zoom predefinito | Ctrl+0 | NV | sì |  |
+| Vista divisa |  | NV | sì |  |
+| ↳ Dividi vista (sinistra/destra) | Ctrl+Alt+2 | NV | sì |  |
+| ↳ Dividi vista (sopra/sotto) | Ctrl+Alt+3 | NV | sì |  |
+| ↳ Ruota split view | Ctrl+Alt+R | NV | sì |  |
+| ↳ Sposta tab nell'altro pannello | Ctrl+Alt+M | NV | sì |  |
+| ↳ Sincronizza cursore tra pannelli |  | NV | sì |  |
+| ↳ Sincronizza zoom tra pannelli |  | NV | sì |  |
+| ↳ Chiudi split view | Ctrl+Alt+1 | NV | sì |  |
 | ↳ Chiudi pannello | Ctrl+Alt+W | NV | — |  |
-| Modalità scrittura (senza distrazioni) | F11 | NV | **NO** |  |
-| Modalità dattilografo (riga centrata) |  | NV | **NO** |  |
-| Modalità testo semplice | Ctrl+Alt+N | NV | **NO** |  |
-| Modifiche Git a margine (gutter) |  | NV | **NO** |  |
-| Git Blame inline (autore per riga) |  | NV | **NO** |  |
-| Lista delle funzioni | Ctrl+Alt+G | PARZ | **NO** | c'è «Struttura» ma senza filtro, ordinamento, aggiorna, numeri di riga; pochi preset: F-02 |
-| Lista degli include | Ctrl+Shift+I | PARZ | **NO** | mancano scelta cartella, pulisci, filtro: F-03 |
+| Modalità scrittura (senza distrazioni) | F11 | NV | sì |  |
+| Modalità dattilografo (riga centrata) |  | NV | sì |  |
+| Modalità testo semplice | Ctrl+Alt+N | NV | sì |  |
+| Modifiche Git a margine (gutter) |  | NV | sì |  |
+| Git Blame inline (autore per riga) |  | NV | sì |  |
+| Lista delle funzioni | Ctrl+Alt+G | PARZ | sì | c'è «Struttura» ma senza filtro, ordinamento, aggiorna, numeri di riga; pochi preset: F-02 |
+| Lista degli include | Ctrl+Shift+I | PARZ | sì | mancano scelta cartella, pulisci, filtro: F-03 |
 | Struttura JSON/XML | Ctrl+Shift+J | MANCA | — | pannello albero con modifica valori e formattazione: F-10 |
 
 ### Menu Documento — 88 voci (NV 86, PARZ 2)
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
-| A capo automatico | Alt+Z | NV | **NO** | tooltip che la copriva corretto (X-1) |
-| Indentazione automatica |  | NV | **NO** |  |
-| Auto-indenta su incolla |  | NV | **NO** |  |
-| Auto-chiusura parentesi/virgolette |  | NV | **NO** |  |
-| Controllo Ortografico | F4 | PARZ | **NO** | richiede `hunspell` esterno; segnala i comandi LaTeX: E-06 |
+| A capo automatico | Alt+Z | NV | sì | tooltip che la copriva corretto (X-1) |
+| Indentazione automatica |  | NV | sì |  |
+| Auto-indenta su incolla |  | NV | sì |  |
+| Auto-chiusura parentesi/virgolette |  | NV | sì |  |
+| Controllo Ortografico | F4 | PARZ | sì | richiede `hunspell` esterno; segnala i comandi LaTeX: E-06 |
 | Revisione ortografica... | Shift+F4 | NV | — |  |
 | Tipografia intelligente |  | NV | — |  |
 | Focus paragrafo |  | NV | — |  |
@@ -528,13 +533,13 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | ↳ Français |  | NV | — |  |
 | ↳ Español |  | NV | — |  |
 | ↳ Polski |  | NV | — |  |
-| Tipo di indentazione |  | NV | **NO** |  |
+| Tipo di indentazione |  | NV | sì |  |
 | ↳ Dimensione tab (Tab) |  | NV | — |  |
 | ↳ Usa spazi al posto di tab |  | NV | — |  |
-| Larghezza indentazione |  | NV | **NO** |  |
-| Sola lettura |  | NV | **NO** |  |
-| Scrivi BOM Unicode |  | NV | **NO** |  |
-| Segui il file (tail -f) |  | NV | **NO** |  |
+| Larghezza indentazione |  | NV | sì |  |
+| Sola lettura |  | NV | sì |  |
+| Scrivi BOM Unicode |  | NV | sì |  |
+| Segui il file (tail -f) |  | NV | sì |  |
 | Imposta tipo di file |  | NV | — |  |
 | ↳ Auto |  | NV | — |  |
 | ↳ Bash/Shell |  | NV | — |  |
@@ -589,41 +594,41 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | ↳ LF (Unix) |  | NV | — |  |
 | ↳ CRLF (Windows) |  | NV | — |  |
 | ↳ CR (Mac) |  | NV | — |  |
-| Clona documento |  | NV | **NO** |  |
-| Piega tutto |  | NV | **NO** |  |
-| Espandi tutto |  | NV | **NO** |  |
-| Rimuovi marcatori |  | NV | **NO** |  |
-| Rimuovi indicatori di errore |  | NV | **NO** |  |
+| Clona documento |  | NV | sì |  |
+| Piega tutto |  | NV | sì |  |
+| Espandi tutto |  | NV | sì |  |
+| Rimuovi marcatori |  | NV | sì |  |
+| Rimuovi indicatori di errore |  | NV | sì |  |
 | Segna/desegna attività | Ctrl+Alt+L | NV | — |  |
-| Inserisci/aggiorna indice Markdown | Ctrl+Shift+U | NV | **NO** |  |
-| Inserisci wikilink Markdown |  | NV | **NO** |  |
-| Mostra backlink Markdown |  | NV | **NO** |  |
-| Conteggio parole |  | NV | **NO** |  |
-| Frequenza parole... |  | NV | **NO** |  |
-| Obiettivo di scrittura... |  | PARZ | **NO** | campo di testo semplice: D-12 |
+| Inserisci/aggiorna indice Markdown | Ctrl+Shift+U | NV | sì |  |
+| Inserisci wikilink Markdown |  | NV | sì |  |
+| Mostra backlink Markdown |  | NV | sì |  |
+| Conteggio parole |  | NV | sì |  |
+| Frequenza parole... |  | NV | sì |  |
+| Obiettivo di scrittura... |  | PARZ | sì | campo di testo semplice: D-12 |
 
 ### Menu Strumenti — 24 voci (MANCA 6, NV 16, PARZ 2)
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
-| Registra macro |  | NV | **NO** | tooltip che la copriva corretto (X-1) |
-| Ferma registrazione |  | NV | **NO** |  |
-| Esegui macro |  | NV | **NO** |  |
-| Esegui macro N volte... |  | NV | **NO** |  |
-| Salva macro... |  | NV | **NO** |  |
-| Carica macro... |  | NV | **NO** |  |
-| Gestione sessioni... |  | NV | **NO** |  |
-| Confronta file... |  | NV | **NO** |  |
-| Selettore colori... |  | NV | **NO** |  |
-| Tester espressioni regolari... |  | NV | **NO** |  |
-| Convertitore numeri... |  | NV | **NO** |  |
-| Statistiche colonna… | Ctrl+Alt+S | NV | **NO** |  |
-| Genera testo segnaposto (Lorem Ipsum)… |  | NV | **NO** |  |
-| Converti testo… |  | NV | **NO** |  |
-| Editor scorciatoie... |  | PARZ | **NO** | dialogo presente; non si chiude se sopra ne è rimasto un altro (X2) |
+| Registra macro |  | NV | sì | tooltip che la copriva corretto (X-1) |
+| Ferma registrazione |  | NV | sì |  |
+| Esegui macro |  | NV | sì |  |
+| Esegui macro N volte... |  | NV | sì |  |
+| Salva macro... |  | NV | sì |  |
+| Carica macro... |  | NV | sì |  |
+| Gestione sessioni... |  | NV | sì |  |
+| Confronta file... |  | NV | sì |  |
+| Selettore colori... |  | NV | sì |  |
+| Tester espressioni regolari... |  | NV | sì |  |
+| Convertitore numeri... |  | NV | sì |  |
+| Statistiche colonna… | Ctrl+Alt+S | NV | sì |  |
+| Genera testo segnaposto (Lorem Ipsum)… |  | NV | sì |  |
+| Converti testo… |  | NV | sì |  |
+| Editor scorciatoie... |  | PARZ | sì | dialogo presente; non si chiude se sopra ne è rimasto un altro (X2) |
 | Ricarica configurazione |  | NV | — |  |
-| Preferenze... | Ctrl+Alt+P | PARZ | **NO** | schede e controlli diversi: D-02 |
-| Apri terminale qui |  | NV | **NO** |  |
+| Preferenze... | Ctrl+Alt+P | PARZ | sì | schede e controlli diversi: D-02 |
+| Apri terminale qui |  | NV | sì |  |
 | Format Document | Ctrl+Alt+Shift+D | MANCA | NO | formatter multi-linguaggio nel menu Strumenti: P-02 |
 | Format Selection | Ctrl+Alt+Shift+S | MANCA | NO | P-02 |
 | Preferenze Formatter… |  | MANCA | NO | P-02 |
@@ -635,14 +640,14 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
-| Esegui | F5 | NV | **NO** | tooltip che la copriva corretto (X-1) |
-| Compila | F6 | NV | **NO** |  |
-| Build | F7 | NV | **NO** |  |
+| Esegui | F5 | NV | sì | tooltip che la copriva corretto (X-1) |
+| Compila | F6 | NV | sì |  |
+| Build | F7 | NV | sì |  |
 | Compila e mostra |  | NV | — |  |
-| Interrompi |  | NV | **NO** |  |
-| Profili di compilazione... | F8 | NV | **NO** |  |
-| Errore successivo | Alt+Down | NV | **NO** |  |
-| Errore precedente | Alt+Up | NV | **NO** |  |
+| Interrompi |  | NV | sì |  |
+| Profili di compilazione... | F8 | NV | sì |  |
+| Errore successivo | Alt+Down | NV | sì |  |
+| Errore precedente | Alt+Up | NV | sì |  |
 | Pulisci file ausiliari LaTeX prima della compilazione |  | NV | — |  |
 | Pulisci file ausiliari LaTeX dopo la compilazione |  | NV | — |  |
 | Mantieni il file .synctex.gz |  | NV | — |  |
@@ -654,26 +659,26 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Compila durante la modifica |  | NV | — |  |
 | Compila quando cambiano file del progetto |  | NV | — |  |
 | Errori unificati (LSP + Build) |  | NV | — |  |
-| Vai alla definizione | Ctrl+F12 | NV | **NO** |  |
-| Mostra riferimenti | Shift+F12 | NV | **NO** |  |
-| Rinomina simbolo | Shift+F6 | NV | **NO** |  |
-| Formatta documento (LSP) | Ctrl+Alt+Shift+F | NV | **NO** |  |
-| Mostra diagnostici |  | NV | **NO** |  |
+| Vai alla definizione | Ctrl+F12 | NV | sì |  |
+| Mostra riferimenti | Shift+F12 | NV | sì |  |
+| Rinomina simbolo | Shift+F6 | NV | sì |  |
+| Formatta documento (LSP) | Ctrl+Alt+Shift+F | NV | sì |  |
+| Mostra diagnostici |  | NV | sì |  |
 
 ### Menu Plugin — 28 voci (MANCA 11, OK 4, PARZ 13)
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
-| Gestione plugin... |  | PARZ | **NO** | «Pannello plugin»: manca tabella con versione/abilita/disabilita: P-00 |
+| Gestione plugin... |  | PARZ | sì | «Pannello plugin»: manca tabella con versione/abilita/disabilita: P-00 |
 | AI Assistant | Ctrl+Alt+A | PARZ | **NO** | solo prompt→risposta: P-01 |
 | Cronologia appunti | Ctrl+Alt+V | PARZ | **NO** | scheda semplice: P-04 |
 | Confronta e unisci… | F9 | PARZ | **NO** | diff unificato testuale: P-05 |
-| Database |  | PARZ | **NO** | solo SQLite in sola lettura: P-06 |
+| Database |  | PARZ | sì | solo SQLite in sola lettura: P-06 |
 | ↳ Nuova connessione… |  | MANCA | — | vedi voce superiore |
 | ↳ Connessioni salvate… |  | MANCA | — | vedi voce superiore |
 | ↳ Gestione driver… |  | MANCA | — | vedi voce superiore |
 | Navigatore FTP/SFTP/SMB |  | PARZ | **NO** | solo FTP elenca/scarica; niente SFTP/SMB: P-07 |
-| Git |  | PARZ | **NO** | sola lettura + stage/branch; niente commit/push/pull: P-08 |
+| Git |  | PARZ | sì | sola lettura + stage/branch; niente commit/push/pull: P-08 |
 | Visualizzatore Hex | Ctrl+Alt+H | PARZ | **NO** | dump testuale della selezione: P-09 |
 | LanguageTool locale |  | PARZ | — | controllo singolo con output testuale: P-10 |
 | ↳ Attiva controllo LanguageTool |  | MANCA | — | vedi voce superiore |
@@ -681,7 +686,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | ↳ Impostazioni... |  | MANCA | — | vedi voce superiore |
 | Visualizzatore PDF |  | MANCA | NO | nessuna apertura di .pdf in scheda: P-11 |
 | ↳ Apri PDF… |  | MANCA | — | vedi voce superiore |
-| REST Client | Ctrl+Alt+R | PARZ | **NO** | una richiesta da testo: P-12 |
+| REST Client | Ctrl+Alt+R | PARZ | sì | una richiesta da testo: P-12 |
 | Editor Rich Text |  | OK | NO | fuori ambito (decisione del 2026-12-12) |
 | ↳ Nuovo documento |  | OK | — | fuori ambito (decisione del 2026-12-12) |
 | ↳ Apri documento… |  | OK | — | fuori ambito (decisione del 2026-12-12) |
@@ -921,11 +926,11 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
 | Aiuto contestuale | F1 | MANCA | NO | F1 in OxiPad è l'hover LSP: E-08 |
-| Manuale |  | NV | **NO** |  |
-| Informazioni su NotePadPQ... |  | NV | **NO** |  |
+| Manuale |  | NV | sì |  |
+| Informazioni su NotePadPQ... |  | NV | sì |  |
 | Informazioni su Qt... |  | OK | **NO** | non applicabile |
-| Controlla aggiornamenti... |  | NV | **NO** |  |
-| Supporta il progetto (PayPal)... |  | NV | **NO** |  |
+| Controlla aggiornamenti... |  | NV | sì |  |
+| Supporta il progetto (PayPal)... |  | NV | sì |  |
 
 ### Menu Finestre
 

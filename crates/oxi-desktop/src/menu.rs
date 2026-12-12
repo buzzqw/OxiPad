@@ -123,6 +123,7 @@ pub enum Action {
     ToggleChktexOnSave,
     RunAux(AuxTool),
     // Cerca
+    QuickSearch,
     Find,
     FindNext,
     FindPrevious,
@@ -382,7 +383,7 @@ impl Action {
             Self::ExternalTools => Some("oxipad.tooltip.external_tools"),
             Self::ToggleChktexOnSave => Some("oxipad.tooltip.toggle_chktex_on_save"),
             Self::RunAux(..) => Some("oxipad.tooltip.run_aux"),
-            Self::Find => Some("oxipad.tooltip.find"),
+            Self::Find | Self::QuickSearch => Some("oxipad.tooltip.find"),
             Self::FindNext => Some("oxipad.tooltip.find_next"),
             Self::FindPrevious => Some("oxipad.tooltip.find_previous"),
             Self::Replace => Some("oxipad.tooltip.replace"),
@@ -878,8 +879,6 @@ pub enum Entry {
         /// Scelta esclusiva nel gruppo (pallino radio invece della casella).
         radio: bool,
         enabled: bool,
-        /// Chiave dell'icona (`Menu\x1fVoce` del set 2.3.0).
-        icon: Option<&'static str>,
     },
     Sub {
         label: String,
@@ -1050,17 +1049,7 @@ impl Builder {
     }
 
     fn item(&mut self, label: &str, action: Action, shortcut: &'static str) -> &mut Self {
-        self.push(label, action, shortcut, None, true, None)
-    }
-
-    fn icon(
-        &mut self,
-        label: &str,
-        action: Action,
-        shortcut: &'static str,
-        icon: &'static str,
-    ) -> &mut Self {
-        self.push(label, action, shortcut, None, true, Some(icon))
+        self.push(label, action, shortcut, None, true)
     }
 
     fn when(
@@ -1070,7 +1059,7 @@ impl Builder {
         action: Action,
         shortcut: &'static str,
     ) -> &mut Self {
-        self.push(label, action, shortcut, None, enabled, None)
+        self.push(label, action, shortcut, None, enabled)
     }
 
     fn check(
@@ -1080,7 +1069,7 @@ impl Builder {
         shortcut: &'static str,
         checked: bool,
     ) -> &mut Self {
-        self.push(label, action, shortcut, Some(checked), true, None)
+        self.push(label, action, shortcut, Some(checked), true)
     }
 
     fn push(
@@ -1090,7 +1079,6 @@ impl Builder {
         shortcut: &'static str,
         check: Option<bool>,
         enabled: bool,
-        icon: Option<&'static str>,
     ) -> &mut Self {
         self.items.push(Entry::Item {
             label: label.to_string(),
@@ -1098,7 +1086,6 @@ impl Builder {
             shortcut: Cow::Borrowed(shortcut),
             check,
             enabled,
-            icon,
             radio: false,
         });
         self
@@ -1113,7 +1100,7 @@ impl Builder {
         selected: bool,
         enabled: bool,
     ) -> &mut Self {
-        self.push(label, action, shortcut, Some(selected), enabled, None);
+        self.push(label, action, shortcut, Some(selected), enabled);
         if let Some(Entry::Item { radio, .. }) = self.items.last_mut() {
             *radio = true;
         }
@@ -1185,8 +1172,10 @@ pub fn menu_tooltip_key(title: &str) -> Option<&'static str> {
         | "Инструменты"
         | "उपकरण"
         | "工具" => Some("oxipad.tooltip.menu_tools"),
-        "Build" | "Compila" | "Compilar" | "Compiler" | "Kompilieren" | "Kompiluj" | "Сборка"
-        | "बिल्ड" | "编译" => Some("oxipad.tooltip.menu_build"),
+        "Build" | "Compila" | "Compila/Esegui" | "Compilar" | "Compiler" | "Kompilieren"
+        | "Kompiluj" | "Сборка" | "बिल्ड" | "编译" => {
+            Some("oxipad.tooltip.menu_build")
+        }
         "Erweiterung" | "Extension" | "Plugin" | "Plugins" | "Wtyczka" => {
             Some("oxipad.tooltip.menu_plugins")
         }
@@ -1314,7 +1303,7 @@ pub fn build(ctx: &Context) -> Vec<Menu> {
         },
     ];
     menus.push(Menu {
-        title: "Compila".to_string(),
+        title: "Compila/Esegui".to_string(),
         items: build_menu(ctx),
     });
     menus.push(Menu {
@@ -1372,36 +1361,32 @@ fn apply_shortcut_overrides(menus: &mut [Menu], overrides: &BTreeMap<String, Str
 
 fn file_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
-    let mut templates = Builder::new();
-    templates
+    let mut latex = Builder::new();
+    latex
         .item(
-            "LaTeX (article)",
+            "article",
             Action::NewFromTemplate(Template::LatexArticle),
             "",
         )
-        .item(
-            "LaTeX (beamer)",
-            Action::NewFromTemplate(Template::LatexBeamer),
-            "",
-        )
-        .item(
-            "LaTeX (report)",
-            Action::NewFromTemplate(Template::LatexReport),
-            "",
-        )
-        .item("Markdown", Action::NewFromTemplate(Template::Markdown), "")
-        .item("Typst", Action::NewFromTemplate(Template::Typst), "")
-        .sep()
-        .item("HTML", Action::NewFromTemplate(Template::Html), "")
+        .item("beamer", Action::NewFromTemplate(Template::LatexBeamer), "")
+        .item("report", Action::NewFromTemplate(Template::LatexReport), "");
+    let mut templates = Builder::new();
+    templates
         .item("Python", Action::NewFromTemplate(Template::Python), "")
-        .item("Rust", Action::NewFromTemplate(Template::Rust), "")
+        .item("HTML", Action::NewFromTemplate(Template::Html), "")
+        .item("Markdown", Action::NewFromTemplate(Template::Markdown), "")
         .item("Bash", Action::NewFromTemplate(Template::Bash), "")
         .item("C/C++", Action::NewFromTemplate(Template::Cpp), "")
         .item(
             "JavaScript",
             Action::NewFromTemplate(Template::JavaScript),
             "",
-        );
+        )
+        .sub("LaTeX", latex.build())
+        // Extra di OxiPad.
+        .sep()
+        .item("Typst", Action::NewFromTemplate(Template::Typst), "")
+        .item("Rust", Action::NewFromTemplate(Template::Rust), "");
 
     let mut recent = Builder::new();
     if ctx.recent.is_empty() {
@@ -1452,10 +1437,10 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
     };
 
     let mut b = Builder::new();
-    b.icon("Nuovo", Action::New, "Ctrl+N", "File\x1fNew")
+    b.item("Nuovo", Action::New, "Ctrl+N")
         .sub("Nuovo da modello", templates.build())
         .sep()
-        .icon("Apri…", Action::Open, "Ctrl+O", "File\x1fOpen...")
+        .item("Apri...", Action::Open, "Ctrl+O")
         .item(
             "Apri file selezionato",
             Action::OpenSelectedFile,
@@ -1463,81 +1448,44 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
         )
         .sub("File recenti", recent.build())
         .sep();
-    b.push(
-        "Salva",
-        Action::Save,
-        "Ctrl+S",
-        None,
-        doc,
-        Some("File\x1fSave"),
-    )
-    .push(
-        "Salva con nome…",
-        Action::SaveAs,
-        "",
-        None,
-        doc,
-        Some("File\x1fSave As..."),
-    )
-    .push(
-        "Salva tutto",
-        Action::SaveAll,
-        "Ctrl+Shift+S",
-        None,
-        doc,
-        Some("File\x1fSave All"),
-    )
-    .sep()
-    .push(
-        "Ricarica dal disco",
-        Action::Reload,
-        "Ctrl+Shift+R",
-        None,
-        ctx.has_path,
-        Some("File\x1fReload from Disk"),
-    )
-    .when(
-        ctx.has_path,
-        "Confronta con il file salvato",
-        Action::DiffSaved,
-        "",
-    )
-    .sub("Ripristina come", restore)
-    .sep()
-    .when(doc, "Proprietà", Action::FileProperties, "Ctrl+Shift+V")
-    .when(doc, "Imposta pagina…", Action::PageSetup, "")
-    .sep()
-    .when(doc, "Anteprima di stampa", Action::PrintPreview, "")
-    .when(doc, "Stampa…", Action::Print, "Ctrl+P")
-    .when(doc, "Genera PDF", Action::GeneratePdf, "")
-    .when(doc, "Esporta come…", Action::ExportAs, "")
-    .sep()
-    .push(
-        "Chiudi",
-        Action::Close,
-        "Ctrl+W",
-        None,
-        doc,
-        Some("File\x1fClose"),
-    )
-    .push(
-        "Chiudi gli altri",
-        Action::CloseOthers,
-        "",
-        None,
-        ctx.tabs.len() > 1,
-        Some("File\x1fClose Others"),
-    )
-    .push(
-        "Chiudi tutti",
-        Action::CloseAll,
-        "Ctrl+Shift+W",
-        None,
-        doc,
-        Some("File\x1fClose All"),
-    )
-    .sep()
-    .icon("Esci", Action::Quit, "Ctrl+Q", "File\x1fQuit");
+    b.push("Salva", Action::Save, "Ctrl+S", None, doc)
+        .push("Salva come...", Action::SaveAs, "", None, doc)
+        .push("Salva tutto", Action::SaveAll, "Ctrl+Shift+S", None, doc)
+        .sep()
+        .push(
+            "Ricarica dal disco",
+            Action::Reload,
+            "Ctrl+Shift+R",
+            None,
+            ctx.has_path,
+        )
+        .when(
+            ctx.has_path,
+            "Confronta con file salvato",
+            Action::DiffSaved,
+            "",
+        )
+        .sub("Ripristina come", restore)
+        .sep()
+        .when(doc, "Proprietà", Action::FileProperties, "Ctrl+Shift+V")
+        .when(doc, "Impostazioni pagina", Action::PageSetup, "")
+        .sep()
+        .when(doc, "Anteprima di stampa", Action::PrintPreview, "")
+        .when(doc, "Stampa...", Action::Print, "Ctrl+P")
+        .when(doc, "Genera PDF", Action::GeneratePdf, "")
+        .when(doc, "Esporta come…", Action::ExportAs, "")
+        .sep()
+        .push("Chiudi", Action::Close, "Ctrl+W", None, doc)
+        .push(
+            "Chiudi gli altri",
+            Action::CloseOthers,
+            "",
+            None,
+            ctx.tabs.len() > 1,
+        )
+        .push("Chiudi tutto", Action::CloseAll, "Ctrl+Shift+W", None, doc)
+        .sep()
+        .item("Esci", Action::Quit, "Ctrl+Q");
     b.build()
 }
 
@@ -1586,293 +1534,172 @@ fn edit_menu(ctx: &Context) -> Vec<Entry> {
             "Esc",
         );
     let mut b = Builder::new();
-    b.push(
-        "Annulla",
-        Action::Undo,
-        "Ctrl+Z",
-        None,
-        writable,
-        Some("Edit\x1fUndo"),
-    )
-    .push(
-        "Ripeti",
-        Action::Redo,
-        "Ctrl+Y",
-        None,
-        writable,
-        Some("Edit\x1fRedo"),
-    )
-    .sep()
-    .push(
-        "Taglia",
-        Action::Cut,
-        "Ctrl+X",
-        None,
-        writable && sel,
-        Some("Edit\x1fCut"),
-    )
-    .push(
-        "Copia",
-        Action::Copy,
-        "Ctrl+C",
-        None,
-        sel,
-        Some("Edit\x1fCopy"),
-    )
-    .push(
-        "Incolla",
-        Action::Paste,
-        "Ctrl+V",
-        None,
-        writable,
-        Some("Edit\x1fPaste"),
-    )
-    .item("Cronologia appunti…", Action::ClipboardHistory, "")
-    .sep()
-    .push(
-        "Seleziona tutto",
-        Action::SelectAll,
-        "Ctrl+A",
-        None,
-        doc,
-        Some("Edit\x1fSelect All"),
-    )
-    .when(writable, "Elimina", Action::DeleteSelection, "Del")
-    .sub("Multicursore", multicursor.build())
-    .sep()
-    .when(
-        writable,
-        "Duplica riga",
-        Action::Lines(LineOp::Duplicate),
-        "",
-    )
-    .when(
-        writable,
-        "Elimina riga",
-        Action::Lines(LineOp::Delete),
-        "Ctrl+Shift+K",
-    )
-    .when(
-        writable,
-        "Sposta riga su",
-        Action::Lines(LineOp::MoveUp),
-        "",
-    )
-    .when(
-        writable,
-        "Sposta riga giù",
-        Action::Lines(LineOp::MoveDown),
-        "",
-    )
-    .when(writable, "Unisci righe", Action::Lines(LineOp::Join), "")
-    .sep()
-    .push(
-        "Commenta/decommenta",
-        Action::ToggleComment,
-        "Ctrl+E",
-        None,
-        writable && comment_prefix(ctx.mode).is_some(),
-        Some("Text\x1fToggle Comment"),
-    )
-    .push(
-        "Aumenta rientro",
-        Action::Lines(LineOp::Indent),
-        "Ctrl+Shift+I",
-        None,
-        writable,
-        Some("Text\x1fIncrease Indent"),
-    )
-    .push(
-        "Riduci rientro",
-        Action::Lines(LineOp::Outdent),
-        "Ctrl+U",
-        None,
-        writable,
-        Some("Text\x1fDecrease Indent"),
-    )
-    .push(
-        "Inserisci data/ora",
-        Action::InsertDateTime,
-        "",
-        None,
-        writable,
-        Some("Text\x1fInsert Date/Time"),
-    )
-    .sep()
-    .push(
-        "Copia percorso del file",
-        Action::CopyPath,
-        "",
-        None,
-        ctx.has_path,
-        Some("Edit\x1fCopy File Path"),
-    )
-    .push(
-        "Copia nome del file",
-        Action::CopyName,
-        "",
-        None,
-        ctx.has_path,
-        Some("Edit\x1fCopy File Name"),
-    );
+    b.push("Annulla", Action::Undo, "Ctrl+Z", None, writable)
+        .push("Ripeti", Action::Redo, "Ctrl+Y", None, writable)
+        .sep()
+        .when(writable && sel, "Taglia", Action::Cut, "Ctrl+X")
+        .when(sel, "Copia", Action::Copy, "Ctrl+C")
+        .when(writable, "Incolla", Action::Paste, "Ctrl+V")
+        .when(writable, "Elimina", Action::DeleteSelection, "Del")
+        .sep()
+        .when(doc, "Seleziona tutto", Action::SelectAll, "Ctrl+A")
+        .when(ctx.has_path, "Copia percorso file", Action::CopyPath, "")
+        .when(ctx.has_path, "Copia nome file", Action::CopyName, "")
+        .sep()
+        .sub("Multi-cursore", multicursor.build())
+        // Extra di OxiPad.
+        .sep()
+        .item("Cronologia appunti…", Action::ClipboardHistory, "")
+        .when(
+            writable,
+            "Duplica riga",
+            Action::Lines(LineOp::Duplicate),
+            "",
+        )
+        .when(
+            writable,
+            "Elimina riga",
+            Action::Lines(LineOp::Delete),
+            "Ctrl+Shift+K",
+        )
+        .when(
+            writable,
+            "Sposta riga su",
+            Action::Lines(LineOp::MoveUp),
+            "",
+        )
+        .when(
+            writable,
+            "Sposta riga giù",
+            Action::Lines(LineOp::MoveDown),
+            "",
+        );
     b.build()
 }
 
 fn text_menu(ctx: &Context) -> Vec<Entry> {
     let writable = ctx.has_doc && !ctx.read_only;
-    let line = |label: &str, op: LineOp| Entry::Item {
-        label: label.to_string(),
-        action: Action::Lines(op),
-        shortcut: "".into(),
-        check: None,
-        enabled: writable,
-        icon: None,
-        radio: false,
-    };
-    let case = |label: &str, case: Case, shortcut: &'static str| Entry::Item {
-        label: label.to_string(),
-        action: Action::Case(case),
-        shortcut: shortcut.into(),
-        check: None,
-        enabled: writable,
-        icon: None,
-        radio: false,
-    };
-    let markup = |label: &str, style: Markup, shortcut: &'static str| Entry::Item {
-        label: label.to_string(),
-        action: Action::Markup(style),
-        shortcut: shortcut.into(),
-        check: None,
-        enabled: writable && markup_available(ctx.mode, style),
-        icon: None,
-        radio: false,
-    };
-    let line_scope = if ctx.has_selection {
-        "Selezione"
-    } else {
-        "Senza selezione: riga corrente"
-    };
-    vec![
-        markup("Grassetto", Markup::Bold, "Ctrl+B"),
-        markup("Corsivo", Markup::Italic, "Ctrl+I"),
-        markup("Barrato", Markup::Strike, "Ctrl+Shift+X"),
-        Entry::Sep,
-        Entry::Item {
-            label: "Commenta righe".to_string(),
-            action: Action::CommentLines,
-            shortcut: "".into(),
-            check: None,
-            enabled: writable && comment_prefix(ctx.mode).is_some(),
-            icon: None,
-            radio: false,
-        },
-        Entry::Item {
-            label: "Decommenta righe".to_string(),
-            action: Action::UncommentLines,
-            shortcut: "".into(),
-            check: None,
-            enabled: writable && comment_prefix(ctx.mode).is_some(),
-            icon: None,
-            radio: false,
-        },
-        Entry::Sep,
-        Entry::Item {
-            label: "Allinea tabella".to_string(),
-            action: Action::AlignTable,
-            shortcut: "Alt+T".into(),
-            check: None,
-            enabled: writable,
-            icon: None,
-            radio: false,
-        },
-        Entry::Sub {
-            label: "Converti in tabella".to_string(),
-            items: vec![
-                Entry::Item {
-                    label: "Markdown".to_string(),
-                    action: Action::ConvertTableMarkdown,
-                    shortcut: "Ctrl+Alt+T".into(),
-                    check: None,
-                    enabled: writable,
-                    icon: None,
-                    radio: false,
-                },
-                Entry::Item {
-                    label: "LaTeX tabularx".to_string(),
-                    action: Action::ConvertTableLatex,
-                    shortcut: "".into(),
-                    check: None,
-                    enabled: writable,
-                    icon: None,
-                    radio: false,
-                },
-            ],
-        },
-        Entry::Item {
-            label: "Editor a colonne…".to_string(),
-            action: Action::ColumnEditor,
-            shortcut: "Alt+C".into(),
-            check: None,
-            enabled: writable,
-            icon: None,
-            radio: false,
-        },
-        Entry::Item {
-            label: "A capo righe/blocco…".to_string(),
-            action: Action::WrapLines,
-            shortcut: "".into(),
-            check: None,
-            enabled: writable,
-            icon: None,
-            radio: false,
-        },
-        Entry::Item {
-            label: "Avvolgi in ambiente…".to_string(),
-            action: Action::WrapEnvironment,
-            shortcut: "Alt+E".into(),
-            check: None,
-            enabled: writable,
-            icon: None,
-            radio: false,
-        },
-        Entry::Item {
-            label: "Rientro intelligente".to_string(),
-            action: Action::SmartIndent,
-            shortcut: "".into(),
-            check: None,
-            enabled: writable,
-            icon: None,
-            radio: false,
-        },
-        Entry::Item {
-            label: "Formatta documento".to_string(),
-            action: Action::FormatDocument,
-            shortcut: "Alt+Shift+F".into(),
-            check: None,
-            enabled: writable,
-            icon: None,
-            radio: false,
-        },
-        Entry::Item {
-            label: "Inserisci a capo".to_string(),
-            action: Action::InsertLineBreak,
-            shortcut: "".into(),
-            check: None,
-            enabled: writable,
-            icon: None,
-            radio: false,
-        },
-        Entry::Sep,
-        Entry::Note(line_scope.to_string()),
-        case("MAIUSCOLO", Case::Upper, ""),
-        case("minuscolo", Case::Lower, ""),
-        case("Iniziali Maiuscole", Case::Title, ""),
-        case("iNVERTI mAIUSCOLE", Case::Invert, "Ctrl+Alt+U"),
-        Entry::Sep,
-        line("Rimuovi spazi finali", LineOp::TrimTrailing),
-        line("Tabulazioni → spazi", LineOp::TabsToSpaces),
-        line("Spazi → tabulazioni (rientro)", LineOp::SpacesToTabs),
-    ]
+    let commentable = writable && comment_prefix(ctx.mode).is_some();
+    let mut table = Builder::new();
+    table
+        .when(
+            writable,
+            "Markdown",
+            Action::ConvertTableMarkdown,
+            "Ctrl+Alt+T",
+        )
+        .when(writable, "LaTeX tabularx", Action::ConvertTableLatex, "");
+    let markup = |style| writable && markup_available(ctx.mode, style);
+    let mut b = Builder::new();
+    b.when(
+        markup(Markup::Bold),
+        "Grassetto",
+        Action::Markup(Markup::Bold),
+        "Ctrl+B",
+    )
+    .when(
+        markup(Markup::Italic),
+        "Corsivo",
+        Action::Markup(Markup::Italic),
+        "Ctrl+I",
+    )
+    .when(
+        markup(Markup::Strike),
+        "Barrato",
+        Action::Markup(Markup::Strike),
+        "Ctrl+Shift+X",
+    )
+    .when(
+        writable,
+        "Avvolgi in Ambiente...",
+        Action::WrapEnvironment,
+        "Alt+E",
+    )
+    .sep()
+    .when(
+        commentable,
+        "Commenta/Decommenta riga",
+        Action::ToggleComment,
+        "Ctrl+E",
+    )
+    .when(commentable, "Commenta riga(e)", Action::CommentLines, "")
+    .when(
+        commentable,
+        "Decommenta riga(e)",
+        Action::UncommentLines,
+        "",
+    )
+    .sep()
+    .when(writable, "Allinea Tabella", Action::AlignTable, "Alt+T")
+    .sub("Converti in tabella", table.build())
+    .sep()
+    .when(
+        writable,
+        "Aumenta indentazione",
+        Action::Lines(LineOp::Indent),
+        "Ctrl+Shift+I",
+    )
+    .when(
+        writable,
+        "Diminuisci indentazione",
+        Action::Lines(LineOp::Outdent),
+        "Ctrl+U",
+    )
+    .when(
+        writable,
+        "Indentazione intelligente",
+        Action::SmartIndent,
+        "",
+    )
+    .sep()
+    .when(
+        writable,
+        "Rimuovi spazi finali",
+        Action::Lines(LineOp::TrimTrailing),
+        "",
+    )
+    .when(
+        writable,
+        "Converti tab in spazi",
+        Action::Lines(LineOp::TabsToSpaces),
+        "",
+    )
+    .when(
+        writable,
+        "Converti spazi in tab",
+        Action::Lines(LineOp::SpacesToTabs),
+        "",
+    )
+    .sep()
+    .when(writable, "Column editor…", Action::ColumnEditor, "Alt+C")
+    .sep()
+    .when(writable, "Unisci righe", Action::Lines(LineOp::Join), "")
+    .when(writable, "Interruzione riga", Action::InsertLineBreak, "")
+    .when(writable, "Riflusso righe/blocco", Action::WrapLines, "")
+    .sep()
+    .when(writable, "MAIUSCOLO", Action::Case(Case::Upper), "")
+    .when(writable, "minuscolo", Action::Case(Case::Lower), "")
+    .when(
+        writable,
+        "Prima Lettera Maiuscola",
+        Action::Case(Case::Title),
+        "",
+    )
+    .when(
+        writable,
+        "iNVERTI mAIUSCOLO/mINUSCOLO",
+        Action::Case(Case::Invert),
+        "Ctrl+Alt+U",
+    )
+    .sep()
+    .when(writable, "Inserisci data/ora", Action::InsertDateTime, "")
+    .when(
+        writable,
+        "Formatta documento",
+        Action::FormatDocument,
+        "Alt+Shift+F",
+    );
+    b.build()
 }
 
 /// Menu Righe: stessa sequenza di `_build_menu_line` di NotePadPQ.
@@ -1884,17 +1711,15 @@ fn line_menu(ctx: &Context) -> Vec<Entry> {
         shortcut: "".into(),
         check: None,
         enabled: writable,
-        icon: None,
         radio: false,
     };
     vec![
         Entry::Item {
-            label: "Ordina righe…".to_string(),
+            label: "Ordina righe...".to_string(),
             action: Action::SortLinesDialog,
             shortcut: "".into(),
             check: None,
             enabled: writable,
-            icon: None,
             radio: false,
         },
         Entry::Sep,
@@ -1905,7 +1730,7 @@ fn line_menu(ctx: &Context) -> Vec<Entry> {
         line("Ordina casualmente", LineOp::SortRandom),
         Entry::Sep,
         line("Rimuovi righe duplicate (ordinate)", LineOp::Dedup),
-        line("Rimuovi righe duplicate (in ordine)", LineOp::Dedup),
+        line("Rimuovi righe duplicate (in ordine)", LineOp::DedupOrdered),
         line("Rimuovi righe uniche", LineOp::RemoveUnique),
         line("Mantieni righe uniche", LineOp::KeepUnique),
         Entry::Sep,
@@ -1913,12 +1738,11 @@ fn line_menu(ctx: &Context) -> Vec<Entry> {
         line("Rimuovi righe solo spazi", LineOp::RemoveWhitespace),
         Entry::Sep,
         Entry::Item {
-            label: "Rimuovi ogni N-esima riga…".to_string(),
+            label: "Rimuovi ogni N-esima riga...".to_string(),
             action: Action::RemoveEveryNthDialog,
             shortcut: "".into(),
             check: None,
             enabled: writable,
-            icon: None,
             radio: false,
         },
     ]
@@ -1927,137 +1751,96 @@ fn line_menu(ctx: &Context) -> Vec<Entry> {
 fn search_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
     let mut b = Builder::new();
-    b.push(
-        "Trova…",
-        Action::Find,
-        "Ctrl+Shift+F",
-        None,
-        doc,
-        Some("Search\x1fFind..."),
-    )
-    .push(
-        "Trova successivo",
-        Action::FindNext,
-        "F3",
-        None,
-        doc,
-        Some("Search\x1fFind Next"),
-    )
-    .push(
-        "Trova precedente",
-        Action::FindPrevious,
-        "Shift+F3",
-        None,
-        doc,
-        Some("Search\x1fFind Previous"),
-    )
-    .push(
-        "Sostituisci…",
-        Action::Replace,
-        "Ctrl+H",
-        None,
-        doc && !ctx.read_only,
-        Some("Search\x1fReplace..."),
-    )
-    .sep()
-    .icon(
-        "Cerca nei file…",
-        Action::FindInFiles,
-        "Ctrl+Alt+F",
-        "Search\x1fFind  Replace in Directory...",
-    )
-    .item("Sostituisci nei file…", Action::ReplaceInFiles, "")
-    .when(
-        doc,
-        "Cerca nei documenti aperti…",
-        Action::FindOpenDocuments,
-        "Ctrl+Shift+H",
-    )
-    .sep()
-    .push(
-        "Vai a… (file, riga, simbolo)",
-        Action::GotoAnything,
-        "Ctrl+Shift+G",
-        None,
-        true,
-        Some("Search\x1fGo to..."),
-    )
-    .push(
-        "Vai alla riga…",
-        Action::GotoLine,
-        "Ctrl+G",
-        None,
-        doc,
-        Some("Search\x1fGo to Line..."),
-    )
-    .sep()
-    .when(
-        doc,
-        "Vai a parentesi/ambiente corrispondente",
-        Action::GotoMatch,
-        "Ctrl+]",
-    )
-    .sep()
-    .when(
-        doc,
-        "Attiva/disattiva segnalibro",
-        Action::ToggleBookmark,
-        "Ctrl+F2",
-    )
-    .when(doc, "Segnalibro successivo", Action::NextBookmark, "F2")
-    .when(
-        doc,
-        "Segnalibro precedente",
-        Action::PreviousBookmark,
-        "Shift+F2",
-    )
-    .when(
-        doc,
-        "Rimuovi tutti i segnalibri",
-        Action::ClearBookmarks,
-        "",
-    )
-    .when(
-        doc,
-        "Segna con colore 1",
-        Action::MarkWithColor(1),
-        "Ctrl+1",
-    )
-    .when(
-        doc,
-        "Segna con colore 2",
-        Action::MarkWithColor(2),
-        "Ctrl+2",
-    )
-    .when(
-        doc,
-        "Segna con colore 3",
-        Action::MarkWithColor(3),
-        "Ctrl+3",
-    )
-    .when(
-        doc,
-        "Segna con colore 4",
-        Action::MarkWithColor(4),
-        "Ctrl+4",
-    )
-    .when(
-        doc,
-        "Segna con colore 5",
-        Action::MarkWithColor(5),
-        "Ctrl+5",
-    )
-    // Ctrl+0 resta Zoom predefinito nel menu (collisione già in
-    // NotePadPQ): la pulizia marchi da tastiera passa dal dispatcher
-    // solo con l'editor focalizzato e marchi presenti.
-    .when(doc, "Rimuovi tutti i mark", Action::ClearMarks, "")
-    .sep()
-    .icon(
-        "Palette comandi…",
-        Action::Palette,
-        "Ctrl+Shift+P",
-        "Search\x1fCommand list...",
-    );
+    b.item("Elenco dei comandi...", Action::Palette, "Ctrl+Shift+P")
+        .item(
+            "Vai a... (file, riga, simbolo)",
+            Action::GotoAnything,
+            "Ctrl+Shift+G",
+        )
+        .sep()
+        .when(doc, "Ricerca rapida...", Action::QuickSearch, "Ctrl+F")
+        .when(doc, "Cerca...", Action::Find, "Ctrl+Shift+F")
+        .when(doc, "Cerca successivo", Action::FindNext, "F3")
+        .when(doc, "Cerca precedente", Action::FindPrevious, "Shift+F3")
+        .when(
+            doc && !ctx.read_only,
+            "Sostituisci...",
+            Action::Replace,
+            "Ctrl+H",
+        )
+        .sep()
+        .item(
+            "Cerca e Sostituisci nella directory...",
+            Action::FindInFiles,
+            "Ctrl+Alt+F",
+        )
+        .when(
+            doc,
+            "Cerca e Sostituisci nei documenti aperti",
+            Action::FindOpenDocuments,
+            "Ctrl+Shift+H",
+        )
+        .sep()
+        .when(doc, "Vai alla riga...", Action::GotoLine, "Ctrl+G")
+        .when(
+            doc,
+            "Vai alla corrispondenza (parentesi/ambiente)",
+            Action::GotoMatch,
+            "Ctrl+]",
+        )
+        .sep()
+        .when(
+            doc,
+            "Aggiungi/Rimuovi bookmark",
+            Action::ToggleBookmark,
+            "Ctrl+F2",
+        )
+        .when(doc, "Prossimo bookmark", Action::NextBookmark, "F2")
+        .when(
+            doc,
+            "Bookmark precedente",
+            Action::PreviousBookmark,
+            "Shift+F2",
+        )
+        .when(doc, "Rimuovi tutti i bookmark", Action::ClearBookmarks, "")
+        .sep()
+        .when(
+            doc,
+            "Evidenzia in Rosso (Ctrl+1)",
+            Action::MarkWithColor(1),
+            "Ctrl+1",
+        )
+        .when(
+            doc,
+            "Evidenzia in Verde (Ctrl+2)",
+            Action::MarkWithColor(2),
+            "Ctrl+2",
+        )
+        .when(
+            doc,
+            "Evidenzia in Blu (Ctrl+3)",
+            Action::MarkWithColor(3),
+            "Ctrl+3",
+        )
+        .when(
+            doc,
+            "Evidenzia in Arancione (Ctrl+4)",
+            Action::MarkWithColor(4),
+            "Ctrl+4",
+        )
+        .when(
+            doc,
+            "Evidenzia in Viola (Ctrl+5)",
+            Action::MarkWithColor(5),
+            "Ctrl+5",
+        )
+        // Ctrl+0 resta Zoom predefinito nel menu (collisione già in
+        // NotePadPQ): la pulizia marchi da tastiera passa dal dispatcher
+        // solo con l'editor focalizzato e marchi presenti.
+        .when(doc, "Rimuovi tutti i mark", Action::ClearMarks, "")
+        // Extra di OxiPad.
+        .sep()
+        .item("Sostituisci nei file…", Action::ReplaceInFiles, "");
     b.build()
 }
 
@@ -2126,6 +1909,54 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         );
     }
 
+    let mut split = Builder::new();
+    split
+        .item(
+            "Dividi vista (sinistra/destra)",
+            Action::SplitSideBySide,
+            "Ctrl+Alt+2",
+        )
+        .item(
+            "Dividi vista (sopra/sotto)",
+            Action::SplitTopBottom,
+            "Ctrl+Alt+3",
+        )
+        // Ctrl+Alt+R è anche "Inserisci riferimento all'etichetta
+        // successiva" in LaTeX upstream: collisione già presente in
+        // NotePadPQ, qui la scorciatoia resta alla rotazione split.
+        .item("Ruota split view", Action::RotateSplit, "Ctrl+Alt+R")
+        .sep()
+        .when(
+            ctx.split_open,
+            "Sposta tab nell'altro pannello",
+            Action::MoveTabToOtherPanel,
+            "Ctrl+Alt+M",
+        )
+        .check(
+            "Sincronizza cursore tra pannelli",
+            Action::ToggleSyncCursor,
+            "",
+            ctx.split_sync_cursor,
+        )
+        .check(
+            "Sincronizza zoom tra pannelli",
+            Action::ToggleSyncZoom,
+            "",
+            ctx.split_sync_zoom,
+        )
+        .sep()
+        .when(
+            ctx.split_open,
+            "Chiudi split view",
+            Action::CloseSplitView,
+            "Ctrl+Alt+1",
+        )
+        .when(
+            ctx.split_open,
+            "Chiudi pannello",
+            Action::ClosePanel,
+            "Ctrl+Alt+W",
+        );
     let mut b = Builder::new();
     b.check(
         "Barra degli strumenti",
@@ -2133,20 +1964,19 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         "",
         ctx.toolbar,
     )
-    .icon(
+    .item(
         "Personalizza barra degli strumenti…",
         Action::CustomizeToolbar,
         "",
-        "View\x1fCustomize Toolbar…",
     )
     .check(
         "Barra di ricerca rapida",
         Action::ToggleQuickSearch,
-        "Ctrl+F",
+        "",
         ctx.quick_search,
     )
     .check(
-        "Barra LaTeX/Markdown",
+        "Toolbar linguaggio (LaTeX/Markdown)",
         Action::ToggleLangToolbar,
         "Ctrl+Shift+L",
         ctx.lang_toolbar,
@@ -2160,18 +1990,122 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         ctx.line_numbers,
     )
     .check(
-        "Margine di piegatura",
+        "Margine piega",
         Action::ToggleFoldMargin,
         "",
         ctx.fold_margin,
     )
     .check(
-        "Mostra spazi e tabulazioni",
+        "Mostra spazi e tab",
         Action::ToggleShowWhitespace,
         "",
         ctx.show_whitespace,
     )
     .check("Mostra fine riga", Action::ToggleShowEol, "", ctx.show_eol)
+    .sep()
+    .check("Minimappa", Action::ToggleMinimap, "", ctx.minimap)
+    .check(
+        "Minimap: anteprima hover",
+        Action::ToggleMinimapHover,
+        "",
+        ctx.minimap_hover,
+    )
+    .check(
+        "Pannello compilazione e terminale",
+        Action::ToggleBottomPanel,
+        "Ctrl+`",
+        ctx.bottom_open,
+    )
+    .check(
+        "Terminale",
+        Action::BottomPanel(1),
+        "Ctrl+Shift+`",
+        ctx.bottom_open && ctx.bottom_tab == 1,
+    )
+    .check(
+        "File Browser",
+        Action::LeftPanel(0),
+        "Ctrl+Shift+E",
+        ctx.left_open && ctx.left_tab == 0,
+    )
+    .check(
+        "Gestione progetti",
+        Action::ToggleProjectManager,
+        "",
+        ctx.left_open && ctx.left_tab == 4,
+    )
+    .push(
+        "Pannello caratteri",
+        Action::CharacterPanel,
+        "",
+        Some(ctx.character_panel),
+        ctx.has_doc,
+    )
+    .push(
+        "Riferimenti LaTeX globali",
+        Action::GlobalLatexReferences,
+        "",
+        Some(ctx.global_refs),
+        ctx.has_doc && ctx.mode == HighlightMode::Latex,
+    )
+    .check(
+        "Mostra/Nascondi anteprima",
+        Action::Preview,
+        "F12",
+        ctx.right_open,
+    )
+    .sep()
+    .item("Ingrandisci", Action::ZoomIn, "Ctrl+=")
+    .item("Rimpicciolisci", Action::ZoomOut, "Ctrl+-")
+    .item("Zoom predefinito", Action::ZoomReset, "Ctrl+0")
+    .sep()
+    .sub("Vista divisa", split.build())
+    .sep()
+    .check(
+        "Modalità scrittura (senza distrazioni)",
+        Action::ToggleFocusMode,
+        "F11",
+        ctx.focus_mode,
+    )
+    .check(
+        "Modalità dattilografo (riga centrata)",
+        Action::ToggleTypewriterMode,
+        "",
+        ctx.typewriter_mode,
+    )
+    .check(
+        "Modalità testo semplice",
+        Action::TogglePlainTextMode,
+        "Ctrl+Alt+N",
+        ctx.mode == HighlightMode::Plain,
+    )
+    .sep()
+    .check(
+        "Modifiche Git a margine (gutter)",
+        Action::ToggleGitGutter,
+        "",
+        ctx.git_gutter,
+    )
+    .check(
+        "Git Blame inline (autore per riga)",
+        Action::ToggleGitBlame,
+        "",
+        ctx.git_blame,
+    )
+    .check(
+        "Lista delle funzioni",
+        Action::LeftPanel(1),
+        "Ctrl+Alt+G",
+        ctx.left_open && ctx.left_tab == 1,
+    )
+    .check(
+        "Lista degli include",
+        Action::LeftPanel(5),
+        "",
+        ctx.left_open && ctx.left_tab == 5,
+    )
+    // Extra di OxiPad.
+    .sep()
     .check(
         "Barra di navigazione",
         Action::ToggleBreadcrumbs,
@@ -2184,21 +2118,7 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         "",
         ctx.panel_zoom,
     )
-    .check(
-        "A capo automatico",
-        Action::ToggleWordWrap,
-        "Alt+Z",
-        ctx.word_wrap,
-    )
-    .check("Minimappa", Action::ToggleMinimap, "", ctx.minimap)
-    .check(
-        "Anteprima minimappa al passaggio del mouse",
-        Action::ToggleMinimapHover,
-        "",
-        ctx.minimap_hover,
-    )
     .check("Tema scuro", Action::ToggleTheme, "", ctx.dark)
-    .sep()
     .sub("Pannello laterale", left.build())
     .sub("Pannello inferiore", bottom.build())
     .check(
@@ -2223,115 +2143,7 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
             );
         }
         pos.build()
-    })
-    .check(
-        "Project Manager",
-        Action::ToggleProjectManager,
-        "",
-        ctx.left_open && ctx.left_tab == 4,
-    )
-    .sep()
-    .check(
-        "Modalità senza distrazioni",
-        Action::ToggleFocusMode,
-        "F11",
-        ctx.focus_mode,
-    )
-    .check(
-        "Modalità macchina da scrivere",
-        Action::ToggleTypewriterMode,
-        "",
-        ctx.typewriter_mode,
-    )
-    .sep()
-    .check(
-        "Variazioni Git nel margine",
-        Action::ToggleGitGutter,
-        "",
-        ctx.git_gutter,
-    )
-    .check(
-        "Git Blame per riga",
-        Action::ToggleGitBlame,
-        "",
-        ctx.git_blame,
-    )
-    .sep()
-    .check(
-        "Testo semplice (senza sintassi)",
-        Action::TogglePlainTextMode,
-        "Ctrl+Alt+N",
-        ctx.mode == HighlightMode::Plain,
-    )
-    .push(
-        "Pannello caratteri",
-        Action::CharacterPanel,
-        "",
-        Some(ctx.character_panel),
-        ctx.has_doc,
-        None,
-    )
-    .push(
-        "Riferimenti LaTeX globali",
-        Action::GlobalLatexReferences,
-        "",
-        Some(ctx.global_refs),
-        ctx.has_doc && ctx.mode == HighlightMode::Latex,
-        None,
-    )
-    .sep()
-    .item("Aumenta zoom", Action::ZoomIn, "Ctrl++")
-    .item("Riduci zoom", Action::ZoomOut, "Ctrl+-")
-    .item("Zoom predefinito", Action::ZoomReset, "Ctrl+0");
-    let mut split = Builder::new();
-    split
-        .item(
-            "Dividi vista (sinistra/destra)",
-            Action::SplitSideBySide,
-            "Ctrl+Alt+2",
-        )
-        .item(
-            "Dividi vista (sopra/sotto)",
-            Action::SplitTopBottom,
-            "Ctrl+Alt+3",
-        )
-        // Ctrl+Alt+R è anche "Inserisci riferimento all'etichetta
-        // successiva" in LaTeX upstream: collisione già presente in
-        // NotePadPQ, qui la scorciatoia resta alla rotazione split.
-        .item("Ruota vista divisa", Action::RotateSplit, "Ctrl+Alt+R")
-        .sep()
-        .when(
-            ctx.split_open,
-            "Sposta tab nell'altro pannello",
-            Action::MoveTabToOtherPanel,
-            "Ctrl+Alt+M",
-        )
-        .check(
-            "Sincronizza cursore tra pannelli",
-            Action::ToggleSyncCursor,
-            "",
-            ctx.split_sync_cursor,
-        )
-        .check(
-            "Sincronizza zoom tra pannelli",
-            Action::ToggleSyncZoom,
-            "",
-            ctx.split_sync_zoom,
-        )
-        .sep()
-        .when(
-            ctx.split_open,
-            "Chiudi vista divisa",
-            Action::CloseSplitView,
-            "Ctrl+Alt+1",
-        )
-        .when(
-            ctx.split_open,
-            "Chiudi pannello",
-            Action::ClosePanel,
-            "Ctrl+Alt+W",
-        );
-    b.sep().sub("Vista divisa", split.build());
+    });
     b.build()
 }
 
@@ -2359,11 +2171,17 @@ pub fn languages() -> &'static [HighlightMode] {
 #[must_use]
 pub fn language_label(mode: HighlightMode) -> &'static str {
     match mode {
-        HighlightMode::Plain => "Testo semplice",
+        HighlightMode::Plain => "Testo normale",
         HighlightMode::Latex => "LaTeX",
         HighlightMode::Markdown => "Markdown",
         HighlightMode::Typst => "Typst",
-        HighlightMode::Code(language) => language.display,
+        // Nomi di «Imposta tipo di file» di NotePadPQ.
+        HighlightMode::Code(language) => match language.alias {
+            "bash" => "Bash/Shell",
+            "cpp" => "C/C++",
+            "ini" => "INI/Config",
+            _ => language.display,
+        },
     }
 }
 
@@ -2387,14 +2205,11 @@ pub fn comment_prefix(mode: HighlightMode) -> Option<&'static str> {
 fn document_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
     let mut languages_menu = Builder::new();
-    languages_menu
-        .when(doc, "Automatico", Action::SetLanguageAuto, "")
-        .when(doc, "Successivo", Action::NextLanguage, "")
-        .sep();
-    for (index, &mode) in languages().iter().enumerate() {
-        if index == 4 {
-            languages_menu.sep();
-        }
+    languages_menu.when(doc, "Auto", Action::SetLanguageAuto, "");
+    // In ordine di nome, come «Imposta tipo di file» di NotePadPQ.
+    let mut modes = languages().to_vec();
+    modes.sort_by_key(|&mode| language_label(mode));
+    for mode in modes {
         languages_menu.radio(
             language_label(mode),
             Action::SetLanguage(mode),
@@ -2403,70 +2218,42 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
             doc,
         );
     }
-    let mut b = Builder::new();
-    b.check(
-        "Rientro automatico",
-        Action::ToggleAutoIndent,
-        "",
-        ctx.auto_indent,
-    )
-    .check(
-        "Auto-indenta su incolla",
-        Action::ToggleAutoIndentPaste,
-        "",
-        ctx.auto_indent_paste,
-    )
-    .check(
-        "Chiusura automatica parentesi/virgolette",
-        Action::ToggleAutoClose,
-        "",
-        ctx.auto_close,
-    )
-    .check(
-        "Tipografia intelligente",
-        Action::ToggleSmartTypography,
-        "",
-        ctx.smart_typography,
-    )
-    .check(
-        "Focus paragrafo",
-        Action::ToggleParagraphFocus,
-        "",
-        ctx.paragraph_focus,
-    )
-    .push(
-        "Segui file (tail -f)",
-        Action::ToggleFollowFile,
-        "",
-        Some(ctx.follow_file),
-        ctx.has_path,
-        None,
-    )
-    .when(doc, "Piega tutto", Action::FoldAll, "")
-    .when(doc, "Espandi tutto", Action::UnfoldAll, "")
-    .sep();
-    let mut endings = Builder::new();
-    for choice in [
-        LineEndingChoice::Lf,
-        LineEndingChoice::Crlf,
-        LineEndingChoice::Cr,
+    languages_menu
+        .sep()
+        .when(doc, "Successivo", Action::NextLanguage, "");
+    let mut dictionary = Builder::new();
+    for (code, label) in [
+        ("it", "Italiano"),
+        ("en", "English"),
+        ("de", "Deutsch"),
+        ("fr", "Français"),
+        ("es", "Español"),
+        ("pl", "Polski"),
     ] {
-        let selected = match choice {
-            LineEndingChoice::Lf => ctx.eol == "LF",
-            LineEndingChoice::Crlf => ctx.eol == "CRLF",
-            LineEndingChoice::Cr => ctx.eol == "CR",
-        };
-        endings.radio(
-            choice.label(),
-            Action::SetLineEnding(choice),
+        dictionary.radio(
+            label,
+            Action::SetDictionary(code),
             "",
-            selected,
+            ctx.dictionary == code,
             true,
         );
     }
-    b.sub("Fine riga", endings.build())
-        .check("Scrivi BOM Unicode", Action::ToggleBom, "", ctx.bom)
-        .sep();
+    let mut indent = Builder::new();
+    indent
+        .radio(
+            "Dimensione tab (Tab)",
+            Action::SetIndentTabs(true),
+            "",
+            ctx.use_tabs,
+            true,
+        )
+        .radio(
+            "Usa spazi al posto di tab",
+            Action::SetIndentTabs(false),
+            "",
+            !ctx.use_tabs,
+            true,
+        );
     let mut encodings = Builder::new();
     for (index, choice) in [
         EncodingChoice::Utf8,
@@ -2496,105 +2283,142 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
             true,
         );
     }
-    b.sub("Codifica", encodings.build()).sep();
-    let mut indent = Builder::new();
-    indent
-        .radio(
-            "Tab size (Tab)",
-            Action::SetIndentTabs(true),
-            "",
-            ctx.use_tabs,
-            true,
-        )
-        .radio(
-            "Usa spazi invece di tab",
-            Action::SetIndentTabs(false),
-            "",
-            !ctx.use_tabs,
-            true,
-        )
-        .sep()
-        .item("Larghezza rientro…", Action::IndentWidth, "");
-    b.sub("Tipo di rientro", indent.build())
-        .sep()
-        .check(
-            "Controllo ortografico",
-            Action::ToggleSpellCheck,
-            "F4",
-            ctx.spell_check,
-        )
-        .when(
-            ctx.has_doc,
-            "Revisione ortografica…",
-            Action::SpellReview,
-            "Shift+F4",
-        )
-        .sep();
-    let mut dictionary = Builder::new();
-    for (code, label) in [
-        ("it", "Italiano"),
-        ("en", "English"),
-        ("de", "Deutsch"),
-        ("fr", "Français"),
-        ("es", "Español"),
-        ("pl", "Polski"),
+    let mut endings = Builder::new();
+    for choice in [
+        LineEndingChoice::Lf,
+        LineEndingChoice::Crlf,
+        LineEndingChoice::Cr,
     ] {
-        dictionary.radio(
-            label,
-            Action::SetDictionary(code),
+        let selected = match choice {
+            LineEndingChoice::Lf => ctx.eol == "LF",
+            LineEndingChoice::Crlf => ctx.eol == "CRLF",
+            LineEndingChoice::Cr => ctx.eol == "CR",
+        };
+        endings.radio(
+            choice.label(),
+            Action::SetLineEnding(choice),
             "",
-            ctx.dictionary == code,
+            selected,
             true,
         );
     }
-    b.sub("Lingua dizionario", dictionary.build())
-        .sep()
-        .sub(
-            &format!("Linguaggio: {}", language_label(ctx.mode)),
-            languages_menu.build(),
-        )
-        .push(
-            "Sola lettura",
-            Action::ToggleReadOnly,
-            "",
-            Some(ctx.read_only),
-            doc,
-            None,
-        )
-        .sep()
-        .when(doc, "Conteggio parole", Action::WordCount, "")
-        .when(doc, "Frequenza parole…", Action::WordFrequency, "")
-        .when(doc, "Obiettivo di scrittura…", Action::WritingGoal, "")
-        .sep()
-        .when(doc, "Clona documento", Action::CloneDocument, "")
-        .when(doc, "Attività (Markdown)", Action::ToggleTask, "Ctrl+Alt+L")
-        .sep()
-        .when(
-            doc,
-            "Inserisci/aggiorna indice Markdown",
-            Action::MarkdownToc,
-            "Ctrl+Shift+U",
-        )
-        .when(
-            doc,
-            "Inserisci wikilink Markdown…",
-            Action::MarkdownWikilink,
-            "",
-        )
-        .when(
-            doc,
-            "Mostra backlink Markdown",
-            Action::MarkdownBacklinks,
-            "",
-        )
-        .sep()
-        .when(doc, "Rimuovi marcatori", Action::RemoveMarkers, "")
-        .when(
-            doc,
-            "Rimuovi indicatori di errore",
-            Action::RemoveErrors,
-            "",
-        );
+    let mut b = Builder::new();
+    b.check(
+        "A capo automatico",
+        Action::ToggleWordWrap,
+        "Alt+Z",
+        ctx.word_wrap,
+    )
+    .check(
+        "Indentazione automatica",
+        Action::ToggleAutoIndent,
+        "",
+        ctx.auto_indent,
+    )
+    .check(
+        "Auto-indenta su incolla",
+        Action::ToggleAutoIndentPaste,
+        "",
+        ctx.auto_indent_paste,
+    )
+    .check(
+        "Auto-chiusura parentesi/virgolette",
+        Action::ToggleAutoClose,
+        "",
+        ctx.auto_close,
+    )
+    .check(
+        "Controllo Ortografico",
+        Action::ToggleSpellCheck,
+        "F4",
+        ctx.spell_check,
+    )
+    .when(
+        doc,
+        "Revisione ortografica...",
+        Action::SpellReview,
+        "Shift+F4",
+    )
+    .check(
+        "Tipografia intelligente",
+        Action::ToggleSmartTypography,
+        "",
+        ctx.smart_typography,
+    )
+    .check(
+        "Focus paragrafo",
+        Action::ToggleParagraphFocus,
+        "",
+        ctx.paragraph_focus,
+    )
+    .sub("Lingua dizionario", dictionary.build())
+    .sep()
+    .sub("Tipo di indentazione", indent.build())
+    .item("Larghezza indentazione", Action::IndentWidth, "")
+    .sep()
+    .push(
+        "Sola lettura",
+        Action::ToggleReadOnly,
+        "",
+        Some(ctx.read_only),
+        doc,
+    )
+    .check("Scrivi BOM Unicode", Action::ToggleBom, "", ctx.bom)
+    .push(
+        "Segui il file (tail -f)",
+        Action::ToggleFollowFile,
+        "",
+        Some(ctx.follow_file),
+        ctx.has_path,
+    )
+    .sep()
+    .sub("Imposta tipo di file", languages_menu.build())
+    .sub("Imposta codifica", encodings.build())
+    .sub("Imposta fine riga", endings.build())
+    .sep()
+    .when(doc, "Clona documento", Action::CloneDocument, "")
+    .sep()
+    .when(doc, "Piega tutto", Action::FoldAll, "")
+    .when(doc, "Espandi tutto", Action::UnfoldAll, "")
+    .sep()
+    .when(doc, "Rimuovi marcatori", Action::RemoveMarkers, "")
+    .when(
+        doc,
+        "Rimuovi indicatori di errore",
+        Action::RemoveErrors,
+        "",
+    )
+    .sep()
+    .when(
+        doc,
+        "Segna/desegna attività",
+        Action::ToggleTask,
+        "Ctrl+Alt+L",
+    )
+    .sep()
+    .when(
+        doc,
+        "Inserisci/aggiorna indice Markdown",
+        Action::MarkdownToc,
+        "Ctrl+Shift+U",
+    )
+    .when(
+        doc,
+        "Inserisci wikilink Markdown",
+        Action::MarkdownWikilink,
+        "",
+    )
+    .when(
+        doc,
+        "Mostra backlink Markdown",
+        Action::MarkdownBacklinks,
+        "",
+    )
+    .sep()
+    .when(doc, "Conteggio parole", Action::WordCount, "")
+    .when(doc, "Frequenza parole...", Action::WordFrequency, "")
+    .sep()
+    .when(doc, "Obiettivo di scrittura...", Action::WritingGoal, "");
     b.build()
 }
 
@@ -2603,59 +2427,61 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
     let writable = doc && !ctx.read_only;
     let mut b = Builder::new();
-    b.when(
-        writable,
-        "Inizia registrazione macro",
-        Action::ToolsMacroRecord,
-        "",
-    )
-    .when(
-        writable,
-        "Ferma registrazione macro",
-        Action::ToolsMacroStop,
-        "",
-    )
-    .when(doc, "Esegui macro", Action::ToolsMacroPlay, "")
-    .when(doc, "Esegui macro N volte…", Action::ToolsMacroPlayN, "")
-    .when(doc, "Salva macro…", Action::ToolsMacroSave, "")
-    .when(doc, "Carica macro…", Action::ToolsMacroLoad, "")
-    .sep()
-    .when(doc, "Sessioni nominate…", Action::ToolsSessionManager, "")
-    .when(doc, "Confronta file…", Action::ToolsCompareFiles, "")
-    .when(writable, "Selettore colore…", Action::ToolsColorPicker, "")
-    .when(
-        doc,
-        "Tester espressioni regolari…",
-        Action::ToolsRegexTester,
-        "",
-    )
-    .when(
-        doc,
-        "Convertitore numerico…",
-        Action::ToolsNumberConverter,
-        "",
-    )
-    .when(
-        writable,
-        "Statistiche colonna",
-        Action::ToolsColumnStats,
-        "Ctrl+Alt+S",
-    )
-    .when(
-        writable,
-        "Genera testo segnaposto (Lorem Ipsum)…",
-        Action::ToolsLoremIpsum,
-        "",
-    )
-    .when(writable, "Converti testo…", Action::ToolsTextConverter, "")
-    .when(doc, "Editor scorciatoie…", Action::ToolsShortcutEditor, "")
-    .sep()
-    .item("Ricarica configurazione", Action::ToolsReloadConfig, "")
-    .sep()
-    .item("Preferenze…", Action::Preferences, "Ctrl+Alt+P")
-    .item("Apri impostazioni (file)…", Action::OpenSettingsFile, "")
-    .sep()
-    .when(doc, "Apri terminale qui", Action::ToolsOpenTerminal, "");
+    b.when(writable, "Registra macro", Action::ToolsMacroRecord, "")
+        .when(writable, "Ferma registrazione", Action::ToolsMacroStop, "")
+        .when(doc, "Esegui macro", Action::ToolsMacroPlay, "")
+        .when(doc, "Esegui macro N volte...", Action::ToolsMacroPlayN, "")
+        .when(doc, "Salva macro...", Action::ToolsMacroSave, "")
+        .when(doc, "Carica macro...", Action::ToolsMacroLoad, "")
+        .sep()
+        .when(doc, "Gestione sessioni...", Action::ToolsSessionManager, "")
+        .sep()
+        .when(doc, "Confronta file...", Action::ToolsCompareFiles, "")
+        .when(
+            writable,
+            "Selettore colori...",
+            Action::ToolsColorPicker,
+            "",
+        )
+        .when(
+            doc,
+            "Tester espressioni regolari...",
+            Action::ToolsRegexTester,
+            "",
+        )
+        .when(
+            doc,
+            "Convertitore numeri...",
+            Action::ToolsNumberConverter,
+            "",
+        )
+        .when(
+            writable,
+            "Statistiche colonna…",
+            Action::ToolsColumnStats,
+            "Ctrl+Alt+S",
+        )
+        .when(
+            writable,
+            "Genera testo segnaposto (Lorem Ipsum)…",
+            Action::ToolsLoremIpsum,
+            "",
+        )
+        .when(writable, "Converti testo…", Action::ToolsTextConverter, "")
+        .when(
+            doc,
+            "Editor scorciatoie...",
+            Action::ToolsShortcutEditor,
+            "",
+        )
+        .item("Ricarica configurazione", Action::ToolsReloadConfig, "")
+        .sep()
+        .item("Preferenze...", Action::Preferences, "Ctrl+Alt+P")
+        .sep()
+        .when(doc, "Apri terminale qui", Action::ToolsOpenTerminal, "")
+        // Extra di OxiPad.
+        .sep()
+        .item("Apri impostazioni (file)…", Action::OpenSettingsFile, "");
     b.build()
 }
 
@@ -2669,7 +2495,6 @@ fn latex_menu(ctx: &Context) -> Vec<Entry> {
         shortcut: shortcut.into(),
         check: None,
         enabled: true,
-        icon: None,
         radio: false,
     };
     // _insert_cmd("\\x") == \x{selezione} con il cursore tra le graffe.
@@ -3114,7 +2939,6 @@ fn latex_menu(ctx: &Context) -> Vec<Entry> {
                     shortcut: "".into(),
                     check: Some(ctx.chktex_on_save),
                     enabled: true,
-                    icon: None,
                     radio: false,
                 },
                 Entry::Sep,
@@ -3147,7 +2971,6 @@ fn markdown_menu() -> Vec<Entry> {
             shortcut: shortcut.into(),
             check: None,
             enabled: true,
-            icon: None,
             radio: false,
         }
     };
@@ -3207,11 +3030,15 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
     let mut b = Builder::new();
     b.when(doc, "Esegui", Action::Run, "F5")
         .when(doc, "Compila", Action::Build, "F6")
-        .when(doc, "Compila completa", Action::BuildOnly, "F7")
+        .when(doc, "Build", Action::BuildOnly, "F7")
         .when(doc, "Compila e mostra", Action::BuildAndView, "")
-        .when(ctx.build_running, "Interrompi build", Action::StopBuild, "")
-        .when(doc, "Profili di compilazione…", Action::BuildProfiles, "F8")
-        .when(doc, "Attività progetto…", Action::ProjectTasks, "")
+        .when(ctx.build_running, "Interrompi", Action::StopBuild, "")
+        .when(
+            doc,
+            "Profili di compilazione...",
+            Action::BuildProfiles,
+            "F8",
+        )
         .sep()
         .when(
             doc && ctx.build_diagnostics > 0,
@@ -3227,39 +3054,39 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
         )
         .sep()
         .check(
-            "Pulisci ausiliari prima di compilare",
+            "Pulisci file ausiliari LaTeX prima della compilazione",
             Action::ToggleCleanAuxBefore,
             "",
             ctx.clean_aux_before,
         )
         .check(
-            "Pulisci ausiliari dopo la compilazione",
+            "Pulisci file ausiliari LaTeX dopo la compilazione",
             Action::ToggleCleanAuxAfter,
             "",
             ctx.clean_aux_after,
         )
         .check(
-            "Conserva .synctex.gz",
+            "Mantieni il file .synctex.gz",
             Action::ToggleKeepSynctex,
             "",
             ctx.keep_synctex,
         )
-        .when(doc, "Pulisci ausiliari ora", Action::CleanAuxNow, "")
+        .when(doc, "Pulisci file ausiliari ora", Action::CleanAuxNow, "")
         .sep()
         .check(
-            "Modalità bozza (senza PDF)",
+            "⚡ Modalità Draft (nessun pdf prodotto)",
             Action::ToggleDraftMode,
             "",
             ctx.draft_mode,
         )
         .check(
-            "Esegui strumenti ausiliari automaticamente",
+            "Esegui automaticamente i tool ausiliari LaTeX",
             Action::ToggleAuxiliaryAuto,
             "",
             ctx.auxiliary_auto,
         )
         .check(
-            "Auto-pulisci ausiliari obsoleti e riprova",
+            "Pulisci e rilancia automaticamente se gli ausiliari LaTeX sono corrotti",
             Action::ToggleAutoCleanRetry,
             "",
             ctx.auto_clean_retry,
@@ -3278,7 +3105,7 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
             ctx.build_on_edit,
         )
         .check(
-            "Compila al cambio dei file di progetto",
+            "Compila quando cambiano file del progetto",
             Action::ToggleBuildOnFileChange,
             "",
             ctx.build_on_file_change,
@@ -3290,6 +3117,29 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
             ctx.unified_errors,
         )
         .sep()
+        .when(
+            doc,
+            "Vai alla definizione",
+            Action::LspDefinition,
+            "Ctrl+F12",
+        )
+        .when(
+            doc,
+            "Mostra riferimenti",
+            Action::LspReferences,
+            "Shift+F12",
+        )
+        .when(doc, "Rinomina simbolo", Action::LspRename, "Shift+F6")
+        .when(
+            doc,
+            "Formatta documento (LSP)",
+            Action::LspFormat,
+            "Ctrl+Alt+Shift+F",
+        )
+        .when(doc, "Mostra diagnostici", Action::LspDiagnostics, "")
+        // Extra di OxiPad.
+        .sep()
+        .when(doc, "Attività progetto…", Action::ProjectTasks, "")
         .sub(
             &format!(
                 "Profilo attivo: {}",
@@ -3301,49 +3151,26 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
             ),
             engines.build(),
         )
-        .check(
-            "Anteprima (PDF/Markdown)",
-            Action::Preview,
-            "F12",
-            ctx.right_open,
-        )
         .when(
             doc && latex,
             "SyncTeX: mostra nel PDF",
             Action::SyncTexForward,
             "",
         )
-        .sep()
-        .when(doc, "Diagnostica LSP", Action::LspDiagnostics, "")
         .when(doc, "Completamento LSP", Action::LspComplete, "Ctrl+Space")
         .when(doc, "Informazioni al cursore (LSP)", Action::LspHover, "F1")
-        .when(doc, "Vai a definizione", Action::LspDefinition, "Ctrl+F12")
         .when(
             doc,
             "Azioni rapide (LSP)…",
             Action::LspCodeActions,
             "Ctrl+.",
-        )
-        .when(doc, "Trova riferimenti", Action::LspReferences, "Shift+F12")
-        .when(doc, "Rinomina simbolo", Action::LspRename, "Shift+F6")
-        .when(
-            doc,
-            "Formatta documento (LSP)",
-            Action::LspFormat,
-            "Ctrl+Alt+Shift+F",
-        )
-        .sep()
-        .check(
-            "Terminale",
-            Action::BottomPanel(1),
-            "Ctrl+Shift+`",
-            ctx.bottom_open && ctx.bottom_tab == 1,
         );
     b.build()
 }
 
 fn plugin_menu(ctx: &Context) -> Vec<Entry> {
     let mut b = Builder::new();
+    b.item("Gestione plugin...", Action::LeftPanel(2), "").sep();
     for plugin in &ctx.plugins {
         let items = plugin
             .commands
@@ -3354,7 +3181,6 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
                 shortcut: "".into(),
                 check: None,
                 enabled: ctx.has_doc,
-                icon: None,
                 radio: false,
             })
             .collect();
@@ -3363,12 +3189,6 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
     if ctx.plugins.is_empty() {
         b.note("Nessun plugin");
     }
-    b.sep().check(
-        "Pannello plugin",
-        Action::LeftPanel(2),
-        "",
-        ctx.left_open && ctx.left_tab == 2,
-    );
     b.build()
 }
 
@@ -3411,14 +3231,21 @@ fn window_menu(ctx: &Context) -> Vec<Entry> {
 
 fn help_menu() -> Vec<Entry> {
     let mut b = Builder::new();
-    b.item("Scorciatoie da tastiera", Action::Shortcuts, "")
-        .item("Palette comandi…", Action::Palette, "Ctrl+Shift+P")
-        .item("Manuale", Action::Manual, "")
+    b.item("Manuale", Action::Manual, "")
         .sep()
-        .item("Controlla aggiornamenti…", Action::CheckUpdates, "")
-        .item("Sostieni il progetto (PayPal)…", Action::SupportProject, "")
+        .item("Informazioni su OxiPad...", Action::About, "")
         .sep()
-        .item("Informazioni su OxiPad", Action::About, "");
+        .item("Controlla aggiornamenti...", Action::CheckUpdates, "")
+        .sep()
+        .item(
+            "Supporta il progetto (PayPal)...",
+            Action::SupportProject,
+            "",
+        )
+        // Extra di OxiPad.
+        .sep()
+        .item("Scorciatoie da tastiera", Action::Shortcuts, "")
+        .item("Palette comandi…", Action::Palette, "");
     b.build()
 }
 
@@ -3432,7 +3259,6 @@ pub fn wrap_item(label: &str, before: &'static str, after: &'static str) -> Entr
         shortcut: "".into(),
         check: None,
         enabled: true,
-        icon: None,
         radio: false,
     }
 }
@@ -3660,11 +3486,11 @@ mod tests {
         for (path, _) in leaves(&menus) {
             for bad in ["PayPal", "About Qt", "Python", "No results", "  Replace"] {
                 if bad == "Python"
-                    && (path.contains("Nuovo da modello") || path.contains("Linguaggio"))
+                    && (path.contains("Nuovo da modello") || path.contains("Imposta tipo di file"))
                 {
                     continue;
                 }
-                if path.contains("Sostieni il progetto") && bad == "PayPal" {
+                if path.contains("Supporta il progetto") && bad == "PayPal" {
                     continue;
                 }
                 assert!(!path.contains(bad), "{path}");
@@ -3743,7 +3569,7 @@ mod tests {
         let checked = leaves(&menus)
             .into_iter()
             .filter(|(path, entry)| {
-                path.contains("Linguaggio")
+                path.contains("Imposta tipo di file")
                     && matches!(
                         entry,
                         Entry::Item {

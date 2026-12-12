@@ -106,3 +106,105 @@ fn latex_preview_without_pdf_shows_the_structure() {
     assert!(section.ends_with("Uno"), "{section}");
     assert!(visible(&state, &section).is_some(), "struttura assente");
 }
+
+/// Riferimento esportato dal NotePadPQ vivo (`tools/npq_export.py`).
+const NPQ_MENU: &str = include_str!("../../../fixtures/ui/npq_menu.tsv");
+
+/// Etichetta confrontabile: senza puntini, maiuscole e spazi doppi.
+fn norm(label: &str) -> String {
+    label
+        .replace('…', "")
+        .replace("...", "")
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `(menu, etichetta) → icona` di tutte le voci della menubar.
+fn oxi_icons(
+    state: &State,
+    out: &mut std::collections::HashMap<(String, String), Option<&'static str>>,
+) {
+    fn walk(
+        menu: &str,
+        items: &[Entry],
+        out: &mut std::collections::HashMap<(String, String), Option<&'static str>>,
+    ) {
+        for entry in items {
+            let label = match entry {
+                Entry::Item { label, .. } | Entry::Sub { label, .. } => label,
+                _ => continue,
+            };
+            out.entry((menu.to_string(), norm(label)))
+                .or_insert_with(|| menu_view::entry_icon(entry));
+            walk(menu, entry.children(), out);
+        }
+    }
+    for menu in state.menus().iter() {
+        walk(&norm(&menu.title), &menu.items, out);
+    }
+}
+
+/// Voci di NotePadPQ non ancora realizzate (vedi `claude-oxipad.md`):
+/// l'elenco può solo accorciarsi.
+const NOT_YET: &[&str] = &[
+    "Strumenti › Format Document",
+    "Strumenti › Format Selection",
+    "Strumenti › Preferenze Formatter",
+    "Strumenti › Cifra/Decifra",
+    "Plugin › AI Assistant",
+    "Plugin › Cronologia appunti",
+    "Plugin › Confronta e unisci",
+    "Plugin › Navigatore FTP",
+    "Plugin › Visualizzatore Hex",
+    "Plugin › Visualizzatore PDF",
+    // Rich Text è fuori ambito per decisione del 2026-12-12.
+    "Plugin › Editor Rich Text",
+    "Plugin › Cerca PQ",
+    "Plugin › Foglio di calcolo",
+    "Aiuto › Aiuto contestuale",
+    // Non applicabile.
+    "Aiuto › Informazioni su Qt",
+];
+
+/// Ogni voce che in NotePadPQ ha un'icona la ha anche qui, ed è la stessa.
+#[test]
+fn menu_icons_match_notepadpq() {
+    isolate_network();
+    let env = Env::new("vista-icone");
+    let mut have = std::collections::HashMap::new();
+    for doc in [Doc::Tex, Doc::Md] {
+        let (state, _) = fresh(&env, 1, doc);
+        oxi_icons(&state, &mut have);
+    }
+    let mut wrong = Vec::new();
+    for row in NPQ_MENU.lines().filter(|line| !line.starts_with('#')) {
+        let cells: Vec<&str> = row.split('\t').collect();
+        let (path, icon) = (cells[0], cells[2].trim_end_matches(".svg"));
+        if icon.is_empty() {
+            continue;
+        }
+        let mut parts = path.split(" › ");
+        let menu = norm(parts.next().unwrap());
+        let label = norm(path.rsplit(" › ").next().unwrap()).replace("notepadpq", "oxipad");
+        let found = have.get(&(menu, label));
+        if NOT_YET.iter().any(|prefix| path.starts_with(prefix)) {
+            if found.is_some_and(|found| *found == Some(icon)) {
+                wrong.push(format!("{path}: ora c'è, toglila da NOT_YET"));
+            }
+            continue;
+        }
+        match found {
+            Some(Some(found)) if *found == icon => {}
+            Some(found) => wrong.push(format!("{path}: attesa {icon}, c'è {found:?}")),
+            None => wrong.push(format!("{path}: voce assente")),
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} voci senza l'icona di NotePadPQ:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}

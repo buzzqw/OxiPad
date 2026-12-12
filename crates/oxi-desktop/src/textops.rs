@@ -38,6 +38,8 @@ pub enum LineOp {
     SortRandom,
     /// `remove_duplicate_*`: prima occorrenza, confronto senza spazi ai lati.
     Dedup,
+    /// «(in ordine)»: in NotePadPQ fa lo stesso di [`Self::Dedup`].
+    DedupOrdered,
     /// `remove_unique_lines`: tiene solo le righe ripetute.
     RemoveUnique,
     /// `keep_unique_lines`: tiene solo le righe che compaiono una volta.
@@ -198,7 +200,7 @@ fn transform_lines(lines: Vec<&str>, op: LineOp, tab: usize) -> Vec<String> {
             v.sort_by_key(|line| std::cmp::Reverse(line.chars().count()));
             v
         }
-        LineOp::Dedup => {
+        LineOp::Dedup | LineOp::DedupOrdered => {
             let mut seen = std::collections::HashSet::new();
             lines
                 .into_iter()

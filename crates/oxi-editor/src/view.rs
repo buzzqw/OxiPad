@@ -23,7 +23,8 @@ use std::time::{Duration, Instant};
 /// resta il monospace di sistema. `Family::Name` vuole `&'static str`:
 /// i nomi sono pochi e vengono leakati una sola volta in cache.
 /// Colori dei 5 marchi upstream (sfondo semitrasparente).
-fn mark_color_paint(color: u8) -> Color {
+#[must_use]
+pub fn mark_color(color: u8) -> Color {
     let (r, g, b) = match color {
         1 => (0xff, 0x63, 0x47),
         2 => (0x3c, 0xb3, 0x71),
@@ -1134,7 +1135,7 @@ impl canvas::Program<Message> for Program<'_> {
                         ));
                     }
                 }
-                for &(mark_start, mark_end, mark_color) in editor.marks() {
+                for &(mark_start, mark_end, kind) in editor.marks() {
                     let mark = Selection {
                         anchor: ByteOffset(mark_start),
                         head: ByteOffset(mark_end),
@@ -1146,7 +1147,7 @@ impl canvas::Program<Message> for Program<'_> {
                         frame.fill_rectangle(
                             Point::new(x0, y),
                             Size::new(row_column_x(last) - x0, row_h),
-                            mark_color_paint(mark_color),
+                            mark_color(kind),
                         );
                     }
                 }

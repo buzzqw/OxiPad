@@ -1,0 +1,544 @@
+# generato da tools/npq_export.py — non modificare a mano
+# percorso	chiave	icona	scorciatoia
+File › Nuovo	new	file-plus.svg	Ctrl+N
+File › Nuovo da modello			
+File › Nuovo da modello › Python			
+File › Nuovo da modello › HTML			
+File › Nuovo da modello › Markdown			
+File › Nuovo da modello › Bash			
+File › Nuovo da modello › C/C++			
+File › Nuovo da modello › JavaScript			
+File › Nuovo da modello › LaTeX			
+File › Nuovo da modello › LaTeX › article			
+File › Nuovo da modello › LaTeX › beamer			
+File › Nuovo da modello › LaTeX › report			
+File › Apri...	open	folder-open.svg	Ctrl+O
+File › Apri file selezionato	open_selected	external-link.svg	Ctrl+Shift+O
+File › File recenti			
+File › File recenti › Nessun risultato trovato per "".			
+File › Salva	save	save.svg	Ctrl+S
+File › Salva come...	save_as	file-check.svg	
+File › Salva tutto	save_all	database.svg	Ctrl+Shift+S
+File › Ricarica dal disco	reload	rotate-cw.svg	Ctrl+Shift+R
+File › Cronologia locale…	local_history		
+File › Confronta con file salvato	diff_vs_saved	git-compare.svg	
+File › Ripristina come			
+File › Ripristina come › Ricarica dal disco			
+File › Ripristina come › File recenti			
+File › Proprietà	file_properties	file-search.svg	Ctrl+Shift+V
+File › Impostazioni pagina	page_setup		
+File › Stampa...	print	printer.svg	Ctrl+P
+File › Anteprima di stampa	print_preview	layout-template.svg	
+File › Genera PDF	export_pdf	file-text.svg	
+File › Esporta come…	export_as		
+File › Chiudi	close	x-square.svg	Ctrl+W
+File › Chiudi gli altri	close_others	x-circle.svg	
+File › Chiudi tutto	close_all	layers.svg	Ctrl+Shift+W
+File › Esci	quit	log-out.svg	Ctrl+Q
+Modifica › Annulla	undo	undo.svg	Ctrl+Z
+Modifica › Ripeti	redo	redo.svg	Ctrl+Y
+Modifica › Taglia	cut	scissors.svg	Ctrl+X
+Modifica › Copia	copy	copy.svg	Ctrl+C
+Modifica › Incolla	paste	clipboard.svg	Ctrl+V
+Modifica › Elimina	delete	trash-2.svg	Del
+Modifica › Seleziona tutto	select_all	check-square.svg	Ctrl+A
+Modifica › Copia percorso file	copy_path	link.svg	
+Modifica › Copia nome file	copy_filename	file.svg	
+Modifica › 🖊  Multi-cursore			
+Modifica › 🖊  Multi-cursore › Seleziona prossima occorrenza	mc_next_occ		Ctrl+D
+Modifica › 🖊  Multi-cursore › Seleziona tutte le occorrenze	mc_all_occ		Ctrl+Shift+D
+Modifica › 🖊  Multi-cursore › Aggiungi cursore sopra	mc_add_above		Ctrl+Alt+Up
+Modifica › 🖊  Multi-cursore › Aggiungi cursore sotto	mc_add_below		Ctrl+Alt+Down
+Modifica › 🖊  Multi-cursore › Inserisci numeri incrementali	mc_numbers		Ctrl+Alt+Shift+C
+Modifica › 🖊  Multi-cursore › Rimuovi cursori extra	mc_clear		Esc
+Testo › Grassetto	markup_bold	bold.svg	Ctrl+B
+Testo › Corsivo	markup_italic	italic.svg	Ctrl+I
+Testo › Barrato	markup_strike	strikethrough.svg	Ctrl+Shift+X
+Testo › Avvolgi in Ambiente...	wrap_env	braces.svg	Alt+E
+Testo › Commenta/Decommenta riga	toggle_comment	hash.svg	Ctrl+E
+Testo › Commenta riga(e)	comment_line	hash.svg	
+Testo › Decommenta riga(e)	uncomment_line	code-2.svg	
+Testo › Allinea Tabella	align_table	table-2.svg	Alt+T
+Testo › Converti in tabella			
+Testo › Converti in tabella › Markdown	convert_table_md		Ctrl+Alt+T
+Testo › Converti in tabella › LaTeX tabularx	convert_table_tex		
+Testo › Aumenta indentazione	indent	indent.svg	Ctrl+Shift+I
+Testo › Diminuisci indentazione	unindent	outdent.svg	Ctrl+U
+Testo › Indentazione intelligente	indent_smart	sparkles.svg	
+Testo › Rimuovi spazi finali	trim_trailing	eraser.svg	
+Testo › Converti tab in spazi	tabs_to_spaces	arrow-left-right.svg	
+Testo › Converti spazi in tab	spaces_to_tabs	outdent.svg	
+Testo › Column editor…	column_editor	table.svg	Alt+C
+Testo › Unisci righe	join_lines	git-merge.svg	
+Testo › Interruzione riga	line_break	corner-down-left.svg	
+Testo › Riflusso righe/blocco	wrap_lines	wrap-text.svg	
+Testo › MAIUSCOLO	uppercase	type.svg	
+Testo › minuscolo	lowercase	pilcrow.svg	
+Testo › Prima Lettera Maiuscola	titlecase	list-ordered.svg	
+Testo › iNVERTI mAIUSCOLO/mINUSCOLO	invert_case	arrow-left-right.svg	Ctrl+Alt+U
+Testo › Inserisci data/ora	insert_date	calendar.svg	
+Testo › Formatta documento	format_document	file-check.svg	Alt+Shift+F
+Righe › Ordina righe...	sort_lines_menu	arrow-up-down.svg	
+Righe › Ordina righe crescente	sort_asc	chevrons-up.svg	
+Righe › Ordina righe decrescente	sort_desc	chevrons-down.svg	
+Righe › Ordina per lunghezza (↑)	sort_by_length_asc	arrow-up-down.svg	
+Righe › Ordina per lunghezza (↓)	sort_by_length_desc	arrow-up-down.svg	
+Righe › Ordina casualmente	sort_random	refresh-cw.svg	
+Righe › Rimuovi righe duplicate (ordinate)	remove_dup_sorted	copy.svg	
+Righe › Rimuovi righe duplicate (in ordine)	remove_dup_ordered	layers.svg	
+Righe › Rimuovi righe uniche	remove_unique	x-circle.svg	
+Righe › Mantieni righe uniche	keep_unique	check-square.svg	
+Righe › Rimuovi righe vuote	remove_empty	eraser.svg	
+Righe › Rimuovi righe solo spazi	remove_whitespace	pilcrow.svg	
+Righe › Rimuovi ogni N-esima riga...	remove_every_nth	list.svg	
+Cerca › Ricerca incrementale	incremental_search		Ctrl+Shift+F2
+Cerca › Elenco dei comandi...	command_palette	command.svg	Ctrl+Shift+P
+Cerca › Vai a... (file, riga, simbolo)	goto_anything	navigation.svg	Ctrl+Shift+G
+Cerca › Ricerca rapida...	quick_search		Ctrl+F
+Cerca › Cerca...	find	search.svg	Ctrl+Shift+F
+Cerca › Cerca successivo	find_next	chevron-down.svg	F3
+Cerca › Cerca precedente	find_prev	chevron-up.svg	Shift+F3
+Cerca › Sostituisci...	replace	refresh-cw.svg	Ctrl+H
+Cerca › Cerca e Sostituisci nella directory...	find_in_files	folder-search.svg	Ctrl+Alt+F
+Cerca › Cerca e Sostituisci nei documenti aperti	find_in_all_docs		Ctrl+Shift+H
+Cerca › Vai alla riga...	go_to_line	hash.svg	Ctrl+G
+Cerca › Vai alla corrispondenza (parentesi/ambiente)	go_to_matching	braces.svg	Ctrl+]
+Cerca › Aggiungi/Rimuovi bookmark	toggle_bookmark	bookmark.svg	Ctrl+F2
+Cerca › Prossimo bookmark	next_bookmark	bookmark-plus.svg	F2
+Cerca › Bookmark precedente	prev_bookmark	bookmark-minus.svg	Shift+F2
+Cerca › Rimuovi tutti i bookmark	clear_bookmarks	bookmark-x.svg	
+Cerca › Evidenziazione automatica parola			
+Cerca › Evidenzia in Rosso (Ctrl+1)		swatch	Ctrl+1
+Cerca › Evidenzia in Verde (Ctrl+2)		swatch	Ctrl+2
+Cerca › Evidenzia in Blu (Ctrl+3)		swatch	Ctrl+3
+Cerca › Evidenzia in Arancione (Ctrl+4)		swatch	Ctrl+4
+Cerca › Evidenzia in Viola (Ctrl+5)		swatch	Ctrl+5
+Cerca › Rimuovi tutti i mark		eraser.svg	Ctrl+0
+Visualizza › Barra degli strumenti	view_toolbar	layout-template.svg	
+Visualizza › Personalizza barra degli strumenti…	customize_toolbar	sliders.svg	
+Visualizza › Barra di ricerca rapida	view_quick_search		
+Visualizza › Toolbar linguaggio (LaTeX/Markdown)	view_lang_toolbar	code-2.svg	Ctrl+Shift+L
+Visualizza › Barra di stato	view_statusbar	panel-bottom.svg	
+Visualizza › Numeri di riga	view_line_numbers	list-ordered.svg	
+Visualizza › Margine piega	view_fold_margin	list.svg	
+Visualizza › Mostra spazi e tab	view_whitespace	pilcrow.svg	
+Visualizza › Mostra fine riga	view_eol	corner-down-left.svg	
+Visualizza › Minimappa	view_minimap	map.svg	
+Visualizza › Minimap: anteprima hover	view_minimap_hover	eye.svg	
+Visualizza › Pannello compilazione e terminale	view_build_panel	terminal.svg	Ctrl+`
+Visualizza › Terminale	view_terminal	terminal.svg	Ctrl+Shift+`
+Visualizza › File Browser	view_file_browser	folder-tree.svg	Ctrl+Shift+E
+Visualizza › Gestione progetti	view_project_manager	folder-tree.svg	
+Visualizza › Pannello caratteri	view_character_panel	type.svg	
+Visualizza › Riferimenti LaTeX globali			
+Visualizza › Mostra/Nascondi anteprima	preview_toggle	eye.svg	F12
+Visualizza › Ingrandisci	view_zoom_in	zoom-in.svg	Ctrl+=
+Visualizza › Rimpicciolisci	view_zoom_out	zoom-out.svg	Ctrl+-
+Visualizza › Zoom predefinito	view_zoom_reset	maximize-2.svg	Ctrl+0
+Visualizza › Vista divisa		columns-2.svg	
+Visualizza › Vista divisa › Dividi vista (sinistra/destra)	split_vertical	columns-2.svg	Ctrl+Alt+2
+Visualizza › Vista divisa › Dividi vista (sopra/sotto)	split_horizontal	rows-2.svg	Ctrl+Alt+3
+Visualizza › Vista divisa › Ruota split view	split_rotate	rotate-cw.svg	Ctrl+Alt+R
+Visualizza › Vista divisa › Sposta tab nell'altro pannello	split_move_tab	arrow-left-right.svg	Ctrl+Alt+M
+Visualizza › Vista divisa › Sincronizza cursore tra pannelli	split_sync_cursor	link.svg	
+Visualizza › Vista divisa › Sincronizza zoom tra pannelli	split_sync_zoom	zoom-in.svg	
+Visualizza › Vista divisa › Chiudi split view	unsplit	maximize-2.svg	Ctrl+Alt+1
+Visualizza › Vista divisa › Chiudi pannello	close_tile		Ctrl+Alt+W
+Visualizza › Modalità scrittura (senza distrazioni)	distraction_free	focus.svg	F11
+Visualizza › Modalità dattilografo (riga centrata)	view_typewriter	type.svg	
+Visualizza › Modalità testo semplice	view_plain_text_mode	file.svg	Ctrl+Alt+N
+Visualizza › Modifiche Git a margine (gutter)	view_git_gutter	git-branch.svg	
+Visualizza › Git Blame inline (autore per riga)	view_git_blame_inline	pen.svg	
+Visualizza › Lista delle funzioni	function_list	list-tree.svg	Ctrl+Alt+G
+Visualizza › Lista degli include	view_include_list	list-checks.svg	Ctrl+Shift+I
+Visualizza › Struttura JSON/XML	view_json_xml_panel		Ctrl+Shift+J
+Documento › A capo automatico	view_word_wrap	wrap-text.svg	Alt+Z
+Documento › Indentazione automatica	auto_indent	indent.svg	
+Documento › Auto-indenta su incolla	auto_indent_paste	indent.svg	
+Documento › Auto-chiusura parentesi/virgolette	autoclose_toggle	braces.svg	
+Documento › Controllo Ortografico	spell_check	spell-check.svg	F4
+Documento › Revisione ortografica...	spell_check_dialog		Shift+F4
+Documento › Tipografia intelligente	smart_typography		
+Documento › Focus paragrafo	sentence_focus		
+Documento › Lingua dizionario			
+Documento › Lingua dizionario › Italiano			
+Documento › Lingua dizionario › English			
+Documento › Lingua dizionario › Deutsch			
+Documento › Lingua dizionario › Français			
+Documento › Lingua dizionario › Español			
+Documento › Lingua dizionario › Polski			
+Documento › Tipo di indentazione		sliders.svg	
+Documento › Tipo di indentazione › Dimensione tab (Tab)			
+Documento › Tipo di indentazione › Usa spazi al posto di tab			
+Documento › Larghezza indentazione	indent_width	sliders.svg	
+Documento › Sola lettura	read_only	lock.svg	
+Documento › Scrivi BOM Unicode	write_bom	file-code.svg	
+Documento › Segui il file (tail -f)	tail_mode_toggle	refresh-cw.svg	
+Documento › Imposta tipo di file			
+Documento › Imposta tipo di file › Auto			
+Documento › Imposta tipo di file › Bash/Shell			
+Documento › Imposta tipo di file › C#			
+Documento › Imposta tipo di file › C/C++			
+Documento › Imposta tipo di file › CMake			
+Documento › Imposta tipo di file › CSS			
+Documento › Imposta tipo di file › Dart			
+Documento › Imposta tipo di file › Diff			
+Documento › Imposta tipo di file › Elixir			
+Documento › Imposta tipo di file › Go			
+Documento › Imposta tipo di file › HTML			
+Documento › Imposta tipo di file › Haskell			
+Documento › Imposta tipo di file › INI/Config			
+Documento › Imposta tipo di file › JSON			
+Documento › Imposta tipo di file › Java			
+Documento › Imposta tipo di file › JavaScript			
+Documento › Imposta tipo di file › Julia			
+Documento › Imposta tipo di file › Kotlin			
+Documento › Imposta tipo di file › LaTeX			
+Documento › Imposta tipo di file › Lua			
+Documento › Imposta tipo di file › Makefile			
+Documento › Imposta tipo di file › Markdown			
+Documento › Imposta tipo di file › PHP			
+Documento › Imposta tipo di file › Python			
+Documento › Imposta tipo di file › R			
+Documento › Imposta tipo di file › Ruby			
+Documento › Imposta tipo di file › Rust			
+Documento › Imposta tipo di file › SQL			
+Documento › Imposta tipo di file › Scala			
+Documento › Imposta tipo di file › Swift			
+Documento › Imposta tipo di file › TOML			
+Documento › Imposta tipo di file › Testo normale			
+Documento › Imposta tipo di file › TypeScript			
+Documento › Imposta tipo di file › XML			
+Documento › Imposta tipo di file › YAML			
+Documento › Imposta tipo di file › reStructuredText			
+Documento › Imposta codifica			
+Documento › Imposta codifica › UTF-8			
+Documento › Imposta codifica › UTF-8 BOM			
+Documento › Imposta codifica › UTF-16 LE			
+Documento › Imposta codifica › UTF-16 BE			
+Documento › Imposta codifica › ISO-8859-1 (Latin-1)			
+Documento › Imposta codifica › ISO-8859-15			
+Documento › Imposta codifica › Windows-1252			
+Documento › Imposta codifica › GB2312			
+Documento › Imposta codifica › GBK			
+Documento › Imposta codifica › Big5			
+Documento › Imposta codifica › KOI8-R			
+Documento › Imposta codifica › ASCII			
+Documento › Imposta fine riga			
+Documento › Imposta fine riga › LF (Unix)			
+Documento › Imposta fine riga › CRLF (Windows)			
+Documento › Imposta fine riga › CR (Mac)			
+Documento › Clona documento	clone_document	copy.svg	
+Documento › Piega tutto	fold_all	chevrons-up.svg	
+Documento › Espandi tutto	unfold_all	chevrons-down.svg	
+Documento › Rimuovi marcatori	remove_markers	eraser.svg	
+Documento › Rimuovi indicatori di errore	remove_error_markers	x-circle.svg	
+Documento › Segna/desegna attività	toggle_checklist		Ctrl+Alt+L
+Documento › Inserisci/aggiorna indice Markdown	markdown_toc	list-tree.svg	Ctrl+Shift+U
+Documento › Inserisci wikilink Markdown	markdown_wikilink	link.svg	
+Documento › Mostra backlink Markdown	markdown_backlinks	external-link.svg	
+Documento › Conteggio parole	word_count	type.svg	
+Documento › Frequenza parole...	word_frequency	bar-chart-2.svg	
+Documento › Obiettivo di scrittura...	writing_goal_set	bookmark.svg	
+Strumenti › Registra macro	record_macro	circle.svg	
+Strumenti › Ferma registrazione	stop_macro	square.svg	
+Strumenti › Esegui macro	play_macro	play-circle.svg	
+Strumenti › Esegui macro N volte...	play_macro_n	play-circle.svg	
+Strumenti › Salva macro...	save_macro	save.svg	
+Strumenti › Carica macro...	load_macro	folder-open.svg	
+Strumenti › Gestione sessioni...	named_sessions	layers.svg	
+Strumenti › Confronta file...	compare_files	git-compare.svg	
+Strumenti › Selettore colori...	color_picker	palette.svg	
+Strumenti › Tester espressioni regolari...	regex_tester	asterisk.svg	
+Strumenti › Convertitore numeri...	number_converter	hash.svg	
+Strumenti › Statistiche colonna…	column_stats	bar-chart-2.svg	Ctrl+Alt+S
+Strumenti › Genera testo segnaposto (Lorem Ipsum)…	lorem_ipsum	align-left.svg	
+Strumenti › Converti testo…	text_converter	arrow-left-right.svg	
+Strumenti › Editor scorciatoie...	keybinding_editor	keyboard.svg	
+Strumenti › Ricarica configurazione	reload_config		
+Strumenti › Preferenze...	preferences	settings.svg	Ctrl+Alt+P
+Strumenti › Apri terminale qui	open_terminal	terminal.svg	
+Strumenti › Format Document		sparkles.svg	Ctrl+Alt+Shift+D
+Strumenti › Format Selection		file-check.svg	Ctrl+Alt+Shift+S
+Strumenti › Preferenze Formatter…		settings.svg	
+Strumenti › Cifra/Decifra		lock.svg	
+Strumenti › Cifra/Decifra › Cifra testo selezionato…		lock.svg	Ctrl+Shift+E
+Strumenti › Cifra/Decifra › Decifra testo selezionato…		keyboard.svg	Ctrl+Shift+W
+Compila/Esegui › Esegui	run	fast-forward.svg	F5
+Compila/Esegui › Compila	compile	play.svg	F6
+Compila/Esegui › Build	build	hammer.svg	F7
+Compila/Esegui › Compila e mostra	build_view		
+Compila/Esegui › Interrompi	stop_build	square.svg	
+Compila/Esegui › Profili di compilazione...	build_profiles	sliders.svg	F8
+Compila/Esegui › Errore successivo	build_next_error	chevron-down.svg	Alt+Down
+Compila/Esegui › Errore precedente	build_prev_error	chevron-up.svg	Alt+Up
+Compila/Esegui › Pulisci file ausiliari LaTeX prima della compilazione	build_clean_aux_before_toggle		
+Compila/Esegui › Pulisci file ausiliari LaTeX dopo la compilazione	build_clean_aux_toggle		
+Compila/Esegui › Mantieni il file .synctex.gz	build_keep_synctex_toggle		
+Compila/Esegui › Pulisci file ausiliari ora	clean_aux_now		
+Compila/Esegui › ⚡ Modalità Draft (nessun pdf prodotto)	build_draft_mode_toggle		
+Compila/Esegui › Esegui automaticamente i tool ausiliari LaTeX	build_latex_auxiliary_auto		
+Compila/Esegui › Pulisci e rilancia automaticamente se gli ausiliari LaTeX sono corrotti	build_latex_auto_clean_retry		
+Compila/Esegui › Compila al salvataggio	build_trigger_on_save		
+Compila/Esegui › Compila durante la modifica	build_trigger_on_edit		
+Compila/Esegui › Compila quando cambiano file del progetto	build_trigger_on_file_change		
+Compila/Esegui › Errori unificati (LSP + Build)	build_unified_errors		
+Compila/Esegui › Vai alla definizione	lsp_goto_def	code.svg	Ctrl+F12
+Compila/Esegui › Mostra riferimenti	lsp_refs	git-merge.svg	Shift+F12
+Compila/Esegui › Rinomina simbolo	lsp_rename	pen.svg	Shift+F6
+Compila/Esegui › Formatta documento (LSP)	lsp_format	sparkles.svg	Ctrl+Alt+Shift+F
+Compila/Esegui › Mostra diagnostici	lsp_diag	alert-triangle.svg	
+Plugin › Gestione plugin...	plugin_manager	puzzle.svg	
+Plugin › AI Assistant		sparkles.svg	Ctrl+Alt+A
+Plugin › Cronologia appunti		clipboard.svg	Ctrl+Alt+V
+Plugin › Confronta e unisci…		git-compare.svg	F9
+Plugin › Database		database.svg	
+Plugin › Database › Nuova connessione…			
+Plugin › Database › Connessioni salvate…			
+Plugin › Database › Gestione driver…			
+Plugin › Navigatore FTP/SFTP/SMB		server.svg	
+Plugin › Git		git-branch.svg	
+Plugin › Visualizzatore Hex		file-code.svg	Ctrl+Alt+H
+Plugin › LanguageTool locale			
+Plugin › LanguageTool locale › Attiva controllo LanguageTool			
+Plugin › LanguageTool locale › Controlla documento corrente			
+Plugin › LanguageTool locale › Impostazioni...			
+Plugin › Visualizzatore PDF		file-text.svg	
+Plugin › Visualizzatore PDF › Apri PDF…			
+Plugin › REST Client		send.svg	Ctrl+Alt+R
+Plugin › Editor Rich Text		pen.svg	
+Plugin › Editor Rich Text › Nuovo documento			
+Plugin › Editor Rich Text › Apri documento…			
+Plugin › Editor Rich Text › Scarica dipendenze Jodit…			
+Plugin › Cerca PQ		search.svg	Ctrl+Alt+F
+Plugin › Foglio di calcolo		table.svg	
+Plugin › Foglio di calcolo › Apri foglio...			
+Plugin › Ricerca Web			
+Plugin › Ricerca Web › Web Search			
+Plugin › Ricerca Web › Impostazioni Ricerca Web…			
+Finestre › senza_nome			
+Finestre › doc.tex			
+LaTeX › \documentclass			
+LaTeX › \usepackage{}			
+LaTeX › Pacchetti AMS			
+LaTeX › \begin{document}			
+LaTeX › \title{}			
+LaTeX › \author{}			
+LaTeX › \date{}			
+LaTeX › \maketitle			
+LaTeX › \tableofcontents			
+LaTeX › Inserisci immagine…			
+LaTeX › Tabella rapida…			
+LaTeX › Avvolgi selezione			
+LaTeX › Avvolgi selezione › itemize			
+LaTeX › Avvolgi selezione › enumerate			
+LaTeX › Avvolgi selezione › center			
+LaTeX › Avvolgi selezione › quote			
+LaTeX › Avvolgi selezione › equation			
+LaTeX › Avvolgi selezione › align			
+LaTeX › Avvolgi selezione › figure			
+LaTeX › Avvolgi selezione › table			
+LaTeX › Avvolgi selezione › verbatim			
+LaTeX › Alterna delimitatori matematica			
+LaTeX › Sezionamento			
+LaTeX › Sezionamento › \part{}			
+LaTeX › Sezionamento › \chapter{}			
+LaTeX › Sezionamento › \section{}			
+LaTeX › Sezionamento › \subsection{}			
+LaTeX › Sezionamento › \subsubsection{}			
+LaTeX › Sezionamento › \paragraph{}			
+LaTeX › Sezionamento › \subparagraph{}			
+LaTeX › Sezionamento › \part*{}			
+LaTeX › Sezionamento › \chapter*{}			
+LaTeX › Sezionamento › \section*{}			
+LaTeX › Sezionamento › \subsection*{}			
+LaTeX › Sezionamento › \subsubsection*{}			
+LaTeX › Sezionamento › Promuovi sezione			
+LaTeX › Sezionamento › Abbassa sezione			
+LaTeX › Ambienti			
+LaTeX › Ambienti › \begin{abstract}			
+LaTeX › Ambienti › \begin{center}			
+LaTeX › Ambienti › \begin{flushleft}			
+LaTeX › Ambienti › \begin{flushright}			
+LaTeX › Ambienti › \begin{verbatim}			
+LaTeX › Ambienti › \begin{verbatim*}			
+LaTeX › Ambienti › \begin{quote}			
+LaTeX › Ambienti › \begin{quotation}			
+LaTeX › Ambienti › \begin{verse}			
+LaTeX › Ambienti › \begin{minipage}			
+LaTeX › Ambienti › \begin{figure}			
+LaTeX › Ambienti › \begin{equation}			
+LaTeX › Ambienti › \begin{align}			
+LaTeX › Ambienti › \begin{align*}			
+LaTeX › Ambienti lista			
+LaTeX › Ambienti lista › \begin{itemize}			
+LaTeX › Ambienti lista › \begin{enumerate}			
+LaTeX › Ambienti lista › \begin{description}			
+LaTeX › Ambienti lista › \item			
+LaTeX › Ambienti lista › \item[]			
+LaTeX › Scatole			
+LaTeX › Scatole › \mbox{}			
+LaTeX › Scatole › \fbox{}			
+LaTeX › Scatole › \makebox[]{}			
+LaTeX › Scatole › \framebox[]{}			
+LaTeX › Scatole › \parbox{}{}			
+LaTeX › Scatole › \raisebox{}{}			
+LaTeX › Scatole › \rule{}{}			
+LaTeX › Stili di carattere			
+LaTeX › Stili di carattere › \textbf{}			
+LaTeX › Stili di carattere › \textit{}			
+LaTeX › Stili di carattere › \texttt{}			
+LaTeX › Stili di carattere › \textrm{}			
+LaTeX › Stili di carattere › \textsf{}			
+LaTeX › Stili di carattere › \textsc{}			
+LaTeX › Stili di carattere › \textsl{}			
+LaTeX › Stili di carattere › \emph{}			
+LaTeX › Stili di carattere › \underline{}			
+LaTeX › Stili di carattere › \textnormal{}			
+LaTeX › Dimensione font			
+LaTeX › Dimensione font › \tiny			
+LaTeX › Dimensione font › \scriptsize			
+LaTeX › Dimensione font › \footnotesize			
+LaTeX › Dimensione font › \small			
+LaTeX › Dimensione font › \normalsize			
+LaTeX › Dimensione font › \large			
+LaTeX › Dimensione font › \Large			
+LaTeX › Dimensione font › \LARGE			
+LaTeX › Dimensione font › \huge			
+LaTeX › Dimensione font › \Huge			
+LaTeX › Ambienti tabella			
+LaTeX › Ambienti tabella › \begin{table}			
+LaTeX › Ambienti tabella › \begin{tabular}			
+LaTeX › Ambienti tabella › \begin{tabularx}			
+LaTeX › Ambienti tabella › \begin{longtable}			
+LaTeX › Ambienti tabella › \begin{xltabular}			
+LaTeX › Ambienti tabella › \begin{tblr}			
+LaTeX › Ambienti tabella › \begin{array}			
+LaTeX › Spazio Orizzontale			
+LaTeX › Spazio Orizzontale › \hspace{}			
+LaTeX › Spazio Orizzontale › \hspace*{}			
+LaTeX › Spazio Orizzontale › \hfill			
+LaTeX › Spazio Orizzontale › \hrulefill			
+LaTeX › Spazio Orizzontale › \dotfill			
+LaTeX › Spazio Orizzontale › \quad			
+LaTeX › Spazio Orizzontale › \qquad			
+LaTeX › Spazio Orizzontale › \enspace			
+LaTeX › Spazio Orizzontale › \,  (spazio sottile)			
+LaTeX › Spazio Orizzontale › \:  (spazio medio)			
+LaTeX › Spazio Orizzontale › \;  (spazio spesso)			
+LaTeX › Spazio Orizzontale › \ (spazio forzato)			
+LaTeX › Spazio Orizzontale › \noindent			
+LaTeX › Spazio Orizzontale › \indent			
+LaTeX › Spaziatura verticale			
+LaTeX › Spaziatura verticale › \vspace{}			
+LaTeX › Spaziatura verticale › \vspace*{}			
+LaTeX › Spaziatura verticale › \vfill			
+LaTeX › Spaziatura verticale › \smallskip			
+LaTeX › Spaziatura verticale › \medskip			
+LaTeX › Spaziatura verticale › \bigskip			
+LaTeX › Spaziatura verticale › \\ (a capo)			
+LaTeX › Spaziatura verticale › \\[] (a capo con spazio)			
+LaTeX › Spaziatura verticale › \newline			
+LaTeX › Spaziatura verticale › \newpage			
+LaTeX › Spaziatura verticale › \clearpage			
+LaTeX › Spaziatura verticale › \cleardoublepage			
+LaTeX › Accenti internazionali			
+LaTeX › Accenti internazionali › \'{} — acuto (á é)			
+LaTeX › Accenti internazionali › \`{} — grave (à è)			
+LaTeX › Accenti internazionali › \^{} — circonflesso (â ê)			
+LaTeX › Accenti internazionali › \"{}  — dieresi (ä ë)			
+LaTeX › Accenti internazionali › \~{} — tilde (ã ñ)			
+LaTeX › Accenti internazionali › \={} — macron (ā ē)			
+LaTeX › Accenti internazionali › \.{} — punto (ḃ ċ)			
+LaTeX › Accenti internazionali › \u{} — breve (ă ĕ)			
+LaTeX › Accenti internazionali › \v{} — caron (č š)			
+LaTeX › Accenti internazionali › \c{} — cediglia (ç)			
+LaTeX › Accenti internazionali › \H{} — doppio acuto (ő)			
+LaTeX › Accenti internazionali › \d{} — punto sotto (ạ)			
+LaTeX › Accenti internazionali › \b{} — barra sotto (ḇ)			
+LaTeX › Inserisci/includi File			
+LaTeX › Inserisci/includi File › \input{}			
+LaTeX › Inserisci/includi File › \include{}			
+LaTeX › Inserisci/includi File › \includeonly{}			
+LaTeX › Inserisci/includi File › Inserisci immagine…			
+LaTeX › Inserisci/includi File › \bibliography{}			
+LaTeX › Inserisci/includi File › \bibliographystyle{}			
+LaTeX › Commenti di revisione (changes)			
+LaTeX › Commenti di revisione (changes) › \added{}			
+LaTeX › Commenti di revisione (changes) › \deleted{}			
+LaTeX › Commenti di revisione (changes) › \replaced{}{}			
+LaTeX › Commenti di revisione (changes) › \comment{}			
+LaTeX › Commenti di revisione (changes) › \usepackage[final]{changes}			
+LaTeX › Riferimenti incrociati			
+LaTeX › Riferimenti incrociati › \label{}			
+LaTeX › Riferimenti incrociati › \ref{}			
+LaTeX › Riferimenti incrociati › \pageref{}			
+LaTeX › Riferimenti incrociati › \eqref{}			
+LaTeX › Riferimenti incrociati › \cite{}			
+LaTeX › Riferimenti incrociati › \cite[]{}			
+LaTeX › Riferimenti incrociati › Scegli citazione…			
+LaTeX › Riferimenti incrociati › \nocite{}			
+LaTeX › Riferimenti incrociati › \footnote{}			
+LaTeX › Riferimenti incrociati › \endnote{}			
+LaTeX › Bibliografia			
+LaTeX › Bibliografia › @article			
+LaTeX › Bibliografia › @book			
+LaTeX › Bibliografia › @inproceedings			
+LaTeX › Bibliografia › @incollection			
+LaTeX › Bibliografia › @misc			
+LaTeX › Bibliografia › @phdthesis			
+LaTeX › Bibliografia › @techreport			
+LaTeX › Bibliografia › @unpublished			
+LaTeX › Bibliografia › BibTeX Wizard...			
+LaTeX › Bibliografia › Importa file BibTeX…			
+LaTeX › Bibliografia › Editor BibTeX…			
+LaTeX › Bibliografia › Formatta file .bib			
+LaTeX › Bibliografia › Ordina per chiave			
+LaTeX › Bibliografia › Ordina per anno (discendente)			
+LaTeX › Bibliografia › Controlla chiavi duplicate			
+LaTeX › Inserisci riferimento all'etichetta successiva			Ctrl+Alt+R
+LaTeX › Inserisci riferimento all'etichetta precedente			
+LaTeX › Modifica tabelle			
+LaTeX › Modifica tabelle › Inserisci riga sopra			
+LaTeX › Modifica tabelle › Inserisci riga sotto			
+LaTeX › Modifica tabelle › Inserisci colonna a sinistra			
+LaTeX › Modifica tabelle › Inserisci colonna a destra			
+LaTeX › Modifica tabelle › Elimina riga			
+LaTeX › Modifica tabelle › Elimina colonna			
+LaTeX › Aggiungi commenti magici…			
+LaTeX › Aggiungi commenti magici… › % !TEX root =			
+LaTeX › Aggiungi commenti magici… › % !TEX program = pdflatex			
+LaTeX › Aggiungi commenti magici… › % !TEX program = lualatex			
+LaTeX › Aggiungi commenti magici… › % !TEX program = xelatex			
+LaTeX › Aggiungi commenti magici… › % !TEX program = tectonic			
+LaTeX › Aggiungi commenti magici… › % !TEX encoding = UTF-8			
+LaTeX › Aggiungi commenti magici… › % !TEX spellcheck = it_IT			
+LaTeX › Aggiungi commenti magici… › % !TEX spellcheck = en_US			
+LaTeX › Aggiungi commenti magici… › % !BIB program = bibtex			
+LaTeX › Aggiungi commenti magici… › % !BIB program = biber			
+LaTeX › Aggiungi commenti magici… › % !arara: pdflatex			
+LaTeX › Aggiungi commenti magici… › % !arara: xelatex			
+LaTeX › Aggiungi commenti magici… › % !arara: lualatex			
+LaTeX › Strumenti progetto			
+LaTeX › Strumenti progetto › Assistente tabelle/equazioni/ambienti…			
+LaTeX › Strumenti progetto › Palette simboli LaTeX…			
+LaTeX › Strumenti progetto › Dashboard progetto…			
+LaTeX › Strumenti progetto › Ricette di compilazione…			
+LaTeX › Strumenti progetto › Verifica toolchain…			
+LaTeX › Strumenti progetto › Riferimenti globali			
+LaTeX › Strumenti progetto › ChkTeX / lacheck / latexindent / tex-fmt…			
+LaTeX › Strumenti progetto › ChkTeX automatico al salvataggio			
+LaTeX › Strumenti progetto › Indici e glossari			
+LaTeX › Strumenti progetto › Indici e glossari › \makeindex			
+LaTeX › Strumenti progetto › Indici e glossari › \makeglossaries			
+LaTeX › Strumenti progetto › Indici e glossari › \makenomenclature			
+LaTeX › Strumenti progetto › Indici e glossari › Esegui makeindex			
+LaTeX › Strumenti progetto › Indici e glossari › Esegui makeglossaries			
+LaTeX › Strumenti progetto › Indici e glossari › Esegui nomencl			
+LaTeX › Strumenti progetto › ✓ Acceleratore C++ LaTeX attivo			
+Aiuto › Aiuto contestuale	context_help	help-circle.svg	F1
+Aiuto › Manuale	manual	book-open.svg	
+Aiuto › Informazioni su NotePadPQ...	about	info.svg	
+Aiuto › Informazioni su Qt...	about_qt	info.svg	
+Aiuto › Controlla aggiornamenti...	check_updates	refresh-cw.svg	
+Aiuto › Supporta il progetto (PayPal)...	donate	heart.svg	

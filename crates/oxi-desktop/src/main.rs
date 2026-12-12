@@ -70,7 +70,6 @@ mod toolbars;
 mod usage;
 #[cfg(test)]
 mod visual_tests;
-use ::image as image_crate;
 use menu::{Action, Entry};
 use menu_view::{menu_overlay, menubar_view};
 use profiles_panel::{ProfileDraft, ProfileField};
@@ -2041,8 +2040,6 @@ struct State {
     model: Model,
     documents: HashMap<TabId, Editor>,
     doc_stats: HashMap<TabId, (u64, u64)>,
-    icon_handles: HashMap<String, image::Handle>,
-    icon_handles_plain: HashMap<String, image::Handle>,
     palette_open: bool,
     palette_query: String,
     palette_selection: usize,
@@ -2926,26 +2923,6 @@ fn load_default_session() -> Option<oxi_session::Session> {
     oxi_session::Session::load(paths::legacy_session_path()?).ok()
 }
 
-fn plain_icon(bytes: &[u8]) -> Option<image::Handle> {
-    let image = image_crate::load_from_memory(bytes).ok()?.to_rgba8();
-    let (width, height) = image.dimensions();
-    Some(image::Handle::from_rgba(width, height, image.into_raw()))
-}
-
-fn light_icon(bytes: &[u8]) -> Option<image::Handle> {
-    let image = image_crate::load_from_memory(bytes).ok()?.to_rgba8();
-    let (width, height) = image.dimensions();
-    let mut pixels = image.into_raw();
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        if pixel[3] > 0 {
-            pixel[0] = 0xd0;
-            pixel[1] = 0xd4;
-            pixel[2] = 0xdc;
-        }
-    }
-    Some(image::Handle::from_rgba(width, height, pixels))
-}
-
 const BROWSER_SKIP: &[&str] = &[
     ".git",
     ".hg",
@@ -3293,18 +3270,6 @@ impl State {
             pending_window_close: None,
             pending_quit: false,
             panel_refresh_generation: 0,
-            icon_handles: icons::ENTRIES
-                .iter()
-                .filter_map(|(key, index)| {
-                    light_icon(icons::FILES[*index]).map(|handle| ((*key).to_string(), handle))
-                })
-                .collect(),
-            icon_handles_plain: icons::ENTRIES
-                .iter()
-                .filter_map(|(key, index)| {
-                    plain_icon(icons::FILES[*index]).map(|handle| ((*key).to_string(), handle))
-                })
-                .collect(),
         };
         let from_cli_paths = !paths.is_empty();
         if paths.is_empty() {
@@ -3414,14 +3379,6 @@ impl State {
             );
         }
         (state, Task::none())
-    }
-
-    fn icon_set(&self) -> &HashMap<String, image::Handle> {
-        if self.settings.is_dark() {
-            &self.icon_handles
-        } else {
-            &self.icon_handles_plain
-        }
     }
 
     /// Differisce i tab ripristinati dalla sessione: rimuove i documenti
@@ -20221,6 +20178,16 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.customize_toolbar_open = true;
             state.set_editor_keyboard(false);
             state.status = "Personalizza barra degli strumenti".to_string();
+        }
+        Action::QuickSearch => {
+            if !state.settings.quick_search() {
+                state.settings.toggle_quick_search();
+            }
+            if !state.settings.toolbar() {
+                state.settings.toggle_toolbar();
+            }
+            state.set_editor_keyboard(false);
+            return iced::widget::operation::focus(QUICK_SEARCH_INPUT);
         }
         Action::ToggleQuickSearch => {
             state.settings.toggle_quick_search();

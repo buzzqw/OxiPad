@@ -8,6 +8,7 @@
 use iced::widget::{mouse_area, row, text_input, tooltip};
 
 use super::*;
+use crate::icons;
 use crate::menu::wrap_item;
 
 /// Altezza della barra principale e di quella LaTeX/Markdown.
@@ -22,7 +23,6 @@ pub(crate) struct ToolItem {
     pub group: &'static str,
     pub label: &'static str,
     pub tip: &'static str,
-    pub icon: &'static str,
     pub action: Action,
 }
 
@@ -34,7 +34,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "File",
             label: "Nuovo",
             tip: "Nuovo (Ctrl+N)",
-            icon: "File\x1fNew",
             action: Action::New,
         },
         ToolItem {
@@ -42,7 +41,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "File",
             label: "Apri",
             tip: "Apri… (Ctrl+O)",
-            icon: "File\x1fOpen...",
             action: Action::Open,
         },
         ToolItem {
@@ -50,7 +48,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "File",
             label: "Salva",
             tip: "Salva (Ctrl+S)",
-            icon: "File\x1fSave",
             action: Action::Save,
         },
         ToolItem {
@@ -58,7 +55,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "File",
             label: "Tutti",
             tip: "Salva tutto (Ctrl+Shift+S)",
-            icon: "File\x1fSave All",
             action: Action::SaveAll,
         },
         ToolItem {
@@ -66,7 +62,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Cerca",
             label: "Trova",
             tip: "Trova (Ctrl+F)",
-            icon: "Search\x1fFind...",
             action: Action::Find,
         },
         ToolItem {
@@ -74,7 +69,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Cerca",
             label: "Sostituisci",
             tip: "Sostituisci (Ctrl+H)",
-            icon: "Search\x1fReplace...",
             action: Action::Replace,
         },
         ToolItem {
@@ -82,7 +76,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Modifica",
             label: "Annulla",
             tip: "Annulla (Ctrl+Z)",
-            icon: "Edit\x1fUndo",
             action: Action::Undo,
         },
         ToolItem {
@@ -90,7 +83,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Modifica",
             label: "Ripeti",
             tip: "Ripeti (Ctrl+Y)",
-            icon: "Edit\x1fRedo",
             action: Action::Redo,
         },
         ToolItem {
@@ -98,7 +90,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Compila",
             label: "Compila",
             tip: "Compila (F6)",
-            icon: "Build/Run\x1fCompile",
             action: Action::Build,
         },
         ToolItem {
@@ -106,7 +97,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Compila",
             label: "Esegui",
             tip: "Esegui (F5)",
-            icon: "Build/Run\x1fRun",
             action: Action::Run,
         },
         ToolItem {
@@ -114,7 +104,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Compila",
             label: "Anteprima",
             tip: "Anteprima (F12)",
-            icon: "View\x1fShow/Hide Preview",
             action: Action::Preview,
         },
         // Catalogo esteso per il dialogo Personalizza (upstream: tutte le
@@ -125,7 +114,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Modifica",
             label: "Taglia",
             tip: "Taglia (Ctrl+X)",
-            icon: "Edit\x1fCut",
             action: Action::Cut,
         },
         ToolItem {
@@ -133,7 +121,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Modifica",
             label: "Copia",
             tip: "Copia (Ctrl+C)",
-            icon: "Edit\x1fCopy",
             action: Action::Copy,
         },
         ToolItem {
@@ -141,7 +128,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Modifica",
             label: "Incolla",
             tip: "Incolla (Ctrl+V)",
-            icon: "Edit\x1fPaste",
             action: Action::Paste,
         },
         ToolItem {
@@ -149,7 +135,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "File",
             label: "Salva con nome",
             tip: "Salva con nome…",
-            icon: "File\x1fSave As...",
             action: Action::SaveAs,
         },
         ToolItem {
@@ -157,7 +142,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "File",
             label: "Chiudi",
             tip: "Chiudi (Ctrl+W)",
-            icon: "File\x1fClose",
             action: Action::Close,
         },
         ToolItem {
@@ -165,7 +149,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "File",
             label: "Stampa",
             tip: "Stampa… (Ctrl+P)",
-            icon: "File\x1fPrint...",
             action: Action::Print,
         },
         ToolItem {
@@ -173,7 +156,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "File",
             label: "Preferenze",
             tip: "Preferenze (Ctrl+Alt+P)",
-            icon: "Tools\x1fPreferences...",
             action: Action::Preferences,
         },
         ToolItem {
@@ -181,7 +163,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Cerca",
             label: "Trova successivo",
             tip: "Trova successivo (F3)",
-            icon: "Search\x1fFind Next",
             action: Action::FindNext,
         },
         ToolItem {
@@ -189,7 +170,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Cerca",
             label: "Trova precedente",
             tip: "Trova precedente (Shift+F3)",
-            icon: "Search\x1fFind Previous",
             action: Action::FindPrevious,
         },
         ToolItem {
@@ -197,7 +177,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Cerca",
             label: "Vai alla riga",
             tip: "Vai alla riga… (Ctrl+G)",
-            icon: "Search\x1fGo to Line...",
             action: Action::GotoLine,
         },
         ToolItem {
@@ -205,7 +184,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Visualizza",
             label: "Aumenta zoom",
             tip: "Aumenta zoom (Ctrl++)",
-            icon: "View\x1fZoom In",
             action: Action::ZoomIn,
         },
         ToolItem {
@@ -213,7 +191,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Visualizza",
             label: "Riduci zoom",
             tip: "Riduci zoom (Ctrl+-)",
-            icon: "View\x1fZoom Out",
             action: Action::ZoomOut,
         },
         ToolItem {
@@ -221,7 +198,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Visualizza",
             label: "Focus",
             tip: "Focus Mode (F11)",
-            icon: "View\x1fFocus Mode (Distraction-Free)",
             action: Action::ToggleFocusMode,
         },
         ToolItem {
@@ -229,7 +205,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Visualizza",
             label: "Struttura",
             tip: "Pannello Struttura",
-            icon: "View\x1fFile Browser",
             action: Action::LeftPanel(1),
         },
         ToolItem {
@@ -237,7 +212,6 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             group: "Visualizza",
             label: "Progetto",
             tip: "Pannello Progetto",
-            icon: "View\x1fProject Manager",
             action: Action::ToggleProjectManager,
         },
     ]
@@ -662,13 +636,9 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
         index += 1;
         shown_any = true;
         last_was_separator = false;
-        let content: Element<'_, Msg> = match state.icon_set().get(item.icon) {
-            Some(handle) => image(handle.clone())
-                .width(Length::Fixed(18.0))
-                .height(Length::Fixed(18.0))
-                .into(),
-            None => text(item.label).size(12).color(c.text).into(),
-        };
+        let content: Element<'_, Msg> = icons::for_action(&item.action)
+            .and_then(|name| icons::view(name, 18.0, c.text))
+            .unwrap_or_else(|| text(item.label).size(12).color(c.text).into());
         bar = bar.push(flat(
             content,
             id,
@@ -748,50 +718,16 @@ fn label_width(label: &str) -> f32 {
     (menu_view::text_width(label, 13.0) + 2.0 * PAD_X).ceil()
 }
 
-/// Mappa azione → chiave icona della barra principale, costruita una volta
-/// per vista. `Action` è solo `PartialEq` (niente `Hash`), quindi la mappa
-/// è una lista cercata per uguaglianza: la barra principale ha poche voci.
-fn toolbar_icon_map() -> Vec<(Action, &'static str)> {
-    toolbar_items()
-        .into_iter()
-        .map(|item| (item.action, item.icon))
-        .collect()
-}
-
-fn toolbar_icon_key(icons: &[(Action, &'static str)], action: &Action) -> Option<&'static str> {
-    icons
-        .iter()
-        .find(|(candidate, _)| candidate == action)
-        .map(|(_, icon)| *icon)
-}
-
-/// Faccia di un pulsante della barra LaTeX/Markdown: se la stessa azione
-/// esiste nella barra principale, riusa la sua icona (18 px come lì);
-/// altrimenti — o se l'immagine non è caricata — resta il testo.
-/// Restituisce anche la larghezza occupata, che serve ad ancorare il menu
-/// dei pulsanti split sotto il pulsante.
-fn tool_face<'a>(
-    state: &'a State,
-    c: Chrome,
-    label: &'static str,
-    action: &Action,
-    icons: &[(Action, &'static str)],
-) -> (Element<'a, Msg>, f32) {
-    if let Some(handle) =
-        toolbar_icon_key(icons, action).and_then(|icon| state.icon_set().get(icon))
-    {
-        (
-            image(handle.clone())
-                .width(Length::Fixed(18.0))
-                .height(Length::Fixed(18.0))
-                .into(),
-            18.0 + 2.0 * PAD_X,
-        )
-    } else {
-        (
+/// Faccia di un pulsante della barra LaTeX/Markdown: l'icona dell'azione
+/// (18 px come nella principale), altrimenti il testo. Restituisce anche la
+/// larghezza occupata, che serve ad ancorare il menu dei pulsanti split.
+fn tool_face<'a>(c: Chrome, label: &'static str, action: &Action) -> (Element<'a, Msg>, f32) {
+    match icons::for_action(action).and_then(|name| icons::view(name, 18.0, c.text)) {
+        Some(icon) => (icon, 18.0 + 2.0 * PAD_X),
+        None => (
             text(label).size(13).color(c.text).into(),
             label_width(label),
-        )
+        ),
     }
 }
 
@@ -807,8 +743,6 @@ pub(crate) fn lang_toolbar_view(state: &State) -> Option<Element<'_, Msg>> {
     }
     let c = chrome(state);
     let dark = state.settings.is_dark();
-    // Azioni presenti anche nella barra principale: stessa icona, non testo.
-    let icons = toolbar_icon_map();
     let mut bar = row![].spacing(1).align_y(iced::alignment::Vertical::Center);
     // Le ascisse servono ad ancorare i menu a tendina sotto il pulsante.
     let mut x = 4.0;
@@ -821,7 +755,7 @@ pub(crate) fn lang_toolbar_view(state: &State) -> Option<Element<'_, Msg>> {
                 x += SEP_W + 1.0;
             }
             Tool::Button { label, tip, action } => {
-                let (face, face_width) = tool_face(state, c, label, &action, &icons);
+                let (face, face_width) = tool_face(c, label, &action);
                 bar = bar.push(flat(
                     face,
                     id,
@@ -837,7 +771,7 @@ pub(crate) fn lang_toolbar_view(state: &State) -> Option<Element<'_, Msg>> {
             Tool::Split {
                 label, tip, action, ..
             } => {
-                let (face, face_width) = tool_face(state, c, label, &action, &icons);
+                let (face, face_width) = tool_face(c, label, &action);
                 bar = bar.push(flat(
                     face,
                     id,
@@ -887,29 +821,5 @@ pub(crate) fn popup_items(state: &State, tool: usize) -> Option<Vec<Entry>> {
     match tools(mode).into_iter().nth(tool)? {
         Tool::Split { items, .. } => Some(items),
         _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Le azioni condivise con la barra principale (Compila, Anteprima)
-    /// ereditano la sua icona; quelle solo della barra LaTeX/Markdown
-    /// (avvolgimenti, conteggio parole, SyncTeX) restano senza icona.
-    #[test]
-    fn shared_actions_reuse_main_toolbar_icons() {
-        let icons = toolbar_icon_map();
-        assert_eq!(
-            toolbar_icon_key(&icons, &Action::Build),
-            Some("Build/Run\x1fCompile")
-        );
-        assert_eq!(
-            toolbar_icon_key(&icons, &Action::Preview),
-            Some("View\x1fShow/Hide Preview")
-        );
-        assert_eq!(toolbar_icon_key(&icons, &Action::Wrap("**", "**")), None);
-        assert_eq!(toolbar_icon_key(&icons, &Action::WordCount), None);
-        assert_eq!(toolbar_icon_key(&icons, &Action::SyncTexForward), None);
     }
 }

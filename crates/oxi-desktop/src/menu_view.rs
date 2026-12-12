@@ -14,6 +14,7 @@
 use iced::widget::{column, row, stack};
 
 use super::*;
+use crate::icons;
 
 /// Larghezza stimata del testo (font di sistema proporzionale).
 pub(crate) fn text_width(text: &str, size: f32) -> f32 {
@@ -52,6 +53,15 @@ fn bar_x(menus: &[menu::Menu], index: usize) -> f32 {
             .take(index)
             .map(|m| bar_item_width(&m.title))
             .sum::<f32>()
+}
+
+/// Icona disegnata accanto alla voce.
+pub(crate) fn entry_icon(entry: &Entry) -> Option<&'static str> {
+    match entry {
+        Entry::Item { action, .. } => icons::for_action(action),
+        Entry::Sub { items, .. } => icons::for_submenu(items),
+        _ => None,
+    }
 }
 
 struct Columns {
@@ -278,7 +288,6 @@ pub(crate) fn menu_overlay(state: &State) -> Element<'_, Msg> {
         };
         (menu, (bar_x(&menus, top), MENU_TOP))
     };
-    let icons = state.icon_set();
     let hovered = state.menu_hover.as_deref();
 
     // Il clic fuori dai menu li chiude; la barra resta cliccabile.
@@ -351,7 +360,6 @@ pub(crate) fn menu_overlay(state: &State) -> Element<'_, Msg> {
                 items,
                 &path,
                 &cols,
-                icons,
                 p,
                 hovered,
                 height,
@@ -388,7 +396,6 @@ fn menu_column<'a>(
     items: &[Entry],
     prefix: &[usize],
     cols: &Columns,
-    icons: &HashMap<String, image::Handle>,
     p: Palette,
     hovered: Option<&[usize]>,
     height: f32,
@@ -424,7 +431,7 @@ fn menu_column<'a>(
                 );
             }
             Entry::Item { .. } | Entry::Sub { .. } => {
-                col = col.push(menu_row(entry, path, cols, icons, p, hovered, lang));
+                col = col.push(menu_row(entry, path, cols, p, hovered, lang));
             }
         }
     }
@@ -495,7 +502,6 @@ fn menu_row<'a>(
     entry: &Entry,
     path: Vec<usize>,
     cols: &Columns,
-    icons: &HashMap<String, image::Handle>,
     p: Palette,
     hovered: Option<&[usize]>,
     lang: &str,
@@ -503,16 +509,15 @@ fn menu_row<'a>(
     let is_hovered = hovered == Some(path.as_slice());
     let enabled = entry.is_selectable();
     let lit = is_hovered && enabled;
-    let (label, shortcut, check, icon, radio) = match entry {
+    let (label, shortcut, check, radio) = match entry {
         Entry::Item {
             label,
             shortcut,
             check,
-            icon,
             radio,
             ..
-        } => (label.clone(), shortcut.clone(), *check, *icon, *radio),
-        Entry::Sub { label, .. } => (label.clone(), "".into(), None, None, false),
+        } => (label.clone(), shortcut.clone(), *check, *radio),
+        Entry::Sub { label, .. } => (label.clone(), "".into(), None, false),
         _ => unreachable!(),
     };
     let has_sub = matches!(entry, Entry::Sub { .. });
@@ -524,16 +529,24 @@ fn menu_row<'a>(
         p.text
     };
     let secondary = if lit { p.on_highlight } else { p.dim };
+    let icon = entry_icon(entry).and_then(|name| match entry {
+        Entry::Item {
+            action: Action::MarkWithColor(color),
+            ..
+        } => Some(icons::swatch(*color, GLYPH)),
+        _ => icons::view(
+            name,
+            GLYPH,
+            Color {
+                a: if enabled { fg.a } else { 0.45 },
+                ..fg
+            },
+        ),
+    });
     let glyph: Element<'a, Msg> = if let Some(checked) = check {
         check_box(checked, radio, p, enabled)
-    } else if let Some(handle) = icon.and_then(|key| icons.get(key)) {
-        image(handle.clone())
-            .width(Length::Fixed(GLYPH))
-            .height(Length::Fixed(GLYPH))
-            .opacity(if enabled { 1.0_f32 } else { 0.4_f32 })
-            .into()
     } else {
-        Space::new().width(Length::Fixed(GLYPH)).into()
+        icon.unwrap_or_else(|| Space::new().width(Length::Fixed(GLYPH)).into())
     };
     let mut cells = row![
         container(glyph)
@@ -816,7 +829,6 @@ mod tests {
             shortcut: "".into(),
             check: None,
             enabled: true,
-            icon: None,
             radio: false,
         }
     }

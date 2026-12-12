@@ -2444,6 +2444,10 @@ fn check(
                 "barra svuotata per errore"
             );
         }
+        Action::QuickSearch => {
+            ensure!(state.settings.quick_search(), "barra non mostrata");
+            ensure!(!state.editor_keyboard, "l'editor riceve ancora i tasti");
+        }
         Action::ToggleQuickSearch => {
             ensure!(
                 state.settings.quick_search() != before.quick_search,
@@ -4130,7 +4134,7 @@ fn keyboard_navigation_runs_items() {
     ensure_key(&mut state, &mut rt, Named::Enter);
     assert_eq!(state.open_top, None, "il menu resta aperto");
     assert_eq!(text(&state), TEX, "Invio non ha eseguito Annulla");
-    // Sottomenu: File › Nuovo da modello › LaTeX (article).
+    // Sottomenu: File › Nuovo da modello › Python.
     ensure_key(&mut state, &mut rt, Named::F10);
     ensure_key(&mut state, &mut rt, Named::ArrowDown);
     ensure_key(&mut state, &mut rt, Named::ArrowRight);
@@ -4142,7 +4146,7 @@ fn keyboard_navigation_runs_items() {
         tabs + 1,
         "voce del sottomenu non eseguita"
     );
-    assert_eq!(text(&state), menu::Template::LatexArticle.body());
+    assert_eq!(text(&state), menu::Template::Python.body());
     ensure_key(&mut state, &mut rt, Named::F10);
     ensure_key(&mut state, &mut rt, Named::Escape);
     assert_eq!(state.open_top, None, "Esc non chiude");
@@ -4365,7 +4369,8 @@ fn dropped_files_open() {
 
 /// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
 /// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
-const PARITY_OK_MIN: usize = 460;
+// 459: «Aiuto contestuale» non è l'hover LSP, ora è segnata mancante.
+const PARITY_OK_MIN: usize = 459;
 
 fn notepadpq_leaves() -> Vec<String> {
     fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {
