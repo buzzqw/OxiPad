@@ -2003,6 +2003,10 @@ fn check(
             ensure!(state.help.is_some(), "aiuto contestuale non aperto");
             state.help = None;
         }
+        Action::PdfViewerOpen => {
+            ensure!(state.pdf_viewer.is_some(), "visualizzatore PDF non aperto");
+            state.pdf_viewer = None;
+        }
         Action::InsertDateTime => {
             let added = &now[before.text.len()..];
             let ok = added.len() == 19
@@ -3395,6 +3399,11 @@ fn check(
                 body.contains("Ctrl+S") && body.contains("F10"),
                 "elenco incompleto"
             );
+        }
+        Action::PdfViewerOpen => {
+            let path = env.file("viewer.pdf");
+            let _ = fs::write(&path, oxi_pdf::text_pdf("ciao PDF"));
+            OPEN_REPLY.with(|reply| *reply.borrow_mut() = vec![path]);
         }
         Action::Manual => {
             ensure!(active_path(state).is_some(), "manual non aperto");

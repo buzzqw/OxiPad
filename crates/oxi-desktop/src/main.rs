@@ -646,6 +646,12 @@ enum Msg {
     HelpClose,
     HelpQuery(String),
     HelpPick(usize),
+    PdfViewerOpen,
+    PdfViewerPicked(Option<PathBuf>),
+    PdfViewerClose,
+    PdfViewerStep(i32),
+    PdfViewerZoom(f32),
+    PdfViewerRendered(Result<(usize, Vec<u8>, u32, u32), String>),
     PromptSubmit,
     PromptClose,
     ColumnDialog(column_dialog::Edit),
@@ -1195,6 +1201,19 @@ struct HelpEntry {
 struct HelpDialog {
     query: String,
     entries: Vec<HelpEntry>,
+}
+
+/// Visualizzatore PDF autonomo (plugin «Visualizzatore PDF» di NotePadPQ):
+/// pagina corrente, zoom e raster reso dal motore dell'anteprima.
+#[derive(Debug, Clone)]
+struct PdfViewer {
+    path: PathBuf,
+    page: usize,
+    pages: usize,
+    zoom: f32,
+    size: (u32, u32),
+    png: Option<Vec<u8>>,
+    pending: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -2162,6 +2181,7 @@ struct State {
     prompt: Option<Prompt>,
     crypto: Option<CryptoDialog>,
     help: Option<HelpDialog>,
+    pdf_viewer: Option<PdfViewer>,
     column_dialog: Option<column_dialog::Dialog>,
     /// Elenco di scelte (conversioni di testo, sessioni, ...).
     chooser: Option<Chooser>,
@@ -3244,6 +3264,7 @@ impl State {
             prompt: None,
             crypto: None,
             help: None,
+            pdf_viewer: None,
             column_dialog: None,
             chooser: None,
             citation_keys: Vec::new(),
@@ -4296,6 +4317,7 @@ impl State {
             || self.prompt.is_some()
             || self.crypto.is_some()
             || self.help.is_some()
+            || self.pdf_viewer.is_some()
             || self.info.is_some()
             || self.chooser.is_some()
             || self.bib_wizard.is_some()
@@ -7296,6 +7318,61 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::HelpPick(index) => pick_help(state, index),
+        Msg::PdfViewerOpen => {
+            return Task::perform(open_pdf_dialog(), Msg::PdfViewerPicked);
+        }
+        Msg::PdfViewerPicked(path) => {
+            let Some(path) = path else {
+                state.status = "Apertura PDF annullata".to_string();
+                return Task::none();
+            };
+            state.pdf_viewer = Some(PdfViewer {
+                path,
+                page: 0,
+                pages: 0,
+                zoom: 1.25,
+                size: (0, 0),
+                png: None,
+                pending: false,
+            });
+            state.set_editor_keyboard(false);
+            return render_pdf_viewer(state);
+        }
+        Msg::PdfViewerClose => {
+            state.pdf_viewer = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::PdfViewerStep(delta) => {
+            if let Some(viewer) = &mut state.pdf_viewer {
+                let pages = viewer.pages.max(1);
+                let page = (viewer.page as i32 + delta).clamp(0, pages as i32 - 1);
+                viewer.page = page as usize;
+            }
+            return render_pdf_viewer(state);
+        }
+        Msg::PdfViewerZoom(factor) => {
+            if let Some(viewer) = &mut state.pdf_viewer {
+                viewer.zoom = (viewer.zoom * factor).clamp(0.1, 4.0);
+            }
+            return render_pdf_viewer(state);
+        }
+        Msg::PdfViewerRendered(result) => {
+            if let Some(viewer) = &mut state.pdf_viewer {
+                viewer.pending = false;
+                match result {
+                    Ok((pages, png, width, height)) => {
+                        viewer.pages = pages;
+                        viewer.size = (width, height);
+                        viewer.png = Some(png);
+                        viewer.page = viewer.page.min(pages.saturating_sub(1));
+                    }
+                    Err(error) => {
+                        state.status = format!("PDF: {error}");
+                        viewer.png = None;
+                    }
+                }
+            }
+        }
         Msg::PromptSubmit => {
             let Some(prompt) = state.prompt.take() else {
                 return Task::none();
@@ -8512,6 +8589,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_opt!(prompt);
                     close_opt!(crypto);
                     close_opt!(help);
+                    close_opt!(pdf_viewer);
                     close_opt!(chooser);
                     close_opt!(bib_wizard);
                     close_opt!(color_picker);
@@ -14830,6 +14908,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.help.is_some() {
         root = root.push(help_overlay(state));
     }
+    if state.pdf_viewer.is_some() {
+        root = root.push(pdf_viewer_overlay(state));
+    }
     if state.info.is_some() {
         root = root.push(info_overlay(state));
     }
@@ -19271,6 +19352,57 @@ async fn open_file_dialog() -> Option<PathBuf> {
         .map(|handle| handle.path().to_path_buf())
 }
 
+/// File dialog del «Visualizzatore PDF» (filtro PDF).
+async fn open_pdf_dialog() -> Option<PathBuf> {
+    #[cfg(test)]
+    return menu_audit::dialog_open().into_iter().next();
+    #[cfg(not(test))]
+    rfd::AsyncFileDialog::new()
+        .add_filter("PDF", &["pdf"])
+        .pick_file()
+        .await
+        .map(|handle| handle.path().to_path_buf())
+}
+
+/// Rende la pagina corrente del visualizzatore PDF in un thread dedicato.
+fn render_pdf_viewer(state: &mut State) -> Task<Msg> {
+    let Some(viewer) = &mut state.pdf_viewer else {
+        return Task::none();
+    };
+    if viewer.pending {
+        return Task::none();
+    }
+    viewer.pending = true;
+    let path = viewer.path.clone();
+    let page = viewer.page;
+    let zoom = viewer.zoom;
+    state.status = "Rendering PDF…".to_string();
+    Task::perform(
+        async move {
+            let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+            let document = oxi_pdf::PdfDocument::open(bytes).map_err(|error| error.to_string())?;
+            let pages = document.page_count();
+            if pages == 0 {
+                return Err("il PDF non contiene pagine".to_string());
+            }
+            let page = page.min(pages - 1);
+            let (width, height) = document
+                .page_dimensions(page)
+                .map_err(|error| error.to_string())?;
+            let png = document
+                .render_page_png(page, zoom)
+                .map_err(|error| error.to_string())?;
+            Ok((
+                pages,
+                png,
+                (width * zoom).round().max(1.0) as u32,
+                (height * zoom).round().max(1.0) as u32,
+            ))
+        },
+        Msg::PdfViewerRendered,
+    )
+}
+
 async fn save_as_dialog(name: String) -> Option<PathBuf> {
     #[cfg(test)]
     return menu_audit::dialog_save(&name);
@@ -19747,6 +19879,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::FormatSelection => return run_formatter(state, false),
         Action::FormatterPreferences => return update(state, Msg::FmtOpen),
         Action::ContextHelp => return update(state, Msg::HelpOpen),
+        Action::PdfViewerOpen => return update(state, Msg::PdfViewerOpen),
         Action::EncryptText => return update(state, Msg::CryptoOpen(false)),
         Action::DecryptText => return update(state, Msg::CryptoOpen(true)),
         Action::FormatDocument => {
@@ -26451,6 +26584,80 @@ fn prompt_overlay(state: &State) -> Element<'_, Msg> {
     modal_layer(panel.into(), dark, Msg::PromptClose)
 }
 
+/// Visualizzatore PDF: pagina corrente con navigazione e zoom.
+fn pdf_viewer_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(viewer) = &state.pdf_viewer else {
+        return Space::new().into();
+    };
+    let name = viewer
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| viewer.path.display().to_string());
+    let page_label = if viewer.pages == 0 {
+        "pagina —".to_string()
+    } else {
+        format!("pagina {} / {}", viewer.page + 1, viewer.pages)
+    };
+    let header = row![
+        text(name).size(13).color(c.text),
+        Space::new().width(Length::Fill),
+        text(page_label).size(11).color(c.text_dim),
+        setting_button("◀", Msg::PdfViewerStep(-1)),
+        setting_button("▶", Msg::PdfViewerStep(1)),
+        setting_button("−", Msg::PdfViewerZoom(1.0 / 1.25)),
+        text(format!("{:.0}%", viewer.zoom * 100.0))
+            .size(11)
+            .color(c.text_dim),
+        setting_button("+", Msg::PdfViewerZoom(1.25)),
+        setting_button("✕", Msg::PdfViewerClose),
+    ]
+    .spacing(6)
+    .align_y(iced::alignment::Vertical::Center);
+    let body: Element<'_, Msg> = if let Some(png) = &viewer.png {
+        let handle = image::Handle::from_bytes(png.clone());
+        let scrollbar = || {
+            iced::widget::scrollable::Scrollbar::new()
+                .width(10.0)
+                .scroller_width(8.0)
+        };
+        scrollable(
+            image(handle)
+                .width(Length::Fixed(viewer.size.0.max(1) as f32))
+                .height(Length::Fixed(viewer.size.1.max(1) as f32)),
+        )
+        .direction(iced::widget::scrollable::Direction::Both {
+            vertical: scrollbar(),
+            horizontal: scrollbar(),
+        })
+        .height(Length::Fill)
+        .width(Length::Fill)
+        .into()
+    } else if viewer.pending {
+        container(text("Rendering della pagina…").size(12).color(c.text_dim))
+            .center(Length::Fill)
+            .into()
+    } else {
+        container(text("Anteprima non disponibile").size(12).color(c.text_dim))
+            .center(Length::Fill)
+            .into()
+    };
+    let panel = container(
+        column![
+            header,
+            settings_divider(c),
+            container(body).height(Length::Fixed(620.0)),
+        ]
+        .spacing(8),
+    )
+    .width(Length::Fixed(900.0))
+    .padding(Padding::from(16))
+    .style(move |_| overlay_style(c, dark));
+    modal_layer(panel.into(), dark, Msg::PdfViewerClose)
+}
+
 /// Dialogo «Aiuto contestuale»: ricerca nell'indice del manuale.
 fn help_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
@@ -27851,6 +28058,35 @@ mod tests {
             "una ri…"
         );
         assert_eq!(minimap_excerpt("breve\n", 20), "breve");
+    }
+
+    #[test]
+    fn pdf_viewer_opens_navigates_and_closes() {
+        let directory =
+            std::env::temp_dir().join(format!("oxipad-pdf-viewer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("prova.pdf");
+        std::fs::write(&path, oxi_pdf::text_pdf("ciao PDF")).unwrap();
+        let env = crate::menu_audit::Env::new("pdf-viewer");
+        let (mut state, _) = crate::menu_audit::fresh(&env, 1, crate::menu_audit::Doc::Tex);
+        let _ = update(&mut state, Msg::PdfViewerPicked(Some(path.clone())));
+        let viewer = state.pdf_viewer.as_ref().expect("visualizzatore aperto");
+        assert!(viewer.pending);
+        let _ = update(
+            &mut state,
+            Msg::PdfViewerRendered(Ok((1, vec![0x89, b'P'], 600, 800))),
+        );
+        let viewer = state.pdf_viewer.as_ref().unwrap();
+        assert_eq!(viewer.pages, 1);
+        assert!(!viewer.pending);
+        assert_eq!(viewer.size, (600, 800));
+        let _ = update(&mut state, Msg::PdfViewerZoom(1.25));
+        let _ = update(&mut state, Msg::PdfViewerStep(1));
+        assert_eq!(state.pdf_viewer.as_ref().unwrap().page, 0);
+        let _ = update(&mut state, Msg::PdfViewerClose);
+        assert!(state.pdf_viewer.is_none());
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

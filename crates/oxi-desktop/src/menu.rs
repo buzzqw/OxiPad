@@ -264,6 +264,8 @@ pub enum Action {
     LspHover,
     /// «Aiuto contestuale» (F1): ricerca nel manuale.
     ContextHelp,
+    /// «Visualizzatore PDF › Apri PDF…».
+    PdfViewerOpen,
     LspDefinition,
     LspCodeActions,
     LspReferences,
@@ -3342,6 +3344,19 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
         }
         b.sub(&plugin.name, items);
     }
+    // Visualizzatore PDF: upstream lo fornisce come plugin; qui usa il
+    // motore dell'anteprima e non richiede dipendenze Python.
+    b.sub(
+        "Visualizzatore PDF",
+        vec![Entry::Item {
+            label: "Apri PDF…".to_string(),
+            action: Action::PdfViewerOpen,
+            shortcut: "".into(),
+            check: None,
+            enabled: true,
+            radio: false,
+        }],
+    );
     if ctx.plugins.is_empty() {
         b.note("Nessun plugin");
     }

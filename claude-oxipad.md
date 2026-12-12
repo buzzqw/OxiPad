@@ -67,6 +67,7 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | E-08 Aiuto contestuale F1 | ✅ | F1 apre un dialogo che indicizza il manuale (`docs/manuali/MANUAL_EN.md`, incorporato): titoli di sezione e, per una ricerca non vuota, il testo in grassetto. La query iniziale è la selezione o la parola sotto il cursore; Invio apre la prima voce, il clic una qualsiasi, e il manuale si apre alla riga. F1 non è più l'hover LSP (resta nel menu Compila/Esegui senza scorciatoia). Icona `help-circle`. Test `context_help_searches_the_manual_and_opens_a_section`, `every_menu_item_works`, `menu_icons_match_notepadpq` |
 | 2026-12-12 | P-08 Git: commit, push, pull, stash | 🟡 | Pannello Git con menu «Azioni ▾»: prepara tutto (`add -A`), commit con messaggio, push, pull, fetch `--prune`, stash `-u` e ripristino; restano stage/unstage per file, branche e refresh. Il plugin non dice più «sola lettura» e rimanda alle azioni del pannello. Test `stages_and_commits_in_a_temporary_repository` | **Aperto**: scelta dei file nel commit, diff colorato, log, scarto, credenziali, URL remoto, SVN (P-08) |
 | 2026-12-12 | F-05 schede del pannello Build | 🟡 | Il pannello ha ora le schede interne **Log / Errori / Diagnostica / Task** come upstream: Errori elenca i diagnostici del log (clic e «Correggi»), Diagnostica i marcatori inline dell'editor con riga/colonna e salto, Task le attività `tasks.json`/progetto con comando ed esecuzione tramite il meccanismo esistente. Test `build_panel_switches_between_log_errors_diagnostics_and_tasks` | **Aperto**: comando personalizzato con Esegui/Stop/PTY/riavvio e stdin dal pannello, Override del profilo, «Analizza log con AI» (F-05) |
+| 2026-12-12 | P-11 Visualizzatore PDF | 🟡 | «Plugin › Visualizzatore PDF › Apri PDF…» apre un visualizzatore con rendering reale (hayro), pagina precedente/successiva, zoom −/+ e percentuale, file e pagina nell'intestazione; Esc/× chiudono. Differenza dichiarata: finestra modale invece di una scheda come upstream (P-11). Test `pdf_viewer_opens_navigates_and_closes`, `every_menu_item_works`, `menu_icons_match_notepadpq` |
 
 Test: `oxi-desktop` 270 passati, `oxi-editor` 106; `oxi-config` verde (aggiunta la sezione `include_list` mancante); clippy pulito su tutto il workspace.
 
@@ -295,7 +296,7 @@ In OxiPad i 15 plugin sono in un solo `builtin.rs` (circa 3300 righe): pulsanti 
 | P-08 🟡 | Git (e SVN, nuovo in 2.3.1) | 1477 + 501 | Pannello con stage, prepara tutto, commit, push, pull, fetch, stash e ripristino. Restano: scelta dei file nel commit, log, diff colorato, scarta, credenziali, URL remoto, SVN | `gix` o il binario `git` (usato) |
 | P-09 | Hex | 413 | Dock virtualizzato, ricerca | |
 | P-10 | LanguageTool | 869 | Attiva, sottolineature in editor, suggerimenti, impostazioni | |
-| P-11 | PDF | 82 | Aprire un `.pdf` in scheda col motore dell'anteprima | |
+| P-11 🟡 | PDF | 82 | ✅ visualizzatore con pagine, zoom e rendering hayro da «Apri PDF…». Resta la scheda dedicata (oggi finestra modale) | |
 | P-12 | REST | 3336 | Raccolte, ambienti, autenticazioni, procedura guidata, importa cURL, runner, snippet, cronologia | `reqwest`, `serde_json` |
 | P-13 (fuori ambito) | Rich Text | 1321 | WYSIWYG, DOCX/ODT/RTF. Vedi decisione DEC-2 | |
 | P-14 | Cerca PQ | | Confrontare campo per campo con upstream | `ignore`, `grep-searcher` |
@@ -724,7 +725,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Formatta documento (LSP) | Ctrl+Alt+Shift+F | NV | sì |  |
 | Mostra diagnostici |  | NV | sì |  |
 
-### Menu Plugin — 28 voci (MANCA 11, OK 4, PARZ 13)
+### Menu Plugin — 28 voci (MANCA 9, OK 4, PARZ 13, ✅ 2)
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
@@ -743,8 +744,8 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | ↳ Attiva controllo LanguageTool |  | MANCA | — | vedi voce superiore |
 | ↳ Controlla documento corrente |  | MANCA | — | vedi voce superiore |
 | ↳ Impostazioni... |  | MANCA | — | vedi voce superiore |
-| Visualizzatore PDF |  | MANCA | NO | nessuna apertura di .pdf in scheda: P-11 |
-| ↳ Apri PDF… |  | MANCA | — | vedi voce superiore |
+| Visualizzatore PDF |  | ✅ | sì | rendering reale con pagine e zoom; finestra modale invece di scheda (differenza dichiarata): P-11 |
+| ↳ Apri PDF… |  | ✅ | — | sceglie il file e apre il visualizzatore: P-11 |
 | REST Client | Ctrl+Alt+R | PARZ | sì | una richiesta da testo: P-12 |
 | Editor Rich Text |  | OK | NO | fuori ambito (decisione del 2026-12-12) |
 | ↳ Nuovo documento |  | OK | — | fuori ambito (decisione del 2026-12-12) |

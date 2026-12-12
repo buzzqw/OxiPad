@@ -156,7 +156,6 @@ const NOT_YET: &[&str] = &[
     "Plugin › Confronta e unisci",
     "Plugin › Navigatore FTP",
     "Plugin › Visualizzatore Hex",
-    "Plugin › Visualizzatore PDF",
     // Rich Text è fuori ambito per decisione del 2026-12-12.
     "Plugin › Editor Rich Text",
     "Plugin › Cerca PQ",
