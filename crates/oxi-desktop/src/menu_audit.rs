@@ -1935,11 +1935,18 @@ fn check(
             );
         }
         Action::ColumnEditor => {
-            ensure!(state.prompt.is_some(), "editor colonne non aperto");
-            let _ = update(state, Msg::PromptInput("2,X".to_string()));
-            let _ = update(state, Msg::PromptSubmit);
+            ensure!(state.column_dialog.is_some(), "editor colonne non aperto");
+            let _ = update(
+                state,
+                Msg::ColumnDialog(column_dialog::Edit::Numbers(false)),
+            );
+            let _ = update(
+                state,
+                Msg::ColumnDialog(column_dialog::Edit::Text("X".into())),
+            );
+            let _ = update(state, Msg::ColumnDialog(column_dialog::Edit::Accept));
             let now = text(state);
-            ensure!(now == "aXb\ncXd\n", "colonne: {now:?}");
+            ensure!(now.starts_with("Xab\nXcd"), "colonne: {now:?}");
             ensure!(
                 undo_once(state) == "ab\ncd\n",
                 "non annullabile in un passo"

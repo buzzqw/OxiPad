@@ -30,9 +30,11 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | G-03 / E-04 editor | ✅ | Il corpo è in punti come in NotePadPQ (11 pt = 14,7 px, interlinea 19 px), riga del cursore evidenziata e guide di indentazione coi colori del tema; scorrimento e margine di piega c'erano già. Corretto un difetto: gli sfondi dei token coprivano riga corrente e guide. Test `indent_guides_follow_the_indentation`, `point_size_drives_pixel_metrics`, `token_background_never_repaints_the_editor_background` |
 | 2026-12-12 | G-04 schede | ✅ | × dentro la scheda, riordino trascinando (`Command::MoveTab`), tasto centrale per chiudere, percorso in tooltip, «* » per il modificato, scorrimento quando sono troppe, doppio clic sul vuoto per un nuovo documento. Test `move_tab_reorders_without_changing_the_current_one`, `dragging_a_tab_over_another_reorders_them` |
 | 2026-12-12 | D-02 Preferenze | 🟡 | OK / Annulla / Applica (Annulla ed Esc ripristinano), gruppo tiling con zona di split, «Clic nel PDF → sorgente», riesecuzione automatica di LaTeX (max 3, anche F-05), terminale scelto da elenco, famiglia di carattere da elenco dei font a spaziatura fissa, Mermaid attivo per impostazione. **Aperto**: finestra ridimensionabile, lingua da tendina. Test `preferences_cancel_restores_and_apply_keeps`, `latex_reruns_only_when_asked_and_needed` |
+| 2026-12-12 | D-12 prompt testuali | 🟡 | Verificato sul sorgente: per quasi tutti i casi NotePadPQ usa la stessa richiesta a un campo (`QInputDialog`), quindi non è una mancanza. Font, terminale e riesecuzione sono passati a elenchi nelle Preferenze, l'editor a colonne ha il suo dialogo. **Aperto**: casella numerica al posto del testo dove upstream usa `getInt` |
+| 2026-12-12 | D-10 editor a colonne | ✅ | Dialogo come `ui/column_editor.py` (Numeri/Testo, inizio, incremento, formato, padding, prefisso, suffisso, anteprima di 5 righe), inserimento alla colonna di inizio della selezione. Test `column_dialog::tests`, `column_editor_dialog_shows_every_control` |
 | 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test: `oxi-desktop` 229 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+Test: `oxi-desktop` 232 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
 
 Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 

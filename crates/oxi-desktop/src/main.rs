@@ -48,6 +48,7 @@ use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, 
 use settings::AppSettings;
 
 mod bar_dialogs;
+mod column_dialog;
 mod completion;
 mod completion_data;
 mod context_menu;
@@ -610,6 +611,7 @@ enum Msg {
     PromptInput(String),
     PromptSubmit,
     PromptClose,
+    ColumnDialog(column_dialog::Edit),
     ChooserPick(usize),
     ChooserClose,
     ReplaceInput(String),
@@ -1160,8 +1162,6 @@ enum PromptKind {
     LspRename,
     /// «Larghezza rientro…».
     IndentWidth,
-    /// «Editor a colonne…»: `colonna,testo`.
-    ColumnEditor,
     /// «A capo righe/blocco…».
     WrapLines,
     /// «BibTeX Wizard…»: valore del campo corrente di [`State::bib_wizard`].
@@ -2024,6 +2024,7 @@ struct State {
     sort_choice: SortChoice,
     /// Richiesta numerica/testuale («Rimuovi ogni N-esima», ecc.).
     prompt: Option<Prompt>,
+    column_dialog: Option<column_dialog::Dialog>,
     /// Elenco di scelte (conversioni di testo, sessioni, ...).
     chooser: Option<Chooser>,
     /// Chiavi del progetto per «Scegli citazione».
@@ -3094,6 +3095,7 @@ impl State {
             sort_dialog: false,
             sort_choice: SortChoice::default(),
             prompt: None,
+            column_dialog: None,
             chooser: None,
             citation_keys: Vec::new(),
             bib_wizard: None,
@@ -4109,6 +4111,7 @@ impl State {
             || self.bar_dialog.is_some()
             || self.page_setup_open
             || self.settings_open
+            || self.column_dialog.is_some()
             || self.sort_dialog
             || self.refcheck_open
             || self.ai_open
@@ -7370,19 +7373,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     }
                     _ => state.status = "Larghezza rientro: intero tra 1 e 16".to_string(),
                 },
-                PromptKind::ColumnEditor => {
-                    let (column, text) = prompt.value.split_once(',').unwrap_or(("1", ""));
-                    match column.trim().parse::<usize>() {
-                        Ok(column) if column >= 1 => {
-                            let inserted = text.trim_start().to_string();
-                            state.edit_with(|source, sel| {
-                                textops::column_insert(source, sel, column, &inserted)
-                            });
-                            state.status = format!("Testo inserito alla colonna {column}");
-                        }
-                        _ => state.status = "Colonna non valida: usa «colonna,testo»".to_string(),
-                    }
-                }
                 PromptKind::WrapLines => match prompt.value.trim().parse::<usize>() {
                     Ok(width) if (20..=500).contains(&width) => {
                         apply_text_transform(state, &format!("Riga spezzata a {width}"), |text| {
@@ -7433,6 +7423,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return operation::focus(PROMPT_INPUT);
             }
         }
+        Msg::ColumnDialog(edit) => return column_dialog::update(state, edit),
         Msg::PromptClose => {
             state.prompt = None;
             state.bib_wizard = None;
@@ -8275,6 +8266,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_flag!(refcheck_open);
                     close_flag!(search_replace_open);
                     close_flag!(settings_open);
+                    close_opt!(column_dialog);
                     close_flag!(palette_open);
                     close_flag!(goto_open);
                     close_flag!(goto_anything_open);
@@ -14818,6 +14810,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.confirm_reload {
         root = root.push(reload_overlay(chrome(state), state.settings.is_dark()));
     }
+    if state.column_dialog.is_some() {
+        root = root.push(column_dialog::overlay(state));
+    }
     if state.bar_dialog.is_some() {
         root = root.push(bar_dialogs::overlay(state));
     }
@@ -19680,14 +19675,8 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             apply_text_transform(state, "Tabella convertita in LaTeX", tools::table_to_latex);
         }
         Action::ColumnEditor => {
-            state.prompt = Some(Prompt {
-                title: "Editor a colonne".to_string(),
-                hint: "Colonna e testo: «3,abc» (1-based)".to_string(),
-                value: "1,".to_string(),
-                kind: PromptKind::ColumnEditor,
-            });
+            state.column_dialog = Some(column_dialog::Dialog::default());
             state.set_editor_keyboard(false);
-            return operation::focus(PROMPT_INPUT);
         }
         Action::WrapLines => {
             state.prompt = Some(Prompt {

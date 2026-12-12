@@ -757,45 +757,6 @@ pub fn comment_lines(
     })
 }
 
-/// Inserisce `inserted` alla colonna `column` (1-based, in caratteri) di ogni
-/// riga del blocco selezionato (o della riga del cursore). Righe più corte
-/// vengono riempite con spazi.
-#[must_use]
-pub fn column_insert(
-    text: &str,
-    sel: (usize, usize),
-    column: usize,
-    inserted: &str,
-) -> Option<Edit> {
-    let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
-    let (start, end) = line_block(text, a, b);
-    let block = &text[start..end];
-    let target = column.max(1) - 1;
-    let mut changed = false;
-    let replaced = split_lines(block)
-        .into_iter()
-        .map(|line| {
-            let mut chars: Vec<char> = line.chars().collect();
-            while chars.len() < target {
-                chars.push(' ');
-            }
-            let at = target.min(chars.len());
-            let mut out: String = chars[..at].iter().collect();
-            out.push_str(inserted);
-            out.extend(chars[at..].iter());
-            changed = true;
-            out
-        })
-        .collect::<Vec<_>>()
-        .join(eol_of(text));
-    changed.then_some(Edit {
-        start,
-        end,
-        text: replaced,
-        selection: (start, start),
-    })
-}
-
 /// `_insert_magic_comment`: riga in cima al file (con a capo), cursore
 /// spostato di conseguenza.
 #[must_use]

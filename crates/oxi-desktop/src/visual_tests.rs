@@ -659,3 +659,25 @@ fn latex_reruns_only_when_asked_and_needed() {
     ));
     assert!(!needs_rerun("python3 doc.py", log));
 }
+
+/// Editor a colonne col dialogo di NotePadPQ, anteprima compresa.
+#[test]
+fn column_editor_dialog_shows_every_control() {
+    isolate_network();
+    let env = Env::new("vista-colonne");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    let _ = run_action(&mut state, Action::ColumnEditor);
+    for label in [
+        "Valore iniziale:",
+        "Incremento:",
+        "Formato:",
+        "Padding (cifre):",
+        "Prefisso:",
+        "Suffisso:",
+        "Anteprima:",
+        "OK",
+        "Annulla",
+    ] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+}
