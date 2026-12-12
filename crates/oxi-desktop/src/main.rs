@@ -6646,7 +6646,7 @@ fn main() -> iced::Result {
         // `exit_on_close_request(false)`: la X deve arrivare alla subscription
         // come CloseRequested, altrimenti la sessione non viene salvata.
         .window(iced::window::Settings {
-            size: Size::new(1200.0, 800.0),
+            size: Size::new(1200.0, 750.0),
             min_size: Some(Size::new(900.0, 480.0)),
             exit_on_close_request: false,
             ..Default::default()

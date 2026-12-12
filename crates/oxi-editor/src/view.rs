@@ -222,6 +222,11 @@ use crate::highlight::HighlightClass;
 /// Pixel per unità di `ScrollDelta::Lines`, come lo `scrollable` di iced.
 const WHEEL_LINE_PX: f32 = 60.0;
 
+/// Larghezza della barra di scorrimento (Qt/Scintilla: ~12 px).
+const SCROLLBAR_W: f32 = 12.0;
+/// Lunghezza minima del cursore della barra.
+const SCROLLBAR_MIN: f32 = 24.0;
+
 /// Colori del widget.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
@@ -628,10 +633,17 @@ struct Program<'a> {
 }
 
 /// Stato del canvas tra un evento e l'altro.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScrollAxis {
+    Vertical,
+    Horizontal,
+}
+
 struct State {
     focused: bool,
     dragging: bool,
+    /// Trascinamento della barra di scorrimento in corso.
+    scroll_drag: Option<ScrollAxis>,
     /// Il trascinamento in corso è rettangolare (Alt).
     rectangle: bool,
     modifiers: keyboard::Modifiers,
@@ -654,6 +666,7 @@ impl Default for State {
         Self {
             focused: true,
             dragging: false,
+            scroll_drag: None,
             rectangle: false,
             modifiers: keyboard::Modifiers::default(),
             preedit: None,
@@ -940,6 +953,82 @@ fn captures_keyboard(focused: bool, keyboard_enabled: bool) -> bool {
     focused && keyboard_enabled
 }
 
+/// `(traccia, cursore, posizione)` della barra verticale, in pixel.
+fn vertical_thumb(editor: &Editor, bounds: Rectangle) -> (f32, f32, f32) {
+    let track = (bounds.height - SCROLLBAR_W).max(1.0);
+    let total = editor.visual_line_count().max(1) as f32;
+    let view = editor.viewport().0.max(1) as f32;
+    let thumb = (track * view / total).clamp(SCROLLBAR_MIN.min(track), track);
+    let max_top = (total - view).max(1.0);
+    let y = (track - thumb) * editor.top_line() as f32 / max_top;
+    (track, thumb, y.clamp(0.0, track - thumb))
+}
+
+/// `(traccia, cursore, posizione)` della barra orizzontale, in pixel.
+fn horizontal_thumb(editor: &Editor, bounds: Rectangle) -> (f32, f32, f32) {
+    let track = (bounds.width - SCROLLBAR_W).max(1.0);
+    let total = editor.max_columns().max(1) as f32;
+    let view = editor.viewport().1.max(1) as f32;
+    let thumb = (track * view / total).clamp(SCROLLBAR_MIN.min(track), track);
+    let max_left = (total - view).max(1.0);
+    let x = (track - thumb) * editor.left_column() as f32 / max_left;
+    (track, thumb, x.clamp(0.0, track - thumb))
+}
+
+fn vertical_target(editor: &Editor, bounds: Rectangle, y: f32) -> u64 {
+    let (track, thumb, _) = vertical_thumb(editor, bounds);
+    let span = (track - thumb).max(1.0);
+    let frac = ((y - thumb / 2.0) / span).clamp(0.0, 1.0);
+    let total = editor.visual_line_count();
+    let view = editor.viewport().0 as u64;
+    (frac * total.saturating_sub(view) as f32).round() as u64
+}
+
+fn horizontal_target(editor: &Editor, bounds: Rectangle, x: f32) -> u64 {
+    let (track, thumb, _) = horizontal_thumb(editor, bounds);
+    let span = (track - thumb).max(1.0);
+    let frac = ((x - thumb / 2.0) / span).clamp(0.0, 1.0);
+    let total = editor.max_columns() as u64;
+    let view = editor.viewport().1 as u64;
+    (frac * total.saturating_sub(view) as f32).round() as u64
+}
+
+fn paint_scrollbars(editor: &Editor, palette: &Palette, frame: &mut Frame, bounds: Rectangle) {
+    let track_color = palette.gutter_background;
+    let thumb_color = Color {
+        a: 0.65,
+        ..palette.gutter_text
+    };
+    // Corridoio verticale, orizzontale e angolo.
+    frame.fill_rectangle(
+        Point::new(bounds.width - SCROLLBAR_W, 0.0),
+        Size::new(SCROLLBAR_W, bounds.height - SCROLLBAR_W),
+        track_color,
+    );
+    frame.fill_rectangle(
+        Point::new(0.0, bounds.height - SCROLLBAR_W),
+        Size::new(bounds.width - SCROLLBAR_W, SCROLLBAR_W),
+        track_color,
+    );
+    frame.fill_rectangle(
+        Point::new(bounds.width - SCROLLBAR_W, bounds.height - SCROLLBAR_W),
+        Size::new(SCROLLBAR_W, SCROLLBAR_W),
+        track_color,
+    );
+    let (_, thumb, y) = vertical_thumb(editor, bounds);
+    frame.fill_rectangle(
+        Point::new(bounds.width - SCROLLBAR_W + 2.0, y + 1.0),
+        Size::new(SCROLLBAR_W - 4.0, (thumb - 2.0).max(1.0)),
+        thumb_color,
+    );
+    let (_, thumb, x) = horizontal_thumb(editor, bounds);
+    frame.fill_rectangle(
+        Point::new(x + 1.0, bounds.height - SCROLLBAR_W + 2.0),
+        Size::new((thumb - 2.0).max(1.0), SCROLLBAR_W - 4.0),
+        thumb_color,
+    );
+}
+
 impl canvas::Program<Message> for Program<'_> {
     type State = State;
 
@@ -960,6 +1049,18 @@ impl canvas::Program<Message> for Program<'_> {
                 };
                 state.focused = true;
                 state.preedit = None;
+                if position.x >= bounds.width - SCROLLBAR_W {
+                    state.scroll_drag = Some(ScrollAxis::Vertical);
+                    let row = vertical_target(editor, bounds, position.y);
+                    return Some(canvas::Action::publish(Message::ScrollToRow(row)).and_capture());
+                }
+                if position.y >= bounds.height - SCROLLBAR_W {
+                    state.scroll_drag = Some(ScrollAxis::Horizontal);
+                    let column = horizontal_target(editor, bounds, position.x);
+                    return Some(
+                        canvas::Action::publish(Message::ScrollToColumn(column)).and_capture(),
+                    );
+                }
                 // Clic sul margine di piegatura: piega/espande la regione.
                 if editor.show_fold_margin()
                     && position.x >= editor.fold_margin_left()
@@ -1015,7 +1116,19 @@ impl canvas::Program<Message> for Program<'_> {
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.dragging = false;
+                state.scroll_drag = None;
                 None
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { position })
+                if state.scroll_drag.is_some() =>
+            {
+                let position = cursor.position_in(bounds)?;
+                Some(canvas::Action::publish(match state.scroll_drag {
+                    Some(ScrollAxis::Vertical) => {
+                        Message::ScrollToRow(vertical_target(editor, bounds, position.y))
+                    }
+                    _ => Message::ScrollToColumn(horizontal_target(editor, bounds, position.x)),
+                }))
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { position }) if !state.dragging => {
                 let cell = cursor
@@ -1025,13 +1138,13 @@ impl canvas::Program<Message> for Program<'_> {
                     return None;
                 }
                 state.hover_cell = cell;
-                return Some(canvas::Action::publish(match cell {
+                Some(canvas::Action::publish(match cell {
                     Some((line, column)) => Message::Hover { line, column },
                     None => Message::Hover {
                         line: u64::MAX,
                         column: 0,
                     },
-                }));
+                }))
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { position }) if state.dragging => {
                 let (line, column) = editor.cell_at(position.x - bounds.x, position.y - bounds.y);
@@ -1116,8 +1229,8 @@ impl canvas::Program<Message> for Program<'_> {
         let text_x = editor.text_origin_x();
         let dim_range = editor.paragraph_focus().then(|| editor.cursor_paragraph());
 
-        let rows = (bounds.height / row_h).floor() as usize;
-        let columns = ((bounds.width - text_x).max(0.0) / cell_w).floor() as usize;
+        let rows = ((bounds.height - SCROLLBAR_W) / row_h).floor() as usize;
+        let columns = ((bounds.width - SCROLLBAR_W - text_x).max(0.0) / cell_w).floor() as usize;
         editor.set_viewport(rows, columns);
 
         let mut frame = Frame::new(renderer, bounds.size());
@@ -1379,6 +1492,7 @@ impl canvas::Program<Message> for Program<'_> {
                 }
             }
             paint_editor_overlays(editor, &mut frame, bounds, text_x, row_h, cell_w);
+            paint_scrollbars(editor, palette, &mut frame, bounds);
             crate::bench::draw_done(bench);
             return vec![frame.into_geometry()];
         }
@@ -1555,6 +1669,7 @@ impl canvas::Program<Message> for Program<'_> {
         }
 
         paint_editor_overlays(editor, &mut frame, bounds, text_x, row_h, cell_w);
+        paint_scrollbars(editor, palette, &mut frame, bounds);
         crate::bench::draw_done(bench);
         vec![frame.into_geometry()]
     }

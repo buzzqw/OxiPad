@@ -4174,7 +4174,9 @@ fn every_shortcut_reaches_its_item() {
             }
             // Una voce disabilitata non deve rispondere alla scorciatoia.
             let enabled = matches!(entry, Entry::Item { enabled: true, .. });
-            let found = pressed_chord(&key, modifiers).and_then(|p| menu::action_for(&menus, &p));
+            let prefer_crypto = matches!(action, Action::EncryptText | Action::DecryptText);
+            let found = pressed_chord(&key, modifiers)
+                .and_then(|p| menu::action_for_context(&menus, &p, prefer_crypto));
             let expected = enabled.then_some(action);
             if found.as_ref() != expected {
                 failures.push(format!(

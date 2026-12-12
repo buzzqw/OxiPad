@@ -1746,3 +1746,31 @@ fn alt_shift_arrows_extend_the_rectangle() {
     });
     assert!(!editor.is_rectangular());
 }
+
+#[test]
+fn scrollbars_clamp_to_the_document_and_track_the_longest_line() {
+    let text: String = (0..200)
+        .map(|index| format!("riga {index} con una coda lunga abbastanza\n"))
+        .collect();
+    let mut editor = Editor::from_text(&text);
+    editor.set_viewport(10, 20);
+    assert!(editor.scroll_to_row(50));
+    assert_eq!(editor.top_line(), 50);
+    assert!(!editor.scroll_to_row(50));
+    editor.scroll_to_row(10_000);
+    assert_eq!(editor.top_line(), editor.visual_line_count() - 10);
+    assert!(editor.max_columns() > 30);
+    editor.scroll_to_column(5);
+    assert_eq!(editor.left_column(), 5);
+    editor.scroll_to_column(10_000);
+    assert_eq!(editor.left_column() as usize, editor.max_columns() - 20);
+    // La cache delle colonne segue la revisione: accorciando il documento
+    // il massimo si aggiorna.
+    let length = editor.text().len() as u64;
+    editor.set_selection(Selection {
+        anchor: ByteOffset(0),
+        head: ByteOffset(length),
+    });
+    assert!(editor.insert("corto\n"));
+    assert_eq!(editor.max_columns(), 5);
+}

@@ -3511,7 +3511,21 @@ impl Chord {
 /// Azione associata alla scorciatoia premuta, se esiste.
 #[must_use]
 pub fn action_for(menus: &[Menu], pressed: &Chord) -> Option<Action> {
-    action_for_context(menus, pressed, false)
+    leaves(menus)
+        .into_iter()
+        .find_map(|(_, entry)| match entry {
+            Entry::Item {
+                action,
+                shortcut,
+                enabled,
+                ..
+            } if *enabled
+                && Chord::parse(shortcut.as_ref()).is_some_and(|chord| chord.matches(pressed)) =>
+            {
+                Some(action.clone())
+            }
+            _ => None,
+        })
 }
 
 /// Come [`action_for`]; con `prefer_crypto` le scorciatoie doppie di

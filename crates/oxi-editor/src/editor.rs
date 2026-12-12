@@ -436,6 +436,10 @@ pub enum Message {
     /// Puntatore fermo su una cella (riga/colonna di visualizzazione):
     /// il desktop lo usa per i tooltip dei comandi LaTeX.
     Hover { line: u64, column: u64 },
+    /// Trascinamento della barra verticale: prima riga visibile.
+    ScrollToRow(u64),
+    /// Trascinamento della barra orizzontale: prima colonna visibile.
+    ScrollToColumn(u64),
 }
 
 /// Metriche di resa a griglia monospace, in pixel.
@@ -526,6 +530,8 @@ pub struct Editor {
     wheel_rest: f32,
     /// `(righe, colonne)` interamente visibili; aggiornato dal widget.
     viewport: Cell<(usize, usize)>,
+    /// `(revisione, colonne massime)` per la barra orizzontale.
+    max_columns_cache: Cell<(u64, usize)>,
     metrics: Metrics,
     /// Selezioni `(prima, dopo)` di ogni transazione, parallele allo stack
     /// di undo/redo di `oxi-text`. Ogni istantanea include i cursori extra.
@@ -622,6 +628,7 @@ impl Editor {
             wrap_dirty: Cell::new(WrapDirty::All),
             wheel_rest: 0.0,
             viewport: Cell::new((DEFAULT_ROWS, DEFAULT_COLUMNS)),
+            max_columns_cache: Cell::new((0, 0)),
             metrics: Metrics::default(),
             undo_selections: Vec::new(),
             redo_selections: Vec::new(),
@@ -1908,6 +1915,43 @@ impl Editor {
         }
     }
 
+    /// Numero massimo di colonne del documento (cache per revisione):
+    /// serve alla barra di scorrimento orizzontale.
+    #[must_use]
+    pub fn max_columns(&self) -> usize {
+        let revision = self.revision;
+        let (cached_revision, cached) = self.max_columns_cache.get();
+        if cached_revision == revision && cached > 0 {
+            return cached;
+        }
+        let mut max = 1;
+        for line in 0..self.line_starts.len() {
+            max = max.max(self.line_text(line as u64).chars().count());
+        }
+        self.max_columns_cache.set((revision, max));
+        max
+    }
+
+    /// Porta la prima riga visibile a `row` (barra verticale).
+    pub fn scroll_to_row(&mut self, row: u64) -> bool {
+        let rows = self.viewport.get().0 as u64;
+        let max = self.visual_line_count().saturating_sub(rows);
+        let row = row.min(max) as usize;
+        let changed = row != self.top_line;
+        self.top_line = row;
+        changed
+    }
+
+    /// Porta la prima colonna visibile a `column` (barra orizzontale).
+    pub fn scroll_to_column(&mut self, column: u64) -> bool {
+        let columns = self.viewport.get().1 as u64;
+        let max = (self.max_columns() as u64).saturating_sub(columns);
+        let column = column.min(max) as usize;
+        let changed = column != self.left_column;
+        self.left_column = column;
+        changed
+    }
+
     /// Attiva/disattiva il word wrap. Non cambia gli offset dei byte.
     pub fn set_word_wrap(&mut self, enabled: bool) {
         if self.word_wrap == enabled {
@@ -2411,6 +2455,8 @@ impl Editor {
         }
         match message {
             Message::ContextMenu { .. } | Message::Hover { .. } => false,
+            Message::ScrollToRow(row) => self.scroll_to_row(row),
+            Message::ScrollToColumn(column) => self.scroll_to_column(column),
             Message::RectStart {
                 line,
                 column,

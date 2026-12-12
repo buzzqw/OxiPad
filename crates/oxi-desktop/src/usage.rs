@@ -115,7 +115,13 @@ const GIORNI: [&str; 7] = [
 #[must_use]
 pub fn clock_text(now: chrono::DateTime<chrono::Local>) -> String {
     use chrono::Datelike;
-    let day = GIORNI[now.weekday().num_days_from_monday() as usize];
+    let raw = GIORNI[now.weekday().num_days_from_monday() as usize];
+    // NotePadPQ mostra il giorno con l'iniziale maiuscola (QLocale).
+    let mut chars = raw.chars();
+    let day = chars
+        .next()
+        .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
+        .unwrap_or_default();
     format!("{} {day} {}", now.format("%Y-%m-%d"), now.format("%H:%M"))
 }
 
@@ -194,7 +200,7 @@ mod tests {
         let t = chrono::Local
             .with_ymd_and_hms(2026, 12, 10, 17, 5, 0)
             .unwrap();
-        assert_eq!(clock_text(t), "2026-12-10 giovedì 17:05");
+        assert_eq!(clock_text(t), "2026-12-10 Giovedì 17:05");
     }
 
     #[test]
