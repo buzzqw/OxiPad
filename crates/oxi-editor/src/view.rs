@@ -800,6 +800,14 @@ impl Widget<Message, Theme, Renderer> for EditorWidget<'_> {
     }
 }
 
+/// Il canvas cattura i tasti solo se ha il fuoco **e** l'editor è abilitato.
+/// Con un menu o un dialogo aperto la tastiera è disattivata e i tasti
+/// devono restare disponibili alla subscription globale (`keyboard::listen`
+/// vede solo gli eventi `Ignored`).
+fn captures_keyboard(focused: bool, keyboard_enabled: bool) -> bool {
+    focused && keyboard_enabled
+}
+
 impl canvas::Program<Message> for Program<'_> {
     type State = State;
 
@@ -895,7 +903,9 @@ impl canvas::Program<Message> for Program<'_> {
             // menubar li riceve da `keyboard::listen` solo se restano
             // `Ignored`. Senza questo controllo F10 apriva il menu ma le
             // frecce continuavano a muovere il cursore dell'editor.
-            iced::Event::Keyboard(event) if state.focused && editor.keyboard_enabled() => {
+            iced::Event::Keyboard(event)
+                if captures_keyboard(state.focused, editor.keyboard_enabled()) =>
+            {
                 // Vim: Esc è consumato dal motore (torna a Normal);
                 // senza Vim (o tastiera spenta dai dialoghi) resta
                 // libero e sale alla shell, che chiude i dialoghi.
@@ -1636,5 +1646,14 @@ mod tests {
         ));
         assert!(!is_double_click(last, now, Point::new(18.0, 10.0)));
         assert!(!is_double_click(None, now, Point::new(10.0, 10.0)));
+    }
+
+    use super::captures_keyboard;
+
+    #[test]
+    fn keyboard_is_not_captured_while_a_menu_has_it() {
+        assert!(captures_keyboard(true, true));
+        assert!(!captures_keyboard(true, false));
+        assert!(!captures_keyboard(false, true));
     }
 }

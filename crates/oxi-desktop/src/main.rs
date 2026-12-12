@@ -5239,11 +5239,17 @@ fn main() -> iced::Result {
     iced::application(State::new, update, view)
         .title(window_title)
         .theme(theme)
-        .window_size((1200.0, 800.0))
-        // Senza, iced chiude la finestra alla X prima di consegnare
-        // CloseRequested alla subscription: Msg::RequestClose non
-        // arriverebbe mai e la sessione non verrebbe salvata.
-        .exit_on_close_request(false)
+        // Sotto ~870 px la barra dei menu sborda e le ultime voci (Finestre,
+        // Aiuto) diventano irraggiungibili: la finestra non può scendere
+        // sotto la larghezza che le contiene tutte.
+        // `exit_on_close_request(false)`: la X deve arrivare alla subscription
+        // come CloseRequested, altrimenti la sessione non viene salvata.
+        .window(iced::window::Settings {
+            size: Size::new(1200.0, 800.0),
+            min_size: Some(Size::new(900.0, 480.0)),
+            exit_on_close_request: false,
+            ..Default::default()
+        })
         .subscription(|_| {
             iced::Subscription::batch([
                 keyboard::listen().map(Msg::Key),
