@@ -22,7 +22,7 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | G-02 menu | 🟡 | Etichette, ordine, separatori e sottomenu di NotePadPQ; extra di OxiPad in coda a ogni menu; «Compila/Esegui»; Ctrl+F = Ricerca rapida. Test `menu_icons_match_notepadpq`: restano solo le voci non ancora realizzate (elenco `NOT_YET`) e i plugin |
 | 2026-12-12 | G-05 barra LaTeX | ✅ | Pulsanti, ordine, icone e comportamento di upstream (`toolbars.rs`, `langbar.rs`, `bar_dialogs.rs`): sezione/dimensione con valore corrente, ambienti, label/ref/cite/bibliography con richiesta, dialogo immagine (+`graphicx`), «Tabella rapida» completa, righe/colonne ±, Compila/Esegui/Interrompi. Codice di tabella e immagine confrontato con i dialoghi veri (`tools/npq_dialog_oracle.py`, 15 casi) |
 | 2026-12-12 | G-06 barra Markdown | 🟡 | Tutti i pulsanti con le icone e il comportamento di upstream (titoli, liste, link Ctrl+Shift+K, immagine, griglia tabella, Mermaid + validazione, TOC, wikilink, backlink, allineamenti, export). **Aperto**: «Esporta come PDF» stampa il sorgente, non il Markdown impaginato (upstream sì) |
-| 2026-12-12 | G-08 menu contestuali | ✅ | Menu contestuali di editor e schede resi come i menu (stesso componente, mouse e frecce); «Converti in tabella» (Markdown/LaTeX, con o senza intestazione: 11 casi confrontati con upstream), «Lingua dizionario», «Chiedi all'AI» (7 voci), «Cerca su…» (6 motori), texdoc/CTAN e «Vai alla definizione», wikilink, LanguageTool; stessa resa anche per i menu di albero file, struttura, progetto, Git e LSP (`panel_popups_are_menus`). Differenze dichiarate: Wikipedia e le risposte AI escono in una finestra di testo e non in un pannello web (vedi P-*); in coda restano le voci di OxiPad «Segna con colore» e «Rimuovi tutti i mark». Test in `context_menu.rs` e `visual_tests.rs` |
+| 2026-12-12 | G-08 menu contestuali | ✅ | Menu contestuali di editor e schede resi come i menu (stesso componente, mouse e frecce); «Converti in tabella» (Markdown/LaTeX, con o senza intestazione: 11 casi confrontati con upstream), «Lingua dizionario», «Chiedi all'AI» (7 voci), «Cerca su…» (6 motori), texdoc/CTAN e «Vai alla definizione», wikilink, LanguageTool; stessa resa anche per i menu di albero file, struttura, progetto, Git e LSP (`panel_popups_are_menus`). Differenze dichiarate: Wikipedia e le risposte AI escono in una finestra di testo e non in un pannello web (vedi P-*). Dal riferimento vivo (2026-12-12): niente icone nei contestuali, via le voci solo-OxiPad «Segna con colore»/«Rimuovi tutti i mark»/«Fissa nei recenti», etichette allineate. Test `context_menus_match_the_live_reference`, `editor_context_menu_is_a_menu_and_converts_tables` |
 | 2026-12-12 | G-09 barra di stato | ✅ | Stessi campi, ordine, testi e separatori (`statusbar.rs`), RAM/CPU di processo e sistema con suggerimento, messaggi che spariscono dopo 4 s; in più l'autore della riga (git blame), se attivo. Test `statusbar::tests`, `status_bar_shows_the_upstream_fields` |
 | 2026-12-12 | G-07 barra principale e D-11 «Personalizza» | ✅ | Catalogo di tutte le azioni del programma con le chiavi di NotePadPQ (`customize_toolbar.rs`), due elenchi con ricerca, →/←, doppio clic, trascinamento, Su/Giù/Separatore/Rimuovi, «Ripristina default», OK/Annulla; menu del tasto destro sulla barra con la spunta sulla ricerca rapida. Test `customize_toolbar::tests`, `customize_toolbar_has_the_two_lists`, audit `CustomizeToolbar` |
 | 2026-12-12 | G-10 disposizione dei pannelli | 🟡 | Ogni pannello è un dock a sé con titolo e ×: tutti chiusi all'avvio, File/Progetto/Git/Plugin/Cerca a sinistra, Struttura e Include a destra, impilati, larghezze e posizione salvate in sessione; tasto destro sul titolo per cambiare lato. **Aperto**: trascinamento dei dock col mouse, finestre fluttuanti e schede sovrapposte di Qt. Test `docks_start_closed_and_remember_side`, `left_panel_menu_activates_structure_tab` |
@@ -84,14 +84,14 @@ Scelte prese strada facendo (dimmi se non ti vanno): le scorciatoie personalizza
 | Non applicabili o fuori ambito | 8 |
 | **Collegate ma non verificate da me nel comportamento** | 468 |
 
-L'ultima riga è importante: «la voce esiste» non significa «fa la stessa cosa». I conteggi esatti per menu sono nelle intestazioni dell'appendice.
+L'ultima riga è importante: «la voce esiste» non significa «fa la stessa cosa». I conteggi esatti per menu sono nelle intestazioni dell'appendice. Da questa sessione le **barre** e i **menu contestuali** sono confrontati con la finestra viva (A-01 ✅): le loro divergenze non sono più «non verificate», sono test.
 
 ## 1. Come ho verificato
 
 - Ho eseguito **entrambi** i programmi sotto Xvfb, con configurazioni isolate, e li ho fotografati affiancati.
 - Ho estratto l'albero dei menu dalla finestra viva di NotePadPQ, **con i plugin caricati**.
 - Ho letto il codice di OxiPad per le voci dubbie.
-- `cargo test --profile fast -p oxi-desktop`: **182 passati, 0 falliti**. Non ho eseguito i test dell'intero workspace né clippy.
+- `cargo test --profile fast -p oxi-desktop`: **182 passati, 0 falliti** (misura del 2026-12-12 mattina; dopo il lavoro di questa sessione: `oxi-desktop` 270, workspace 851, 0 falliti). Non ho eseguito i test dell'intero workspace né clippy in quella prima misura.
 - Non ho modificato codice in nessuno dei due repository.
 
 Limiti: non ho provato una per una le voci marcate `NV`; non ho provato LSP, IME, compilazioni lunghe, né un desktop reale con window manager.
@@ -102,7 +102,7 @@ Limiti: non ho provato una per una le voci marcate `NV`; non ho provato LSP, IME
 2. **I test invocano azioni, non guardano.** `every_menu_item_works` passa anche se la voce è invisibile, senza icona, o apre un prompt dove upstream ha un dialogo completo.
 3. **Il criterio di «chiuso» era «c'è un comportamento»**, non «è uguale a upstream».
 
-Voci assenti sia da `menubar.json` sia da `parity.tsv`: File › Cronologia locale; Cerca › Ricerca incrementale, Evidenziazione automatica parola, Evidenzia in 5 colori, Rimuovi tutti i mark; Visualizza › Lista delle funzioni, Lista degli include, Struttura JSON/XML; Strumenti › Format Document, Format Selection, Preferenze Formatter, Cifra/Decifra; e quasi tutto il menu Plugin (AI, Cronologia appunti, Confronta e unisci, Database, FTP/SFTP/SMB, Git, Hex, LanguageTool, PDF, REST, Rich Text, Cerca PQ, Foglio di calcolo, Ricerca Web).
+Voci assenti sia da `menubar.json` sia da `parity.tsv` (ora tutte presenti in `npq_menu.tsv`, esportato dalla finestra viva): File › Cronologia locale; Cerca › Ricerca incrementale, Evidenziazione automatica parola, Evidenzia in 5 colori, Rimuovi tutti i mark; Visualizza › Lista delle funzioni, Lista degli include, Struttura JSON/XML; Strumenti › Format Document, Format Selection, Preferenze Formatter, Cifra/Decifra; e quasi tutto il menu Plugin (AI, Cronologia appunti, Confronta e unisci, Database, FTP/SFTP/SMB, Git, Hex, LanguageTool, PDF, REST, Rich Text, Cerca PQ, Foglio di calcolo, Ricerca Web).
 
 ## 3. Verifica di `docs/parita-funzionale.md`
 
@@ -142,6 +142,9 @@ Legenda: **Confermato** = l'ho visto funzionare o il codice non lascia dubbi · 
 | X-5 ✅ | Il plugin Git dice che «add/commit/push sono nel pannello Git»: commit e push non esistono | `oxi-plugin/src/builtin.rs` | Correggere il testo subito, poi P-08 |
 | X-6 | Markdown oltre 600 righe: niente anteprima renderizzata | `markdown_source_editor` | Resa virtualizzata a blocchi (F-01) |
 | X-7 | Export DOCX/ODT perde tutta la struttura | `main.rs` ~13097–13195 | F-09 |
+| X-8 ✅ | La vista divisa si apriva da sola: le zone di drop coprivano la barra delle schede, quindi ogni trascinamento di tab finiva nel bordo superiore | `tab_edge_overlay`, `main.rs` | Zona di drop sotto le schede (`toolbars::editor_top`) e soglia di trascinamento; test `clicking_a_tab_does_not_open_the_split_view`, `split_drop_zones_start_below_the_tab_strip` |
+| X-9 ✅ | I prompt dei menu erano riquadri anonimi: bordo da 1 px, nessuna intestazione, centratura sull'area sbagliata | `overlay_style`, `prompt_overlay`, `chooser_overlay` | `modal_layer`: sfondo attenuato, bordo 2 px, titolo con ×, centratura sulla finestra; test `prompt_dialog_is_centered_in_the_window` |
+| X-10 ✅ | Due esportazioni nello stesso processo si cancellavano il file temporaneo di pandoc (test ODT instabile) | `oxi-build/src/export.rs` | Nome unico per chiamata |
 
 ![Prima voce coperta](docs/claude-oxipad-img/menu-prima-voce-coperta.png)
 
@@ -197,6 +200,8 @@ Ordine già uguale. Restano: icone da tema (G-01), icone nella finestra «Person
 ### G-08 Menu contestuali
 Aspetto da menu (non pulsanti incorniciati), sottomenu: «Chiedi all'AI» (7 voci), «Cerca su…» (Wikipedia, Google, StackOverflow, Reddit, DuckDuckGo, GitHub), texdoc/CTAN sui comandi LaTeX. Stesso componente dei menu principali.
 
+Verificato sul riferimento vivo (`fixtures/ui/npq_context.tsv`, 91 voci): upstream **non usa icone** nei contestuali e nei popup delle barre, quindi OxiPad ora le mostra solo nelle tendine della menubar; tolte le voci solo-OxiPad «Segna con colore»/«Rimuovi tutti i mark» e «Fissa nei recenti»; etichette allineate («Chiudi tutto», «Copia percorso file», «Apri directory contenente»). Test `context_menus_match_the_live_reference`.
+
 ### G-09 Barra di stato
 Upstream: messaggio a sinistra (4 s), poi `sola lettura | INS | vim | zoom | LF | UTF-8 | lexer | obiettivo | selezione | Riga 1, Col 1 | RAM app / usata / totale | CPU app / sistema`. OxiPad aveva «Ready» in inglese, niente INS né LF, e il clic sul linguaggio scorreva i linguaggi. (Correzione: in upstream i campi **non** sono cliccabili, contrariamente a quanto scritto nella prima stesura.)
 
@@ -206,6 +211,8 @@ Upstream parte con i dock chiusi e separati. OxiPad parte con una colonna a 7 sc
 ## 6. Dialoghi
 
 ![Column editor e revisione ortografica](docs/claude-oxipad-img/dialoghi.png)
+
+Aspetto comune: ogni modale passa da `overlay_style` (bordo 2 px, raggio 10) e, per prompt e chooser, da `modal_layer` (sfondo attenuato, titolo con ×, centratura sulla finestra): i dialoghi non sono più riquadri anonimi. Restano da rifare, dialogo per dialogo, i contenuti elencati qui sotto.
 
 | ID | Dialogo | Cosa manca in OxiPad | Riferimento |
 |---|---|---|---|
@@ -295,7 +302,7 @@ Il documento di progetto punta alla 2.3.0, ma la versione che usi ora è la 2.3.
 
 | ID | Intervento | Perché |
 |---|---|---|
-| A-01 | **Riferimento vero**: script (nel repo, sotto `tools/`) che avvia NotePadPQ con i plugin ed esporta menu, contestuali, toolbar, icone e scorciatoie in `fixtures/ui/`. Un test confronta il modello di OxiPad con la fixture: voce, ordine, sottomenu, icona, scorciatoia | La mancanza diventa un test rosso, non un'opinione |
+| A-01 ✅ | **Riferimento vero**: `tools/npq_export.py` avvia NotePadPQ con i plugin ed esporta menu, contestuali e toolbar in `fixtures/ui/` (`npq_menu.tsv`, `npq_context.tsv`, `npq_toolbars.tsv`). Tre test confrontano il modello di OxiPad con la fixture: voce, ordine, sottomenu, icona, scorciatoia | La mancanza diventa un test rosso, non un'opinione |
 | A-02 | **Collaudo visivo**: scenari che aprono ogni menu, dialogo e pannello e salvano un'immagine (valutare `iced_test`, altrimenti Xvfb). Immagine di riferimento upstream accanto | X-1, X-2, X-3 sarebbero emersi subito |
 | A-03 | **Pila di modali** `Vec<Modal>` con `enum Modal`: Esc e ordine di disegno gestiti in un solo punto, `match` esaustivo | Sostituisce decine di `Option`/`bool` nello `State` |
 | A-04 | **Spezzare `main.rs`** (oltre 27.000 righe, 388 varianti di `Msg`) per funzione: `dialogs/`, `panels/`, `preview/`, `export/`, `print/`, ognuno con proprio `Msg`, `update`, `view`. Gradualmente, spostando senza riscrivere | Compilazioni e revisioni gestibili |
@@ -322,7 +329,7 @@ Il documento di progetto punta alla 2.3.0, ma la versione che usi ora è la 2.3.
 
 | Fase | Contenuto | Esce quando | Peso |
 |---|---|---|---|
-| 0 | A-01, A-02, rifacimento della tabella di parità | La fixture ha 542+ voci e il test elenca le mancanze | M |
+| 0 | A-01 ✅, A-02 🟡, rifacimento della tabella di parità | La fixture ha 542 voci di menu, 154 di barre e 91 di contestuali; i test elencano le mancanze | M |
 | 1 | X-1 … X-7 | Ogni difetto ha un test che prima falliva | S |
 | 2 | A-03, A-05, G-01, costruttore di moduli, T-01 | Menu e toolbar generati dal registro, icone SVG | L |
 | 3 | G-02 … G-10 | Finestra, menu e barre sovrapponibili a upstream | L |
