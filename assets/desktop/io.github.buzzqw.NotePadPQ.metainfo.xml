@@ -32,9 +32,9 @@
 
   <launchable type="desktop-id">io.github.buzzqw.NotePadPQ.desktop</launchable>
 
-  <url type="homepage">https://github.com/buzzqw/NotePadPQ</url>
-  <url type="bugtracker">https://github.com/buzzqw/NotePadPQ/issues</url>
-  <url type="vcs-browser">https://github.com/buzzqw/NotePadPQ</url>
+  <url type="homepage">https://github.com/buzzqw/OxiPad</url>
+  <url type="bugtracker">https://github.com/buzzqw/OxiPad/issues</url>
+  <url type="vcs-browser">https://github.com/buzzqw/OxiPad</url>
 
   <developer id="io.github.buzzqw">
     <name>buzzqw</name>

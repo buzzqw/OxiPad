@@ -8,8 +8,8 @@
 ## First steps on a new machine
 
 ```bash
-git clone https://github.com/buzzqw/NotePadPQv2.git
-cd NotePadPQv2
+git clone https://github.com/buzzqw/OxiPad.git
+cd OxiPad
 cargo test --release --workspace          # full suite (long)
 cargo clippy --workspace --all-targets -- -D warnings
 python3 tools/ledger_check.py --strict    # 67 entries, 0 errors
