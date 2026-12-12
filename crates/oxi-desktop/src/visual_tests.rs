@@ -509,3 +509,27 @@ fn panel_popups_are_menus() {
     assert_eq!(state.status, "Copiato negli appunti");
     assert!(state.popup.is_none() && state.popup_menu.is_none());
 }
+
+/// «Personalizza barra degli strumenti» ha i due elenchi di NotePadPQ.
+#[test]
+fn customize_toolbar_has_the_two_lists() {
+    isolate_network();
+    let env = Env::new("vista-barra");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    let _ = run_action(&mut state, Action::CustomizeToolbar);
+    for label in [
+        "Azioni disponibili",
+        "Toolbar corrente",
+        "→",
+        "←",
+        "Su",
+        "Giù",
+        "+ Separatore",
+        "Rimuovi",
+        "Ripristina default",
+        "OK",
+        "Annulla",
+    ] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+}

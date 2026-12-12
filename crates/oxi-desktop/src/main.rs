@@ -52,6 +52,7 @@ mod completion;
 mod completion_data;
 mod context_menu;
 mod css_colors;
+mod customize_toolbar;
 mod function_presets;
 mod gitview;
 mod i18n;
@@ -749,13 +750,6 @@ enum Msg {
     DiagnosticFix(usize),
     SettingToggle(SettingKind),
     SettingsAutocompleteToggle(&'static str),
-    /// Overlay «Personalizza barra degli strumenti…».
-    ToolbarToggleItem(String),
-    ToolbarMoveItem(usize, i32),
-    ToolbarAddSeparator,
-    ToolbarCustomizeSearch(String),
-    ToolbarReset,
-    ToolbarClose,
     QuickSearchInput(String),
     QuickSearchSubmit,
     QuickSearchStep(bool),
@@ -978,6 +972,10 @@ enum Msg {
     /// Widget pannello plugin: (plugin, pannello, widget, valore).
     PluginPanelInput(String, String, String, String),
     PluginPanelFocus,
+    /// Tasto destro sulla barra principale.
+    ToolbarContextMenu,
+    /// «Personalizza barra degli strumenti».
+    ToolbarEdit(customize_toolbar::Edit),
     PluginPanelCheck(String, String, String, bool),
     /// Bottone pannello: (plugin, pannello, comando).
     PluginPanelButton(String, String, String),
@@ -2064,9 +2062,7 @@ struct State {
     settings: AppSettings,
     settings_open: bool,
     settings_tab: usize,
-    /// Overlay «Personalizza barra degli strumenti…».
-    customize_toolbar_open: bool,
-    toolbar_customize_query: String,
+    toolbar_dialog: Option<customize_toolbar::Dialog>,
     /// Testo della barra di ricerca rapida (non persistito).
     quick_search_query: String,
     /// Modalità senza distrazioni: nasconde barre e pannelli senza toccare
@@ -3108,8 +3104,7 @@ impl State {
             settings,
             settings_open: false,
             settings_tab: 0,
-            customize_toolbar_open: false,
-            toolbar_customize_query: String::new(),
+            toolbar_dialog: None,
             quick_search_query: String::new(),
             focus_mode,
             git_cache: HashMap::new(),
@@ -4084,7 +4079,7 @@ impl State {
             || self.lt_open
             || self.fmt_open
             || self.th_editor_open
-            || self.customize_toolbar_open
+            || self.toolbar_dialog.is_some()
             || self.confirm_replace
             || self.confirm_reload
             || self.pending_quit
@@ -8241,10 +8236,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.settings_open = false;
                     return Task::none();
                 }
-                if state.customize_toolbar_open
+                if state.toolbar_dialog.is_some()
                     && matches!(key, keyboard::Key::Named(Named::Escape))
                 {
-                    state.customize_toolbar_open = false;
+                    state.toolbar_dialog = None;
                     state.set_editor_keyboard(true);
                     return Task::none();
                 }
@@ -8575,6 +8570,30 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::RunPlugin(plugin, command) => {
             return run_plugin_message(state, plugin, command, None);
+        }
+        Msg::ToolbarEdit(edit) => customize_toolbar::update(state, edit),
+        Msg::ToolbarContextMenu => {
+            let entry = |label: &str, action: Action, check: Option<bool>| menu::Entry::Item {
+                label: label.to_string(),
+                action: Action::Context(context_menu::Cmd::Run(Box::new(action))),
+                shortcut: "".into(),
+                check,
+                radio: false,
+                enabled: true,
+            };
+            let items = vec![
+                entry(
+                    "Personalizza barra degli strumenti…",
+                    Action::CustomizeToolbar,
+                    None,
+                ),
+                entry(
+                    "Barra di ricerca rapida",
+                    Action::ToggleQuickSearch,
+                    Some(state.settings.quick_search()),
+                ),
+            ];
+            open_context_popup(state, items);
         }
         Msg::PluginPanelFocus => {
             state.set_editor_keyboard(false);
@@ -9402,53 +9421,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 },
                 None => state.status = "Tema attivo sconosciuto".to_string(),
             }
-        }
-        Msg::ToolbarToggleItem(key) => {
-            let mut items = state.settings.toolbar_items();
-            if let Some(index) = items.iter().position(|item| *item == key) {
-                items.remove(index);
-            } else {
-                items.push(key);
-            }
-            toolbar_cleanup(&mut items);
-            state.settings.set_toolbar_items(&items);
-            state.status = format!(
-                "Barra degli strumenti: {} pulsanti",
-                state
-                    .settings
-                    .toolbar_items()
-                    .iter()
-                    .filter(|item| *item != "|")
-                    .count()
-            );
-        }
-        Msg::ToolbarMoveItem(index, delta) => {
-            let mut items = state.settings.toolbar_items();
-            let target = index as i32 + delta;
-            if index < items.len() && target >= 0 && (target as usize) < items.len() {
-                items.swap(index, target as usize);
-                toolbar_cleanup(&mut items);
-                state.settings.set_toolbar_items(&items);
-            }
-        }
-        Msg::ToolbarAddSeparator => {
-            let mut items = state.settings.toolbar_items();
-            items.push("|".to_string());
-            toolbar_cleanup(&mut items);
-            state.settings.set_toolbar_items(&items);
-        }
-        Msg::ToolbarCustomizeSearch(value) => {
-            state.toolbar_customize_query = value;
-        }
-        Msg::ToolbarReset => {
-            state
-                .settings
-                .set_toolbar_items(&toolbars::default_toolbar_items());
-            state.status = "Barra degli strumenti ripristinata".to_string();
-        }
-        Msg::ToolbarClose => {
-            state.customize_toolbar_open = false;
-            state.set_editor_keyboard(true);
         }
         Msg::QuickSearchInput(value) => {
             // Il campo ha il fuoco: evita che gli stessi tasti arrivino
@@ -11676,6 +11648,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::StartResizeRight => state.resizing = Some(ResizeKind::Right),
         Msg::StartResizeSplit => state.resizing = Some(ResizeKind::Split),
         Msg::PointerRelease => {
+            if let Some(dialog) = &mut state.toolbar_dialog {
+                dialog.dragging = false;
+            }
             let was_preview_resize = matches!(
                 state.resizing,
                 Some(ResizeKind::PreviewLeft) | Some(ResizeKind::Right)
@@ -14602,8 +14577,8 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.table_dialog.is_some() {
         root = root.push(table_editor_overlay(state));
     }
-    if state.customize_toolbar_open {
-        root = root.push(toolbar_customize_overlay(state));
+    if state.toolbar_dialog.is_some() {
+        root = root.push(customize_toolbar::overlay(state));
     }
     if state.pending_plugin.is_some() {
         root = root.push(password_overlay(state));
@@ -20183,9 +20158,10 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::ToggleToolbar => return update(state, Msg::SettingToggle(SettingKind::Toolbar)),
         Action::CustomizeToolbar => {
-            state.customize_toolbar_open = true;
+            state.toolbar_dialog = Some(customize_toolbar::Dialog::new(
+                state.settings.toolbar_items(),
+            ));
             state.set_editor_keyboard(false);
-            state.status = "Personalizza barra degli strumenti".to_string();
         }
         Action::QuickSearch => {
             if !state.settings.quick_search() {
@@ -25272,149 +25248,6 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
 /// della barra principale, con ripristino dei default.
 /// Pulizia lista toolbar come upstream: niente separatori doppi, né in
 /// testa né in coda, né lista di soli separatori.
-fn toolbar_cleanup(items: &mut Vec<String>) {
-    let mut cleaned: Vec<String> = Vec::with_capacity(items.len());
-    for item in items.drain(..) {
-        if item == "|" && cleaned.last().is_none_or(|last: &String| last == "|") {
-            continue;
-        }
-        cleaned.push(item);
-    }
-    while cleaned.last().is_some_and(|last| last == "|") {
-        cleaned.pop();
-    }
-    *items = if cleaned.iter().all(|item| item == "|") {
-        toolbars::default_toolbar_items()
-    } else {
-        cleaned
-    };
-}
-
-fn toolbar_customize_overlay(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
-    let list = state.settings.toolbar_items();
-    let query = state.toolbar_customize_query.trim().to_lowercase();
-    let matches = |label: &str| query.is_empty() || label.to_lowercase().contains(&query);
-    let catalog = toolbars::toolbar_items();
-    let label_of = |key: &str| {
-        catalog
-            .iter()
-            .find(|item| item.key == key)
-            .map_or_else(|| key.to_string(), |item| item.label.to_string())
-    };
-    let mut rows = column![].spacing(4);
-    rows = rows.push(
-        text("Nella barra (ordine e separatori salvati)")
-            .size(12)
-            .color(c.text_dim)
-            .width(Length::Fill),
-    );
-    for (index, key) in list.iter().enumerate() {
-        let label = if key == "|" {
-            "― separatore ―".to_string()
-        } else {
-            label_of(key)
-        };
-        if !matches(&label) {
-            continue;
-        }
-        rows = rows.push(
-            row![
-                text(label).size(13).color(c.text).width(Length::Fill),
-                settings_button(c, "▲", Msg::ToolbarMoveItem(index, -1)),
-                settings_button(c, "▼", Msg::ToolbarMoveItem(index, 1)),
-                settings_button(c, "Nascondi", Msg::ToolbarToggleItem(key.clone())),
-            ]
-            .spacing(6)
-            .align_y(iced::Alignment::Center),
-        );
-    }
-    let available: Vec<_> = catalog
-        .iter()
-        .filter(|item| !list.iter().any(|key| key == item.key) && matches(item.label))
-        .collect();
-    if !available.is_empty() {
-        rows = rows.push(
-            text("Disponibili")
-                .size(12)
-                .color(c.text_dim)
-                .width(Length::Fill),
-        );
-        let mut group = "";
-        for item in available {
-            if item.group != group {
-                group = item.group;
-                rows = rows.push(
-                    text(group.to_string())
-                        .size(11)
-                        .color(c.text_dim)
-                        .width(Length::Fill),
-                );
-            }
-            rows = rows.push(
-                row![
-                    text(item.label.to_string())
-                        .size(13)
-                        .color(c.text)
-                        .width(Length::Fill),
-                    settings_button(c, "Mostra", Msg::ToolbarToggleItem(item.key.to_string()),),
-                ]
-                .spacing(10)
-                .align_y(iced::Alignment::Center),
-            );
-        }
-    }
-    let search = text_input("Cerca pulsante…", &state.toolbar_customize_query)
-        .style(qt_line_edit_style(c))
-        .on_input(Msg::ToolbarCustomizeSearch)
-        .padding(Padding::from([6.0, 10.0]))
-        .width(Length::Fill);
-    let panel = container(
-        column![
-            row![
-                text("Personalizza barra degli strumenti")
-                    .size(20)
-                    .color(c.text),
-                Space::new().width(Length::Fill),
-                settings_button(c, "Chiudi", Msg::ToolbarClose),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-            settings_divider(c),
-            text("Scegli i pulsanti da mostrare nella barra principale.")
-                .size(12)
-                .color(c.text_dim),
-            search,
-            scrollable(rows).height(Length::Fixed(340.0)),
-            settings_divider(c),
-            row![
-                settings_button(c, "Aggiungi separatore", Msg::ToolbarAddSeparator),
-                settings_button(c, "Ripristina predefiniti", Msg::ToolbarReset),
-                Space::new().width(Length::Fill),
-            ]
-            .spacing(8),
-        ]
-        .spacing(10),
-    )
-    .width(Length::Fixed(560.0))
-    .padding(Padding::from(24))
-    .style(move |_| container::Style {
-        background: Some(Background::Color(c.panel_alt)),
-        border: Border {
-            color: c.border,
-            width: 1.0,
-            radius: 8.0.into(),
-        },
-        ..Default::default()
-    });
-    container(panel)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_x(iced::alignment::Horizontal::Center)
-        .align_y(iced::alignment::Vertical::Center)
-        .into()
-}
-
 fn confirm_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
     let discard = mouse_area(
         container(text("Discard").size(13).color(Color::WHITE))

@@ -21,7 +21,6 @@ const SEP_W: f32 = 9.0;
 /// Pulsante configurabile della barra principale.
 pub(crate) struct ToolItem {
     pub key: &'static str,
-    pub group: &'static str,
     pub label: &'static str,
     pub tip: &'static str,
     pub action: Action,
@@ -32,77 +31,66 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
     vec![
         ToolItem {
             key: "new",
-            group: "File",
             label: "Nuovo",
             tip: "Nuovo (Ctrl+N)",
             action: Action::New,
         },
         ToolItem {
             key: "open",
-            group: "File",
             label: "Apri",
             tip: "Apri… (Ctrl+O)",
             action: Action::Open,
         },
         ToolItem {
             key: "save",
-            group: "File",
             label: "Salva",
             tip: "Salva (Ctrl+S)",
             action: Action::Save,
         },
         ToolItem {
             key: "save_all",
-            group: "File",
             label: "Tutti",
             tip: "Salva tutto (Ctrl+Shift+S)",
             action: Action::SaveAll,
         },
         ToolItem {
             key: "find",
-            group: "Cerca",
             label: "Trova",
             tip: "Trova (Ctrl+F)",
             action: Action::Find,
         },
         ToolItem {
             key: "replace",
-            group: "Cerca",
             label: "Sostituisci",
             tip: "Sostituisci (Ctrl+H)",
             action: Action::Replace,
         },
         ToolItem {
             key: "undo",
-            group: "Modifica",
             label: "Annulla",
             tip: "Annulla (Ctrl+Z)",
             action: Action::Undo,
         },
         ToolItem {
             key: "redo",
-            group: "Modifica",
             label: "Ripeti",
             tip: "Ripeti (Ctrl+Y)",
             action: Action::Redo,
         },
         ToolItem {
             key: "build",
-            group: "Compila",
             label: "Compila",
             tip: "Compila (F6)",
             action: Action::Build,
         },
         ToolItem {
             key: "run",
-            group: "Compila",
             label: "Esegui",
             tip: "Esegui (F5)",
             action: Action::Run,
         },
         ToolItem {
             key: "preview",
-            group: "Compila",
             label: "Anteprima",
             tip: "Anteprima (F12)",
             action: Action::Preview,
@@ -112,105 +100,90 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
         // payload dinamici restano raggiungibili da menu/palette).
         ToolItem {
             key: "cut",
-            group: "Modifica",
             label: "Taglia",
             tip: "Taglia (Ctrl+X)",
             action: Action::Cut,
         },
         ToolItem {
             key: "copy",
-            group: "Modifica",
             label: "Copia",
             tip: "Copia (Ctrl+C)",
             action: Action::Copy,
         },
         ToolItem {
             key: "paste",
-            group: "Modifica",
             label: "Incolla",
             tip: "Incolla (Ctrl+V)",
             action: Action::Paste,
         },
         ToolItem {
             key: "save_as",
-            group: "File",
             label: "Salva con nome",
             tip: "Salva con nome…",
             action: Action::SaveAs,
         },
         ToolItem {
             key: "close",
-            group: "File",
             label: "Chiudi",
             tip: "Chiudi (Ctrl+W)",
             action: Action::Close,
         },
         ToolItem {
             key: "print",
-            group: "File",
             label: "Stampa",
             tip: "Stampa… (Ctrl+P)",
             action: Action::Print,
         },
         ToolItem {
             key: "preferences",
-            group: "File",
             label: "Preferenze",
             tip: "Preferenze (Ctrl+Alt+P)",
             action: Action::Preferences,
         },
         ToolItem {
             key: "find_next",
-            group: "Cerca",
             label: "Trova successivo",
             tip: "Trova successivo (F3)",
             action: Action::FindNext,
         },
         ToolItem {
             key: "find_previous",
-            group: "Cerca",
             label: "Trova precedente",
             tip: "Trova precedente (Shift+F3)",
             action: Action::FindPrevious,
         },
         ToolItem {
             key: "goto_line",
-            group: "Cerca",
             label: "Vai alla riga",
             tip: "Vai alla riga… (Ctrl+G)",
             action: Action::GotoLine,
         },
         ToolItem {
             key: "zoom_in",
-            group: "Visualizza",
             label: "Aumenta zoom",
             tip: "Aumenta zoom (Ctrl++)",
             action: Action::ZoomIn,
         },
         ToolItem {
             key: "zoom_out",
-            group: "Visualizza",
             label: "Riduci zoom",
             tip: "Riduci zoom (Ctrl+-)",
             action: Action::ZoomOut,
         },
         ToolItem {
             key: "focus_mode",
-            group: "Visualizza",
             label: "Focus",
             tip: "Focus Mode (F11)",
             action: Action::ToggleFocusMode,
         },
         ToolItem {
             key: "outline_panel",
-            group: "Visualizza",
             label: "Struttura",
             tip: "Pannello Struttura",
             action: Action::LeftPanel(1),
         },
         ToolItem {
             key: "project_panel",
-            group: "Visualizza",
             label: "Progetto",
             tip: "Pannello Progetto",
             action: Action::ToggleProjectManager,
@@ -533,7 +506,7 @@ fn flat<'a>(
     dark: bool,
     height: f32,
     on_press: Msg,
-    tip: &'static str,
+    tip: &str,
     c: Chrome,
 ) -> Element<'a, Msg> {
     let face = container(content)
@@ -626,7 +599,7 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
     let dark = state.settings.is_dark();
     // Ordine e separatori come salvati (`"|"` in lista = separatore);
     // le chiavi sconosciute (import upstream) sono ignorate.
-    let catalog = toolbar_items();
+    let catalog = crate::customize_toolbar::catalog(&state.menus());
     let mut bar = row![].spacing(1).align_y(iced::alignment::Vertical::Center);
     let mut shown_any = false;
     let mut last_was_separator = true;
@@ -648,7 +621,7 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
         last_was_separator = false;
         let content: Element<'_, Msg> = icons::for_action(&item.action)
             .and_then(|name| icons::view(name, 18.0, c.text))
-            .unwrap_or_else(|| text(item.label).size(12).color(c.text).into());
+            .unwrap_or_else(|| text(item.label.clone()).size(12).color(c.text).into());
         bar = bar.push(flat(
             content,
             id,
@@ -656,7 +629,7 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
             dark,
             TOOLBAR_H,
             Msg::Activate(item.action.clone()),
-            item.tip,
+            &item.tip,
             c,
         ));
     }
@@ -666,19 +639,10 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
         }
         bar = bar.push(quick_search_bar(state, 80));
     }
-    // Click destro sulla barra: come upstream, scorciatoie a Personalizza
-    // e alla barra di ricerca rapida.
+    // Click destro sulla barra: come upstream, «Personalizza…» e la barra
+    // di ricerca rapida (con la spunta).
     mouse_area(bar_container(bar.into(), c, TOOLBAR_H))
-        .on_right_press(Msg::PopupOpen(vec![
-            PopupItem::Item(
-                "Personalizza barra degli strumenti…".to_string(),
-                Msg::Activate(Action::CustomizeToolbar),
-            ),
-            PopupItem::Item(
-                "Barra di ricerca rapida".to_string(),
-                Msg::Activate(Action::ToggleQuickSearch),
-            ),
-        ]))
+        .on_right_press(Msg::ToolbarContextMenu)
         .into()
 }
 

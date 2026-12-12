@@ -2439,23 +2439,27 @@ fn check(
         }
         Action::ToggleToolbar => ensure!(state.settings.toolbar() != before.toolbar, "invariato"),
         Action::CustomizeToolbar => {
-            ensure!(state.customize_toolbar_open, "overlay non aperto");
-            // Mostrare/nascondere un pulsante aggiorna subito la preferenza.
-            let had_find = state
-                .settings
-                .toolbar_items()
-                .iter()
-                .any(|key| key == "find");
-            let _ = update(state, Msg::ToolbarToggleItem("find".into()));
-            let has_find = state
-                .settings
-                .toolbar_items()
-                .iter()
-                .any(|key| key == "find");
-            ensure!(has_find != had_find, "pulsante toolbar non cambiato");
+            ensure!(state.toolbar_dialog.is_some(), "dialogo non aperto");
+            use crate::customize_toolbar::Edit;
+            // «Annulla» non tocca le preferenze, «OK» le salva.
+            let before_items = state.settings.toolbar_items();
+            let _ = update(state, Msg::ToolbarEdit(Edit::Separator));
+            let _ = update(state, Msg::ToolbarEdit(Edit::AddKey("align_table".into())));
+            let _ = update(state, Msg::ToolbarEdit(Edit::Cancel));
             ensure!(
-                !state.settings.toolbar_items().is_empty(),
-                "barra svuotata per errore"
+                state.settings.toolbar_items() == before_items,
+                "Annulla ha salvato"
+            );
+            let _ = run_action(state, Action::CustomizeToolbar);
+            let _ = update(state, Msg::ToolbarEdit(Edit::AddKey("align_table".into())));
+            let _ = update(state, Msg::ToolbarEdit(Edit::Ok));
+            ensure!(
+                state
+                    .settings
+                    .toolbar_items()
+                    .iter()
+                    .any(|k| k == "align_table"),
+                "OK non ha salvato"
             );
         }
         // Il testo esatto è provato in `langbar`; qui ogni pulsante deve
@@ -4716,7 +4720,7 @@ fn preferences_controls_match_notepadpq() {
     let source = include_str!("main.rs");
     let start = source.find("fn settings_overlay").expect("overlay");
     let end = source[start..]
-        .find("fn toolbar_customize_overlay")
+        .find("fn confirm_overlay")
         .expect("fine overlay")
         + start;
     let overlay = &source[start..end];
