@@ -73,6 +73,7 @@ mod paths;
 mod print;
 mod profiles_panel;
 mod settings;
+mod single_instance;
 mod spell;
 mod statusbar;
 mod tabular_text;
@@ -920,6 +921,7 @@ enum Msg {
     ProjectAddFilePick,
     ProjectAddPicked(Option<PathBuf>),
     Include(include_list::Edit),
+    Forwarded(Vec<PathBuf>),
     GitRefresh,
     GitSnapshotDone(Option<(PathBuf, Vec<gitview::RepoEntry>, Option<String>)>),
     GitStage(PathBuf, bool),
@@ -6501,6 +6503,9 @@ fn main() -> iced::Result {
     if std::env::var_os("OXIPAD_P2_BENCH").is_some() {
         return run_p2_benchmark();
     }
+    if single_instance::hand_over(&cli_args) {
+        return Ok(());
+    }
     iced::application(State::new, update, view)
         .title(window_title)
         .theme(theme)
@@ -6518,6 +6523,7 @@ fn main() -> iced::Result {
         .subscription(|_| {
             iced::Subscription::batch([
                 keyboard::listen().map(Msg::Key),
+                single_instance::subscription(),
                 iced::window::close_requests().map(Msg::RequestClose),
                 iced::event::listen_raw(|event, _status, _window| match event {
                     iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
@@ -9836,6 +9842,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::ProjectAddPicked(None) => {}
         Msg::Include(edit) => return include_list::update(state, edit),
+        Msg::Forwarded(paths) => return single_instance::open(state, paths),
         Msg::GitRefresh => {
             let dir = state.file_browser_root.clone();
             return Task::perform(
