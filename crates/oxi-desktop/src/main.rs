@@ -68,6 +68,8 @@ mod tools;
 use textops::LineOp;
 mod toolbars;
 mod usage;
+#[cfg(test)]
+mod visual_tests;
 use ::image as image_crate;
 use menu::{Action, Entry};
 use menu_view::{menu_overlay, menubar_view};
@@ -2238,6 +2240,8 @@ struct State {
     terminal_dir: Option<PathBuf>,
     context_menu: Option<EditorContextMenu>,
     tab_context: Option<TabId>,
+    /// Puntatore al momento del clic destro sulla scheda.
+    tab_context_at: (f32, f32),
     color_picker: Option<ColorPickerState>,
     number_converter: Option<NumberConverterState>,
     lorem: Option<LoremState>,
@@ -3243,6 +3247,7 @@ impl State {
             terminal_dir: None,
             context_menu: None,
             tab_context: None,
+            tab_context_at: (0.0, 0.0),
             color_picker: None,
             number_converter: None,
             lorem: None,
@@ -3815,7 +3820,7 @@ impl State {
             tab,
             modified: true,
         });
-        if self.panels.left_open && self.panels.left_tab == 1 {
+        if self.outline_visible() {
             self.refresh_outline();
         }
         Ok(())
@@ -4102,6 +4107,52 @@ impl State {
                 file: path.clone(),
             })
             .collect()
+    }
+
+    /// C'è un dialogo modale aperto (ricerca e palette non lo sono).
+    fn dialog_open(&self) -> bool {
+        self.print_open
+            || self.page_setup_open
+            || self.settings_open
+            || self.sort_dialog
+            || self.refcheck_open
+            || self.ai_open
+            || self.lt_open
+            || self.fmt_open
+            || self.th_editor_open
+            || self.customize_toolbar_open
+            || self.confirm_replace
+            || self.confirm_reload
+            || self.pending_quit
+            || self.prompt.is_some()
+            || self.info.is_some()
+            || self.chooser.is_some()
+            || self.bib_wizard.is_some()
+            || self.color_picker.is_some()
+            || self.regex_tester.is_some()
+            || self.number_converter.is_some()
+            || self.lorem.is_some()
+            || self.text_converter.is_some()
+            || self.column_stats.is_some()
+            || self.compare.is_some()
+            || self.keybinding.is_some()
+            || self.profiles_ui.is_some()
+            || self.table_dialog.is_some()
+            || self.pending_plugin.is_some()
+            || self.pending_odt_save.is_some()
+            || self.pending_spreadsheet_save.is_some()
+            || self.pending_window_close.is_some()
+            || self.confirm_close.is_some()
+    }
+
+    /// La struttura è a video: scheda laterale, o anteprima di un `.tex`
+    /// (che senza PDF la mostra al suo posto).
+    fn outline_visible(&self) -> bool {
+        (self.panels.left_open && self.panels.left_tab == 1)
+            || (self.panels.right_open
+                && self
+                    .active_editor()
+                    .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Latex))
     }
 
     fn refresh_outline(&mut self) {
@@ -6212,7 +6263,7 @@ impl State {
             tab,
             modified: true,
         });
-        if self.panels.left_open && self.panels.left_tab == 1 {
+        if self.outline_visible() {
             self.refresh_outline();
         }
         if self.panels.right_open {
@@ -7810,6 +7861,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::TabContextMenu(tab) => {
             state.tab_context = Some(tab);
+            state.tab_context_at = state.pointer_pos;
             state.set_editor_keyboard(false);
         }
         Msg::TabContextRun(action, tab) => {
@@ -8128,7 +8180,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         None => Task::none(),
                     };
                 }
-                if let Some(task) = dispatch_shortcut(state, &key, modifiers) {
+                // Come un dialogo modale Qt: sotto non si agisce (una
+                // scorciatoia apriva un secondo dialogo dietro al primo).
+                if !state.dialog_open()
+                    && let Some(task) = dispatch_shortcut(state, &key, modifiers)
+                {
                     return task;
                 }
                 if state.tab_drag.is_some() && matches!(key, keyboard::Key::Named(Named::Escape)) {
@@ -8247,6 +8303,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                             }
                         };
                     }
+                    close_flag!(print_open);
+                    close_flag!(page_setup_open);
+                    close_opt!(confirm_close);
                     close_flag!(sort_dialog);
                     close_flag!(th_editor_open);
                     close_flag!(lt_open);
@@ -14608,6 +14667,10 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.popup_menu.is_some() {
         root = root.push(popup_overlay(state));
     }
+    // Alla radice: dentro la barra schede veniva tagliato a 34 px.
+    if let Some(tab) = state.tab_context {
+        root = root.push(tab_context_overlay(state, tab));
+    }
     if state.page_setup_open {
         root = root.push(page_setup_overlay(state));
     }
@@ -17199,17 +17262,24 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
     let Some(editor) = state.active().and_then(|tab| state.documents.get(&tab)) else {
         return text("Nessun documento attivo").size(12).into();
     };
-    let content: String = editor.text().chars().take(8000).collect();
-    column![
-        text("Preview testo (Markdown/PDF renderer in arrivo)").size(11),
-        scrollable(text(content).size(11).font(Font::MONOSPACE))
-            .height(Length::Fill)
-            .width(Length::Fill),
-    ]
-    .spacing(4)
-    .padding(Padding::from(6))
-    .height(Length::Fill)
-    .into()
+    // Come upstream: senza PDF un documento LaTeX mostra la sua struttura.
+    let (title, body): (&str, Element<'_, Msg>) = if editor.highlight_mode() == HighlightMode::Latex
+    {
+        (
+            "Struttura del documento (compila per vedere il PDF)",
+            outline_view(state),
+        )
+    } else {
+        (
+            "Nessuna anteprima per questo tipo di file",
+            Space::new().height(Length::Fill).into(),
+        )
+    };
+    column![text(title).size(11), body]
+        .spacing(4)
+        .padding(Padding::from(6))
+        .height(Length::Fill)
+        .into()
 }
 
 /// Linguetta documento stile Qt6: attiva con accento superiore,
@@ -17291,10 +17361,7 @@ fn tabs_view(state: &State) -> Element<'_, Msg> {
             ..Default::default()
         })
         .into();
-    match state.tab_context {
-        Some(tab) => stack![base, tab_context_overlay(state, tab)].into(),
-        None => base,
-    }
+    base
 }
 
 fn panel_tabs_view(state: &State, panel: usize) -> Element<'_, Msg> {
@@ -21024,6 +21091,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
             state.panels.right_open = true;
             state.refresh_markdown();
+            state.refresh_outline();
             return request_pdf_preview(state);
         }
         Action::MathPreview => return math_preview_action(state),
@@ -24818,6 +24886,9 @@ fn editor_context_overlay(state: &State) -> Element<'_, Msg> {
 
 /// Menu contestuale di una scheda: apri cartella, pin nei recenti,
 /// chiusura e ricarica del documento.
+/// Ingombro del menu contestuale della scheda, per tenerlo in finestra.
+const TAB_CONTEXT_SIZE: (f32, f32) = (240.0, 420.0);
+
 fn tab_context_overlay(state: &State, tab: TabId) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
@@ -24874,12 +24945,23 @@ fn tab_context_overlay(state: &State, tab: TabId) -> Element<'_, Msg> {
         .width(Length::Fixed(240.0))
         .padding(Padding::from(10))
         .style(move |_| overlay_style(c, dark));
+    // Dove si è cliccato, restando dentro la finestra.
+    let x = state
+        .tab_context_at
+        .0
+        .min(state.window_size.0 - TAB_CONTEXT_SIZE.0)
+        .max(0.0);
+    let y = state
+        .tab_context_at
+        .1
+        .min(state.window_size.1 - TAB_CONTEXT_SIZE.1)
+        .max(0.0);
     mouse_area(
         container(
             column![
-                Space::new().height(Length::Fixed(36.0)),
+                Space::new().height(Length::Fixed(y)),
                 row![
-                    Space::new().width(Length::Fixed(8.0)),
+                    Space::new().width(Length::Fixed(x)),
                     mouse_area(panel).on_press(Msg::PanelPress)
                 ],
             ]

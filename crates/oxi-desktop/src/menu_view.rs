@@ -163,6 +163,15 @@ fn palette(c: Chrome, dark: bool) -> Palette {
     }
 }
 
+/// Tooltip del titolo `title` nella barra dei menu.
+/// Con un menu aperto non ce n'è nessuno: coprirebbe la prima voce.
+pub(crate) fn bar_tooltip(lang: &str, title: &str, any_open: bool) -> Option<String> {
+    if any_open {
+        return None;
+    }
+    crate::i18n::tooltip_for_title(lang, title)
+}
+
 pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
     let lang = crate::i18n::effective_language(&state.settings);
     let menus = state.menus();
@@ -201,7 +210,7 @@ pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
             .on_enter(Msg::HoverTop(index))
             .on_exit(Msg::BarLeave(index))
             .into();
-        bar = bar.push(match crate::i18n::tooltip_for_title(&lang, &menu.title) {
+        bar = bar.push(match bar_tooltip(&lang, &menu.title, any_open) {
             Some(tip) => iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
                 area,
                 tooltip_box(&tip, c.panel_alt, c.border, c.text),

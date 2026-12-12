@@ -64,5 +64,6 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 iced_runtime = "=0.14.0"
+iced_test = "=0.14.0"
 futures = { version = "0.3", default-features = false, features = ["executor", "std"] }
 tokio = { version = "1", features = ["rt", "time"] }

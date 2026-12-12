@@ -45,12 +45,12 @@ const TABLE: &str = "\\begin{tabular}{|l|c|}\n\\hline\nA & B \\\\\n\\midrule\nC 
 const IMPORTED_BIB: &str = "@misc{importato,\n  author = {Autore Importato},\n  title  = {Titolo},\n  year   = {2024}\n}\n";
 const LINES: &str = "zeta\n    alfa  \n\tbeta\nzeta\n\n  \nfine";
 
-struct Env {
+pub(crate) struct Env {
     root: PathBuf,
 }
 
 impl Env {
-    fn new(tag: &str) -> Self {
+    pub(crate) fn new(tag: &str) -> Self {
         let root = std::env::temp_dir().join(format!("oxipad-audit-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("docs")).unwrap();
@@ -85,7 +85,7 @@ impl Env {
         self.root.join("docs")
     }
 
-    fn file(&self, name: &str) -> PathBuf {
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
         self.docs().join(name)
     }
 
@@ -141,7 +141,7 @@ fn audit_home() -> PathBuf {
 }
 
 /// Fa sì che i plugin di rete non escano dalla macchina.
-fn isolate_network() {
+pub(crate) fn isolate_network() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         // SAFETY: eseguito una volta, prima di qualsiasi lettura di queste
@@ -164,7 +164,7 @@ fn isolate_network() {
 }
 
 #[derive(Default)]
-struct Runtime {
+pub(crate) struct Runtime {
     clipboard: String,
     exited: bool,
     focus_ops: usize,
@@ -174,7 +174,7 @@ struct Runtime {
 
 /// Esegue un task fino in fondo, come il runtime di iced: i messaggi tornano
 /// in `update`, gli appunti sono simulati, le operazioni sui widget contate.
-fn drive(state: &mut State, task: Task<Msg>, rt: &mut Runtime) {
+pub(crate) fn drive(state: &mut State, task: Task<Msg>, rt: &mut Runtime) {
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -217,13 +217,13 @@ fn drive(state: &mut State, task: Task<Msg>, rt: &mut Runtime) {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Doc {
+pub(crate) enum Doc {
     Tex,
     Md,
     Rs,
 }
 
-fn fresh(env: &Env, index: usize, active: Doc) -> (State, Runtime) {
+pub(crate) fn fresh(env: &Env, index: usize, active: Doc) -> (State, Runtime) {
     env.reset_files();
     let config = env.root.join(format!("cfg-{index}"));
     let _ = fs::remove_dir_all(&config);
@@ -4150,7 +4150,7 @@ fn keyboard_navigation_runs_items() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
-fn ensure_key(state: &mut State, rt: &mut Runtime, named: Named) {
+pub(crate) fn ensure_key(state: &mut State, rt: &mut Runtime, named: Named) {
     let key = keyboard::Key::Named(named);
     let event = keyboard::Event::KeyPressed {
         key: key.clone(),

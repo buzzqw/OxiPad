@@ -370,7 +370,7 @@ impl GitPlugin {
                 "git",
                 "Git (sola lettura)",
                 vec![
-                    lbl("Repository del documento attivo. Le azioni di scrittura (add/commit/push) sono nel pannello Git del desktop."),
+                    lbl("Repository del documento attivo. Nel pannello Git del desktop ci sono stage e rami; commit, push e pull non ci sono ancora."),
                     inp("file", "File per il blame (vuoto = documento attivo)"),
                     btn("status", "Stato repository"),
                     btn("branch", "Branch corrente"),

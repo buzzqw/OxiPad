@@ -1,0 +1,938 @@
+# OxiPad ↔ NotePadPQ: analisi delle mancanze e piano per la parità
+
+Data: 2026-12-12 · analisi su OxiPad `5c4e836` · NotePadPQ **2.3.2** (`/home/andres/Progetti/NotePadPQ`; rispetto alla 2.3.1 analizzata cambia solo il numero di versione)
+
+Obiettivo: OxiPad deve sostituire NotePadPQ **funzione per funzione e a vista**, senza perdere le prestazioni e le garanzie di Rust.
+
+## Avanzamento
+
+Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il resto è da fare.
+
+**Decisioni prese da te (2026-12-12):** bersaglio 2.3.2; l'editor Rich Text non serve (P-13 e DEC-2 chiusi: fuori ambito); plugin per ultimi, organizzati come è più efficiente.
+
+| Data | Punto | Esito | Prova |
+|---|---|---|---|
+| 2026-12-12 | A-02 (avvio): collaudo a vista con `iced_test` (MIT) | 🟡 | `crates/oxi-desktop/src/visual_tests.rs`: la finestra viene disposta davvero e si controlla cosa è visibile |
+| 2026-12-12 | X-1 prima voce dei menu coperta | ✅ | `menubar_tooltip_is_suppressed_while_a_menu_is_open` |
+| 2026-12-12 | X-2 Esc e dialoghi impilati | ✅ | `escape_closes_print_and_page_setup`, `shortcuts_are_blocked_while_a_dialog_is_open`. La pila di modali vera resta in A-03 |
+| 2026-12-12 | X-3 menu della scheda invisibile | ✅ | `tab_context_menu_is_fully_visible`; ora si apre dove si clicca |
+| 2026-12-12 | X-4 segnaposto nell'anteprima `.tex` | ✅ | `latex_preview_without_pdf_shows_the_structure` |
+| 2026-12-12 | X-5 testo falso del plugin Git | ✅ | testo corretto; commit/push restano in P-08 |
+
+Test di `oxi-desktop`: 187 passati (182 + 5 nuovi); clippy pulito su `oxi-desktop` e `oxi-plugin`.
+
+## 0. Verdetto
+
+**La parità non c'è, e la distanza è grande.** Lo scheletro è buono: quasi tutte le voci di menu esistono, i kernel di testo sono solidi, i 182 test di `oxi-desktop` passano. Ma:
+
+- molte funzioni dichiarate «chiuse» sono versioni ridotte (un campo di testo al posto di un dialogo, un elenco al posto di un pannello);
+- 159 delle 190 voci di menu che upstream mostra con un'icona non l'hanno;
+- gran parte dei plugin è una bozza testuale;
+- ci sono difetti visibili al primo avvio che nessun test può vedere (la prima voce di **ogni** menu è coperta).
+
+| Menu (albero vivo di NotePadPQ, senza Finestre) | Voci |
+|---|---|
+| Voci confrontate | 540 |
+| Mancanti | 23 |
+| Presenti ma parziali | 42 |
+| Presenti ma coperte o sostanzialmente rotte | 1 |
+| Allineate e verificate | 0 |
+| Non applicabili o fuori ambito | 8 |
+| **Collegate ma non verificate da me nel comportamento** | 466 |
+
+L'ultima riga è importante: «la voce esiste» non significa «fa la stessa cosa». I conteggi esatti per menu sono nelle intestazioni dell'appendice.
+
+## 1. Come ho verificato
+
+- Ho eseguito **entrambi** i programmi sotto Xvfb, con configurazioni isolate, e li ho fotografati affiancati.
+- Ho estratto l'albero dei menu dalla finestra viva di NotePadPQ, **con i plugin caricati**.
+- Ho letto il codice di OxiPad per le voci dubbie.
+- `cargo test --profile fast -p oxi-desktop`: **182 passati, 0 falliti**. Non ho eseguito i test dell'intero workspace né clippy.
+- Non ho modificato codice in nessuno dei due repository.
+
+Limiti: non ho provato una per una le voci marcate `NV`; non ho provato LSP, IME, compilazioni lunghe, né un desktop reale con window manager.
+
+## 2. Perché la misura precedente era sbagliata
+
+1. **Il riferimento era incompleto.** `fixtures/ui/menubar.json` è stato esportato senza plugin e senza l'inizializzazione differita: 494 voci contro le 542 vive. Il menu Plugin vi contiene solo «Plugin Manager…». Il «460/464» di `parita-funzionale.md` è calcolato su quella base.
+2. **I test invocano azioni, non guardano.** `every_menu_item_works` passa anche se la voce è invisibile, senza icona, o apre un prompt dove upstream ha un dialogo completo.
+3. **Il criterio di «chiuso» era «c'è un comportamento»**, non «è uguale a upstream».
+
+Voci assenti sia da `menubar.json` sia da `parity.tsv`: File › Cronologia locale; Cerca › Ricerca incrementale, Evidenziazione automatica parola, Evidenzia in 5 colori, Rimuovi tutti i mark; Visualizza › Lista delle funzioni, Lista degli include, Struttura JSON/XML; Strumenti › Format Document, Format Selection, Preferenze Formatter, Cifra/Decifra; e quasi tutto il menu Plugin (AI, Cronologia appunti, Confronta e unisci, Database, FTP/SFTP/SMB, Git, Hex, LanguageTool, PDF, REST, Rich Text, Cerca PQ, Foglio di calcolo, Ricerca Web).
+
+## 3. Verifica di `docs/parita-funzionale.md`
+
+Legenda: **Confermato** = l'ho visto funzionare o il codice non lascia dubbi · **Parziale** = esiste ma non è pari · **Falso** = l'affermazione non regge · **Non verificato**.
+
+| # | Dichiarato | Esito | Cosa c'è davvero |
+|---|---|---|---|
+| U1 | Anteprima di stampa | **Parziale** | Genera un PDF nel pannello. Upstream apre un dialogo di anteprima di stampa navigabile |
+| U2 | Imposta pagina | **Parziale** | Formato, orientamento, margini. Mancano unità, pagine per foglio, ordine, anteprima. Esc non chiude |
+| U3 | Stampa | **Parziale** | Conferma + `lpr`. Upstream: preset, intestazione e piè a 3 campi con token, separatori, font, poi dialogo stampante |
+| U4 | Esporta come | **Falso nella sostanza** | DOCX e ODT scrivono un paragrafo semplice per riga: titoli, tabelle, formule, grassetti spariscono. Upstream converte con pandoc |
+| U5 | Multicursore | **Non verificato** | Comandi coperti da test di `oxi-editor`. Manca però la selezione rettangolare col mouse, che upstream eredita da Scintilla |
+| U6 | Struttura | **Confermato** (funziona) | Il pannello resta molto più povero di upstream (F-02) |
+| U7 | Zoom PDF | **Non verificato** | Il PDF viene reso al 76%; non ho provato i pulsanti |
+| U8 | Link PDF | **Non verificato** | |
+| U9 | Icone nella barra linguaggio | **Falso** | `tool_face()` riusa un'icona solo se l'azione è anche nella barra principale: restano 2 icone (Compila, Anteprima). Tutto il resto è testo. Il test `shared_actions_reuse_main_toolbar_icons` certifica proprio questa lettura ridotta della richiesta |
+| U10 | RAM anteprima PDF | **Non verificato** | Misure dichiarate non ripetute |
+| U11 | Markdown grande | **Parziale** | La RAM è risolta togliendo la funzione: oltre 600 righe non c'è più anteprima renderizzata, solo sorgente colorato |
+| U12 | Tester regex | **Parziale** | Funzioni presenti; upstream ha schede «Testo di test» / «Match e gruppi» e riferimento sintassi a lato. Layout non confrontato |
+| U13 | Strumenti a parità | **Falso** | Mancano Format Document/Selection/Preferenze e Cifra/Decifra, che stanno in quel menu; nessuna voce ha l'icona; revisione ortografica e Column editor (menu Documento/Testo) sono bozze |
+| §B | Menu contestuali «completi» | **Falso** per la scheda | Il menu contestuale della scheda è disegnato dentro lo `stack!` della barra schede e viene tagliato: **invisibile**. Quello dell'editor è un elenco di pulsanti senza sottomenu |
+| §B | «634+ voci eseguite con effetti verificati» | **Parziale** | Vero come test di azioni; non copre resa grafica |
+| §B | Personalizza toolbar | **Parziale** | Lista unica; catalogo statico, senza le azioni dei plugin |
+| §B | Menu 460/464 | **Falso** | Base incompleta (§2) |
+| §D | Sessioni, Confronta, Convertitore, Lorem, Converti testo, Scorciatoie | **Non verificato** nel comportamento | Il codice c'è; il confronto va rifatto a vista, dialogo per dialogo |
+
+`docs/status.md` dice anche che TeX Live non è disponibile: su questa macchina `pdflatex`, `latexmk` e `texlab` ci sono, quindi i test che li saltano vanno riattivati.
+
+## 4. Difetti confermati (da correggere per primi)
+
+| ID | Difetto | Dove | Correzione suggerita |
+|---|---|---|---|
+| X-1 ✅ | La prima voce di ogni menu (Nuovo, Annulla, Grassetto, Esegui…) è coperta dal tooltip del titolo | `menu_view.rs` ~204 (`tooltip_for_title`) | Nessun tooltip mentre il menu è aperto |
+| X-2 ✅ | Esc non chiude Stampa e Imposta pagina; i dialoghi aperti dopo finiscono **sotto** | `main.rs` (gestione Esc ~8085–8400) | Pila di modali `Vec<Modal>` (A-03) |
+| X-3 ✅ | Menu contestuale della scheda invisibile | `tabs_view`, `main.rs` ~17294 | Disegnare l'overlay alla radice della finestra |
+| X-4 ✅ | `.tex` senza PDF: l'anteprima mostra il sorgente e «renderer in arrivo» | `main.rs` ~17204 | Albero struttura LaTeX come upstream (F-01) |
+| X-5 ✅ | Il plugin Git dice che «add/commit/push sono nel pannello Git»: commit e push non esistono | `oxi-plugin/src/builtin.rs` | Correggere il testo subito, poi P-08 |
+| X-6 | Markdown oltre 600 righe: niente anteprima renderizzata | `markdown_source_editor` | Resa virtualizzata a blocchi (F-01) |
+| X-7 | Export DOCX/ODT perde tutta la struttura | `main.rs` ~13097–13195 | F-09 |
+
+![Prima voce coperta](docs/claude-oxipad-img/menu-prima-voce-coperta.png)
+
+## 5. Parità grafica
+
+![Finestra: a sinistra NotePadPQ, a destra OxiPad](docs/claude-oxipad-img/finestra.png)
+
+![Barre del linguaggio](docs/claude-oxipad-img/barre-linguaggio.png)
+
+![Menu Testo e Strumenti](docs/claude-oxipad-img/menu-icone.png)
+
+### G-01 Icone (causa di gran parte dell'«aspetto diverso»)
+
+Oggi: PNG 24 px pre-rasterizzati, non colorati dal tema; 31 chiavi usate nei menu.
+Fare: abilitare la feature `svg` di iced, incorporare gli SVG lucide di `assets/icons/lucide` con `include_bytes!` e colorarli con `svg::Style { color }` dal tema. Un solo `enum Icon`, usato da menu, toolbar, contestuali, pannelli. La mappa di riferimento è `_ICON_MAP` in `ui/main_window.py` (212 voci) e `_MD_ICON_FILES` in `ui/language_toolbar.py`.
+Garanzia Rust: ogni voce dichiara `icon: Icon` (con `Icon::None` esplicito): dimenticarla è un errore di compilazione.
+
+### G-02 Menu
+Icona per tutte le 190 voci che l'hanno upstream (appendice, colonna Icona); sottomenu identici (es. Nuovo da modello › LaTeX › article/beamer/report); «Compila/Esegui» al posto di «Compila»; righe alte come upstream (~27 px contro ~25).
+
+### G-03 Editor
+Upstream: interlinea ~20 px, riga corrente evidenziata, scrollbar visibili, guide di indentazione, margine piega marcato. OxiPad: interlinea ~14 px, nessuna riga corrente visibile, niente scrollbar, niente guide. Allineare font predefinito, interlinea e colori prendendoli dai temi upstream.
+
+### G-04 Schede
+Chiusura × dentro la scheda, riordino col trascinamento, chiusura col tasto centrale, tooltip col percorso, indicatore di modifica come upstream.
+
+### G-05 Barra LaTeX, pulsante per pulsante
+
+| Upstream | OxiPad oggi | Da fare |
+|---|---|---|
+| Sezione (split, 14 voci) | presente | verificare le 14 voci |
+| Dimensione (split, 10) | presente | mostrare il valore corrente |
+| **B I S** con icone | B I **U** testuali | S al posto di U, icone |
+| Σ (inline, `\[\]`, equation, align, gather) | `$x$` testo | icona |
+| Immagine: dialogo + `\usepackage{graphicx}` | «Img» avvolge testo | dialogo immagine |
+| Tabella: griglia rapida, righe/colonne ± | scheletri fissi | griglia + operazioni |
+| Allinea tabella | **manca** | aggiungere |
+| Ambiente (split, con «Personalizzato…») | senza personalizzato | aggiungere |
+| label, ref, footnote con richiesta argomento | testo fisso | prompt + icone |
+| Cita/Bib: cite, citet, citep, nocite*, bibliography, style con dialoghi | ridotto | completare |
+| Compila, Esegui, Stop | solo Compila | aggiungere Esegui e Stop |
+| Anteprima, Struttura (spuntabile), Conteggio parole | Anteprima, «SyncTeX» | aggiungere; spostare SyncTeX |
+
+### G-06 Barra Markdown
+
+Upstream ha **solo icone**: H1 H2 H3 │ B I U S │ citazione, codice, blocco │ elenco, numerato, task, linea │ tabella▾ (griglia, righe/colonne), link, immagine │ TOC, mermaid▾ (modelli + validazione), wikilink, backlink │ allinea L C R │ allinea tabella │ esporta PDF, esporta HTML │ anteprima, struttura, conteggio parole.
+
+OxiPad è tutta testuale e manca di TOC, mermaid, wikilink, backlink, allinea tabella, export PDF/HTML, struttura. Anche il comportamento è diverso: oggi è un semplice avvolgimento (`Action::Wrap`). Serve: titolo che sostituisce o toglie il livello esistente; elenco/citazione applicati a tutte le righe selezionate (numerazione compresa); dialogo link (URL + testo); dialogo immagine (alt, larghezza, altezza, percorso relativo).
+
+### G-07 Barra principale
+Ordine già uguale. Restano: icone da tema (G-01), icone nella finestra «Personalizza», catalogo completo generato dal registro comandi.
+
+### G-08 Menu contestuali
+Aspetto da menu (non pulsanti incorniciati), sottomenu: «Chiedi all'AI» (7 voci), «Cerca su…» (Wikipedia, Google, StackOverflow, Reddit, DuckDuckGo, GitHub), texdoc/CTAN sui comandi LaTeX. Stesso componente dei menu principali.
+
+### G-09 Barra di stato
+Upstream: `INS | LF | UTF-8 | lexer | Riga 1, Col 1 | RAM usata/totale | CPU x/y`, ogni campo cliccabile. OxiPad: «Ready» in inglese, niente INS né LF; il clic sul linguaggio **scorre** i linguaggi (`Msg::CycleHighlight`) invece di aprire una scelta.
+
+### G-10 Disposizione dei pannelli
+Upstream parte con i dock chiusi e separati. OxiPad parte con una colonna a 7 schede su 3 righe. Serve un sistema a dock (`pane_grid` di iced): posizione, visibilità e dimensione per pannello, persistite.
+
+## 6. Dialoghi
+
+![Column editor e revisione ortografica](docs/claude-oxipad-img/dialoghi.png)
+
+| ID | Dialogo | Cosa manca in OxiPad | Riferimento |
+|---|---|---|---|
+| D-01 | Trova/Sostituisci | Dock a 4 schede (Cerca, Sostituisci, Nella directory, Documenti aperti), tabella Riga/Testo, ricerca intelligente, aggiornamento automatico, Segna tutto, Trova tutto, cronologie, trasparenza | `ui/search_results.py`, `ui/find_replace*` |
+| D-02 | Preferenze | Dimensione fissa, OK/Annulla/Applica; scheda «Autocompletamento», «Compilazione»; «Clic nel PDF → sorgente», «Riesegui LaTeX se servono più passaggi», gruppo tiling/drag sui bordi | `ui/preferences.py` |
+| D-03 | Revisione ortografica | Lingua, contesto, suggerimenti, Ignora/Ignora tutto, Sostituisci/tutto, Aggiungi al dizionario | finestra fotografata |
+| D-05 | Gestione plugin | Tabella nome/versione/abilitato, dettagli, Abilita/Disabilita, apri cartella | `ui/plugin_manager.py` |
+| D-07 | Imposta pagina | Unità, pagine per foglio, ordine, margini personalizzati, anteprima | |
+| D-08 | Stampa | Preset, intestazione/piè (3 campi), token `{file} {path} {date} {time} {page} {pages}`, separatori, font; scelta stampante, copie, intervallo | |
+| D-09 | Anteprima/Genera PDF | Impaginazione con syntax highlighting, anteprima navigabile | |
+| D-10 | Column editor | Numeri/Testo, inizio, incremento, formato, padding, prefisso, suffisso, anteprima 5 righe | finestra fotografata |
+| D-11 | Personalizza toolbar | Due liste Disponibili/Correnti | |
+| D-12 | Prompt testuali | Sostituire con dialoghi veri | `PromptKind`, `main.rs` ~1130 |
+
+Per D-12, i casi ridotti a un campo di testo: rimuovi ogni N-esima, macro N volte, salva macro, salva sessione, famiglia font (serve un selettore), zoom anteprima, obiettivo di scrittura, avvolgi in ambiente, rinomina LSP, larghezza indentazione, column editor, a capo righe, trova nei documenti aperti, campo BibTeX, comando terminale, visualizzatore esterno, cartella autobackup, cartelle CWL, aggiornamento (bisogna digitare «INSTALLA»), nuovo/rinomina file, nome immagine incollata, nuovo ramo git.
+
+Suggerimento tecnico: un piccolo costruttore di moduli (`Form { fields: Vec<Field>, preview: Option<fn(&Values) -> Element> }`) copre quasi tutti questi casi senza scrivere venti dialoghi a mano.
+
+## 7. Pannelli e viste
+
+| ID | Pannello | Mancanze |
+|---|---|---|
+| F-01 | Anteprima | Struttura LaTeX quando non c'è PDF; Markdown grande renderizzato a blocchi visibili; **selezione di testo nel PDF** (serve la posizione dei glifi); controllare la barra contro `↺ ▶ ↕ ◀ ▶ − + 1:1 % ↔ ⛶ ✂ 🔗 ⇄ ↩ ⌖ ↗` e i riquadri di ritaglio |
+| F-02 | Struttura / Function List | Filtro, ordinamento, aggiorna, numeri di riga; preset: ne ha 7 (bash, c/c++, go, js, markdown, python, rust), upstream anche C#, CSS/SCSS/LESS, HTML, Java, Kotlin, LaTeX e altri. Portare tutti i preset di upstream come dati |
+| F-03 | Include list | Scelta cartella, pulisci, filtro |
+| F-04 | Terminale | Emulatore vero (`alacritty_terminal` + `portable-pty`): colori, cursore, TUI, ridimensionamento |
+| F-05 | Pannello compilazione | Schede Log, Errori, Diagnostica, Task; comando personalizzato con Esegui/Stop/PTY/riavvia; stdin del processo; Profilo e Override; errore ▲▼; «Analizza log con AI»; fix automatico ri-esecuzione LaTeX (max 3) |
+| F-06 | Ricerca incrementale | Barra dedicata (Ctrl+Shift+F2) |
+| F-07 | File browser | Albero con colonne, Home, apri cartella, cartella superiore, blocca/segui file |
+| F-08 | Progetto | Nuovo, Apri, Salva, +File, +Gruppo, Rimuovi; gruppi annidati; compatibilità col formato upstream |
+| F-09 | Esporta | Come upstream: pandoc (md/html/rst/tex/org/textile → DOCX/ODT/HTML/TeX) con indicatore e Annulla. Senza pandoc: `docx-rs` + writer ODT che traducono l'AST di `pulldown-cmark` (copre solo Markdown) |
+| F-10 | Struttura JSON/XML | Albero virtualizzato, modifica valori, formattazione, salto alla riga |
+| F-11 | Cronologia locale | Istantanee a ogni salvataggio (indirizzate per hash, con limite di spazio), elenco, diff, ripristino |
+
+## 8. Comportamento dell'editor
+
+| ID | Mancanza | Nota tecnica |
+|---|---|---|
+| E-01 | Evidenziazione automatica della parola | Solo sulle righe visibili: costo indipendente dalla dimensione del file |
+| E-02 | Selezione rettangolare (Alt+trascina) e spazio virtuale | Nel modello multicursore esistente |
+| E-03 | Clic centrale, trascinamento del testo selezionato | Il widget gestisce solo sinistro/destro |
+| E-04 | Guide di indentazione, riga corrente, scrollbar | G-03 |
+| E-05 | Sincronizzazione `\begin{…}`/`\end{…}` rinominando | `_on_cursor_env_rename` |
+| E-06 | Ortografia che ignora comandi e argomenti LaTeX | Sul file di prova OxiPad segnala 13 parole (`documentclass`, `begin`, `ref`…), upstream 1. Filtrare sui token del lexer. Valutare un correttore in Rust (`zspell`; verificare i dizionari italiani) invece di `hunspell` esterno |
+| E-07 | Tooltip al passaggio: comandi LaTeX, `\cite`/`\ref`, immagini, formule | `editor/latex_tooltips.py` (2454 righe): i contenuti si possono convertire in tabella statica generata in build |
+| E-08 | Aiuto contestuale F1 | Decidere la convivenza con l'hover LSP |
+| E-09 | Formula in linea al cursore (2.3.1) | |
+| E-10 | Istanza singola | Socket locale: aprire un secondo file deve riusare la finestra (l'ho cercata nel codice e non c'è) |
+| E-11 | Trascinamento immagine in LaTeX/Markdown | `FileDropped` esiste; verificare il ramo immagini |
+
+Da confrontare a vista, perché il codice esiste ma non l'ho provato: tabstop degli snippet, autocompletamento, calltip, segnalibri, piegatura, vista divisa, modalità dattilografo/scrittura, file grandi paginati, modifica esterna del file.
+
+## 9. Plugin
+
+In OxiPad i 15 plugin sono in un solo `builtin.rs` (circa 3300 righe): pulsanti e campi che restituiscono testo, in una colonna stretta, con i comandi elencati due volte. Upstream ha finestre e dock dedicati. **L'ABI dichiarativa (ADR-0012) non può esprimere tabelle, alberi, chat o griglie.** Proposta: i plugin di serie diventano moduli nativi (un crate ciascuno, dietro feature flag); l'ABI wasm resta per i plugin di terzi. Serve un ADR.
+
+| ID | Plugin | Upstream (righe) | Da realizzare | Crate suggeriti |
+|---|---|---|---|---|
+| P-00 | Gestione plugin | 555 | D-05 | |
+| P-01 | AI | 3235 | Provider Anthropic, OpenAI, Gemini, Ollama, llama.cpp, DeepSeek, JetBrains; chat in dock con streaming; pensiero esteso; immagini e allegati; comandi slash; applica diff; aggiorna modelli; voci contestuali | `reqwest` + SSE, `keyring` |
+| P-02 | Formatter | 704 | black, ruff, prettier, clang-format, rustfmt, gofmt, latexindent, tex-fmt…; documento e selezione, al salvataggio, preferenze; voci in Strumenti | processi esterni con timeout |
+| P-03 | Cifra/Decifra | 513 | Sottomenu in Strumenti, dialoghi password; **compatibilità del formato** con file cifrati da NotePadPQ (test incrociato) | RustCrypto (`aes-gcm`, `chacha20poly1305`, `argon2`), `zeroize` |
+| P-04 | Cronologia appunti | 431 | Dock, ricerca, 50 elementi, persistenza cifrata | |
+| P-05 | Confronta e unisci | 1068 | 2 e 3 vie, modifica in linea, unione, sintassi | `similar` |
+| P-06 | Database | 3042 | SQLite, PostgreSQL, MySQL/MariaDB (e Oracle: decidere); connessioni salvate, albero schema, editor SQL, griglia, esporta | `rusqlite`, `postgres`, `mysql` |
+| P-07 | FTP/SFTP/SMB | 1470 | Profili, albero, apri in scheda, salva e ricarica sul server, rinomina/elimina/mkdir | `russh`, `russh-sftp`, `suppaftp`; SMB: controllare la licenza prima di scegliere |
+| P-08 | Git (e SVN, nuovo in 2.3.1) | 1477 + 501 | Commit con scelta file, push, pull, stash, log, diff colorato, scarta, credenziali, URL remoto | `gix` o il binario `git` |
+| P-09 | Hex | 413 | Dock virtualizzato, ricerca | |
+| P-10 | LanguageTool | 869 | Attiva, sottolineature in editor, suggerimenti, impostazioni | |
+| P-11 | PDF | 82 | Aprire un `.pdf` in scheda col motore dell'anteprima | |
+| P-12 | REST | 3336 | Raccolte, ambienti, autenticazioni, procedura guidata, importa cURL, runner, snippet, cronologia | `reqwest`, `serde_json` |
+| P-13 (fuori ambito) | Rich Text | 1321 | WYSIWYG, DOCX/ODT/RTF. Vedi decisione DEC-2 | |
+| P-14 | Cerca PQ | | Confrontare campo per campo con upstream | `ignore`, `grep-searcher` |
+| P-15 | Foglio di calcolo | 2610 | Formule, ordinamento anche multiplo, filtri, grafici, più fogli, salva XLSX/ODS/CSV, menu intestazioni, esporta md/tabularx/pdf, procedura CSV | `calamine`, `rust_xlsxwriter` |
+| P-16 | Ricerca Web | 452 | Motori configurabili, pannello wiki | |
+| P-17 | Editor tabellare BibTeX (2.3.1) | | Tabella con voci e campi | parser BibTeX già in uso per il wizard |
+
+Le licenze dei crate vanno controllate (`cargo deny`) prima di aggiungerli.
+
+## 10. Novità 2.3.1 e traduzioni
+
+Il documento di progetto punta alla 2.3.0, ma la versione che usi ora è la 2.3.1 (DEC-1). Novità da includere: selezione testo nel PDF, editor tabellare BibTeX, formula in linea, cronologia locale, trascinamento sezioni con menu su/giù, controlli SyncTeX avanti/indietro separati, ri-esecuzione automatica LaTeX, SVN, terminale unificato, preset latexindent/tex-fmt, indice paginato con checkpoint.
+
+**i18n (T-01):** upstream traduce tutta l'interfaccia (2479 chiavi, it/en/de/es/fr/pl); OxiPad solo menu e tooltip. Fare: una funzione `tr!` controllata in compilazione (chiavi come `enum` generato da `assets/i18n/` in `build.rs`) e un test che fallisca per chiavi mancanti in una lingua. Va fatto **prima** di scrivere i nuovi dialoghi, altrimenti si traducono due volte.
+
+## 11. Architettura: cosa serve per non ricadere nell'approssimazione
+
+| ID | Intervento | Perché |
+|---|---|---|
+| A-01 | **Riferimento vero**: script (nel repo, sotto `tools/`) che avvia NotePadPQ con i plugin ed esporta menu, contestuali, toolbar, icone e scorciatoie in `fixtures/ui/`. Un test confronta il modello di OxiPad con la fixture: voce, ordine, sottomenu, icona, scorciatoia | La mancanza diventa un test rosso, non un'opinione |
+| A-02 | **Collaudo visivo**: scenari che aprono ogni menu, dialogo e pannello e salvano un'immagine (valutare `iced_test`, altrimenti Xvfb). Immagine di riferimento upstream accanto | X-1, X-2, X-3 sarebbero emersi subito |
+| A-03 | **Pila di modali** `Vec<Modal>` con `enum Modal`: Esc e ordine di disegno gestiti in un solo punto, `match` esaustivo | Sostituisce decine di `Option`/`bool` nello `State` |
+| A-04 | **Spezzare `main.rs`** (oltre 27.000 righe, 388 varianti di `Msg`) per funzione: `dialogs/`, `panels/`, `preview/`, `export/`, `print/`, ognuno con proprio `Msg`, `update`, `view`. Gradualmente, spostando senza riscrivere | Compilazioni e revisioni gestibili |
+| A-05 | **Registro comandi unico**: id, etichetta, icona, scorciatoia, condizione di abilitazione. Menu, toolbar, contestuali, palette e scorciatoie ne sono viste | Impossibile che un'icona o una voce compaia in un posto e non nell'altro |
+
+### Prestazioni e garanzie da mantenere
+
+- Niente I/O, processi o rete nel thread della UI: `Task` con annullamento e tempo massimo; risultati scartati se la revisione del documento è cambiata.
+- Pannelli e liste lunghe sempre virtualizzati; lavoro sull'editor proporzionale alle righe visibili, non al file.
+- Segreti nel portachiavi di sistema, `zeroize` per le password; niente percorsi o comandi costruiti per concatenazione di stringhe (argomenti separati ai processi).
+- `#![forbid(unsafe_code)]` dove possibile, `cargo deny` per licenze e vulnerabilità, fuzz su decodifica, BibTeX, CSV, SyncTeX.
+- Soglie di `docs/storico/requisiti.md` misurate in CI: avvio p50 < 80 ms, tasto→pixel p50 < 8 ms, RAM a vuoto < 35 MB. Nelle mie prove (Xvfb, rendering software, 2 schede) la barra di stato segnava 70–102 MB: non è la condizione di misura di P8, ma va misurata.
+- Ogni crate di plugin dietro feature, per non pagare avvio e dimensione se non usato.
+
+## 12. Piano di lavoro
+
+**Definizione di «fatto»**, valida per ogni attività:
+
+1. confronto affiancato con NotePadPQ, immagine allegata;
+2. tutti i controlli, i predefiniti e le scorciatoie di upstream presenti, oppure differenza scritta qui e **approvata da te**;
+3. test del comportamento, non solo dell'invocazione;
+4. `cargo test --release --workspace`, `clippy -D warnings`, `fmt --check` verdi;
+5. vietato scrivere «chiuso» per una versione ridotta: lo stato è «parziale».
+
+| Fase | Contenuto | Esce quando | Peso |
+|---|---|---|---|
+| 0 | A-01, A-02, rifacimento della tabella di parità | La fixture ha 542+ voci e il test elenca le mancanze | M |
+| 1 | X-1 … X-7 | Ogni difetto ha un test che prima falliva | S |
+| 2 | A-03, A-05, G-01, costruttore di moduli, T-01 | Menu e toolbar generati dal registro, icone SVG | L |
+| 3 | G-02 … G-10 | Finestra, menu e barre sovrapponibili a upstream | L |
+| 4 | D-01 … D-12 | Nessun prompt testuale dove upstream ha un dialogo | L |
+| 5 | E-01 … E-11 | | M |
+| 6 | F-01 … F-11 | | XL |
+| 7 | P-02, P-03, P-08, P-05 (uso quotidiano) | | XL |
+| 8 | P-01, P-07, P-15, P-06, P-12, P-13 | Un piano separato per ciascuno | XXL |
+| 9 | Restanti plugin, novità 2.3.1, passata finale sulle voci `NV` | Zero `NV`, zero `MANCA`, zero `PARZ` non approvati | L |
+
+`A-04` procede insieme alle fasi 2–6: ogni area toccata viene estratta da `main.rs`.
+
+Prima di eseguire una fase conviene scriverne il piano a passi (file, firme, test). Metterlo tutto qui oggi significherebbe inventare dettagli.
+
+### Casi da non dimenticare
+
+- File molto grandi o con righe lunghissime in ogni nuova funzione (cronologia, albero JSON, evidenziazione).
+- Strumento esterno assente (pandoc, git, formatter, TeX): messaggio chiaro, mai silenzio.
+- Documento modificato mentre un lavoro in background è in corso: il risultato non deve sovrascrivere.
+- Server remoto che cade durante il salvataggio: nessuna perdita del contenuto locale.
+- Configurazioni, sessioni, progetti e file cifrati di NotePadPQ: devono potersi importare.
+
+## 13. Decisioni che spettano a te
+
+| ID | Domanda | Il mio consiglio |
+|---|---|---|
+| DEC-1 ✅ **2.3.2** | Il bersaglio è 2.3.0 o 2.3.x? | 2.3.2 |
+| DEC-2 ✅ **fuori ambito** | Rich Text: WYSIWYG con webview, sottoinsieme nativo, o fuori ambito? Upstream usa Jodit (JavaScript), in contrasto con ADR-0008 | Sottoinsieme nativo, dichiarato; webview solo se ti serve davvero |
+| DEC-3 | Plugin di serie nativi invece che dichiarativi? | Sì, con ADR |
+| DEC-4 | Upstream ha scorciatoie doppie (Ctrl+Shift+E, Ctrl+Alt+R, Ctrl+Alt+F, Ctrl+Shift+I): quale vince? | Scegliere caso per caso e rendere tutto rimappabile |
+| DEC-5 | Strumenti esterni (pandoc, hunspell, git) o solo Rust? | Esterni dove upstream li usa, con ripiego Rust |
+| DEC-6 | I plugin Python dell'utente di NotePadPQ non girano in OxiPad: si accetta? | Sì, ma va scritto |
+| DEC-7 | Gli extra di OxiPad (menu Markdown, modelli Typst/Rust, breadcrumbs…) restano? | Sì, purché non sostituiscano nulla di upstream |
+
+---
+
+## Appendice: menu per menu, sottomenu per sottomenu
+
+Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳» indica il livello di sottomenu.
+
+- **✅** allineata a upstream e verificata
+- **BUG** presente ma coperta o sostanzialmente inutilizzabile
+- **MANCA** assente
+- **PARZ** presente, ridotta
+- **NV** presente e collegata; comportamento **non** confrontato da me
+- **OK** non applicabile o fuori ambito (motivo nella nota)
+- Colonna **Icona**: `sì` presente come upstream, `NO` upstream ce l'ha e OxiPad no, `—` upstream non la usa. È ricavata dalle chiavi icona in `menu.rs`, non controllata voce per voce a video.
+
+### Menu File — 35 voci (MANCA 1, NV 26, OK 2, PARZ 6)
+
+| Voce | Scorciatoia | Stato | Icona | Nota |
+|---|---|---|---|---|
+| Nuovo | Ctrl+N | NV | sì | tooltip che la copriva corretto (X-1) |
+| Nuovo da modello |  | PARZ | — | upstream ha il sottomenu LaTeX › article/beamer/report; OxiPad elenco piatto |
+| ↳ Python |  | NV | — |  |
+| ↳ HTML |  | NV | — |  |
+| ↳ Markdown |  | NV | — |  |
+| ↳ Bash |  | NV | — |  |
+| ↳ C/C++ |  | NV | — |  |
+| ↳ JavaScript |  | NV | — |  |
+| ↳ LaTeX |  | NV | — |  |
+| ↳ ↳ article |  | NV | — |  |
+| ↳ ↳ beamer |  | NV | — |  |
+| ↳ ↳ report |  | NV | — |  |
+| Apri... | Ctrl+O | NV | sì |  |
+| Apri file selezionato | Ctrl+Shift+O | NV | **NO** |  |
+| File recenti |  | NV | — |  |
+| ↳ Nessun risultato trovato per "". |  | OK | — | non applicabile: segnaposto dell'export Qt (elenco vuoto): in OxiPad «File › File recenti» è dinamico |
+| Salva | Ctrl+S | NV | sì |  |
+| Salva come... |  | NV | sì |  |
+| Salva tutto | Ctrl+Shift+S | NV | sì |  |
+| Ricarica dal disco | Ctrl+Shift+R | NV | sì |  |
+| Cronologia locale… |  | MANCA | — | novità 2.3.1: F-11 |
+| Confronta con file salvato |  | NV | **NO** |  |
+| Ripristina come |  | NV | — |  |
+| ↳ Ricarica dal disco |  | NV | — |  |
+| ↳ File recenti |  | NV | — |  |
+| Proprietà | Ctrl+Shift+V | OK | **NO** | dialogo visto |
+| Impostazioni pagina |  | PARZ | — | mancano unità, pagine per foglio, ordine pagine, anteprima; Esc non chiude (X2): D-07 |
+| Stampa... | Ctrl+P | PARZ | **NO** | solo conferma + lpr: mancano preset, intestazione/piè, token, font, dialogo stampante; Esc non chiude: D-08 |
+| Anteprima di stampa |  | PARZ | **NO** | PDF nel pannello invece del dialogo di anteprima navigabile: D-09 |
+| Genera PDF |  | PARZ | **NO** | generatore testuale minimo: D-09 |
+| Esporta come… |  | PARZ | — | DOCX/ODT = un paragrafo per riga; upstream usa pandoc e conserva la struttura: F-09 |
+| Chiudi | Ctrl+W | NV | sì |  |
+| Chiudi gli altri |  | NV | sì |  |
+| Chiudi tutto | Ctrl+Shift+W | NV | sì |  |
+| Esci | Ctrl+Q | NV | sì |  |
+
+### Menu Modifica — 16 voci (NV 16)
+
+| Voce | Scorciatoia | Stato | Icona | Nota |
+|---|---|---|---|---|
+| Annulla | Ctrl+Z | NV | sì | tooltip che la copriva corretto (X-1) |
+| Ripeti | Ctrl+Y | NV | sì |  |
+| Taglia | Ctrl+X | NV | sì |  |
+| Copia | Ctrl+C | NV | sì |  |
+| Incolla | Ctrl+V | NV | sì |  |
+| Elimina | Del | NV | **NO** |  |
+| Seleziona tutto | Ctrl+A | NV | sì |  |
+| Copia percorso file |  | NV | sì |  |
+| Copia nome file |  | NV | sì |  |
+| 🖊  Multi-cursore |  | NV | — |  |
+| ↳ Seleziona prossima occorrenza | Ctrl+D | NV | — |  |
+| ↳ Seleziona tutte le occorrenze | Ctrl+Shift+D | NV | — |  |
+| ↳ Aggiungi cursore sopra | Ctrl+Alt+Up | NV | — |  |
+| ↳ Aggiungi cursore sotto | Ctrl+Alt+Down | NV | — |  |
+| ↳ Inserisci numeri incrementali | Ctrl+Alt+Shift+C | NV | — |  |
+| ↳ Rimuovi cursori extra | Esc | NV | — |  |
+
+### Menu Testo — 27 voci (NV 26, PARZ 1)
+
+| Voce | Scorciatoia | Stato | Icona | Nota |
+|---|---|---|---|---|
+| Grassetto | Ctrl+B | NV | **NO** | tooltip che la copriva corretto (X-1) |
+| Corsivo | Ctrl+I | NV | **NO** |  |
+| Barrato | Ctrl+Shift+X | NV | **NO** |  |
+| Avvolgi in Ambiente... | Alt+E | PARZ | **NO** | campo di testo semplice: D-12 |
+| Commenta/Decommenta riga | Ctrl+E | NV | sì |  |
+| Commenta riga(e) |  | NV | **NO** |  |
+| Decommenta riga(e) |  | NV | **NO** |  |
+| Allinea Tabella | Alt+T | NV | **NO** |  |
+| Converti in tabella |  | NV | — |  |
+| ↳ Markdown | Ctrl+Alt+T | NV | — |  |
+| ↳ LaTeX tabularx |  | NV | — |  |
+| Aumenta indentazione | Ctrl+Shift+I | NV | sì |  |
+| Diminuisci indentazione | Ctrl+U | NV | sì |  |
+| Indentazione intelligente |  | NV | **NO** |  |
+| Rimuovi spazi finali |  | NV | **NO** |  |
+| Converti tab in spazi |  | NV | **NO** |  |
+| Converti spazi in tab |  | NV | **NO** |  |
+| Column editor… | Alt+C | NV | **NO** |  |
+| Unisci righe |  | NV | **NO** |  |
+| Interruzione riga |  | NV | **NO** |  |
+| Riflusso righe/blocco |  | NV | **NO** |  |
+| MAIUSCOLO |  | NV | **NO** |  |
+| minuscolo |  | NV | **NO** |  |
+| Prima Lettera Maiuscola |  | NV | **NO** |  |
+| iNVERTI mAIUSCOLO/mINUSCOLO | Ctrl+Alt+U | NV | **NO** |  |
+| Inserisci data/ora |  | NV | sì |  |
+| Formatta documento | Alt+Shift+F | NV | **NO** |  |
+
+### Menu Righe — 13 voci (NV 13)
+
+| Voce | Scorciatoia | Stato | Icona | Nota |
+|---|---|---|---|---|
+| Ordina righe... |  | NV | **NO** | tooltip che la copriva corretto (X-1) |
+| Ordina righe crescente |  | NV | **NO** |  |
+| Ordina righe decrescente |  | NV | **NO** |  |
+| Ordina per lunghezza (↑) |  | NV | **NO** |  |
+| Ordina per lunghezza (↓) |  | NV | **NO** |  |
+| Ordina casualmente |  | NV | **NO** |  |
+| Rimuovi righe duplicate (ordinate) |  | NV | **NO** |  |
+| Rimuovi righe duplicate (in ordine) |  | NV | **NO** |  |
+| Rimuovi righe uniche |  | NV | **NO** |  |
+| Mantieni righe uniche |  | NV | **NO** |  |
+| Rimuovi righe vuote |  | NV | **NO** |  |
+| Rimuovi righe solo spazi |  | NV | **NO** |  |
+| Rimuovi ogni N-esima riga... |  | NV | **NO** |  |
+
+### Menu Cerca — 23 voci (MANCA 2, NV 15, PARZ 6)
+
+| Voce | Scorciatoia | Stato | Icona | Nota |
+|---|---|---|---|---|
+| Ricerca incrementale | Ctrl+Shift+F2 | MANCA | — | barra di ricerca incrementale: F-06 |
+| Elenco dei comandi... | Ctrl+Shift+P | NV | sì | tooltip che la copriva corretto (X-1) |
+| Vai a... (file, riga, simbolo) | Ctrl+Shift+G | NV | sì |  |
+| Ricerca rapida... | Ctrl+F | PARZ | — | non è nel menu Cerca: Ctrl+F apre la barra in Visualizza |
+| Cerca... | Ctrl+Shift+F | PARZ | sì | riquadro flottante invece del dock a 4 schede con tabella risultati: D-01 |
+| Cerca successivo | F3 | NV | sì |  |
+| Cerca precedente | Shift+F3 | NV | sì |  |
+| Sostituisci... | Ctrl+H | PARZ | sì | come sopra: D-01 |
+| Cerca e Sostituisci nella directory... | Ctrl+Alt+F | PARZ | sì | colonna laterale stretta invece della scheda del dock: D-01 |
+| Cerca e Sostituisci nei documenti aperti | Ctrl+Shift+H | PARZ | — | prompt testuale invece della scheda con sostituzione: D-01 |
+| Vai alla riga... | Ctrl+G | NV | sì |  |
+| Vai alla corrispondenza (parentesi/ambiente) | Ctrl+] | NV | **NO** |  |
+| Aggiungi/Rimuovi bookmark | Ctrl+F2 | NV | **NO** |  |
+| Prossimo bookmark | F2 | NV | **NO** |  |
+| Bookmark precedente | Shift+F2 | NV | **NO** |  |
+| Rimuovi tutti i bookmark |  | NV | **NO** |  |
+| Evidenziazione automatica parola |  | MANCA | — | evidenziazione automatica delle occorrenze: E-01 |
+| Evidenzia in Rosso (Ctrl+1) | Ctrl+1 | NV | **NO** |  |
+| Evidenzia in Verde (Ctrl+2) | Ctrl+2 | NV | **NO** |  |
+| Evidenzia in Blu (Ctrl+3) | Ctrl+3 | NV | **NO** |  |
+| Evidenzia in Arancione (Ctrl+4) | Ctrl+4 | NV | **NO** |  |
+| Evidenzia in Viola (Ctrl+5) | Ctrl+5 | NV | **NO** |  |
+| Rimuovi tutti i mark | Ctrl+0 | PARZ | **NO** | manca la scorciatoia Ctrl+0 (in OxiPad è lo zoom predefinito) |
+
+### Menu Visualizza — 38 voci (BUG 1, MANCA 1, NV 27, PARZ 9)
+
+| Voce | Scorciatoia | Stato | Icona | Nota |
+|---|---|---|---|---|
+| Barra degli strumenti |  | NV | **NO** | tooltip che la copriva corretto (X-1) |
+| Personalizza barra degli strumenti… |  | PARZ | sì | lista unica invece di Disponibili/Correnti; catalogo ridotto (statico): D-11 |
+| Barra di ricerca rapida |  | NV | — |  |
+| Toolbar linguaggio (LaTeX/Markdown) | Ctrl+Shift+L | BUG | **NO** | barra testuale e incompleta: G-05/G-06 |
+| Barra di stato |  | PARZ | **NO** | la barra c'è, il contenuto differisce: G-09 |
+| Numeri di riga |  | NV | **NO** |  |
+| Margine piega |  | NV | **NO** |  |
+| Mostra spazi e tab |  | NV | **NO** |  |
+| Mostra fine riga |  | NV | **NO** |  |
+| Minimappa |  | NV | **NO** |  |
+| Minimap: anteprima hover |  | NV | **NO** |  |
+| Pannello compilazione e terminale | Ctrl+` | PARZ | **NO** | mancano schede Errori/Diagnostica/Task, riga comando, Override: F-05 |
+| Terminale | Ctrl+Shift+` | PARZ | **NO** | non è un emulatore di terminale (niente colori/cursore/TUI): F-04 |
+| File Browser | Ctrl+Shift+E | PARZ | **NO** | elenco piatto: mancano Home, apri cartella, segui file, colonne: F-07 |
+| Gestione progetti |  | PARZ | **NO** | mancano Nuovo/Apri/Salva progetto e gruppi nel pannello: F-08 |
+| Pannello caratteri |  | NV | **NO** |  |
+| Riferimenti LaTeX globali |  | NV | — |  |
+| Mostra/Nascondi anteprima | F12 | PARZ | **NO** | PDF e Markdown ok; per un .tex senza PDF mostra il sorgente e «renderer in arrivo»: F-01 |
+| Ingrandisci | Ctrl+= | NV | **NO** |  |
+| Rimpicciolisci | Ctrl+- | NV | **NO** |  |
+| Zoom predefinito | Ctrl+0 | NV | **NO** |  |
+| Vista divisa |  | NV | **NO** |  |
+| ↳ Dividi vista (sinistra/destra) | Ctrl+Alt+2 | NV | **NO** |  |
+| ↳ Dividi vista (sopra/sotto) | Ctrl+Alt+3 | NV | **NO** |  |
+| ↳ Ruota split view | Ctrl+Alt+R | NV | **NO** |  |
+| ↳ Sposta tab nell'altro pannello | Ctrl+Alt+M | NV | **NO** |  |
+| ↳ Sincronizza cursore tra pannelli |  | NV | **NO** |  |
+| ↳ Sincronizza zoom tra pannelli |  | NV | **NO** |  |
+| ↳ Chiudi split view | Ctrl+Alt+1 | NV | **NO** |  |
+| ↳ Chiudi pannello | Ctrl+Alt+W | NV | — |  |
+| Modalità scrittura (senza distrazioni) | F11 | NV | **NO** |  |
+| Modalità dattilografo (riga centrata) |  | NV | **NO** |  |
+| Modalità testo semplice | Ctrl+Alt+N | NV | **NO** |  |
+| Modifiche Git a margine (gutter) |  | NV | **NO** |  |
+| Git Blame inline (autore per riga) |  | NV | **NO** |  |
+| Lista delle funzioni | Ctrl+Alt+G | PARZ | **NO** | c'è «Struttura» ma senza filtro, ordinamento, aggiorna, numeri di riga; pochi preset: F-02 |
+| Lista degli include | Ctrl+Shift+I | PARZ | **NO** | mancano scelta cartella, pulisci, filtro: F-03 |
+| Struttura JSON/XML | Ctrl+Shift+J | MANCA | — | pannello albero con modifica valori e formattazione: F-10 |
+
+### Menu Documento — 88 voci (NV 86, PARZ 2)
+
+| Voce | Scorciatoia | Stato | Icona | Nota |
+|---|---|---|---|---|
+| A capo automatico | Alt+Z | NV | **NO** | tooltip che la copriva corretto (X-1) |
+| Indentazione automatica |  | NV | **NO** |  |
+| Auto-indenta su incolla |  | NV | **NO** |  |
+| Auto-chiusura parentesi/virgolette |  | NV | **NO** |  |
+| Controllo Ortografico | F4 | PARZ | **NO** | richiede `hunspell` esterno; segnala i comandi LaTeX: E-06 |
+| Revisione ortografica... | Shift+F4 | NV | — |  |
+| Tipografia intelligente |  | NV | — |  |
+| Focus paragrafo |  | NV | — |  |
+| Lingua dizionario |  | NV | — |  |
+| ↳ Italiano |  | NV | — |  |
+| ↳ English |  | NV | — |  |
+| ↳ Deutsch |  | NV | — |  |
+| ↳ Français |  | NV | — |  |
+| ↳ Español |  | NV | — |  |
+| ↳ Polski |  | NV | — |  |
+| Tipo di indentazione |  | NV | **NO** |  |
+| ↳ Dimensione tab (Tab) |  | NV | — |  |
+| ↳ Usa spazi al posto di tab |  | NV | — |  |
+| Larghezza indentazione |  | NV | **NO** |  |
+| Sola lettura |  | NV | **NO** |  |
+| Scrivi BOM Unicode |  | NV | **NO** |  |
+| Segui il file (tail -f) |  | NV | **NO** |  |
+| Imposta tipo di file |  | NV | — |  |
+| ↳ Auto |  | NV | — |  |
+| ↳ Bash/Shell |  | NV | — |  |
+| ↳ C# |  | NV | — |  |
+| ↳ C/C++ |  | NV | — |  |
+| ↳ CMake |  | NV | — |  |
+| ↳ CSS |  | NV | — |  |
+| ↳ Dart |  | NV | — |  |
+| ↳ Diff |  | NV | — |  |
+| ↳ Elixir |  | NV | — |  |
+| ↳ Go |  | NV | — |  |
+| ↳ HTML |  | NV | — |  |
+| ↳ Haskell |  | NV | — |  |
+| ↳ INI/Config |  | NV | — |  |
+| ↳ JSON |  | NV | — |  |
+| ↳ Java |  | NV | — |  |
+| ↳ JavaScript |  | NV | — |  |
+| ↳ Julia |  | NV | — |  |
+| ↳ Kotlin |  | NV | — |  |
+| ↳ LaTeX |  | NV | — |  |
+| ↳ Lua |  | NV | — |  |
+| ↳ Makefile |  | NV | — |  |
+| ↳ Markdown |  | NV | — |  |
+| ↳ PHP |  | NV | — |  |
+| ↳ Python |  | NV | — |  |
+| ↳ R |  | NV | — |  |
+| ↳ Ruby |  | NV | — |  |
+| ↳ Rust |  | NV | — |  |
+| ↳ SQL |  | NV | — |  |
+| ↳ Scala |  | NV | — |  |
+| ↳ Swift |  | NV | — |  |
+| ↳ TOML |  | NV | — |  |
+| ↳ Testo normale |  | NV | — |  |
+| ↳ TypeScript |  | NV | — |  |
+| ↳ XML |  | NV | — |  |
+| ↳ YAML |  | NV | — |  |
+| ↳ reStructuredText |  | NV | — |  |
+| Imposta codifica |  | NV | — |  |
+| ↳ UTF-8 |  | NV | — |  |
+| ↳ UTF-8 BOM |  | NV | — |  |
+| ↳ UTF-16 LE |  | NV | — |  |
+| ↳ UTF-16 BE |  | NV | — |  |
+| ↳ ISO-8859-1 (Latin-1) |  | NV | — |  |
+| ↳ ISO-8859-15 |  | NV | — |  |
+| ↳ Windows-1252 |  | NV | — |  |
+| ↳ GB2312 |  | NV | — |  |
+| ↳ GBK |  | NV | — |  |
+| ↳ Big5 |  | NV | — |  |
+| ↳ KOI8-R |  | NV | — |  |
+| ↳ ASCII |  | NV | — |  |
+| Imposta fine riga |  | NV | — |  |
+| ↳ LF (Unix) |  | NV | — |  |
+| ↳ CRLF (Windows) |  | NV | — |  |
+| ↳ CR (Mac) |  | NV | — |  |
+| Clona documento |  | NV | **NO** |  |
+| Piega tutto |  | NV | **NO** |  |
+| Espandi tutto |  | NV | **NO** |  |
+| Rimuovi marcatori |  | NV | **NO** |  |
+| Rimuovi indicatori di errore |  | NV | **NO** |  |
+| Segna/desegna attività | Ctrl+Alt+L | NV | — |  |
+| Inserisci/aggiorna indice Markdown | Ctrl+Shift+U | NV | **NO** |  |
+| Inserisci wikilink Markdown |  | NV | **NO** |  |
+| Mostra backlink Markdown |  | NV | **NO** |  |
+| Conteggio parole |  | NV | **NO** |  |
+| Frequenza parole... |  | NV | **NO** |  |
+| Obiettivo di scrittura... |  | PARZ | **NO** | campo di testo semplice: D-12 |
+
+### Menu Strumenti — 24 voci (MANCA 6, NV 16, PARZ 2)
+
+| Voce | Scorciatoia | Stato | Icona | Nota |
+|---|---|---|---|---|
+| Registra macro |  | NV | **NO** | tooltip che la copriva corretto (X-1) |
+| Ferma registrazione |  | NV | **NO** |  |
+| Esegui macro |  | NV | **NO** |  |
+| Esegui macro N volte... |  | NV | **NO** |  |
+| Salva macro... |  | NV | **NO** |  |
+| Carica macro... |  | NV | **NO** |  |
+| Gestione sessioni... |  | NV | **NO** |  |
+| Confronta file... |  | NV | **NO** |  |
+| Selettore colori... |  | NV | **NO** |  |
+| Tester espressioni regolari... |  | NV | **NO** |  |
+| Convertitore numeri... |  | NV | **NO** |  |
+| Statistiche colonna… | Ctrl+Alt+S | NV | **NO** |  |
+| Genera testo segnaposto (Lorem Ipsum)… |  | NV | **NO** |  |
+| Converti testo… |  | NV | **NO** |  |
+| Editor scorciatoie... |  | PARZ | **NO** | dialogo presente; non si chiude se sopra ne è rimasto un altro (X2) |
+| Ricarica configurazione |  | NV | — |  |
+| Preferenze... | Ctrl+Alt+P | PARZ | **NO** | schede e controlli diversi: D-02 |
+| Apri terminale qui |  | NV | **NO** |  |
+| Format Document | Ctrl+Alt+Shift+D | MANCA | NO | formatter multi-linguaggio nel menu Strumenti: P-02 |
+| Format Selection | Ctrl+Alt+Shift+S | MANCA | NO | P-02 |
+| Preferenze Formatter… |  | MANCA | NO | P-02 |
+| Cifra/Decifra |  | MANCA | NO | non è in Strumenti; esiste solo come plugin a pulsanti: P-03 |
+| ↳ Cifra testo selezionato… | Ctrl+Shift+E | MANCA | NO | dialogo password/algoritmo e Ctrl+Shift+E: P-03 |
+| ↳ Decifra testo selezionato… | Ctrl+Shift+W | MANCA | NO | Ctrl+Shift+W: P-03 |
+
+### Menu Compila/Esegui — 24 voci (NV 24)
+
+| Voce | Scorciatoia | Stato | Icona | Nota |
+|---|---|---|---|---|
+| Esegui | F5 | NV | **NO** | tooltip che la copriva corretto (X-1) |
+| Compila | F6 | NV | **NO** |  |
+| Build | F7 | NV | **NO** |  |
+| Compila e mostra |  | NV | — |  |
+| Interrompi |  | NV | **NO** |  |
+| Profili di compilazione... | F8 | NV | **NO** |  |
+| Errore successivo | Alt+Down | NV | **NO** |  |
+| Errore precedente | Alt+Up | NV | **NO** |  |
+| Pulisci file ausiliari LaTeX prima della compilazione |  | NV | — |  |
+| Pulisci file ausiliari LaTeX dopo la compilazione |  | NV | — |  |
+| Mantieni il file .synctex.gz |  | NV | — |  |
+| Pulisci file ausiliari ora |  | NV | — |  |
+| ⚡ Modalità Draft (nessun pdf prodotto) |  | NV | — |  |
+| Esegui automaticamente i tool ausiliari LaTeX |  | NV | — |  |
+| Pulisci e rilancia automaticamente se gli ausiliari LaTeX sono corrotti |  | NV | — |  |
+| Compila al salvataggio |  | NV | — |  |
+| Compila durante la modifica |  | NV | — |  |
+| Compila quando cambiano file del progetto |  | NV | — |  |
+| Errori unificati (LSP + Build) |  | NV | — |  |
+| Vai alla definizione | Ctrl+F12 | NV | **NO** |  |
+| Mostra riferimenti | Shift+F12 | NV | **NO** |  |
+| Rinomina simbolo | Shift+F6 | NV | **NO** |  |
+| Formatta documento (LSP) | Ctrl+Alt+Shift+F | NV | **NO** |  |
+| Mostra diagnostici |  | NV | **NO** |  |
+
+### Menu Plugin — 28 voci (MANCA 11, OK 4, PARZ 13)
+
+| Voce | Scorciatoia | Stato | Icona | Nota |
+|---|---|---|---|---|
+| Gestione plugin... |  | PARZ | **NO** | «Pannello plugin»: manca tabella con versione/abilita/disabilita: P-00 |
+| AI Assistant | Ctrl+Alt+A | PARZ | **NO** | solo prompt→risposta: P-01 |
+| Cronologia appunti | Ctrl+Alt+V | PARZ | **NO** | scheda semplice: P-04 |
+| Confronta e unisci… | F9 | PARZ | **NO** | diff unificato testuale: P-05 |
+| Database |  | PARZ | **NO** | solo SQLite in sola lettura: P-06 |
+| ↳ Nuova connessione… |  | MANCA | — | vedi voce superiore |
+| ↳ Connessioni salvate… |  | MANCA | — | vedi voce superiore |
+| ↳ Gestione driver… |  | MANCA | — | vedi voce superiore |
+| Navigatore FTP/SFTP/SMB |  | PARZ | **NO** | solo FTP elenca/scarica; niente SFTP/SMB: P-07 |
+| Git |  | PARZ | **NO** | sola lettura + stage/branch; niente commit/push/pull: P-08 |
+| Visualizzatore Hex | Ctrl+Alt+H | PARZ | **NO** | dump testuale della selezione: P-09 |
+| LanguageTool locale |  | PARZ | — | controllo singolo con output testuale: P-10 |
+| ↳ Attiva controllo LanguageTool |  | MANCA | — | vedi voce superiore |
+| ↳ Controlla documento corrente |  | MANCA | — | vedi voce superiore |
+| ↳ Impostazioni... |  | MANCA | — | vedi voce superiore |
+| Visualizzatore PDF |  | MANCA | NO | nessuna apertura di .pdf in scheda: P-11 |
+| ↳ Apri PDF… |  | MANCA | — | vedi voce superiore |
+| REST Client | Ctrl+Alt+R | PARZ | **NO** | una richiesta da testo: P-12 |
+| Editor Rich Text |  | OK | NO | fuori ambito (decisione del 2026-12-12) |
+| ↳ Nuovo documento |  | OK | — | fuori ambito (decisione del 2026-12-12) |
+| ↳ Apri documento… |  | OK | — | fuori ambito (decisione del 2026-12-12) |
+| ↳ Scarica dipendenze Jodit… |  | OK | — | fuori ambito (decisione del 2026-12-12) |
+| Cerca PQ | Ctrl+Alt+F | PARZ | **NO** | P-14 |
+| Foglio di calcolo |  | PARZ | **NO** | griglia CSV minima: P-15 |
+| ↳ Apri foglio... |  | MANCA | — | vedi voce superiore |
+| Ricerca Web |  | PARZ | — | solo Wikipedia e DuckDuckGo: P-16 |
+| ↳ Web Search |  | MANCA | — | vedi voce superiore |
+| ↳ Impostazioni Ricerca Web… |  | MANCA | — | vedi voce superiore |
+
+### Menu LaTeX — 218 voci (MANCA 1, NV 213, OK 1, PARZ 3)
+
+| Voce | Scorciatoia | Stato | Icona | Nota |
+|---|---|---|---|---|
+| \documentclass |  | NV | — |  |
+| \usepackage{} |  | NV | — |  |
+| Pacchetti AMS |  | NV | — |  |
+| \begin{document} |  | NV | — |  |
+| \title{} |  | NV | — |  |
+| \author{} |  | NV | — |  |
+| \date{} |  | NV | — |  |
+| \maketitle |  | NV | — |  |
+| \tableofcontents |  | NV | — |  |
+| Inserisci immagine… |  | PARZ | — | solo scelta file + figure fissa: mancano larghezza, didascalia, etichetta e `\usepackage{graphicx}`: D-12 |
+| Tabella rapida… |  | PARZ | — | inserisce uno scheletro fisso, non la griglia righe×colonne: G-05 |
+| Avvolgi selezione |  | NV | — |  |
+| ↳ itemize |  | NV | — |  |
+| ↳ enumerate |  | NV | — |  |
+| ↳ center |  | NV | — |  |
+| ↳ quote |  | NV | — |  |
+| ↳ equation |  | NV | — |  |
+| ↳ align |  | NV | — |  |
+| ↳ figure |  | NV | — |  |
+| ↳ table |  | NV | — |  |
+| ↳ verbatim |  | NV | — |  |
+| Alterna delimitatori matematica |  | NV | — |  |
+| Sezionamento |  | NV | — |  |
+| ↳ \part{} |  | NV | — |  |
+| ↳ \chapter{} |  | NV | — |  |
+| ↳ \section{} |  | NV | — |  |
+| ↳ \subsection{} |  | NV | — |  |
+| ↳ \subsubsection{} |  | NV | — |  |
+| ↳ \paragraph{} |  | NV | — |  |
+| ↳ \subparagraph{} |  | NV | — |  |
+| ↳ \part*{} |  | NV | — |  |
+| ↳ \chapter*{} |  | NV | — |  |
+| ↳ \section*{} |  | NV | — |  |
+| ↳ \subsection*{} |  | NV | — |  |
+| ↳ \subsubsection*{} |  | NV | — |  |
+| ↳ Promuovi sezione |  | NV | — |  |
+| ↳ Abbassa sezione |  | NV | — |  |
+| Ambienti |  | NV | — |  |
+| ↳ \begin{abstract} |  | NV | — |  |
+| ↳ \begin{center} |  | NV | — |  |
+| ↳ \begin{flushleft} |  | NV | — |  |
+| ↳ \begin{flushright} |  | NV | — |  |
+| ↳ \begin{verbatim} |  | NV | — |  |
+| ↳ \begin{verbatim*} |  | NV | — |  |
+| ↳ \begin{quote} |  | NV | — |  |
+| ↳ \begin{quotation} |  | NV | — |  |
+| ↳ \begin{verse} |  | NV | — |  |
+| ↳ \begin{minipage} |  | NV | — |  |
+| ↳ \begin{figure} |  | NV | — |  |
+| ↳ \begin{equation} |  | NV | — |  |
+| ↳ \begin{align} |  | NV | — |  |
+| ↳ \begin{align*} |  | NV | — |  |
+| Ambienti lista |  | NV | — |  |
+| ↳ \begin{itemize} |  | NV | — |  |
+| ↳ \begin{enumerate} |  | NV | — |  |
+| ↳ \begin{description} |  | NV | — |  |
+| ↳ \item |  | NV | — |  |
+| ↳ \item[] |  | NV | — |  |
+| Scatole |  | NV | — |  |
+| ↳ \mbox{} |  | NV | — |  |
+| ↳ \fbox{} |  | NV | — |  |
+| ↳ \makebox[]{} |  | NV | — |  |
+| ↳ \framebox[]{} |  | NV | — |  |
+| ↳ \parbox{}{} |  | NV | — |  |
+| ↳ \raisebox{}{} |  | NV | — |  |
+| ↳ \rule{}{} |  | NV | — |  |
+| Stili di carattere |  | NV | — |  |
+| ↳ \textbf{} |  | NV | — |  |
+| ↳ \textit{} |  | NV | — |  |
+| ↳ \texttt{} |  | NV | — |  |
+| ↳ \textrm{} |  | NV | — |  |
+| ↳ \textsf{} |  | NV | — |  |
+| ↳ \textsc{} |  | NV | — |  |
+| ↳ \textsl{} |  | NV | — |  |
+| ↳ \emph{} |  | NV | — |  |
+| ↳ \underline{} |  | NV | — |  |
+| ↳ \textnormal{} |  | NV | — |  |
+| Dimensione font |  | NV | — |  |
+| ↳ \tiny |  | NV | — |  |
+| ↳ \scriptsize |  | NV | — |  |
+| ↳ \footnotesize |  | NV | — |  |
+| ↳ \small |  | NV | — |  |
+| ↳ \normalsize |  | NV | — |  |
+| ↳ \large |  | NV | — |  |
+| ↳ \Large |  | NV | — |  |
+| ↳ \LARGE |  | NV | — |  |
+| ↳ \huge |  | NV | — |  |
+| ↳ \Huge |  | NV | — |  |
+| Ambienti tabella |  | NV | — |  |
+| ↳ \begin{table} |  | NV | — |  |
+| ↳ \begin{tabular} |  | NV | — |  |
+| ↳ \begin{tabularx} |  | NV | — |  |
+| ↳ \begin{longtable} |  | NV | — |  |
+| ↳ \begin{xltabular} |  | NV | — |  |
+| ↳ \begin{tblr} |  | NV | — |  |
+| ↳ \begin{array} |  | NV | — |  |
+| Spazio Orizzontale |  | NV | — |  |
+| ↳ \hspace{} |  | NV | — |  |
+| ↳ \hspace*{} |  | NV | — |  |
+| ↳ \hfill |  | NV | — |  |
+| ↳ \hrulefill |  | NV | — |  |
+| ↳ \dotfill |  | NV | — |  |
+| ↳ \quad |  | NV | — |  |
+| ↳ \qquad |  | NV | — |  |
+| ↳ \enspace |  | NV | — |  |
+| ↳ \,  (spazio sottile) |  | NV | — |  |
+| ↳ \:  (spazio medio) |  | NV | — |  |
+| ↳ \;  (spazio spesso) |  | NV | — |  |
+| ↳ \ (spazio forzato) |  | NV | — |  |
+| ↳ \noindent |  | NV | — |  |
+| ↳ \indent |  | NV | — |  |
+| Spaziatura verticale |  | NV | — |  |
+| ↳ \vspace{} |  | NV | — |  |
+| ↳ \vspace*{} |  | NV | — |  |
+| ↳ \vfill |  | NV | — |  |
+| ↳ \smallskip |  | NV | — |  |
+| ↳ \medskip |  | NV | — |  |
+| ↳ \bigskip |  | NV | — |  |
+| ↳ \\ (a capo) |  | NV | — |  |
+| ↳ \\[] (a capo con spazio) |  | NV | — |  |
+| ↳ \newline |  | NV | — |  |
+| ↳ \newpage |  | NV | — |  |
+| ↳ \clearpage |  | NV | — |  |
+| ↳ \cleardoublepage |  | NV | — |  |
+| Accenti internazionali |  | NV | — |  |
+| ↳ \'{} — acuto (á é) |  | NV | — |  |
+| ↳ \`{} — grave (à è) |  | NV | — |  |
+| ↳ \^{} — circonflesso (â ê) |  | NV | — |  |
+| ↳ \"{}  — dieresi (ä ë) |  | NV | — |  |
+| ↳ \~{} — tilde (ã ñ) |  | NV | — |  |
+| ↳ \={} — macron (ā ē) |  | NV | — |  |
+| ↳ \.{} — punto (ḃ ċ) |  | NV | — |  |
+| ↳ \u{} — breve (ă ĕ) |  | NV | — |  |
+| ↳ \v{} — caron (č š) |  | NV | — |  |
+| ↳ \c{} — cediglia (ç) |  | NV | — |  |
+| ↳ \H{} — doppio acuto (ő) |  | NV | — |  |
+| ↳ \d{} — punto sotto (ạ) |  | NV | — |  |
+| ↳ \b{} — barra sotto (ḇ) |  | NV | — |  |
+| Inserisci/includi File |  | NV | — |  |
+| ↳ \input{} |  | NV | — |  |
+| ↳ \include{} |  | NV | — |  |
+| ↳ \includeonly{} |  | NV | — |  |
+| ↳ Inserisci immagine… |  | PARZ | — | solo scelta file + figure fissa: D-12 |
+| ↳ \bibliography{} |  | NV | — |  |
+| ↳ \bibliographystyle{} |  | NV | — |  |
+| Commenti di revisione (changes) |  | NV | — |  |
+| ↳ \added{} |  | NV | — |  |
+| ↳ \deleted{} |  | NV | — |  |
+| ↳ \replaced{}{} |  | NV | — |  |
+| ↳ \comment{} |  | NV | — |  |
+| ↳ \usepackage[final]{changes} |  | NV | — |  |
+| Riferimenti incrociati |  | NV | — |  |
+| ↳ \label{} |  | NV | — |  |
+| ↳ \ref{} |  | NV | — |  |
+| ↳ \pageref{} |  | NV | — |  |
+| ↳ \eqref{} |  | NV | — |  |
+| ↳ \cite{} |  | NV | — |  |
+| ↳ \cite[]{} |  | NV | — |  |
+| ↳ Scegli citazione… |  | NV | — |  |
+| ↳ \nocite{} |  | NV | — |  |
+| ↳ \footnote{} |  | NV | — |  |
+| ↳ \endnote{} |  | NV | — |  |
+| Bibliografia |  | NV | — |  |
+| ↳ @article |  | NV | — |  |
+| ↳ @book |  | NV | — |  |
+| ↳ @inproceedings |  | NV | — |  |
+| ↳ @incollection |  | NV | — |  |
+| ↳ @misc |  | NV | — |  |
+| ↳ @phdthesis |  | NV | — |  |
+| ↳ @techreport |  | NV | — |  |
+| ↳ @unpublished |  | NV | — |  |
+| ↳ BibTeX Wizard... |  | NV | — |  |
+| ↳ Importa file BibTeX… |  | NV | — |  |
+| ↳ Editor BibTeX… |  | MANCA | — | editor tabellare 2.3.1: P-17 |
+| ↳ Formatta file .bib |  | NV | — |  |
+| ↳ Ordina per chiave |  | NV | — |  |
+| ↳ Ordina per anno (discendente) |  | NV | — |  |
+| ↳ Controlla chiavi duplicate |  | NV | — |  |
+| Inserisci riferimento all'etichetta successiva | Ctrl+Alt+R | NV | — |  |
+| Inserisci riferimento all'etichetta precedente |  | NV | — |  |
+| Modifica tabelle |  | NV | — |  |
+| ↳ Inserisci riga sopra |  | NV | — |  |
+| ↳ Inserisci riga sotto |  | NV | — |  |
+| ↳ Inserisci colonna a sinistra |  | NV | — |  |
+| ↳ Inserisci colonna a destra |  | NV | — |  |
+| ↳ Elimina riga |  | NV | — |  |
+| ↳ Elimina colonna |  | NV | — |  |
+| Aggiungi commenti magici… |  | NV | — |  |
+| ↳ % !TEX root = |  | NV | — |  |
+| ↳ % !TEX program = pdflatex |  | NV | — |  |
+| ↳ % !TEX program = lualatex |  | NV | — |  |
+| ↳ % !TEX program = xelatex |  | NV | — |  |
+| ↳ % !TEX program = tectonic |  | NV | — |  |
+| ↳ % !TEX encoding = UTF-8 |  | NV | — |  |
+| ↳ % !TEX spellcheck = it_IT |  | NV | — |  |
+| ↳ % !TEX spellcheck = en_US |  | NV | — |  |
+| ↳ % !BIB program = bibtex |  | NV | — |  |
+| ↳ % !BIB program = biber |  | NV | — |  |
+| ↳ % !arara: pdflatex |  | NV | — |  |
+| ↳ % !arara: xelatex |  | NV | — |  |
+| ↳ % !arara: lualatex |  | NV | — |  |
+| Strumenti progetto |  | NV | — |  |
+| ↳ Assistente tabelle/equazioni/ambienti… |  | NV | — |  |
+| ↳ Palette simboli LaTeX… |  | NV | — |  |
+| ↳ Dashboard progetto… |  | NV | — |  |
+| ↳ Ricette di compilazione… |  | NV | — |  |
+| ↳ Verifica toolchain… |  | NV | — |  |
+| ↳ Riferimenti globali |  | NV | — |  |
+| ↳ ChkTeX / lacheck / latexindent / tex-fmt… |  | NV | — |  |
+| ↳ ChkTeX automatico al salvataggio |  | NV | — |  |
+| ↳ Indici e glossari |  | NV | — |  |
+| ↳ ↳ \makeindex |  | NV | — |  |
+| ↳ ↳ \makeglossaries |  | NV | — |  |
+| ↳ ↳ \makenomenclature |  | NV | — |  |
+| ↳ ↳ Esegui makeindex |  | NV | — |  |
+| ↳ ↳ Esegui makeglossaries |  | NV | — |  |
+| ↳ ↳ Esegui nomencl |  | NV | — |  |
+| ↳ ✓ Acceleratore C++ LaTeX attivo |  | OK | — | non applicabile: in Rust il lexer è già nativo |
+
+### Menu Aiuto — 6 voci (MANCA 1, NV 4, OK 1)
+
+| Voce | Scorciatoia | Stato | Icona | Nota |
+|---|---|---|---|---|
+| Aiuto contestuale | F1 | MANCA | NO | F1 in OxiPad è l'hover LSP: E-08 |
+| Manuale |  | NV | **NO** |  |
+| Informazioni su NotePadPQ... |  | NV | **NO** |  |
+| Informazioni su Qt... |  | OK | **NO** | non applicabile |
+| Controlla aggiornamenti... |  | NV | **NO** |  |
+| Supporta il progetto (PayPal)... |  | NV | **NO** |  |
+
+### Menu Finestre
+
+| Voce | Stato | Nota |
+|---|---|---|
+| elenco dei documenti aperti | NV | presente, con `Alt+1…9` e `Ctrl+Tab` (extra) |
+
+### Menu Markdown
+
+Non esiste in NotePadPQ: è un extra di OxiPad approvato con ADR-0013. Va tenuto, ma non sostituisce la barra Markdown (G-06).
