@@ -1,0 +1,163 @@
+{
+ "tables": [
+  {
+   "config": {},
+   "code": "\\begin{table}[htbp]\n    \\centering\n    \\begin{tabular}{|c|c|}\n        \\hline\n        Col 1 & Col 2 \\\\\n         &  \\\\\n        \\hline\n    \\end{tabular}\n    \\label{tab:}\n\\end{table}"
+  },
+  {
+   "config": {
+    "cols": 3,
+    "rows": 3,
+    "caption": "Dati",
+    "label": "tab:dati",
+    "pad": true
+   },
+   "code": "\\begin{table}[htbp]\n    \\centering\n    \\begin{tabular}{|c|c|c|}\n        \\hline\n        Col 1 & Col 2 & Col 3 \\\\\n        \\rule{0pt}{2.5ex}\n         &  &  \\\\\n        \\rule{0pt}{2.5ex}\n         &  &  \\\\\n        \\hline\n    \\end{tabular}\n    \\caption{Dati}\n    \\label{tab:dati}\n\\end{table}"
+  },
+  {
+   "config": {
+    "env": "tabularx",
+    "columns": [
+     [
+      "l",
+      "|"
+     ],
+     [
+      "X",
+      ""
+     ]
+    ],
+    "right": "||",
+    "bottom": false
+   },
+   "code": "\\begin{table}[htbp]\n    \\centering\n    \\begin{tabularx}{\\linewidth}{|lX||}\n        \\hline\n        Col 1 & Col 2 \\\\\n         &  \\\\\n    \\end{tabularx}\n    \\label{tab:}\n\\end{table}"
+  },
+  {
+   "config": {
+    "cols": 3,
+    "rows": 3,
+    "booktabs": true
+   },
+   "code": "% \\usepackage{booktabs}  % required\n\\begin{table}[htbp]\n    \\centering\n    \\begin{tabular}{ccc}\n        \\toprule\n        Col 1 & Col 2 & Col 3 \\\\\n        \\midrule\n         &  &  \\\\\n         &  &  \\\\\n        \\bottomrule\n    \\end{tabular}\n    \\label{tab:}\n\\end{table}"
+  },
+  {
+   "config": {
+    "cols": 3,
+    "rows": 2,
+    "merges": {
+     "0": [
+      1,
+      2,
+      "c"
+     ]
+    }
+   },
+   "code": "\\begin{table}[htbp]\n    \\centering\n    \\begin{tabular}{|c|c|c|}\n        \\hline\n        \\multicolumn{2}{|c}{} & Col 3 \\\\\n         &  &  \\\\\n        \\hline\n    \\end{tabular}\n    \\label{tab:}\n\\end{table}"
+  },
+  {
+   "config": {
+    "cols": 3,
+    "rows": 3,
+    "merges": {
+     "1": [
+      2,
+      3,
+      "r"
+     ]
+    }
+   },
+   "code": "\\begin{table}[htbp]\n    \\centering\n    \\begin{tabular}{|c|c|c|}\n        \\hline\n        Col 1 & Col 2 & Col 3 \\\\\n         & \\multicolumn{2}{r|}{} \\\\\n         &  &  \\\\\n        \\hline\n    \\end{tabular}\n    \\label{tab:}\n\\end{table}"
+  },
+  {
+   "config": {
+    "env": "longtable",
+    "caption": "L",
+    "label": "tab:l"
+   },
+   "code": "\\begin{longtable}{|c|c|}\n    \\caption{L}\\label{tab:l} \\\\\n    \\hline\n    Col 1 & Col 2 \\\\\n    \\hline\n    \\endfirsthead\n    \\hline\n    Col 1 & Col 2 \\\\\n    \\hline\n    \\endhead\n    \\hline\n    \\endfoot\n    \\hline\n    \\endlastfoot\n    \\hline\n    Col 1 & Col 2 \\\\\n     &  \\\\\n    \\hline\n\\end{longtable}"
+  },
+  {
+   "config": {
+    "env": "xltabular",
+    "booktabs": true,
+    "columns": [
+     [
+      "X",
+      ""
+     ],
+     [
+      "p",
+      ""
+     ]
+    ]
+   },
+   "code": "% \\usepackage{booktabs}  % required\n\\begin{xltabular}{\\linewidth}{Xp{3cm}}\n    \\label{tab:} \\\\\n    \\toprule\n    Col 1 & Col 2 \\\\\n    \\midrule\n    \\endfirsthead\n    \\toprule\n    Col 1 & Col 2 \\\\\n    \\midrule\n    \\endhead\n    \\bottomrule\n    \\endfoot\n    \\bottomrule\n    \\endlastfoot\n    \\toprule\n    Col 1 & Col 2 \\\\\n    \\midrule\n     &  \\\\\n    \\bottomrule\n\\end{xltabular}"
+  },
+  {
+   "config": {
+    "env": "tabulary",
+    "columns": [
+     [
+      "L",
+      "|"
+     ],
+     [
+      "C",
+      "|"
+     ]
+    ]
+   },
+   "code": "\\begin{table}[htbp]\n    \\centering\n    \\begin{tabulary}{\\linewidth}{|L|C|}\n        \\hline\n        Col 1 & Col 2 \\\\\n         &  \\\\\n        \\hline\n    \\end{tabulary}\n    \\label{tab:}\n\\end{table}"
+  }
+ ],
+ "images": [
+  {
+   "config": {},
+   "code": "\\begin{center}\n\\includegraphics[width=0.8\\linewidth]{img/a.png}\n\\end{center}"
+  },
+  {
+   "config": {
+    "center": false,
+    "use_width": false
+   },
+   "code": "\\includegraphics{img/a.png}"
+  },
+  {
+   "config": {
+    "use_height": true,
+    "height": "3",
+    "height_unit": "cm",
+    "width": "5",
+    "width_unit": "cm"
+   },
+   "code": "\\begin{center}\n\\includegraphics[width=5cm,height=3cm]{img/a.png}\n\\end{center}"
+  },
+  {
+   "config": {
+    "figure": true,
+    "short": "Breve",
+    "label": "fig:a"
+   },
+   "code": "\\begin{figure}[htbp]\n    \\centering\n    \\includegraphics[width=0.8\\linewidth]{img/a.png}\n    \\caption{Breve}\n    \\label{fig:a}\n\\end{figure}"
+  },
+  {
+   "config": {
+    "figure": true,
+    "above": true,
+    "two": true,
+    "short": "B",
+    "long": "Lunga",
+    "position": ""
+   },
+   "code": "\\begin{figure*}\n    \\centering\n    \\caption[B]{Lunga}\n    \\includegraphics[width=0.8\\linewidth]{img/a.png}\n\\end{figure*}"
+  },
+  {
+   "config": {
+    "figure": true,
+    "center": false,
+    "long": "solo lunga"
+   },
+   "code": "\\begin{figure}[htbp]\n    \\includegraphics[width=0.8\\linewidth]{img/a.png}\n\\end{figure}"
+  }
+ ]
+}

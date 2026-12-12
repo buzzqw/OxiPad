@@ -47,6 +47,7 @@ use oxi_synctex::{PdfToTex, SyncTex, TexToPdf};
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use settings::AppSettings;
 
+mod bar_dialogs;
 mod completion;
 mod completion_data;
 mod css_colors;
@@ -54,6 +55,7 @@ mod function_presets;
 mod gitview;
 mod i18n;
 mod icons;
+mod langbar;
 mod latex_tools;
 mod menu;
 #[cfg(test)]
@@ -636,6 +638,7 @@ enum Msg {
     WikilinkPicked(Option<PathBuf>),
     /// Esito del dialogo di salvataggio dopo la scelta del formato.
     ExportFormatPicked(ExportFormat, Option<PathBuf>),
+    Bar(bar_dialogs::BarMsg),
     ExportFinished(String),
     GeneratePdfPicked(Option<PathBuf>),
     ContextMenuRun(Action),
@@ -1175,6 +1178,8 @@ enum PromptKind {
     FileNewFolder,
     /// File browser: nuovo nome per il file/cartella target.
     FileRename,
+    /// Argomento chiesto da un pulsante della barra LaTeX.
+    Bar(bar_dialogs::Ask),
     /// Smart-paste LaTeX: nome del file immagine da incollare.
     PasteImageName,
     /// Nuova branca Git dal menu della scheda Git.
@@ -1206,6 +1211,7 @@ enum ChooserKind {
     Theme,
     Language,
     ExportFormat,
+    BibStyle,
 }
 
 /// Stato del gestore «Profili di compilazione…».
@@ -2183,6 +2189,12 @@ struct State {
     spell_ignored: std::collections::HashSet<String>,
     /// Ultima posizione nota del mouse (per ancorare i menu popup).
     pointer_pos: (f32, f32),
+    /// Ultima sezione, dimensione e ambiente scelti nella barra LaTeX.
+    bar_section: usize,
+    bar_size: usize,
+    bar_env: String,
+    /// Dialogo aperto da una barra LaTeX/Markdown.
+    bar_dialog: Option<bar_dialogs::BarDialog>,
     /// Menu popup contestuale generico aperto.
     popup_menu: Option<PopupMenu>,
     /// Target delle operazioni da prompt del file browser (crea/rinomina).
@@ -3185,6 +3197,10 @@ impl State {
             spell_words: Vec::new(),
             spell_ignored: std::collections::HashSet::new(),
             pointer_pos: (0.0, 0.0),
+            bar_section: langbar::DEFAULT_SECTION,
+            bar_size: langbar::DEFAULT_SIZE,
+            bar_env: "center".to_string(),
+            bar_dialog: None,
             popup_menu: None,
             file_op_target: None,
             pending_clipboard_image: None,
@@ -4069,6 +4085,7 @@ impl State {
     /// C'è un dialogo modale aperto (ricerca e palette non lo sono).
     fn dialog_open(&self) -> bool {
         self.print_open
+            || self.bar_dialog.is_some()
             || self.page_setup_open
             || self.settings_open
             || self.sort_dialog
@@ -7038,6 +7055,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             };
             let tab_width = state.active_tab_width();
             match prompt.kind {
+                PromptKind::Bar(ask) => bar_dialogs::answer(state, ask, prompt.value),
                 PromptKind::RemoveEveryNth => match prompt.value.trim().parse::<usize>() {
                     Ok(n) if (2..=100).contains(&n) => {
                         state.edit_with(|text, sel| {
@@ -7594,6 +7612,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         "Lingua interfaccia: {}",
                         i18n::language_display(&i18n::effective_language(&state.settings))
                     );
+                }
+                ChooserKind::BibStyle => {
+                    if let Some(style) = langbar::BIB_STYLES.get(index) {
+                        bar_dialogs::insert(state, &langbar::Snippet::BibStyle((*style).into()));
+                    }
                 }
                 ChooserKind::ExportFormat => {
                     let Some(format) = EXPORT_FORMATS.get(index).copied() else {
@@ -8261,6 +8284,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         };
                     }
                     close_flag!(print_open);
+                    close_opt!(bar_dialog);
                     close_flag!(page_setup_open);
                     close_opt!(confirm_close);
                     close_flag!(sort_dialog);
@@ -8531,6 +8555,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             };
             insert_wikilink(state, &path);
         }
+        Msg::Bar(message) => return bar_dialogs::update(state, message),
         Msg::ExportFormatPicked(format, path) => {
             let Some(path) = path else {
                 state.status = "Esportazione annullata".to_string();
@@ -14628,6 +14653,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if let Some(tab) = state.tab_context {
         root = root.push(tab_context_overlay(state, tab));
     }
+    if state.bar_dialog.is_some() {
+        root = root.push(bar_dialogs::overlay(state));
+    }
     if state.page_setup_open {
         root = root.push(page_setup_overlay(state));
     }
@@ -19550,6 +19578,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
             state.edit_with(|text, sel| Some(textops::insert(text, sel, &now, None)));
         }
+        Action::Bar(command) => return bar_dialogs::run(state, command),
         Action::Wrap(before, after) => {
             state.edit_with(|text, sel| Some(textops::wrap(text, sel, before, after)));
         }
@@ -26830,6 +26859,19 @@ fn dispatch_shortcut(
     if pressed.key == "f11" && ((pressed.ctrl && !pressed.shift) || (pressed.ctrl && pressed.shift))
     {
         return Some(run_action(state, Action::ToggleFocusMode));
+    }
+    // Ctrl+Shift+K: link con la barra Markdown (come upstream), altrimenti
+    // «Elimina riga».
+    if pressed.ctrl
+        && pressed.shift
+        && !pressed.alt
+        && pressed.key == "k"
+        && state.settings.lang_toolbar()
+        && state
+            .active_editor()
+            .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Markdown)
+    {
+        return Some(run_action(state, Action::Bar(langbar::BarCmd::AskLink)));
     }
     let menus = state.menus();
     let action = menu::action_for(&menus, &pressed)?;

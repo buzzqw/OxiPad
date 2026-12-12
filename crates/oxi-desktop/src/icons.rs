@@ -396,6 +396,10 @@ const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/icons/lucide/settings.svg"),
     ),
     (
+        "sigma",
+        include_bytes!("../../../assets/icons/lucide/sigma.svg"),
+    ),
+    (
         "sliders",
         include_bytes!("../../../assets/icons/lucide/sliders.svg"),
     ),

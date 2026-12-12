@@ -86,6 +86,8 @@ pub enum Action {
     WrapEnvironment,
     InsertLineBreak,
     Wrap(&'static str, &'static str),
+    /// Pulsante delle barre LaTeX/Markdown.
+    Bar(crate::langbar::BarCmd),
     /// `_insert` di NotePadPQ: sostituisce la selezione, cursore in fondo.
     Insert(&'static str),
     /// Come `Insert`, con il cursore all'offset indicato dentro il testo.
@@ -556,6 +558,7 @@ impl Action {
                 | Self::SmartIndent
                 | Self::FormatDocument
                 | Self::Wrap(..)
+                | Self::Bar(..)
                 | Self::Insert(_)
                 | Self::InsertCaret(..)
                 | Self::Env(..)
@@ -2542,7 +2545,10 @@ fn latex_menu(ctx: &Context) -> Vec<Entry> {
         Entry::Sep,
         item("Inserisci immagine…", Action::InsertImage, ""),
         item("Anteprima formula", Action::MathPreview, ""),
-        caret("Tabella rapida…", TABLE, TABLE_CARET),
+        action_item(
+            "Tabella rapida…",
+            Action::Bar(crate::langbar::BarCmd::TableRapid),
+        ),
         sub(
             "Avvolgi selezione",
             [
@@ -3252,10 +3258,10 @@ fn help_menu() -> Vec<Entry> {
 /// Voce che racchiude la selezione tra `before` e `after` (barra LaTeX/
 /// Markdown e relativi menu a tendina).
 #[must_use]
-pub fn wrap_item(label: &str, before: &'static str, after: &'static str) -> Entry {
+pub fn action_item(label: &str, action: Action) -> Entry {
     Entry::Item {
         label: label.to_string(),
-        action: Action::Wrap(before, after),
+        action,
         shortcut: "".into(),
         check: None,
         enabled: true,

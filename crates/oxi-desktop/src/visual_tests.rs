@@ -208,3 +208,168 @@ fn menu_icons_match_notepadpq() {
         wrong.join("\n")
     );
 }
+
+// ── Barre LaTeX e Markdown (G-05, G-06) ──────────────────────────────────
+
+use crate::bar_dialogs::{BarDialog, BarMsg, Field, Pick};
+use crate::langbar::{BarCmd, Snippet, TableOp};
+use crate::toolbars::{self, BarState, Face, Tool};
+
+fn faces(mode: HighlightMode) -> Vec<String> {
+    toolbars::tools(mode, &BarState::default())
+        .into_iter()
+        .map(|tool| match tool {
+            Tool::Sep => "|".to_string(),
+            Tool::Button { face, .. } | Tool::Split { face, .. } => match face {
+                Face::Icon(name) => name.to_string(),
+                Face::Text(label) => format!("\"{label}\""),
+            },
+        })
+        .collect()
+}
+
+/// Ordine, gruppi e icone di `_add_md_actions` / `_add_latex_actions`.
+#[test]
+fn language_bars_have_the_buttons_of_notepadpq() {
+    assert_eq!(
+        faces(HighlightMode::Markdown).join(" "),
+        "heading-1 heading-2 heading-3 | bold italic underline strikethrough | \
+         quote code code-2 | list list-ordered list-checks separator-horizontal | \
+         table-2 link image | list-tree git-branch link external-link | \
+         align-left align-center align-right | table-2 | file-pdf file-code | \
+         eye list-tree type"
+    );
+    assert_eq!(
+        faces(HighlightMode::Latex).join(" "),
+        "\"sezione\" \"normalsize\" | bold italic strikethrough | sigma | \
+         image table table-2 | \"Ambiente\" | bookmark link type \"Cite / Bib\" | \
+         play fast-forward square | eye list-tree type"
+    );
+    for mode in [HighlightMode::Markdown, HighlightMode::Latex] {
+        for face in faces(mode) {
+            if face != "|" && !face.starts_with('"') {
+                assert!(crate::icons::handle(&face).is_some(), "manca {face}");
+            }
+        }
+    }
+}
+
+fn bar(state: &mut State, command: BarCmd) {
+    let _ = update(state, Msg::Activate(Action::Bar(command)));
+}
+
+fn send(state: &mut State, message: BarMsg) {
+    let _ = update(state, Msg::Bar(message));
+}
+
+fn document(state: &State) -> String {
+    state.active_editor().unwrap().text().to_string()
+}
+
+fn replace_all(state: &mut State, content: &str, caret: usize) {
+    state.edit_with(|text, _| {
+        Some(textops::Edit {
+            start: 0,
+            end: text.len(),
+            text: content.to_string(),
+            selection: (caret, caret),
+        })
+    });
+}
+
+#[test]
+fn latex_bar_dialogs_write_into_the_document() {
+    isolate_network();
+    let env = Env::new("vista-barra-tex");
+    let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
+    let head = "\\documentclass{a}\n\\begin{document}\n";
+    replace_all(&mut state, head, head.len());
+
+    bar(&mut state, BarCmd::Do(Snippet::Section(3)));
+    assert!(document(&state).ends_with("\\subsection{}"));
+    assert_eq!(state.bar_section, 3, "il pulsante non ricorda la sezione");
+
+    replace_all(&mut state, head, head.len());
+    bar(&mut state, BarCmd::AskLabel);
+    let _ = update(&mut state, Msg::PromptInput("eq:x".into()));
+    let _ = update(&mut state, Msg::PromptSubmit);
+    assert!(document(&state).ends_with("\\label{eq:x}"));
+
+    replace_all(&mut state, head, head.len());
+    bar(&mut state, BarCmd::AskLatexImage);
+    send(&mut state, BarMsg::Text(Field::File, "a.png".into()));
+    assert!(visible(&state, "Inserisci immagine").is_some());
+    assert!(visible(&state, "OK").is_some(), "OK fuori dalla finestra");
+    send(&mut state, BarMsg::Submit);
+    assert!(state.bar_dialog.is_none());
+    let text = document(&state);
+    assert!(
+        text.contains("\\usepackage{graphicx}\n\\begin{document}"),
+        "{text}"
+    );
+    assert!(text.contains("\\includegraphics[width=0.8\\linewidth]{a.png}"));
+
+    replace_all(&mut state, "", 0);
+    bar(&mut state, BarCmd::TableRapid);
+    send(&mut state, BarMsg::Pick(Pick::Columns, 3));
+    assert!(visible(&state, "Tabella rapida").is_some());
+    assert!(visible(&state, "OK").is_some(), "OK fuori dalla finestra");
+    send(&mut state, BarMsg::Submit);
+    assert!(document(&state).contains("Col 1 & Col 2 & Col 3 \\\\"));
+
+    let at = document(&state).find("Col 1").unwrap();
+    let table = document(&state);
+    replace_all(&mut state, &table, at);
+    bar(&mut state, BarCmd::Table(TableOp::ColumnRight));
+    assert!(
+        document(&state).contains("{|c|cc|c|}"),
+        "{}",
+        document(&state)
+    );
+
+    bar(&mut state, BarCmd::AskLatexImage);
+    ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);
+    assert!(state.bar_dialog.is_none(), "Esc non chiude il dialogo");
+}
+
+#[test]
+fn markdown_bar_dialogs_write_into_the_document() {
+    isolate_network();
+    let env = Env::new("vista-barra-md");
+    let (mut state, _) = fresh(&env, 1, Doc::Md);
+    replace_all(&mut state, "", 0);
+
+    // Ctrl+Shift+K apre il link sui documenti Markdown con la barra accesa.
+    if !state.settings.lang_toolbar() {
+        state.settings.toggle_lang_toolbar();
+    }
+    let key = keyboard::Key::Character("k".into());
+    let _ = update(
+        &mut state,
+        Msg::Key(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyK),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::CTRL | keyboard::Modifiers::SHIFT,
+            text: None,
+            repeat: false,
+        }),
+    );
+    assert!(matches!(state.bar_dialog, Some(BarDialog::Link { .. })));
+    send(&mut state, BarMsg::Text(Field::Url, "https://a.it".into()));
+    send(&mut state, BarMsg::Submit);
+    assert_eq!(document(&state), "[link](https://a.it)");
+
+    replace_all(&mut state, "", 0);
+    bar(&mut state, BarCmd::TableGrid);
+    send(&mut state, BarMsg::GridHover(2, 2));
+    assert!(visible(&state, "2 colonne × 2 righe").is_some());
+    send(&mut state, BarMsg::GridPick(2, 2));
+    assert!(document(&state).starts_with("| Col 1 | Col 2 |\n| ----- |"));
+
+    bar(&mut state, BarCmd::MermaidValidate);
+    assert!(visible(&state, "Validazione completata: 0 blocchi Mermaid validi.").is_some());
+    send(&mut state, BarMsg::Cancel);
+    assert!(state.bar_dialog.is_none());
+}

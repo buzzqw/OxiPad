@@ -20,9 +20,13 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | X-5 testo falso del plugin Git | ✅ | testo corretto; commit/push restano in P-08 |
 | 2026-12-12 | G-01 icone | ✅ | SVG lucide colorati dal tema, una sola funzione `Action → icona` (`icons.rs`); verificato a video |
 | 2026-12-12 | G-02 menu | 🟡 | Etichette, ordine, separatori e sottomenu di NotePadPQ; extra di OxiPad in coda a ogni menu; «Compila/Esegui»; Ctrl+F = Ricerca rapida. Test `menu_icons_match_notepadpq`: restano solo le voci non ancora realizzate (elenco `NOT_YET`) e i plugin |
+| 2026-12-12 | G-05 barra LaTeX | ✅ | Pulsanti, ordine, icone e comportamento di upstream (`toolbars.rs`, `langbar.rs`, `bar_dialogs.rs`): sezione/dimensione con valore corrente, ambienti, label/ref/cite/bibliography con richiesta, dialogo immagine (+`graphicx`), «Tabella rapida» completa, righe/colonne ±, Compila/Esegui/Interrompi. Codice di tabella e immagine confrontato con i dialoghi veri (`tools/npq_dialog_oracle.py`, 15 casi) |
+| 2026-12-12 | G-06 barra Markdown | 🟡 | Tutti i pulsanti con le icone e il comportamento di upstream (titoli, liste, link Ctrl+Shift+K, immagine, griglia tabella, Mermaid + validazione, TOC, wikilink, backlink, allineamenti, export). **Aperto**: «Esporta come PDF» stampa il sorgente, non il Markdown impaginato (upstream sì) |
 | 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test: `oxi-desktop` 187 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+Test: `oxi-desktop` 204 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+
+Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 
 Scelte prese strada facendo (dimmi se non ti vanno): le scorciatoie personalizzate salvate sono indicizzate per etichetta, quindi quelle assegnate alle voci rinominate vanno rifatte; «Aiuto contestuale» ora risulta mancante (prima era fatta coincidere con l'hover LSP); «Lista degli include» resta senza scorciatoia perché Ctrl+Shift+I è «Aumenta indentazione» (DEC-4).
 
@@ -39,11 +43,11 @@ Scelte prese strada facendo (dimmi se non ti vanno): le scorciatoie personalizza
 |---|---|
 | Voci confrontate | 540 |
 | Mancanti | 23 |
-| Presenti ma parziali | 41 |
+| Presenti ma parziali | 40 |
 | Presenti ma coperte o sostanzialmente rotte | 1 |
 | Allineate e verificate | 0 |
 | Non applicabili o fuori ambito | 8 |
-| **Collegate ma non verificate da me nel comportamento** | 467 |
+| **Collegate ma non verificate da me nel comportamento** | 468 |
 
 L'ultima riga è importante: «la voce esiste» non significa «fa la stessa cosa». I conteggi esatti per menu sono nelle intestazioni dell'appendice.
 
@@ -698,7 +702,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | ↳ Web Search |  | MANCA | — | vedi voce superiore |
 | ↳ Impostazioni Ricerca Web… |  | MANCA | — | vedi voce superiore |
 
-### Menu LaTeX — 218 voci (MANCA 1, NV 213, OK 1, PARZ 3)
+### Menu LaTeX — 218 voci (MANCA 1, NV 214, OK 1, PARZ 2)
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
@@ -712,7 +716,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | \maketitle |  | NV | — |  |
 | \tableofcontents |  | NV | — |  |
 | Inserisci immagine… |  | PARZ | — | solo scelta file + figure fissa: mancano larghezza, didascalia, etichetta e `\usepackage{graphicx}`: D-12 |
-| Tabella rapida… |  | PARZ | — | inserisce uno scheletro fisso, non la griglia righe×colonne: G-05 |
+| Tabella rapida… |  | NV | — | menu LaTeX e barra aprono lo stesso dialogo completo, come upstream |
 | Avvolgi selezione |  | NV | — |  |
 | ↳ itemize |  | NV | — |  |
 | ↳ enumerate |  | NV | — |  |

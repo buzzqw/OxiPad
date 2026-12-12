@@ -561,6 +561,9 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
                 assert!(editor.add_cursor_below());
             }
         }
+        Action::Bar(crate::langbar::BarCmd::AskMarkdownImage) => {
+            OPEN_REPLY.with(|reply| *reply.borrow_mut() = vec![env.file("img.png")]);
+        }
         Action::Markup(_) => {
             set_text(state, "ciao");
             select_all(state);
@@ -591,9 +594,13 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             select(state, 0, 0);
         }
         Action::MarkdownBacklinks => {
-            let _ = fs::write(env.file("link.md"), "Vedi [[doc]]\n");
+            let stem = active_path(state)
+                .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+                .unwrap_or_default();
+            let link = format!("Vedi [[{stem}]]\n");
+            let _ = fs::write(env.file("link.md"), &link);
             let _ = fs::write(env.file("falso.md"), "Vedi [[documento]]\n");
-            let _ = fs::write(env.file("altro.markdown"), "Vedi [[doc#sezione]]\n");
+            let _ = fs::write(env.file("altro.markdown"), link.replace("]]", "#sezione]]"));
         }
         Action::RemoveMarkers => {
             state.find_matches = vec![(0, 3)];
@@ -1804,6 +1811,12 @@ fn check(
                 menu::Markup::Italic => "\\textit{ciao}",
                 menu::Markup::Strike => "\\sout{ciao}",
             };
+            let expected = match (before.mode, style) {
+                (HighlightMode::Markdown, menu::Markup::Bold) => "**ciao**",
+                (HighlightMode::Markdown, menu::Markup::Italic) => "*ciao*",
+                (HighlightMode::Markdown, menu::Markup::Strike) => "~~ciao~~",
+                _ => expected,
+            };
             ensure!(text(state) == expected, "ottenuto {:?}", text(state));
             ensure!(undo_once(state) == "ciao", "non annullabile in un passo");
         }
@@ -2443,6 +2456,20 @@ fn check(
                 !state.settings.toolbar_items().is_empty(),
                 "barra svuotata per errore"
             );
+        }
+        // Il testo esatto è provato in `langbar`; qui ogni pulsante deve
+        // fare qualcosa: modificare, chiedere o spiegare perché no.
+        Action::Bar(command) => {
+            use crate::langbar::BarCmd;
+            let acted = match command {
+                BarCmd::Do(_) => now != before.text,
+                BarCmd::Table(_) => state.status.contains("tabella") || now != before.text,
+                BarCmd::ExportHtml | BarCmd::ExportPdf => !state.status.is_empty(),
+                _ => {
+                    state.prompt.is_some() || state.chooser.is_some() || state.bar_dialog.is_some()
+                }
+            };
+            ensure!(acted, "nessun effetto: {}", state.status);
         }
         Action::QuickSearch => {
             ensure!(state.settings.quick_search(), "barra non mostrata");
@@ -4185,7 +4212,10 @@ fn every_toolbar_button_works() {
         if !state.settings.lang_toolbar() {
             state.settings.toggle_lang_toolbar();
         }
-        let tools = toolbars::tools(state.active_editor().unwrap().highlight_mode());
+        let tools = toolbars::tools(
+            state.active_editor().unwrap().highlight_mode(),
+            &toolbars::BarState::default(),
+        );
         assert!(!tools.is_empty(), "{doc:?}: barra assente");
         assert!(
             toolbars::lang_toolbar_view(&state).is_some(),
@@ -4194,11 +4224,11 @@ fn every_toolbar_button_works() {
         let mut actions: Vec<(String, Action)> = Vec::new();
         for (index, tool) in tools.into_iter().enumerate() {
             match tool {
-                toolbars::Tool::Button { label, action, .. } => {
-                    actions.push((label.to_string(), action))
+                toolbars::Tool::Button { tip, action, .. } => {
+                    actions.push((tip.to_string(), action))
                 }
                 toolbars::Tool::Split {
-                    label,
+                    tip: label,
                     action,
                     items,
                     ..

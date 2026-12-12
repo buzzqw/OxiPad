@@ -9,7 +9,8 @@ use iced::widget::{mouse_area, row, text_input, tooltip};
 
 use super::*;
 use crate::icons;
-use crate::menu::wrap_item;
+use crate::langbar::{self, BarCmd, Snippet, TableOp};
+use crate::menu::{Markup, action_item};
 
 /// Altezza della barra principale e di quella LaTeX/Markdown.
 pub(crate) const TOOLBAR_H: f32 = 34.0;
@@ -232,13 +233,14 @@ pub(crate) fn default_toolbar_items() -> Vec<String> {
 /// Elemento della barra LaTeX/Markdown.
 pub(crate) enum Tool {
     Button {
-        label: &'static str,
+        face: Face,
         tip: &'static str,
         action: Action,
+        checked: bool,
     },
     /// Azione principale + freccia che apre `items`.
     Split {
-        label: &'static str,
+        face: Face,
         tip: &'static str,
         action: Action,
         items: Vec<Entry>,
@@ -246,258 +248,266 @@ pub(crate) enum Tool {
     Sep,
 }
 
-fn button(label: &'static str, tip: &'static str, action: Action) -> Tool {
-    Tool::Button { label, tip, action }
+/// Faccia di un pulsante: icona lucide (le stesse di NotePadPQ) o testo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Face {
+    Icon(&'static str),
+    Text(String),
 }
 
-fn wrap(label: &'static str, tip: &'static str, before: &'static str, after: &'static str) -> Tool {
-    button(label, tip, Action::Wrap(before, after))
+/// Scelte correnti mostrate dai pulsanti split.
+pub(crate) struct BarState {
+    pub section: usize,
+    pub size: usize,
+    pub env: String,
+    pub outline: bool,
 }
 
-/// Strumenti per il linguaggio del documento; vuoto se non serve una barra.
-pub(crate) fn tools(mode: HighlightMode) -> Vec<Tool> {
-    match mode {
-        HighlightMode::Latex => latex_tools(),
-        HighlightMode::Markdown => markdown_tools(),
-        _ => Vec::new(),
+impl Default for BarState {
+    fn default() -> Self {
+        Self {
+            section: langbar::DEFAULT_SECTION,
+            size: langbar::DEFAULT_SIZE,
+            env: "center".to_string(),
+            outline: false,
+        }
     }
 }
 
-fn markdown_tools() -> Vec<Tool> {
+fn button(icon: &'static str, tip: &'static str, action: Action) -> Tool {
+    Tool::Button {
+        face: Face::Icon(icon),
+        tip,
+        action,
+        checked: false,
+    }
+}
+
+/// Pulsante con l'icona già assegnata all'azione.
+fn shared(tip: &'static str, action: Action) -> Tool {
+    let icon = icons::for_action(&action).unwrap_or("puzzle");
+    button(icon, tip, action)
+}
+
+fn bar(icon: &'static str, tip: &'static str, command: BarCmd) -> Tool {
+    button(icon, tip, Action::Bar(command))
+}
+
+fn insert(icon: &'static str, tip: &'static str, snippet: Snippet) -> Tool {
+    bar(icon, tip, BarCmd::Do(snippet))
+}
+
+fn item(label: &str, command: BarCmd) -> Entry {
+    action_item(label, Action::Bar(command))
+}
+
+fn choice(label: &str, snippet: Snippet) -> Entry {
+    item(label, BarCmd::Do(snippet))
+}
+
+/// Menu «Tabella»: inserimento e modifica di righe e colonne.
+fn table_menu(first: &str, command: BarCmd) -> Vec<Entry> {
+    let op = |label: &str, op| item(label, BarCmd::Table(op));
     vec![
-        wrap("H1", "Titolo 1", "# ", ""),
-        wrap("H2", "Titolo 2", "## ", ""),
-        wrap("H3", "Titolo 3", "### ", ""),
-        Tool::Sep,
-        wrap("B", "Grassetto  **…**", "**", "**"),
-        wrap("I", "Corsivo  *…*", "*", "*"),
-        wrap("U", "Sottolineato  <u>…</u>", "<u>", "</u>"),
-        wrap("S", "Barrato  ~~…~~", "~~", "~~"),
-        Tool::Sep,
-        wrap(">", "Citazione", "> ", ""),
-        wrap("`", "Codice in linea", "`", "`"),
-        wrap("```", "Blocco di codice", "```\n", "\n```"),
-        Tool::Sep,
-        wrap("•", "Elenco puntato", "- ", ""),
-        wrap("1.", "Elenco numerato", "1. ", ""),
-        wrap("☐", "Elenco di attività", "- [ ] ", ""),
-        wrap("—", "Linea orizzontale", "\n---\n", ""),
-        Tool::Sep,
-        Tool::Split {
-            label: "Tabella",
-            tip: "Inserisci tabella",
-            action: Action::Wrap("| Colonna | Colonna |\n| --- | --- |\n| ", " |  |"),
-            items: vec![
-                wrap_item(
-                    "Tabella 2 × 2",
-                    "| Colonna | Colonna |\n| --- | --- |\n| ",
-                    " |  |",
-                ),
-                wrap_item(
-                    "Tabella 3 × 3",
-                    "| Colonna | Colonna | Colonna |\n| --- | --- | --- |\n| ",
-                    " |  |  |\n|  |  |  |",
-                ),
-                wrap_item(
-                    "Tabella 4 × 3",
-                    "| Colonna | Colonna | Colonna | Colonna |\n| --- | --- | --- | --- |\n| ",
-                    " |  |  |  |\n|  |  |  |  |",
-                ),
-            ],
-        },
-        wrap("Link", "Link  [testo](url)", "[", "](https://)"),
-        wrap("Img", "Immagine  ![alt](url)", "![", "]()"),
-        Tool::Sep,
-        wrap(
-            "⇤",
-            "Allinea a sinistra",
-            "<div align=\"left\">\n\n",
-            "\n\n</div>",
-        ),
-        wrap("⇹", "Centra", "<div align=\"center\">\n\n", "\n\n</div>"),
-        wrap(
-            "⇥",
-            "Allinea a destra",
-            "<div align=\"right\">\n\n",
-            "\n\n</div>",
-        ),
-        Tool::Sep,
-        button("Anteprima", "Anteprima Markdown (F12)", Action::Preview),
-        button("Parole", "Conteggio parole", Action::WordCount),
+        item(first, command),
+        Entry::Sep,
+        op("Riga sopra", TableOp::RowAbove),
+        op("Riga sotto", TableOp::RowBelow),
+        op("Colonna sinistra", TableOp::ColumnLeft),
+        op("Colonna destra", TableOp::ColumnRight),
+        Entry::Sep,
+        op("Elimina riga", TableOp::DeleteRow),
+        op("Elimina colonna", TableOp::DeleteColumn),
     ]
 }
 
-fn latex_tools() -> Vec<Tool> {
-    let section = |label: &str, cmd: &'static str| wrap_item(label, cmd, "}");
-    let size = |label: &str, cmd: &'static str| wrap_item(label, cmd, "}");
-    let env =
-        |label: &str, before: &'static str, after: &'static str| wrap_item(label, before, after);
+/// Coda comune: anteprima, struttura, conteggio parole.
+fn tail(state: &BarState) -> [Tool; 4] {
+    [
+        Tool::Sep,
+        shared("Mostra/Nascondi anteprima (F12)", Action::Preview),
+        Tool::Button {
+            face: Face::Icon("list-tree"),
+            tip: "Struttura",
+            action: Action::LeftPanel(1),
+            checked: state.outline,
+        },
+        shared("Conteggio parole", Action::WordCount),
+    ]
+}
+
+/// Strumenti per il linguaggio del documento; vuoto se non serve una barra.
+pub(crate) fn tools(mode: HighlightMode, state: &BarState) -> Vec<Tool> {
+    let mut tools = match mode {
+        HighlightMode::Latex => latex_tools(state),
+        HighlightMode::Markdown => markdown_tools(),
+        _ => return Vec::new(),
+    };
+    tools.extend(tail(state));
+    tools
+}
+
+fn markdown_tools() -> Vec<Tool> {
+    let markup = |tip, style| shared(tip, Action::Markup(style));
+    let mut mermaid: Vec<Entry> = langbar::MERMAID
+        .iter()
+        .enumerate()
+        .map(|(index, (label, _))| choice(label, Snippet::Mermaid(index)))
+        .collect();
+    mermaid.push(Entry::Sep);
+    mermaid.push(item("Valida diagrammi Mermaid", BarCmd::MermaidValidate));
+    vec![
+        insert("heading-1", "Titolo 1", Snippet::Heading(1)),
+        insert("heading-2", "Titolo 2", Snippet::Heading(2)),
+        insert("heading-3", "Titolo 3", Snippet::Heading(3)),
+        Tool::Sep,
+        markup("Grassetto (Ctrl+B)", Markup::Bold),
+        markup("Corsivo (Ctrl+I)", Markup::Italic),
+        insert("underline", "Sottolineato", Snippet::Underline),
+        markup("Barrato (Ctrl+Shift+X)", Markup::Strike),
+        Tool::Sep,
+        insert("quote", "Citazione", Snippet::Quote),
+        insert("code", "Codice inline", Snippet::Code),
+        insert("code-2", "Blocco di codice", Snippet::CodeBlock),
+        Tool::Sep,
+        insert("list", "Lista puntata", Snippet::BulletList),
+        insert("list-ordered", "Lista numerata", Snippet::OrderedList),
+        insert("list-checks", "Lista attività", Snippet::TaskList),
+        insert("separator-horizontal", "Linea orizzontale", Snippet::Rule),
+        Tool::Sep,
+        Tool::Split {
+            face: Face::Icon("table-2"),
+            tip: "Tabella",
+            action: Action::Bar(BarCmd::TableGrid),
+            items: table_menu("Inserisci tabella…", BarCmd::TableGrid),
+        },
+        bar("link", "Link  Ctrl+Shift+K", BarCmd::AskLink),
+        bar("image", "Immagine", BarCmd::AskMarkdownImage),
+        Tool::Sep,
+        button(
+            "list-tree",
+            "Inserisci/aggiorna indice Markdown",
+            Action::MarkdownToc,
+        ),
+        Tool::Split {
+            face: Face::Icon("git-branch"),
+            tip: "Inserisci diagramma Mermaid",
+            action: Action::Bar(BarCmd::Do(Snippet::Mermaid(0))),
+            items: mermaid,
+        },
+        button("link", "Inserisci wikilink", Action::MarkdownWikilink),
+        shared("Mostra backlink Markdown", Action::MarkdownBacklinks),
+        Tool::Sep,
+        insert("align-left", "Allinea a sinistra", Snippet::Align("left")),
+        insert("align-center", "Centra", Snippet::Align("center")),
+        insert("align-right", "Allinea a destra", Snippet::Align("right")),
+        Tool::Sep,
+        shared("Allinea tabella (Alt+T)", Action::AlignTable),
+        Tool::Sep,
+        bar("file-pdf", "Esporta come PDF", BarCmd::ExportPdf),
+        bar("file-code", "Esporta come HTML", BarCmd::ExportHtml),
+    ]
+}
+
+fn latex_tools(state: &BarState) -> Vec<Tool> {
+    let sections = langbar::SECTIONS
+        .iter()
+        .enumerate()
+        .map(|(index, (label, _))| choice(label, Snippet::Section(index)))
+        .collect();
+    let sizes = langbar::FONT_SIZES
+        .iter()
+        .enumerate()
+        .map(|(index, (label, _))| choice(label, Snippet::FontSize(index)))
+        .collect();
+    let env = |label: &str, name: &str| choice(label, Snippet::Env(name.to_string()));
+    let markup = |tip, style| shared(tip, Action::Markup(style));
     vec![
         Tool::Split {
-            label: "Sezione",
-            tip: "Struttura: \\section{}",
-            action: Action::Wrap("\\section{", "}"),
+            face: Face::Text(langbar::SECTIONS[state.section].0.to_string()),
+            tip: "Struttura sezione",
+            action: Action::Bar(BarCmd::Do(Snippet::Section(state.section))),
+            items: sections,
+        },
+        Tool::Split {
+            face: Face::Text(langbar::FONT_SIZES[state.size].0.to_string()),
+            tip: "Dimensione testo",
+            action: Action::Bar(BarCmd::Do(Snippet::FontSize(state.size))),
+            items: sizes,
+        },
+        Tool::Sep,
+        markup("Grassetto (Ctrl+B)", Markup::Bold),
+        markup("Corsivo (Ctrl+I)", Markup::Italic),
+        markup("Barrato (Ctrl+Shift+X)", Markup::Strike),
+        Tool::Sep,
+        Tool::Split {
+            face: Face::Icon("sigma"),
+            tip: "Matematica inline  $…$",
+            action: Action::Bar(BarCmd::Do(Snippet::InlineMath)),
             items: vec![
-                section("\\part", "\\part{"),
-                section("\\chapter", "\\chapter{"),
-                section("\\section", "\\section{"),
-                section("\\subsection", "\\subsection{"),
-                section("\\subsubsection", "\\subsubsection{"),
-                section("\\paragraph", "\\paragraph{"),
-                section("\\subparagraph", "\\subparagraph{"),
+                choice("$…$  (inline)", Snippet::InlineMath),
+                choice("\\[…\\]  (blocco)", Snippet::DisplayMath),
                 Entry::Sep,
-                section("\\part*", "\\part*{"),
-                section("\\chapter*", "\\chapter*{"),
-                section("\\section*", "\\section*{"),
-                section("\\subsection*", "\\subsection*{"),
-                section("\\subsubsection*", "\\subsubsection*{"),
-                section("\\paragraph*", "\\paragraph*{"),
-                section("\\subparagraph*", "\\subparagraph*{"),
-            ],
-        },
-        Tool::Split {
-            label: "Dimensione",
-            tip: "Dimensione del testo: {\\large …}",
-            action: Action::Wrap("{\\large ", "}"),
-            items: vec![
-                size("tiny", "{\\tiny "),
-                size("scriptsize", "{\\scriptsize "),
-                size("footnotesize", "{\\footnotesize "),
-                size("small", "{\\small "),
-                size("normalsize", "{\\normalsize "),
-                size("large", "{\\large "),
-                size("Large", "{\\Large "),
-                size("LARGE", "{\\LARGE "),
-                size("huge", "{\\huge "),
-                size("Huge", "{\\Huge "),
+                env("\\begin{equation}", "equation"),
+                env("\\begin{align}", "align"),
+                env("\\begin{gather}", "gather"),
             ],
         },
         Tool::Sep,
-        wrap("B", "Grassetto  \\textbf{}", "\\textbf{", "}"),
-        wrap("I", "Corsivo  \\textit{}", "\\textit{", "}"),
-        wrap("U", "Sottolineato  \\underline{}", "\\underline{", "}"),
-        Tool::Sep,
+        bar("image", "Inserisci immagine", BarCmd::AskLatexImage),
         Tool::Split {
-            label: "$x$",
-            tip: "Matematica in linea  $…$",
-            action: Action::Wrap("$", "$"),
-            items: vec![
-                wrap_item("$…$  (in linea)", "$", "$"),
-                wrap_item("\\[…\\]  (blocco)", "\\[\n  ", "\n\\]"),
-                env(
-                    "\\begin{equation}",
-                    "\\begin{equation}\n  ",
-                    "\n\\end{equation}",
-                ),
-                env("\\begin{align}", "\\begin{align}\n  ", "\n\\end{align}"),
-                env("\\begin{gather}", "\\begin{gather}\n  ", "\n\\end{gather}"),
-            ],
+            face: Face::Icon("table"),
+            tip: "Tabella",
+            action: Action::Bar(BarCmd::TableRapid),
+            items: table_menu("Tabella rapida…", BarCmd::TableRapid),
         },
-        Tool::Sep,
-        wrap(
-            "Img",
-            "Inserisci immagine (figure)",
-            "\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=\\linewidth]{",
-            "}\n  \\caption{}\n  \\label{fig:}\n\\end{figure}",
-        ),
-        Tool::Split {
-            label: "Tabella",
-            tip: "Inserisci tabella",
-            action: Action::Wrap(
-                "\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{ll}\n    ",
-                " & \\\\\n  \\end{tabular}\n  \\caption{}\n  \\label{tab:}\n\\end{table}",
-            ),
-            items: vec![
-                env(
-                    "table + tabular",
-                    "\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{ll}\n    ",
-                    " & \\\\\n  \\end{tabular}\n  \\caption{}\n  \\label{tab:}\n\\end{table}",
-                ),
-                env(
-                    "tabular",
-                    "\\begin{tabular}{ll}\n  ",
-                    " & \\\\\n\\end{tabular}",
-                ),
-                env(
-                    "tabularx",
-                    "\\begin{tabularx}{\\linewidth}{lX}\n  ",
-                    " & \\\\\n\\end{tabularx}",
-                ),
-                env(
-                    "longtable",
-                    "\\begin{longtable}{ll}\n  ",
-                    " & \\\\\n\\end{longtable}",
-                ),
-            ],
-        },
+        shared("Allinea tabella (Alt+T)", Action::AlignTable),
         Tool::Sep,
         Tool::Split {
-            label: "Ambiente",
-            tip: "Avvolgi in ambiente (center)",
-            action: Action::Wrap("\\begin{center}\n", "\n\\end{center}"),
+            face: Face::Text("Ambiente".to_string()),
+            tip: "Avvolgi in ambiente",
+            action: Action::Bar(BarCmd::Do(Snippet::Env(state.env.clone()))),
             items: vec![
-                env("center  (↔)", "\\begin{center}\n", "\n\\end{center}"),
-                env(
-                    "flushleft  (←)",
-                    "\\begin{flushleft}\n",
-                    "\n\\end{flushleft}",
-                ),
-                env(
-                    "flushright  (→)",
-                    "\\begin{flushright}\n",
-                    "\n\\end{flushright}",
-                ),
+                env("center  (↔)", "center"),
+                env("flushleft  (←)", "flushleft"),
+                env("flushright  (→)", "flushright"),
                 Entry::Sep,
-                env("figure", "\\begin{figure}[htbp]\n", "\n\\end{figure}"),
-                env("table", "\\begin{table}[htbp]\n", "\n\\end{table}"),
-                env(
-                    "minipage",
-                    "\\begin{minipage}{0.5\\linewidth}\n",
-                    "\n\\end{minipage}",
-                ),
-                env("multicols", "\\begin{multicols}{2}\n", "\n\\end{multicols}"),
+                env("figure", "figure"),
+                env("table", "table"),
+                env("minipage", "minipage"),
+                env("multicols", "multicols"),
                 Entry::Sep,
-                env("framed", "\\begin{framed}\n", "\n\\end{framed}"),
-                env("verbatim", "\\begin{verbatim}\n", "\n\\end{verbatim}"),
-                env("itemize", "\\begin{itemize}\n  \\item ", "\n\\end{itemize}"),
-                env(
-                    "enumerate",
-                    "\\begin{enumerate}\n  \\item ",
-                    "\n\\end{enumerate}",
-                ),
+                env("framed", "framed"),
+                env("verbatim", "verbatim"),
+                Entry::Sep,
+                item("Personalizzato…", BarCmd::AskEnv),
             ],
         },
         Tool::Sep,
-        wrap("\\label", "\\label{}", "\\label{", "}"),
-        wrap("\\ref", "\\ref{}", "\\ref{", "}"),
-        wrap(
-            "FN",
+        bar("bookmark", "\\label{}", BarCmd::AskLabel),
+        bar("link", "\\ref{}", BarCmd::AskRef),
+        insert(
+            "type",
             "Nota a piè di pagina  \\footnote{}",
-            "\\footnote{",
-            "}",
+            Snippet::Footnote,
         ),
         Tool::Split {
-            label: "Cite",
-            tip: "Citazione  \\cite{}",
-            action: Action::Wrap("\\cite{", "}"),
+            face: Face::Text("Cite / Bib".to_string()),
+            tip: "Cite / Bib",
+            action: Action::Bar(BarCmd::AskCite("\\cite")),
             items: vec![
-                wrap_item("\\cite{}", "\\cite{", "}"),
-                wrap_item("\\citet{}", "\\citet{", "}"),
-                wrap_item("\\citep{}", "\\citep{", "}"),
-                wrap_item("\\nocite{*}", "\\nocite{*}", ""),
-                Entry::Sep,
-                wrap_item("\\bibliography{}", "\\bibliography{", "}"),
-                wrap_item("\\bibliographystyle{}", "\\bibliographystyle{", "}"),
+                item("\\cite{}", BarCmd::AskCite("\\cite")),
+                item("\\citet{}", BarCmd::AskCite("\\citet")),
+                item("\\citep{}", BarCmd::AskCite("\\citep")),
+                choice("\\nocite{*}", Snippet::NociteAll),
+                item("\\bibliography{}", BarCmd::AskBibliography),
+                item("\\bibliographystyle{}", BarCmd::AskBibStyle),
             ],
         },
         Tool::Sep,
-        button("Compila", "Compila (F6)", Action::Build),
-        button("Anteprima", "Anteprima PDF (F12)", Action::Preview),
-        button(
-            "SyncTeX",
-            "Mostra la posizione nel PDF",
-            Action::SyncTexForward,
-        ),
+        shared("Compila (F6)", Action::Build),
+        shared("Esegui (F5)", Action::Run),
+        shared("Interrompi", Action::StopBuild),
     ]
 }
 
@@ -718,16 +728,27 @@ fn label_width(label: &str) -> f32 {
     (menu_view::text_width(label, 13.0) + 2.0 * PAD_X).ceil()
 }
 
-/// Faccia di un pulsante della barra LaTeX/Markdown: l'icona dell'azione
-/// (18 px come nella principale), altrimenti il testo. Restituisce anche la
-/// larghezza occupata, che serve ad ancorare il menu dei pulsanti split.
-fn tool_face<'a>(c: Chrome, label: &'static str, action: &Action) -> (Element<'a, Msg>, f32) {
-    match icons::for_action(action).and_then(|name| icons::view(name, 18.0, c.text)) {
-        Some(icon) => (icon, 18.0 + 2.0 * PAD_X),
-        None => (
-            text(label).size(13).color(c.text).into(),
-            label_width(label),
-        ),
+/// Disegna la faccia di un pulsante e ne restituisce la larghezza, che serve
+/// ad ancorare il menu dei pulsanti split.
+fn tool_face<'a>(c: Chrome, face: &Face) -> (Element<'a, Msg>, f32) {
+    let label = match face {
+        Face::Icon(name) => match icons::view(name, 18.0, c.text) {
+            Some(icon) => return (icon, 18.0 + 2.0 * PAD_X),
+            None => (*name).to_string(),
+        },
+        Face::Text(label) => label.clone(),
+    };
+    let width = label_width(&label);
+    (text(label).size(13).color(c.text).into(), width)
+}
+
+/// Scelte correnti dei pulsanti della barra.
+fn bar_state(state: &State) -> BarState {
+    BarState {
+        section: state.bar_section,
+        size: state.bar_size,
+        env: state.bar_env.clone(),
+        outline: state.panels.left_open && state.panels.left_tab == 1,
     }
 }
 
@@ -737,7 +758,7 @@ pub(crate) fn lang_toolbar_view(state: &State) -> Option<Element<'_, Msg>> {
         return None;
     }
     let mode = state.active_editor()?.highlight_mode();
-    let tools = tools(mode);
+    let tools = tools(mode, &bar_state(state));
     if tools.is_empty() {
         return None;
     }
@@ -749,58 +770,53 @@ pub(crate) fn lang_toolbar_view(state: &State) -> Option<Element<'_, Msg>> {
     let popup_y = lang_toolbar_top(state) + LANG_TOOLBAR_H;
     for (index, tool) in tools.into_iter().enumerate() {
         let id = 100 + 2 * index as u16;
-        match tool {
+        let (face, tip, action, checked, split) = match tool {
             Tool::Sep => {
                 bar = bar.push(separator(c, LANG_TOOLBAR_H));
                 x += SEP_W + 1.0;
+                continue;
             }
-            Tool::Button { label, tip, action } => {
-                let (face, face_width) = tool_face(c, label, &action);
-                bar = bar.push(flat(
-                    face,
-                    id,
-                    state.tool_hover == Some(id),
-                    dark,
-                    LANG_TOOLBAR_H,
-                    Msg::Activate(action),
-                    tip,
-                    c,
-                ));
-                x += face_width + 1.0;
-            }
+            Tool::Button {
+                face,
+                tip,
+                action,
+                checked,
+            } => (face, tip, action, checked, false),
             Tool::Split {
-                label, tip, action, ..
-            } => {
-                let (face, face_width) = tool_face(c, label, &action);
-                bar = bar.push(flat(
-                    face,
-                    id,
-                    state.tool_hover == Some(id),
-                    dark,
-                    LANG_TOOLBAR_H,
-                    Msg::Activate(action),
-                    tip,
-                    c,
-                ));
-                let arrow_x = x;
-                x += face_width + 1.0;
-                let arrow = text("▾").size(11).color(c.text_dim);
-                bar = bar.push(flat(
-                    arrow.into(),
-                    id + 1,
-                    state.tool_hover == Some(id + 1),
-                    dark,
-                    LANG_TOOLBAR_H,
-                    Msg::OpenPopup {
-                        tool: index,
-                        x: arrow_x,
-                        y: popup_y,
-                    },
-                    "",
-                    c,
-                ));
-                x += label_width("▾") + 1.0;
-            }
+                face, tip, action, ..
+            } => (face, tip, action, false, true),
+        };
+        let (face, face_width) = tool_face(c, &face);
+        bar = bar.push(flat(
+            face,
+            id,
+            checked || state.tool_hover == Some(id),
+            dark,
+            LANG_TOOLBAR_H,
+            Msg::Activate(action),
+            // Con un dialogo aperto il suggerimento gli finirebbe sopra.
+            if state.dialog_open() { "" } else { tip },
+            c,
+        ));
+        let arrow_x = x;
+        x += face_width + 1.0;
+        if split {
+            let arrow = text("▾").size(11).color(c.text_dim);
+            bar = bar.push(flat(
+                arrow.into(),
+                id + 1,
+                state.tool_hover == Some(id + 1),
+                dark,
+                LANG_TOOLBAR_H,
+                Msg::OpenPopup {
+                    tool: index,
+                    x: arrow_x,
+                    y: popup_y,
+                },
+                "",
+                c,
+            ));
+            x += label_width("▾") + 1.0;
         }
     }
     Some(bar_container(bar.into(), c, LANG_TOOLBAR_H))
@@ -818,7 +834,7 @@ pub(crate) fn lang_toolbar_top(state: &State) -> f32 {
 /// Voci del menu a tendina dello strumento `tool` per il documento attivo.
 pub(crate) fn popup_items(state: &State, tool: usize) -> Option<Vec<Entry>> {
     let mode = state.active_editor()?.highlight_mode();
-    match tools(mode).into_iter().nth(tool)? {
+    match tools(mode, &bar_state(state)).into_iter().nth(tool)? {
         Tool::Split { items, .. } => Some(items),
         _ => None,
     }
