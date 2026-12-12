@@ -533,3 +533,59 @@ fn customize_toolbar_has_the_two_lists() {
         assert!(visible(&state, label).is_some(), "manca «{label}»");
     }
 }
+
+/// «Cerca» apre il pannello a quattro schede di NotePadPQ, con l'elenco
+/// delle occorrenze.
+#[test]
+fn find_dock_has_the_four_tabs_and_lists_matches() {
+    isolate_network();
+    let env = Env::new("vista-cerca");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    replace_all(&mut state, "uno due\nuno\n", 0);
+    let _ = run_action(&mut state, Action::Find);
+    let _ = update(&mut state, Msg::FindInput("uno".into()));
+    for label in find_dock::TABS {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+    for label in ["Segna tutto", "Trova successivo", "Riga 2", "1 di 2"] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+    // Un clic sulla riga dell'elenco seleziona quell'occorrenza.
+    let _ = update(&mut state, Msg::FindDock(find_dock::Edit::Goto(1)));
+    assert_eq!(state.active_editor().unwrap().cursor().0, 11);
+    let _ = update(&mut state, Msg::FindDock(find_dock::Edit::Tab(1)));
+    for label in ["Sostituisci con:", "Sostituisci tutto", "Riga 2"] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+    let _ = update(&mut state, Msg::ReplaceInput("tre".into()));
+    let _ = update(&mut state, Msg::FindDock(find_dock::Edit::ReplaceAt(1)));
+    assert_eq!(state.active_editor().unwrap().text(), "uno due\ntre\n");
+}
+
+/// Senza «Maiuscole/minuscole» la ricerca nella directory ignora il caso, e
+/// il testo semplice non è un'espressione regolare nemmeno sostituendo.
+#[test]
+fn directory_search_is_literal_and_case_insensitive_by_default() {
+    isolate_network();
+    let env = Env::new("vista-cartella");
+    let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
+    let dir = env.file("cerca");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.txt"), "A.B aXb a.b\n").unwrap();
+    let _ = run_action(&mut state, Action::ReplaceInFiles);
+    let _ = update(
+        &mut state,
+        Msg::FindDock(find_dock::Edit::Dir(dir.display().to_string())),
+    );
+    let _ = update(&mut state, Msg::SearchInput("a.b".into()));
+    let _ = update(&mut state, Msg::SearchReplaceInput(r"\x".into()));
+    let task = update(&mut state, Msg::SearchRun);
+    crate::menu_audit::drive(&mut state, task, &mut rt);
+    assert_eq!(state.search_results.len(), 1, "{}", state.search_note);
+    let task = update(&mut state, Msg::SearchReplaceConfirm);
+    crate::menu_audit::drive(&mut state, task, &mut rt);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+        "\\x aXb \\x\n"
+    );
+}

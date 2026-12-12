@@ -53,6 +53,7 @@ mod completion_data;
 mod context_menu;
 mod css_colors;
 mod customize_toolbar;
+mod find_dock;
 mod function_presets;
 mod gitview;
 mod i18n;
@@ -631,6 +632,7 @@ enum Msg {
     FindInput(String),
     FindStep(bool),
     FindClose,
+    FindDock(find_dock::Edit),
     FindToggleRegex,
     FindToggleCase,
     FindToggleWhole,
@@ -761,6 +763,7 @@ enum Msg {
     /// `(dock, a destra)`.
     DockSide(usize, bool),
     StartResizeDocks,
+    StartResizeFind,
     ToggleBottomPanel,
     ToggleRightPanel,
     LeftTab(usize),
@@ -1011,6 +1014,8 @@ enum ResizeKind {
     Left,
     /// Colonna dei dock di destra.
     Docks,
+    /// Pannello Cerca/Sostituisci.
+    Find,
     Bottom,
     Right,
     Split,
@@ -1155,8 +1160,6 @@ enum PromptKind {
     ColumnEditor,
     /// «A capo righe/blocco…».
     WrapLines,
-    /// «Cerca nei documenti aperti…».
-    FindOpenDocuments,
     /// «BibTeX Wizard…»: valore del campo corrente di [`State::bib_wizard`].
     BibWizardField,
     /// «Imposta pagina…»: formato;margini in mm.
@@ -2049,6 +2052,8 @@ struct State {
     /// «Ricarica dal disco» con modifiche non salvate: chiede conferma.
     confirm_reload: bool,
     find_open: bool,
+    /// Schede e opzioni del pannello Cerca/Sostituisci.
+    find: find_dock::Dock,
     find_query: String,
     find_matches: Vec<(u64, u64)>,
     find_index: usize,
@@ -3096,6 +3101,7 @@ impl State {
             confirm_close: None,
             confirm_reload: false,
             find_open: false,
+            find: find_dock::Dock::default(),
             find_query: String::new(),
             find_matches: Vec::new(),
             find_index: 0,
@@ -6201,6 +6207,14 @@ impl State {
     /// Applica un [`textops::Edit`] calcolato sul documento attivo.
     fn edit_with(&mut self, op: impl FnOnce(&str, (usize, usize)) -> Option<textops::Edit>) {
         let Some(tab) = self.active() else { return };
+        self.edit_tab(tab, op);
+    }
+
+    fn edit_tab(
+        &mut self,
+        tab: TabId,
+        op: impl FnOnce(&str, (usize, usize)) -> Option<textops::Edit>,
+    ) {
         let Some(editor) = self.documents.get_mut(&tab) else {
             return;
         };
@@ -6569,7 +6583,18 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         state.menus_generation = state.menus_generation.wrapping_add(1);
     }
     let before = state.status.clone();
+    let typed = matches!(msg, Msg::Editor(EditorMsg::Key(_)));
     let task = update_inner(state, msg);
+    // «Aggiorna risultati automaticamente»: l'elenco segue il testo senza
+    // spostare il cursore.
+    if typed && state.find_open && state.find.auto_refresh {
+        let matches = state
+            .active_editor()
+            .and_then(|editor| find_matches_for_state(state, editor).ok())
+            .unwrap_or_default();
+        state.find_index = state.find_index.min(matches.len().saturating_sub(1));
+        state.find_matches = matches;
+    }
     if state.status != before {
         state.status_since = Instant::now();
     }
@@ -7358,50 +7383,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     }
                     _ => state.status = "Larghezza: intero tra 20 e 500".to_string(),
                 },
-                PromptKind::FindOpenDocuments => {
-                    let query = prompt.value.trim().to_string();
-                    if query.is_empty() {
-                        state.status = "Cerca nei documenti aperti: query vuota".to_string();
-                    } else {
-                        let snapshot = state.model.snapshot();
-                        let mut total = 0usize;
-                        let mut body = String::new();
-                        for tab in snapshot.tabs.iter() {
-                            let Some(editor) = state.documents.get(&tab.id) else {
-                                continue;
-                            };
-                            let name = match &tab.title {
-                                oxi_ui_model::TabTitle::Name(name) => name.clone(),
-                                oxi_ui_model::TabTitle::Untitled => "Senza nome".to_string(),
-                            };
-                            for (index, line) in editor.text().lines().enumerate() {
-                                if line.contains(&query) {
-                                    total += 1;
-                                    if total <= 100 {
-                                        body.push_str(&format!(
-                                            "{name}:{}: {}\n",
-                                            index + 1,
-                                            line.trim()
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                        let header = format!(
-                            "{total} occorrenze in {} documenti\n\n",
-                            snapshot.tabs.len()
-                        );
-                        state.info = Some((
-                            "Cerca nei documenti aperti".to_string(),
-                            if total == 0 {
-                                format!("Nessuna occorrenza di {query:?}.\n")
-                            } else {
-                                format!("{header}{body}")
-                            },
-                        ));
-                        state.status = format!("Cerca nei documenti aperti: {total} occorrenze");
-                    }
-                }
                 PromptKind::BibWizardField => {
                     if let Some(mut draft) = state.bib_wizard.take() {
                         draft.take_value(prompt.value.clone());
@@ -8496,6 +8477,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             refresh_find(state);
         }
         Msg::FindStep(next) => find_step(state, next),
+        Msg::FindDock(edit) => return find_dock::update(state, edit),
         Msg::FindClose => {
             state.find_open = false;
             state.set_editor_keyboard(true);
@@ -9770,6 +9752,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::ResetPanelSize(kind) => match kind {
             ResizeKind::Left => state.panels.left_width = 240,
             ResizeKind::Docks => state.panels.docks_right_width = 240,
+            ResizeKind::Find => state.panels.find_height = 360,
             ResizeKind::Bottom => state.panels.bottom_height = 180,
             ResizeKind::Right | ResizeKind::PreviewLeft => state.panels.right_width = 480,
             ResizeKind::PreviewBottom => {
@@ -11660,6 +11643,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::StartResizeLeft => state.resizing = Some(ResizeKind::Left),
         Msg::StartResizeDocks => state.resizing = Some(ResizeKind::Docks),
+        Msg::StartResizeFind => state.resizing = Some(ResizeKind::Find),
         Msg::StartResizeBottom => state.resizing = Some(ResizeKind::Bottom),
         Msg::StartResizeRight => state.resizing = Some(ResizeKind::Right),
         Msg::StartResizeSplit => state.resizing = Some(ResizeKind::Split),
@@ -11715,6 +11699,19 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     let width = state.window_size.0 - position.x;
                     let max = (state.window_size.0 - 200.0).max(160.0);
                     state.panels.docks_right_width = width.clamp(160.0, max) as u16;
+                }
+                Some(ResizeKind::Find) => {
+                    // Sotto restano il pannello inferiore e la barra di stato.
+                    let below = if state.panels.bottom_open {
+                        f32::from(state.panels.bottom_height) + 5.0
+                    } else {
+                        0.0
+                    };
+                    let height = state.window_size.1 - below - 26.0 - position.y;
+                    let max = (state.window_size.1 * 0.8).max(240.0);
+                    let height = height.clamp(240.0, max) as u16;
+                    // Il pannello inferiore sta sopra: l'altezza parte da qui.
+                    state.panels.find_height = height;
                 }
                 Some(ResizeKind::PreviewLeft) => {
                     let max = (state.window_size.0 * 0.6).max(240.0);
@@ -11864,16 +11861,19 @@ fn highlight_mode_label(mode: HighlightMode) -> &'static str {
 }
 
 fn start_replace(state: &mut State) -> Task<Msg> {
-    let pattern = state.search_query.clone();
-    if pattern.trim().is_empty() {
+    let query = state.search_query.clone();
+    if query.trim().is_empty() {
         state.status = "Pattern vuoto".to_string();
         return Task::none();
     }
-    let replacement = state.search_replace.clone();
-    let case = state.search_case;
+    // Stesso motivo e stesse opzioni della ricerca.
+    let pattern = build_search_pattern(&query, state.search_regex, state.search_whole_word);
+    let replacement = find_dock::template(&state.search_replace, state.search_regex);
+    let insensitive = !state.search_case;
     let filters = split_search_filters(&state.search_filter);
     let excludes = split_search_filters(&state.search_exclude);
-    let root = state.file_browser_root.clone();
+    let root = find_dock::search_root(state);
+    let recurse = !state.find.flat;
     state.search_running = true;
     state.status = "Sostituzione in corso...".to_string();
     let dirty: HashSet<PathBuf> = state
@@ -11889,12 +11889,12 @@ fn start_replace(state: &mut State) -> Task<Msg> {
             let options = WalkOptions {
                 filters,
                 exclude_filters: excludes,
-                recurse: true,
+                recurse,
                 max_size: Some(4 * 1024 * 1024),
                 ..Default::default()
             };
             let flags = RegexFlags {
-                case_insensitive: case,
+                case_insensitive: insensitive,
                 multiline: true,
                 dot_all: false,
                 verbose: false,
@@ -11985,9 +11985,9 @@ fn start_search(state: &mut State) -> Task<Msg> {
     let pattern = build_search_pattern(&query, state.search_regex, state.search_whole_word);
     state.search_running = true;
     state.search_note = "Ricerca in corso...".to_string();
-    state.panels.set_dock(3, true);
-    let root = state.file_browser_root.clone();
-    let case = state.search_case;
+    let root = find_dock::search_root(state);
+    let recurse = !state.find.flat;
+    let insensitive = !state.search_case;
     let filters = split_search_filters(&state.search_filter);
     let excludes = split_search_filters(&state.search_exclude);
     Task::perform(
@@ -11995,7 +11995,7 @@ fn start_search(state: &mut State) -> Task<Msg> {
             let options = WalkOptions {
                 filters,
                 exclude_filters: excludes,
-                recurse: true,
+                recurse,
                 max_size: Some(4 * 1024 * 1024),
                 ..Default::default()
             };
@@ -12008,8 +12008,8 @@ fn start_search(state: &mut State) -> Task<Msg> {
                 let Ok(text) = String::from_utf8(bytes) else {
                     continue;
                 };
-                let outcome =
-                    search_text(&text, &pattern, case, 20).map_err(|error| error.to_string())?;
+                let outcome = search_text(&text, &pattern, insensitive, 20)
+                    .map_err(|error| error.to_string())?;
                 for hit in outcome.hits {
                     hits.push(SearchHit {
                         path: path.clone(),
@@ -14412,7 +14412,7 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     let splitter_preview_bottom = horizontal_splitter(
         Msg::StartResizePreviewBottom,
         Msg::ResetPanelSize(ResizeKind::PreviewBottom),
-        tip,
+        tip.clone(),
         splitter_chrome,
     );
     let preview_pos = state.settings.preview_position();
@@ -14502,6 +14502,16 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
         base = base.push(toolbars::hairline(c));
     }
     base = base.push(main);
+    if state.find_open {
+        base = base
+            .push(horizontal_splitter(
+                Msg::StartResizeFind,
+                Msg::ResetPanelSize(ResizeKind::Find),
+                tip.clone(),
+                splitter_chrome,
+            ))
+            .push(find_dock::view(state));
+    }
     if let Some((message_text, _, action)) = &state.toast {
         let c = chrome(state);
         let mut row = row![
@@ -14634,9 +14644,6 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
     if state.confirm_reload {
         root = root.push(reload_overlay(chrome(state), state.settings.is_dark()));
-    }
-    if state.find_open {
-        root = root.push(find_overlay(state));
     }
     if state.bar_dialog.is_some() {
         root = root.push(bar_dialogs::overlay(state));
@@ -20090,8 +20097,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 .active_editor()
                 .map(|editor| editor.selected_text().to_string())
                 .filter(|text| !text.is_empty() && !text.contains('\n'));
-            state.find_open = true;
-            state.replace_open = action == Action::Replace;
+            find_dock::open(state, usize::from(action == Action::Replace));
             if let Some(selected) = selected {
                 state.find_query = selected;
             }
@@ -20113,7 +20119,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
         }
         Action::FindInFiles | Action::ReplaceInFiles => {
-            state.panels.set_dock(3, true);
+            find_dock::open(state, 2);
             state.search_replace_open = action == Action::ReplaceInFiles;
             state.set_editor_keyboard(false);
             return operation::focus(SEARCH_INPUT);
@@ -20422,14 +20428,11 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
         }
         Action::FindOpenDocuments => {
-            state.prompt = Some(Prompt {
-                title: "Cerca nei documenti aperti".to_string(),
-                hint: "Testo da cercare in tutti i documenti aperti".to_string(),
-                value: state.find_query.clone(),
-                kind: PromptKind::FindOpenDocuments,
-            });
+            find_dock::open(state, 3);
+            if state.find.all_query.is_empty() {
+                state.find.all_query = state.find_query.clone();
+            }
             state.set_editor_keyboard(false);
-            return operation::focus(PROMPT_INPUT);
         }
         Action::GotoMatch => goto_matching(state),
         Action::Context(cmd) => return context_menu::run(state, cmd),
@@ -21331,6 +21334,19 @@ fn compute_find_matches(
 }
 
 fn find_matches_for_state(state: &State, editor: &Editor) -> Result<Vec<(u64, u64)>, String> {
+    if state.find.smart && state.find.tab == 0 && state.find_query.split_whitespace().count() > 1 {
+        let mut found = find_dock::smart_matches(
+            editor.text(),
+            &state.find_query,
+            state.find_regex,
+            state.find_case_sensitive,
+            state.find_whole_word,
+        )?;
+        if let Some((start, end)) = find_range(state, editor) {
+            found.retain(|(from, to)| *from >= start as u64 && *to <= end as u64);
+        }
+        return Ok(found);
+    }
     compute_find_matches(
         editor.text(),
         &state.find_query,
@@ -21746,95 +21762,6 @@ fn find_step(state: &mut State, forward: bool) {
             head: oxi_editor::ByteOffset(end),
         });
     }
-}
-
-fn find_overlay(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
-    let dark = state.settings.is_dark();
-    let count = if state.find_query.is_empty() {
-        String::new()
-    } else if state.find_matches.is_empty() {
-        "nessun risultato".to_string()
-    } else {
-        format!("{} di {}", state.find_index + 1, state.find_matches.len())
-    };
-    let input = text_input("Trova nel documento…", &state.find_query)
-        .style(qt_line_edit_style(c))
-        .id(FIND_INPUT)
-        .on_input(Msg::FindInput)
-        .on_submit(Msg::FindStep(true))
-        .padding(Padding::from([6.0, 10.0]));
-    let mut body = column![
-        row![
-            input,
-            text(count).size(11).color(c.text_dim),
-            settings_button(c, "↑", Msg::FindStep(false)),
-            settings_button(c, "↓", Msg::FindStep(true)),
-        ]
-        .spacing(6)
-        .align_y(iced::alignment::Vertical::Center),
-    ]
-    .spacing(6);
-    let toggle = |label: &str, on: bool, message: Msg| {
-        dynamic_button(
-            c,
-            &format!("{} {label}", if on { "●" } else { "○" }),
-            message,
-        )
-    };
-    body = body.push(
-        row![
-            toggle("Aa", state.find_case_sensitive, Msg::FindToggleCase),
-            toggle(".*", state.find_regex, Msg::FindToggleRegex),
-            toggle("Parola", state.find_whole_word, Msg::FindToggleWhole),
-            toggle(
-                "Selezione",
-                state.find_in_selection,
-                Msg::FindToggleInSelection
-            ),
-            toggle("Avvolge", state.find_wrap, Msg::FindToggleWrap),
-        ]
-        .spacing(4),
-    );
-    if let Some(error) = &state.find_error {
-        body = body.push(text(error.clone()).size(10).color(c.text_dim));
-    }
-    if state.replace_open {
-        let replace = text_input("Sostituisci con…", &state.replace_text)
-            .style(qt_line_edit_style(c))
-            .id(REPLACE_INPUT)
-            .on_input(Msg::ReplaceInput)
-            .on_submit(Msg::ReplaceOne)
-            .padding(Padding::from([6.0, 10.0]));
-        body = body.push(
-            row![
-                replace,
-                settings_button(c, "Sostituisci", Msg::ReplaceOne),
-                settings_button(c, "Tutti", Msg::ReplaceAll),
-            ]
-            .spacing(6)
-            .align_y(iced::alignment::Vertical::Center),
-        );
-    }
-    body = body.push(
-        text("Invio: successiva  ·  Shift+Invio / Shift+F3: precedente  ·  Esc: chiudi")
-            .size(10)
-            .color(c.text_dim),
-    );
-    let panel = container(body)
-        .width(Length::Fixed(600.0))
-        .padding(Padding::from(10))
-        .style(move |_| overlay_style(c, dark));
-    mouse_area(
-        container(mouse_area(panel).on_press(Msg::PanelPress))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(iced::alignment::Horizontal::Center)
-            .align_y(iced::alignment::Vertical::Top)
-            .padding(Padding::from([6.0, 0.0])),
-    )
-    .on_press(Msg::FindClose)
-    .into()
 }
 
 fn window_close_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {

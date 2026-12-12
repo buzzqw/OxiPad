@@ -2372,7 +2372,7 @@ fn check(
             );
         }
         Action::FindInFiles | Action::ReplaceInFiles => {
-            ensure!(state.panels.dock_open(3), "pannello non aperto");
+            ensure!(state.find_open && state.find.tab == 2, "scheda non aperta");
             ensure!(
                 state.search_replace_open == (*action == Action::ReplaceInFiles),
                 "modalità sostituzione errata"
@@ -2963,12 +2963,24 @@ fn check(
             );
         }
         Action::FindOpenDocuments => {
-            ensure!(state.prompt.is_some(), "ricerca nei documenti non aperta");
-            let _ = update(state, Msg::PromptInput("foo".to_string()));
-            let _ = update(state, Msg::PromptSubmit);
-            let (_, body) = state.info.clone().ok_or("nessun risultato")?;
-            ensure!(body.contains("doc.tex"), "{body}");
-            ensure!(body.contains("occorrenze"), "{body}");
+            ensure!(state.find_open && state.find.tab == 3, "scheda non aperta");
+            let _ = update(
+                state,
+                Msg::FindDock(find_dock::Edit::AllQuery("foo".into())),
+            );
+            let _ = update(state, Msg::FindDock(find_dock::Edit::AllRun));
+            ensure!(
+                state.find.all_hits.iter().any(|hit| hit.name == "doc.tex"),
+                "nessun risultato in doc.tex: {}",
+                state.find.all_status
+            );
+            let _ = update(
+                state,
+                Msg::FindDock(find_dock::Edit::AllReplace("BAZ".into())),
+            );
+            let _ = update(state, Msg::FindDock(find_dock::Edit::AllReplaceRun));
+            ensure!(!text(state).contains("foo"), "sostituzione non fatta");
+            return Ok(state.find.all_status.clone());
         }
         Action::GotoMatch => {
             let line = state.active_editor().unwrap().cursor_position();

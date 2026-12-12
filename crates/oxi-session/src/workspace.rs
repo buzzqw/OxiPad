@@ -56,6 +56,9 @@ pub struct Panels {
     /// Larghezza della colonna dei dock di destra.
     #[serde(default = "left_width")]
     pub docks_right_width: u16,
+    /// Altezza del pannello Cerca/Sostituisci.
+    #[serde(default = "find_height")]
+    pub find_height: u16,
     #[serde(default)]
     pub bottom_open: bool,
     /// 0 = build, 1 = terminale, 2 = preview.
@@ -82,6 +85,9 @@ pub struct Panels {
 /// Struttura e include a destra, come in NotePadPQ.
 fn docks_right() -> u8 {
     1 << 1 | 1 << 5
+}
+fn find_height() -> u16 {
+    360
 }
 fn left_width() -> u16 {
     240
@@ -128,6 +134,7 @@ impl Default for Panels {
     fn default() -> Self {
         Self {
             docks_open: 0,
+            find_height: find_height(),
             docks_right: docks_right(),
             docks_right_width: left_width(),
             bottom_open: false,
