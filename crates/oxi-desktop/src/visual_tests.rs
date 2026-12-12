@@ -874,3 +874,25 @@ fn renaming_an_environment_updates_its_other_end() {
     );
     assert_eq!(state.active_editor().unwrap().cursor().0, 14);
 }
+
+/// Un'immagine trascinata apre l'assistente in LaTeX e viene copiata in
+/// `assets` in Markdown; gli altri file si aprono.
+#[test]
+fn dropped_images_are_inserted_not_opened() {
+    isolate_network();
+    let env = Env::new("vista-trascina");
+    let image = env.file("foto.png");
+    std::fs::write(&image, "x").unwrap();
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    let tabs = state.model.snapshot().tabs.len();
+    let _ = update(&mut state, Msg::FileDropped(image.clone()));
+    assert!(state.bar_dialog.is_some(), "assistente figura non aperto");
+    assert_eq!(state.model.snapshot().tabs.len(), tabs);
+
+    let (mut state, _) = fresh(&env, 1, Doc::Md);
+    let _ = update(&mut state, Msg::FileDropped(image));
+    let text = state.active_editor().unwrap().text().to_string();
+    assert!(text.contains("![foto](assets/foto-"), "{text}");
+    let copies = std::fs::read_dir(env.file("assets")).unwrap().count();
+    assert_eq!(copies, 1);
+}

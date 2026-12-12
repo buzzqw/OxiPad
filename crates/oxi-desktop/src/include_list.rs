@@ -262,7 +262,7 @@ pub fn refresh(state: &mut State, force: bool) {
 }
 
 /// Percorso relativo alla cartella del documento, se possibile.
-fn relative(state: &State, target: &Path) -> String {
+pub(crate) fn relative(state: &State, target: &Path) -> String {
     let base = active_path(state)
         .and_then(|path| path.parent().map(Path::to_path_buf))
         .and_then(|dir| dir.canonicalize().ok());

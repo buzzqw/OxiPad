@@ -60,6 +60,7 @@ mod function_presets;
 mod gitview;
 mod i18n;
 mod icons;
+mod image_drop;
 mod include_list;
 mod incremental;
 mod langbar;
@@ -6918,6 +6919,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.file_browser_root = path;
                 state.panels.set_dock(0, true);
                 state.refresh_file_browser();
+            } else if let Some(task) = image_drop::handle(state, &path) {
+                return task;
             } else {
                 let events = state.model.apply(Command::OpenPaths(vec![path]));
                 state.handle_events(events);

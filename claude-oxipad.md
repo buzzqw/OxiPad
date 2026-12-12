@@ -45,9 +45,10 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | F-03 lista degli include | ✅ | Come `ui/include_list.py`: stato ✓/⚠/?, gruppi per comando, immagini e link Markdown, cartella di confronto per documento con i file non inclusi e il loro inserimento, filtro, riepilogo, anteprima immagine nel suggerimento. Test `include_list::tests`, `include_list_shows_state_and_offers_the_unused_files` |
 | 2026-12-12 | E-05 rinomina ambienti | ✅ | Lasciando il nome modificato di `\begin{…}` o `\end{…}`, l'altro capo (trovato per annidamento) lo segue; cursore invariato. Test `env_rename::tests`, `renaming_an_environment_updates_its_other_end` |
 | 2026-12-12 | E-10 istanza singola | ✅ | Come `core/single_instance.py`: un secondo avvio passa i file alla finestra aperta (socket locale con conferma), che li apre in schede e torna in primo piano. Il socket è distinto per cartella di configurazione ed eseguibile, così versioni diverse non si intercettano. Solo Unix. Test `a_second_start_hands_its_files_to_the_first` e prova con due avvii |
+| 2026-12-12 | E-11 immagini trascinate | ✅ | In LaTeX si apre l'assistente figura col file già scelto; in Markdown l'immagine è copiata in `assets/` e collegata. Gli altri file si aprono. Test `dropped_images_are_inserted_not_opened` (il trascinamento dal desktop va provato a mano) |
 | 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test: `oxi-desktop` 255 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+Test: `oxi-desktop` 256 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
 
 Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 
