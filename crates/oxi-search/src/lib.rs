@@ -52,6 +52,7 @@ pub fn search_text(
         // A line never contains a newline, so MULTILINE is a no-op here.
         multiline: false,
         dot_all: false,
+        verbose: false,
     };
     let compiled = CompiledRegex::new(pattern, flags)?;
     // Exact word boundaries need `fancy-regex`; on ASCII lines Rust's `\b` is

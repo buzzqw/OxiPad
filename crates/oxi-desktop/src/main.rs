@@ -631,6 +631,7 @@ enum Msg {
     FindToggleInSelection,
     OpenPicked(Vec<PathBuf>),
     ComparePicked(Option<PathBuf>),
+    MacroPicked(Option<PathBuf>),
     WikilinkPicked(Option<PathBuf>),
     /// Esito del dialogo di salvataggio dopo la scelta del formato.
     ExportFormatPicked(ExportFormat, Option<PathBuf>),
@@ -645,7 +646,46 @@ enum Msg {
     ColorCopy(String),
     ColorClose,
     RegexTesterInput(String),
+    RegexTesterReplace(String),
+    RegexTesterToggleFlag(u8, bool),
+    RegexTesterText(iced::widget::text_editor::Action),
+    RegexTesterCopy,
+    RegexTesterClear,
     RegexTesterClose,
+    NumberConverterInput(u8, String),
+    NumberConverterClear,
+    NumberConverterClose,
+    LoremAdjust(u8, i8),
+    LoremSeparator(u8),
+    LoremClassic(bool),
+    LoremGenerate,
+    LoremInsert,
+    LoremClose,
+    TextConverterKind(u8),
+    TextConverterText(iced::widget::text_editor::Action),
+    TextConverterRun(bool),
+    TextConverterSwap,
+    TextConverterCopy,
+    TextConverterClose,
+    ColumnStatsCopy,
+    ColumnStatsClose,
+    ComparePickOther,
+    ComparePrevDiff,
+    CompareNextDiff,
+    CompareCopyLeft,
+    CompareCopyRight,
+    CompareApply,
+    CompareClose,
+    KeybindingFilter(String),
+    KeybindingSelect(usize),
+    KeybindingDraft(String),
+    KeybindingCapture,
+    KeybindingAssign,
+    KeybindingRemove,
+    KeybindingResetOne,
+    KeybindingResetAll,
+    KeybindingOk,
+    KeybindingCancel,
     LtOpen,
     LtClose,
     AiOpen,
@@ -1090,12 +1130,10 @@ struct PopupMenu {
 enum PromptKind {
     /// «Rimuovi ogni N-esima riga…» (N 2–100 come NotePadPQ).
     RemoveEveryNth,
-    /// «Convertitore numerico…»: report in un riquadro.
-    NumberConverter,
-    /// «Genera testo segnaposto…»: numero di paragrafi.
-    LoremIpsum,
     /// «Esegui macro N volte…».
     PlayMacroN,
+    /// «Salva macro…»: nome del file nella cartella `macros/`.
+    MacroSave,
     /// «Salva sessione corrente…».
     SessionSave,
     /// «Famiglia carattere»: nome famiglia font (vuoto = automatica).
@@ -1120,8 +1158,6 @@ enum PromptKind {
     BibWizardField,
     /// «Imposta pagina…»: formato;margini in mm.
 
-    /// «Editor scorciatoie…»: chord per la voce scelta.
-    ShortcutChord,
     /// «Comando terminale esterno»: es. `gnome-terminal --working-directory={DIR}`.
     TerminalCmd,
     /// «Visualizzatore PDF esterno»: es. `zathura {PDF}`.
@@ -1156,7 +1192,6 @@ struct Chooser {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChooserKind {
-    TextConvert,
     Sessions,
     SessionsDelete,
     Citation,
@@ -1165,7 +1200,6 @@ enum ChooserKind {
     Symbols,
     ExternalTools,
     Recents,
-    Shortcuts,
     Recipe,
     ProjectTask,
     Theme,
@@ -1201,10 +1235,590 @@ struct ColorPickerState {
     input: String,
 }
 
-/// Stato del tester regex con anteprima live.
+/// Tipo di cella nella vista affiancata di «Confronta file».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CompareKind {
+    Equal,
+    Delete,
+    Insert,
+    Replace,
+}
+
+/// Riga allineata: indici nelle due liste di righe (con fine riga) e tipo.
+#[derive(Debug, Clone, Copy)]
+struct CompareRow {
+    left: Option<usize>,
+    right: Option<usize>,
+    left_kind: CompareKind,
+    right_kind: CompareKind,
+}
+
+/// Confronto affiancato con navigazione differenze e merge, come
+/// `ui/compare.py`. Le righe conservano il fine riga originale; i widget
+/// disegnano solo le prime `MAX_COMPARE_ROWS` per non costruire migliaia di
+/// widget su file enormi.
+struct CompareState {
+    left_name: String,
+    right_path: PathBuf,
+    right_name: String,
+    left_lines: Vec<String>,
+    right_lines: Vec<String>,
+    rows: Vec<CompareRow>,
+    /// Opcode non `equal` per merge e navigazione.
+    ops: Vec<similar::DiffOp>,
+    /// Riga iniziale di ogni differenza (per lo scroll).
+    diff_rows: Vec<usize>,
+    diff_idx: usize,
+}
+
+const COMPARE_VIEW_ID: &str = "oxipad-compare-view";
+const MAX_COMPARE_ROWS: usize = 2000;
+
+fn split_keep_ends(text: &str) -> Vec<String> {
+    text.split_inclusive('\n').map(str::to_string).collect()
+}
+
+fn display_line(line: &str) -> &str {
+    line.trim_end_matches(['\n', '\r'])
+}
+
+impl CompareState {
+    fn new(left_name: String, left_text: &str, path: &Path) -> Result<Self, String> {
+        let right_text = fs::read_to_string(path).map_err(|error| error.to_string())?;
+        let mut state = Self {
+            left_name,
+            right_path: path.to_path_buf(),
+            right_name: path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            ),
+            left_lines: split_keep_ends(left_text),
+            right_lines: split_keep_ends(&right_text),
+            rows: Vec::new(),
+            ops: Vec::new(),
+            diff_rows: Vec::new(),
+            diff_idx: 0,
+        };
+        state.rebuild();
+        Ok(state)
+    }
+
+    fn rebuild(&mut self) {
+        let left = self.left_lines.concat();
+        let right = self.right_lines.concat();
+        let diff = similar::TextDiff::from_lines(&left, &right);
+        let mut rows = Vec::new();
+        let mut ops = Vec::new();
+        let mut diff_rows = Vec::new();
+        for op in diff.ops() {
+            match *op {
+                similar::DiffOp::Equal {
+                    old_index,
+                    new_index,
+                    len,
+                } => {
+                    for offset in 0..len {
+                        rows.push(CompareRow {
+                            left: Some(old_index + offset),
+                            right: Some(new_index + offset),
+                            left_kind: CompareKind::Equal,
+                            right_kind: CompareKind::Equal,
+                        });
+                    }
+                }
+                similar::DiffOp::Delete {
+                    old_index, old_len, ..
+                } => {
+                    diff_rows.push(rows.len());
+                    ops.push(*op);
+                    for offset in 0..old_len {
+                        rows.push(CompareRow {
+                            left: Some(old_index + offset),
+                            right: None,
+                            left_kind: CompareKind::Delete,
+                            right_kind: CompareKind::Equal,
+                        });
+                    }
+                }
+                similar::DiffOp::Insert {
+                    new_index, new_len, ..
+                } => {
+                    diff_rows.push(rows.len());
+                    ops.push(*op);
+                    for offset in 0..new_len {
+                        rows.push(CompareRow {
+                            left: None,
+                            right: Some(new_index + offset),
+                            left_kind: CompareKind::Equal,
+                            right_kind: CompareKind::Insert,
+                        });
+                    }
+                }
+                similar::DiffOp::Replace {
+                    old_index,
+                    old_len,
+                    new_index,
+                    new_len,
+                } => {
+                    diff_rows.push(rows.len());
+                    ops.push(*op);
+                    for offset in 0..old_len.max(new_len) {
+                        rows.push(CompareRow {
+                            left: (offset < old_len).then_some(old_index + offset),
+                            right: (offset < new_len).then_some(new_index + offset),
+                            left_kind: CompareKind::Replace,
+                            right_kind: CompareKind::Replace,
+                        });
+                    }
+                }
+            }
+        }
+        self.rows = rows;
+        self.ops = ops;
+        self.diff_rows = diff_rows;
+        self.diff_idx = self.diff_idx.min(self.ops.len().saturating_sub(1));
+    }
+
+    fn current_op(&self) -> Option<similar::DiffOp> {
+        self.ops.get(self.diff_idx).copied()
+    }
+
+    fn merge_to_right(&mut self) {
+        let Some(op) = self.current_op() else {
+            return;
+        };
+        let (old_index, old_len, new_index, new_len) = match op {
+            similar::DiffOp::Delete {
+                old_index,
+                old_len,
+                new_index,
+                ..
+            } => (old_index, old_len, new_index, 0),
+            similar::DiffOp::Insert {
+                old_index,
+                new_index,
+                new_len,
+            } => (old_index, 0, new_index, new_len),
+            similar::DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => (old_index, old_len, new_index, new_len),
+            similar::DiffOp::Equal { .. } => return,
+        };
+        let replacement: Vec<String> = self.left_lines[old_index..old_index + old_len].to_vec();
+        self.right_lines
+            .splice(new_index..new_index + new_len, replacement);
+        self.rebuild();
+    }
+
+    fn merge_to_left(&mut self) {
+        let Some(op) = self.current_op() else {
+            return;
+        };
+        let (old_index, old_len, new_index, new_len) = match op {
+            similar::DiffOp::Delete {
+                old_index,
+                old_len,
+                new_index,
+                ..
+            } => (old_index, old_len, new_index, 0),
+            similar::DiffOp::Insert {
+                old_index,
+                new_index,
+                new_len,
+            } => (old_index, 0, new_index, new_len),
+            similar::DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => (old_index, old_len, new_index, new_len),
+            similar::DiffOp::Equal { .. } => return,
+        };
+        let replacement: Vec<String> = self.right_lines[new_index..new_index + new_len].to_vec();
+        self.left_lines
+            .splice(old_index..old_index + old_len, replacement);
+        self.rebuild();
+    }
+
+    fn apply(&self) -> Result<(), String> {
+        fs::write(&self.right_path, self.right_lines.concat()).map_err(|error| error.to_string())
+    }
+}
+
+/// Riga dell'editor scorciatoie: percorso stabile (non tradotto), azione,
+/// default immutabile e chord effettivo.
+struct KeybindingRow {
+    path: String,
+    label: String,
+    default: String,
+    current: String,
+}
+
+/// Editor scorciatoie a tabella come `ui/keybinding.py`: filtro, colonna
+/// default, conflitti, assegna/rimuovi/ripristina e OK/Annulla.
+struct KeybindingState {
+    rows: Vec<KeybindingRow>,
+    filtered: Vec<usize>,
+    filter: String,
+    selected: Option<usize>,
+    draft: String,
+    conflict: String,
+    capturing: bool,
+    /// Override al momento dell'apertura, per Annulla.
+    initial: std::collections::BTreeMap<String, String>,
+}
+
+impl KeybindingState {
+    fn new(state: &State) -> Self {
+        let mut ctx = state.menu_context();
+        ctx.shortcut_overrides.clear();
+        let menus = menu::build(&ctx);
+        let defaults = state.default_shortcuts();
+        let overrides = state.settings.shortcut_overrides();
+        let mut rows = Vec::new();
+        for (path, entry) in menu::leaves(&menus) {
+            let menu::Entry::Item { label, .. } = entry else {
+                continue;
+            };
+            let default = defaults.get(&path).cloned().unwrap_or_default();
+            let current = overrides
+                .get(&path)
+                .cloned()
+                .unwrap_or_else(|| default.clone());
+            rows.push(KeybindingRow {
+                path,
+                label: label.clone(),
+                default,
+                current,
+            });
+        }
+        rows.sort_by(|a, b| {
+            a.path
+                .to_lowercase()
+                .cmp(&b.path.to_lowercase())
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        let filtered = (0..rows.len()).collect();
+        Self {
+            rows,
+            filtered,
+            filter: String::new(),
+            selected: None,
+            draft: String::new(),
+            conflict: String::new(),
+            capturing: false,
+            initial: state.settings.shortcut_overrides(),
+        }
+    }
+
+    fn refilter(&mut self) {
+        let needle = self.filter.to_lowercase();
+        self.filtered = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                needle.is_empty()
+                    || row.path.to_lowercase().contains(&needle)
+                    || row.current.to_lowercase().contains(&needle)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if self
+            .selected
+            .is_some_and(|selected| !self.filtered.contains(&selected))
+        {
+            self.selected = None;
+            self.draft.clear();
+        }
+    }
+
+    fn select(&mut self, index: usize) {
+        if let Some(row) = self.rows.get(index) {
+            self.selected = Some(index);
+            self.draft = row.current.clone();
+            self.conflict.clear();
+            self.capturing = false;
+        }
+    }
+
+    fn assign(&mut self, settings: &mut AppSettings) {
+        let Some(index) = self.selected else {
+            return;
+        };
+        let Some(row) = self.rows.get(index) else {
+            return;
+        };
+        let path = row.path.clone();
+        let default = row.default.clone();
+        let draft = self.draft.trim().to_string();
+        if draft.is_empty() {
+            self.conflict = "Scorciatoia vuota: usa Rimuovi o Ripristina".to_string();
+            return;
+        }
+        if menu::Chord::parse(&draft).is_none() {
+            self.conflict = format!("Combinazione non valida: {draft}");
+            return;
+        }
+        let conflict = self
+            .rows
+            .iter()
+            .enumerate()
+            .find(|(other, candidate)| {
+                *other != index
+                    && !candidate.current.is_empty()
+                    && candidate.current.eq_ignore_ascii_case(&draft)
+            })
+            .map(|(_, candidate)| candidate.path.clone());
+        if let Some(other) = conflict {
+            self.conflict = format!("Conflitto con: {other}");
+            return;
+        }
+        if draft == default {
+            settings.clear_shortcut_override(&path);
+        } else {
+            settings.set_shortcut_override(&path, &draft);
+        }
+        if let Some(row) = self.rows.get_mut(index) {
+            row.current = draft;
+        }
+        self.conflict.clear();
+    }
+
+    fn remove(&mut self, settings: &mut AppSettings) {
+        let Some(index) = self.selected else {
+            return;
+        };
+        let Some(path) = self.rows.get(index).map(|row| row.path.clone()) else {
+            return;
+        };
+        settings.set_shortcut_override(&path, "");
+        if let Some(row) = self.rows.get_mut(index) {
+            row.current.clear();
+        }
+        self.draft.clear();
+        self.conflict.clear();
+    }
+
+    fn reset_one(&mut self, settings: &mut AppSettings) {
+        let Some(index) = self.selected else {
+            return;
+        };
+        let Some(path) = self.rows.get(index).map(|row| row.path.clone()) else {
+            return;
+        };
+        settings.clear_shortcut_override(&path);
+        if let Some(row) = self.rows.get_mut(index) {
+            row.current = row.default.clone();
+            self.draft = row.current.clone();
+        }
+        self.conflict.clear();
+    }
+
+    fn reset_all(&mut self, settings: &mut AppSettings) {
+        settings.clear_shortcut_overrides();
+        for row in &mut self.rows {
+            row.current = row.default.clone();
+        }
+        if let Some(index) = self.selected
+            && let Some(row) = self.rows.get(index)
+        {
+            self.draft = row.current.clone();
+        }
+        self.conflict.clear();
+    }
+
+    fn restore(&self, settings: &mut AppSettings) {
+        let current = settings.shortcut_overrides();
+        for path in current.keys() {
+            if !self.initial.contains_key(path) {
+                settings.clear_shortcut_override(path);
+            }
+        }
+        for (path, chord) in &self.initial {
+            if settings.shortcut_overrides().get(path) != Some(chord) {
+                if chord.is_empty() {
+                    settings.set_shortcut_override(path, "");
+                } else {
+                    settings.set_shortcut_override(path, chord);
+                }
+            }
+        }
+    }
+}
+
+/// Statistiche di colonna in tabella, come `ColumnStatsDialog` upstream.
+struct ColumnStatsState {
+    scope: String,
+    stats: tools::ColumnStats,
+}
+
+/// Convertitore di testo con le cinque schede dell'oracle (ROT13, URL,
+/// Base64, HTML entities, Hex): input, output, encode/decode, scambia e copia.
+struct TextConverterState {
+    kind: usize,
+    input: iced::widget::text_editor::Content,
+    output: String,
+    status: String,
+}
+
+impl TextConverterState {
+    fn new(initial: &str) -> Self {
+        Self {
+            kind: 0,
+            input: iced::widget::text_editor::Content::with_text(initial),
+            output: String::new(),
+            status: String::new(),
+        }
+    }
+
+    fn apply(&mut self, encode: bool) {
+        let text = self.input.text();
+        let result = match (self.kind, encode) {
+            (0, _) => tools::rot13(&text),
+            (1, true) => tools::url_encode(&text),
+            (1, false) => tools::url_decode(&text),
+            (2, true) => tools::base64_encode(&text),
+            (2, false) => tools::base64_decode(&text),
+            (3, true) => tools::html_escape(&text),
+            (3, false) => tools::html_unescape(&text),
+            (_, false) => tools::hex_decode(&text),
+            (_, true) => tools::hex_encode(&text),
+        };
+        match result {
+            Ok(output) => {
+                self.output = output;
+                self.status.clear();
+            }
+            Err(error) => {
+                self.output.clear();
+                self.status = format!("Errore: {error}");
+            }
+        }
+    }
+}
+
+/// Generatore di testo segnaposto con le opzioni del dialogo upstream:
+/// paragrafi, frasi, separatore, primo paragrafo classico e anteprima.
+struct LoremState {
+    paragraphs: usize,
+    sentences: usize,
+    /// 0 = riga vuota, 1 = a capo singolo, 2 = nessuno.
+    separator: usize,
+    classic_first: bool,
+    preview: String,
+    seed: u64,
+}
+
+impl LoremState {
+    fn new() -> Self {
+        let mut state = Self {
+            paragraphs: 3,
+            sentences: 4,
+            separator: 0,
+            classic_first: true,
+            preview: String::new(),
+            seed: 1,
+        };
+        state.generate();
+        state
+    }
+
+    fn separator_text(&self) -> &'static str {
+        match self.separator {
+            0 => "\n\n",
+            1 => "\n",
+            _ => "",
+        }
+    }
+
+    fn generate(&mut self) {
+        self.preview = tools::lorem_with(
+            self.paragraphs,
+            self.sentences,
+            self.classic_first,
+            self.separator_text(),
+            self.seed,
+        );
+    }
+}
+
+/// Convertitore numerico con i quattro campi sincronizzati dell'oracle
+/// (decimale, esadecimale, binario, ottale).
+struct NumberConverterState {
+    fields: [String; 4],
+}
+
+impl NumberConverterState {
+    fn from_text(text: &str) -> Self {
+        let fields = tools::parse_integer(text).map_or_else(
+            || std::array::from_fn(|_| String::new()),
+            tools::number_fields,
+        );
+        Self { fields }
+    }
+
+    fn set_field(&mut self, index: usize, text: String) {
+        if index >= self.fields.len() {
+            return;
+        }
+        self.fields[index] = text;
+        let radix = [10, 16, 2, 8].get(index).copied().unwrap_or(10);
+        if let Some(value) = tools::parse_number_base(&self.fields[index], radix) {
+            let formatted = tools::number_fields(value);
+            for (position, slot) in self.fields.iter_mut().enumerate() {
+                if position != index {
+                    *slot = formatted[position].clone();
+                }
+            }
+        } else {
+            for (position, slot) in self.fields.iter_mut().enumerate() {
+                if position != index {
+                    slot.clear();
+                }
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.fields = std::array::from_fn(|_| String::new());
+    }
+}
+
+/// Stato del tester regex con anteprima live, come il dialogo upstream:
+/// pattern, quattro flag, testo di prova, sostituzione con backreference.
 struct RegexTesterState {
     pattern: String,
-    report: String,
+    replacement: String,
+    flags: tools::RegexTestFlags,
+    text: iced::widget::text_editor::Content,
+    report: tools::RegexTestReport,
+}
+
+impl RegexTesterState {
+    fn new() -> Self {
+        let mut state = Self {
+            pattern: String::new(),
+            replacement: String::new(),
+            flags: tools::RegexTestFlags::default(),
+            text: iced::widget::text_editor::Content::with_text(""),
+            report: tools::RegexTestReport::default(),
+        };
+        state.refresh();
+        state
+    }
+
+    fn refresh(&mut self) {
+        self.report = tools::regex_test(
+            &self.pattern,
+            &self.replacement,
+            &self.text.text(),
+            self.flags,
+        );
+    }
 }
 
 /// Build preparata da un profilo: comandi già espansi ed environment.
@@ -1416,8 +2030,6 @@ struct State {
     /// Ultimo autobackup periodico (`file/autobackup_enabled`).
     last_autobackup: Option<Instant>,
     /// Voci modificabili dall'editor scorciatoie e bersaglio in corso.
-    shortcut_targets: Vec<(String, String)>,
-    shortcut_edit_target: Option<String>,
     /// Obiettivo di scrittura in parole (0 = nessuno).
     writing_goal: usize,
     replace_open: bool,
@@ -1627,6 +2239,12 @@ struct State {
     context_menu: Option<EditorContextMenu>,
     tab_context: Option<TabId>,
     color_picker: Option<ColorPickerState>,
+    number_converter: Option<NumberConverterState>,
+    lorem: Option<LoremState>,
+    text_converter: Option<TextConverterState>,
+    column_stats: Option<ColumnStatsState>,
+    compare: Option<CompareState>,
+    keybinding: Option<KeybindingState>,
     regex_tester: Option<RegexTesterState>,
     /// Editor temi: campi UI del tema in modifica (vedi
     /// `THEME_UI_KEYS` in `themes.rs` via `theme_editor_overlay`).
@@ -2476,8 +3094,6 @@ impl State {
             follow_mtimes: HashMap::new(),
             deferred_tabs: HashMap::new(),
             last_autobackup: Some(Instant::now()),
-            shortcut_targets: Vec::new(),
-            shortcut_edit_target: None,
             writing_goal: 0,
             replace_open: false,
             replace_text: String::new(),
@@ -2628,6 +3244,12 @@ impl State {
             context_menu: None,
             tab_context: None,
             color_picker: None,
+            number_converter: None,
+            lorem: None,
+            text_converter: None,
+            column_stats: None,
+            compare: None,
+            keybinding: None,
             regex_tester: None,
             lt_open: false,
             ai_open: false,
@@ -3246,7 +3868,11 @@ impl State {
             .and_then(OsStr::to_str)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let items = if matches!(extension.as_str(), "md" | "markdown") {
+        // Il conteggio righe basta a decidere il fallback: su 50.000 righe
+        // non si parsano nemmeno i blocchi, che restavano in memoria fino
+        // alla scelta della vista virtualizzata.
+        let line_fallback = markdown_use_source_fallback(editor.line_count(), 0);
+        let items = if !line_fallback && matches!(extension.as_str(), "md" | "markdown") {
             markdown::parse(editor.text()).collect()
         } else {
             Vec::new()
@@ -5189,6 +5815,24 @@ impl State {
         menus
     }
 
+    /// Scorciatoie predefinite per percorso di menu, senza override utente.
+    /// I percorsi sono quelli non tradotti, la stessa chiave usata in
+    /// `settings.shortcut_overrides`.
+    fn default_shortcuts(&self) -> HashMap<String, String> {
+        let mut ctx = self.menu_context();
+        ctx.shortcut_overrides.clear();
+        let menus = menu::build(&ctx);
+        menu::leaves(&menus)
+            .into_iter()
+            .filter_map(|(path, entry)| match entry {
+                menu::Entry::Item { shortcut, .. } if !shortcut.is_empty() => {
+                    Some((path, shortcut.to_string()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     fn active_editor(&self) -> Option<&Editor> {
         self.active().and_then(|tab| self.documents.get(&tab))
     }
@@ -6401,24 +7045,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     _ => state.status = "N deve essere un intero tra 2 e 100".to_string(),
                 },
 
-                PromptKind::NumberConverter => match tools::number_report(&prompt.value) {
-                    Some(report) => {
-                        state.info = Some(("Convertitore numerico".to_string(), report));
-                    }
-                    None => state.status = "Numero non valido".to_string(),
-                },
-
-                PromptKind::LoremIpsum => {
-                    let paragraphs = prompt
-                        .value
-                        .trim()
-                        .parse::<usize>()
-                        .unwrap_or(1)
-                        .clamp(1, 20);
-                    let text = tools::lorem(paragraphs);
-                    state.edit_with(|source, sel| Some(textops::insert(source, sel, &text, None)));
-                    state.status = format!("Inseriti {paragraphs} paragrafi di testo segnaposto");
-                }
                 PromptKind::PlayMacroN => {
                     let times = prompt
                         .value
@@ -6427,6 +7053,14 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         .unwrap_or(1)
                         .clamp(1, 100);
                     replay_macro(state, times);
+                }
+                PromptKind::MacroSave => {
+                    let name = if prompt.value.trim().is_empty() {
+                        "macro".to_string()
+                    } else {
+                        prompt.value.trim().to_string()
+                    };
+                    save_macro_named(state, &name);
                 }
                 PromptKind::SessionSave => {
                     save_named_session(state, &prompt.value);
@@ -6777,22 +7411,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         }
                     }
                 }
-
-                PromptKind::ShortcutChord => {
-                    let Some(target) = state.shortcut_edit_target.take() else {
-                        return Task::none();
-                    };
-                    let chord = prompt.value.trim().to_string();
-                    if chord.is_empty() {
-                        state.settings.clear_shortcut_override(&target);
-                        state.status = format!("Scorciatoia predefinita ripristinata: {target}");
-                    } else if menu::Chord::parse(&chord).is_none() {
-                        state.status = format!("Scorciatoia non valida: {chord}");
-                    } else {
-                        state.settings.set_shortcut_override(&target, &chord);
-                        state.status = format!("Scorciatoia {chord} assegnata a {target}");
-                    }
-                }
             }
             state.set_editor_keyboard(state.prompt.is_none());
             if state.prompt.is_some() {
@@ -6809,21 +7427,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return Task::none();
             };
             match chooser.kind {
-                ChooserKind::TextConvert => {
-                    let Some((label, op)) = tools::CONVERSIONS.get(index) else {
-                        return Task::none();
-                    };
-                    let (input, _) = current_text_or_selection(state);
-                    match op(&input) {
-                        Ok(output) => {
-                            state.edit_with(|source, sel| {
-                                Some(textops::insert(source, sel, &output, None))
-                            });
-                            state.status = format!("Convertito: {label}");
-                        }
-                        Err(error) => state.status = format!("{label}: {error}"),
-                    }
-                }
                 ChooserKind::Sessions => {
                     if index == 0 {
                         state.prompt = Some(Prompt {
@@ -7086,18 +7689,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     } else {
                         state.status = format!("{}: file non trovato", path.display());
                     }
-                }
-                ChooserKind::Shortcuts => {
-                    let Some((path, shortcut)) = state.shortcut_targets.get(index).cloned() else {
-                        return Task::none();
-                    };
-                    state.shortcut_edit_target = Some(path.clone());
-                    state.prompt = Some(Prompt {
-                        title: "Editor scorciatoie".to_string(),
-                        hint: "Nuova scorciatoia (es. Ctrl+Alt+K; vuoto = predefinita)".to_string(),
-                        value: shortcut,
-                        kind: PromptKind::ShortcutChord,
-                    });
                 }
             }
             state.set_editor_keyboard(state.prompt.is_none());
@@ -7489,6 +8080,25 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::Key(event) => {
             if let keyboard::Event::KeyPressed { key, modifiers, .. } = event {
+                if let Some(keybinding) = state.keybinding.as_mut() {
+                    if keybinding.capturing {
+                        if matches!(key, keyboard::Key::Named(Named::Escape)) {
+                            keybinding.capturing = false;
+                            keybinding.conflict = "Cattura annullata".to_string();
+                        } else if let Some(chord) = capture_chord(&key, modifiers) {
+                            keybinding.draft = chord_label(&chord);
+                            keybinding.capturing = false;
+                            keybinding.conflict.clear();
+                        }
+                        return Task::none();
+                    }
+                    if matches!(key, keyboard::Key::Named(Named::Escape)) {
+                        let keybinding = state.keybinding.take().expect("keybinding presente");
+                        keybinding.restore(&mut state.settings);
+                        state.set_editor_keyboard(true);
+                        return Task::none();
+                    }
+                }
                 if state.open_top.is_some()
                     && let Some(task) = menu_view::menu_key(state, &key)
                 {
@@ -7653,6 +8263,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_opt!(bib_wizard);
                     close_opt!(color_picker);
                     close_opt!(regex_tester);
+                    close_opt!(number_converter);
+                    close_opt!(lorem);
+                    close_opt!(text_converter);
+                    close_opt!(column_stats);
+                    close_opt!(compare);
                     close_opt!(profiles_ui);
                     close_opt!(pending_compare);
                     close_opt!(info);
@@ -7885,6 +8500,13 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return Task::none();
             };
             compare_with_file(state, &path);
+        }
+        Msg::MacroPicked(path) => {
+            match path {
+                Some(path) => load_macro_path(state, &path),
+                None => state.status = "Caricamento macro annullato".to_string(),
+            }
+            return Task::none();
         }
         Msg::WikilinkPicked(path) => {
             let Some(path) = path else {
@@ -8226,14 +8848,263 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(true);
         }
         Msg::RegexTesterInput(pattern) => {
-            let report = regex_tester_report(state, &pattern);
             if let Some(tester) = state.regex_tester.as_mut() {
                 tester.pattern = pattern;
-                tester.report = report;
+                tester.refresh();
+            }
+        }
+        Msg::RegexTesterReplace(replacement) => {
+            if let Some(tester) = state.regex_tester.as_mut() {
+                tester.replacement = replacement;
+                tester.refresh();
+            }
+        }
+        Msg::RegexTesterToggleFlag(index, value) => {
+            if let Some(tester) = state.regex_tester.as_mut() {
+                match index {
+                    0 => tester.flags.ignore_case = value,
+                    1 => tester.flags.multiline = value,
+                    2 => tester.flags.dot_all = value,
+                    3 => tester.flags.verbose = value,
+                    _ => {}
+                }
+                tester.refresh();
+            }
+        }
+        Msg::RegexTesterText(action) => {
+            if let Some(tester) = state.regex_tester.as_mut() {
+                let edited = action.is_edit();
+                tester.text.perform(action);
+                if edited {
+                    tester.refresh();
+                }
+            }
+        }
+        Msg::RegexTesterCopy => {
+            if let Some(tester) = &state.regex_tester {
+                return iced::clipboard::write(tester.pattern.clone());
+            }
+        }
+        Msg::RegexTesterClear => {
+            if let Some(tester) = state.regex_tester.as_mut() {
+                tester.pattern.clear();
+                tester.replacement.clear();
+                tester.flags = tools::RegexTestFlags::default();
+                tester.text = iced::widget::text_editor::Content::with_text("");
+                tester.refresh();
             }
         }
         Msg::RegexTesterClose => {
             state.regex_tester = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::NumberConverterInput(index, text) => {
+            if let Some(converter) = state.number_converter.as_mut() {
+                converter.set_field(index as usize, text);
+            }
+        }
+        Msg::NumberConverterClear => {
+            if let Some(converter) = state.number_converter.as_mut() {
+                converter.clear();
+            }
+        }
+        Msg::NumberConverterClose => {
+            state.number_converter = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::LoremAdjust(which, delta) => {
+            if let Some(lorem) = state.lorem.as_mut() {
+                if which == 0 {
+                    lorem.paragraphs =
+                        (lorem.paragraphs as i64 + i64::from(delta)).clamp(1, 20) as usize;
+                } else {
+                    lorem.sentences =
+                        (lorem.sentences as i64 + i64::from(delta)).clamp(1, 12) as usize;
+                }
+                lorem.generate();
+            }
+        }
+        Msg::LoremSeparator(separator) => {
+            if let Some(lorem) = state.lorem.as_mut() {
+                lorem.separator = separator as usize;
+                lorem.generate();
+            }
+        }
+        Msg::LoremClassic(value) => {
+            if let Some(lorem) = state.lorem.as_mut() {
+                lorem.classic_first = value;
+                lorem.generate();
+            }
+        }
+        Msg::LoremGenerate => {
+            if let Some(lorem) = state.lorem.as_mut() {
+                lorem.seed = lorem.seed.wrapping_add(1);
+                lorem.generate();
+            }
+        }
+        Msg::LoremInsert => {
+            if let Some(lorem) = state.lorem.as_mut() {
+                let text = lorem.preview.clone();
+                state.edit_with(|source, sel| Some(textops::insert(source, sel, &text, None)));
+                state.lorem = None;
+                state.set_editor_keyboard(true);
+                state.status = "Inserito testo segnaposto".to_string();
+            }
+        }
+        Msg::LoremClose => {
+            state.lorem = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::TextConverterKind(kind) => {
+            if let Some(converter) = state.text_converter.as_mut() {
+                converter.kind = (kind as usize).min(4);
+                converter.status.clear();
+            }
+        }
+        Msg::TextConverterText(action) => {
+            if let Some(converter) = state.text_converter.as_mut() {
+                converter.input.perform(action);
+            }
+        }
+        Msg::TextConverterRun(encode) => {
+            if let Some(converter) = state.text_converter.as_mut() {
+                converter.apply(encode);
+            }
+        }
+        Msg::TextConverterSwap => {
+            if let Some(converter) = state.text_converter.as_mut() {
+                let input = converter.input.text();
+                let output = converter.output.clone();
+                converter.input = iced::widget::text_editor::Content::with_text(&output);
+                converter.output = input;
+                converter.status.clear();
+            }
+        }
+        Msg::TextConverterCopy => {
+            if let Some(converter) = &state.text_converter {
+                return iced::clipboard::write(converter.output.clone());
+            }
+        }
+        Msg::TextConverterClose => {
+            state.text_converter = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::ColumnStatsCopy => {
+            if let Some(column_stats) = &state.column_stats {
+                let text = column_stats.stats.to_clipboard_text();
+                state.status = "Statistiche copiate negli appunti".to_string();
+                return iced::clipboard::write(text);
+            }
+        }
+        Msg::ColumnStatsClose => {
+            state.column_stats = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::ComparePickOther => {
+            state.status = "Scegli il file B da confrontare...".to_string();
+            return Task::perform(open_dialog(), |paths| {
+                Msg::ComparePicked(paths.into_iter().next())
+            });
+        }
+        Msg::ComparePrevDiff => {
+            if let Some(compare) = state.compare.as_mut()
+                && compare.diff_idx > 0
+            {
+                compare.diff_idx -= 1;
+            }
+            return compare_scroll_task(state);
+        }
+        Msg::CompareNextDiff => {
+            if let Some(compare) = state.compare.as_mut()
+                && compare.diff_idx + 1 < compare.diff_rows.len()
+            {
+                compare.diff_idx += 1;
+            }
+            return compare_scroll_task(state);
+        }
+        Msg::CompareCopyLeft => {
+            if let Some(compare) = state.compare.as_mut() {
+                compare.merge_to_left();
+            }
+            return compare_scroll_task(state);
+        }
+        Msg::CompareCopyRight => {
+            if let Some(compare) = state.compare.as_mut() {
+                compare.merge_to_right();
+            }
+            return compare_scroll_task(state);
+        }
+        Msg::CompareApply => {
+            if let Some(compare) = &state.compare {
+                match compare.apply() {
+                    Ok(()) => {
+                        state.status =
+                            format!("Confronto: salvato {}", compare.right_path.display());
+                    }
+                    Err(error) => {
+                        state.status = format!("Confronto non salvato: {error}");
+                        return Task::none();
+                    }
+                }
+            }
+            state.compare = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::CompareClose => {
+            state.compare = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::KeybindingFilter(filter) => {
+            if let Some(keybinding) = state.keybinding.as_mut() {
+                keybinding.filter = filter;
+                keybinding.refilter();
+            }
+        }
+        Msg::KeybindingSelect(index) => {
+            if let Some(keybinding) = state.keybinding.as_mut() {
+                keybinding.select(index);
+            }
+        }
+        Msg::KeybindingDraft(draft) => {
+            if let Some(keybinding) = state.keybinding.as_mut() {
+                keybinding.draft = draft;
+                keybinding.conflict.clear();
+            }
+        }
+        Msg::KeybindingCapture => {
+            if let Some(keybinding) = state.keybinding.as_mut() {
+                keybinding.capturing = true;
+                keybinding.conflict = "Premi la combinazione (Esc annulla la cattura)".to_string();
+            }
+        }
+        Msg::KeybindingAssign => {
+            if let Some(keybinding) = state.keybinding.as_mut() {
+                keybinding.assign(&mut state.settings);
+            }
+        }
+        Msg::KeybindingRemove => {
+            if let Some(keybinding) = state.keybinding.as_mut() {
+                keybinding.remove(&mut state.settings);
+            }
+        }
+        Msg::KeybindingResetOne => {
+            if let Some(keybinding) = state.keybinding.as_mut() {
+                keybinding.reset_one(&mut state.settings);
+            }
+        }
+        Msg::KeybindingResetAll => {
+            if let Some(keybinding) = state.keybinding.as_mut() {
+                keybinding.reset_all(&mut state.settings);
+            }
+        }
+        Msg::KeybindingOk => {
+            state.keybinding = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::KeybindingCancel => {
+            if let Some(keybinding) = state.keybinding.take() {
+                keybinding.restore(&mut state.settings);
+            }
             state.set_editor_keyboard(true);
         }
         Msg::LtOpen => {
@@ -9799,6 +10670,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     case_insensitive: !case_sensitive,
                     multiline: false,
                     dot_all: false,
+                    verbose: false,
                 },
             )
             .ok();
@@ -11025,6 +11897,7 @@ fn start_replace(state: &mut State) -> Task<Msg> {
                 case_insensitive: case,
                 multiline: true,
                 dot_all: false,
+                verbose: false,
             };
             let mut files = 0usize;
             let mut replacements = 0usize;
@@ -13657,6 +14530,24 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.regex_tester.is_some() {
         root = root.push(regex_tester_overlay(state));
     }
+    if state.number_converter.is_some() {
+        root = root.push(number_converter_overlay(state));
+    }
+    if state.lorem.is_some() {
+        root = root.push(lorem_overlay(state));
+    }
+    if state.text_converter.is_some() {
+        root = root.push(text_converter_overlay(state));
+    }
+    if state.column_stats.is_some() {
+        root = root.push(column_stats_overlay(state));
+    }
+    if state.compare.is_some() {
+        root = root.push(compare_overlay(state));
+    }
+    if state.keybinding.is_some() {
+        root = root.push(keybinding_overlay(state));
+    }
     if state.refcheck_open {
         root = root.push(refcheck_overlay(state));
     }
@@ -13784,7 +14675,9 @@ fn left_panel(state: &State) -> Element<'_, Msg> {
     } else {
         visible.first().copied().unwrap_or(0)
     };
-    let labels = ["File", "Outline", "Plugins", "Find", "Progetto"];
+    // Stesse etichette e stesso ordine del menu Visualizza › Pannello
+    // laterale: gli indici salvati valgono per entrambi (7 schede).
+    let labels = menu::LEFT_TABS;
     let sizes = left_tab_row_sizes(width, visible.len());
     let mut header_col = column![].spacing(1);
     let mut rest: &[usize] = &visible;
@@ -17039,9 +17932,31 @@ fn replay_macro(state: &mut State, times: usize) {
     state.status = format!("Macro eseguita {times} volte ({} passi)", steps.len());
 }
 
-/// File della macro salvata (una sola, come il «Save Macro» di NotePadPQ).
-fn macro_path() -> PathBuf {
-    paths::config_dir().join("macro.json")
+/// Cartella delle macro nominate, come `macros/` dell'oracle.
+fn macros_dir() -> PathBuf {
+    paths::config_dir().join("macros")
+}
+
+fn sanitize_macro_name(name: &str) -> String {
+    let cleaned: String = name
+        .trim()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-'))
+        .collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        "macro".to_string()
+    } else {
+        cleaned.to_string()
+    }
+}
+
+/// Formato del file: `{"name": ..., "actions": [...]}` come l'oracle;
+/// il caricamento accetta anche il vecchio array nudo di `macro.json`.
+#[derive(serde::Deserialize, serde::Serialize)]
+struct MacroFile {
+    name: String,
+    actions: Vec<MacroStep>,
 }
 
 fn sessions_dir() -> PathBuf {
@@ -17116,41 +18031,70 @@ fn load_named_session(state: &mut State, path: &Path) {
     }
 }
 
-fn save_macro(state: &mut State) {
+fn save_macro_named(state: &mut State, name: &str) {
     if state.macro_steps.is_empty() {
         state.status = "Nessuna macro da salvare".to_string();
         return;
     }
-    let path = macro_path();
+    let safe = sanitize_macro_name(name);
+    let path = macros_dir().join(format!("{safe}.json"));
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    match serde_json::to_string_pretty(&state.macro_steps) {
+    let file = MacroFile {
+        name: name.trim().to_string(),
+        actions: state.macro_steps.clone(),
+    };
+    match serde_json::to_string_pretty(&file) {
         Ok(json) => match fs::write(&path, json) {
-            Ok(()) => state.status = format!("Macro salvata in {}", path.display()),
+            Ok(()) => state.status = format!("Macro «{}» salvata in {}", file.name, path.display()),
             Err(error) => state.status = format!("Macro non salvata: {error}"),
         },
         Err(error) => state.status = format!("Macro non serializzabile: {error}"),
     }
 }
 
-fn load_macro(state: &mut State) {
-    let path = macro_path();
-    match fs::read_to_string(&path) {
-        Ok(json) => match serde_json::from_str::<Vec<MacroStep>>(&json) {
-            Ok(steps) if !steps.is_empty() => {
-                state.macro_steps = steps;
-                state.status = format!(
-                    "Macro caricata da {} ({} passi)",
-                    path.display(),
-                    state.macro_steps.len()
-                );
+fn load_macro_path(state: &mut State, path: &Path) {
+    match fs::read_to_string(path) {
+        Ok(json) => {
+            let parsed = serde_json::from_str::<MacroFile>(&json)
+                .map(|file| file.actions)
+                .or_else(|_| serde_json::from_str::<Vec<MacroStep>>(&json));
+            match parsed {
+                Ok(steps) if !steps.is_empty() => {
+                    state.macro_steps = steps;
+                    state.status = format!(
+                        "Macro caricata da {} ({} passi)",
+                        path.display(),
+                        state.macro_steps.len()
+                    );
+                }
+                Ok(_) => state.status = "La macro salvata è vuota".to_string(),
+                Err(error) => state.status = format!("Macro non valida: {error}"),
             }
-            Ok(_) => state.status = "La macro salvata è vuota".to_string(),
-            Err(error) => state.status = format!("Macro non valida: {error}"),
-        },
+        }
         Err(error) => state.status = format!("Macro non caricata: {error}"),
     }
+}
+
+async fn macro_open_dialog() -> Option<PathBuf> {
+    #[cfg(test)]
+    return menu_audit::dialog_open().into_iter().next();
+    #[cfg(not(test))]
+    rfd::AsyncFileDialog::new()
+        .set_directory(macros_dir())
+        .add_filter("Macro OxiPad", &["json"])
+        .pick_file()
+        .await
+        .map(|handle| handle.path().to_path_buf())
+}
+
+fn load_macro(state: &mut State) -> Task<Msg> {
+    if !macros_dir().is_dir() {
+        state.status = "Nessuna macro salvata: usa Salva macro…".to_string();
+        return Task::none();
+    }
+    Task::perform(macro_open_dialog(), Msg::MacroPicked)
 }
 
 /// Apre il percorso scritto nella selezione (o sulla riga del cursore).
@@ -17972,27 +18916,30 @@ fn compare_with_file(state: &mut State, path: &Path) {
         return;
     };
     let left = editor.text().to_string();
-    let right = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) => {
-            state.status = format!("{}: {error}", path.display());
-            return;
+    let name = active_name(state);
+    match CompareState::new(name, &left, path) {
+        Ok(compare) => {
+            state.compare = Some(compare);
+            state.set_editor_keyboard(false);
         }
+        Err(error) => state.status = format!("{}: {error}", path.display()),
+    }
+}
+
+fn compare_scroll_task(state: &State) -> Task<Msg> {
+    let Some(compare) = &state.compare else {
+        return Task::none();
     };
-    let diff = similar::TextDiff::from_lines(&left, &right);
-    let body = diff
-        .unified_diff()
-        .context_radius(3)
-        .header(&active_name(state), &path.display().to_string())
-        .to_string();
-    state.info = Some((
-        format!("Confronto con {}", path.display()),
-        if body.trim().is_empty() {
-            "I due testi sono identici.\n".to_string()
-        } else {
-            body
+    let Some(&row) = compare.diff_rows.get(compare.diff_idx) else {
+        return Task::none();
+    };
+    operation::scroll_to(
+        COMPARE_VIEW_ID,
+        iced::widget::scrollable::AbsoluteOffset {
+            x: Some(0.0),
+            y: Some(row as f32 * 17.0),
         },
-    ));
+    )
 }
 
 async fn open_file_dialog() -> Option<PathBuf> {
@@ -18939,8 +19886,21 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.set_editor_keyboard(false);
             return operation::focus(PROMPT_INPUT);
         }
-        Action::ToolsMacroSave => save_macro(state),
-        Action::ToolsMacroLoad => load_macro(state),
+        Action::ToolsMacroSave => {
+            if state.macro_steps.is_empty() {
+                state.status = "Nessuna macro da salvare".to_string();
+            } else {
+                state.prompt = Some(Prompt {
+                    title: "Salva macro".to_string(),
+                    hint: "Nome della macro (cartella macros/)".to_string(),
+                    value: "macro".to_string(),
+                    kind: PromptKind::MacroSave,
+                });
+                state.set_editor_keyboard(false);
+                return operation::focus(PROMPT_INPUT);
+            }
+        }
+        Action::ToolsMacroLoad => return load_macro(state),
         Action::ToolsSessionManager => {
             let mut items = vec![
                 "Salva sessione corrente…".to_string(),
@@ -18969,70 +19929,41 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             return operation::focus(COLOR_INPUT);
         }
         Action::ToolsRegexTester => {
-            let pattern = state.find_query.clone();
-            let report = regex_tester_report(state, &pattern);
-            state.regex_tester = Some(RegexTesterState { pattern, report });
+            state.regex_tester = Some(RegexTesterState::new());
             state.set_editor_keyboard(false);
             return operation::focus(REGEX_TESTER_INPUT);
         }
         Action::ToolsNumberConverter => {
-            let initial = current_text_or_selection(state).0.trim().to_string();
-            state.prompt = Some(Prompt {
-                title: "Convertitore numerico".to_string(),
-                hint: "Numero decimale, 0x…, 0o… o 0b…".to_string(),
-                value: initial,
-                kind: PromptKind::NumberConverter,
-            });
+            let (text, selected) = current_text_or_selection(state);
+            let initial = if selected {
+                text.trim().to_string()
+            } else {
+                String::new()
+            };
+            state.number_converter = Some(NumberConverterState::from_text(&initial));
             state.set_editor_keyboard(false);
-            return operation::focus(PROMPT_INPUT);
         }
         Action::ToolsColumnStats => {
             let (sample, selected) = current_text_or_selection(state);
-            let report = tools::column_stats(&sample);
             let scope = if selected { "selezione" } else { "documento" };
-            state.info = Some((format!("Statistiche ({scope})"), report));
-        }
-        Action::ToolsLoremIpsum => {
-            state.prompt = Some(Prompt {
-                title: "Genera testo segnaposto".to_string(),
-                hint: "Numero di paragrafi (1–20)".to_string(),
-                value: "3".to_string(),
-                kind: PromptKind::LoremIpsum,
+            state.column_stats = Some(ColumnStatsState {
+                scope: scope.to_string(),
+                stats: tools::column_stats(&sample),
             });
             state.set_editor_keyboard(false);
-            return operation::focus(PROMPT_INPUT);
+        }
+        Action::ToolsLoremIpsum => {
+            state.lorem = Some(LoremState::new());
+            state.set_editor_keyboard(false);
         }
         Action::ToolsTextConverter => {
-            state.chooser = Some(Chooser {
-                title: "Converti testo".to_string(),
-                items: tools::CONVERSIONS
-                    .iter()
-                    .map(|(label, _)| (*label).to_string())
-                    .collect(),
-                kind: ChooserKind::TextConvert,
-                data: Vec::new(),
-            });
+            let (text, selected) = current_text_or_selection(state);
+            let initial = if selected { text } else { String::new() };
+            state.text_converter = Some(TextConverterState::new(&initial));
             state.set_editor_keyboard(false);
         }
         Action::ToolsShortcutEditor => {
-            let menus = state.menus();
-            let mut targets = Vec::new();
-            let mut items = Vec::new();
-            for (path, entry) in menu::leaves(&menus) {
-                if let Entry::Item { shortcut, .. } = entry
-                    && !shortcut.is_empty()
-                {
-                    items.push(format!("{shortcut:<18} {path}"));
-                    targets.push((path, shortcut.to_string()));
-                }
-            }
-            state.shortcut_targets = targets;
-            state.chooser = Some(Chooser {
-                title: "Editor scorciatoie: scegli la voce".to_string(),
-                items,
-                kind: ChooserKind::Shortcuts,
-                data: Vec::new(),
-            });
+            state.keybinding = Some(KeybindingState::new(state));
             state.set_editor_keyboard(false);
         }
         Action::ToolsReloadConfig => {
@@ -20329,6 +21260,7 @@ fn compute_find_matches(
         case_insensitive: !case_sensitive,
         multiline: false,
         dot_all: false,
+        verbose: false,
     };
     let matches = oxi_regex::python_compat::find_all(
         &find_pattern(query, use_regex, whole_word),
@@ -22295,27 +23227,6 @@ fn profiles_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
-/// Report live del tester regex: campione = selezione o documento,
-/// limitato a 1.000.000 caratteri per non bloccare la UI a ogni tasto.
-fn regex_tester_report(state: &State, pattern: &str) -> String {
-    let (sample, _) = current_text_or_selection(state);
-    let truncated = sample.chars().count() > 1_000_000;
-    let sample: String = if truncated {
-        sample.chars().take(1_000_000).collect()
-    } else {
-        sample
-    };
-    let prefix = if truncated {
-        "(campione limitato a 1.000.000 caratteri)\n"
-    } else {
-        ""
-    };
-    match tools::regex_report(pattern, &sample) {
-        Ok(report) => format!("{prefix}{report}"),
-        Err(error) => format!("{prefix}Espressione non valida: {error}"),
-    }
-}
-
 /// Overlay «Selettore colore» (traduttore upstream): input con
 /// anteprima e rappresentazioni CSS/RGB/HSL inseribili o copiabili.
 fn color_picker_overlay(state: &State) -> Element<'_, Msg> {
@@ -22428,6 +23339,672 @@ fn color_picker_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+/// Overlay «Editor scorciatoie» a tabella come il dialogo upstream.
+fn keybinding_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(keybinding) = &state.keybinding else {
+        return Space::new().into();
+    };
+    let error_color = Color::from_rgb(0.92, 0.29, 0.28);
+    let selected_bg = if dark {
+        Color::from_rgb8(0x2b, 0x36, 0x46)
+    } else {
+        Color::from_rgb8(0xd8, 0xe6, 0xf7)
+    };
+    let mut rows = column![].spacing(1);
+    for &index in keybinding.filtered.iter().take(400) {
+        let Some(row) = keybinding.rows.get(index) else {
+            continue;
+        };
+        let selected = keybinding.selected == Some(index);
+        let line = row![
+            text(row.label.clone())
+                .size(12)
+                .color(c.text)
+                .width(Length::Fill),
+            text(if row.current.is_empty() {
+                "—".to_string()
+            } else {
+                row.current.clone()
+            })
+            .size(12)
+            .font(Font::MONOSPACE)
+            .color(c.text)
+            .width(Length::Fixed(160.0)),
+            text(if row.default.is_empty() {
+                "—".to_string()
+            } else {
+                row.default.clone()
+            })
+            .size(12)
+            .font(Font::MONOSPACE)
+            .color(c.text_dim)
+            .width(Length::Fixed(160.0)),
+        ]
+        .spacing(8);
+        let entry = mouse_area(
+            container(line)
+                .padding(Padding::from([3.0, 6.0]))
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: selected.then_some(Background::Color(selected_bg)),
+                    ..Default::default()
+                }),
+        )
+        .on_press(Msg::KeybindingSelect(index));
+        rows = rows.push(entry);
+    }
+    let panel = container(
+        column![
+            row![
+                text("Editor scorciatoie").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::KeybindingCancel),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            text_input("Filtra azioni o scorciatoie", &keybinding.filter)
+                .style(qt_line_edit_style(c))
+                .on_input(Msg::KeybindingFilter)
+                .padding(Padding::from([6.0, 10.0])),
+            row![
+                text("Azione")
+                    .size(11)
+                    .color(c.text_dim)
+                    .width(Length::Fill),
+                text("Scorciatoia")
+                    .size(11)
+                    .color(c.text_dim)
+                    .width(Length::Fixed(160.0)),
+                text("Predefinita")
+                    .size(11)
+                    .color(c.text_dim)
+                    .width(Length::Fixed(160.0)),
+            ]
+            .spacing(8),
+            scrollable(rows).height(Length::Fixed(380.0)),
+            row![
+                text_input("Nuova scorciatoia", &keybinding.draft)
+                    .style(qt_line_edit_style(c))
+                    .on_input(Msg::KeybindingDraft)
+                    .padding(Padding::from([6.0, 10.0]))
+                    .width(Length::Fill),
+                settings_button(
+                    c,
+                    if keybinding.capturing {
+                        "Premi…"
+                    } else {
+                        "Cattura"
+                    },
+                    Msg::KeybindingCapture
+                ),
+                settings_button(c, "Assegna", Msg::KeybindingAssign),
+                settings_button(c, "Rimuovi", Msg::KeybindingRemove),
+                settings_button(c, "Ripristina voce", Msg::KeybindingResetOne),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+            {
+                let message: Element<'_, Msg> = if keybinding.conflict.is_empty() {
+                    Space::new().height(Length::Fixed(0.0)).into()
+                } else {
+                    text(keybinding.conflict.clone())
+                        .size(12)
+                        .color(error_color)
+                        .into()
+                };
+                message
+            },
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "Ripristina tutto", Msg::KeybindingResetAll),
+                settings_button(c, "Annulla", Msg::KeybindingCancel),
+                settings_button(c, "OK", Msg::KeybindingOk),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(900.0))
+    .padding(Padding::from(20))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(mouse_area(panel).on_press(Msg::PanelPress))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(Msg::KeybindingCancel)
+    .into()
+}
+
+/// Overlay «Confronta file» affiancato con colori, navigazione e merge.
+fn compare_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(compare) = &state.compare else {
+        return Space::new().into();
+    };
+    let (del, ins, chg, empty) = if dark {
+        (
+            Color::from_rgb8(0x5c, 0x23, 0x23),
+            Color::from_rgb8(0x1f, 0x4a, 0x1f),
+            Color::from_rgb8(0x5c, 0x4a, 0x00),
+            Color::from_rgb8(0x2a, 0x2d, 0x32),
+        )
+    } else {
+        (
+            Color::from_rgb8(0xff, 0xd7, 0xd5),
+            Color::from_rgb8(0xc8, 0xf7, 0xc5),
+            Color::from_rgb8(0xff, 0xf3, 0xb0),
+            Color::from_rgb8(0xf0, 0xf0, 0xf0),
+        )
+    };
+    let cell = |line: Option<&String>, kind: CompareKind| -> Element<'_, Msg> {
+        let (value, background) = match line {
+            None => (String::new(), Some(empty)),
+            Some(line) => (
+                display_line(line).to_string(),
+                match kind {
+                    CompareKind::Equal => None,
+                    CompareKind::Delete => Some(del),
+                    CompareKind::Insert => Some(ins),
+                    CompareKind::Replace => Some(chg),
+                },
+            ),
+        };
+        container(text(value).size(11).font(Font::MONOSPACE).color(c.text))
+            .padding(Padding::from([1.0, 4.0]))
+            .width(Length::Fill)
+            .height(Length::Fixed(16.0))
+            .clip(true)
+            .style(move |_| container::Style {
+                background: background.map(Background::Color),
+                ..Default::default()
+            })
+            .into()
+    };
+    let shown = compare.rows.len().min(MAX_COMPARE_ROWS);
+    let mut body = column![].spacing(0);
+    for row in compare.rows.iter().take(shown) {
+        body = body.push(
+            row![
+                cell(
+                    row.left.and_then(|index| compare.left_lines.get(index)),
+                    row.left_kind
+                ),
+                cell(
+                    row.right.and_then(|index| compare.right_lines.get(index)),
+                    row.right_kind
+                ),
+            ]
+            .spacing(1),
+        );
+    }
+    if compare.rows.len() > shown {
+        body = body.push(
+            text(format!(
+                "… {} righe non mostrate (limite {MAX_COMPARE_ROWS})",
+                compare.rows.len() - shown
+            ))
+            .size(11)
+            .color(c.text_dim),
+        );
+    }
+    let current = if compare.ops.is_empty() {
+        "nessuna differenza".to_string()
+    } else {
+        format!(
+            "differenza {} di {}",
+            (compare.diff_idx + 1).min(compare.ops.len()),
+            compare.ops.len()
+        )
+    };
+    let panel = container(
+        column![
+            row![
+                text("Confronta file").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::CompareClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            row![
+                text(format!("A (documento): {}", compare.left_name))
+                    .size(12)
+                    .color(c.text)
+                    .width(Length::Fill),
+                text(format!("B: {}", compare.right_name))
+                    .size(12)
+                    .color(c.text)
+                    .width(Length::Fill),
+                dynamic_button(c, "Scegli file B…", Msg::ComparePickOther),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            row![
+                settings_button(c, "▲ Prec.", Msg::ComparePrevDiff),
+                settings_button(c, "▼ Succ.", Msg::CompareNextDiff),
+                text(current).size(12).color(c.text_dim),
+                Space::new().width(Length::Fill),
+                settings_button(c, "◀ Copia a sinistra", Msg::CompareCopyLeft),
+                settings_button(c, "Copia a destra ▶", Msg::CompareCopyRight),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            scrollable(body)
+                .id(COMPARE_VIEW_ID)
+                .height(Length::Fixed(470.0))
+                .width(Length::Fill),
+            row![
+                text(format!("{} differenze", compare.ops.len()))
+                    .size(11)
+                    .color(c.text_dim),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Applica a B", Msg::CompareApply),
+                settings_button(c, "Chiudi", Msg::CompareClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(1080.0))
+    .padding(Padding::from(16))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(mouse_area(panel).on_press(Msg::PanelPress))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(Msg::CompareClose)
+    .into()
+}
+
+/// Overlay «Statistiche colonna» con la tabella del dialogo upstream.
+fn column_stats_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(column_stats) = &state.column_stats else {
+        return Space::new().into();
+    };
+    let mut table = column![].spacing(4);
+    for (label, value) in &column_stats.stats.rows {
+        table = table.push(
+            row![
+                text(label.clone())
+                    .size(13)
+                    .color(c.text)
+                    .width(Length::Fill),
+                text(value.clone())
+                    .size(13)
+                    .font(Font::MONOSPACE)
+                    .color(c.text)
+                    .width(Length::Fixed(180.0)),
+            ]
+            .spacing(8),
+        );
+    }
+    if column_stats.stats.rows.is_empty() {
+        table = table.push(text("Nessun numero nel testo.").size(13).color(c.text_dim));
+    }
+    let panel = container(
+        column![
+            row![
+                text("Statistiche colonna").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::ColumnStatsClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            text(format!(
+                "Ambito: {}  —  {} numeri trovati",
+                column_stats.scope, column_stats.stats.numbers
+            ))
+            .size(11)
+            .color(c.text_dim),
+            scrollable(table).height(Length::Fixed(300.0)),
+            row![
+                settings_button(c, "Copia tutto", Msg::ColumnStatsCopy),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::ColumnStatsClose),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(480.0))
+    .padding(Padding::from(24))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(mouse_area(panel).on_press(Msg::PanelPress))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(Msg::ColumnStatsClose)
+    .into()
+}
+
+/// Overlay «Converti testo» con le cinque schede del dialogo upstream.
+fn text_converter_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(converter) = &state.text_converter else {
+        return Space::new().into();
+    };
+    const KINDS: [&str; 5] = ["ROT13", "URL", "Base64", "HTML entities", "Hex"];
+    const ENCODE: [&str; 5] = [
+        "ROT13 →/←",
+        "URL encode →",
+        "Base64 encode →",
+        "HTML escape →",
+        "HEX encode →",
+    ];
+    const DECODE: [&str; 5] = [
+        "ROT13 →/←",
+        "← URL decode",
+        "← Base64 decode",
+        "← HTML unescape",
+        "← HEX decode",
+    ];
+    let mut tabs: iced::widget::Row<'_, Msg> = row![].spacing(6).align_y(iced::Alignment::Center);
+    for (index, label) in KINDS.iter().enumerate() {
+        tabs = tabs.push(dynamic_button(
+            c,
+            &format!(
+                "{} {label}",
+                if converter.kind == index { "•" } else { " " }
+            ),
+            Msg::TextConverterKind(index as u8),
+        ));
+    }
+    let error_color = Color::from_rgb(0.92, 0.29, 0.28);
+    let panel = container(
+        column![
+            row![
+                text("Converti testo").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::TextConverterClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            tabs,
+            text("Testo di input").size(12).color(c.text_dim),
+            iced::widget::text_editor(&converter.input)
+                .placeholder("Testo da convertire")
+                .on_action(Msg::TextConverterText)
+                .height(Length::Fixed(150.0))
+                .padding(Padding::from([6.0, 8.0])),
+            row![
+                dynamic_button(c, ENCODE[converter.kind], Msg::TextConverterRun(true)),
+                dynamic_button(c, DECODE[converter.kind], Msg::TextConverterRun(false)),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Scambia", Msg::TextConverterSwap),
+                settings_button(c, "Copia output", Msg::TextConverterCopy),
+            ]
+            .spacing(8),
+            text("Risultato").size(12).color(c.text_dim),
+            scrollable(
+                text(converter.output.clone())
+                    .size(12)
+                    .font(Font::MONOSPACE)
+                    .color(c.text)
+            )
+            .height(Length::Fixed(150.0)),
+            {
+                let status: Element<'_, Msg> = if converter.status.is_empty() {
+                    Space::new().height(Length::Fixed(0.0)).into()
+                } else {
+                    text(converter.status.clone())
+                        .size(12)
+                        .color(error_color)
+                        .into()
+                };
+                status
+            },
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::TextConverterClose),
+            ],
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(680.0))
+    .padding(Padding::from(24))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(mouse_area(panel).on_press(Msg::PanelPress))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(Msg::TextConverterClose)
+    .into()
+}
+
+/// Overlay «Genera testo segnaposto» con le opzioni del dialogo upstream.
+fn lorem_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(lorem) = &state.lorem else {
+        return Space::new().into();
+    };
+    let counter = |label: &'static str, value: usize, which: u8| {
+        row![
+            text(label)
+                .size(13)
+                .color(c.text)
+                .width(Length::Fixed(170.0)),
+            settings_button(c, "−", Msg::LoremAdjust(which, -1)),
+            text(value.to_string())
+                .size(14)
+                .color(c.text)
+                .width(Length::Fixed(34.0)),
+            settings_button(c, "+", Msg::LoremAdjust(which, 1)),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center)
+    };
+    let separator = |label: &'static str, index: u8| {
+        dynamic_button(
+            c,
+            &format!(
+                "{} {label}",
+                if lorem.separator == index as usize {
+                    "☑"
+                } else {
+                    "☐"
+                }
+            ),
+            Msg::LoremSeparator(index),
+        )
+    };
+    let panel = container(
+        column![
+            row![
+                text("Genera testo segnaposto").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::LoremClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            text("Opzioni").size(12).color(c.text_dim),
+            counter("Paragrafi", lorem.paragraphs, 0),
+            counter("Frasi per paragrafo", lorem.sentences, 1),
+            row![
+                text("Separatore")
+                    .size(13)
+                    .color(c.text)
+                    .width(Length::Fixed(170.0)),
+                separator("Riga vuota", 0),
+                separator("A capo", 1),
+                separator("Nessuno", 2),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+            dynamic_button(
+                c,
+                &format!(
+                    "{} Primo paragrafo classico",
+                    if lorem.classic_first { "☑" } else { "☐" }
+                ),
+                Msg::LoremClassic(!lorem.classic_first),
+            ),
+            text("Anteprima").size(12).color(c.text_dim),
+            scrollable(
+                text(lorem.preview.clone())
+                    .size(12)
+                    .font(Font::MONOSPACE)
+                    .color(c.text)
+            )
+            .height(Length::Fixed(240.0)),
+            row![
+                settings_button(c, "Genera", Msg::LoremGenerate),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Inserisci", Msg::LoremInsert),
+                settings_button(c, "Chiudi", Msg::LoremClose),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(640.0))
+    .padding(Padding::from(24))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(mouse_area(panel).on_press(Msg::PanelPress))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(Msg::LoremClose)
+    .into()
+}
+
+/// Overlay «Convertitore numerico»: quattro campi sincronizzati come il
+/// dialogo upstream (decimale, esadecimale, binario, ottale).
+fn number_converter_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(converter) = &state.number_converter else {
+        return Space::new().into();
+    };
+    let row_for = |label: &'static str, index: usize| {
+        row![
+            text(label)
+                .size(13)
+                .color(c.text)
+                .width(Length::Fixed(110.0)),
+            text_input("", &converter.fields[index])
+                .style(qt_line_edit_style(c))
+                .font(Font::MONOSPACE)
+                .on_input(move |value| Msg::NumberConverterInput(index as u8, value))
+                .padding(Padding::from([6.0, 10.0]))
+                .width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center)
+    };
+    let panel = container(
+        column![
+            row![
+                text("Convertitore numerico").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::NumberConverterClose),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            settings_divider(c),
+            row_for("Decimale", 0),
+            row_for("Esadecimale", 1),
+            row_for("Binario", 2),
+            row_for("Ottale", 3),
+            text("Un campo non valido svuota gli altri, come nell'oracle.")
+                .size(11)
+                .color(c.text_dim),
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "Pulisci", Msg::NumberConverterClear),
+                settings_button(c, "Chiudi", Msg::NumberConverterClose),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(420.0))
+    .padding(Padding::from(24))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(mouse_area(panel).on_press(Msg::PanelPress))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(Msg::NumberConverterClose)
+    .into()
+}
+
+/// Riferimento sintassi sempre visibile a destra (testo upstream).
+const REGEX_SYNTAX_REFERENCE: &str = "\
+CARATTERI BASE
+.       Qualsiasi carattere (tranne \\n)
+\\d      Cifra [0-9]
+\\D      Non-cifra
+\\w      Parola [a-zA-Z0-9_]
+\\W      Non-parola
+\\s      Spazio bianco
+\\S      Non-spazio
+\\b      Confine di parola
+\\B      Non-confine
+
+QUANTIFICATORI
+*       0 o più (greedy)
++       1 o più (greedy)
+?       0 o 1 (greedy)
+*?      0 o più (lazy)
++?      1 o più (lazy)
+{n}     Esattamente n volte
+{n,m}   Da n a m volte
+
+ANCORE
+^       Inizio riga/stringa
+$       Fine riga/stringa
+\\A      Inizio stringa
+\\Z      Fine stringa
+
+GRUPPI
+(...)       Gruppo di cattura
+(?:...)     Gruppo non catturante
+(?P<n>...)  Gruppo con nome n
+(?=...)     Lookahead positivo
+(?!...)     Lookahead negativo
+(?<=...)    Lookbehind positivo
+(?<!...)    Lookbehind negativo
+
+CLASSI
+[abc]   a, b o c
+[^abc]  Non a, b o c
+[a-z]   Da a a z
+[\\d\\w]  Cifre e parole
+
+SOSTITUZIONE
+\\1, \\2  Gruppo catturato per numero
+\\g<n>   Gruppo catturato per nome n";
+
 /// Overlay «Tester espressioni regolari» con risultati live.
 fn regex_tester_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
@@ -22435,6 +24012,149 @@ fn regex_tester_overlay(state: &State) -> Element<'_, Msg> {
     let Some(tester) = &state.regex_tester else {
         return Space::new().into();
     };
+    let error_color = Color::from_rgb(0.92, 0.29, 0.28);
+    let mut matches = String::new();
+    const MAX_ROWS: usize = 200;
+    for (index, matched) in tester.report.matches.iter().take(MAX_ROWS).enumerate() {
+        matches.push_str(&format!(
+            "{}. \"{}\"  [{}..{}]\n",
+            index + 1,
+            matched.text,
+            matched.start,
+            matched.end
+        ));
+        for group in &matched.groups {
+            matches.push_str(&format!(
+                "   └ gruppo {}: {}\n",
+                group.index,
+                group.text.as_deref().unwrap_or("None")
+            ));
+        }
+    }
+    if tester.report.matches.len() > MAX_ROWS {
+        matches.push_str("…\n");
+    }
+    if matches.is_empty() {
+        matches.push_str("Nessun match.\n");
+    }
+    let error = tester.report.error.clone().unwrap_or_default();
+    let (replacement_text, replacement_is_error) = match &tester.report.replacement {
+        None => (String::new(), false),
+        Some(Ok(text)) => (text.clone(), false),
+        Some(Err(error)) => (error.clone(), true),
+    };
+    let flag = |label: &str, active: bool, message: Msg| {
+        dynamic_button(
+            c,
+            &format!("{} {label}", if active { "☑" } else { "☐" }),
+            message,
+        )
+    };
+    let flags_row = row![
+        flag(
+            "Ignora maiuscole (i)",
+            tester.flags.ignore_case,
+            Msg::RegexTesterToggleFlag(0, !tester.flags.ignore_case),
+        ),
+        flag(
+            "Multiriga (m)",
+            tester.flags.multiline,
+            Msg::RegexTesterToggleFlag(1, !tester.flags.multiline),
+        ),
+        flag(
+            "Punto=tutto (s)",
+            tester.flags.dot_all,
+            Msg::RegexTesterToggleFlag(2, !tester.flags.dot_all),
+        ),
+        flag(
+            "Verbose (x)",
+            tester.flags.verbose,
+            Msg::RegexTesterToggleFlag(3, !tester.flags.verbose),
+        ),
+    ]
+    .spacing(6)
+    .align_y(iced::Alignment::Center);
+    let left = column![
+        text("Pattern").size(12).color(c.text_dim),
+        text_input("Regex (es. (\\w+)\\s+(\\d+))", &tester.pattern)
+            .style(qt_line_edit_style(c))
+            .id(REGEX_TESTER_INPUT)
+            .on_input(Msg::RegexTesterInput)
+            .padding(Padding::from([6.0, 10.0])),
+        flags_row,
+        {
+            let error_element: Element<'_, Msg> = if error.is_empty() {
+                Space::new().height(Length::Fixed(0.0)).into()
+            } else {
+                text(error).size(12).color(error_color).into()
+            };
+            error_element
+        },
+        text("Sostituzione (backreference)")
+            .size(12)
+            .color(c.text_dim),
+        text_input(
+            "Replace (es. \\1 - \\2 oppure \\g<nome>)",
+            &tester.replacement
+        )
+        .style(qt_line_edit_style(c))
+        .on_input(Msg::RegexTesterReplace)
+        .padding(Padding::from([6.0, 10.0])),
+        text("Testo di test").size(12).color(c.text_dim),
+        iced::widget::text_editor(&tester.text)
+            .placeholder("Incolla qui il testo su cui testare la regex...")
+            .on_action(Msg::RegexTesterText)
+            .height(Length::Fixed(130.0))
+            .padding(Padding::from([6.0, 8.0])),
+        text(tester.report.count_label()).size(12).color(c.text),
+        {
+            let limit: Element<'_, Msg> =
+                if tester.report.truncated || tester.report.limited_matches {
+                    text(format!(
+                        "(campione max {} caratteri, primi {} match)",
+                        tools::REGEX_TEST_MAX_CHARS,
+                        tools::REGEX_TEST_MAX_MATCHES
+                    ))
+                    .size(10)
+                    .color(c.text_dim)
+                    .into()
+                } else {
+                    Space::new().height(Length::Fixed(0.0)).into()
+                };
+            limit
+        },
+        scrollable(text(matches).size(11).font(Font::MONOSPACE).color(c.text))
+            .height(Length::Fixed(120.0)),
+        text("Risultato sostituzione:").size(12).color(c.text_dim),
+        scrollable(text(replacement_text).size(11).font(Font::MONOSPACE).color(
+            if replacement_is_error {
+                error_color
+            } else {
+                c.text
+            }
+        ))
+        .height(Length::Fixed(70.0)),
+        row![
+            settings_button(c, "Copia pattern", Msg::RegexTesterCopy),
+            settings_button(c, "Pulisci tutto", Msg::RegexTesterClear),
+            Space::new().width(Length::Fill),
+            settings_button(c, "Chiudi", Msg::RegexTesterClose),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center),
+    ]
+    .spacing(8);
+    let reference = column![
+        text("Riferimento sintassi").size(13).color(c.text),
+        scrollable(
+            text(REGEX_SYNTAX_REFERENCE)
+                .size(10)
+                .font(Font::MONOSPACE)
+                .color(c.text_dim)
+        )
+        .height(Length::Fill),
+    ]
+    .spacing(6);
     let panel = container(
         column![
             row![
@@ -22445,20 +24165,15 @@ fn regex_tester_overlay(state: &State) -> Element<'_, Msg> {
             .spacing(8)
             .align_y(iced::Alignment::Center),
             settings_divider(c),
-            text("Campione: selezione o documento corrente")
-                .size(12)
-                .color(c.text_dim),
-            text_input("Espressione regolare", &tester.pattern)
-                .style(qt_line_edit_style(c))
-                .id(REGEX_TESTER_INPUT)
-                .on_input(Msg::RegexTesterInput)
-                .padding(Padding::from([6.0, 10.0])),
-            scrollable(text(tester.report.clone()).size(12).color(c.text))
-                .height(Length::Fixed(220.0)),
+            row![
+                container(left).width(Length::Fill),
+                container(reference).width(Length::Fixed(250.0)),
+            ]
+            .spacing(16),
         ]
         .spacing(12),
     )
-    .width(Length::Fixed(560.0))
+    .width(Length::Fixed(880.0))
     .padding(Padding::from(24))
     .style(move |_| overlay_style(c, dark));
     mouse_area(
@@ -24955,6 +26670,93 @@ fn pressed_chord(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<
     (pressed.ctrl || pressed.alt || function_key).then_some(pressed)
 }
 
+/// Cattura una combinazione per l'editor scorciatoie: ignora i soli
+/// modificatori e i tasti di testo senza modificatori (per non rubare la
+/// digitazione normale), ma accetta Shift/lettera, Ctrl/Alt e tasti funzione.
+fn capture_chord(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<menu::Chord> {
+    let name = match key {
+        keyboard::Key::Character(c) => c.to_lowercase(),
+        keyboard::Key::Named(named) => match named {
+            Named::F1 => "f1".into(),
+            Named::F2 => "f2".into(),
+            Named::F3 => "f3".into(),
+            Named::F4 => "f4".into(),
+            Named::F5 => "f5".into(),
+            Named::F6 => "f6".into(),
+            Named::F7 => "f7".into(),
+            Named::F8 => "f8".into(),
+            Named::F9 => "f9".into(),
+            Named::F10 => "f10".into(),
+            Named::F11 => "f11".into(),
+            Named::F12 => "f12".into(),
+            Named::ArrowUp => "up".into(),
+            Named::ArrowDown => "down".into(),
+            Named::ArrowLeft => "left".into(),
+            Named::ArrowRight => "right".into(),
+            Named::Home => "home".into(),
+            Named::End => "end".into(),
+            Named::PageUp => "pageup".into(),
+            Named::PageDown => "pagedown".into(),
+            Named::Insert => "insert".into(),
+            Named::Delete => "delete".into(),
+            Named::Backspace => "backspace".into(),
+            Named::Enter => "enter".into(),
+            Named::Tab => "tab".into(),
+            Named::Space => "space".into(),
+            _ => return None,
+        },
+        keyboard::Key::Unidentified => return None,
+    };
+    let pressed = menu::Chord {
+        ctrl: modifiers.control(),
+        shift: modifiers.shift(),
+        alt: modifiers.alt(),
+        key: name,
+    };
+    let function_key = pressed.key.starts_with('f')
+        && pressed.key.len() > 1
+        && pressed.key[1..].chars().all(|c| c.is_ascii_digit());
+    (pressed.ctrl || pressed.alt || pressed.shift || function_key).then_some(pressed)
+}
+
+fn chord_label(chord: &menu::Chord) -> String {
+    let mut out = String::new();
+    if chord.ctrl {
+        out.push_str("Ctrl+");
+    }
+    if chord.shift {
+        out.push_str("Shift+");
+    }
+    if chord.alt {
+        out.push_str("Alt+");
+    }
+    let key = match chord.key.as_str() {
+        "space" => "Space".to_string(),
+        "up" => "Up".to_string(),
+        "down" => "Down".to_string(),
+        "left" => "Left".to_string(),
+        "right" => "Right".to_string(),
+        "pageup" => "PageUp".to_string(),
+        "pagedown" => "PageDown".to_string(),
+        "home" => "Home".to_string(),
+        "end" => "End".to_string(),
+        "insert" => "Insert".to_string(),
+        "delete" => "Delete".to_string(),
+        "backspace" => "Backspace".to_string(),
+        "enter" => "Enter".to_string(),
+        "tab" => "Tab".to_string(),
+        other if other.len() == 1 => other.to_uppercase(),
+        other => {
+            let mut chars = other.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().collect::<String>() + chars.as_str()
+            })
+        }
+    };
+    out.push_str(&key);
+    out
+}
+
 /// Esegue la voce di menu associata al tasto, se c'è.
 fn dispatch_shortcut(
     state: &mut State,
@@ -25083,6 +26885,7 @@ fn replacement_for_match(state: &State, matched: &str) -> Result<String, String>
         case_insensitive: !state.find_case_sensitive,
         multiline: false,
         dot_all: false,
+        verbose: false,
     };
     let result = oxi_regex::python_compat::sub(
         &find_pattern(&state.find_query, true, state.find_whole_word),
@@ -25839,6 +27642,136 @@ mod tests {
         assert_eq!(left_tab_row_sizes(240, 2), vec![2]);
         assert_eq!(left_tab_row_sizes(240, 3), vec![3]);
         assert!(left_tab_row_sizes(240, 0).is_empty());
+    }
+
+    #[test]
+    fn left_panel_labels_cover_every_saved_index() {
+        // Regressione: le etichette erano 5 mentre gli indici salvati 7:
+        // `labels[index]` andava in panico al primo disegno con Include/Git.
+        assert_eq!(menu::LEFT_TABS.len(), settings::LEFT_PANEL_KEYS.len());
+        assert!(menu::LEFT_TABS.len() > 5);
+    }
+
+    #[test]
+    fn markdown_50k_lines_uses_the_virtualized_fallback() {
+        // Il caso della segnalazione U11: 50.000 righe costruivano la vista
+        // ricca (un widget per blocco) e consumavano centinaia di MB.
+        let text: String = (0..50_000)
+            .map(|index| {
+                if index % 100 == 0 {
+                    format!("## Sezione {}\n", index / 100)
+                } else {
+                    format!("Riga {index}: **grassetto** e `codice` con lorem ipsum.\n")
+                }
+            })
+            .collect();
+        let editor = Editor::from_text(&text);
+        assert!(editor.line_count() >= 50_000);
+        // La decisione avviene sul conteggio righe, prima del parse dei
+        // blocchi: è il percorso usato da `refresh_markdown`.
+        assert!(markdown_use_source_fallback(editor.line_count(), 0));
+        let source = markdown_source_editor(editor.text());
+        // L'editor virtualizzato disegna solo le righe visibili.
+        assert!(source.is_read_only());
+        assert!(source.line_count() >= 50_000);
+        // Soglia: sotto i 600 blocchi resta la vista ricca.
+        assert!(!markdown_use_source_fallback(600, 600));
+        assert!(markdown_use_source_fallback(601, 10));
+        assert!(markdown_use_source_fallback(10, 601));
+    }
+
+    #[test]
+    fn compare_aligns_rows_and_merges_both_ways() {
+        let stamp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let path =
+            std::env::temp_dir().join(format!("oxipad-compare-{}-{stamp}.txt", std::process::id()));
+        fs::write(&path, "a\nx\nc\nd\n").unwrap();
+        let mut compare = CompareState::new("doc".to_string(), "a\nb\nc\n", &path).unwrap();
+        assert!(!compare.ops.is_empty());
+        assert_eq!(compare.rows[0].left, Some(0));
+        assert_eq!(compare.rows[0].right, Some(0));
+        // Il blocco sostituito e l'inserimento sono evidenziati.
+        assert!(compare.rows.iter().any(|row| {
+            row.left_kind == CompareKind::Replace || row.right_kind == CompareKind::Insert
+        }));
+        // Merge ripetuto A→B: alla fine B coincide con A.
+        let mut guard = 0;
+        while !compare.ops.is_empty() && guard < 20 {
+            compare.merge_to_right();
+            guard += 1;
+        }
+        assert!(compare.ops.is_empty(), "merge non convergente");
+        assert_eq!(compare.right_lines.concat(), "a\nb\nc\n");
+        // B→A sul primo blocco riscrive A con il contenuto di B.
+        let mut compare = CompareState::new("doc".to_string(), "a\nb\n", &path).unwrap();
+        compare.merge_to_left();
+        assert!(!compare.left_lines.is_empty());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn pdf_preview_keeps_only_pages_near_the_anchor() {
+        let dummy = || Some(image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]));
+        let mut preview = PdfPreview {
+            stamp: (0, 0, 0),
+            page: 250,
+            pages: 500,
+            zoom: 1.0,
+            handles: (0..500).map(|_| dummy()).collect(),
+            page_size: (595.0, 842.0),
+            sync_marker: None,
+            continuous: true,
+            crop: (0.0, 0.0, 0.0, 0.0),
+            crop_requested: (0.0, 0.0, 0.0, 0.0),
+            crops: vec![(1.0, 2.0, 3.0, 4.0); 500],
+            links: vec![
+                vec![oxi_pdf::PdfLink {
+                    rect: [0.0, 0.0, 10.0, 10.0],
+                    uri: None,
+                    dest_page: Some(1),
+                }];
+                500
+            ],
+        };
+        prune_pdf_preview(&mut preview, 250);
+        let kept: Vec<usize> = preview
+            .handles
+            .iter()
+            .enumerate()
+            .filter(|(_, handle)| handle.is_some())
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(
+            kept,
+            (250 - PDF_PREVIEW_KEEP_RADIUS..=250 + PDF_PREVIEW_KEEP_RADIUS).collect::<Vec<_>>()
+        );
+        for index in 0usize..500 {
+            let inside = index.abs_diff(250) <= PDF_PREVIEW_KEEP_RADIUS;
+            assert_eq!(preview.handles[index].is_some(), inside, "pagina {index}");
+            assert_eq!(!preview.links[index].is_empty(), inside, "link {index}");
+            assert_eq!(preview.crops[index] != (0.0, 0.0, 0.0, 0.0), inside);
+        }
+        // Bordo: l'ancora in fondo non trattiene pagine inesistenti.
+        for index in 0..500 {
+            preview.handles[index] = dummy();
+            preview.crops[index] = (1.0, 2.0, 3.0, 4.0);
+            preview.links[index] = vec![oxi_pdf::PdfLink {
+                rect: [0.0, 0.0, 10.0, 10.0],
+                uri: None,
+                dest_page: Some(1),
+            }];
+        }
+        prune_pdf_preview(&mut preview, 499);
+        let kept: Vec<usize> = preview
+            .handles
+            .iter()
+            .enumerate()
+            .filter(|(_, handle)| handle.is_some())
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(kept, (493..=499).collect::<Vec<_>>());
     }
 
     #[test]

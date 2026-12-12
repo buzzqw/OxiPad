@@ -1314,7 +1314,7 @@ impl Editor {
         let line = self.line_of(reference);
         let goal = self.display_column(line, reference);
         let target_line = line.saturating_add_signed(delta);
-        if target_line == line {
+        if target_line == line || target_line >= self.line_starts.len() {
             return false;
         }
         let target = self.byte_at_column(target_line, goal);

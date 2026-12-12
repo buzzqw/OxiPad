@@ -508,11 +508,11 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             }];
         }
         Action::ToolsMacroLoad => {
-            let path = macro_path();
-            if let Some(parent) = path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
+            let dir = macros_dir();
+            let _ = fs::create_dir_all(&dir);
+            let path = dir.join("audit-load.json");
             let _ = fs::write(&path, r#"[{"key":"text:y","shift":false,"ctrl":false}]"#);
+            OPEN_REPLY.with(|r| *r.borrow_mut() = vec![path]);
         }
         Action::ToolsCompareFiles => {
             OPEN_REPLY.with(|r| *r.borrow_mut() = vec![env.file("extra.txt")]);
@@ -1411,61 +1411,120 @@ fn check(
         }
         Action::ToolsRegexTester => {
             ensure!(state.regex_tester.is_some(), "tester non aperto");
+            if let Some(tester) = state.regex_tester.as_mut() {
+                tester.text = iced::widget::text_editor::Content::with_text("foo bar\nfoo");
+            }
             let _ = update(state, Msg::RegexTesterInput(r"\bfoo\b".to_string()));
             let report = state
                 .regex_tester
                 .as_ref()
                 .map(|tester| tester.report.clone())
                 .ok_or("tester sparito")?;
-            ensure!(report.contains("2 corrispondenze"), "{report}");
+            ensure!(
+                report.error.is_none() && report.matches.len() == 2,
+                "match attesi 2: {:?}",
+                report
+            );
+            ensure!(
+                report.count_label() == "2 match trovati",
+                "{}",
+                report.count_label()
+            );
             let _ = update(state, Msg::RegexTesterClose);
             ensure!(state.regex_tester.is_none(), "tester non chiuso");
         }
         Action::ToolsNumberConverter => {
-            ensure!(state.prompt.is_some(), "convertitore non aperto");
-            let _ = update(state, Msg::PromptInput("255".to_string()));
-            let _ = update(state, Msg::PromptSubmit);
-            let (_, body) = state.info.clone().ok_or("nessun risultato")?;
+            ensure!(state.number_converter.is_some(), "convertitore non aperto");
+            let _ = update(state, Msg::NumberConverterInput(0, "255".to_string()));
+            let converter = state
+                .number_converter
+                .as_ref()
+                .ok_or("convertitore sparito")?;
             ensure!(
-                body.contains("0xff") && body.contains("0b11111111"),
-                "{body}"
+                converter.fields[1] == "FF" && converter.fields[2] == "11111111",
+                "basi non sincronizzate: {:?}",
+                converter.fields
             );
+            let _ = update(state, Msg::NumberConverterClose);
+            ensure!(state.number_converter.is_none(), "convertitore non chiuso");
         }
         Action::ToolsColumnStats => {
-            let (_, body) = state.info.clone().ok_or("nessun risultato")?;
-            ensure!(body.contains("Numeri: 3"), "{body}");
-            ensure!(body.contains("Media: 2.000000"), "{body}");
-            ensure!(body.contains("Mediana: 2.000000"), "{body}");
+            let column_stats = state.column_stats.as_ref().ok_or("nessun risultato")?;
+            ensure!(column_stats.stats.numbers == 3, "{:?}", column_stats.stats);
+            let value = |label: &str| {
+                column_stats
+                    .stats
+                    .rows
+                    .iter()
+                    .find(|(row, _)| row == label)
+                    .map(|(_, value)| value.as_str())
+            };
+            ensure!(value("Media") == Some("2"), "{:?}", column_stats.stats);
+            ensure!(value("Mediana") == Some("2"), "{:?}", column_stats.stats);
+            let _ = update(state, Msg::ColumnStatsClose);
+            ensure!(state.column_stats.is_none(), "tabella non chiusa");
         }
         Action::ToolsLoremIpsum => {
-            ensure!(state.prompt.is_some(), "generatore non aperto");
-            let _ = update(state, Msg::PromptInput("2".to_string()));
-            let _ = update(state, Msg::PromptSubmit);
+            ensure!(state.lorem.is_some(), "generatore non aperto");
+            let _ = update(state, Msg::LoremAdjust(0, 1));
+            let preview = state
+                .lorem
+                .as_ref()
+                .map(|lorem| lorem.preview.clone())
+                .ok_or("generatore sparito")?;
+            ensure!(
+                preview.matches('.').count() >= 4 && preview.starts_with("Lorem ipsum"),
+                "testo non generato: {preview:?}"
+            );
+            let _ = update(state, Msg::LoremInsert);
+            ensure!(state.lorem.is_none(), "generatore non chiuso");
             let now = text(state);
             ensure!(
-                now.matches("Lorem ipsum").count() >= 2,
-                "testo non generato: {now:?}"
+                now.matches("Lorem ipsum").count() >= 1,
+                "testo non inserito: {now:?}"
             );
             ensure!(undo_once(state) == TEX, "non annullabile in un passo");
         }
         Action::ToolsTextConverter => {
-            ensure!(state.chooser.is_some(), "elenco conversioni non aperto");
-            let _ = update(state, Msg::ChooserPick(0));
-            ensure!(state.chooser.is_none(), "elenco non chiuso");
-            ensure!(text(state) == "uryyb", "ROT13 errato: {:?}", text(state));
-            ensure!(undo_once(state) == "hello", "non annullabile in un passo");
+            ensure!(
+                state.text_converter.is_some(),
+                "convertitore testo non aperto"
+            );
+            let _ = update(state, Msg::TextConverterKind(0));
+            let _ = update(state, Msg::TextConverterRun(true));
+            let output = state
+                .text_converter
+                .as_ref()
+                .map(|converter| converter.output.clone())
+                .ok_or("convertitore sparito")?;
+            ensure!(output == "uryyb", "ROT13 errato: {output:?}");
+            let _ = update(state, Msg::TextConverterSwap);
+            let converter = state
+                .text_converter
+                .as_ref()
+                .ok_or("convertitore sparito")?;
+            ensure!(converter.input.text() == "uryyb", "scambio non riuscito");
+            let _ = update(state, Msg::TextConverterClose);
+            ensure!(state.text_converter.is_none(), "convertitore non chiuso");
         }
         Action::ToolsShortcutEditor => {
-            ensure!(state.chooser.is_some(), "editor scorciatoie non aperto");
-            let _ = update(state, Msg::ChooserPick(0));
-            ensure!(state.chooser.is_none(), "elenco non chiuso");
+            ensure!(state.keybinding.is_some(), "editor scorciatoie non aperto");
+            ensure!(
+                state
+                    .keybinding
+                    .as_ref()
+                    .is_some_and(|kb| kb.rows.len() > 10),
+                "tabella scorciatoie vuota"
+            );
+            let _ = update(state, Msg::KeybindingSelect(0));
             let target = state
-                .shortcut_edit_target
-                .clone()
-                .ok_or("voce della scorciatoia non scelta")?;
-            ensure!(state.prompt.is_some(), "richiesta chord non aperta");
-            let _ = update(state, Msg::PromptInput("Ctrl+Alt+9".to_string()));
-            let _ = update(state, Msg::PromptSubmit);
+                .keybinding
+                .as_ref()
+                .and_then(|kb| kb.rows.first())
+                .map(|row| row.path.clone())
+                .ok_or("prima voce mancante")?;
+            let _ = update(state, Msg::KeybindingDraft("Ctrl+Alt+9".to_string()));
+            let _ = update(state, Msg::KeybindingAssign);
             let overrides = state.settings.shortcut_overrides();
             ensure!(
                 overrides.get(&target).map(String::as_str) == Some("Ctrl+Alt+9"),
@@ -1480,6 +1539,13 @@ fn check(
                 shortcut.as_ref() == "Ctrl+Alt+9",
                 "menu non aggiornato: {shortcut}"
             );
+            let _ = update(state, Msg::KeybindingResetAll);
+            ensure!(
+                state.settings.shortcut_overrides().is_empty(),
+                "ripristino totale non riuscito"
+            );
+            let _ = update(state, Msg::KeybindingCancel);
+            ensure!(state.keybinding.is_none(), "editor non chiuso");
         }
         Action::ToolsReloadConfig => {
             ensure!(
@@ -1515,11 +1581,14 @@ fn check(
             ensure!(text(state) == "xxx", "macro N volte: {:?}", text(state));
         }
         Action::ToolsMacroSave => {
-            let path = macro_path();
+            ensure!(state.prompt.is_some(), "richiesta nome macro non aperta");
+            let _ = update(state, Msg::PromptInput("audit-save".to_string()));
+            let _ = update(state, Msg::PromptSubmit);
+            let path = macros_dir().join("audit-save.json");
             let saved = fs::read_to_string(&path).unwrap_or_default();
             ensure!(
-                saved.contains("text:x"),
-                "macro non salvata in {}",
+                saved.contains("text:x") && saved.contains("audit-save"),
+                "macro non salvata in {}: {saved}",
                 path.display()
             );
         }
@@ -1531,9 +1600,14 @@ fn check(
             );
         }
         Action::ToolsCompareFiles => {
-            let (title, body) = state.info.clone().ok_or("nessun confronto")?;
-            ensure!(title.contains("Confronto"), "{title}");
-            ensure!(body.contains("extra"), "diff vuoto: {body}");
+            let compare = state.compare.as_ref().ok_or("nessun confronto")?;
+            ensure!(!compare.rows.is_empty(), "vista confronto vuota");
+            ensure!(compare.right_name.contains("extra"), "file B errato");
+            let _ = update(state, Msg::CompareNextDiff);
+            let _ = update(state, Msg::CompareCopyRight);
+            let _ = update(state, Msg::CompareCopyLeft);
+            let _ = update(state, Msg::CompareClose);
+            ensure!(state.compare.is_none(), "confronto non chiuso");
         }
         Action::ToolsSessionManager => {
             ensure!(state.chooser.is_some(), "elenco sessioni non aperto");
@@ -1571,9 +1645,17 @@ fn check(
             );
         }
         Action::DiffSaved => {
-            let (title, body) = state.info.clone().ok_or("nessun confronto")?;
-            ensure!(title.contains("Confronto"), "{title}");
-            ensure!(body.contains("modifica"), "diff vuoto: {body}");
+            let compare = state.compare.as_ref().ok_or("nessun confronto")?;
+            ensure!(!compare.rows.is_empty(), "vista confronto vuota");
+            ensure!(
+                compare
+                    .left_lines
+                    .iter()
+                    .any(|line| line.contains("modifica")),
+                "testo modificato assente dal confronto"
+            );
+            let _ = update(state, Msg::CompareClose);
+            ensure!(state.compare.is_none(), "confronto non chiuso");
         }
         Action::GeneratePdf => {
             ensure!(!state.build_running, "build ancora in corso");

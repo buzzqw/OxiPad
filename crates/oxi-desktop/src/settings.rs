@@ -1768,6 +1768,18 @@ impl AppSettings {
         )
     }
 
+    /// Ripristina tutte le scorciatoie predefinite (dialogo Editor
+    /// scorciatoie → «Ripristina tutto»).
+    pub fn clear_shortcut_overrides(&mut self) -> bool {
+        if self.shortcut_overrides().is_empty() {
+            return false;
+        }
+        self.set(
+            "editor/shortcut_overrides",
+            SettingValue::String("{}".to_string()),
+        )
+    }
+
     /// Barra di formattazione LaTeX/Markdown (`view/lang_toolbar` della 2.x).
     /// Default spento come `checked=false` upstream in 2.3.0.
     pub fn lang_toolbar(&self) -> bool {

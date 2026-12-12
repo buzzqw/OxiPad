@@ -3,24 +3,8 @@
 //! Funzioni pure e testabili; il desktop si limita a mostrare il risultato o a
 //! inserirlo nel documento.
 
-use oxi_regex::python_compat::{Flags, find_all};
+use oxi_regex::python_compat::{CompiledRegex, Flags, RegexError, find_all, sub};
 use std::path::Path;
-
-/// Converte testo applicando `op`; `None` se l'input non è valido.
-pub type Conversion = fn(&str) -> Result<String, String>;
-
-/// Operazioni di «Converti testo…» nell'ordine del dialogo.
-pub const CONVERSIONS: &[(&str, Conversion)] = &[
-    ("ROT13", rot13),
-    ("URL encode", url_encode),
-    ("URL decode", url_decode),
-    ("Base64 encode", base64_encode),
-    ("Base64 decode", base64_decode),
-    ("HTML escape", html_escape),
-    ("HTML unescape", html_unescape),
-    ("Hex encode", hex_encode),
-    ("Hex decode", hex_decode),
-];
 
 pub fn rot13(text: &str) -> Result<String, String> {
     Ok(text
@@ -216,30 +200,67 @@ pub fn parse_integer(text: &str) -> Option<i128> {
     Some(if negative { -value } else { value })
 }
 
+/// I quattro campi del convertitore numerico (dec, esadecimale, binario,
+/// ottale) senza prefisso, come il dialogo upstream.
 #[must_use]
-pub fn number_report(text: &str) -> Option<String> {
-    let value = parse_integer(text)?;
+pub fn number_fields(value: i128) -> [String; 4] {
+    let unsigned = value.unsigned_abs();
     let dec = value.to_string();
     let hex = if value < 0 {
-        format!("-0x{:x}", value.unsigned_abs())
+        format!("-{unsigned:X}")
     } else {
-        format!("0x{value:x}")
-    };
-    let oct = if value < 0 {
-        format!("-0o{:o}", value.unsigned_abs())
-    } else {
-        format!("0o{value:o}")
+        format!("{unsigned:X}")
     };
     let bin = if value < 0 {
-        format!("-0b{:b}", value.unsigned_abs())
+        format!("-{unsigned:b}")
     } else {
-        format!("0b{value:b}")
+        format!("{unsigned:b}")
     };
-    Some(format!(
-        "Decimale: {dec}\nEsadecimale: {hex}\nOttale: {oct}\nBinario: {bin}\nCarattere: {}",
-        char::from_u32(u32::try_from(value).ok()?)
-            .map_or_else(|| "—".to_string(), |c| format!("{c:?}"))
-    ))
+    let oct = if value < 0 {
+        format!("-{unsigned:o}")
+    } else {
+        format!("{unsigned:o}")
+    };
+    [dec, hex, bin, oct]
+}
+
+/// Interpreta il contenuto di un campo del convertitore nella base `radix`
+/// (2, 8, 10, 16); accetta un segno e, per comodità, il prefisso `0x/0o/0b`.
+#[must_use]
+pub fn parse_number_base(text: &str, radix: u32) -> Option<i128> {
+    let cleaned = text.trim().replace('_', "");
+    if cleaned.is_empty() {
+        return None;
+    }
+    let (negative, body) = match cleaned.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, cleaned.strip_prefix('+').unwrap_or(&cleaned)),
+    };
+    let body = match radix {
+        16 => body
+            .strip_prefix("0x")
+            .or_else(|| body.strip_prefix("0X"))
+            .unwrap_or(body),
+        8 => body
+            .strip_prefix("0o")
+            .or_else(|| body.strip_prefix("0O"))
+            .unwrap_or(body),
+        2 => body
+            .strip_prefix("0b")
+            .or_else(|| body.strip_prefix("0B"))
+            .unwrap_or(body),
+        _ => body,
+    };
+    let magnitude = u128::from_str_radix(body, radix).ok()?;
+    if negative {
+        if magnitude == i128::MAX as u128 + 1 {
+            Some(i128::MIN)
+        } else {
+            i128::try_from(magnitude).ok().map(|value| -value)
+        }
+    } else {
+        i128::try_from(magnitude).ok()
+    }
 }
 
 /// Estrae i numeri come `extract_numbers` di NotePadPQ (virgola decimale
@@ -272,13 +293,25 @@ pub fn extract_numbers(text: &str) -> Vec<f64> {
         .unwrap_or_default()
 }
 
+/// Statistiche di colonna pronte per la tabella del dialogo upstream.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColumnStats {
+    pub numbers: usize,
+    pub rows: Vec<(String, String)>,
+}
+
+/// Calcola le statistiche come `ui/column_stats.py` (le stesse dieci voci,
+/// nello stesso ordine).
 #[must_use]
-pub fn column_stats(text: &str) -> String {
+pub fn column_stats(text: &str) -> ColumnStats {
     let numbers = extract_numbers(text);
-    if numbers.is_empty() {
-        return "Nessun numero nel testo.\n".to_string();
-    }
     let n = numbers.len();
+    if numbers.is_empty() {
+        return ColumnStats {
+            numbers: 0,
+            rows: Vec::new(),
+        };
+    }
     let total: f64 = numbers.iter().sum();
     let mean = total / n as f64;
     let mut sorted = numbers.clone();
@@ -297,7 +330,7 @@ pub fn column_stats(text: &str) -> String {
         *counts.entry(format!("{value:.6}")).or_insert(0) += 1;
     }
     let max_freq = counts.values().copied().max().unwrap_or(0);
-    let mode = counts
+    let modes: Vec<String> = counts
         .iter()
         .filter(|(_, count)| **count == max_freq)
         .map(|(value, _)| {
@@ -306,13 +339,66 @@ pub fn column_stats(text: &str) -> String {
                 .trim_end_matches('.')
                 .to_string()
         })
-        .take(3)
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "Numeri: {n}\nSomma: {total:.6}\nMedia: {mean:.6}\nMediana: {median:.6}\nModa: {mode}\nMinimo: {min:.6}\nMassimo: {max:.6}\nIntervallo: {:.6}\nDeviazione standard: {std_dev:.6}\nVarianza: {variance:.6}\n",
-        max - min
-    )
+        .collect();
+    let mut mode = modes.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+    if modes.len() > 3 {
+        mode.push('…');
+    }
+    ColumnStats {
+        numbers: n,
+        rows: vec![
+            ("Conteggio".to_string(), format_thousands(n)),
+            ("Somma".to_string(), format_sig(total, 6)),
+            ("Media".to_string(), format_sig(mean, 6)),
+            ("Mediana".to_string(), format_sig(median, 6)),
+            ("Moda".to_string(), mode),
+            ("Minimo".to_string(), format_sig(min, 6)),
+            ("Massimo".to_string(), format_sig(max, 6)),
+            ("Range".to_string(), format_sig(max - min, 6)),
+            ("Deviazione standard".to_string(), format_sig(std_dev, 6)),
+            ("Varianza".to_string(), format_sig(variance, 6)),
+        ],
+    }
+}
+
+/// `f"{value:.6g}"` di Python, senza notazione esponenziale esasperata.
+fn format_sig(value: f64, digits: i32) -> String {
+    if !value.is_finite() {
+        return value.to_string();
+    }
+    if value == 0.0 {
+        return "0".to_string();
+    }
+    let exponent = value.abs().log10().floor() as i32;
+    let decimals = (digits - 1 - exponent).max(0) as usize;
+    let text = format!("{value:.decimals$}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    let text = if text == "-0" { "0" } else { text };
+    text.to_string()
+}
+
+fn format_thousands(value: usize) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+impl ColumnStats {
+    /// Testo copiabile negli appunti (una voce per riga).
+    #[must_use]
+    pub fn to_clipboard_text(&self) -> String {
+        self.rows
+            .iter()
+            .map(|(label, value)| format!("{label}: {value}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 /// Tester regex: prime 50 corrispondenze con riga e colonna (1-based).
@@ -405,35 +491,197 @@ pub fn rgb_percent_string(r: u8, g: u8, b: u8) -> String {
     format!("rgb({}%, {}%, {}%)", percent(r), percent(g), percent(b))
 }
 
-pub fn regex_report(pattern: &str, text: &str) -> Result<String, String> {
-    if pattern.is_empty() {
-        return Err("espressione vuota".to_string());
-    }
-    let matches = find_all(pattern, text, Flags::default()).map_err(|error| error.to_string())?;
-    if matches.is_empty() {
-        return Ok("Nessuna corrispondenza.\n".to_string());
-    }
-    let mut out = format!("{} corrispondenze:\n", matches.len());
-    for (index, found) in matches.iter().take(50).enumerate() {
-        let before = &text[..found.start];
-        let line = before.bytes().filter(|byte| *byte == b'\n').count() + 1;
-        let column = before
-            .rsplit('\n')
-            .next()
-            .map_or(1, |s| s.chars().count() + 1);
-        let mut snippet: String = text[found.start..found.end].chars().take(60).collect();
-        if snippet.len() < found.end - found.start {
-            snippet.push('…');
+/// Flag del tester regex: i quattro checkbox del dialogo upstream
+/// (`regex_tester.py`: `re.IGNORECASE`, `MULTILINE`, `DOTALL`, `VERBOSE`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RegexTestFlags {
+    pub ignore_case: bool,
+    pub multiline: bool,
+    pub dot_all: bool,
+    pub verbose: bool,
+}
+
+impl RegexTestFlags {
+    fn engine(self) -> Flags {
+        Flags {
+            case_insensitive: self.ignore_case,
+            multiline: self.multiline,
+            dot_all: self.dot_all,
+            verbose: self.verbose,
         }
-        out.push_str(&format!(
-            "{}. riga {line}, colonna {column}: {snippet:?}\n",
-            index + 1
-        ));
     }
-    if matches.len() > 50 {
-        out.push_str("…\n");
+}
+
+/// Gruppo catturato di un match; `None` = gruppo non partecipante
+/// (Python `m.group(n) is None`, mostrato come «None»).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegexGroupRow {
+    pub index: usize,
+    pub text: Option<String>,
+}
+
+/// Un match del tester, con offset in **caratteri** come Python.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegexMatchRow {
+    /// Testo del match troncato a 80 caratteri (come l'oracle).
+    pub text: String,
+    pub start: usize,
+    pub end: usize,
+    /// Gruppi 1..=ultimo gruppo partecipante.
+    pub groups: Vec<RegexGroupRow>,
+}
+
+/// Tetto del testo analizzato e dei match elencati: incollare un documento
+/// intero non deve bloccare la UI a ogni tasto (il dialogo upstream
+/// riduceva il campione esterno a 10.000 caratteri).
+pub const REGEX_TEST_MAX_CHARS: usize = 200_000;
+pub const REGEX_TEST_MAX_MATCHES: usize = 1_000;
+
+/// Esito del tester regex; gli errori sono già presentati all'utente.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RegexTestReport {
+    pub error: Option<String>,
+    pub matches: Vec<RegexMatchRow>,
+    /// Il testo di prova è stato troncato a [`REGEX_TEST_MAX_CHARS`].
+    pub truncated: bool,
+    /// Sono stati elencati solo i primi [`REGEX_TEST_MAX_MATCHES`] match.
+    pub limited_matches: bool,
+    /// Risultato della sostituzione, calcolato solo con template non vuoto
+    /// e almeno un match (come l'oracle).
+    pub replacement: Option<Result<String, String>>,
+}
+
+impl RegexTestReport {
+    /// Etichetta del conteggio con le stesse forme dell'oracle.
+    #[must_use]
+    pub fn count_label(&self) -> String {
+        match self.matches.len() {
+            0 => "0 match trovati".to_string(),
+            1 => "1 match trovato".to_string(),
+            n if self.limited_matches => format!("{n}+ match trovati"),
+            n => format!("{n} match trovati"),
+        }
     }
-    Ok(out)
+}
+
+fn regex_error_text(error: &RegexError) -> String {
+    match error {
+        RegexError::Unsupported(construct) => {
+            format!("costrutto non supportato: {construct}")
+        }
+        RegexError::Invalid(message) => format!("espressione non valida: {message}"),
+        RegexError::MissingGroup(group) => format!("gruppo inesistente: {group}"),
+    }
+}
+
+/// Tester espressioni regolari come `ui/regex_tester.py`: guardia ReDoS,
+/// flag, elenco match con offset/gruppi e anteprima sostituzione.
+#[must_use]
+pub fn regex_test(
+    pattern: &str,
+    replacement: &str,
+    text: &str,
+    flags: RegexTestFlags,
+) -> RegexTestReport {
+    if pattern.is_empty() {
+        return RegexTestReport::default();
+    }
+    if let Some(unsafe_pattern) = oxi_regex::has_catastrophic_backtracking(pattern).then(|| {
+        "Pattern regex potenzialmente catastrofico: evita quantificatori annidati come (a+)+ o (.*)*."
+            .to_string()
+    }) {
+        return RegexTestReport {
+            error: Some(format!("⚠ {unsafe_pattern}")),
+            ..RegexTestReport::default()
+        };
+    }
+    // Campione limitato: l'offset in caratteri si calcola in un solo passo.
+    let mut cut = text.len();
+    for (seen, (index, _)) in text.char_indices().enumerate() {
+        if seen == REGEX_TEST_MAX_CHARS {
+            cut = index;
+            break;
+        }
+    }
+    let truncated = cut < text.len();
+    let sample = &text[..cut];
+
+    let engine = flags.engine();
+    let compiled = match CompiledRegex::new(pattern, engine) {
+        Ok(compiled) => compiled,
+        Err(error) => {
+            return RegexTestReport {
+                error: Some(format!("⚠ {}", regex_error_text(&error))),
+                ..RegexTestReport::default()
+            };
+        }
+    };
+    let mut rows: Vec<RegexMatchRow> = Vec::new();
+    let mut limited_matches = false;
+    let mut pos = 0usize;
+    let mut byte_cursor = 0usize;
+    let mut char_cursor = 0usize;
+    loop {
+        let spans = match compiled.captures_at(sample, pos) {
+            Ok(Some(spans)) => spans,
+            Ok(None) => break,
+            Err(error) => {
+                return RegexTestReport {
+                    error: Some(format!("⚠ {}", regex_error_text(&error))),
+                    ..RegexTestReport::default()
+                };
+            }
+        };
+        let (start, end) = spans[0].expect("group 0 always participates");
+        char_cursor += sample[byte_cursor..start].chars().count();
+        let start_char = char_cursor;
+        let end_char = start_char + sample[start..end].chars().count();
+        byte_cursor = start;
+        let last_group = spans.iter().rposition(Option::is_some).unwrap_or(0);
+        let groups = (1..=last_group)
+            .map(|index| RegexGroupRow {
+                index,
+                text: spans
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .map(|(group_start, group_end)| sample[group_start..group_end].to_string()),
+            })
+            .collect();
+        rows.push(RegexMatchRow {
+            text: sample[start..end].chars().take(80).collect(),
+            start: start_char,
+            end: end_char,
+            groups,
+        });
+        if rows.len() >= REGEX_TEST_MAX_MATCHES {
+            limited_matches = true;
+            break;
+        }
+        if end > start {
+            pos = end;
+        } else if end >= sample.len() {
+            break;
+        } else {
+            // Match vuoto: Python avanza di un carattere e lo riporta.
+            pos = end + sample[end..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    let replacement = if replacement.is_empty() || rows.is_empty() {
+        None
+    } else {
+        Some(match sub(pattern, replacement, sample, engine) {
+            Ok(result) => Ok(result.text),
+            Err(error) => Err(format!("Errore sostituzione: {}", regex_error_text(&error))),
+        })
+    };
+    RegexTestReport {
+        error: None,
+        matches: rows,
+        truncated,
+        limited_matches,
+        replacement,
+    }
 }
 
 /// Frequenza delle parole (top 50), come `action_word_frequency` di NotePadPQ.
@@ -1001,31 +1249,176 @@ pub fn wrap_text(text: &str, width: usize) -> String {
     out.join("\n")
 }
 
-/// Testo segnaposto in italiano, come il generatore di NotePadPQ.
+/// Vocabolario di `ui/lorem_ipsum.py` (stesse parole, stessa distribuzione).
+const LOREM_WORDS: &[&str] = &[
+    "lorem",
+    "ipsum",
+    "dolor",
+    "sit",
+    "amet",
+    "consectetur",
+    "adipiscing",
+    "elit",
+    "sed",
+    "eiusmod",
+    "tempor",
+    "incididunt",
+    "labore",
+    "dolore",
+    "magna",
+    "aliqua",
+    "enim",
+    "minim",
+    "veniam",
+    "quis",
+    "nostrud",
+    "exercitation",
+    "ullamco",
+    "laboris",
+    "nisi",
+    "aliquip",
+    "commodo",
+    "consequat",
+    "duis",
+    "aute",
+    "irure",
+    "reprehenderit",
+    "voluptate",
+    "velit",
+    "esse",
+    "cillum",
+    "fugiat",
+    "nulla",
+    "pariatur",
+    "excepteur",
+    "sint",
+    "occaecat",
+    "cupidatat",
+    "proident",
+    "culpa",
+    "officia",
+    "deserunt",
+    "mollit",
+    "anim",
+    "laborum",
+    "perspiciatis",
+    "unde",
+    "omnis",
+    "natus",
+    "error",
+    "voluptatem",
+    "accusantium",
+    "doloremque",
+    "laudantium",
+    "totam",
+    "aperiam",
+    "eaque",
+    "ipsa",
+    "quae",
+    "illo",
+    "inventore",
+    "veritatis",
+    "quasi",
+    "architecto",
+    "beatae",
+    "vitae",
+    "dicta",
+    "explicabo",
+    "nemo",
+    "ipsam",
+    "quia",
+    "voluptas",
+    "aspernatur",
+    "odit",
+    "fugit",
+    "consequuntur",
+    "magni",
+    "dolores",
+    "ratione",
+    "sequi",
+    "nesciunt",
+    "neque",
+    "porro",
+    "quisquam",
+    "adipisci",
+    "numquam",
+    "eius",
+    "modi",
+    "tempora",
+    "incidunt",
+    "dolorem",
+    "laborum",
+];
+
+const LOREM_FIRST: &[&str] = &[
+    "lorem",
+    "ipsum",
+    "dolor",
+    "sit",
+    "amet",
+    "consectetur",
+    "adipiscing",
+    "elit",
+    "sed",
+    "eiusmod",
+    "tempor",
+    "incididunt",
+    "labore",
+    "dolore",
+    "magna",
+    "aliqua",
+];
+
+fn lorem_next(state: &mut u64) -> u64 {
+    // xorshift64*: deterministico e sufficiente per il segnaposto.
+    let mut x = *state;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    *state = x;
+    x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+}
+
+/// Genera testo segnaposto come `ui/lorem_ipsum.py`:
+/// paragrafi, frasi per paragrafo (6–14 parole), primo paragrafo classico
+/// opzionale e separatore scelto. `seed` diverso = testo diverso
+/// (il pulsante «Genera» incrementa il seed).
 #[must_use]
-pub fn lorem(paragraphs: usize) -> String {
-    const SENTENCES: [&str; 6] = [
-        "Lorem ipsum dolor sit amet, consectetur adipiscing elit.",
-        "Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
-        "Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris.",
-        "Duis aute irure dolor in reprehenderit in voluptate velit esse.",
-        "Excepteur sint occaecat cupidatat non proident, sunt in culpa.",
-        "Qui officia deserunt mollit anim id est laborum.",
-    ];
-    let mut out = String::new();
+pub fn lorem_with(
+    paragraphs: usize,
+    sentences_per_paragraph: usize,
+    classic_first: bool,
+    separator: &str,
+    seed: u64,
+) -> String {
+    let mut rng = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut result: Vec<String> = Vec::with_capacity(paragraphs.max(1));
     for paragraph in 0..paragraphs.max(1) {
-        if paragraph > 0 {
-            out.push_str("\n\n");
+        let mut sentences: Vec<String> = Vec::with_capacity(sentences_per_paragraph.max(1));
+        for sentence in 0..sentences_per_paragraph.max(1) {
+            if classic_first && paragraph == 0 && sentence == 0 {
+                let mut words = LOREM_FIRST.join(" ");
+                if let Some(first) = words.get_mut(0..1) {
+                    first.make_ascii_uppercase();
+                }
+                words.push('.');
+                sentences.push(words);
+                continue;
+            }
+            let count = 6 + (lorem_next(&mut rng) % 9) as usize;
+            let words: Vec<&str> = (0..count)
+                .map(|_| LOREM_WORDS[(lorem_next(&mut rng) as usize) % LOREM_WORDS.len()])
+                .collect();
+            let mut sentence = words.join(" ");
+            if let Some(first) = sentence.get_mut(0..1) {
+                first.make_ascii_uppercase();
+            }
+            sentence.push('.');
+            sentences.push(sentence);
         }
-        for sentence in 0..5 {
-            let index = (paragraph * 5 + sentence) % SENTENCES.len();
-            out.push_str(SENTENCES[index]);
-            out.push(' ');
-        }
-        out.pop();
+        result.push(sentences.join(" "));
     }
-    out.push('\n');
-    out
+    result.join(separator)
 }
 
 #[cfg(test)]
@@ -1036,7 +1429,10 @@ mod tests {
     fn conversions_round_trip() {
         let text = "Ciao, mondo & caffè 🌍";
         for (encode, decode) in [
-            (url_encode as Conversion, url_decode as Conversion),
+            (
+                url_encode as fn(&str) -> Result<String, String>,
+                url_decode as fn(&str) -> Result<String, String>,
+            ),
             (base64_encode, base64_decode),
             (html_escape, html_unescape),
             (hex_encode, hex_decode),
@@ -1056,26 +1452,205 @@ mod tests {
         assert_eq!(parse_integer("0b1010"), Some(10));
         assert_eq!(parse_integer("0o17"), Some(15));
         assert_eq!(parse_integer("-16"), Some(-16));
-        let report = number_report("255").unwrap();
-        assert!(report.contains("Esadecimale: 0xff"));
-        assert!(report.contains("Binario: 0b11111111"));
     }
 
     #[test]
     fn numbers_and_stats() {
         assert_eq!(extract_numbers("3,25 e 2.5e2"), vec![3.25, 250.0]);
         let report = column_stats("1\n2\n3\n");
-        assert!(report.contains("Numeri: 3"));
-        assert!(report.contains("Media: 2.000000"));
-        assert!(report.contains("Mediana: 2.000000"));
+        assert_eq!(report.numbers, 3);
+        let value = |label: &str| {
+            report
+                .rows
+                .iter()
+                .find(|(row, _)| row == label)
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(value("Conteggio"), Some("3"));
+        assert_eq!(value("Media"), Some("2"));
+        assert_eq!(value("Mediana"), Some("2"));
+        assert_eq!(report.to_clipboard_text().lines().count(), 10);
+        assert!(column_stats("nessun numero").rows.is_empty());
     }
 
     #[test]
-    fn regex_lists_matches() {
-        let report = regex_report(r"\bfoo\b", "foo bar\nfoo").unwrap();
-        assert!(report.contains("2 corrispondenze"));
-        assert!(report.contains("riga 1, colonna 1"));
-        assert!(report.contains("riga 2, colonna 1"));
+    fn lorem_generator_honours_the_dialog_options() {
+        let text = lorem_with(3, 4, true, "\n\n", 7);
+        assert_eq!(text.split("\n\n").count(), 3);
+        assert!(text.starts_with("Lorem ipsum dolor sit amet"));
+        // 4 frasi per paragrafo: 12 punti fermi in totale.
+        assert_eq!(text.matches('.').count(), 12);
+        // Separatore a capo singolo e nessun paragrafo classico.
+        let text = lorem_with(2, 2, false, "\n", 3);
+        assert_eq!(text.split('\n').count(), 2);
+        assert!(!text.starts_with("Lorem ipsum"));
+        assert_eq!(text.matches('.').count(), 4);
+        // Seed diverso = testo diverso (il pulsante «Genera»).
+        assert_ne!(
+            lorem_with(1, 3, false, " ", 1),
+            lorem_with(1, 3, false, " ", 2)
+        );
+    }
+
+    #[test]
+    fn number_converter_fields_round_trip() {
+        assert_eq!(
+            number_fields(255),
+            [
+                "255".to_string(),
+                "FF".to_string(),
+                "11111111".to_string(),
+                "377".to_string()
+            ]
+        );
+        assert_eq!(parse_number_base("FF", 16), Some(255));
+        assert_eq!(parse_number_base("0xff", 16), Some(255));
+        assert_eq!(parse_number_base("-0b101", 2), Some(-5));
+        assert_eq!(parse_number_base("1_000", 10), Some(1000));
+        assert_eq!(parse_number_base("", 10), None);
+        assert_eq!(parse_number_base("z", 10), None);
+        for value in [-1_000_000_i128, -1, 0, 42, i128::from(i64::MAX), i128::MIN] {
+            let fields = number_fields(value);
+            for (index, radix) in [10, 16, 2, 8].into_iter().enumerate() {
+                assert_eq!(
+                    parse_number_base(&fields[index], radix),
+                    Some(value),
+                    "campo {index} di {value}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn regex_tester_lists_matches_groups_and_char_offsets() {
+        let report = regex_test(
+            r"(?P<n>\w+)@(\w+)",
+            "",
+            "é a@b c@d",
+            RegexTestFlags::default(),
+        );
+        assert!(report.error.is_none());
+        assert_eq!(report.count_label(), "2 match trovati");
+        assert_eq!(report.matches[0].text, "a@b");
+        // Offset in caratteri come Python (é conta 1, non 2 byte).
+        assert_eq!((report.matches[0].start, report.matches[0].end), (2, 5));
+        assert_eq!(report.matches[0].groups.len(), 2);
+        assert_eq!(report.matches[0].groups[0].text.as_deref(), Some("a"));
+        assert_eq!(report.matches[0].groups[1].text.as_deref(), Some("b"));
+        // Un gruppo non partecipante resta nella lista (come str(m.group(n))).
+        let report = regex_test("(a)|(b)", "", "b", RegexTestFlags::default());
+        assert_eq!(report.matches[0].groups.len(), 2);
+        assert_eq!(report.matches[0].groups[0].text, None);
+        assert_eq!(report.matches[0].groups[1].text.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn regex_tester_honours_the_four_flags() {
+        let ignore = RegexTestFlags {
+            ignore_case: true,
+            ..RegexTestFlags::default()
+        };
+        assert_eq!(regex_test("alfa", "", "ALFA alfa", ignore).matches.len(), 2);
+        assert_eq!(
+            regex_test("alfa", "", "ALFA alfa", RegexTestFlags::default())
+                .matches
+                .len(),
+            1
+        );
+
+        let multiline = RegexTestFlags {
+            multiline: true,
+            ..RegexTestFlags::default()
+        };
+        assert_eq!(regex_test("^b", "", "a\nb", multiline).matches.len(), 1);
+        assert_eq!(
+            regex_test("^b", "", "a\nb", RegexTestFlags::default())
+                .matches
+                .len(),
+            0
+        );
+
+        let dot_all = RegexTestFlags {
+            dot_all: true,
+            ..RegexTestFlags::default()
+        };
+        assert_eq!(regex_test("a.b", "", "a\nb", dot_all).matches.len(), 1);
+        assert_eq!(
+            regex_test("a.b", "", "a\nb", RegexTestFlags::default())
+                .matches
+                .len(),
+            0
+        );
+
+        let verbose = RegexTestFlags {
+            verbose: true,
+            ..RegexTestFlags::default()
+        };
+        // Spazi e commento ignorati: il pattern è `ab`.
+        assert_eq!(
+            regex_test(" a b # commento", "", "ab", verbose)
+                .matches
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn regex_tester_reports_python_empty_matches() {
+        let report = regex_test("a|", "", "a", RegexTestFlags::default());
+        assert_eq!(report.matches.len(), 2);
+        assert_eq!((report.matches[0].start, report.matches[0].end), (0, 1));
+        assert_eq!((report.matches[1].start, report.matches[1].end), (1, 1));
+        // Il campione enorme viene troncato, non analizzato per intero.
+        let huge = "x".repeat(REGEX_TEST_MAX_CHARS + 10);
+        let report = regex_test("x", "", &huge, RegexTestFlags::default());
+        assert!(report.truncated);
+        assert_eq!(report.matches.len(), REGEX_TEST_MAX_MATCHES);
+        assert!(report.limited_matches);
+    }
+
+    #[test]
+    fn regex_tester_previews_backreference_replacement() {
+        let report = regex_test(
+            r"(?P<name>\w+)-(\d+)",
+            r"\g<name>:\2",
+            "a-1 b-22",
+            RegexTestFlags::default(),
+        );
+        assert_eq!(report.replacement, Some(Ok("a:1 b:22".to_string())));
+        // Template vuoto: nessuna anteprima (come l'oracle).
+        assert_eq!(
+            regex_test("a", "", "a", RegexTestFlags::default()).replacement,
+            None
+        );
+        // Gruppo inesistente: errore guidato, non panico.
+        let report = regex_test("a", r"\9", "a", RegexTestFlags::default());
+        assert!(matches!(report.replacement, Some(Err(_))));
+    }
+
+    #[test]
+    fn regex_tester_reports_errors_and_guards_redos() {
+        let invalid = regex_test("(", "", "x", RegexTestFlags::default());
+        assert!(
+            invalid
+                .error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("⚠ "))
+        );
+        assert!(invalid.matches.is_empty());
+        let unsafe_pattern = regex_test(r"(a+)+", "", "aaa", RegexTestFlags::default());
+        assert!(
+            unsafe_pattern
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("catastrofico")),
+            "{:?}",
+            unsafe_pattern.error
+        );
+        // Pattern vuoto: dialogo pulito, nessun errore.
+        let empty = regex_test("", "", "x", RegexTestFlags::default());
+        assert!(empty.error.is_none() && empty.matches.is_empty());
+        assert_eq!(empty.count_label(), "0 match trovati");
     }
 
     #[test]

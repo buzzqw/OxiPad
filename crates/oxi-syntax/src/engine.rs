@@ -1176,6 +1176,7 @@ impl Lexer {
             case_insensitive: lexer.flags_value & 2 != 0,
             multiline: lexer.flags_value & 8 != 0,
             dot_all: lexer.flags_value & 16 != 0,
+            verbose: false,
         };
         let states = lexer
             .states
@@ -2487,6 +2488,7 @@ mod tests {
             case_insensitive: false,
             multiline: true,
             dot_all: false,
+            verbose: false,
         }
     }
 

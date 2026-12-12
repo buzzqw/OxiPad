@@ -362,6 +362,10 @@ pub struct Flags {
     pub case_insensitive: bool,
     pub multiline: bool,
     pub dot_all: bool,
+    /// Python `re.VERBOSE` (`x`): whitespace outside classes is ignored and
+    /// `#` starts a comment to the end of the line.  Both engines support the
+    /// inline `(?x)` form, which is what [`build_flags`] emits.
+    pub verbose: bool,
 }
 
 /// One match.
@@ -407,26 +411,85 @@ fn build_flags(flags: Flags) -> String {
     if flags.dot_all {
         inline.push('s');
     }
+    if flags.verbose {
+        inline.push('x');
+    }
     inline
 }
 
-fn compile(pattern: &str, flags: Flags) -> Result<(Compiled, Classification), RegexError> {
-    let classification = classify(pattern)?;
-    let prefix = build_flags(flags);
-    let source = if prefix.is_empty() {
-        classification.translated.clone()
-    } else {
-        format!("(?{prefix}){}", classification.translated)
-    };
-    let compiled = match classification.engine {
-        Engine::Linear => {
-            Compiled::Linear(Regex::new(&source).map_err(|e| RegexError::Invalid(e.to_string()))?)
+/// Python `re.VERBOSE` lets `\ ` and `\#` escape whitespace/comments.
+/// Rust's inline `x` mode would still drop an escaped space, so rewrite the
+/// two escaped forms as character escapes before compiling.
+fn expand_verbose_escapes(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars().peekable();
+    // Rust's `x` mode strips whitespace inside classes too; Python keeps it.
+    let mut in_class = false;
+    let mut class_first = false;
+    let mut comment = false;
+    while let Some(c) = chars.next() {
+        if comment {
+            // `#` comment fino a fine riga (Python re.VERBOSE).
+            if c == '\n' {
+                comment = false;
+            }
+            continue;
         }
-        Engine::Fancy => Compiled::Fancy(
-            fancy_regex::Regex::new(&source).map_err(|e| RegexError::Invalid(e.to_string()))?,
-        ),
-    };
-    Ok((compiled, classification))
+        if c == '\\' {
+            match chars.peek().copied() {
+                Some(' ') => {
+                    chars.next();
+                    out.push_str("\\x20");
+                }
+                Some('#') => {
+                    chars.next();
+                    out.push_str("\\x23");
+                }
+                Some(next) => {
+                    chars.next();
+                    out.push('\\');
+                    out.push(next);
+                }
+                None => out.push('\\'),
+            }
+            if in_class {
+                class_first = false;
+            }
+            continue;
+        }
+        if in_class {
+            match c {
+                ']' if !class_first => in_class = false,
+                '^' if class_first => {}
+                _ => class_first = false,
+            }
+            match c {
+                ' ' => out.push_str("\\x20"),
+                '\t' => out.push_str("\\t"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\u{b}' => out.push_str("\\x0b"),
+                '\u{c}' => out.push_str("\\f"),
+                // Python: `#` dentro una classe è letterale, mentre il
+                // motore Rust lo tratterebbe come commento anche lì.
+                '#' => out.push_str("\\x23"),
+                _ => out.push(c),
+            }
+            continue;
+        }
+        if c == '[' {
+            in_class = true;
+            class_first = true;
+        }
+        if c == '#' {
+            // Il commento va tolto prima di `classify`: il classificatore
+            // non conosce la modalità verbose e vedrebbe costrutti falsi.
+            comment = true;
+            continue;
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Byte spans for every capture group; `None` when a group did not participate.
@@ -455,6 +518,13 @@ impl CompiledRegex {
         flags: Flags,
         exact_boundaries: bool,
     ) -> Result<Self, RegexError> {
+        let expanded;
+        let pattern = if flags.verbose {
+            expanded = expand_verbose_escapes(pattern);
+            expanded.as_str()
+        } else {
+            pattern
+        };
         let classification = classify_with(pattern, exact_boundaries)?;
         let prefix = build_flags(flags);
         let source = if prefix.is_empty() {
@@ -598,37 +668,26 @@ impl CompiledRegex {
 
 /// All non-overlapping matches, with their groups.
 pub fn find_all(pattern: &str, text: &str, flags: Flags) -> Result<Vec<Match>, RegexError> {
-    let compiled = CompiledRegex::new(pattern, flags)?.compiled;
+    let compiled = CompiledRegex::new(pattern, flags)?;
     let mut out = Vec::new();
-    match &compiled {
-        Compiled::Linear(re) => {
-            for caps in re.captures_iter(text) {
-                let mut groups = Vec::with_capacity(caps.len());
-                for index in 0..caps.len() {
-                    groups.push(caps.get(index).map(|m| m.as_str().to_string()));
-                }
-                let whole = caps.get(0).expect("group 0 always present");
-                out.push(Match {
-                    start: whole.start(),
-                    end: whole.end(),
-                    groups,
-                });
-            }
-        }
-        Compiled::Fancy(re) => {
-            for caps in re.captures_iter(text) {
-                let caps = caps.map_err(|e| RegexError::Invalid(e.to_string()))?;
-                let mut groups = Vec::with_capacity(caps.len());
-                for index in 0..caps.len() {
-                    groups.push(caps.get(index).map(|m| m.as_str().to_string()));
-                }
-                let whole = caps.get(0).expect("group 0 always present");
-                out.push(Match {
-                    start: whole.start(),
-                    end: whole.end(),
-                    groups,
-                });
-            }
+    let mut pos = 0usize;
+    // Come `re.finditer`: un match vuoto subito dopo uno pieno viene
+    // riportato, al contrario di `regex::captures_iter`.
+    while let Some(spans) = compiled.captures_at(text, pos)? {
+        let (start, end) = spans[0].expect("group 0 always participates");
+        let groups = spans
+            .iter()
+            .map(|span| {
+                span.map(|(group_start, group_end)| text[group_start..group_end].to_string())
+            })
+            .collect();
+        out.push(Match { start, end, groups });
+        if end > start {
+            pos = end;
+        } else if end >= text.len() {
+            break;
+        } else {
+            pos = end + text[end..].chars().next().map_or(1, char::len_utf8);
         }
     }
     Ok(out)
@@ -679,14 +738,15 @@ pub fn sub(
     flags: Flags,
 ) -> Result<SubResult, RegexError> {
     let template = parse_replacement(replacement)?;
-    let (compiled, _) = compile(pattern, flags)?;
+    let compiled = CompiledRegex::new(pattern, flags)?;
     let names: HashMap<String, usize> = compiled
+        .compiled
         .capture_names()
         .into_iter()
         .enumerate()
         .filter_map(|(index, name)| name.map(|n| (n.to_string(), index)))
         .collect();
-    let captures_len = compiled.captures_len();
+    let captures_len = compiled.compiled.captures_len();
 
     for part in &template {
         match part {
@@ -703,38 +763,27 @@ pub fn sub(
     let mut out = String::with_capacity(text.len());
     let mut last = 0usize;
     let mut count = 0usize;
-    let mut push_match = |groups: Vec<Option<String>>,
-                          start: usize,
-                          end: usize,
-                          out: &mut String|
-     -> Result<(), RegexError> {
+    let mut pos = 0usize;
+    // Iterazione compatibile con Python: riporta anche il match vuoto
+    // subito dopo uno non vuoto (`re.sub("a|", "-", "a")` -> "--").
+    while let Some(spans) = compiled.captures_at(text, pos)? {
+        let (start, end) = spans[0].expect("group 0 always participates");
+        let groups: Vec<Option<String>> = spans
+            .iter()
+            .map(|span| {
+                span.map(|(group_start, group_end)| text[group_start..group_end].to_string())
+            })
+            .collect();
         out.push_str(&text[last..start]);
         out.push_str(&expand(&template, &groups, &names)?);
         last = end;
         count += 1;
-        Ok(())
-    };
-    match &compiled {
-        Compiled::Linear(re) => {
-            for caps in re.captures_iter(text) {
-                let mut groups = Vec::with_capacity(caps.len());
-                for index in 0..caps.len() {
-                    groups.push(caps.get(index).map(|m| m.as_str().to_string()));
-                }
-                let whole = caps.get(0).expect("group 0 always present");
-                push_match(groups, whole.start(), whole.end(), &mut out)?;
-            }
-        }
-        Compiled::Fancy(re) => {
-            for caps in re.captures_iter(text) {
-                let caps = caps.map_err(|e| RegexError::Invalid(e.to_string()))?;
-                let mut groups = Vec::with_capacity(caps.len());
-                for index in 0..caps.len() {
-                    groups.push(caps.get(index).map(|m| m.as_str().to_string()));
-                }
-                let whole = caps.get(0).expect("group 0 always present");
-                push_match(groups, whole.start(), whole.end(), &mut out)?;
-            }
+        if end > start {
+            pos = end;
+        } else if end >= text.len() {
+            break;
+        } else {
+            pos = end + text[end..].chars().next().map_or(1, char::len_utf8);
         }
     }
     out.push_str(&text[last..]);
@@ -861,6 +910,15 @@ mod tests {
         let result = sub(r"(\w+)@(\w+)", r"[\1 at \2]", "x@y z@w", flags()).unwrap();
         assert_eq!(result.text, "[x at y] [z at w]");
         assert_eq!(result.count, 2);
+        // Python: `re.sub("a|", "-", "a")` -> "--" (match vuoto finale).
+        let result = sub("a|", "-", "a", flags()).unwrap();
+        assert_eq!(result.text, "--");
+        assert_eq!(result.count, 2);
+        let empties = find_all("a|", "a", flags()).unwrap();
+        assert_eq!(
+            empties.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>(),
+            vec![(0, 1), (1, 1)]
+        );
     }
 
     #[test]
@@ -881,6 +939,7 @@ mod tests {
             case_insensitive: true,
             multiline: false,
             dot_all: false,
+            verbose: false,
         };
         assert_eq!(find_all("ALFA", "alfa Alfa", flags).unwrap().len(), 2);
         assert_eq!(
@@ -889,6 +948,33 @@ mod tests {
                 .len(),
             0
         );
+    }
+
+    #[test]
+    fn verbose_flag_ignores_whitespace_and_comments() {
+        let verbose = Flags {
+            verbose: true,
+            ..Flags::default()
+        };
+        // Spaces and `#` comments outside character classes are ignored.
+        let found = find_all(" a  b # comment\n c ", "abc ab", verbose).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].start, found[0].end), (0, 3));
+        // Inside a class whitespace is significant, as in Python.
+        let found = find_all("[a b]+", "a b-c", verbose).unwrap();
+        assert_eq!(&"a b-c"[found[0].start..found[0].end], "a b");
+        // Escaped space stays literal.
+        let found = find_all(r"a\ b", "a b ab", verbose).unwrap();
+        assert_eq!((found[0].start, found[0].end), (0, 3));
+        // `#` inside a class is literal, not a comment.
+        let found = find_all("[#]+", "## x", verbose).unwrap();
+        assert_eq!((found[0].start, found[0].end), (0, 2));
+        // Il commento è tolto prima del classificatore: costrutti nel
+        // commento non devono diventare errori.
+        let found = find_all("a # (?: [x  # C++\n", "a", verbose).unwrap();
+        assert_eq!(found.len(), 1);
+        // Without the flag the same pattern does not match "abc".
+        assert!(find_all("a b", "abc", Flags::default()).unwrap().is_empty());
     }
 
     #[test]
@@ -1019,11 +1105,12 @@ mod prop_tests {
     }
 
     fn flags_strategy() -> impl Strategy<Value = Flags> {
-        (any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
-            |(case_insensitive, multiline, dot_all)| Flags {
+        (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
+            |(case_insensitive, multiline, dot_all, verbose)| Flags {
                 case_insensitive,
                 multiline,
                 dot_all,
+                verbose,
             },
         )
     }

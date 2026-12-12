@@ -6,6 +6,10 @@
 > finestra singola, niente collaborazione/cloud/telemetria/IA).
 > **Nessuna voce azionabile aperta**: restano solo rimandi con decisione
 > motivata e voci fuori spirito.
+>
+> Nota 2026-12-12: la chiusura di U12/U13 (dialoghi Strumenti) usa solo
+> widget iced e codice in-tree; non introduce nuovi meccanismi Zed e non
+> cambia i rimandi sotto.
 
 ## Implementato nei cicli 1–2
 

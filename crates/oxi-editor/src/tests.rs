@@ -928,6 +928,26 @@ fn cursori_sopra_sotto_e_cancellazione_su_tutti() {
 }
 
 #[test]
+fn cursore_vertical_tronca_la_colonna_come_scintilla() {
+    // Oracle `_add_cursor_vertical`: la colonna si tronca alla lunghezza
+    // reale della riga e il cursore nuovo diventa il riferimento per il
+    // passo successivo.
+    let mut e = Editor::from_text("abcdef\nxy\nabcdef");
+    e.set_selection(Selection::caret(at(4)));
+    assert!(e.add_cursor_below());
+    assert_eq!(
+        e.cursor(),
+        at(9),
+        "riga corta: colonna troncata a fine riga"
+    );
+    assert!(e.add_cursor_below());
+    assert_eq!(e.cursor(), at(12), "riferimento = cursore appena aggiunto");
+    assert_eq!(e.selection_count(), 3);
+    // Oltre l'ultima riga non aggiunge nulla.
+    assert!(!e.add_cursor_below());
+}
+
+#[test]
 fn su_e_giu_muovono_tutti_i_cursori() {
     let mut e = Editor::from_text("abc\ndef\nghi");
     e.set_selection(Selection::caret(at(1)));
