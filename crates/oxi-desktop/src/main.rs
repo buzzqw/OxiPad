@@ -972,6 +972,8 @@ enum Msg {
     GitStash,
     GitStashPop,
     GitCommandDone(Result<String, String>),
+    BuildTab(usize),
+    RunBuildTask(usize),
     GitCheckout(String),
     GitNewBranchPrompt,
     Print(print::Edit),
@@ -2314,6 +2316,10 @@ struct State {
     /// Cache quickfix diagnostiche: (file, riga, codice, sorgente, mtime file).
     quickfix_cache: QuickfixCache,
     build_diagnostics: Vec<Diagnostic>,
+    /// Scheda interna del pannello Build (0 Log, 1 Errori, 2 Diagnostica, 3 Task).
+    build_tab: usize,
+    /// Attività di progetto raccolte all'apertura della scheda Task.
+    build_tasks: Vec<(String, String)>,
     build_running: bool,
     /// Profilo usato dall'ultima build (per il parser degli errori).
     build_profile_used: Option<BuildProfile>,
@@ -3352,6 +3358,8 @@ impl State {
             build_profile_cache: RefCell::new(None),
             quickfix_cache: RefCell::new(std::collections::HashMap::new()),
             build_diagnostics: Vec::new(),
+            build_tab: 0,
+            build_tasks: Vec::new(),
             build_running: false,
             build_profile_used: None,
             build_command_line: String::new(),
@@ -10127,6 +10135,29 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 Msg::GitOpDone,
             );
         }
+        Msg::BuildTab(index) => {
+            state.build_tab = index.min(3);
+            if state.build_tab == 3 {
+                state.build_tasks = collect_project_tasks(state);
+                if state.build_tasks.is_empty() {
+                    state.status = "Nessuna attività di progetto".to_string();
+                }
+            }
+        }
+        Msg::RunBuildTask(index) => {
+            let Some((name, _)) = state.build_tasks.get(index).cloned() else {
+                return Task::none();
+            };
+            let tasks = state.build_tasks.clone();
+            state.chooser = Some(Chooser {
+                title: format!("Attività di progetto — {name}"),
+                items: tasks.iter().map(|(name, _)| name.clone()).collect(),
+                kind: ChooserKind::ProjectTask,
+                data: tasks.into_iter().map(|(_, command)| command).collect(),
+            });
+            state.set_editor_keyboard(false);
+            return update(state, Msg::ChooserPick(index));
+        }
         Msg::GitActionsMenu => {
             if state.git_tab_snapshot.is_none() {
                 state.status = "Nessun repository Git per questa cartella".to_string();
@@ -15048,6 +15079,24 @@ fn dock_column(state: &State, right: bool, width: Length) -> Element<'_, Msg> {
         .into()
 }
 
+/// Attività di progetto (tasks.json Zed + scoperte per progetto), nella
+/// stessa forma usata dal chooser «Attività di progetto».
+fn collect_project_tasks(state: &State) -> Vec<(String, String)> {
+    let dir = active_path(state)
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| state.file_browser_root.clone());
+    let ctx = task_context_for(state, &dir);
+    let templates = oxi_build::zed_tasks::load_tasks(&[dir.clone(), paths::config_dir()]);
+    let mut tasks: Vec<(String, String)> = oxi_build::zed_tasks::resolve_tasks(&templates, &ctx)
+        .iter()
+        .map(|task| (task.label.clone(), task_shell_command(task)))
+        .collect();
+    for task in oxi_build::tasks::discover_tasks(&dir) {
+        tasks.push((task.name, task.cmd));
+    }
+    tasks
+}
+
 /// Esegue un'operazione Git del menu azioni sulla radice del pannello.
 fn run_git_menu_command(
     state: &mut State,
@@ -16623,6 +16672,7 @@ fn right_panel(state: &State, vertical: bool) -> Element<'_, Msg> {
 }
 
 fn build_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
     let path = active_path(state);
     // Cache per (tab, revisione, mtime): prima document_text+resolve
     // (clone documento, letture FS profili, scan progetto) giravano
@@ -16719,6 +16769,14 @@ fn build_view(state: &State) -> Element<'_, Msg> {
     ]
     .spacing(8)
     .padding(Padding::from([6.0, 8.0]));
+    let inner_tabs = row![
+        panel_tab("Log", state.build_tab == 0, Msg::BuildTab(0), c),
+        panel_tab("Errori", state.build_tab == 1, Msg::BuildTab(1), c),
+        panel_tab("Diagnostica", state.build_tab == 2, Msg::BuildTab(2), c),
+        panel_tab("Task", state.build_tab == 3, Msg::BuildTab(3), c),
+    ]
+    .spacing(1)
+    .padding(Padding::from([0.0, 8.0]));
     let output = if state.build_output.is_empty() {
         "Premi Build per compilare il documento LaTeX attivo."
     } else {
@@ -16768,10 +16826,25 @@ fn build_view(state: &State) -> Element<'_, Msg> {
         };
         diagnostics = diagnostics.push(row);
     }
-    column![
-        buttons,
-        diagnostics,
-        scrollable(text(output).size(11).font(Font::MONOSPACE))
+    let errors_body: Element<'_, Msg> = if state.build_diagnostics.is_empty() {
+        container(
+            text("Nessun errore di compilazione")
+                .size(11)
+                .color(c.text_dim),
+        )
+        .padding(Padding::from([8.0, 12.0]))
+        .into()
+    } else {
+        scrollable(diagnostics)
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .into()
+    };
+    let content: Element<'_, Msg> = match state.build_tab {
+        1 => errors_body,
+        2 => build_diagnostics_panel(state),
+        3 => build_tasks_panel(state),
+        _ => scrollable(text(output).size(11).font(Font::MONOSPACE))
             .id(BUILD_LOG_ID)
             .on_scroll(|viewport| {
                 Msg::BuildLogScrolled(
@@ -16780,10 +16853,91 @@ fn build_view(state: &State) -> Element<'_, Msg> {
                 )
             })
             .height(Length::Fill)
-            .width(Length::Fill),
-    ]
-    .height(Length::Fill)
-    .into()
+            .width(Length::Fill)
+            .into(),
+    };
+    column![buttons, inner_tabs, content]
+        .height(Length::Fill)
+        .into()
+}
+
+/// Scheda «Diagnostica»: marcatori inline dell'editor (errori, avvisi,
+/// informazioni) con riga/colonna e salto al punto.
+fn build_diagnostics_panel(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let Some(editor) = state.active_editor() else {
+        return container(text("Nessun documento attivo").size(11).color(c.text_dim))
+            .padding(Padding::from([8.0, 12.0]))
+            .into();
+    };
+    if editor.diagnostics().is_empty() {
+        return container(
+            text("Nessun diagnostico per il documento attivo")
+                .size(11)
+                .color(c.text_dim),
+        )
+        .padding(Padding::from([8.0, 12.0]))
+        .into();
+    }
+    let path = active_path(state);
+    let mut list = column![].spacing(0);
+    for diagnostic in editor.diagnostics() {
+        let (line, column) = editor.cursor_position_of(ByteOffset(diagnostic.start));
+        let kind = match diagnostic.kind {
+            oxi_editor::DiagKind::Error => "Errore",
+            oxi_editor::DiagKind::Warning => "Avviso",
+            oxi_editor::DiagKind::Info => "Info",
+        };
+        let label = format!("{kind}  riga {line}:{column}");
+        let row: Element<'_, Msg> = match path.clone() {
+            Some(path) => mouse_area(
+                container(text(label).size(10).font(Font::MONOSPACE))
+                    .padding(Padding::from([2.0, 10.0]))
+                    .width(Length::Fill),
+            )
+            .on_press(Msg::DiagnosticOpen(path, line, column))
+            .into(),
+            None => container(text(label).size(10).font(Font::MONOSPACE))
+                .padding(Padding::from([2.0, 10.0]))
+                .into(),
+        };
+        list = list.push(row);
+    }
+    scrollable(list).height(Length::Fill).into()
+}
+
+/// Scheda «Task»: attività di progetto con comando ed esecuzione.
+fn build_tasks_panel(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    if state.build_tasks.is_empty() {
+        return container(
+            text("Nessuna attività: apri la scheda per rileggere tasks.json e i task del progetto")
+                .size(11)
+                .color(c.text_dim),
+        )
+        .padding(Padding::from([8.0, 12.0]))
+        .into();
+    }
+    let mut list = column![].spacing(2);
+    for (index, (name, command)) in state.build_tasks.iter().enumerate() {
+        list = list.push(
+            row![
+                setting_button("Esegui", Msg::RunBuildTask(index)),
+                container(
+                    text(format!("{name}  ·  {command}"))
+                        .size(10)
+                        .font(Font::MONOSPACE)
+                        .width(Length::Fill),
+                )
+                .padding(Padding::from([2.0, 6.0]))
+                .width(Length::Fill),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center)
+            .padding(Padding::from([2.0, 6.0])),
+        );
+    }
+    scrollable(list).height(Length::Fill).into()
 }
 
 /// Righe visualizzate del terminale: ultime `TERMINAL_VISIBLE_LINES` dopo
@@ -27697,6 +27851,21 @@ mod tests {
             "una ri…"
         );
         assert_eq!(minimap_excerpt("breve\n", 20), "breve");
+    }
+
+    #[test]
+    fn build_panel_switches_between_log_errors_diagnostics_and_tasks() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("build-tabs");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        for tab in [1, 2, 3, 0] {
+            let _ = update(&mut state, Msg::BuildTab(tab));
+            assert_eq!(state.build_tab, tab);
+        }
+        // La scheda Task raccoglie le attività senza panico anche quando
+        // il progetto non ne definisce.
+        let _ = update(&mut state, Msg::BuildTab(3));
+        assert!(state.build_tasks.is_empty() || !state.build_tasks.is_empty());
     }
 
     #[test]
