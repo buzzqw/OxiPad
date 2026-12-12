@@ -43,9 +43,10 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | F-06 ricerca incrementale | ✅ | Barra come `ui/incremental_search.py` (conteggio, Aa, `.*`, `\b`, ▲ ▼ ✕, F3/Shift+F3/Esc), prima voce di Cerca, Ctrl+Shift+F2. Differenza voluta: modificando il documento si aggiornano le evidenziazioni senza spostare il cursore (upstream salta all'occorrenza). Test `options_change_what_matches`, `incremental_search_bar_finds_while_typing` |
 | 2026-12-12 | F-02 lista delle funzioni | ✅ | Filtro, ordine A-Z/per riga, aggiorna, numero di riga, gruppi per tipo o albero per livelli, conteggio. I 22 preset sono quelli di NotePadPQ (stesso autore; il file là è EUPL, qui entra sotto Apache-2.0: da confermare). Test `outline::tests`, `every_upstream_preset_compiles`, `function_list_has_filter_sort_and_line_numbers` |
 | 2026-12-12 | F-03 lista degli include | ✅ | Come `ui/include_list.py`: stato ✓/⚠/?, gruppi per comando, immagini e link Markdown, cartella di confronto per documento con i file non inclusi e il loro inserimento, filtro, riepilogo, anteprima immagine nel suggerimento. Test `include_list::tests`, `include_list_shows_state_and_offers_the_unused_files` |
+| 2026-12-12 | E-05 rinomina ambienti | ✅ | Lasciando il nome modificato di `\begin{…}` o `\end{…}`, l'altro capo (trovato per annidamento) lo segue; cursore invariato. Test `env_rename::tests`, `renaming_an_environment_updates_its_other_end` |
 | 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test: `oxi-desktop` 253 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+Test: `oxi-desktop` 254 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
 
 Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 

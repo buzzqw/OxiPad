@@ -846,3 +846,31 @@ fn include_list_shows_state_and_offers_the_unused_files() {
     let text = state.active_editor().unwrap().text().to_string();
     assert!(text.contains("\\input{avanzo}"), "{text}");
 }
+
+/// Rinominando `\begin{…}` e lasciando il nome, `\end{…}` segue.
+#[test]
+fn renaming_an_environment_updates_its_other_end() {
+    isolate_network();
+    let env = Env::new("vista-ambiente");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    let set = |state: &mut State, text: &str, at: usize| {
+        state.edit_with(|source, _| {
+            Some(textops::Edit {
+                start: 0,
+                end: source.len(),
+                text: text.to_string(),
+                selection: (at, at),
+            })
+        });
+        env_sync::follow(state);
+    };
+    // Il cursore entra nel nome, lo cambia e poi esce.
+    set(&mut state, "\\begin{center}\nx\n\\end{center}\n", 8);
+    set(&mut state, "\\begin{quote}\nx\n\\end{center}\n", 9);
+    set(&mut state, "\\begin{quote}\nx\n\\end{center}\n", 14);
+    assert_eq!(
+        state.active_editor().unwrap().text(),
+        "\\begin{quote}\nx\n\\end{quote}\n"
+    );
+    assert_eq!(state.active_editor().unwrap().cursor().0, 14);
+}

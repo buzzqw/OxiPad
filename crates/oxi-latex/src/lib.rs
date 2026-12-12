@@ -10,6 +10,7 @@
 
 pub mod annotations;
 pub mod checks;
+pub mod env_rename;
 pub mod index;
 pub mod labels;
 pub mod quickfix;

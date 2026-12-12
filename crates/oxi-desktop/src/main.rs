@@ -54,6 +54,7 @@ mod completion_data;
 mod context_menu;
 mod css_colors;
 mod customize_toolbar;
+mod env_sync;
 mod find_dock;
 mod function_presets;
 mod gitview;
@@ -2104,6 +2105,7 @@ struct State {
     expanded_dirs: HashSet<PathBuf>,
     outline_filter: String,
     include_filter: String,
+    env_watch: Option<env_sync::Watch>,
     include_scan: Option<include_list::Scan>,
     outline_sorted: bool,
     outline_cache: HashMap<TabId, OutlineCache>,
@@ -3150,6 +3152,7 @@ impl State {
             expanded_dirs: HashSet::new(),
             outline_filter: String::new(),
             include_filter: String::new(),
+            env_watch: None,
             include_scan: None,
             outline_sorted: false,
             outline_cache: HashMap::new(),
@@ -6604,6 +6607,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             .unwrap_or_default();
         state.find_index = state.find_index.min(matches.len().saturating_sub(1));
         state.find_matches = matches;
+    }
+    if editor_msg {
+        env_sync::follow(state);
     }
     if state.panels.dock_open(5) && (!flood_msg || editor_msg) {
         include_list::refresh(state, false);
