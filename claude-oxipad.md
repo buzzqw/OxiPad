@@ -50,9 +50,10 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | F-08 gestione progetti | ✅ | Come `ui/project_manager.py`: Nuovo, Apri, Salva, +File, +Gruppo, Rimuovi, file `.npqproj` intercambiabile con NotePadPQ (percorsi relativi), conferma delle modifiche non salvate, rinomina gruppo, menu contestuale. Il formato upstream ha gruppi piatti: la voce «gruppi annidati» di questo documento era sbagliata. Test `npqproj_stores_relative_paths_and_reads_them_back`, `project_manager_groups_files_and_saves_them` |
 | 2026-12-12 | F-10 struttura JSON/XML | ✅ | Come `ui/json_xml_panel.py` (Ctrl+Shift+J): albero a righe virtuali, filtro, espandi/comprimi, Formatta, modifica dei valori col doppio clic, salto nel testo e selezione dal cursore. Differenza voluta: in XML si sostituisce solo il valore toccato (upstream riscrive il file e perde i commenti). **Corretto un difetto**: «Formatta documento» riordinava le chiavi JSON in ordine alfabetico. Test `json_xml::tests`, `keys_keep_their_order`, `json_panel_edits_the_document` |
 | 2026-12-12 | F-11 cronologia locale | ✅ | Come `ui/local_history_dialog.py`: con l'autobackup attivo ogni salvataggio (e il backup periodico) lascia uno snapshot datato; elenco, anteprima, ripristino con conferma (il contenuto corrente diventa a sua volta uno snapshot). Nomi e limiti (20 per file, 200 totali) come upstream. Test `snapshots_are_dated_deduplicated_and_pruned`, `local_history_lists_and_restores_saved_versions` |
+| 2026-12-12 | F-09 Esporta come | 🟡 | Come upstream: DOCX, ODT, HTML e LaTeX; DOCX/ODT/LaTeX passano da pandoc (titoli, elenchi e tabelle restano), in un altro thread con «Annulla» e limite di 30 s; avviso prima di convertire testo senza struttura. **Corretto un difetto**: prima DOCX e ODT uscivano con un paragrafo per riga, senza formattazione. Differenza voluta: l'HTML di un sorgente non Markdown resta testo preformattato. **Aperto:** senza pandoc nessuna conversione DOCX (upstream ha un ripiego per Markdown). Test `export_writes_each_format`, `export_of_plain_text_asks_before_converting` |
 | 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test: `oxi-desktop` 265 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+Test: `oxi-desktop` 266 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
 
 Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 
@@ -398,7 +399,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Stampa... | Ctrl+P | OK | sì | D-08 |
 | Anteprima di stampa |  | OK | sì | D-09 |
 | Genera PDF |  | OK | sì | testo semplice come upstream |
-| Esporta come… |  | PARZ | — | DOCX/ODT = un paragrafo per riga; upstream usa pandoc e conserva la struttura: F-09 |
+| Esporta come… |  | PARZ | — | Come upstream con pandoc; aperto il ripiego senza pandoc: F-09 |
 | Chiudi | Ctrl+W | NV | sì |  |
 | Chiudi gli altri |  | NV | sì |  |
 | Chiudi tutto | Ctrl+Shift+W | NV | sì |  |

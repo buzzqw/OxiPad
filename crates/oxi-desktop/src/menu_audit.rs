@@ -1747,18 +1747,18 @@ fn check(
                 "formati elencati: {}",
                 chooser.items.len()
             );
-            let txt = EXPORT_FORMATS
+            let html = EXPORT_FORMATS
                 .iter()
-                .position(|format| matches!(format, ExportFormat::Txt))
-                .ok_or("formato Testo semplice assente")?;
-            let target = env.file("esportato.txt");
+                .position(|format| matches!(format, ExportFormat::Html))
+                .ok_or("formato HTML assente")?;
+            let target = env.file("esportato.html");
             SAVE_REPLY.with(|r| *r.borrow_mut() = Some(target.clone()));
-            let task = update(state, Msg::ChooserPick(txt));
+            let task = update(state, Msg::ChooserPick(html));
             drive(state, task, rt);
             let exported = fs::read_to_string(&target).unwrap_or_default();
             ensure!(
-                exported == TEX,
-                "contenuto esportato diverso ({} byte)",
+                exported.contains("<html"),
+                "HTML non scritto ({} byte)",
                 exported.len()
             );
         }
@@ -3946,8 +3946,15 @@ fn export_writes_each_format() {
     let chooser = state.chooser.as_ref().expect("chooser formati non aperto");
     assert_eq!(chooser.kind, ChooserKind::ExportFormat);
     assert_eq!(chooser.items.len(), EXPORT_FORMATS.len());
-    let cases: [(usize, &str); 4] = [(0, "pdf"), (3, "html"), (1, "docx"), (5, "txt")];
+    let pandoc = std::process::Command::new("pandoc")
+        .arg("--version")
+        .output()
+        .is_ok();
+    let cases: [(usize, &str); 4] = [(2, "html"), (0, "docx"), (1, "odt"), (3, "tex")];
     for (index, extension) in cases {
+        if extension != "html" && !pandoc {
+            continue;
+        }
         let target = env.file(&format!("esportato.{extension}"));
         let _ = fs::remove_file(&target);
         SAVE_REPLY.with(|reply| *reply.borrow_mut() = Some(target.clone()));
@@ -3957,7 +3964,6 @@ fn export_writes_each_format() {
         let bytes = fs::read(&target)
             .unwrap_or_else(|error| panic!("{extension}: file non scritto ({error})"));
         match extension {
-            "pdf" => assert!(bytes.starts_with(b"%PDF-"), "pdf non valido"),
             "html" => {
                 let text = String::from_utf8_lossy(&bytes);
                 assert!(text.contains("<html"), "{text:.80}");
@@ -3967,11 +3973,40 @@ fn export_writes_each_format() {
                 assert!(bytes.starts_with(b"PK"), "{extension} non è uno ZIP");
                 assert!(bytes.len() > 200, "{extension} troppo piccolo");
             }
+            // La struttura Markdown arriva nel formato di destinazione.
             _ => assert!(
-                String::from_utf8_lossy(&bytes).contains("Titolo"),
-                "testo esportato vuoto"
+                String::from_utf8_lossy(&bytes).contains("\\section"),
+                "titolo non convertito in sezione"
             ),
         }
+    }
+    SAVE_REPLY.with(|reply| *reply.borrow_mut() = None);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Un sorgente senza struttura avvisa prima di perdere la formattazione.
+#[test]
+fn export_of_plain_text_asks_before_converting() {
+    isolate_network();
+    let env = Env::new("esporta-semplice");
+    let (mut state, mut rt) = fresh(&env, 994, Doc::Rs);
+    let target = env.file("uscita.docx");
+    SAVE_REPLY.with(|reply| *reply.borrow_mut() = Some(target.clone()));
+    let task = run_action(&mut state, Action::ExportAs);
+    drive(&mut state, task, &mut rt);
+    let task = update(&mut state, Msg::ChooserPick(0));
+    drive(&mut state, task, &mut rt);
+    let chooser = state.chooser.as_ref().expect("nessun avviso");
+    assert_eq!(chooser.kind, ChooserKind::ExportPlain);
+    assert!(!target.exists(), "scritto senza conferma");
+    if std::process::Command::new("pandoc")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        let task = update(&mut state, Msg::ChooserPick(0));
+        drive(&mut state, task, &mut rt);
+        assert!(target.exists(), "non scritto dopo la conferma");
     }
     SAVE_REPLY.with(|reply| *reply.borrow_mut() = None);
     let _ = fs::remove_dir_all(&env.root);

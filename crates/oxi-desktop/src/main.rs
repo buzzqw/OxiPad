@@ -55,6 +55,7 @@ mod context_menu;
 mod css_colors;
 mod customize_toolbar;
 mod env_sync;
+mod export_as;
 mod file_browser;
 mod find_dock;
 mod function_presets;
@@ -537,10 +538,8 @@ enum UpdateEvent {
 
 /// Formato scelto per «File › Esporta come…».
 ///
-/// L'elenco rispecchia upstream (NotePadPQ 2.3.0: DOCX, ODT, HTML,
-/// LaTeX via pandoc, vedi `oxi_build::export`) più PDF (lo stesso
-/// impaginato di «Genera PDF») e TXT (il vecchio comportamento).
-/// Solo formati con un writer reale nel workspace sono offerti.
+/// «Esporta come…» offre i formati di NotePadPQ; il PDF è quello del
+/// pulsante della barra (stesso impaginato di «Genera PDF»).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExportFormat {
     Pdf,
@@ -548,7 +547,6 @@ enum ExportFormat {
     Odt,
     Html,
     Tex,
-    Txt,
 }
 
 impl ExportFormat {
@@ -559,7 +557,6 @@ impl ExportFormat {
             Self::Odt => "odt",
             Self::Html => "html",
             Self::Tex => "tex",
-            Self::Txt => "txt",
         }
     }
 
@@ -570,19 +567,16 @@ impl ExportFormat {
             Self::Odt => "OpenDocument Text",
             Self::Html => "HTML",
             Self::Tex => "LaTeX",
-            Self::Txt => "Testo semplice",
         }
     }
 }
 
 /// Formati offerti dal selettore di «Esporta come…», in ordine di elenco.
 const EXPORT_FORMATS: &[ExportFormat] = &[
-    ExportFormat::Pdf,
     ExportFormat::Docx,
     ExportFormat::Odt,
     ExportFormat::Html,
     ExportFormat::Tex,
-    ExportFormat::Txt,
 ];
 
 #[derive(Debug, Clone)]
@@ -663,6 +657,8 @@ enum Msg {
     ExportFormatPicked(ExportFormat, Option<PathBuf>),
     Bar(bar_dialogs::BarMsg),
     ExportFinished(String),
+    ExportDone(PathBuf, Result<(), String>),
+    ExportCancel,
     GeneratePdfPicked(Option<PathBuf>),
     TabContextMenu(TabId),
     TabContextRun(Action, TabId),
@@ -1241,6 +1237,7 @@ enum ChooserKind {
     BibStyle,
     DeleteFile,
     ProjectUnsaved,
+    ExportPlain,
 }
 
 /// Stato del gestore «Profili di compilazione…».
@@ -2123,6 +2120,7 @@ struct State {
     expanded_dirs: HashSet<PathBuf>,
     outline_filter: String,
     include_filter: String,
+    export_cancel: Option<process::CancelHandle>,
     history: Option<local_history::History>,
     json_xml: Option<json_xml::Panel>,
     json_view: json_xml::View,
@@ -3173,6 +3171,7 @@ impl State {
             expanded_dirs: HashSet::new(),
             outline_filter: String::new(),
             include_filter: String::new(),
+            export_cancel: None,
             history: None,
             json_xml: None,
             json_view: Default::default(),
@@ -7598,12 +7597,15 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     let Some(format) = EXPORT_FORMATS.get(index).copied() else {
                         return Task::none();
                     };
-                    let name = export_name_for(state, format);
-                    state.status =
-                        format!("Esporta come {}: scegli dove salvare...", format.label());
-                    return Task::perform(save_as_dialog(name), move |path| {
-                        Msg::ExportFormatPicked(format, path)
-                    });
+                    return export_as::pick(state, format, false);
+                }
+                ChooserKind::ExportPlain => {
+                    let format = EXPORT_FORMATS
+                        .iter()
+                        .find(|f| chooser.data.first().is_some_and(|d| d == f.extension()));
+                    if let Some(format) = format {
+                        return export_as::pick(state, *format, true);
+                    }
                 }
                 ChooserKind::Citation => {
                     let Some(entry) = state.citation_keys.get(index).cloned() else {
@@ -8549,6 +8551,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             };
             return start_export(state, format, path);
         }
+        Msg::ExportDone(path, result) => export_as::done(state, path, result),
+        Msg::ExportCancel => export_as::cancel(state),
         Msg::ExportFinished(message) => {
             state.status = message;
         }
@@ -13058,103 +13062,6 @@ fn xml_escape(text: &str) -> String {
     out
 }
 
-/// DOCX minimo (OOXML): un paragrafo per riga di testo.
-fn export_docx(text: &str) -> Result<Vec<u8>, String> {
-    use std::io::{Cursor, Write as _};
-    let mut paragraphs = String::new();
-    for line in text.lines() {
-        paragraphs.push_str(&format!(
-            "<w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
-            xml_escape(line)
-        ));
-    }
-    let document = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-         <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
-         <w:body>{paragraphs}<w:sectPr/></w:body></w:document>"
-    );
-    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-         <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
-         <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
-         <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
-         <Override PartName=\"/word/document.xml\" \
-         ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\
-         </Types>";
-    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-         <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
-         <Relationship Id=\"rId1\" \
-         Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" \
-         Target=\"word/document.xml\"/></Relationships>";
-    let mut buffer = Cursor::new(Vec::new());
-    {
-        let mut zip = zip::ZipWriter::new(&mut buffer);
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-        zip.start_file("[Content_Types].xml", options)
-            .map_err(|error| error.to_string())?;
-        zip.write_all(content_types.as_bytes())
-            .map_err(|error| error.to_string())?;
-        zip.start_file("_rels/.rels", options)
-            .map_err(|error| error.to_string())?;
-        zip.write_all(rels.as_bytes())
-            .map_err(|error| error.to_string())?;
-        zip.start_file("word/document.xml", options)
-            .map_err(|error| error.to_string())?;
-        zip.write_all(document.as_bytes())
-            .map_err(|error| error.to_string())?;
-        zip.finish().map_err(|error| error.to_string())?;
-    }
-    Ok(buffer.into_inner())
-}
-
-/// ODT minimo (ODF 1.2): un paragrafo per riga di testo.
-fn export_odt(text: &str) -> Result<Vec<u8>, String> {
-    use std::io::{Cursor, Write as _};
-    let mut paragraphs = String::new();
-    for line in text.lines() {
-        paragraphs.push_str(&format!("<text:p>{}</text:p>", xml_escape(line)));
-    }
-    let content = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-         <office:document-content \
-         xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
-         xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" \
-         office:version=\"1.2\"><office:body><office:text>{paragraphs}</office:text>\
-         </office:body></office:document-content>"
-    );
-    let manifest = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-         <manifest:manifest \
-         xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\" \
-         manifest:version=\"1.2\">\
-         <manifest:file-entry manifest:full-path=\"/\" \
-         manifest:media-type=\"application/vnd.oasis.opendocument.text\"/>\
-         <manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\"/>\
-         </manifest:manifest>";
-    let mut buffer = Cursor::new(Vec::new());
-    {
-        let mut zip = zip::ZipWriter::new(&mut buffer);
-        let stored = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
-        // Il mimetype deve essere la prima voce, senza compressione.
-        zip.start_file("mimetype", stored)
-            .map_err(|error| error.to_string())?;
-        zip.write_all(b"application/vnd.oasis.opendocument.text")
-            .map_err(|error| error.to_string())?;
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-        zip.start_file("content.xml", options)
-            .map_err(|error| error.to_string())?;
-        zip.write_all(content.as_bytes())
-            .map_err(|error| error.to_string())?;
-        zip.start_file("META-INF/manifest.xml", options)
-            .map_err(|error| error.to_string())?;
-        zip.write_all(manifest.as_bytes())
-            .map_err(|error| error.to_string())?;
-        zip.finish().map_err(|error| error.to_string())?;
-    }
-    Ok(buffer.into_inner())
-}
-
 /// HTML autonomo: Markdown convertito (pulldown-cmark, tabelle GFM),
 /// altrimenti testo semplice in un blocco `pre`.
 fn export_html(text: &str, markdown_document: bool, title: &str) -> String {
@@ -13200,12 +13107,12 @@ fn start_export(state: &mut State, format: ExportFormat, path: PathBuf) -> Task<
                 .map(|stem| stem.to_string_lossy().into_owned())
         })
         .unwrap_or_else(|| "documento".to_string());
-    let bytes = match format {
-        ExportFormat::Txt | ExportFormat::Tex => Ok(text.into_bytes()),
+    let bytes: Result<Vec<u8>, String> = match format {
         ExportFormat::Pdf => Ok(page_pdf_for(&state.settings, &text)),
         ExportFormat::Html => Ok(export_html(&text, markdown_document, &title).into_bytes()),
-        ExportFormat::Docx => export_docx(&text),
-        ExportFormat::Odt => export_odt(&text),
+        ExportFormat::Docx | ExportFormat::Odt | ExportFormat::Tex => {
+            return export_as::convert(state, format, path);
+        }
     };
     let message =
         match bytes.and_then(|bytes| fs::write(&path, bytes).map_err(|error| error.to_string())) {

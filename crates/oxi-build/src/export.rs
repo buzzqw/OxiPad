@@ -11,6 +11,8 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::process::CancelHandle;
+
 /// Formato di input pandoc per estensione sorgente (con punto,
 /// minuscola), come `_PANDOC_IN` upstream; default `markdown`.
 #[must_use]
@@ -42,6 +44,16 @@ fn escape_html(text: &str) -> String {
 /// Converte `content` (letto come `fmt_in`) nel formato suggerito
 /// dall'estensione di `dest`. Errori in italiano pronti per la statusbar.
 pub fn export_text_as(content: &str, fmt_in: &str, dest: &Path) -> Result<(), String> {
+    export_text_as_cancellable(content, fmt_in, dest, &CancelHandle::new())
+}
+
+/// Come [`export_text_as`]; `cancel` uccide pandoc.
+pub fn export_text_as_cancellable(
+    content: &str,
+    fmt_in: &str,
+    dest: &Path,
+    cancel: &CancelHandle,
+) -> Result<(), String> {
     let ext = dest
         .extension()
         .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
@@ -57,12 +69,18 @@ pub fn export_text_as(content: &str, fmt_in: &str, dest: &Path) -> Result<(), St
             );
             fs::write(dest, full).map_err(|error| error.to_string())
         }
-        "docx" | "odt" | "tex" => export_via_pandoc(content, fmt_in, dest, &ext),
+        "docx" | "odt" | "tex" => export_via_pandoc(content, fmt_in, dest, &ext, cancel),
         _ => fs::write(dest, content).map_err(|error| error.to_string()),
     }
 }
 
-fn export_via_pandoc(content: &str, fmt_in: &str, dest: &Path, ext: &str) -> Result<(), String> {
+fn export_via_pandoc(
+    content: &str,
+    fmt_in: &str,
+    dest: &Path,
+    ext: &str,
+    cancel: &CancelHandle,
+) -> Result<(), String> {
     let suffix = if fmt_in == "markdown" { ".md" } else { ".txt" };
     let tmp_path =
         std::env::temp_dir().join(format!("oxipad-export-{}{}", std::process::id(), suffix));
@@ -80,7 +98,8 @@ fn export_via_pandoc(content: &str, fmt_in: &str, dest: &Path, ext: &str) -> Res
         "-o".to_string(),
         dest.to_string_lossy().into_owned(),
     ];
-    let result = crate::process::run("pandoc", &args, None, Duration::from_secs(30));
+    let result =
+        crate::process::run_cancellable("pandoc", &args, None, Duration::from_secs(30), cancel);
     let _ = fs::remove_file(&tmp_path);
     match result {
         Ok(output) if output.success() => Ok(()),
