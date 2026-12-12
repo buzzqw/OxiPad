@@ -1,0 +1,255 @@
+[
+ {
+  "text": "",
+  "words": []
+ },
+ {
+  "text": "Ciao mondo, questa è una prova.",
+  "words": [
+   [
+    0,
+    4,
+    "Ciao"
+   ],
+   [
+    5,
+    10,
+    "mondo"
+   ],
+   [
+    12,
+    18,
+    "questa"
+   ],
+   [
+    22,
+    25,
+    "una"
+   ],
+   [
+    26,
+    31,
+    "prova"
+   ]
+  ]
+ },
+ {
+  "text": "\\documentclass[11pt]{article}\n\\usepackage{graphicx}",
+  "words": []
+ },
+ {
+  "text": "\\section*{Introduzione} Testo \\textbf{grassetto} e \\emph{corsivo}.",
+  "words": [
+   [
+    10,
+    22,
+    "Introduzione"
+   ],
+   [
+    24,
+    29,
+    "Testo"
+   ],
+   [
+    38,
+    47,
+    "grassetto"
+   ],
+   [
+    57,
+    64,
+    "corsivo"
+   ]
+  ]
+ },
+ {
+  "text": "\\cite{chiave} parolasbagliata\n$x + y$ \\label{sec:uno}",
+  "words": [
+   [
+    14,
+    29,
+    "parolasbagliata"
+   ]
+  ]
+ },
+ {
+  "text": "\\begin{equation} alfa = beta \\end{equation} dopo",
+  "words": [
+   [
+    44,
+    48,
+    "dopo"
+   ]
+  ]
+ },
+ {
+  "text": "\\begin{itemize}[leftmargin=2em] \\item primo \\end{itemize}",
+  "words": [
+   [
+    38,
+    43,
+    "primo"
+   ]
+  ]
+ },
+ {
+  "text": "perch\\'e citt\\`a \\'{e}tat",
+  "words": [
+   [
+    0,
+    8,
+    "perché"
+   ],
+   [
+    9,
+    16,
+    "città"
+   ],
+   [
+    22,
+    25,
+    "tat"
+   ]
+  ]
+ },
+ {
+  "text": "dell'articolo quest'altra ``virgolette'' po'",
+  "words": [
+   [
+    5,
+    13,
+    "articolo"
+   ],
+   [
+    20,
+    25,
+    "altra"
+   ],
+   [
+    28,
+    38,
+    "virgolette"
+   ]
+  ]
+ },
+ {
+  "text": "% commento intero\nriga vera % coda",
+  "words": [
+   [
+    18,
+    22,
+    "riga"
+   ],
+   [
+    23,
+    27,
+    "vera"
+   ]
+  ]
+ },
+ {
+  "text": "Vedi www.esempio.org e nome@posta.it oppure inc/Images/mappa.pdf",
+  "words": [
+   [
+    0,
+    4,
+    "Vedi"
+   ],
+   [
+    37,
+    43,
+    "oppure"
+   ]
+  ]
+ },
+ {
+  "text": "\\newcommand{\\mio}[1]{testo} e \\newtheorem{thm}{Teo}[section] Testo",
+  "words": [
+   [
+    61,
+    66,
+    "Testo"
+   ]
+  ]
+ },
+ {
+  "text": "\\lstinline{codice} e poi \\verb|codice| parola \\verb|%| fine",
+  "words": [
+   [
+    21,
+    24,
+    "poi"
+   ],
+   [
+    39,
+    45,
+    "parola"
+   ],
+   [
+    55,
+    59,
+    "fine"
+   ]
+  ]
+ },
+ {
+  "text": "\\textcolor{rosso}{scritta} \\href{http://a.b}{collegamento}",
+  "words": [
+   [
+    18,
+    25,
+    "scritta"
+   ],
+   [
+    45,
+    57,
+    "collegamento"
+   ]
+  ]
+ },
+ {
+  "text": "$$ somma totale $$ fuori \\( dentro \\) ancora \\[ altro \\] ultimo",
+  "words": [
+   [
+    19,
+    24,
+    "fuori"
+   ],
+   [
+    38,
+    44,
+    "ancora"
+   ],
+   [
+    57,
+    63,
+    "ultimo"
+   ]
+  ]
+ },
+ {
+  "text": "abc123def un XY oltre ééé",
+  "words": [
+   [
+    0,
+    3,
+    "abc"
+   ],
+   [
+    6,
+    9,
+    "def"
+   ],
+   [
+    16,
+    21,
+    "oltre"
+   ],
+   [
+    22,
+    28,
+    "ééé"
+   ]
+  ]
+ }
+]

@@ -681,3 +681,37 @@ fn column_editor_dialog_shows_every_control() {
         assert!(visible(&state, label).is_some(), "manca «{label}»");
     }
 }
+
+/// Revisione ortografica col dialogo di NotePadPQ.
+#[test]
+fn spell_review_dialog_shows_every_control() {
+    isolate_network();
+    let env = Env::new("vista-ortografia");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    let _ = run_action(&mut state, Action::SpellReview);
+    state.edit_with(|source, _| {
+        Some(textops::Edit {
+            start: 0,
+            end: source.len(),
+            text: "Una paroola qui".into(),
+            selection: (0, 0),
+        })
+    });
+    let answers = spell::parse_pipe("# paroola 4\n");
+    let _ = update(&mut state, Msg::Spell(spell::Edit::Checked(Ok(answers))));
+    for label in [
+        "Lingua del dizionario:",
+        "Parola non trovata nel dizionario",
+        "Contesto",
+        "Sostituisci con",
+        "Suggerimenti",
+        "Ignora",
+        "Ignora tutto",
+        "Sostituisci",
+        "Sostituisci tutto",
+        "Aggiungi al dizionario",
+        "Chiudi",
+    ] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+}

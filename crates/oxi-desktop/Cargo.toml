@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 oxmaid = "0.4"
+unicode-normalization = "0.1"
 fontdb = "0.23"
 iced = { version = "=0.14.0", default-features = false, features = [
     "tiny-skia",

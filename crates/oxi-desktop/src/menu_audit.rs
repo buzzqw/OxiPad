@@ -2955,13 +2955,23 @@ fn check(
                 "ortografia invariata"
             );
             if state.settings.spell_check() {
-                let (_, body) = state.info.clone().ok_or("nessun risultato ortografico")?;
-                ensure!(body.contains("qwertyuiop"), "{body}");
+                ensure!(
+                    state.spell_words == ["qwertyuiop"],
+                    "parole sottolineate: {:?}",
+                    state.spell_words
+                );
             }
         }
         Action::SpellReview => {
-            let (_, body) = state.info.clone().ok_or("nessun risultato ortografico")?;
-            ensure!(body.contains("qwertyuiop"), "{body}");
+            let review = state.spell_review.as_ref().ok_or("revisione non aperta")?;
+            ensure!(
+                review.word().is_some_and(|word| word.text == "qwertyuiop"),
+                "parola in esame: {:?}",
+                review.word()
+            );
+            let _ = update(state, Msg::Spell(spell::Edit::Replacement("uno".into())));
+            let _ = update(state, Msg::Spell(spell::Edit::Replace));
+            ensure!(text(state) == "uno ciao\n", "{:?}", text(state));
         }
         Action::SetDictionary(code) => {
             ensure!(

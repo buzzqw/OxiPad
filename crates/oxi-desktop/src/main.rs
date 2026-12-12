@@ -68,6 +68,7 @@ mod menu_view;
 mod paths;
 mod profiles_panel;
 mod settings;
+mod spell;
 mod statusbar;
 mod tabular_text;
 mod textops;
@@ -843,6 +844,7 @@ enum Msg {
     LspRenameDone(Result<Vec<(PathBuf, Vec<oxi_lsp::TextEdit>)>, String>),
     LspFormatDone(Result<Vec<oxi_lsp::TextEdit>, String>),
     SpellDone(Result<String, String>),
+    Spell(spell::Edit),
     UpdateCheckDone(UpdateCheckResult),
     UpdateDownloadStream(UpdateEvent),
     CompletionPick(usize),
@@ -2203,6 +2205,7 @@ struct State {
     calltip_text: String,
     /// Parole hunspell non riconosciute (squiggle ortografici).
     spell_words: Vec<String>,
+    spell_review: Option<spell::Review>,
     /// Parole ignorate in sessione («Ignora tutto» dal menu contestuale).
     spell_ignored: std::collections::HashSet<String>,
     /// Ultima posizione nota del mouse (per ancorare i menu popup).
@@ -3219,6 +3222,7 @@ impl State {
             snippet_stop_index: 0,
             calltip_text: String::new(),
             spell_words: Vec::new(),
+            spell_review: None,
             spell_ignored: std::collections::HashSet::new(),
             pointer_pos: (0.0, 0.0),
             bar_section: langbar::DEFAULT_SECTION,
@@ -4112,6 +4116,7 @@ impl State {
             || self.page_setup_open
             || self.settings_open
             || self.column_dialog.is_some()
+            || self.spell_review.is_some()
             || self.sort_dialog
             || self.refcheck_open
             || self.ai_open
@@ -4587,44 +4592,17 @@ impl State {
                 if !wanted.is_empty()
                     && let Some(editor) = self.documents.get(&tab)
                 {
-                    let text = editor.text();
-                    let mut token_start: Option<usize> = None;
-                    let push_token =
-                        |from: usize, to: usize, scanned: &mut Vec<oxi_editor::Diagnostic>| {
-                            let (mut a, mut b) = (from, to);
-                            while a < b && text.as_bytes()[a] == b'\'' {
-                                a += 1;
-                            }
-                            while b > a && text.as_bytes()[b - 1] == b'\'' {
-                                b -= 1;
-                            }
-                            if a < b && wanted.contains(&text[a..b]) && scanned.len() < 300 {
-                                scanned.push(oxi_editor::Diagnostic {
-                                    start: a as u64,
-                                    end: b as u64,
-                                    kind: oxi_editor::DiagKind::Warning,
-                                });
-                            }
-                        };
-                    for (index, ch) in text.char_indices() {
-                        let word_char = ch.is_alphanumeric() || ch == '_' || ch == '\'';
-                        match (word_char, token_start) {
-                            (true, None) => token_start = Some(index),
-                            (false, Some(from)) => {
-                                push_token(from, index, &mut scanned);
-                                token_start = None;
-                                if scanned.len() >= 300 {
-                                    break;
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let Some(from) = token_start
-                        && scanned.len() < 300
-                    {
-                        push_token(from, text.len(), &mut scanned);
-                    }
+                    scanned.extend(
+                        spell::words(editor.text())
+                            .into_iter()
+                            .filter(|word| wanted.contains(word.text.as_str()))
+                            .take(300)
+                            .map(|word| oxi_editor::Diagnostic {
+                                start: word.start as u64,
+                                end: word.end as u64,
+                                kind: oxi_editor::DiagKind::Warning,
+                            }),
+                    );
                 }
                 self.spell_diags = scanned;
             }
@@ -8267,6 +8245,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_flag!(search_replace_open);
                     close_flag!(settings_open);
                     close_opt!(column_dialog);
+                    close_opt!(spell_review);
                     close_flag!(palette_open);
                     close_flag!(goto_open);
                     close_flag!(goto_anything_open);
@@ -11283,6 +11262,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.status = format!("Scaricamento aggiornamento fallito: {error}");
             }
         },
+        Msg::Spell(edit) => return spell::update(state, edit),
         Msg::SpellDone(result) => match result {
             Ok(words) => {
                 // Come upstream: niente acronimi tutti-maiuscoli né parole
@@ -11308,25 +11288,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     *seen.entry(word.to_string()).or_insert(0) += 1;
                 }
                 state.spell_words = seen.keys().cloned().collect();
-                if seen.is_empty() {
-                    state.info = Some((
-                        "Revisione ortografica".to_string(),
-                        "Nessuna parola non riconosciuta.\n".to_string(),
-                    ));
-                    state.status = "Ortografia: nessun errore".to_string();
-                } else {
-                    let body = seen
-                        .iter()
-                        .map(|(word, count)| format!("{count:>4}  {word}"))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    let total = seen.len();
-                    state.info = Some((
-                        "Revisione ortografica".to_string(),
-                        format!("Parole non riconosciute: {total}\n\n{body}\n"),
-                    ));
-                    state.status = format!("Ortografia: {total} parole da rivedere");
-                }
+                state.status = match seen.len() {
+                    0 => "Ortografia: nessun errore".to_string(),
+                    total => format!("Ortografia: {total} parole da rivedere"),
+                };
                 state.update_editor_diagnostics();
             }
             Err(error) => state.status = format!("Ortografia: {error}"),
@@ -12667,69 +12632,6 @@ fn word_at(text: &str, at: usize) -> Option<(usize, usize, String)> {
     Some((start, end, text[start..end].to_string()))
 }
 
-/// Distanza di Levenshtein sulle `char` (suggerimenti ortografici).
-fn levenshtein(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur = vec![0; b.len() + 1];
-    for (i, ca) in a.iter().enumerate() {
-        cur[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let cost = usize::from(ca != cb);
-            cur[j + 1] = (prev[j + 1] + 1).min(cur[j] + 1).min(prev[j] + cost);
-        }
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    prev[b.len()]
-}
-
-/// Suggerimenti per una parola dal dizionario hunspell installato: forme
-/// radice della `.dic` a distanza ≤2, ordinate per distanza poi lunghezza.
-fn spell_suggestions(word: &str, language_code: &str) -> Vec<String> {
-    let dict = match language_code {
-        "en" => "en_US",
-        "de" => "de_DE",
-        "fr" => "fr_FR",
-        "es" => "es_ES",
-        "pl" => "pl_PL",
-        _ => "it_IT",
-    };
-    let candidates = [
-        PathBuf::from(format!("/usr/share/hunspell/{dict}.dic")),
-        paths::config_dir()
-            .join("hunspell")
-            .join(format!("{dict}.dic")),
-    ];
-    let Some(path) = candidates.into_iter().find(|p| p.is_file()) else {
-        return Vec::new();
-    };
-    let Ok(content) = fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    let target = word.to_lowercase();
-    let max_dist = if word.chars().count() <= 4 { 1 } else { 2 };
-    let mut scored: Vec<(usize, usize, String)> = Vec::new();
-    for line in content.lines().skip(1) {
-        let root = line.split('/').next().unwrap_or_default().trim();
-        if root.is_empty() || root.chars().count() < 3 {
-            continue;
-        }
-        let lower = root.to_lowercase();
-        if (lower.chars().count() as i64 - target.chars().count() as i64).abs() > max_dist as i64 {
-            continue;
-        }
-        let dist = levenshtein(&target, &lower);
-        if dist <= max_dist && dist > 0 {
-            scored.push((dist, root.chars().count(), root.to_string()));
-        }
-    }
-    scored.sort();
-    scored.dedup_by(|a, b| a.2 == b.2);
-    scored.truncate(8);
-    scored.into_iter().map(|(_, _, word)| word).collect()
-}
-
 /// Wikilink `[[target]]`/`[[target|label]]` sulla riga del cursore.
 fn wikilink_at_cursor(editor: &oxi_editor::Editor) -> Option<String> {
     let text = editor.text();
@@ -12932,20 +12834,13 @@ fn spell_task(state: &mut State) -> Task<Msg> {
         state.status = "Nessun documento attivo".to_string();
         return Task::none();
     };
-    let selected = editor.selected_text();
-    let text = if selected.trim().is_empty() {
-        editor.text().to_string()
-    } else {
-        selected.to_string()
-    };
-    let dictionary = match state.settings.dictionary_language().as_str() {
-        "en" => "en_US",
-        "de" => "de_DE",
-        "fr" => "fr_FR",
-        "es" => "es_ES",
-        "pl" => "pl_PL",
-        _ => "it_IT",
-    };
+    // Solo la prosa: comandi, chiavi e matematica non si controllano.
+    let text = spell::words(editor.text())
+        .into_iter()
+        .map(|word| word.text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let dictionary = spell::dictionary(&state.settings.dictionary_language());
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
@@ -13916,7 +13811,10 @@ fn editor_context_info(state: &State, clicked: Option<usize>) -> context_menu::I
             .iter()
             .any(|w| w.eq_ignore_ascii_case(&word))
             .then(|| {
-                let suggestions = spell_suggestions(&word, code);
+                let suggestions = spell::check(std::slice::from_ref(&word), code)
+                    .ok()
+                    .and_then(|mut found| found.remove(&word))
+                    .unwrap_or_default();
                 (start, end, word, suggestions)
             })
     });
@@ -14809,6 +14707,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
     if state.confirm_reload {
         root = root.push(reload_overlay(chrome(state), state.settings.is_dark()));
+    }
+    if state.spell_review.is_some() {
+        root = root.push(spell::overlay(state));
     }
     if state.column_dialog.is_some() {
         root = root.push(column_dialog::overlay(state));
@@ -20845,7 +20746,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 return spell_task(state);
             }
         }
-        Action::SpellReview => return spell_task(state),
+        Action::SpellReview => return spell::open(state),
         Action::SetDictionary(code) => {
             state.settings.set_dictionary_language(code);
             state.status = format!("Lingua dizionario: {code}");

@@ -32,9 +32,11 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | D-02 Preferenze | 🟡 | OK / Annulla / Applica (Annulla ed Esc ripristinano), gruppo tiling con zona di split, «Clic nel PDF → sorgente», riesecuzione automatica di LaTeX (max 3, anche F-05), terminale scelto da elenco, famiglia di carattere da elenco dei font a spaziatura fissa, Mermaid attivo per impostazione. **Aperto**: finestra ridimensionabile, lingua da tendina. Test `preferences_cancel_restores_and_apply_keeps`, `latex_reruns_only_when_asked_and_needed` |
 | 2026-12-12 | D-12 prompt testuali | 🟡 | Verificato sul sorgente: per quasi tutti i casi NotePadPQ usa la stessa richiesta a un campo (`QInputDialog`), quindi non è una mancanza. Font, terminale e riesecuzione sono passati a elenchi nelle Preferenze, l'editor a colonne ha il suo dialogo. **Aperto**: casella numerica al posto del testo dove upstream usa `getInt` |
 | 2026-12-12 | D-10 editor a colonne | ✅ | Dialogo come `ui/column_editor.py` (Numeri/Testo, inizio, incremento, formato, padding, prefisso, suffisso, anteprima di 5 righe), inserimento alla colonna di inizio della selezione. Test `column_dialog::tests`, `column_editor_dialog_shows_every_control` |
+| 2026-12-12 | D-03 revisione ortografica | ✅ | Dialogo come `ui/spell_check_dialog.py` (lingua, parola, contesto, suggerimenti, Ignora, Ignora tutto, Sostituisci, Sostituisci tutto, Aggiungi al dizionario, errori rimanenti). Differenza voluta: «Aggiungi al dizionario» salva davvero (upstream lì solo per la sessione). Niente più finestra di riepilogo dopo F4. Test `spell::tests`, `spell_review_dialog_shows_every_control`, audit dei menu |
+| 2026-12-12 | E-06 ortografia e LaTeX | ✅ | `spell::words` riporta `iter_spell_words` in Rust: comandi, argomenti di chiave/percorso/colore, matematica, ambienti opachi, commenti, URL, percorsi, elisioni e accenti TeX. Confronto con l'originale su 16 casi (`tools/npq_spell_oracle.py`, `words_match_notepadpq`). Resta `hunspell` esterno |
 | 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test: `oxi-desktop` 232 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+Test: `oxi-desktop` 236 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
 
 Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 
@@ -536,8 +538,8 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Indentazione automatica |  | NV | sì |  |
 | Auto-indenta su incolla |  | NV | sì |  |
 | Auto-chiusura parentesi/virgolette |  | NV | sì |  |
-| Controllo Ortografico | F4 | PARZ | sì | richiede `hunspell` esterno; segnala i comandi LaTeX: E-06 |
-| Revisione ortografica... | Shift+F4 | NV | — |  |
+| Controllo Ortografico | F4 | PARZ | sì | richiede `hunspell` esterno; comandi LaTeX esclusi (E-06) |
+| Revisione ortografica... | Shift+F4 | OK | sì | D-03 |
 | Tipografia intelligente |  | NV | — |  |
 | Focus paragrafo |  | NV | — |  |
 | Lingua dizionario |  | NV | — |  |
