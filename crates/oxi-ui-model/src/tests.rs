@@ -477,3 +477,19 @@ fn set_path_updates_title_and_keeps_state() {
     assert!(matches!(entry.title, TabTitle::Name(_)));
     assert!(entry.modified);
 }
+
+#[test]
+fn move_tab_reorders_without_changing_the_current_one() {
+    let mut m = Model::default();
+    let [a, b, c] = open(&mut m, &["a", "b", "c"])[..] else {
+        panic!()
+    };
+    m.apply(Command::ActivateTab(b));
+    m.apply(Command::MoveTab { tab: a, index: 2 });
+    let order: Vec<TabId> = m.snapshot().tabs.iter().map(|tab| tab.id).collect();
+    assert_eq!(order, [b, c, a]);
+    assert_eq!(m.snapshot().active, Some(b));
+    m.apply(Command::MoveTab { tab: c, index: 99 });
+    let order: Vec<TabId> = m.snapshot().tabs.iter().map(|tab| tab.id).collect();
+    assert_eq!(order, [b, a, c]);
+}

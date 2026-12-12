@@ -589,3 +589,27 @@ fn directory_search_is_literal_and_case_insensitive_by_default() {
         "\\x aXb \\x\n"
     );
 }
+
+/// Le schede si riordinano trascinandole, come in NotePadPQ.
+#[test]
+fn dragging_a_tab_over_another_reorders_them() {
+    isolate_network();
+    let env = Env::new("vista-riordino");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    let order = |state: &State| -> Vec<TabId> {
+        state.model.snapshot().tabs.iter().map(|t| t.id).collect()
+    };
+    let before = order(&state);
+    assert!(before.len() > 1);
+    let (first, last) = (before[0], before[before.len() - 1]);
+    let _ = update(&mut state, Msg::TabDragStart(first));
+    let _ = update(&mut state, Msg::TabHover(last));
+    assert_eq!(order(&state).last(), Some(&first));
+    let _ = update(&mut state, Msg::PointerRelease);
+    let _ = update(&mut state, Msg::TabHover(before[1]));
+    assert_eq!(
+        order(&state).last(),
+        Some(&first),
+        "rilasciato: non si muove"
+    );
+}

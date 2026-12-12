@@ -777,7 +777,8 @@ enum Msg {
     /// Press su una riga outline: inizio potenziale drag (la goto
     /// parte al rilascio se non c'è stata destinazione diversa).
     TabDragStart(TabId),
-    TabDragHoverPanel(usize),
+    /// Il puntatore passa su una scheda (serve al riordino).
+    TabHover(TabId),
     TabDragEdge(TabDragTarget),
     OutlineDragStart(usize),
     /// Il puntatore è entrato nella riga outline `usize` durante un drag.
@@ -2093,6 +2094,8 @@ struct State {
     outline_cache: HashMap<TabId, OutlineCache>,
     outline_drag: Option<OutlineDrag>,
     tab_drag: Option<TabDrag>,
+    /// Scheda presa col mouse e non ancora rilasciata.
+    tab_reorder: Option<TabId>,
     table_dialog: Option<TableDialogState>,
     math_preview: Option<MathPreviewState>,
     math_cache: HashMap<String, image::Handle>,
@@ -3133,6 +3136,7 @@ impl State {
             outline_cache: HashMap::new(),
             outline_drag: None,
             tab_drag: None,
+            tab_reorder: None,
             table_dialog: None,
             math_preview: None,
             math_cache: HashMap::new(),
@@ -10039,7 +10043,29 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
         }
+        Msg::TabHover(over) => {
+            let panel = state.panel_of.get(&over).copied().unwrap_or(0);
+            if let Some(drag) = &mut state.tab_drag {
+                drag.target = Some(TabDragTarget::Panel(panel));
+            }
+            if let Some(dragged) = state.tab_reorder
+                && dragged != over
+                && state.panel_of.get(&dragged).copied().unwrap_or(0) == panel
+                && let Some(index) = state
+                    .model
+                    .snapshot()
+                    .tabs
+                    .iter()
+                    .position(|tab| tab.id == over)
+            {
+                state.model.apply(Command::MoveTab {
+                    tab: dragged,
+                    index,
+                });
+            }
+        }
         Msg::TabDragStart(tab) => {
+            state.tab_reorder = Some(tab);
             if let Some(split) = &mut state.split {
                 let panel = state.panel_of.get(&tab).copied().unwrap_or(0);
                 split.active_panel = panel;
@@ -10049,11 +10075,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.tab_drag = Some(TabDrag { tab, target: None });
             }
             return task;
-        }
-        Msg::TabDragHoverPanel(panel) => {
-            if let Some(drag) = &mut state.tab_drag {
-                drag.target = Some(TabDragTarget::Panel(panel));
-            }
         }
         Msg::TabDragEdge(edge) => {
             if let Some(drag) = &mut state.tab_drag {
@@ -11646,6 +11667,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::StartResizeRight => state.resizing = Some(ResizeKind::Right),
         Msg::StartResizeSplit => state.resizing = Some(ResizeKind::Split),
         Msg::PointerRelease => {
+            state.tab_reorder = None;
             if let Some(dialog) = &mut state.toolbar_dialog {
                 dialog.dragging = false;
             }
@@ -17296,13 +17318,22 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
 
 /// Linguetta documento stile Qt6: attiva con accento superiore,
 /// angoli superiori arrotondati e bordo; inattiva attenuata.
-fn doc_tab(c: Chrome, label: String, active: bool) -> Element<'static, Msg> {
+/// Una scheda: etichetta e × dentro il riquadro; tasto centrale per
+/// chiudere, destro per il menu, trascinamento per riordinare, percorso in
+/// tooltip.
+fn doc_tab(
+    c: Chrome,
+    tab: TabId,
+    label: String,
+    active: bool,
+    path: Option<String>,
+) -> Element<'static, Msg> {
     let accent = if active {
         Color::from_rgb8(0x30, 0x8c, 0xc6)
     } else {
         Color::TRANSPARENT
     };
-    container(
+    let item = container(
         column![
             container(Space::new().height(Length::Fixed(2.0)))
                 .width(Length::Fill)
@@ -17310,13 +17341,27 @@ fn doc_tab(c: Chrome, label: String, active: bool) -> Element<'static, Msg> {
                     background: Some(Background::Color(accent)),
                     ..Default::default()
                 }),
-            text(label)
-                .size(13)
-                .color(if active { c.text } else { c.text_dim }),
+            row![
+                text(label)
+                    .size(13)
+                    .color(if active { c.text } else { c.text_dim }),
+                mouse_area(
+                    container(text("×").size(13).color(c.text_dim))
+                        .padding(Padding::from([0.0, 4.0]))
+                )
+                .on_press(Msg::CloseTab(tab)),
+            ]
+            .spacing(6)
+            .align_y(iced::alignment::Vertical::Center),
         ]
         .spacing(3)
         .width(Length::Shrink)
-        .padding(Padding::from([4.0, 12.0]))
+        .padding(Padding {
+            top: 4.0,
+            bottom: 4.0,
+            left: 12.0,
+            right: 6.0,
+        })
         .align_x(iced::Alignment::Center),
     )
     .style(move |_| container::Style {
@@ -17332,8 +17377,31 @@ fn doc_tab(c: Chrome, label: String, active: bool) -> Element<'static, Msg> {
             },
         },
         ..Default::default()
-    })
-    .into()
+    });
+    let area = mouse_area(item)
+        .on_press(Msg::TabDragStart(tab))
+        .on_enter(Msg::TabHover(tab))
+        .on_right_press(Msg::TabContextMenu(tab))
+        .on_middle_press(Msg::CloseTab(tab));
+    match path {
+        Some(path) => iced::widget::tooltip(
+            area,
+            container(text(path).size(12).color(c.text))
+                .padding(Padding::from([3.0, 8.0]))
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(c.panel)),
+                    border: Border {
+                        color: c.border,
+                        width: 1.0,
+                        radius: 3.0.into(),
+                    },
+                    ..Default::default()
+                }),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .into(),
+        None => area.into(),
+    }
 }
 
 fn tabs_view(state: &State) -> Element<'_, Msg> {
@@ -17351,28 +17419,23 @@ fn tabs_view(state: &State) -> Element<'_, Msg> {
         } else {
             title
         };
-        let item = doc_tab(c, label, active);
-        tabs = tabs.push(
-            mouse_area(item)
-                .on_press(Msg::TabDragStart(tab.id))
-                .on_enter(Msg::TabDragHoverPanel(
-                    state.panel_of.get(&tab.id).copied().unwrap_or(0),
-                ))
-                .on_right_press(Msg::TabContextMenu(tab.id)),
-        );
-        tabs = tabs.push(
-            mouse_area(container(text("×").size(13)).padding(Padding::from([4.0, 6.0])))
-                .on_press(Msg::CloseTab(tab.id)),
-        );
+        let path = tab.path.as_ref().map(|path| path.display().to_string());
+        tabs = tabs.push(doc_tab(c, tab.id, label, active, path));
     }
-    let base: Element<'_, Msg> = container(tabs)
-        .width(Length::Fill)
-        .padding(Padding::from([0.0, 0.0]))
-        .style(move |_| container::Style {
-            background: Some(Background::Color(c.bar)),
-            ..Default::default()
-        })
-        .into();
+    let strip = scrollable(tabs).direction(scrollable::Direction::Horizontal(
+        scrollable::Scrollbar::new().width(3).scroller_width(3),
+    ));
+    let base: Element<'_, Msg> = mouse_area(
+        container(strip)
+            .width(Length::Fill)
+            .padding(Padding::from([0.0, 0.0]))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.bar)),
+                ..Default::default()
+            }),
+    )
+    .on_double_click(Msg::Activate(Action::New))
+    .into();
     base
 }
 
@@ -17399,17 +17462,8 @@ fn panel_tabs_view(state: &State, panel: usize) -> Element<'_, Msg> {
         } else {
             title
         };
-        let item = doc_tab(c, label, active);
-        tabs = tabs.push(
-            mouse_area(item)
-                .on_press(Msg::TabDragStart(tab.id))
-                .on_right_press(Msg::TabContextMenu(tab.id))
-                .on_enter(Msg::TabDragHoverPanel(panel)),
-        );
-        tabs = tabs.push(
-            mouse_area(container(text("×").size(13)).padding(Padding::from([4.0, 6.0])))
-                .on_press(Msg::CloseTab(tab.id)),
-        );
+        let path = tab.path.as_ref().map(|path| path.display().to_string());
+        tabs = tabs.push(doc_tab(c, tab.id, label, active, path));
     }
     container(tabs)
         .width(Length::Fill)

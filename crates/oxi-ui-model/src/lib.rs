@@ -54,6 +54,11 @@ pub enum Command {
     ActivateTab(TabId),
     /// Attiva l'n-esimo tab in ordine MRU (0 = corrente, 1 = `Ctrl+Tab`).
     ActivateMru(usize),
+    /// Riordino delle schede trascinando (la corrente non cambia).
+    MoveTab {
+        tab: TabId,
+        index: usize,
+    },
     /// Stato "modificato" del documento. Provvisorio: finché non esiste
     /// l'editing nel modello (U6) lo imposta il chiamante.
     SetModified {
@@ -266,6 +271,12 @@ impl Model {
             Command::ActivateMru(n) => {
                 if let Some(&tab) = self.mru_order().get(n) {
                     self.activate(tab);
+                }
+            }
+            Command::MoveTab { tab, index } => {
+                if let Some(from) = self.index_of(tab) {
+                    let moved = self.tabs.remove(from);
+                    self.tabs.insert(index.min(self.tabs.len()), moved);
                 }
             }
             Command::SetModified { tab, modified } => {
