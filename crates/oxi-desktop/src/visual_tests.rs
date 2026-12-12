@@ -918,3 +918,43 @@ fn file_browser_asks_before_deleting() {
     let _ = update(&mut state, Msg::FileBrowserUp);
     assert!(!state.settings.follow_active_file(), "segui resta acceso");
 }
+
+/// Gestione progetti: nuovo, gruppo, file, salvataggio `.npqproj` e
+/// riapertura; le modifiche non salvate chiedono conferma.
+#[test]
+fn project_manager_groups_files_and_saves_them() {
+    use project::{Edit, Next};
+    isolate_network();
+    let env = Env::new("vista-progetto");
+    let (mut state, _) = fresh(&env, 1, Doc::Md);
+    let _ = run_action(&mut state, Action::LeftPanel(4));
+    for label in ["Nuovo", "+Gruppo", "Rimuovi", "(nessun progetto)"] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+    let send = |state: &mut State, edit| {
+        let _ = update(state, Msg::Project(edit));
+    };
+    project::set_name(&mut state, "Demo");
+    project::add_group(&mut state, "Testi");
+    let note = env.file("note.md");
+    send(
+        &mut state,
+        Edit::FilesPicked(vec![note.clone(), note.clone()]),
+    );
+    for label in ["Demo", "▾ Testi", "note.md"] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+    assert_eq!(state.project.files(), std::slice::from_ref(&note));
+    send(&mut state, Edit::Replace(Next::New));
+    assert!(visible(&state, "Non salvare").is_some(), "nessuna conferma");
+    let _ = update(&mut state, Msg::ChooserClose);
+
+    let file = env.file("demo.npqproj");
+    send(&mut state, Edit::Saved(Some(file.clone())));
+    assert!(!state.project.dirty);
+    send(&mut state, Edit::Select((0, Some(0))));
+    send(&mut state, Edit::Remove);
+    assert!(state.project.files().is_empty());
+    send(&mut state, Edit::Opened(Some(file)));
+    assert_eq!(state.project.files(), [note]);
+}

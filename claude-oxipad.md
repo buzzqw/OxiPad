@@ -47,9 +47,10 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | E-10 istanza singola | ✅ | Come `core/single_instance.py`: un secondo avvio passa i file alla finestra aperta (socket locale con conferma), che li apre in schede e torna in primo piano. Il socket è distinto per cartella di configurazione ed eseguibile, così versioni diverse non si intercettano. Solo Unix. Test `a_second_start_hands_its_files_to_the_first` e prova con due avvii |
 | 2026-12-12 | E-11 immagini trascinate | ✅ | In LaTeX si apre l'assistente figura col file già scelto; in Markdown l'immagine è copiata in `assets/` e collegata. Gli altri file si aprono. Test `dropped_images_are_inserted_not_opened` (il trascinamento dal desktop va provato a mano) |
 | 2026-12-12 | F-07 file browser | ✅ | Come `ui/file_browser.py`: percorso, Home, scegli cartella, su, segui il file attivo, colonna «Nome» ordinabile, file nascosti visibili, doppio clic per aprire, menu contestuale upstream. **Corretto un difetto grave**: «Elimina» cancellava subito e per sempre, anche cartelle; ora chiede conferma e sposta nel cestino (crate `trash`). Senza watcher: l'albero si rilegge ogni 2 s. Test `file_browser_asks_before_deleting` |
+| 2026-12-12 | F-08 gestione progetti | ✅ | Come `ui/project_manager.py`: Nuovo, Apri, Salva, +File, +Gruppo, Rimuovi, file `.npqproj` intercambiabile con NotePadPQ (percorsi relativi), conferma delle modifiche non salvate, rinomina gruppo, menu contestuale. Il formato upstream ha gruppi piatti: la voce «gruppi annidati» di questo documento era sbagliata. Test `npqproj_stores_relative_paths_and_reads_them_back`, `project_manager_groups_files_and_saves_them` |
 | 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test: `oxi-desktop` 257 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+Test: `oxi-desktop` 259 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
 
 Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 
@@ -225,7 +226,7 @@ Suggerimento tecnico: un piccolo costruttore di moduli (`Form { fields: Vec<Fiel
 | F-05 | Pannello compilazione | Schede Log, Errori, Diagnostica, Task; comando personalizzato con Esegui/Stop/PTY/riavvia; stdin del processo; Profilo e Override; errore ▲▼; «Analizza log con AI»; fix automatico ri-esecuzione LaTeX (max 3) |
 | F-06 | Ricerca incrementale | Barra dedicata (Ctrl+Shift+F2) |
 | F-07 | File browser | Albero con colonne, Home, apri cartella, cartella superiore, blocca/segui file |
-| F-08 | Progetto | Nuovo, Apri, Salva, +File, +Gruppo, Rimuovi; gruppi annidati; compatibilità col formato upstream |
+| F-08 | Progetto | Nuovo, Apri, Salva, +File, +Gruppo, Rimuovi; compatibilità col formato upstream |
 | F-09 | Esporta | Come upstream: pandoc (md/html/rst/tex/org/textile → DOCX/ODT/HTML/TeX) con indicatore e Annulla. Senza pandoc: `docx-rs` + writer ODT che traducono l'AST di `pulldown-cmark` (copre solo Markdown) |
 | F-10 | Struttura JSON/XML | Albero virtualizzato, modifica valori, formattazione, salto alla riga |
 | F-11 | Cronologia locale | Istantanee a ogni salvataggio (indirizzate per hash, con limite di spazio), elenco, diff, ripristino |
@@ -517,8 +518,8 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Minimap: anteprima hover |  | NV | sì |  |
 | Pannello compilazione e terminale | Ctrl+` | PARZ | sì | mancano schede Errori/Diagnostica/Task, riga comando, Override: F-05 |
 | Terminale | Ctrl+Shift+` | PARZ | sì | non è un emulatore di terminale (niente colori/cursore/TUI): F-04 |
-| File Browser | Ctrl+Shift+E | PARZ | sì | elenco piatto: mancano Home, apri cartella, segui file, colonne: F-07 |
-| Gestione progetti |  | PARZ | sì | mancano Nuovo/Apri/Salva progetto e gruppi nel pannello: F-08 |
+| File Browser | Ctrl+Shift+E | OK | sì | F-07 |
+| Gestione progetti |  | OK | sì | F-08 |
 | Pannello caratteri |  | NV | sì |  |
 | Riferimenti LaTeX globali |  | NV | — |  |
 | Mostra/Nascondi anteprima | F12 | PARZ | sì | PDF e Markdown ok; per un .tex senza PDF mostra il sorgente e «renderer in arrivo»: F-01 |

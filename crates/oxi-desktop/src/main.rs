@@ -74,6 +74,7 @@ mod outline;
 mod paths;
 mod print;
 mod profiles_panel;
+mod project;
 mod settings;
 mod single_instance;
 mod spell;
@@ -924,9 +925,7 @@ enum Msg {
     FileBrowserRename(PathBuf),
     FileBrowserDelete(PathBuf),
     FileBrowserSetRoot(PathBuf),
-    ProjectRemoveFile(PathBuf),
-    ProjectAddFilePick,
-    ProjectAddPicked(Option<PathBuf>),
+    Project(project::Edit),
     Include(include_list::Edit),
     Forwarded(Vec<PathBuf>),
     GitRefresh,
@@ -1166,6 +1165,9 @@ enum PromptKind {
     MacroSave,
     /// «Salva sessione corrente…».
     SessionSave,
+    ProjectNew,
+    ProjectGroup,
+    ProjectRename(usize),
     /// «Zoom personalizzato»: percentuale di zoom anteprima.
     PreviewZoom,
     /// «Obiettivo di scrittura…».
@@ -1233,6 +1235,7 @@ enum ChooserKind {
     ExportFormat,
     BibStyle,
     DeleteFile,
+    ProjectUnsaved,
 }
 
 /// Stato del gestore «Profili di compilazione…».
@@ -2115,6 +2118,7 @@ struct State {
     expanded_dirs: HashSet<PathBuf>,
     outline_filter: String,
     include_filter: String,
+    project: project::Project,
     file_browser_selected: Option<PathBuf>,
     file_browser_descending: bool,
     env_watch: Option<env_sync::Watch>,
@@ -3083,6 +3087,7 @@ impl State {
             panels.bottom_tab = 0;
         }
         let formatter_settings = load_formatter_settings();
+        let saved_project = project::Project::from_list(settings.project_files_persisted());
         let mut state = Self {
             open_top: None,
             open_path: Vec::new(),
@@ -3160,6 +3165,7 @@ impl State {
             expanded_dirs: HashSet::new(),
             outline_filter: String::new(),
             include_filter: String::new(),
+            project: saved_project,
             file_browser_selected: None,
             file_browser_descending: false,
             env_watch: None,
@@ -5353,9 +5359,9 @@ impl State {
     /// File del progetto: sorgenti LaTeX inclusi (dalla cache
     /// `project_includes`) o, per gli altri documenti, i file del browser.
     fn project_files(&self) -> Vec<PathBuf> {
-        let persisted = self.settings.project_files_persisted();
-        if !persisted.is_empty() {
-            return persisted;
+        let project = self.project.files();
+        if !project.is_empty() {
+            return project;
         }
         if self
             .active_editor()
@@ -7082,6 +7088,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     };
                     save_macro_named(state, &name);
                 }
+                PromptKind::ProjectNew => project::set_name(state, &prompt.value),
+                PromptKind::ProjectGroup => project::add_group(state, &prompt.value),
+                PromptKind::ProjectRename(index) => {
+                    project::rename_group(state, index, &prompt.value)
+                }
                 PromptKind::SessionSave => {
                     save_named_session(state, &prompt.value);
                 }
@@ -7380,6 +7391,14 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return Task::none();
             };
             match chooser.kind {
+                ChooserKind::ProjectUnsaved => {
+                    let next = if chooser.data.first().is_some_and(|tag| tag == "new") {
+                        project::Next::New
+                    } else {
+                        project::Next::Open
+                    };
+                    return project::confirm(state, next, index == 0);
+                }
                 ChooserKind::DeleteFile => {
                     state.set_editor_keyboard(true);
                     if let Some(path) = chooser.data.first() {
@@ -9828,30 +9847,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::ProjectOpen(path) => {
             state.open_project_file(path);
         }
-        Msg::ProjectRemoveFile(path) => {
-            state.popup_menu = None;
-            state.set_editor_keyboard(true);
-            let mut files = state.project_files();
-            files.retain(|candidate| candidate != &path);
-            state.settings.set_project_files_persisted(&files);
-            state.status = format!("Rimosso dal progetto: {}", path.display());
-        }
-        Msg::ProjectAddFilePick => {
-            state.popup_menu = None;
-            state.set_editor_keyboard(true);
-            return Task::perform(open_file_dialog(), Msg::ProjectAddPicked);
-        }
-        Msg::ProjectAddPicked(Some(path)) => {
-            let mut files = state.project_files();
-            if files.contains(&path) {
-                state.status = "File già nel progetto".to_string();
-            } else {
-                files.push(path.clone());
-                state.settings.set_project_files_persisted(&files);
-                state.status = format!("Aggiunto al progetto: {}", path.display());
-            }
-        }
-        Msg::ProjectAddPicked(None) => {}
+        Msg::Project(edit) => return project::update(state, edit),
         Msg::Include(edit) => return include_list::update(state, edit),
         Msg::Forwarded(paths) => return single_instance::open(state, paths),
         Msg::GitRefresh => {
@@ -14785,7 +14781,7 @@ fn dock_column(state: &State, right: bool, width: Length) -> Element<'_, Msg> {
             1 => outline_view(state),
             2 => plugins_view(state),
             3 => search_view(state),
-            4 => project_view(state),
+            4 => project::view(state),
             5 => include_list::view(state),
             6 => git_view(state),
             _ => file_browser::view(state),
@@ -14912,74 +14908,6 @@ fn git_view(state: &State) -> Element<'_, Msg> {
             );
         }
     }
-    column![header, scrollable(list).height(Length::Fill)]
-        .height(Length::Fill)
-        .into()
-}
-
-fn project_view(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
-    let files = state.project_files();
-    let mut list = column![].spacing(0);
-    for path in &files {
-        let name = path.file_name().map_or_else(
-            || path.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        let directory = path
-            .parent()
-            .map(|parent| parent.display().to_string())
-            .unwrap_or_default();
-        list = list.push(
-            mouse_area(
-                container(
-                    column![
-                        text(name).size(12).font(Font::MONOSPACE),
-                        text(directory).size(9),
-                    ]
-                    .spacing(0),
-                )
-                .width(Length::Fill)
-                .padding(Padding::from([3.0, 8.0]))
-                .style(move |_| container::Style {
-                    background: None,
-                    ..Default::default()
-                }),
-            )
-            .on_press(Msg::ProjectOpen(path.clone()))
-            .on_right_press(Msg::PopupOpen(vec![
-                PopupItem::Item("Apri".to_string(), Msg::ProjectOpen(path.clone())),
-                PopupItem::Item(
-                    "Rimuovi dal progetto".to_string(),
-                    Msg::ProjectRemoveFile(path.clone()),
-                ),
-                PopupItem::Item(
-                    "Copia percorso".to_string(),
-                    Msg::CopyText(path.display().to_string()),
-                ),
-            ])),
-        );
-    }
-    if files.is_empty() {
-        list = list.push(
-            container(text("Nessun file di progetto").size(11)).padding(Padding::from([6.0, 8.0])),
-        );
-    }
-    let header = container(
-        row![
-            text("File del progetto").size(11),
-            Space::new().width(Length::Fill),
-            panel_tab("+", false, Msg::ProjectAddFilePick, c),
-            text(format!("{}", files.len())).size(10),
-        ]
-        .spacing(4)
-        .padding(Padding::from([4.0, 6.0])),
-    )
-    .width(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(Background::Color(c.panel_alt)),
-        ..Default::default()
-    });
     column![header, scrollable(list).height(Length::Fill)]
         .height(Length::Fill)
         .into()
@@ -20263,7 +20191,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 state.status = "Project Manager nascosto".to_string();
             } else {
                 state.settings.set_focus_mode(false);
-                state.status = format!("Project Manager: {} file", state.project_files().len());
+                state.status = format!("Project Manager: {} file", state.project.files().len());
                 return open_dock(state, 4);
             }
         }
