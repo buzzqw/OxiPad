@@ -2,7 +2,7 @@
 //! NotePadPQ (`editor_widget.contextMenuEvent`, `tab_manager`, plugin).
 
 use crate::menu::{Action, Entry};
-use crate::{Msg, State};
+use crate::{Msg, PopupItem, State};
 use iced::Task;
 use oxi_ui_model::TabId;
 use regex::Regex;
@@ -37,13 +37,24 @@ pub(crate) enum Cmd {
     SpellAdd(String),
     SpellIgnore(String),
     SpellSelect(usize, usize),
-    Convert { header: bool, latex: bool },
+    Convert {
+        header: bool,
+        latex: bool,
+    },
     Wikilink(String),
-    Semantic { key: String, cite: bool },
+    Semantic {
+        key: String,
+        cite: bool,
+    },
     Texdoc(String),
     Ctan(String),
-    Search { engine: &'static str, query: String },
+    Search {
+        engine: &'static str,
+        query: String,
+    },
     Ai(AiAsk),
+    /// Voce di un menu a comparsa: indice nell'elenco aperto.
+    Popup(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -358,6 +369,18 @@ pub(crate) fn items(info: &Info) -> Vec<Entry> {
     out
 }
 
+/// Voci di menu per un elenco di comandi a comparsa.
+pub(crate) fn popup_items(items: &[PopupItem]) -> Vec<Entry> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| match entry {
+            PopupItem::Item(label, _) => item(label.clone(), Cmd::Popup(index)),
+            PopupItem::Sep => Entry::Sep,
+        })
+        .collect()
+}
+
 /// Voci del menu di una scheda, nell'ordine di NotePadPQ.
 pub(crate) fn tab_items(tab: TabId, has_path: bool, pinned: bool) -> Vec<Entry> {
     let entry = |label: &str, action: Action, on: bool| {
@@ -548,6 +571,16 @@ pub(crate) fn run(state: &mut State, cmd: Cmd) -> Task<Msg> {
         }
         Cmd::Search { engine, query } => return search(state, engine, &query),
         Cmd::Ai(ask) => return ai(state, ask),
+        Cmd::Popup(index) => {
+            let picked = state
+                .popup_menu
+                .take()
+                .and_then(|menu| menu.items.into_iter().nth(index));
+            match picked {
+                Some(PopupItem::Item(_, message)) => message,
+                _ => return Task::none(),
+            }
+        }
     };
     crate::update(state, msg)
 }

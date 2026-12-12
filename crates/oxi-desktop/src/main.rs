@@ -885,7 +885,6 @@ enum Msg {
     PasteImage(Option<(u32, u32, Vec<u8>)>),
     /// Apre un menu popup contestuale alla posizione corrente del mouse.
     PopupOpen(Vec<PopupItem>),
-    PopupClose,
     /// Copia testo negli appunti (menu contestuali).
     CopyText(String),
     ClipboardRemove(usize),
@@ -1123,8 +1122,6 @@ enum PopupItem {
 /// Menu popup aperto al puntatore corrente (right-click sulle superfici).
 #[derive(Debug, Clone)]
 struct PopupMenu {
-    x: f32,
-    y: f32,
     items: Vec<PopupItem>,
 }
 
@@ -7734,7 +7731,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::ReplaceOne => replace_current(state),
         Msg::ReplaceAll => replace_all(state),
         Msg::InfoClose => state.info = None,
-        Msg::CloseMenus => state.close_menus(),
+        Msg::CloseMenus => {
+            state.close_menus();
+            state.popup_menu = None;
+        }
         Msg::Tab(id) => {
             state.maybe_reload_settings();
             state.load_deferred_tab(id);
@@ -8188,7 +8188,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 if state.popup_menu.is_some() && matches!(key, keyboard::Key::Named(Named::Escape))
                 {
                     state.popup_menu = None;
-                    state.set_editor_keyboard(true);
+                    state.close_menus();
                     return Task::none();
                 }
                 if state.popup.is_some() && matches!(key, keyboard::Key::Named(Named::Escape)) {
@@ -9732,18 +9732,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.refresh_file_browser();
             state.refresh_project_includes();
         }
-        Msg::PopupOpen(items) => {
-            state.popup_menu = Some(PopupMenu {
-                x: state.pointer_pos.0,
-                y: state.pointer_pos.1,
-                items,
-            });
-            state.set_editor_keyboard(false);
-        }
-        Msg::PopupClose => {
-            state.popup_menu = None;
-            state.set_editor_keyboard(true);
-        }
+        Msg::PopupOpen(items) => show_popup(state, items),
         Msg::CopyText(text) => {
             state.popup_menu = None;
             state.set_editor_keyboard(true);
@@ -9964,12 +9953,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 "Nuova branca…".to_string(),
                 Msg::GitNewBranchPrompt,
             ));
-            state.popup_menu = Some(PopupMenu {
-                x: state.pointer_pos.0,
-                y: state.pointer_pos.1,
-                items,
-            });
-            state.set_editor_keyboard(false);
+            show_popup(state, items);
         }
         Msg::GitNewBranchPrompt => {
             state.popup_menu = None;
@@ -10997,19 +10981,17 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.lsp_running = false;
             match result {
                 Ok(actions) if !actions.is_empty() => {
-                    state.popup_menu = Some(PopupMenu {
-                        x: state.pointer_pos.0,
-                        y: state.pointer_pos.1,
-                        items: actions
+                    show_popup(
+                        state,
+                        actions
                             .iter()
                             .enumerate()
                             .map(|(i, action)| {
                                 PopupItem::Item(action.title.clone(), Msg::LspApplyCodeAction(i))
                             })
                             .collect(),
-                    });
+                    );
                     state.lsp_code_actions = actions;
-                    state.set_editor_keyboard(false);
                     state.status = "LSP: scegli un'azione rapida".to_string();
                 }
                 Ok(_) => state.status = "LSP: nessuna azione rapida qui".to_string(),
@@ -11093,10 +11075,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.status = "LSP: definizione trovata".to_string();
                 }
                 Ok(locations) if !locations.is_empty() => {
-                    state.popup_menu = Some(PopupMenu {
-                        x: state.pointer_pos.0,
-                        y: state.pointer_pos.1,
-                        items: locations
+                    show_popup(
+                        state,
+                        locations
                             .iter()
                             .map(|location| {
                                 PopupItem::Item(
@@ -11114,8 +11095,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                                 )
                             })
                             .collect(),
-                    });
-                    state.set_editor_keyboard(false);
+                    );
                     state.status =
                         format!("LSP: {} definizioni, scegli quella giusta", locations.len());
                 }
@@ -11132,10 +11112,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.status = "LSP: 1 riferimento".to_string();
                 }
                 Ok(locations) if !locations.is_empty() => {
-                    state.popup_menu = Some(PopupMenu {
-                        x: state.pointer_pos.0,
-                        y: state.pointer_pos.1,
-                        items: locations
+                    show_popup(
+                        state,
+                        locations
                             .iter()
                             .map(|location| {
                                 PopupItem::Item(
@@ -11153,8 +11132,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                                 )
                             })
                             .collect(),
-                    });
-                    state.set_editor_keyboard(false);
+                    );
                     state.status = format!("LSP: {} riferimenti", locations.len());
                 }
                 Ok(_) => state.status = "LSP: nessun riferimento".to_string(),
@@ -13799,6 +13777,13 @@ fn editor_context_info(state: &State, clicked: Option<usize>) -> context_menu::I
     }
 }
 
+/// Apre un elenco di comandi a comparsa nel punto del puntatore.
+fn show_popup(state: &mut State, items: Vec<PopupItem>) {
+    let entries = context_menu::popup_items(&items);
+    open_context_popup(state, entries);
+    state.popup_menu = Some(PopupMenu { items });
+}
+
 fn open_containing_folder(path: &Path) -> String {
     match path.parent() {
         Some(parent) => open_url(&format!("file://{}", parent.display())),
@@ -14649,9 +14634,6 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
     if state.find_open {
         root = root.push(find_overlay(state));
-    }
-    if state.popup_menu.is_some() {
-        root = root.push(popup_overlay(state));
     }
     if state.bar_dialog.is_some() {
         root = root.push(bar_dialogs::overlay(state));
@@ -24615,47 +24597,6 @@ fn theme_editor_overlay(state: &State) -> Element<'_, Msg> {
 /// selezione e marchi, ancorato al punto del click.
 /// Menu popup contestuale generico (outline, file browser, clipboard,
 /// toolbar, risultati): ancorato all'ultima posizione del mouse.
-fn popup_overlay(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
-    let dark = state.settings.is_dark();
-    let Some(menu) = &state.popup_menu else {
-        return Space::new().into();
-    };
-    let mut list = column![].spacing(4);
-    for entry in &menu.items {
-        match entry {
-            PopupItem::Item(label, message) => {
-                list = list.push(dynamic_button(c, label, message.clone()));
-            }
-            PopupItem::Sep => {
-                list = list.push(settings_divider(c));
-            }
-        }
-    }
-    let panel = container(scrollable(list).height(Length::Shrink))
-        .max_height(520.0)
-        .width(Length::Fixed(260.0))
-        .padding(Padding::from(10))
-        .style(move |_| overlay_style(c, dark));
-    mouse_area(
-        container(
-            column![
-                Space::new().height(Length::Fixed(menu.y.max(0.0))),
-                row![
-                    Space::new().width(Length::Fixed(menu.x.max(0.0))),
-                    mouse_area(panel).on_press(Msg::PanelPress)
-                ],
-            ]
-            .width(Length::Fill)
-            .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill),
-    )
-    .on_press(Msg::PopupClose)
-    .into()
-}
-
 fn settings_overlay(state: &State) -> Element<'_, Msg> {
     let settings = &state.settings;
     let c = chrome(state);

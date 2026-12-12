@@ -485,3 +485,27 @@ fn status_bar_shows_the_upstream_fields() {
     state.status_since -= Duration::from_secs(5);
     assert!(visible(&state, "Fatto").is_none());
 }
+
+/// Anche i menu a comparsa di pannelli e Git sono menu veri, e le voci
+/// eseguono il loro comando.
+#[test]
+fn panel_popups_are_menus() {
+    isolate_network();
+    let env = Env::new("vista-comparsa");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    let _ = update(
+        &mut state,
+        Msg::PopupOpen(vec![
+            PopupItem::Item("Copia nome".into(), Msg::CopyText("x".into())),
+            PopupItem::Sep,
+        ]),
+    );
+    assert_eq!(state.popup.as_ref().map(|p| p.items.len()), Some(2));
+    assert!(visible(&state, "Copia nome").is_some());
+    let _ = update(
+        &mut state,
+        Msg::Activate(Action::Context(context_menu::Cmd::Popup(0))),
+    );
+    assert_eq!(state.status, "Copiato negli appunti");
+    assert!(state.popup.is_none() && state.popup_menu.is_none());
+}
