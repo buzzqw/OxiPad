@@ -757,6 +757,10 @@ enum Msg {
     /// deve più ricevere i tasti.
     QuickSearchFocus,
     ToggleLeftPanel,
+    CloseDock(usize),
+    /// `(dock, a destra)`.
+    DockSide(usize, bool),
+    StartResizeDocks,
     ToggleBottomPanel,
     ToggleRightPanel,
     LeftTab(usize),
@@ -1005,6 +1009,8 @@ enum Msg {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResizeKind {
     Left,
+    /// Colonna dei dock di destra.
+    Docks,
     Bottom,
     Right,
     Split,
@@ -2071,6 +2077,8 @@ struct State {
     git_cache: HashMap<TabId, GitCache>,
     git_last_run: Option<Instant>,
     panels: Panels,
+    /// Dock aperti prima dell'ultima chiusura di gruppo.
+    docks_last: u8,
     /// Vista divisa (secondo editor) e pannello di ogni tab (0 = principale).
     split: Option<SplitView>,
     panel_of: HashMap<TabId, usize>,
@@ -3109,6 +3117,7 @@ impl State {
             focus_mode,
             git_cache: HashMap::new(),
             git_last_run: None,
+            docks_last: 0,
             panels,
             split: None,
             panel_of: HashMap::new(),
@@ -3366,7 +3375,7 @@ impl State {
                 .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
             state.documents.insert(tab, editor);
             state.model.apply(Command::ActivateTab(tab));
-            state.panels.left_open = false;
+            state.panels.docks_open = 0;
             state.panels.bottom_open = false;
             state.status = "P2 benchmark: attendere...".to_string();
             return (
@@ -4008,7 +4017,7 @@ impl State {
     /// generazione; i percorsi non di digitazione continuano a usare i
     /// `refresh_*` immediati.
     fn schedule_panel_refresh(&mut self) -> Task<Msg> {
-        let outline = self.panels.left_open && self.panels.left_tab == 1;
+        let outline = self.panels.dock_open(1);
         if !outline && !self.panels.right_open {
             return Task::none();
         }
@@ -4107,7 +4116,7 @@ impl State {
     /// La struttura è a video: scheda laterale, o anteprima di un `.tex`
     /// (che senza PDF la mostra al suo posto).
     fn outline_visible(&self) -> bool {
-        (self.panels.left_open && self.panels.left_tab == 1)
+        self.panels.dock_open(1)
             || (self.panels.right_open
                 && self
                     .active_editor()
@@ -5748,8 +5757,11 @@ impl State {
                 .as_ref()
                 .is_some_and(|(title, _)| title == "Riferimenti LaTeX globali"),
             dark: self.settings.is_dark(),
-            left_open: self.panels.left_open && !self.focus_mode,
-            left_tab: self.panels.left_tab,
+            docks: if self.focus_mode {
+                0
+            } else {
+                self.panels.docks_open
+            },
             bottom_open: self.panels.bottom_open && !self.focus_mode,
             bottom_tab: self.panels.bottom_tab,
             right_open: self.panels.right_open && !self.focus_mode,
@@ -5796,7 +5808,6 @@ impl State {
             shortcut_overrides: self.settings.shortcut_overrides(),
             tabs,
             plugins,
-            left_visible: self.settings.visible_left_indices(),
             left_on_right: self.settings.left_panel_on_right(),
             preview_position: menu::PreviewPosition::from_key(&self.settings.preview_position()),
         }
@@ -6928,8 +6939,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::FileDropped(path) => {
             if path.is_dir() {
                 state.file_browser_root = path;
-                state.panels.left_open = true;
-                state.panels.left_tab = 0;
+                state.panels.set_dock(0, true);
                 state.refresh_file_browser();
             } else {
                 let events = state.model.apply(Command::OpenPaths(vec![path]));
@@ -7739,7 +7749,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.sync_file_browser_root();
             state.refresh_file_browser();
             state.refresh_project_includes();
-            if state.panels.left_tab == 1 {
+            if state.panels.dock_open(1) {
                 state.refresh_outline();
             }
             if state.panels.right_open {
@@ -8015,7 +8025,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                             modified: true,
                         });
                         if oxi_editor::bench::panel_debounce_disabled() {
-                            if state.panels.left_open && state.panels.left_tab == 1 {
+                            if state.panels.dock_open(1) {
                                 state.refresh_outline();
                             }
                             if state.panels.right_open {
@@ -8089,7 +8099,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::PanelsRefresh(generation) => {
             if generation == state.panel_refresh_generation {
-                if state.panels.left_open && state.panels.left_tab == 1 {
+                if state.panels.dock_open(1) {
                     state.refresh_outline();
                 }
                 if state.panels.right_open {
@@ -9640,9 +9650,16 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             };
         }
         Msg::ToggleLeftPanel => {
-            state.panels.left_open = !state.panels.left_open;
-            if state.panels.left_open && state.panels.left_tab == 1 {
-                state.refresh_outline();
+            // Chiude tutti i dock; li riapre com'erano (o il file browser).
+            if state.panels.docks_open == 0 {
+                state.panels.docks_open = state.docks_last.max(1);
+                if state.panels.dock_open(1) {
+                    state.refresh_outline();
+                }
+            } else {
+                state.docks_last = state.panels.docks_open;
+                state.panels.docks_open = 0;
+                state.set_editor_keyboard(true);
             }
         }
         Msg::ToggleBottomPanel => {
@@ -9655,18 +9672,16 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return request_pdf_preview(state);
             }
         }
-        Msg::LeftTab(index) => {
-            state.panels.left_tab = index.min(6);
-            state.panels.left_open = true;
+        Msg::LeftTab(index) => return open_dock(state, index),
+        Msg::CloseDock(index) => {
+            state.panels.set_dock(index, false);
+            state.popup_menu = None;
             state.set_editor_keyboard(true);
-            if state.panels.left_tab == 1 {
-                state.refresh_outline();
-            } else if state.panels.left_tab == 0 {
-                state.refresh_file_browser();
-                state.refresh_project_includes();
-            } else if state.panels.left_tab == 6 {
-                return update(state, Msg::GitRefresh);
-            }
+        }
+        Msg::DockSide(index, right) => {
+            state.panels.set_dock_side(index, right);
+            state.popup_menu = None;
+            state.set_editor_keyboard(true);
         }
         Msg::BottomTab(index) => {
             state.panels.bottom_tab = if index == 2 { 0 } else { index.min(4) };
@@ -9754,6 +9769,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::ResetPanelSize(kind) => match kind {
             ResizeKind::Left => state.panels.left_width = 240,
+            ResizeKind::Docks => state.panels.docks_right_width = 240,
             ResizeKind::Bottom => state.panels.bottom_height = 180,
             ResizeKind::Right | ResizeKind::PreviewLeft => state.panels.right_width = 480,
             ResizeKind::PreviewBottom => {
@@ -10941,8 +10957,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             match result {
                 Ok(Some(text)) => {
                     state.plugin_output = text;
-                    state.panels.left_open = true;
-                    state.panels.left_tab = 2;
+                    state.panels.set_dock(2, true);
                     state.status = "LSP: hover nel pannello Plugins".to_string();
                 }
                 Ok(None) => state.status = "LSP: nessun hover".to_string(),
@@ -11644,6 +11659,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.panels.left_width = width as u16;
         }
         Msg::StartResizeLeft => state.resizing = Some(ResizeKind::Left),
+        Msg::StartResizeDocks => state.resizing = Some(ResizeKind::Docks),
         Msg::StartResizeBottom => state.resizing = Some(ResizeKind::Bottom),
         Msg::StartResizeRight => state.resizing = Some(ResizeKind::Right),
         Msg::StartResizeSplit => state.resizing = Some(ResizeKind::Split),
@@ -11694,6 +11710,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         position.x
                     };
                     state.panels.left_width = x.clamp(160.0, max) as u16;
+                }
+                Some(ResizeKind::Docks) => {
+                    let width = state.window_size.0 - position.x;
+                    let max = (state.window_size.0 - 200.0).max(160.0);
+                    state.panels.docks_right_width = width.clamp(160.0, max) as u16;
                 }
                 Some(ResizeKind::PreviewLeft) => {
                     let max = (state.window_size.0 * 0.6).max(240.0);
@@ -11964,8 +11985,7 @@ fn start_search(state: &mut State) -> Task<Msg> {
     let pattern = build_search_pattern(&query, state.search_regex, state.search_whole_word);
     state.search_running = true;
     state.search_note = "Ricerca in corso...".to_string();
-    state.panels.left_open = true;
-    state.panels.left_tab = 3;
+    state.panels.set_dock(3, true);
     let root = state.file_browser_root.clone();
     let case = state.search_case;
     let filters = split_search_filters(&state.search_filter);
@@ -13899,7 +13919,8 @@ fn terminal_pty_size(state: &State) -> (u16, u16) {
             0.0
         }
     };
-    let left_w = hidden(state.panels.left_open, state.panels.left_width);
+    let left_w = hidden(docks_on(state, false), state.panels.left_width)
+        + hidden(docks_on(state, true), state.panels.docks_right_width);
     let vertical_preview = matches!(
         menu::PreviewPosition::from_key(&state.settings.preview_position()),
         menu::PreviewPosition::Bottom
@@ -14358,6 +14379,12 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     let lang = i18n::effective_language(&state.settings);
     let tip = i18n::translate_key(&lang, "oxipad.tooltip.splitter_resize");
     let splitter_chrome = chrome(state);
+    let splitter_docks = vertical_splitter(
+        Msg::StartResizeDocks,
+        Msg::ResetPanelSize(ResizeKind::Docks),
+        tip.clone(),
+        splitter_chrome,
+    );
     let splitter_left = vertical_splitter(
         Msg::StartResizeLeft,
         Msg::ResetPanelSize(ResizeKind::Left),
@@ -14416,38 +14443,39 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     } else {
         editor_area
     };
-    let zoomed_left = state.panel_zoom && state.panels.left_open && !state.focus_mode;
+    let zoomed_left = state.panel_zoom && state.panels.docks_open != 0 && !state.focus_mode;
     let zoomed_bottom =
         state.panel_zoom && !zoomed_left && state.panels.bottom_open && !state.focus_mode;
     let main: Element<'_, Msg> = if zoomed_left {
-        left_panel(state)
+        dock_column(state, docks_on(state, false), Length::Fill)
     } else if zoomed_bottom {
         bottom_panel(state)
     } else {
         main
     };
-    let main: Element<'_, Msg> =
-        if !zoomed_left && !zoomed_bottom && state.panels.left_open && !state.focus_mode {
-            if state.settings.left_panel_on_right() {
-                row![
-                    container(main).width(Length::Fill),
-                    splitter_left,
-                    left_panel(state),
-                ]
-                .height(Length::Fill)
-                .into()
-            } else {
-                row![
-                    left_panel(state),
-                    splitter_left,
-                    container(main).width(Length::Fill)
-                ]
-                .height(Length::Fill)
-                .into()
-            }
-        } else {
-            main
-        };
+    let main: Element<'_, Msg> = if !zoomed_left && !zoomed_bottom && !state.focus_mode {
+        let mut columns = row![].height(Length::Fill);
+        if docks_on(state, false) {
+            columns = columns
+                .push(dock_column(
+                    state,
+                    false,
+                    Length::Fixed(f32::from(state.panels.left_width.max(160))),
+                ))
+                .push(splitter_left);
+        }
+        columns = columns.push(container(main).width(Length::Fill));
+        if docks_on(state, true) {
+            columns = columns.push(splitter_docks).push(dock_column(
+                state,
+                true,
+                Length::Fixed(f32::from(state.panels.docks_right_width.max(160))),
+            ));
+        }
+        columns.into()
+    } else {
+        main
+    };
     let main: Element<'_, Msg> =
         if !zoomed_left && !zoomed_bottom && state.panels.bottom_open && !state.focus_mode {
             column![
@@ -14659,61 +14687,98 @@ fn panel_tab(label: &'static str, active: bool, message: Msg, c: Chrome) -> Elem
 /// Dimensioni (numero di linguette) di ogni riga dell'intestazione
 /// del pannello laterale, bilanciate: disabilitando delle voci le
 /// rimanenti si riallineano invece di restare sparse su più righe.
-fn left_tab_row_sizes(width: u16, count: usize) -> Vec<usize> {
-    if count == 0 {
-        return Vec::new();
-    }
-    let capacity = (width / 64).max(1) as usize;
-    let rows = count.div_ceil(capacity);
-    let base = count / rows;
-    let rem = count % rows;
-    (0..rows).map(|i| base + usize::from(i < rem)).collect()
+/// Il lato su cui compare un dock (l'opzione «a destra» li specchia).
+fn dock_side(state: &State, dock: usize) -> bool {
+    state.panels.dock_on_right(dock) != state.settings.left_panel_on_right()
 }
 
-fn left_panel(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
-    let width = state.panels.left_width.max(160);
-    let tab = |label, active, message| panel_tab(label, active, message, c);
-    let visible = state.settings.visible_left_indices();
-    let active_tab = if visible.contains(&state.panels.left_tab) {
-        state.panels.left_tab
-    } else {
-        visible.first().copied().unwrap_or(0)
-    };
-    // Stesse etichette e stesso ordine del menu Visualizza › Pannello
-    // laterale: gli indici salvati valgono per entrambi (7 schede).
-    let labels = menu::LEFT_TABS;
-    let sizes = left_tab_row_sizes(width, visible.len());
-    let mut header_col = column![].spacing(1);
-    let mut rest: &[usize] = &visible;
-    for (row_index, size) in sizes.iter().enumerate() {
-        let (chunk, tail) = rest.split_at((*size).min(rest.len()));
-        rest = tail;
-        let mut row_el = row![].spacing(1);
-        for &index in chunk {
-            row_el = row_el.push(tab(labels[index], active_tab == index, Msg::LeftTab(index)));
+/// C'è almeno un dock aperto su quel lato.
+fn docks_on(state: &State, right: bool) -> bool {
+    (0..menu::LEFT_TABS.len())
+        .any(|dock| state.panels.dock_open(dock) && dock_side(state, dock) == right)
+}
+
+/// Apre un dock e ne aggiorna il contenuto.
+fn open_dock(state: &mut State, dock: usize) -> Task<Msg> {
+    let dock = dock.min(menu::LEFT_TABS.len() - 1);
+    state.focus_mode = false;
+    state.panels.set_dock(dock, true);
+    state.set_editor_keyboard(true);
+    match dock {
+        0 => {
+            state.refresh_file_browser();
+            state.refresh_project_includes();
         }
-        if row_index + 1 == sizes.len() {
-            row_el = row_el.push(Space::new().width(Length::Fill)).push(tab(
-                "×",
-                false,
-                Msg::ToggleLeftPanel,
-            ));
+        1 => {
+            if let Some(tab) = state.active() {
+                state.outline_cache.remove(&tab);
+            }
+            state.refresh_outline();
         }
-        header_col = header_col.push(row_el);
+        6 => return update(state, Msg::GitRefresh),
+        _ => {}
     }
-    let header: Element<'_, Msg> = header_col.into();
-    let body: Element<'_, Msg> = match active_tab {
-        1 => outline_view(state),
-        2 => plugins_view(state),
-        3 => search_view(state),
-        4 => project_view(state),
-        5 => include_list_view(state),
-        6 => git_view(state),
-        _ => file_browser_view(state),
-    };
-    container(column![header, body].height(Length::Fill))
-        .width(Length::Fixed(f32::from(width)))
+    Task::none()
+}
+
+/// I dock aperti su un lato, impilati, ciascuno con il suo titolo.
+fn dock_column(state: &State, right: bool, width: Length) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let mut column = column![].spacing(2);
+    for dock in 0..menu::LEFT_TABS.len() {
+        if !state.panels.dock_open(dock) || dock_side(state, dock) != right {
+            continue;
+        }
+        let close = mouse_area(
+            container(text("×").size(13).color(c.text_dim)).padding(Padding::from([2.0, 8.0])),
+        )
+        .on_press(Msg::CloseDock(dock));
+        // Tasto destro sul titolo: sposta o chiudi (in Qt si trascina).
+        let mirrored = state.settings.left_panel_on_right();
+        let title = mouse_area(
+            container(
+                row![
+                    text(menu::LEFT_TABS[dock]).size(12).color(c.text),
+                    Space::new().width(Length::Fill),
+                    close,
+                ]
+                .align_y(iced::alignment::Vertical::Center),
+            )
+            .padding(Padding::from([2.0, 8.0]))
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.bar)),
+                ..Default::default()
+            }),
+        )
+        .on_right_press(Msg::PopupOpen(vec![
+            PopupItem::Item(
+                if right {
+                    "Sposta a sinistra"
+                } else {
+                    "Sposta a destra"
+                }
+                .to_string(),
+                Msg::DockSide(dock, !right != mirrored),
+            ),
+            PopupItem::Item("Chiudi".to_string(), Msg::CloseDock(dock)),
+        ]));
+        let body: Element<'_, Msg> = match dock {
+            1 => outline_view(state),
+            2 => plugins_view(state),
+            3 => search_view(state),
+            4 => project_view(state),
+            5 => include_list_view(state),
+            6 => git_view(state),
+            _ => file_browser_view(state),
+        };
+        column = column.push(
+            container(column![title, body].height(Length::Fill)).height(Length::FillPortion(1)),
+        );
+    }
+    container(column.height(Length::Fill))
+        .width(width)
+        .height(Length::Fill)
         .style(move |_| container::Style {
             background: Some(Background::Color(c.panel)),
             border: Border {
@@ -15309,7 +15374,7 @@ fn apply_table_dialog(state: &mut State) -> Task<Msg> {
     state.table_dialog = None;
     state.set_editor_keyboard(true);
     state.status = "Tabella aggiornata".to_string();
-    if state.panels.left_open && state.panels.left_tab == 1 {
+    if state.panels.dock_open(1) {
         state.refresh_outline();
     }
     if state.panels.right_open {
@@ -19328,7 +19393,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                     modified: true,
                 });
                 state.status = "Numeri incrementali inseriti".to_string();
-                if state.panels.left_open && state.panels.left_tab == 1 {
+                if state.panels.dock_open(1) {
                     state.refresh_outline();
                 }
                 if state.panels.right_open {
@@ -20048,8 +20113,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
         }
         Action::FindInFiles | Action::ReplaceInFiles => {
-            state.panels.left_open = true;
-            state.panels.left_tab = 3;
+            state.panels.set_dock(3, true);
             state.search_replace_open = action == Action::ReplaceInFiles;
             state.set_editor_keyboard(false);
             return operation::focus(SEARCH_INPUT);
@@ -20322,40 +20386,13 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::ToggleLeftPanel => return update(state, Msg::ToggleLeftPanel),
         Action::LeftPanel(index) => {
-            // Click su una scheda non attiva (o nascosta): la mostra e la
-            // attiva. Click sulla scheda già attiva e visibile: la nasconde.
-            // Almeno una scheda resta visibile.
-            let visible = state.settings.visible_left_indices();
             let label = menu::LEFT_TABS[index];
-            let already_shown = visible.contains(&index)
-                && state.panels.left_open
-                && state.panels.left_tab == index;
-            if already_shown {
-                if visible.len() <= 1 {
-                    state.status = "Almeno un pannello deve restare visibile".to_string();
-                } else {
-                    state.settings.toggle_left_panel(index);
-                    if let Some(first) = state.settings.visible_left_indices().first() {
-                        state.panels.left_tab = *first;
-                    }
-                    state.status = format!("Pannello nascosto: {label}");
-                }
+            if state.panels.dock_open(index) {
+                state.panels.set_dock(index, false);
+                state.status = format!("Pannello nascosto: {label}");
             } else {
-                if !visible.contains(&index) {
-                    state.settings.toggle_left_panel(index);
-                }
-                state.panels.left_open = true;
-                state.panels.left_tab = index;
                 state.status = format!("Pannello: {label}");
-                if index == 1
-                    && let Some(tab) = state.active()
-                {
-                    state.outline_cache.remove(&tab);
-                    state.refresh_outline();
-                }
-                if index == 6 {
-                    return update(state, Msg::GitRefresh);
-                }
+                return open_dock(state, index);
             }
         }
         Action::ToggleLeftPanelSide => {
@@ -20375,15 +20412,13 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::BottomPanel(index) => return update(state, Msg::BottomTab(index)),
         Action::ToggleRightPanel => return update(state, Msg::ToggleRightPanel),
         Action::ToggleProjectManager => {
-            if state.panels.left_open && state.panels.left_tab == 4 {
-                state.panels.left_open = false;
+            if state.panels.dock_open(4) {
+                state.panels.set_dock(4, false);
                 state.status = "Project Manager nascosto".to_string();
             } else {
-                state.focus_mode = false;
                 state.settings.set_focus_mode(false);
-                state.panels.left_open = true;
-                state.panels.left_tab = 4;
                 state.status = format!("Project Manager: {} file", state.project_files().len());
+                return open_dock(state, 4);
             }
         }
         Action::FindOpenDocuments => {
@@ -27246,28 +27281,6 @@ mod tests {
             "una ri…"
         );
         assert_eq!(minimap_excerpt("breve\n", 20), "breve");
-    }
-
-    #[test]
-    fn left_panel_tabs_wrap_before_overlapping_the_editor() {
-        // 240 px (larghezza iniziale): due righe bilanciate, altrimenti
-        // «Progetto» e la × finirebbero sopra la scheda dell'editor.
-        assert_eq!(left_tab_row_sizes(240, 5), vec![3, 2]);
-        assert_eq!(left_tab_row_sizes(160, 5), vec![2, 2, 1]);
-        assert_eq!(left_tab_row_sizes(380, 5), vec![5]);
-        assert_eq!(left_tab_row_sizes(900, 5), vec![5]);
-        // Voci disabilitate: le rimanenti si riallineano su una riga.
-        assert_eq!(left_tab_row_sizes(240, 2), vec![2]);
-        assert_eq!(left_tab_row_sizes(240, 3), vec![3]);
-        assert!(left_tab_row_sizes(240, 0).is_empty());
-    }
-
-    #[test]
-    fn left_panel_labels_cover_every_saved_index() {
-        // Regressione: le etichette erano 5 mentre gli indici salvati 7:
-        // `labels[index]` andava in panico al primo disegno con Include/Git.
-        assert_eq!(menu::LEFT_TABS.len(), settings::LEFT_PANEL_KEYS.len());
-        assert!(menu::LEFT_TABS.len() > 5);
     }
 
     #[test]

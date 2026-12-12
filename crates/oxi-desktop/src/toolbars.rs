@@ -712,7 +712,7 @@ fn bar_state(state: &State) -> BarState {
         section: state.bar_section,
         size: state.bar_size,
         env: state.bar_env.clone(),
-        outline: state.panels.left_open && state.panels.left_tab == 1,
+        outline: state.panels.dock_open(1),
     }
 }
 

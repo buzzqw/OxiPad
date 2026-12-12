@@ -994,8 +994,8 @@ pub struct Context {
     pub character_panel: bool,
     pub global_refs: bool,
     pub dark: bool,
-    pub left_open: bool,
-    pub left_tab: usize,
+    /// Dock aperti (un bit per voce di [`LEFT_TABS`]).
+    pub docks: u8,
     pub bottom_open: bool,
     pub bottom_tab: usize,
     pub right_open: bool,
@@ -1037,8 +1037,6 @@ pub struct Context {
     /// `(id, titolo, attivo, modificato)`.
     pub tabs: Vec<(TabId, String, bool, bool)>,
     pub plugins: Vec<PluginMenu>,
-    /// Indici delle schede del pannello laterale visibili.
-    pub left_visible: Vec<usize>,
     /// Il pannello laterale sta a destra invece che a sinistra.
     pub left_on_right: bool,
     pub preview_position: PreviewPosition,
@@ -1873,7 +1871,7 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         "Mostra pannello laterale",
         Action::ToggleLeftPanel,
         "",
-        ctx.left_open,
+        ctx.docks != 0,
     )
     .sep();
     for (index, name) in LEFT_TABS.iter().enumerate() {
@@ -1882,7 +1880,7 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
             name,
             Action::LeftPanel(index),
             shortcut,
-            ctx.left_visible.contains(&index),
+            ctx.docks & (1 << index) != 0,
         );
     }
     left.sep().check(
@@ -2031,13 +2029,13 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         "File Browser",
         Action::LeftPanel(0),
         "Ctrl+Shift+E",
-        ctx.left_open && ctx.left_tab == 0,
+        ctx.docks & (1 << 0) != 0,
     )
     .check(
         "Gestione progetti",
         Action::ToggleProjectManager,
         "",
-        ctx.left_open && ctx.left_tab == 4,
+        ctx.docks & (1 << 4) != 0,
     )
     .push(
         "Pannello caratteri",
@@ -2101,13 +2099,13 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         "Lista delle funzioni",
         Action::LeftPanel(1),
         "Ctrl+Alt+G",
-        ctx.left_open && ctx.left_tab == 1,
+        ctx.docks & (1 << 1) != 0,
     )
     .check(
         "Lista degli include",
         Action::LeftPanel(5),
         "",
-        ctx.left_open && ctx.left_tab == 5,
+        ctx.docks & (1 << 5) != 0,
     )
     // Extra di OxiPad.
     .sep()
@@ -3414,8 +3412,7 @@ mod tests {
             character_panel: false,
             global_refs: false,
             dark: true,
-            left_open: false,
-            left_tab: 0,
+            docks: 0,
             bottom_open: false,
             bottom_tab: 0,
             right_open: false,
@@ -3456,7 +3453,6 @@ mod tests {
                 name: "Testo".to_string(),
                 commands: vec![("p".into(), "c".into(), "Comando".into())],
             }],
-            left_visible: vec![0, 1, 2, 3, 4, 5, 6],
             left_on_right: false,
             preview_position: PreviewPosition::Right,
         }

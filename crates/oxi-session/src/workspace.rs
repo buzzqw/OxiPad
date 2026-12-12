@@ -45,11 +45,17 @@ impl WorkspaceTab {
 /// Pannelli e loro dimensioni, in pixel logici.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Panels {
-    #[serde(default = "yes")]
-    pub left_open: bool,
-    /// 0 = file, 1 = outline, 2 = plugin, 3 = ricerca, 4 = progetto.
+    /// Dock aperti, un bit ciascuno: 0 file, 1 struttura, 2 plugin,
+    /// 3 cerca nei file, 4 progetto, 5 include, 6 git. All'avvio nessuno,
+    /// come in NotePadPQ.
     #[serde(default)]
-    pub left_tab: usize,
+    pub docks_open: u8,
+    /// Dock agganciati a destra (gli altri stanno a sinistra).
+    #[serde(default = "docks_right")]
+    pub docks_right: u8,
+    /// Larghezza della colonna dei dock di destra.
+    #[serde(default = "left_width")]
+    pub docks_right_width: u16,
     #[serde(default)]
     pub bottom_open: bool,
     /// 0 = build, 1 = terminale, 2 = preview.
@@ -73,8 +79,9 @@ pub struct Panels {
     pub split_ratio: u16,
 }
 
-fn yes() -> bool {
-    true
+/// Struttura e include a destra, come in NotePadPQ.
+fn docks_right() -> u8 {
+    1 << 1 | 1 << 5
 }
 fn left_width() -> u16 {
     240
@@ -90,11 +97,39 @@ fn split_ratio() -> u16 {
     50
 }
 
+/// Numero dei dock.
+pub const DOCKS: usize = 7;
+
+impl Panels {
+    #[must_use]
+    pub fn dock_open(&self, dock: usize) -> bool {
+        dock < DOCKS && self.docks_open & (1 << dock) != 0
+    }
+
+    pub fn set_dock(&mut self, dock: usize, open: bool) {
+        if dock < DOCKS {
+            self.docks_open = (self.docks_open & !(1 << dock)) | (u8::from(open) << dock);
+        }
+    }
+
+    #[must_use]
+    pub fn dock_on_right(&self, dock: usize) -> bool {
+        dock < DOCKS && self.docks_right & (1 << dock) != 0
+    }
+
+    pub fn set_dock_side(&mut self, dock: usize, right: bool) {
+        if dock < DOCKS {
+            self.docks_right = (self.docks_right & !(1 << dock)) | (u8::from(right) << dock);
+        }
+    }
+}
+
 impl Default for Panels {
     fn default() -> Self {
         Self {
-            left_open: true,
-            left_tab: 0,
+            docks_open: 0,
+            docks_right: docks_right(),
+            docks_right_width: left_width(),
             bottom_open: false,
             bottom_tab: 0,
             left_width: left_width(),
@@ -220,7 +255,7 @@ impl Workspace {
         if !self.tabs.is_empty() && self.active >= self.tabs.len() {
             return Err(SessionError::Invalid("active tab out of range"));
         }
-        if self.panels.left_tab > 4 || self.panels.bottom_tab > 4 {
+        if usize::from(self.panels.docks_open) >= 1 << DOCKS || self.panels.bottom_tab > 4 {
             return Err(SessionError::Invalid("panel tab out of range"));
         }
         for tab in &self.tabs {
@@ -309,11 +344,17 @@ mod tests {
     }
 
     #[test]
-    fn project_panel_tab_is_valid() {
-        let good = br#"{"schema":1,"tabs":[],"panels":{"left_tab":4}}"#;
-        let workspace = Workspace::from_json(good).unwrap();
-        assert_eq!(workspace.panels.left_tab, 4);
-        let bad = br#"{"schema":1,"tabs":[],"panels":{"left_tab":5}}"#;
+    fn docks_start_closed_and_remember_side() {
+        let old = br#"{"schema":1,"tabs":[],"panels":{"left_open":true,"left_tab":4}}"#;
+        let mut panels = Workspace::from_json(old).unwrap().panels;
+        assert_eq!(panels.docks_open, 0);
+        assert!(panels.dock_on_right(1) && !panels.dock_on_right(0));
+        panels.set_dock(4, true);
+        panels.set_dock_side(4, true);
+        assert!(panels.dock_open(4) && panels.dock_on_right(4));
+        panels.set_dock(4, false);
+        assert!(!panels.dock_open(4));
+        let bad = br#"{"schema":1,"tabs":[],"panels":{"docks_open":200}}"#;
         assert!(Workspace::from_json(bad).is_err());
     }
 

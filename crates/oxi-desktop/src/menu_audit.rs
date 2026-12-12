@@ -348,8 +348,7 @@ struct Before {
     git_gutter: bool,
     git_blame: bool,
     dark: bool,
-    left_open: bool,
-    left_tab: usize,
+    docks: u8,
     bottom_open: bool,
     right_open: bool,
     auto_indent: bool,
@@ -358,7 +357,6 @@ struct Before {
     spell_check: bool,
     read_only: bool,
     left_on_right: bool,
-    left_visible: Vec<usize>,
     preview_position: String,
 }
 
@@ -387,8 +385,7 @@ impl Before {
             git_gutter: state.settings.git_gutter(),
             git_blame: state.settings.git_blame_inline(),
             dark: state.settings.is_dark(),
-            left_open: state.panels.left_open,
-            left_tab: state.panels.left_tab,
+            docks: state.panels.docks_open,
             bottom_open: state.panels.bottom_open,
             right_open: state.panels.right_open,
             auto_indent: state.settings.auto_indent(),
@@ -397,7 +394,6 @@ impl Before {
             spell_check: state.settings.spell_check(),
             read_only: state.active_editor().is_some_and(Editor::is_read_only),
             left_on_right: state.settings.left_panel_on_right(),
-            left_visible: state.settings.visible_left_indices(),
             preview_position: state.settings.preview_position(),
         }
     }
@@ -2376,10 +2372,7 @@ fn check(
             );
         }
         Action::FindInFiles | Action::ReplaceInFiles => {
-            ensure!(
-                state.panels.left_open && state.panels.left_tab == 3,
-                "pannello non aperto"
-            );
+            ensure!(state.panels.dock_open(3), "pannello non aperto");
             ensure!(
                 state.search_replace_open == (*action == Action::ReplaceInFiles),
                 "modalità sostituzione errata"
@@ -2628,10 +2621,7 @@ fn check(
             );
         }
         Action::ToggleProjectManager => {
-            ensure!(
-                state.panels.left_open && state.panels.left_tab == 4,
-                "Project Manager non aperto"
-            );
+            ensure!(state.panels.dock_open(4), "Project Manager non aperto");
             ensure!(!state.project_files().is_empty(), "elenco file vuoto");
         }
         Action::ToggleTheme => ensure!(state.settings.is_dark() != before.dark, "invariato"),
@@ -2740,29 +2730,12 @@ fn check(
                 "tab chiusi con il pannello"
             );
         }
-        Action::ToggleLeftPanel => ensure!(state.panels.left_open != before.left_open, "invariato"),
+        Action::ToggleLeftPanel => ensure!(state.panels.docks_open != before.docks, "invariato"),
         Action::LeftPanel(index) => {
-            // Scheda gia' attiva e visibile -> il click la nasconde (e
-            // subentra la prima rimasta). Altrimenti la mostra e la attiva.
-            let visible = state.settings.visible_left_indices();
-            let already_shown = before.left_visible.contains(index)
-                && before.left_open
-                && before.left_tab == *index;
-            if already_shown {
-                ensure!(
-                    !visible.contains(index) && state.panels.left_tab != *index,
-                    "scheda {index} non nascosta: visibili {visible:?}, attiva {}",
-                    state.panels.left_tab
-                );
-            } else {
-                ensure!(
-                    visible.contains(index)
-                        && state.panels.left_open
-                        && state.panels.left_tab == *index,
-                    "scheda {index} non mostrata/attivata (visibili {visible:?}, attiva {})",
-                    state.panels.left_tab
-                );
-            }
+            ensure!(
+                state.panels.dock_open(*index) != (before.docks & (1 << index) != 0),
+                "dock {index} invariato"
+            );
         }
         Action::ToggleLeftPanelSide => {
             ensure!(
@@ -3880,40 +3853,37 @@ fn every_action_variant_is_in_a_menu_or_allowlisted() {
     }
 }
 
-/// Voce «Visualizza › Pannello laterale › Struttura»: con un'altra scheda
-/// attiva deve MOSTRARE e attivare la Struttura (non nasconderla).
+/// «Struttura» apre il suo dock (a destra, come in NotePadPQ) accanto a
+/// quelli già aperti; un secondo clic lo chiude.
 #[test]
 fn left_panel_menu_activates_structure_tab() {
     isolate_network();
     let env = Env::new("pannello-struttura");
     let (mut state, _) = fresh(&env, 994, Doc::Tex);
-    assert_eq!(state.panels.left_tab, 0, "partenza: scheda File");
+    assert_eq!(state.panels.docks_open, 0, "i dock partono chiusi");
+    let _ = update(&mut state, Msg::Activate(Action::LeftPanel(0)));
     let _ = update(&mut state, Msg::Activate(Action::LeftPanel(1)));
-    assert!(state.panels.left_open, "pannello non aperto");
-    assert_eq!(state.panels.left_tab, 1, "Struttura non attivata");
-    assert!(
-        state.settings.visible_left_indices().contains(&1),
-        "scheda Struttura nascosta invece che mostrata"
-    );
+    assert!(state.panels.dock_open(0) && state.panels.dock_open(1));
+    assert!(dock_side(&state, 1) && !dock_side(&state, 0));
     let items = state
         .active()
         .and_then(|tab| state.outline_cache.get(&tab))
         .map(|cache| cache.items.len())
         .unwrap_or(0);
     assert!(items > 0, "struttura vuota dopo l'attivazione");
-    // Secondo click sulla scheda attiva: la nasconde di nuovo.
     let _ = update(&mut state, Msg::Activate(Action::LeftPanel(1)));
-    assert!(
-        !state.settings.visible_left_indices().contains(&1),
-        "secondo click deve nascondere la scheda"
-    );
-    assert_ne!(state.panels.left_tab, 1);
+    assert!(!state.panels.dock_open(1) && state.panels.dock_open(0));
+    // Chiudi tutti e riapri com'erano.
+    let _ = update(&mut state, Msg::ToggleLeftPanel);
+    assert_eq!(state.panels.docks_open, 0);
+    let _ = update(&mut state, Msg::ToggleLeftPanel);
+    assert!(state.panels.dock_open(0));
     // Regressione segnalata: OBSSv2.tex (3 MB) deve mostrare la struttura.
     let obss = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/OBSSv2.tex");
     if obss.is_file() {
         assert!(state.open_path_at(obss, 1, 1), "OBSSv2 non aperto");
         let _ = update(&mut state, Msg::Activate(Action::LeftPanel(1)));
-        assert_eq!(state.panels.left_tab, 1);
+        assert!(state.panels.dock_open(1));
         let items = state
             .active()
             .and_then(|tab| state.outline_cache.get(&tab))
@@ -4398,7 +4368,7 @@ fn dropped_files_open() {
         env.docs(),
         "cartella non aperta nel browser"
     );
-    assert!(state.panels.left_open && state.panels.left_tab == 0);
+    assert!(state.panels.dock_open(0));
     let _ = fs::remove_dir_all(&env.root);
 }
 
