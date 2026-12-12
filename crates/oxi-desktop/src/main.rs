@@ -64,12 +64,14 @@ mod icons;
 mod image_drop;
 mod include_list;
 mod incremental;
+mod json_xml;
 mod langbar;
 mod latex_tools;
 mod menu;
 #[cfg(test)]
 mod menu_audit;
 mod menu_view;
+mod ordered_json;
 mod outline;
 mod paths;
 mod print;
@@ -928,6 +930,7 @@ enum Msg {
     Project(project::Edit),
     Include(include_list::Edit),
     Forwarded(Vec<PathBuf>),
+    JsonXml(json_xml::Edit),
     GitRefresh,
     GitSnapshotDone(Option<(PathBuf, Vec<gitview::RepoEntry>, Option<String>)>),
     GitStage(PathBuf, bool),
@@ -2118,6 +2121,8 @@ struct State {
     expanded_dirs: HashSet<PathBuf>,
     outline_filter: String,
     include_filter: String,
+    json_xml: Option<json_xml::Panel>,
+    json_view: json_xml::View,
     project: project::Project,
     file_browser_selected: Option<PathBuf>,
     file_browser_descending: bool,
@@ -3165,6 +3170,8 @@ impl State {
             expanded_dirs: HashSet::new(),
             outline_filter: String::new(),
             include_filter: String::new(),
+            json_xml: None,
+            json_view: Default::default(),
             project: saved_project,
             file_browser_selected: None,
             file_browser_descending: false,
@@ -5356,29 +5363,6 @@ impl State {
         }
     }
 
-    /// File del progetto: sorgenti LaTeX inclusi (dalla cache
-    /// `project_includes`) o, per gli altri documenti, i file del browser.
-    fn project_files(&self) -> Vec<PathBuf> {
-        let project = self.project.files();
-        if !project.is_empty() {
-            return project;
-        }
-        if self
-            .active_editor()
-            .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Latex)
-            && !self.project_includes.is_empty()
-        {
-            let mut files: Vec<PathBuf> = self.project_includes.iter().cloned().collect();
-            files.sort();
-            return files;
-        }
-        self.file_browser_entries
-            .iter()
-            .filter(|entry| !entry.is_dir)
-            .map(|entry| entry.path.clone())
-            .collect()
-    }
-
     /// Apre il file scelto nel Project Manager.
     fn open_project_file(&mut self, path: PathBuf) {
         if !path.is_file() {
@@ -6599,6 +6583,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     // senza questo gate, passare il mouse sulla menubar ricostruiva
     // le ~600 voci (con letture FS dei profili) a ogni evento -> CPU 100%.
     let editor_msg = matches!(msg, Msg::Editor(_) | Msg::MarkdownPreviewEditor(_));
+    let tick_msg = matches!(msg, Msg::Tick);
     let flood_msg = matches!(
         msg,
         Msg::Pointer(_)
@@ -6633,6 +6618,14 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     if editor_msg {
         env_sync::follow(state);
     }
+    // Il testo si rianalizza al battito dell'orologio, non a ogni tasto.
+    let mut follow = None;
+    if state.panels.dock_open(7) && !editor_msg && (!flood_msg || tick_msg) {
+        json_xml::refresh(state, false);
+    }
+    if state.panels.dock_open(7) && editor_msg {
+        follow = json_xml::follow_cursor(state);
+    }
     if state.panels.dock_open(5) && (!flood_msg || editor_msg) {
         include_list::refresh(state, false);
     }
@@ -6658,6 +6651,10 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     // su disco (o appena compilato), renderizza subito senza
     // aspettare build/comandi — una volta per stamp/zoom grazie a
     // cache + pending. Esclusi i flood mouse/tick come sopra.
+    let task = match follow {
+        Some(follow) => Task::batch([task, follow]),
+        None => task,
+    };
     if state.panels.right_open && !state.focus_mode && !flood_msg {
         let preview_task = request_pdf_preview(state);
         return Task::batch([task, preview_task]);
@@ -9850,6 +9847,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Project(edit) => return project::update(state, edit),
         Msg::Include(edit) => return include_list::update(state, edit),
         Msg::Forwarded(paths) => return single_instance::open(state, paths),
+        Msg::JsonXml(edit) => return json_xml::update(state, edit),
         Msg::GitRefresh => {
             let dir = state.file_browser_root.clone();
             return Task::perform(
@@ -14783,6 +14781,7 @@ fn dock_column(state: &State, right: bool, width: Length) -> Element<'_, Msg> {
             3 => search_view(state),
             4 => project::view(state),
             5 => include_list::view(state),
+            7 => json_xml::view(state),
             6 => git_view(state),
             _ => file_browser::view(state),
         };
@@ -25335,6 +25334,9 @@ fn goto_project_files(state: &State) -> Vec<PathBuf> {
         if let Some(path) = &tab.path {
             push_goto_file(&mut files, &mut seen, path.clone());
         }
+    }
+    for file in state.project.files() {
+        push_goto_file(&mut files, &mut seen, file);
     }
     if let Some((_, _, latex_files)) = state.active_latex_sources() {
         for file in latex_files {

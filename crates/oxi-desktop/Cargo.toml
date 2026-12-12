@@ -64,6 +64,7 @@ arboard = { version = "3", features = ["image-data"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 trash = "5.4.0"
+roxmltree = "0.21.3"
 
 [dev-dependencies]
 iced_runtime = "=0.14.0"

@@ -48,9 +48,10 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | E-11 immagini trascinate | ✅ | In LaTeX si apre l'assistente figura col file già scelto; in Markdown l'immagine è copiata in `assets/` e collegata. Gli altri file si aprono. Test `dropped_images_are_inserted_not_opened` (il trascinamento dal desktop va provato a mano) |
 | 2026-12-12 | F-07 file browser | ✅ | Come `ui/file_browser.py`: percorso, Home, scegli cartella, su, segui il file attivo, colonna «Nome» ordinabile, file nascosti visibili, doppio clic per aprire, menu contestuale upstream. **Corretto un difetto grave**: «Elimina» cancellava subito e per sempre, anche cartelle; ora chiede conferma e sposta nel cestino (crate `trash`). Senza watcher: l'albero si rilegge ogni 2 s. Test `file_browser_asks_before_deleting` |
 | 2026-12-12 | F-08 gestione progetti | ✅ | Come `ui/project_manager.py`: Nuovo, Apri, Salva, +File, +Gruppo, Rimuovi, file `.npqproj` intercambiabile con NotePadPQ (percorsi relativi), conferma delle modifiche non salvate, rinomina gruppo, menu contestuale. Il formato upstream ha gruppi piatti: la voce «gruppi annidati» di questo documento era sbagliata. Test `npqproj_stores_relative_paths_and_reads_them_back`, `project_manager_groups_files_and_saves_them` |
+| 2026-12-12 | F-10 struttura JSON/XML | ✅ | Come `ui/json_xml_panel.py` (Ctrl+Shift+J): albero a righe virtuali, filtro, espandi/comprimi, Formatta, modifica dei valori col doppio clic, salto nel testo e selezione dal cursore. Differenza voluta: in XML si sostituisce solo il valore toccato (upstream riscrive il file e perde i commenti). **Corretto un difetto**: «Formatta documento» riordinava le chiavi JSON in ordine alfabetico. Test `json_xml::tests`, `keys_keep_their_order`, `json_panel_edits_the_document` |
 | 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test: `oxi-desktop` 259 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+Test: `oxi-desktop` 263 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
 
 Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 
@@ -542,7 +543,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Git Blame inline (autore per riga) |  | NV | sì |  |
 | Lista delle funzioni | Ctrl+Alt+G | OK | sì | F-02 |
 | Lista degli include | — | OK | sì | F-03 |
-| Struttura JSON/XML | Ctrl+Shift+J | MANCA | — | pannello albero con modifica valori e formattazione: F-10 |
+| Struttura JSON/XML | Ctrl+Shift+J | OK | sì | F-10 |
 
 ### Menu Documento — 88 voci (NV 86, PARZ 2)
 

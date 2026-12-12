@@ -1002,9 +1002,10 @@ pub fn detect_document_format(text: &str) -> Option<DocumentFormat> {
 
 /// Pretty-print JSON con due spazi, conservando il newline finale.
 pub fn format_json(text: &str) -> Result<String, String> {
-    let value: serde_json::Value =
+    let value: crate::ordered_json::Json =
         serde_json::from_str(text).map_err(|error| format!("JSON non valido: {error}"))?;
-    let mut out = serde_json::to_string_pretty(&value)
+    let mut out = value
+        .pretty()
         .map_err(|error| format!("JSON non serializzabile: {error}"))?;
     if text.ends_with('\n') {
         out.push('\n');
@@ -1389,7 +1390,7 @@ mod tests {
         let edit = format_document(json).unwrap();
         assert_eq!(
             apply(json, &edit),
-            "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": 2\n}"
+            "{\n  \"b\": 2,\n  \"a\": [\n    1,\n    2\n  ]\n}"
         );
         assert_eq!(detect_document_format(json), Some(DocumentFormat::Json));
 

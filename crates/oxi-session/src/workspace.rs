@@ -84,7 +84,7 @@ pub struct Panels {
 
 /// Struttura e include a destra, come in NotePadPQ.
 fn docks_right() -> u8 {
-    1 << 1 | 1 << 5
+    1 << 1 | 1 << 5 | 1 << 7
 }
 fn find_height() -> u16 {
     360
@@ -104,7 +104,7 @@ fn split_ratio() -> u16 {
 }
 
 /// Numero dei dock.
-pub const DOCKS: usize = 7;
+pub const DOCKS: usize = 8;
 
 impl Panels {
     #[must_use]
@@ -361,7 +361,7 @@ mod tests {
         assert!(panels.dock_open(4) && panels.dock_on_right(4));
         panels.set_dock(4, false);
         assert!(!panels.dock_open(4));
-        let bad = br#"{"schema":1,"tabs":[],"panels":{"docks_open":200}}"#;
+        let bad = br#"{"schema":1,"tabs":[],"panels":{"docks_open":300}}"#;
         assert!(Workspace::from_json(bad).is_err());
     }
 

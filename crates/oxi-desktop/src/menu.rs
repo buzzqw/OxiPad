@@ -1930,7 +1930,7 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
     b.build()
 }
 
-pub(crate) const LEFT_TABS: [&str; 7] = [
+pub(crate) const LEFT_TABS: [&str; 8] = [
     "File",
     "Struttura",
     "Plugin",
@@ -1938,6 +1938,7 @@ pub(crate) const LEFT_TABS: [&str; 7] = [
     "Progetto",
     "Include",
     "Git",
+    "Struttura JSON/XML",
 ];
 /// Scheda inferiore: `(indice, nome)`. L'indice 2 resta libero (era Anteprima,
 /// ora nel pannello a destra) per non rinumerare le schede salvate.
@@ -2189,6 +2190,12 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         Action::LeftPanel(5),
         "",
         ctx.docks & (1 << 5) != 0,
+    )
+    .check(
+        "Struttura JSON/XML",
+        Action::LeftPanel(7),
+        "Ctrl+Shift+J",
+        ctx.docks & (1 << 7) != 0,
     )
     // Extra di OxiPad.
     .sep()

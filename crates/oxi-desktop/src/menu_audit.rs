@@ -1979,7 +1979,7 @@ fn check(
         }
         Action::FormatDocument => {
             ensure!(
-                now == "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": 2\n}",
+                now == "{\n  \"b\": 2,\n  \"a\": [\n    1,\n    2\n  ]\n}",
                 "JSON formattato: {now:?}"
             );
             ensure!(
@@ -2629,7 +2629,6 @@ fn check(
         }
         Action::ToggleProjectManager => {
             ensure!(state.panels.dock_open(4), "Project Manager non aperto");
-            ensure!(!state.project_files().is_empty(), "elenco file vuoto");
         }
         Action::ToggleTheme => ensure!(state.settings.is_dark() != before.dark, "invariato"),
         Action::ZoomIn => ensure!(

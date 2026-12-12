@@ -958,3 +958,42 @@ fn project_manager_groups_files_and_saves_them() {
     send(&mut state, Edit::Opened(Some(file)));
     assert_eq!(state.project.files(), [note]);
 }
+
+/// Struttura JSON: albero, filtro, modifica di un valore nel documento e
+/// voce di menu con la sua scorciatoia.
+#[test]
+fn json_panel_edits_the_document() {
+    use json_xml::Edit;
+    isolate_network();
+    let env = Env::new("vista-json");
+    let (mut state, _) = fresh(&env, 1, Doc::Md);
+    state.edit_with(|source, _| {
+        Some(textops::Edit {
+            start: 0,
+            end: source.len(),
+            text: "{\"z\": 1, \"a\": \"x\"}".to_string(),
+            selection: (0, 0),
+        })
+    });
+    let _ = run_action(&mut state, Action::LeftPanel(7));
+    let send = |state: &mut State, edit| {
+        let _ = update(state, Msg::JsonXml(edit));
+    };
+    send(&mut state, Edit::Refresh);
+    for label in [
+        "⎁  Formatta",
+        "Chiave / Tag",
+        "z",
+        "Oggetto (2 chiavi)",
+        "\"x\"",
+    ] {
+        assert!(visible(&state, label).is_some(), "manca «{label}»");
+    }
+    send(&mut state, Edit::Modify(1));
+    send(&mut state, Edit::Input("7".into()));
+    send(&mut state, Edit::Submit);
+    assert_eq!(
+        state.active_editor().unwrap().text(),
+        "{\n  \"z\": 7,\n  \"a\": \"x\"\n}\n"
+    );
+}
