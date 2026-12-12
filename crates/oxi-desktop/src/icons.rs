@@ -692,6 +692,7 @@ pub(crate) fn for_action(action: &Action) -> Option<&'static str> {
         A::ToolsTextConverter => "arrow-left-right",
         A::ToolsShortcutEditor => "keyboard",
         A::Preferences => "settings",
+        A::ClipboardHistory => "clipboard",
         A::ContextHelp => "help-circle",
         A::ToolsOpenTerminal => "terminal",
         A::Run => "fast-forward",

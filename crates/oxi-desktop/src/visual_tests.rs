@@ -151,15 +151,8 @@ fn oxi_icons(
 /// Voci di NotePadPQ non ancora realizzate (vedi `claude-oxipad.md`):
 /// l'elenco può solo accorciarsi.
 const NOT_YET: &[&str] = &[
-    "Plugin › AI Assistant",
-    "Plugin › Cronologia appunti",
-    "Plugin › Confronta e unisci",
-    "Plugin › Navigatore FTP",
-    "Plugin › Visualizzatore Hex",
     // Rich Text è fuori ambito per decisione del 2026-12-12.
     "Plugin › Editor Rich Text",
-    "Plugin › Cerca PQ",
-    "Plugin › Foglio di calcolo",
     // Non applicabile.
     "Aiuto › Informazioni su Qt",
 ];

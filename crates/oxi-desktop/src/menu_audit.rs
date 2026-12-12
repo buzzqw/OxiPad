@@ -458,6 +458,11 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             }
         }
         Action::Open => OPEN_REPLY.with(|r| *r.borrow_mut() = vec![env.file("extra.txt")]),
+        Action::PdfViewerOpen => {
+            let path = env.file("viewer.pdf");
+            let _ = fs::write(&path, oxi_pdf::text_pdf("ciao PDF"));
+            OPEN_REPLY.with(|reply| *reply.borrow_mut() = vec![path]);
+        }
         Action::SaveAs => {
             SAVE_REPLY.with(|r| *r.borrow_mut() = Some(env.file("salvato-come.tex")));
         }
@@ -3399,11 +3404,6 @@ fn check(
                 body.contains("Ctrl+S") && body.contains("F10"),
                 "elenco incompleto"
             );
-        }
-        Action::PdfViewerOpen => {
-            let path = env.file("viewer.pdf");
-            let _ = fs::write(&path, oxi_pdf::text_pdf("ciao PDF"));
-            OPEN_REPLY.with(|reply| *reply.borrow_mut() = vec![path]);
         }
         Action::Manual => {
             ensure!(active_path(state).is_some(), "manual non aperto");

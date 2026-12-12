@@ -494,7 +494,7 @@ impl HexPlugin {
         Self {
             manifest: Manifest::builtin(
                 "oxipad.hex",
-                "Hex viewer",
+                "Visualizzatore Hex",
                 vec![
                     command("hex_dump", "Dump esadecimale", true),
                     command("hex_decode", "Decodifica esadecimale", true),
@@ -594,7 +594,7 @@ impl ComparePlugin {
         Self {
             manifest: Manifest::builtin(
                 "oxipad.compare",
-                "Compare",
+                "Confronta e unisci…",
                 vec![
                     PluginCommand {
                         id: "diff".to_string(),
@@ -964,7 +964,7 @@ impl RestPlugin {
         Self {
             manifest: Manifest::builtin(
                 "oxipad.rest",
-                "REST client",
+                "REST Client",
                 vec![
                     command("get", "GET dell'URL selezionato", true),
                     command("request", "Esegui la richiesta del pannello", false),
@@ -1298,7 +1298,7 @@ impl WebSearchPlugin {
         Self {
             manifest: Manifest::builtin(
                 "oxipad.websearch",
-                "Web search",
+                "Ricerca Web",
                 vec![
                     PluginCommand {
                         id: "wikipedia".to_string(),
@@ -1494,7 +1494,7 @@ impl LanguageToolPlugin {
         Self {
             manifest: Manifest::builtin(
                 "oxipad.languagetool",
-                "LanguageTool",
+                "LanguageTool locale",
                 vec![PluginCommand {
                     id: "check".to_string(),
                     title: "Controlla la selezione".to_string(),
@@ -1824,7 +1824,7 @@ impl SpreadsheetPlugin {
         Self {
             manifest: Manifest::builtin(
                 "oxipad.spreadsheet",
-                "Spreadsheet CSV",
+                "Foglio di calcolo",
                 vec![
                     command("preview", "Anteprima tabella"),
                     command("to_tsv", "Converti in TSV"),
@@ -1947,7 +1947,7 @@ impl AiPlugin {
         Self {
             manifest: Manifest::builtin(
                 "oxipad.ai",
-                "AI",
+                "AI Assistant",
                 vec![
                     PluginCommand {
                         id: "chat".to_string(),
@@ -2300,7 +2300,7 @@ impl FtpPlugin {
         Self {
             manifest: Manifest::builtin(
                 "oxipad.ftp",
-                "FTP browser",
+                "Navigatore FTP/SFTP/SMB",
                 vec![
                     PluginCommand {
                         id: "list".to_string(),
@@ -2819,7 +2819,7 @@ impl SearchPlugin {
         Self {
             manifest: Manifest::builtin(
                 "oxipad.search",
-                "Search PQ",
+                "Cerca PQ",
                 vec![
                     command("find", "Trova nel documento"),
                     command("replace", "Sostituisci nel documento"),
