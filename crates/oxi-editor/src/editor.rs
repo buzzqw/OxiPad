@@ -535,6 +535,8 @@ pub struct Editor {
     match_highlights: Vec<(u64, u64)>,
     /// Occorrenze della parola sotto il cursore.
     word_highlights: Vec<(u64, u64)>,
+    /// Risultati della ricerca incrementale.
+    find_highlights: Vec<(u64, u64)>,
     /// Riga guida verticale visiva (`editor/edge_column`); 0 = spenta.
     edge_column: usize,
     /// Zona morta typewriter in righe (`editor/typewriter_deadzone`).
@@ -618,6 +620,7 @@ impl Editor {
             diagnostics: Vec::new(),
             match_highlights: Vec::new(),
             word_highlights: Vec::new(),
+            find_highlights: Vec::new(),
             edge_column: 0,
             typewriter_deadzone: 0,
             show_git_gutter: true,
@@ -1123,6 +1126,15 @@ impl Editor {
     #[must_use]
     pub fn word_highlights(&self) -> &[(u64, u64)] {
         &self.word_highlights
+    }
+
+    pub fn set_find_highlights(&mut self, highlights: Vec<(u64, u64)>) {
+        self.find_highlights = highlights;
+    }
+
+    #[must_use]
+    pub fn find_highlights(&self) -> &[(u64, u64)] {
+        &self.find_highlights
     }
 
     pub fn set_show_git_gutter(&mut self, show: bool) {

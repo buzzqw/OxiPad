@@ -2854,6 +2854,9 @@ fn check(
                 "editor non aggiornato"
             );
         }
+        Action::IncrementalSearch => {
+            ensure!(state.incremental.is_some(), "barra non aperta");
+        }
         Action::ToggleSmartHighlight => {
             ensure!(
                 state.settings.smart_highlight() != before.smart_highlight,

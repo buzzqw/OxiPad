@@ -40,9 +40,10 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | Difetto: chiavi fuori schema | ✅ | Una chiave non registrata in `oxi-config` non si salvava, senza errori: riesecuzione automatica, sincronizzazione inversa, percentuale dei bordi (D-02) e unità, margini decimali, pagine per foglio e ordine (D-07) si perdevano al riavvio. Registrate; il test `every_written_key_is_in_the_schema` lo impedisce |
 | 2026-12-12 | E-01 evidenziazione automatica | ✅ | Parola sotto il cursore (intera, maiuscole distinte, non sul bordo né con selezione, fino a 200 kB), voce in Cerca con la preferenza `editor/smart_highlight_enabled`. Test `word_under_cursor_highlights_whole_occurrences_only` |
 | 2026-12-12 | Menu allungati da voci in più (segnalazione) | ✅ | Le aggiunte di OxiPad ripetevano voci e allungavano i menu (Visualizza: 7 in più, con due sottomenu doppioni). La barra ora non aggiunge voci a Modifica, Cerca e Visualizza (test `the_bar_adds_nothing_to_notepadpq`); gli altri comandi solo di OxiPad restano nella palette e con le scorciatoie. DEC-7 rivista: gli extra non stanno nei menu. Restano in più: «Profilo attivo» (fino a F-05), «Pannello Git» nel sottomenu Git, i sottomenu dei plugin (fase P) |
+| 2026-12-12 | F-06 ricerca incrementale | ✅ | Barra come `ui/incremental_search.py` (conteggio, Aa, `.*`, `\b`, ▲ ▼ ✕, F3/Shift+F3/Esc), prima voce di Cerca, Ctrl+Shift+F2. Differenza voluta: modificando il documento si aggiornano le evidenziazioni senza spostare il cursore (upstream salta all'occorrenza). Test `options_change_what_matches`, `incremental_search_bar_finds_while_typing` |
 | 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test: `oxi-desktop` 244 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+Test: `oxi-desktop` 246 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
 
 Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 
@@ -469,7 +470,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
-| Ricerca incrementale | Ctrl+Shift+F2 | MANCA | — | barra di ricerca incrementale: F-06 |
+| Ricerca incrementale | Ctrl+Shift+F2 | OK | sì | F-06 |
 | Elenco dei comandi... | Ctrl+Shift+P | NV | sì | tooltip che la copriva corretto (X-1) |
 | Vai a... (file, riga, simbolo) | Ctrl+Shift+G | NV | sì |  |
 | Ricerca rapida... | Ctrl+F | NV | — | ora è nel menu Cerca con Ctrl+F (porta il cursore nella barra rapida) |

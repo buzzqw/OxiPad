@@ -59,6 +59,7 @@ mod function_presets;
 mod gitview;
 mod i18n;
 mod icons;
+mod incremental;
 mod langbar;
 mod latex_tools;
 mod menu;
@@ -846,6 +847,7 @@ enum Msg {
     LspFormatDone(Result<Vec<oxi_lsp::TextEdit>, String>),
     SpellDone(Result<String, String>),
     Spell(spell::Edit),
+    Incremental(incremental::Edit),
     UpdateCheckDone(UpdateCheckResult),
     UpdateDownloadStream(UpdateEvent),
     CompletionPick(usize),
@@ -2201,6 +2203,7 @@ struct State {
     /// Parole hunspell non riconosciute (squiggle ortografici).
     spell_words: Vec<String>,
     spell_review: Option<spell::Review>,
+    incremental: Option<incremental::Bar>,
     print: Option<print::Dialog>,
     /// Parole ignorate in sessione («Ignora tutto» dal menu contestuale).
     spell_ignored: std::collections::HashSet<String>,
@@ -3208,6 +3211,7 @@ impl State {
             calltip_text: String::new(),
             spell_words: Vec::new(),
             spell_review: None,
+            incremental: None,
             print: None,
             spell_ignored: std::collections::HashSet::new(),
             pointer_pos: (0.0, 0.0),
@@ -5760,6 +5764,7 @@ impl State {
             paragraph_focus: self.settings.paragraph_focus(),
             follow_file: self.settings.follow_file(),
             smart_highlight: self.settings.smart_highlight(),
+            incremental: self.incremental.is_some(),
             eol,
             bom,
             encoding,
@@ -6583,6 +6588,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             .unwrap_or_default();
         state.find_index = state.find_index.min(matches.len().saturating_sub(1));
         state.find_matches = matches;
+    }
+    if state.incremental.is_some() && (!flood_msg || editor_msg) {
+        incremental::refresh(state);
     }
     if state.status != before {
         state.status_since = Instant::now();
@@ -8030,6 +8038,19 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         None => Task::none(),
                     };
                 }
+                // Con la barra aperta F3 scorre le sue occorrenze.
+                if state.incremental.is_some()
+                    && !state.dialog_open()
+                    && matches!(key, keyboard::Key::Named(Named::F3))
+                {
+                    let edit = if modifiers.shift() {
+                        incremental::Edit::Previous
+                    } else {
+                        incremental::Edit::Next
+                    };
+                    incremental::update(state, edit);
+                    return Task::none();
+                }
                 // Come un dialogo modale Qt: sotto non si agisce (una
                 // scorciatoia apriva un secondo dialogo dietro al primo).
                 if !state.dialog_open()
@@ -8176,6 +8197,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_opt!(info);
                     if closed {
                         state.set_editor_keyboard(true);
+                        return Task::none();
+                    }
+                    if state.incremental.is_some() && state.open_top.is_none() {
+                        incremental::close(state);
                         return Task::none();
                     }
                 }
@@ -11178,6 +11203,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         },
         Msg::Spell(edit) => return spell::update(state, edit),
+        Msg::Incremental(edit) => incremental::update(state, edit),
         Msg::SpellDone(result) => match result {
             Ok(words) => {
                 // Come upstream: niente acronimi tutti-maiuscoli né parole
@@ -14496,6 +14522,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
                     ..Default::default()
                 }),
         );
+    }
+    if state.incremental.is_some() {
+        base = base.push(incremental::view(state));
     }
     if state.settings.statusbar() && !state.focus_mode {
         base = base.push(status_view(state));
@@ -20484,6 +20513,13 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 "Focus paragrafo: {}",
                 if value { "attivo" } else { "disattivo" }
             );
+        }
+        Action::IncrementalSearch => {
+            if state.incremental.is_some() {
+                incremental::close(state);
+            } else {
+                return incremental::open(state);
+            }
         }
         Action::ToggleSmartHighlight => {
             let enabled = !state.settings.smart_highlight();

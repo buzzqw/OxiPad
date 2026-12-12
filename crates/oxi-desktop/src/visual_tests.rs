@@ -760,3 +760,35 @@ fn print_dialogs_show_every_control() {
         &["Stampante:", "Copie:", "Pagine:", "Stampa", "Annulla"],
     );
 }
+
+/// Ricerca incrementale: la barra cerca mentre si scrive e F3 scorre.
+#[test]
+fn incremental_search_bar_finds_while_typing() {
+    isolate_network();
+    let env = Env::new("vista-incrementale");
+    let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
+    state.edit_with(|source, _| {
+        Some(textops::Edit {
+            start: 0,
+            end: source.len(),
+            text: "rosa rosa rosa".into(),
+            selection: (0, 0),
+        })
+    });
+    let _ = run_action(&mut state, Action::IncrementalSearch);
+    let _ = update(
+        &mut state,
+        Msg::Incremental(incremental::Edit::Query("rosa".into())),
+    );
+    let selection = |state: &State| {
+        let editor = state.active_editor().unwrap();
+        (editor.selection().anchor.0, editor.selection().head.0)
+    };
+    assert_eq!(selection(&state), (0, 4));
+    assert!(visible(&state, "1 / 3").is_some(), "conteggio assente");
+    ensure_key(&mut state, &mut rt, keyboard::key::Named::F3);
+    assert_eq!(selection(&state), (5, 9));
+    ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);
+    assert!(state.incremental.is_none(), "Esc non chiude la barra");
+    assert!(state.active_editor().unwrap().find_highlights().is_empty());
+}

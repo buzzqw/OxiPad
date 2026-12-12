@@ -48,6 +48,7 @@ fn paint_editor_overlays(
     if editor.diagnostics().is_empty()
         && editor.match_highlights().is_empty()
         && editor.word_highlights().is_empty()
+        && editor.find_highlights().is_empty()
     {
         return;
     }
@@ -93,7 +94,11 @@ fn paint_editor_overlays(
     // Parola sotto il cursore: solo le occorrenze nelle righe visibili.
     let visible_from = editor.offset_for(editor.top_line(), 0).0;
     let visible_to = editor.offset_for(editor.top_line() + rows + 1, 0).0;
-    for &(start, stop) in editor.word_highlights() {
+    let word_color = Color::from_rgba(0.35, 0.6, 0.95, 0.28);
+    let find_color = Color::from_rgba(0.55, 0.8, 0.3, 0.32);
+    let words = editor.word_highlights().iter().map(|hit| (hit, word_color));
+    let found = editor.find_highlights().iter().map(|hit| (hit, find_color));
+    for (&(start, stop), color) in words.chain(found) {
         if stop < visible_from || start > visible_to.max(visible_from) {
             continue;
         }
@@ -105,7 +110,7 @@ fn paint_editor_overlays(
             frame.fill_rectangle(
                 Point::new(x_of(col1), y),
                 Size::new(x_of(col2) - x_of(col1), row_h),
-                Color::from_rgba(0.35, 0.6, 0.95, 0.28),
+                color,
             );
         }
     }

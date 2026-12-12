@@ -1,0 +1,287 @@
+//! «Ricerca incrementale» (`ui/incremental_search.py` di NotePadPQ): barra
+//! sopra la barra di stato, ricerca mentre si scrive.
+
+use super::*;
+use iced::widget::row;
+use std::hash::{Hash, Hasher};
+
+pub const FIELD: &str = "incremental-search";
+/// Oltre, l'elenco non serve più a niente e costa a ogni tasto.
+const LIMIT: usize = 10_000;
+
+#[derive(Debug, Default)]
+pub struct Bar {
+    pub query: String,
+    pub case: bool,
+    pub regex: bool,
+    pub word: bool,
+    pub matches: Vec<(usize, usize)>,
+    pub current: usize,
+    pub invalid: bool,
+    /// Documento e testo per cui valgono i risultati.
+    seen: (Option<TabId>, u64),
+}
+
+#[derive(Debug, Clone)]
+pub enum Edit {
+    Query(String),
+    Case,
+    Regex,
+    Word,
+    Next,
+    Previous,
+    Close,
+}
+
+/// Le occorrenze secondo le tre opzioni della barra.
+pub fn matches(
+    text: &str,
+    query: &str,
+    case: bool,
+    regex: bool,
+    word: bool,
+) -> Result<Vec<(usize, usize)>, ()> {
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut pattern = if regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    if word {
+        pattern = format!(r"\b(?:{pattern})\b");
+    }
+    let pattern = regex::RegexBuilder::new(&pattern)
+        .case_insensitive(!case)
+        .multi_line(true)
+        .build()
+        .map_err(|_| ())?;
+    Ok(pattern
+        .find_iter(text)
+        .filter(|found| !found.is_empty())
+        .take(LIMIT)
+        .map(|found| (found.start(), found.end()))
+        .collect())
+}
+
+fn fingerprint(state: &State) -> (Option<TabId>, u64) {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if let Some(editor) = state.active_editor() {
+        editor.text().hash(&mut hasher);
+    }
+    (state.active(), hasher.finish())
+}
+
+/// Ricalcola le occorrenze; la selezione non si tocca.
+fn search(state: &mut State) {
+    let seen = fingerprint(state);
+    let Some(bar) = &mut state.incremental else {
+        return;
+    };
+    bar.seen = seen;
+    let text = seen
+        .0
+        .and_then(|tab| state.documents.get(&tab))
+        .map_or("", |editor| editor.text());
+    let found = matches(text, &bar.query, bar.case, bar.regex, bar.word);
+    bar.invalid = found.is_err();
+    bar.matches = found.unwrap_or_default();
+    bar.current = bar.current.min(bar.matches.len().saturating_sub(1));
+    paint(state);
+}
+
+fn paint(state: &mut State) {
+    let found: Vec<(u64, u64)> = state.incremental.as_ref().map_or_else(Vec::new, |bar| {
+        bar.matches
+            .iter()
+            .map(|(from, to)| (*from as u64, *to as u64))
+            .collect()
+    });
+    if let Some(editor) = state.active_editor_mut() {
+        editor.set_find_highlights(found);
+    }
+}
+
+/// Seleziona l'occorrenza `index`.
+fn go(state: &mut State, index: usize) {
+    let Some(bar) = &mut state.incremental else {
+        return;
+    };
+    let Some(&(from, to)) = bar.matches.get(index) else {
+        return;
+    };
+    bar.current = index;
+    if let Some(editor) = state.active_editor_mut() {
+        editor.set_selection(Selection {
+            anchor: ByteOffset(from as u64),
+            head: ByteOffset(to as u64),
+        });
+        editor.ensure_cursor_visible();
+    }
+}
+
+/// Dopo una modifica o un cambio di scheda.
+pub fn refresh(state: &mut State) {
+    if state
+        .incremental
+        .as_ref()
+        .is_some_and(|bar| bar.seen != fingerprint(state))
+    {
+        search(state);
+    }
+}
+
+/// Mostra la barra, con la selezione su una riga come testo cercato.
+pub fn open(state: &mut State) -> Task<Msg> {
+    let selected = state
+        .active_editor()
+        .map(|editor| editor.selected_text().to_string())
+        .filter(|text| !text.is_empty() && !text.contains('\n'));
+    let bar = state.incremental.get_or_insert_with(Bar::default);
+    if let Some(selected) = selected {
+        bar.query = selected;
+    }
+    state.set_editor_keyboard(false);
+    search(state);
+    jump(state);
+    Task::batch([operation::focus(FIELD), operation::select_all(FIELD)])
+}
+
+/// Come upstream: l'ultima occorrenza che inizia prima del cursore.
+fn jump(state: &mut State) {
+    let caret = state
+        .active_editor()
+        .map_or(0, |editor| editor.cursor().0 as usize);
+    let index = state.incremental.as_ref().map_or(0, |bar| {
+        bar.matches
+            .partition_point(|(from, _)| *from < caret)
+            .saturating_sub(1)
+    });
+    go(state, index);
+}
+
+pub fn close(state: &mut State) {
+    state.incremental = None;
+    for editor in state.documents.values_mut() {
+        editor.set_find_highlights(Vec::new());
+    }
+    state.set_editor_keyboard(true);
+}
+
+pub fn update(state: &mut State, edit: Edit) {
+    let Some(bar) = &mut state.incremental else {
+        return;
+    };
+    match edit {
+        Edit::Query(query) => bar.query = query,
+        Edit::Case => bar.case = !bar.case,
+        Edit::Regex => bar.regex = !bar.regex,
+        Edit::Word => bar.word = !bar.word,
+        Edit::Next | Edit::Previous => {
+            let total = bar.matches.len();
+            if total > 0 {
+                let step = if matches!(edit, Edit::Next) {
+                    1
+                } else {
+                    total - 1
+                };
+                let index = (bar.current + step) % total;
+                go(state, index);
+            }
+            return;
+        }
+        Edit::Close => {
+            close(state);
+            return;
+        }
+    }
+    search(state);
+    jump(state);
+}
+
+pub fn view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let Some(bar) = &state.incremental else {
+        return Space::new().into();
+    };
+    let option = |on: bool, label: &str, edit: Edit| {
+        dynamic_button(
+            c,
+            &format!("{} {label}", if on { "☑" } else { "☐" }),
+            Msg::Incremental(edit),
+        )
+    };
+    let count = if bar.invalid {
+        "regex ✗".to_string()
+    } else if bar.query.is_empty() {
+        String::new()
+    } else if bar.matches.is_empty() {
+        "nessuno".to_string()
+    } else {
+        format!("{} / {}", bar.current + 1, bar.matches.len())
+    };
+    let wrong = bar.invalid || (!bar.query.is_empty() && bar.matches.is_empty());
+    container(
+        row![
+            text("🔍").size(12),
+            text_input(
+                "Ricerca incrementale…  (F3 succ.  Shift+F3 prec.  Esc chiudi)",
+                &bar.query
+            )
+            .id(FIELD)
+            .style(qt_line_edit_style(c))
+            .on_input(|query| Msg::Incremental(Edit::Query(query)))
+            .on_submit(Msg::Incremental(Edit::Next))
+            .size(12)
+            .padding(Padding::from([3.0, 8.0])),
+            text(count)
+                .size(12)
+                .width(Length::Fixed(80.0))
+                .color(if wrong {
+                    Color::from_rgb8(0xcc, 0x33, 0x33)
+                } else {
+                    c.text
+                }),
+            option(bar.case, "Aa", Edit::Case),
+            option(bar.regex, ".*", Edit::Regex),
+            option(bar.word, "\\b", Edit::Word),
+            dynamic_button(c, "▲", Msg::Incremental(Edit::Previous)),
+            dynamic_button(c, "▼", Msg::Incremental(Edit::Next)),
+            dynamic_button(c, "✕", Msg::Incremental(Edit::Close)),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center),
+    )
+    .padding(Padding::from([3.0, 6.0]))
+    .width(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(c.panel_alt)),
+        ..Default::default()
+    })
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_change_what_matches() {
+        let text = "Uno uno unone u.o";
+        let found = |query, case, regex, word| {
+            matches(text, query, case, regex, word)
+                .unwrap()
+                .iter()
+                .map(|(from, _)| *from)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(found("uno", false, false, false), [0, 4, 8]);
+        assert_eq!(found("uno", true, false, false), [4, 8]);
+        assert_eq!(found("uno", false, false, true), [0, 4]);
+        assert_eq!(found("u.o", false, false, false), [14]);
+        assert_eq!(found("u.o", false, true, false), [0, 4, 8, 14]);
+        assert!(found("", false, false, false).is_empty());
+        assert!(matches(text, "(", false, true, false).is_err());
+    }
+}

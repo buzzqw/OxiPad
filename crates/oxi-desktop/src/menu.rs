@@ -199,6 +199,7 @@ pub enum Action {
     ToggleParagraphFocus,
     ToggleFollowFile,
     ToggleSmartHighlight,
+    IncrementalSearch,
     FoldAll,
     UnfoldAll,
     SetLineEnding(LineEndingChoice),
@@ -1011,6 +1012,7 @@ pub struct Context {
     pub paragraph_focus: bool,
     pub follow_file: bool,
     pub smart_highlight: bool,
+    pub incremental: bool,
     pub eol: &'static str,
     pub bom: bool,
     pub encoding: &'static str,
@@ -1821,103 +1823,110 @@ fn line_menu(ctx: &Context) -> Vec<Entry> {
 fn search_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
     let mut b = Builder::new();
-    b.item("Elenco dei comandi...", Action::Palette, "Ctrl+Shift+P")
-        .item(
-            "Vai a... (file, riga, simbolo)",
-            Action::GotoAnything,
-            "Ctrl+Shift+G",
-        )
-        .sep()
-        .when(doc, "Ricerca rapida...", Action::QuickSearch, "Ctrl+F")
-        .when(doc, "Cerca...", Action::Find, "Ctrl+Shift+F")
-        .when(doc, "Cerca successivo", Action::FindNext, "F3")
-        .when(doc, "Cerca precedente", Action::FindPrevious, "Shift+F3")
-        .when(
-            doc && !ctx.read_only,
-            "Sostituisci...",
-            Action::Replace,
-            "Ctrl+H",
-        )
-        .sep()
-        .item(
-            "Cerca e Sostituisci nella directory...",
-            Action::FindInFiles,
-            "Ctrl+Alt+F",
-        )
-        .when(
-            doc,
-            "Cerca e Sostituisci nei documenti aperti",
-            Action::FindOpenDocuments,
-            "Ctrl+Shift+H",
-        )
-        .sep()
-        .when(doc, "Vai alla riga...", Action::GotoLine, "Ctrl+G")
-        .when(
-            doc,
-            "Vai alla corrispondenza (parentesi/ambiente)",
-            Action::GotoMatch,
-            "Ctrl+]",
-        )
-        .sep()
-        .when(
-            doc,
-            "Aggiungi/Rimuovi bookmark",
-            Action::ToggleBookmark,
-            "Ctrl+F2",
-        )
-        .when(doc, "Prossimo bookmark", Action::NextBookmark, "F2")
-        .when(
-            doc,
-            "Bookmark precedente",
-            Action::PreviousBookmark,
-            "Shift+F2",
-        )
-        .when(doc, "Rimuovi tutti i bookmark", Action::ClearBookmarks, "")
-        .sep()
-        .when(
-            doc,
-            "Evidenzia in Rosso (Ctrl+1)",
-            Action::MarkWithColor(1),
-            "Ctrl+1",
-        )
-        .when(
-            doc,
-            "Evidenzia in Verde (Ctrl+2)",
-            Action::MarkWithColor(2),
-            "Ctrl+2",
-        )
-        .when(
-            doc,
-            "Evidenzia in Blu (Ctrl+3)",
-            Action::MarkWithColor(3),
-            "Ctrl+3",
-        )
-        .when(
-            doc,
-            "Evidenzia in Arancione (Ctrl+4)",
-            Action::MarkWithColor(4),
-            "Ctrl+4",
-        )
-        .when(
-            doc,
-            "Evidenzia in Viola (Ctrl+5)",
-            Action::MarkWithColor(5),
-            "Ctrl+5",
-        )
-        // Ctrl+0 resta Zoom predefinito nel menu (collisione già in
-        // NotePadPQ): la pulizia marchi da tastiera passa dal dispatcher
-        // solo con l'editor focalizzato e marchi presenti.
-        .when(doc, "Rimuovi tutti i mark", Action::ClearMarks, "")
-        .sep()
-        .check(
-            "Evidenziazione automatica parola",
-            Action::ToggleSmartHighlight,
-            "",
-            ctx.smart_highlight,
-        )
-        // Extra di OxiPad.
-        .sep()
-        .item("Sostituisci nei file…", Action::ReplaceInFiles, "");
+    b.check(
+        "Ricerca incrementale",
+        Action::IncrementalSearch,
+        "Ctrl+Shift+F2",
+        ctx.incremental,
+    )
+    .sep()
+    .item("Elenco dei comandi...", Action::Palette, "Ctrl+Shift+P")
+    .item(
+        "Vai a... (file, riga, simbolo)",
+        Action::GotoAnything,
+        "Ctrl+Shift+G",
+    )
+    .sep()
+    .when(doc, "Ricerca rapida...", Action::QuickSearch, "Ctrl+F")
+    .when(doc, "Cerca...", Action::Find, "Ctrl+Shift+F")
+    .when(doc, "Cerca successivo", Action::FindNext, "F3")
+    .when(doc, "Cerca precedente", Action::FindPrevious, "Shift+F3")
+    .when(
+        doc && !ctx.read_only,
+        "Sostituisci...",
+        Action::Replace,
+        "Ctrl+H",
+    )
+    .sep()
+    .item(
+        "Cerca e Sostituisci nella directory...",
+        Action::FindInFiles,
+        "Ctrl+Alt+F",
+    )
+    .when(
+        doc,
+        "Cerca e Sostituisci nei documenti aperti",
+        Action::FindOpenDocuments,
+        "Ctrl+Shift+H",
+    )
+    .sep()
+    .when(doc, "Vai alla riga...", Action::GotoLine, "Ctrl+G")
+    .when(
+        doc,
+        "Vai alla corrispondenza (parentesi/ambiente)",
+        Action::GotoMatch,
+        "Ctrl+]",
+    )
+    .sep()
+    .when(
+        doc,
+        "Aggiungi/Rimuovi bookmark",
+        Action::ToggleBookmark,
+        "Ctrl+F2",
+    )
+    .when(doc, "Prossimo bookmark", Action::NextBookmark, "F2")
+    .when(
+        doc,
+        "Bookmark precedente",
+        Action::PreviousBookmark,
+        "Shift+F2",
+    )
+    .when(doc, "Rimuovi tutti i bookmark", Action::ClearBookmarks, "")
+    .sep()
+    .when(
+        doc,
+        "Evidenzia in Rosso (Ctrl+1)",
+        Action::MarkWithColor(1),
+        "Ctrl+1",
+    )
+    .when(
+        doc,
+        "Evidenzia in Verde (Ctrl+2)",
+        Action::MarkWithColor(2),
+        "Ctrl+2",
+    )
+    .when(
+        doc,
+        "Evidenzia in Blu (Ctrl+3)",
+        Action::MarkWithColor(3),
+        "Ctrl+3",
+    )
+    .when(
+        doc,
+        "Evidenzia in Arancione (Ctrl+4)",
+        Action::MarkWithColor(4),
+        "Ctrl+4",
+    )
+    .when(
+        doc,
+        "Evidenzia in Viola (Ctrl+5)",
+        Action::MarkWithColor(5),
+        "Ctrl+5",
+    )
+    // Ctrl+0 resta Zoom predefinito nel menu (collisione già in
+    // NotePadPQ): la pulizia marchi da tastiera passa dal dispatcher
+    // solo con l'editor focalizzato e marchi presenti.
+    .when(doc, "Rimuovi tutti i mark", Action::ClearMarks, "")
+    .sep()
+    .check(
+        "Evidenziazione automatica parola",
+        Action::ToggleSmartHighlight,
+        "",
+        ctx.smart_highlight,
+    )
+    // Extra di OxiPad.
+    .sep()
+    .item("Sostituisci nei file…", Action::ReplaceInFiles, "");
     b.build()
 }
 
@@ -3506,6 +3515,7 @@ mod tests {
             paragraph_focus: false,
             follow_file: false,
             smart_highlight: true,
+            incremental: false,
             eol: "LF",
             bom: false,
             encoding: "UTF-8",
