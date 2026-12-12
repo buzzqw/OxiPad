@@ -90,8 +90,8 @@ differenza dichiarata, non un gap silenzioso.
 | Voce Strumenti | Stato | Note |
 |---|---|---|
 | Inizia/Ferma registrazione macro, Esegui macro, Esegui N volte, Salva/Carica macro | chiuso | Registrazione/esecuzione delle ondate precedenti; Salva ora chiede il nome e scrive `macros/<nome>.json` (`{"name","actions"}`, accetta anche il vecchio array), Carica apre il file picker nella cartella `macros/`; collaudo menu su salvataggio e caricamento |
-| Sessioni nominate… | chiuso | Chooser con salva/elimina/carica (stessa semantica di `named_sessions.py`); differenza solo estetica (lista in overlay invece di QListWidget) |
-| Confronta file… | chiuso | Vista affiancata allineata con colori add/delete/change/empty, statistiche differenze, Prec./Succ., merge nei due sensi, «Scegli file B…», «Applica a B» (scrive il file) e limite di 2000 righe disegnate per non costruire migliaia di widget |
+| Sessioni nominate… | chiuso | Chooser con salva/elimina/carica (stessa semantica di `named_sessions.py`); differenze dichiarate: lista in overlay invece di QListWidget e, con documenti modificati, il caricamento viene rifiutato con messaggio invece del dialogo Salva/Scarta/Annulla (scelta che non perde modifiche) |
+| Confronta file… | chiuso | Vista affiancata allineata con colori add/delete/change/empty, statistiche differenze, Prec./Succ., merge nei due sensi, «Scegli file B…», «Applica a B» (scrive il file) e limite di 2000 righe disegnate per non costruire migliaia di widget; differenza dichiarata: lettura UTF-8 come il resto dell'app |
 | Selettore colore… | chiuso | Port di `color_translator.py` (HEX/RGB/HSL, nome CSS, inserisci/copia) |
 | Tester espressioni regolari… | chiuso | Vedi U12 |
 | Convertitore numerico… | chiuso | Quattro campi sincronizzati dec/hex/bin/oct, valore iniziale da selezione, campo non valido svuota gli altri, Pulisci/Chiudi |
