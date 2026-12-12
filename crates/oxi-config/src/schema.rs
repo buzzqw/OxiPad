@@ -118,6 +118,7 @@ pub const KEYS: &[KeySpec] = &[
     b("editor/word_wrap", false),
     b("editor/fast_typing", true),
     b("editor/show_minimap", false),
+    b("editor/breadcrumbs", false),
     b("editor/minimap_hover_preview", false),
     b("editor/typewriter_mode", false),
     b("editor/git_gutter", true),
@@ -131,6 +132,7 @@ pub const KEYS: &[KeySpec] = &[
     s("editor/shortcut_overrides", "{}"),
     // theme
     s("theme/active", "Dark"),
+    b("theme/follow_system", false),
     // file
     s("file/default_encoding", "UTF-8"),
     s("file/default_line_ending", "LF"),

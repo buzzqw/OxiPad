@@ -31,6 +31,10 @@ pub struct ThemeDef {
     pub ui: HashMap<String, String>,
     /// Tonalità per token (`default`, `comment`, …) in `#rrggbb`.
     pub tokens: HashMap<String, String>,
+    /// Sfondo per token (temi Zed/VS Code) in `#rrggbb`.
+    pub token_bg: HashMap<String, String>,
+    /// `(bold, italic)` per token (temi Zed/VS Code).
+    pub token_styles: HashMap<String, (bool, bool)>,
     /// Oggetto JSON originale completo (per export/import tondi).
     pub raw: Value,
 }
@@ -57,11 +61,38 @@ fn parse_def(name: &str, value: &Value) -> Option<ThemeDef> {
             })
             .unwrap_or_default()
     };
+    // Flag bold/italic: bool JSON oppure stringa "true" (come in
+    // alcuni temi importati stile VS Code).
+    let flag = |token: &Value, key: &str| -> Option<bool> {
+        match token.get(key) {
+            Some(Value::Bool(bold)) => Some(*bold),
+            Some(Value::String(text)) => Some(text.eq_ignore_ascii_case("true")),
+            _ => None,
+        }
+    };
     let mut tokens = HashMap::new();
+    let mut token_bg = HashMap::new();
+    let mut token_styles = HashMap::new();
     if let Some(object) = value.get("tokens").and_then(Value::as_object) {
         for (key, token) in object {
+            // Token come stringa nuda "#rrggbb": è il colore di primo piano.
+            if let Some(fg) = token.as_str() {
+                tokens.insert(key.clone(), fg.to_string());
+                continue;
+            }
             if let Some(fg) = token.get("fg").and_then(Value::as_str) {
                 tokens.insert(key.clone(), fg.to_string());
+            }
+            if let Some(bg) = token.get("bg").and_then(Value::as_str) {
+                token_bg.insert(key.clone(), bg.to_string());
+            }
+            let bold = flag(token, "bold");
+            let italic = flag(token, "italic");
+            if bold.is_some() || italic.is_some() {
+                token_styles.insert(
+                    key.clone(),
+                    (bold.unwrap_or(false), italic.unwrap_or(false)),
+                );
             }
         }
     }
@@ -70,6 +101,8 @@ fn parse_def(name: &str, value: &Value) -> Option<ThemeDef> {
         dark,
         ui: string_map("ui"),
         tokens,
+        token_bg,
+        token_styles,
         raw: value.clone(),
     })
 }
@@ -133,6 +166,41 @@ pub fn theme_names() -> Vec<String> {
 }
 
 #[must_use]
+/// Preferenza chiaro/scuro del sistema via `gsettings` (GNOME/KDE):
+/// `color-scheme` prefer-dark, altrimenti suffisso `-dark` del gtk-theme.
+/// `None` fuori da quei desktop o senza `gsettings`.
+pub fn system_prefers_dark() -> Option<bool> {
+    let get = |key: &str| -> Option<String> {
+        let output = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", key])
+            .output()
+            .ok()?;
+        output.status.success().then(|| {
+            String::from_utf8_lossy(&output.stdout)
+                .trim()
+                .trim_matches('\'')
+                .to_string()
+        })
+    };
+    if let Some(scheme) = get("color-scheme") {
+        if scheme.contains("prefer-dark") {
+            return Some(true);
+        }
+        if scheme.contains("prefer-light") {
+            return Some(false);
+        }
+    }
+    get("gtk-theme").map(|theme| theme.to_ascii_lowercase().contains("-dark"))
+}
+
+/// Primo tema incorporato con la luminosità chiesta (nome).
+pub fn first_theme_with_dark(dark: bool) -> Option<String> {
+    load_all()
+        .into_iter()
+        .find(|def| def.dark == dark)
+        .map(|def| def.name)
+}
+
 pub fn theme_named(name: &str) -> Option<ThemeDef> {
     // Cache dell'ultimo tema risolto: theme_named è chiamato a ogni
     // frame (chrome/palette) e clonava l'intera ThemeDef (JSON incluso).
@@ -328,6 +396,16 @@ pub fn apply_to_palette(def: &ThemeDef, base: &Palette) -> Palette {
             {
                 syntax.set(class, iced::Color::from_rgb8(r, g, b));
             }
+            if let Some((r, g, b)) = def
+                .token_bg
+                .get(class.theme_key())
+                .and_then(|v| parse_hex_color(v))
+            {
+                syntax.set_background(class, Some(iced::Color::from_rgb8(r, g, b)));
+            }
+            if let Some(&(bold, italic)) = def.token_styles.get(class.theme_key()) {
+                syntax.set_style(class, bold, italic);
+            }
         }
         palette.syntax = syntax;
     }
@@ -352,5 +430,96 @@ mod tests {
         );
         assert_eq!(parse_hex_color("#308CC6"), Some((0x30, 0x8c, 0xc6)));
         assert_eq!(parse_hex_color("#abc"), Some((0xaa, 0xbb, 0xcc)));
+    }
+
+    #[test]
+    fn parse_token_con_bg_e_stili_e_token_stringa() {
+        let value = serde_json::json!({
+            "meta": { "name": "Imported", "dark": true },
+            "ui": {},
+            "tokens": {
+                "comment": {
+                    "fg": "#112233",
+                    "bg": "#445566",
+                    "bold": true,
+                    "italic": "true"
+                },
+                "keyword": "#aabbcc",
+                "string": { "fg": "#010203", "italic": true },
+                "number": { "fg": "#040506" }
+            }
+        });
+        let def = parse_def("Imported", &value).expect("tema valido");
+        assert_eq!(
+            def.tokens.get("comment").map(String::as_str),
+            Some("#112233")
+        );
+        assert_eq!(
+            def.tokens.get("keyword").map(String::as_str),
+            Some("#aabbcc")
+        );
+        assert_eq!(
+            def.token_bg.get("comment").map(String::as_str),
+            Some("#445566")
+        );
+        assert!(!def.token_bg.contains_key("keyword"));
+        assert_eq!(def.token_styles.get("comment"), Some(&(true, true)));
+        assert_eq!(def.token_styles.get("string"), Some(&(false, true)));
+        assert!(!def.token_styles.contains_key("number"));
+        // Il JSON originale resta verbatim per round-trip export/import.
+        assert_eq!(def.raw, value);
+    }
+
+    #[test]
+    fn apply_to_palette_imposta_bg_e_stili_e_rispetta_le_chiavi_assenti() {
+        use oxi_editor::HighlightClass;
+        let value = serde_json::json!({
+            "meta": { "name": "Imported", "dark": true },
+            "ui": {},
+            "tokens": {
+                "comment": {
+                    "fg": "#112233",
+                    "bg": "#445566",
+                    "bold": true,
+                    "italic": "true"
+                },
+                "keyword": "#aabbcc",
+                "string": { "fg": "#010203", "italic": true }
+            }
+        });
+        let def = parse_def("Imported", &value).expect("tema valido");
+        let base = Palette::default();
+        let palette = apply_to_palette(&def, &base);
+        let syntax = &palette.syntax;
+        assert_eq!(
+            syntax.color(HighlightClass::Comment),
+            iced::Color::from_rgb8(0x11, 0x22, 0x33)
+        );
+        assert_eq!(
+            syntax.background(HighlightClass::Comment),
+            Some(iced::Color::from_rgb8(0x44, 0x55, 0x66))
+        );
+        assert!(syntax.bold(HighlightClass::Comment));
+        assert!(syntax.italic(HighlightClass::Comment));
+        // Stringa nuda: solo il primo piano.
+        assert_eq!(
+            syntax.color(HighlightClass::Keyword),
+            iced::Color::from_rgb8(0xaa, 0xbb, 0xcc)
+        );
+        assert_eq!(syntax.background(HighlightClass::Keyword), None);
+        assert!(!syntax.bold(HighlightClass::Keyword));
+        assert!(!syntax.italic(HighlightClass::Keyword));
+        // Solo italic dichiarato: bold resta spento, nessuno sfondo.
+        assert!(syntax.italic(HighlightClass::String));
+        assert!(!syntax.bold(HighlightClass::String));
+        assert_eq!(syntax.background(HighlightClass::String), None);
+        // Classe senza token nel tema: tutto invariato dalla base.
+        assert_eq!(
+            syntax.color(HighlightClass::Function),
+            base.syntax.color(HighlightClass::Function)
+        );
+        assert_eq!(syntax.background(HighlightClass::Function), None);
+        assert!(!syntax.bold(HighlightClass::Function));
+        assert!(!syntax.italic(HighlightClass::Function));
     }
 }

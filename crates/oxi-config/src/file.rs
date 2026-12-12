@@ -289,6 +289,17 @@ impl SettingsFile {
             .or_else(|| SettingValue::from_default(spec.default))
     }
 
+    /// Chiavi presenti nel file ma assenti dallo schema (importate da
+    /// versioni più nuove o scritte a mano): conservate, ma da segnalare.
+    #[must_use]
+    pub fn unknown_keys(&self) -> Vec<String> {
+        self.values
+            .keys()
+            .filter(|key| schema::spec(key).is_none())
+            .cloned()
+            .collect()
+    }
+
     /// Valore impostato, altrimenti `fallback` (che sostituisce il default
     /// dello schema, come `Settings.get(key, default)` in Python).
     #[must_use]

@@ -406,3 +406,221 @@ fn random_edits_undo_redo_match_a_string_model() {
     }
     assert_eq!(buffer.text().as_str(), snapshots.last().unwrap().as_str());
 }
+
+fn naive_line_starts(text: &str) -> Vec<u64> {
+    let mut starts = vec![0u64];
+    for (index, byte) in text.bytes().enumerate() {
+        if byte == b'\n' {
+            starts.push(index as u64 + 1);
+        }
+    }
+    starts
+}
+
+/// The cached `line_starts` (built before the edits, so every step goes
+/// through the incremental splice) must equal a naive recompute from
+/// the model after each edit, undo and redo.
+#[test]
+fn line_starts_match_naive_after_random_edit_undo_redo() {
+    let original = "αβγ\nhello 😀 world\nfine\n";
+    let mut buffer = TextBuffer::from_bytes(original)
+        .unwrap()
+        .with_undo_group_window(std::time::Duration::ZERO);
+    // Prime the cache: subsequent edits/undo/redo must splice it.
+    assert_eq!(buffer.line_count(), 4);
+    assert_eq!(buffer.line_starts(), naive_line_starts(original).as_slice());
+
+    let mut model = original.to_string();
+    let mut snapshots = vec![model.clone()];
+    let mut state = 0xdead_beef_cafe_f00d_u64;
+
+    for _ in 0..200 {
+        let character_count = model.chars().count();
+        let operation = (lcg(&mut state) % 3) as usize;
+        let inserted = ["a", "é", "😀", "\n", "x\ny\n", "\r\n"][(lcg(&mut state) as usize) % 6];
+
+        if operation == 0 || character_count == 0 {
+            let position = (lcg(&mut state) as usize) % (character_count + 1);
+            let byte = byte_index_at_char(&model, position);
+            model.insert_str(byte, inserted);
+            buffer
+                .apply(vec![Edit::insert(ByteOffset(byte as u64), inserted)])
+                .unwrap();
+        } else {
+            let start = (lcg(&mut state) as usize) % (character_count + 1);
+            let remaining = character_count - start;
+            let end = start + (lcg(&mut state) as usize) % (remaining + 1);
+            let start_byte = byte_index_at_char(&model, start);
+            let end_byte = byte_index_at_char(&model, end);
+            let replacement = if operation == 1 { inserted } else { "" };
+            model.replace_range(start_byte..end_byte, replacement);
+            buffer
+                .apply(vec![Edit::replace(
+                    ByteOffset(start_byte as u64),
+                    ByteOffset(end_byte as u64),
+                    replacement,
+                )])
+                .unwrap();
+        }
+        snapshots.push(model.clone());
+        assert_eq!(buffer.text(), model);
+        let expected = naive_line_starts(&model);
+        assert_eq!(buffer.line_starts(), expected.as_slice());
+        assert_eq!(buffer.line_count(), expected.len() as u64);
+        // `point_of_byte` agrees with the naive starts at EOF.
+        let point = buffer
+            .point_of_byte(ByteOffset(model.len() as u64))
+            .unwrap();
+        let last = expected.len() as u64 - 1;
+        assert_eq!(point.line, last);
+        assert_eq!(point.column, model.len() as u64 - expected[last as usize]);
+    }
+
+    // Undo/redo restore the index through the inverse-edit splice.
+    let edits = snapshots.len() - 1;
+    let mut expected_index = edits;
+    for _ in 0..edits {
+        assert!(buffer.undo());
+        expected_index -= 1;
+        let expected_text = &snapshots[expected_index];
+        assert_eq!(buffer.text().as_str(), expected_text.as_str());
+        assert_eq!(
+            buffer.line_starts(),
+            naive_line_starts(expected_text).as_slice()
+        );
+    }
+    for snapshot in snapshots.iter().skip(1) {
+        assert!(buffer.redo());
+        assert_eq!(buffer.text().as_str(), snapshot.as_str());
+        assert_eq!(buffer.line_starts(), naive_line_starts(snapshot).as_slice());
+    }
+}
+
+/// Multi-edit batches (including edits adjacent to each other and a
+/// cache built lazily after edits) keep `line_starts` exact.
+#[test]
+fn line_starts_match_naive_after_batch_edits() {
+    let mut buffer = TextBuffer::from_bytes("a\nb\nc\nd\ne")
+        .unwrap()
+        .with_undo_group_window(std::time::Duration::ZERO);
+    // Cache still `None` here: first edit leaves it `None`, the line
+    // query builds it streaming over the pieces.
+    buffer
+        .apply(vec![
+            Edit::replace(ByteOffset(0), ByteOffset(2), "x\ny\n"),
+            Edit::insert(ByteOffset(4), "\n"),
+            Edit::replace(ByteOffset(6), ByteOffset(8), ""),
+        ])
+        .unwrap();
+    assert_eq!(buffer.text(), "x\ny\nb\n\nc\ne");
+    let expected = naive_line_starts("x\ny\nb\n\nc\ne");
+    assert_eq!(buffer.line_starts(), expected.as_slice());
+    // Now the cache exists: a batch with adjacent edits splices it.
+    // In "x\ny\nb\n\nc\ne": insert at 0, delete "y\n" at 2..4, insert
+    // "q\nr" before 'c' at 7.
+    buffer
+        .apply(vec![
+            Edit::insert(ByteOffset(0), "p\n"),
+            Edit::replace(ByteOffset(2), ByteOffset(4), ""),
+            Edit::insert(ByteOffset(7), "q\nr"),
+        ])
+        .unwrap();
+    assert_eq!(buffer.text(), "p\nx\nb\n\nq\nrc\ne");
+    let expected = naive_line_starts("p\nx\nb\n\nq\nrc\ne");
+    assert_eq!(buffer.line_starts(), expected.as_slice());
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "x\ny\nb\n\nc\ne");
+    assert_eq!(
+        buffer.line_starts(),
+        naive_line_starts("x\ny\nb\n\nc\ne").as_slice()
+    );
+    assert!(buffer.redo());
+    assert_eq!(buffer.line_starts(), expected.as_slice());
+}
+
+#[test]
+fn text_range_spans_pieces_and_clamps() {
+    let mut buffer = TextBuffer::from_bytes("abcdef").unwrap();
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(3), "XYZ")])
+        .unwrap();
+    buffer
+        .apply(vec![Edit::replace(ByteOffset(0), ByteOffset(1), "α")])
+        .unwrap();
+    let full = buffer.text();
+    assert_eq!(full, "αbcXYZdef");
+    // Ranges crossing piece boundaries.
+    assert_eq!(buffer.text_range(0, full.len() as u64), full);
+    assert_eq!(buffer.text_range(2, 7), "bcXYZ");
+    assert_eq!(buffer.text_range(5, 9), "YZde");
+    assert_eq!(buffer.text_range(0, 2), "α");
+    assert_eq!(buffer.text_range(2, 2), "");
+    // Clamping to bounds, inverted range.
+    assert_eq!(buffer.text_range(0, u64::MAX), full);
+    assert_eq!(buffer.text_range(u64::MAX, u64::MAX), "");
+    assert_eq!(buffer.text_range(7, 3), "");
+    // Every single-byte-aligned char-boundary range matches slicing.
+    let boundaries: Vec<u64> = full
+        .char_indices()
+        .map(|(index, _)| index as u64)
+        .chain(std::iter::once(full.len() as u64))
+        .collect();
+    for &start in &boundaries {
+        for &end in &boundaries {
+            if start <= end {
+                assert_eq!(
+                    buffer.text_range(start, end),
+                    &full[start as usize..end as usize]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn apply_rejects_invalid_edits_with_unchanged_errors() {
+    let mut buffer = TextBuffer::from_bytes("città 😀ab").unwrap();
+    let before = buffer.text();
+    // Out of bounds (end past EOF): OverlappingEdits, as before.
+    assert_eq!(
+        buffer.apply(vec![Edit::replace(
+            ByteOffset(0),
+            ByteOffset(before.len() as u64 + 1),
+            "x"
+        )]),
+        Err(BufferError::OverlappingEdits)
+    );
+    // start > end.
+    assert_eq!(
+        buffer.apply(vec![Edit::replace(ByteOffset(3), ByteOffset(1), "x")]),
+        Err(BufferError::OverlappingEdits)
+    );
+    // Inside the multi-byte 'à' (bytes 4..6) and inside the emoji.
+    let a_byte = "citt".len() as u64;
+    assert_eq!(
+        buffer.apply(vec![Edit::insert(ByteOffset(a_byte + 1), "x")]),
+        Err(BufferError::NotCharBoundary)
+    );
+    let emoji_byte = "città ".len() as u64;
+    assert_eq!(
+        buffer.apply(vec![Edit::replace(
+            ByteOffset(emoji_byte),
+            ByteOffset(emoji_byte + 2),
+            "x"
+        )]),
+        Err(BufferError::NotCharBoundary)
+    );
+    // Overlapping batch.
+    assert!(
+        buffer
+            .apply(vec![
+                Edit::replace(ByteOffset(0), ByteOffset(3), "x"),
+                Edit::replace(ByteOffset(2), ByteOffset(4), "y"),
+            ])
+            .is_err()
+    );
+    // Nothing was applied and no undo step was recorded.
+    assert_eq!(buffer.text(), before);
+    assert_eq!(buffer.undo_depth(), 0);
+    assert!(!buffer.undo());
+}

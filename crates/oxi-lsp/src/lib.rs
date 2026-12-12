@@ -136,6 +136,30 @@ pub struct TextEdit {
     pub new_text: String,
 }
 
+/// Simbolo restituito da `workspace/symbol` o `textDocument/documentSymbol`.
+///
+/// A differenza di [`LspLocation`] e [`TextEdit`], `line` e `column` sono
+/// 0-based, come nel protocollo LSP.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LspSymbol {
+    pub name: String,
+    pub kind: String,
+    pub path: PathBuf,
+    pub line: u64,
+    pub column: u64,
+}
+
+/// Azione rapida restituita da `textDocument/codeAction`.
+///
+/// `edits` raggruppa le modifiche per file (come [`rename`]); `command` è
+/// `(identificativo del comando, arguments)` quando l'azione ne espone uno.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LspCodeAction {
+    pub title: String,
+    pub edits: Vec<(PathBuf, Vec<TextEdit>)>,
+    pub command: Option<(String, Value)>,
+}
+
 /// Applica le modifiche dal fondo, così gli offset precedenti restano validi.
 #[must_use]
 pub fn apply_text_edits(text: &str, edits: &[TextEdit]) -> String {
@@ -254,6 +278,175 @@ fn parse_workspace_edit(result: &Value) -> Vec<(PathBuf, Vec<TextEdit>)> {
     files
 }
 
+/// Numero massimo di simboli restituiti da [`workspace_symbols`].
+const MAX_LSP_SYMBOLS: usize = 200;
+
+/// Etichetta per `SymbolKind` LSP (numeri 1-26); fallback `"symbol"`.
+fn symbol_kind_label(kind: Option<u64>) -> String {
+    let label = match kind {
+        Some(1) => "File",
+        Some(2) => "Module",
+        Some(3) => "Namespace",
+        Some(4) => "Package",
+        Some(5) => "Class",
+        Some(6) => "Method",
+        Some(7) => "Property",
+        Some(8) => "Field",
+        Some(9) => "Constructor",
+        Some(10) => "Enum",
+        Some(11) => "Interface",
+        Some(12) => "Function",
+        Some(13) => "Variable",
+        Some(14) => "Constant",
+        Some(15) => "String",
+        Some(16) => "Number",
+        Some(17) => "Boolean",
+        Some(18) => "Array",
+        Some(19) => "Object",
+        Some(20) => "Key",
+        Some(21) => "Null",
+        Some(22) => "EnumMember",
+        Some(23) => "Struct",
+        Some(24) => "Event",
+        Some(25) => "Operator",
+        Some(26) => "TypeParameter",
+        _ => "symbol",
+    };
+    label.to_string()
+}
+
+fn range_start(value: &Value) -> Option<(u64, u64)> {
+    let start = value.get("start")?;
+    Some((
+        start.get("line")?.as_u64()?,
+        start.get("character")?.as_u64()?,
+    ))
+}
+
+/// Simbolo singolo (SymbolInformation o DocumentSymbol) più eventuali figli.
+fn collect_symbol(item: &Value, fallback: &Path, out: &mut Vec<LspSymbol>) {
+    if out.len() >= MAX_LSP_SYMBOLS {
+        return;
+    }
+    if let Some(name) = item.get("name").and_then(Value::as_str) {
+        let kind = symbol_kind_label(item.get("kind").and_then(Value::as_u64));
+        // SymbolInformation: location completa. DocumentSymbol gerarchico:
+        // nessun location, si usa il file aperto con didOpen (fallback).
+        let (path, line, column) = if let Some(location) = item.get("location") {
+            let path = location
+                .get("uri")
+                .and_then(Value::as_str)
+                .and_then(uri_to_path)
+                .unwrap_or_else(|| fallback.to_path_buf());
+            let (line, column) = location
+                .get("range")
+                .and_then(range_start)
+                .unwrap_or((0, 0));
+            (path, line, column)
+        } else {
+            let (line, column) = item
+                .get("selectionRange")
+                .or_else(|| item.get("range"))
+                .and_then(range_start)
+                .unwrap_or((0, 0));
+            (fallback.to_path_buf(), line, column)
+        };
+        out.push(LspSymbol {
+            name: name.to_string(),
+            kind,
+            path,
+            line,
+            column,
+        });
+    }
+    if let Some(children) = item.get("children").and_then(Value::as_array) {
+        for child in children {
+            collect_symbol(child, fallback, out);
+            if out.len() >= MAX_LSP_SYMBOLS {
+                return;
+            }
+        }
+    }
+}
+
+fn parse_workspace_symbols(result: &Value, fallback: &Path) -> Vec<LspSymbol> {
+    let mut symbols = Vec::new();
+    match result {
+        Value::Array(items) => {
+            for item in items {
+                collect_symbol(item, fallback, &mut symbols);
+                if symbols.len() >= MAX_LSP_SYMBOLS {
+                    break;
+                }
+            }
+        }
+        Value::Object(_) => collect_symbol(result, fallback, &mut symbols),
+        _ => {}
+    }
+    symbols.truncate(MAX_LSP_SYMBOLS);
+    symbols
+}
+
+/// `(identificativo, arguments)` da un oggetto Command LSP, se presente.
+fn command_of(value: &Value) -> Option<(String, Value)> {
+    let id = value.get("command")?.as_str()?;
+    let arguments = value.get("arguments").cloned().unwrap_or(Value::Null);
+    Some((id.to_string(), arguments))
+}
+
+/// Unisce le modifiche con lo stesso path, conservando l'ordine di arrivo.
+fn group_edits(edits: Vec<(PathBuf, Vec<TextEdit>)>) -> Vec<(PathBuf, Vec<TextEdit>)> {
+    let mut grouped: Vec<(PathBuf, Vec<TextEdit>)> = Vec::new();
+    for (path, file_edits) in edits {
+        if let Some((_, existing)) = grouped.iter_mut().find(|(p, _)| *p == path) {
+            existing.extend(file_edits);
+        } else {
+            grouped.push((path, file_edits));
+        }
+    }
+    grouped
+}
+
+fn parse_code_actions(result: &Value) -> Vec<LspCodeAction> {
+    let items: &[Value] = match result {
+        Value::Array(items) => items,
+        Value::Object(_) => std::slice::from_ref(result),
+        _ => return Vec::new(),
+    };
+    let mut actions = Vec::new();
+    for item in items {
+        // CodeAction: `command` è un oggetto Command. Command nudo:
+        // `command` è la stringa-identificativo e `arguments` sta sul item.
+        let mut command = None;
+        let mut title = item.get("title").and_then(Value::as_str);
+        if let Some(value) = item.get("command") {
+            if value.is_object() {
+                command = command_of(value);
+                title = title.or_else(|| value.get("title").and_then(Value::as_str));
+            } else if let Some(id) = value.as_str() {
+                command = Some((
+                    id.to_string(),
+                    item.get("arguments").cloned().unwrap_or(Value::Null),
+                ));
+            }
+        }
+        let title = match title.or_else(|| command.as_ref().map(|(id, _)| id.as_str())) {
+            Some(title) => title.to_string(),
+            None => continue,
+        };
+        let edits = item
+            .get("edit")
+            .map(parse_workspace_edit)
+            .unwrap_or_default();
+        actions.push(LspCodeAction {
+            title,
+            edits: group_edits(edits),
+            command,
+        });
+    }
+    actions
+}
+
 /// Esegue una sessione one-shot e restituisce il risultato di una richiesta
 /// dopo `didOpen` (completion, hover, ...).
 fn request(
@@ -307,7 +500,14 @@ fn request(
                             "definition": {"linkSupport": true},
                             "references": {},
                             "rename": {"prepareSupport": false},
-                            "formatting": {}
+                            "formatting": {},
+                            "codeAction": {
+                                "codeActionLiteralSupport": {
+                                    "codeActionKind": {
+                                        "valueSet": ["quickfix", "refactor", "source"]
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -551,6 +751,67 @@ pub fn formatting(
         timeout,
     )?;
     Ok(text_edits_of(
+        response.get("result").unwrap_or(&Value::Null),
+    ))
+}
+
+/// Cerca simboli nel workspace (`workspace/symbol`).
+///
+/// `root_file` è il documento aperto con `didOpen` nella sessione one-shot
+/// (serve anche da fallback per i `DocumentSymbol` gerarchici, che non
+/// portano un URI). I risultati sono limitati a 200.
+pub fn workspace_symbols(
+    server: &LspServer,
+    root_file: &Path,
+    text: &str,
+    query: &str,
+    timeout: Duration,
+) -> Result<Vec<LspSymbol>, LspError> {
+    let response = request(
+        server,
+        root_file,
+        text,
+        "workspace/symbol",
+        json!({"query": query}),
+        timeout,
+    )?;
+    Ok(parse_workspace_symbols(
+        response.get("result").unwrap_or(&Value::Null),
+        root_file,
+    ))
+}
+
+/// Azioni disponibili per un intervallo (`textDocument/codeAction`).
+///
+/// Le posizioni sono 0-based (colonna in unità UTF-16), come il protocollo.
+#[allow(clippy::too_many_arguments)]
+pub fn code_actions(
+    server: &LspServer,
+    path: &Path,
+    text: &str,
+    start_line: u64,
+    start_column: u64,
+    end_line: u64,
+    end_column: u64,
+    timeout: Duration,
+) -> Result<Vec<LspCodeAction>, LspError> {
+    let uri = path_to_uri(path);
+    let response = request(
+        server,
+        path,
+        text,
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": {
+                "start": {"line": start_line, "character": start_column},
+                "end": {"line": end_line, "character": end_column}
+            },
+            "context": {"diagnostics": []}
+        }),
+        timeout,
+    )?;
+    Ok(parse_code_actions(
         response.get("result").unwrap_or(&Value::Null),
     ))
 }
@@ -904,5 +1165,234 @@ mod tests {
             "rust-analyzer"
         );
         assert!(LspServer::for_path(Path::new("a.txt")).is_none());
+    }
+
+    #[test]
+    fn parses_symbol_information() {
+        let fallback = Path::new("/tmp/main.rs");
+        let symbols = parse_workspace_symbols(
+            &json!([
+                {
+                    "name": "main",
+                    "kind": 12,
+                    "location": {
+                        "uri": "file:///tmp/main.rs",
+                        "range": {"start": {"line": 3, "character": 4}, "end": {"line": 3, "character": 8}}
+                    }
+                },
+                {
+                    "name": "Widget",
+                    "kind": 5,
+                    "location": {
+                        "uri": "file:///tmp/other.rs",
+                        "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 6}}
+                    }
+                },
+                {
+                    "name": "mystery",
+                    "kind": 99,
+                    "location": {
+                        "uri": "file:///tmp/main.rs",
+                        "range": {"start": {"line": 9, "character": 1}, "end": {"line": 9, "character": 8}}
+                    }
+                }
+            ]),
+            fallback,
+        );
+        assert_eq!(symbols.len(), 3);
+        // Linea/colonna 0-based, come da LSP.
+        assert_eq!(
+            symbols[0],
+            LspSymbol {
+                name: "main".into(),
+                kind: "Function".into(),
+                path: PathBuf::from("/tmp/main.rs"),
+                line: 3,
+                column: 4,
+            }
+        );
+        assert_eq!(symbols[1].kind, "Class");
+        assert_eq!(symbols[1].path, PathBuf::from("/tmp/other.rs"));
+        assert_eq!(symbols[2].kind, "symbol");
+    }
+
+    #[test]
+    fn parses_document_symbols_flattened() {
+        let fallback = Path::new("/tmp/main.rs");
+        let symbols = parse_workspace_symbols(
+            &json!([
+                {
+                    "name": "Outer",
+                    "kind": 5,
+                    "range": {"start": {"line": 1, "character": 2}, "end": {"line": 20, "character": 1}},
+                    "selectionRange": {"start": {"line": 1, "character": 6}, "end": {"line": 1, "character": 11}},
+                    "children": [
+                        {
+                            "name": "inner",
+                            "kind": 6,
+                            "range": {"start": {"line": 3, "character": 4}, "end": {"line": 7, "character": 5}},
+                            "selectionRange": {"start": {"line": 3, "character": 8}, "end": {"line": 3, "character": 13}},
+                            "children": [
+                                {
+                                    "name": "deep",
+                                    "kind": 13,
+                                    "range": {"start": {"line": 4, "character": 8}, "end": {"line": 4, "character": 12}}
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]),
+            fallback,
+        );
+        assert_eq!(symbols.len(), 3);
+        // selectionRange ha precedenza su range; path = file aperto (didOpen).
+        assert_eq!(symbols[0].name, "Outer");
+        assert_eq!(symbols[0].kind, "Class");
+        assert_eq!(symbols[0].path, PathBuf::from("/tmp/main.rs"));
+        assert_eq!((symbols[0].line, symbols[0].column), (1, 6));
+        assert_eq!(symbols[1].name, "inner");
+        assert_eq!(symbols[1].kind, "Method");
+        assert_eq!((symbols[1].line, symbols[1].column), (3, 8));
+        // Senza selectionRange si usa range.
+        assert_eq!(symbols[2].name, "deep");
+        assert_eq!(symbols[2].kind, "Variable");
+        assert_eq!((symbols[2].line, symbols[2].column), (4, 8));
+        assert_eq!(symbols[2].path, PathBuf::from("/tmp/main.rs"));
+    }
+
+    #[test]
+    fn workspace_symbols_caps_at_200_and_tolerates_empty() {
+        let fallback = Path::new("/tmp/main.rs");
+        let many: Vec<Value> = (0..250)
+            .map(|i| {
+                json!({
+                    "name": format!("sym{i}"),
+                    "kind": 12,
+                    "location": {
+                        "uri": "file:///tmp/main.rs",
+                        "range": {"start": {"line": i, "character": 0}}
+                    }
+                })
+            })
+            .collect();
+        let symbols = parse_workspace_symbols(&Value::Array(many), fallback);
+        assert_eq!(symbols.len(), 200);
+        assert_eq!(symbols[199].name, "sym199");
+        assert!(parse_workspace_symbols(&Value::Null, fallback).is_empty());
+        assert!(parse_workspace_symbols(&json!([]), fallback).is_empty());
+    }
+
+    #[test]
+    fn parses_code_action_with_edit_and_command() {
+        let actions = parse_code_actions(&json!([
+            {
+                "title": "Fix import",
+                "kind": "quickfix",
+                "edit": {
+                    "changes": {
+                        "file:///tmp/main.rs": [
+                            {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 3}}, "newText": "use crate::x;\n"}
+                        ],
+                        "file:///tmp/other.rs": [
+                            {"range": {"start": {"line": 2, "character": 1}, "end": {"line": 2, "character": 4}}, "newText": "y"}
+                        ]
+                    }
+                },
+                "command": {"title": "Apply fix", "command": "fix.import", "arguments": [{"uri": "file:///tmp/main.rs"}]}
+            }
+        ]));
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].title, "Fix import");
+        assert_eq!(actions[0].edits.len(), 2);
+        let by_path: Vec<&(PathBuf, Vec<TextEdit>)> = actions[0].edits.iter().collect();
+        assert!(
+            by_path
+                .iter()
+                .any(|(p, _)| p.as_path() == Path::new("/tmp/main.rs"))
+        );
+        assert!(
+            by_path
+                .iter()
+                .any(|(p, _)| p.as_path() == Path::new("/tmp/other.rs"))
+        );
+        let main_edits = &actions[0]
+            .edits
+            .iter()
+            .find(|(p, _)| p.as_path() == Path::new("/tmp/main.rs"))
+            .unwrap()
+            .1;
+        assert_eq!(main_edits[0].start_line, 1);
+        assert_eq!(main_edits[0].new_text, "use crate::x;\n");
+        assert_eq!(
+            actions[0].command,
+            Some((
+                "fix.import".to_string(),
+                json!([{"uri": "file:///tmp/main.rs"}])
+            ))
+        );
+    }
+
+    #[test]
+    fn parses_bare_command_as_code_action() {
+        let actions = parse_code_actions(&json!([
+            {"title": "Organize imports", "command": "source.organizeImports", "arguments": ["file:///tmp/main.rs"]},
+            {"title": "No command here"}
+        ]));
+        assert_eq!(actions.len(), 2);
+        assert_eq!(actions[0].title, "Organize imports");
+        assert!(actions[0].edits.is_empty());
+        assert_eq!(
+            actions[0].command,
+            Some((
+                "source.organizeImports".to_string(),
+                json!(["file:///tmp/main.rs"])
+            ))
+        );
+        assert_eq!(actions[1].title, "No command here");
+        assert_eq!(actions[1].command, None);
+    }
+
+    #[test]
+    fn code_actions_group_document_changes_by_path() {
+        let actions = parse_code_actions(&json!([
+            {
+                "title": "Everywhere",
+                "edit": {
+                    "documentChanges": [
+                        {
+                            "textDocument": {"uri": "file:///tmp/a.rs", "version": 1},
+                            "edits": [
+                                {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "newText": "A"}
+                            ]
+                        },
+                        {
+                            "textDocument": {"uri": "file:///tmp/a.rs", "version": 1},
+                            "edits": [
+                                {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 1}}, "newText": "B"}
+                            ]
+                        },
+                        {
+                            "textDocument": {"uri": "file:///tmp/b.rs", "version": 1},
+                            "edits": [
+                                {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "newText": "C"}
+                            ]
+                        }
+                    ]
+                }
+            }
+        ]));
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].edits.len(), 2);
+        let a_edits = &actions[0]
+            .edits
+            .iter()
+            .find(|(p, _)| p.as_path() == Path::new("/tmp/a.rs"))
+            .unwrap()
+            .1;
+        assert_eq!(a_edits.len(), 2);
+        assert_eq!(a_edits[0].new_text, "A");
+        assert_eq!(a_edits[1].new_text, "B");
+        assert!(parse_code_actions(&Value::Null).is_empty());
     }
 }

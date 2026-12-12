@@ -459,6 +459,105 @@ impl TextBuffer {
         String::from_utf8(bytes).expect("text buffer invariant")
     }
 
+    /// Text of `[start, end)`, clamped to the buffer bounds.  Only the
+    /// pieces intersecting the range are copied, so this is
+    /// O(range + pieces spanned), never O(file): it is the read used on
+    /// the typing path (edit validation, inverse capture).
+    ///
+    /// Ranges that start or end inside a multi-byte character are
+    /// returned lossily rather than panicking; callers that need strict
+    /// boundaries validate with the same check `apply` uses first.
+    pub fn text_range(&self, start: u64, end: u64) -> String {
+        let start = start.min(self.byte_len);
+        let end = end.min(self.byte_len);
+        if start >= end {
+            return String::new();
+        }
+        let mut bytes = Vec::with_capacity((end - start) as usize);
+        let mut position = 0u64;
+        for piece in &self.pieces {
+            let piece_end = position + piece.len;
+            let from = start.max(position);
+            let to = end.min(piece_end);
+            if from < to {
+                let source = self.source(piece.source);
+                let from_in_piece = piece.start + (from - position);
+                let slice_start = from_in_piece as usize;
+                bytes.extend_from_slice(&source[slice_start..slice_start + (to - from) as usize]);
+            }
+            position = piece_end;
+            if position >= end {
+                break;
+            }
+        }
+        match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+        }
+    }
+
+    /// Byte at `offset`, looked up piece-locally (no full-text copy).
+    fn byte_at(&self, offset: u64) -> Option<u8> {
+        if offset >= self.byte_len {
+            return None;
+        }
+        let mut position = 0u64;
+        for piece in &self.pieces {
+            let piece_end = position + piece.len;
+            if offset < piece_end {
+                let source = self.source(piece.source);
+                return source
+                    .get((piece.start + (offset - position)) as usize)
+                    .copied();
+            }
+            position = piece_end;
+        }
+        None
+    }
+
+    /// UTF-8 boundary check on the piece table itself: in a valid UTF-8
+    /// buffer an offset is a boundary iff it is 0/len or the byte there
+    /// is not a continuation byte.
+    fn is_char_boundary(&self, offset: u64) -> bool {
+        if offset == 0 || offset == self.byte_len {
+            return true;
+        }
+        match self.byte_at(offset) {
+            Some(byte) => byte & 0xC0 != 0x80,
+            None => false,
+        }
+    }
+
+    /// Splice `starts` (the line starts of the pre-edit text) for one
+    /// edit given in pre-edit coordinates, then for a whole batch by
+    /// processing edits in reverse: applying the last edit first keeps
+    /// every earlier edit's coordinates valid in the intermediate text,
+    /// and each splice shifts the already-updated tail by its delta.
+    ///
+    /// Single-edit rule: starts `<= start` are kept verbatim, starts in
+    /// `(start, end]` belonged to replaced text and are dropped, starts
+    /// `> end` shift by `inserted.len() - (end - start)`.  New starts
+    /// come only from '\n' bytes inside the inserted text.
+    fn splice_line_starts(starts: &mut Vec<u64>, edits: &[(u64, u64, &str)]) {
+        for &(start, end, inserted) in edits.iter().rev() {
+            let delta = inserted.len() as i64 - (end - start) as i64;
+            let keep_up_to = starts.partition_point(|&s| s <= start);
+            let tail_from = starts.partition_point(|&s| s <= end);
+            if delta != 0 {
+                for entry in &mut starts[tail_from..] {
+                    *entry = (*entry as i64 + delta) as u64;
+                }
+            }
+            let new_starts: Vec<u64> = inserted
+                .bytes()
+                .enumerate()
+                .filter(|&(_, byte)| byte == b'\n')
+                .map(|(index, _)| start + index as u64 + 1)
+                .collect();
+            starts.splice(keep_up_to..tail_from, new_starts);
+        }
+    }
+
     fn source(&self, source: Source) -> &[u8] {
         match source {
             Source::Original => self.original.as_slice(),
@@ -476,12 +575,19 @@ impl TextBuffer {
 
     fn line_starts(&mut self) -> &[u64] {
         if self.line_starts.is_none() {
-            let text = self.text();
+            // First build only: stream the piece source bytes directly
+            // (no `String` copy of the whole buffer).
             let mut starts = vec![0u64];
-            for (index, byte) in text.bytes().enumerate() {
-                if byte == b'\n' {
-                    starts.push(index as u64 + 1);
+            let mut position = 0u64;
+            for piece in &self.pieces {
+                let source = self.source(piece.source);
+                let slice = &source[piece.start as usize..(piece.start + piece.len) as usize];
+                for (index, byte) in slice.iter().enumerate() {
+                    if *byte == b'\n' {
+                        starts.push(position + index as u64 + 1);
+                    }
                 }
+                position += piece.len;
             }
             self.line_starts = Some(starts);
         }
@@ -511,8 +617,9 @@ impl TextBuffer {
             });
         }
         edits.sort_by_key(|edit| (edit.start, edit.end));
-        let text = self.text();
-        let bytes = text.as_bytes();
+        // Validate piece-locally: no full-text copy on the typing path.
+        // Error mapping is unchanged from the previous `text()`-based
+        // validation (out-of-bounds/overlap -> OverlappingEdits).
         let mut previous_end = 0u64;
         for edit in &edits {
             if edit.start.0 > edit.end.0
@@ -521,9 +628,7 @@ impl TextBuffer {
             {
                 return Err(BufferError::OverlappingEdits);
             }
-            if !text.is_char_boundary(edit.start.0 as usize)
-                || !text.is_char_boundary(edit.end.0 as usize)
-            {
+            if !self.is_char_boundary(edit.start.0) || !self.is_char_boundary(edit.end.0) {
                 return Err(BufferError::NotCharBoundary);
             }
             previous_end = edit.end.0;
@@ -536,9 +641,8 @@ impl TextBuffer {
             // may have shifted this range.
             let post_start = (edit.start.0 as i64 + delta) as u64;
             let new_len = edit.text.len() as u64;
-            let old_text =
-                String::from_utf8_lossy(&bytes[edit.start.0 as usize..edit.end.0 as usize])
-                    .into_owned();
+            // Only the replaced span is materialised.
+            let old_text = self.text_range(edit.start.0, edit.end.0);
             inverse.push(Edit::replace(
                 ByteOffset(post_start),
                 ByteOffset(post_start + new_len),
@@ -565,7 +669,16 @@ impl TextBuffer {
         self.emit_range(&mut new_pieces, cursor, self.byte_len);
         self.pieces = new_pieces;
         self.byte_len = self.pieces.iter().map(|piece| piece.len).sum();
-        self.line_starts = None;
+        // Maintain the cache incrementally when it exists; when it is
+        // `None` it stays `None` and the next line query builds it once
+        // (streaming over the piece sources, see `line_starts`).
+        if let Some(starts) = &mut self.line_starts {
+            let spans: Vec<(u64, u64, &str)> = edits
+                .iter()
+                .map(|edit| (edit.start.0, edit.end.0, edit.text.as_str()))
+                .collect();
+            Self::splice_line_starts(starts, &spans);
+        }
 
         let transaction = Transaction { edits, inverse };
         // Decide before mutating the group state; `transaction` coordinates
@@ -665,7 +778,17 @@ impl TextBuffer {
         self.emit_range(&mut new_pieces, cursor, self.byte_len);
         self.pieces = new_pieces;
         self.byte_len = self.pieces.iter().map(|piece| piece.len).sum();
-        self.line_starts = None;
+        // Undo/redo restore the index by the same delta splice, using
+        // the inverse/forward edit spans (coordinates in the text being
+        // left), so an exact previous `line_starts` is recovered
+        // without a rescan or a Vec snapshot per transaction.
+        if let Some(starts) = &mut self.line_starts {
+            let spans: Vec<(u64, u64, &str)> = sorted
+                .iter()
+                .map(|edit| (edit.start.0, edit.end.0, edit.text.as_str()))
+                .collect();
+            Self::splice_line_starts(starts, &spans);
+        }
         Ok(())
     }
 

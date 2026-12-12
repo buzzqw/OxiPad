@@ -10,11 +10,21 @@ use std::process::Command;
 
 use oxi_editor::GitMarks;
 
+/// Info blame completa per riga: autore, commit breve, data, oggetto.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BlameInfo {
+    pub author: String,
+    pub sha: String,
+    pub time: i64,
+    pub summary: String,
+}
+
 /// Marcatori e (opzionale) autore per riga di un file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GitSnapshot {
     pub marks: GitMarks,
     pub blame: BTreeMap<u64, String>,
+    pub blame_info: BTreeMap<u64, BlameInfo>,
 }
 
 /// `git diff --unified=0` → righe aggiunte/modificate/cancellate (0-based).
@@ -57,6 +67,34 @@ pub fn parse_diff(diff: &str) -> GitMarks {
     }
     flush(&mut marks, &mut pending_del);
     marks
+}
+
+/// `git blame --line-porcelain` → info completa per riga (0-based).
+pub fn parse_blame_full(output: &str) -> BTreeMap<u64, BlameInfo> {
+    let mut infos = BTreeMap::new();
+    let mut current = BlameInfo::default();
+    let mut line = 0_u64;
+    for raw in output.lines() {
+        if raw.starts_with('\t') {
+            infos.insert(line, current.clone());
+            line += 1;
+        } else if raw.len() > 40
+            && raw.as_bytes()[40] == b' '
+            && raw[..40].bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            current = BlameInfo {
+                sha: raw[..40].to_string(),
+                ..BlameInfo::default()
+            };
+        } else if let Some(value) = raw.strip_prefix("author ") {
+            current.author = value.to_string();
+        } else if let Some(value) = raw.strip_prefix("author-time ") {
+            current.time = value.trim().parse().unwrap_or(0);
+        } else if let Some(value) = raw.strip_prefix("summary ") {
+            current.summary = value.to_string();
+        }
+    }
+    infos
 }
 
 /// `git blame --line-porcelain` → autore per riga (0-based).
@@ -328,13 +366,121 @@ pub fn inspect(path: &Path, with_blame: bool) -> GitSnapshot {
     let mut snapshot = GitSnapshot {
         marks: diff.as_deref().map_or_else(GitMarks::default, parse_diff),
         blame: BTreeMap::new(),
+        blame_info: BTreeMap::new(),
     };
     if with_blame
         && let Some(output) = run_git(directory, &["blame", "--line-porcelain", "--"], path)
     {
         snapshot.blame = parse_blame(&output);
+        snapshot.blame_info = parse_blame_full(&output);
     }
     snapshot
+}
+
+/// Radice del repository contenente `directory` (`rev-parse --show-toplevel`).
+pub fn repo_root(directory: &Path) -> Option<std::path::PathBuf> {
+    let output = Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(directory)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!text.is_empty()).then(|| std::path::PathBuf::from(text))
+}
+
+/// Esegue un comando git nella root; `Ok(stdout)` solo a successo,
+/// altrimenti `Err` con stderr/i codici essenziali per la status bar.
+fn git_ok(root: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|error| format!("git non disponibile: {error}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = stderr.trim();
+    if output.status.success() {
+        Ok(stdout)
+    } else if stderr.is_empty() {
+        Err(format!(
+            "git {} uscito con {}",
+            args.join(" "),
+            output.status
+        ))
+    } else {
+        Err(stderr.lines().next().unwrap_or_default().to_string())
+    }
+}
+
+/// Branch corrente (`branch --show-current`); in HEAD detached, `HEAD:<sha7>`.
+pub fn current_branch(root: &Path) -> Option<String> {
+    let name = git_ok(root, &["branch", "--show-current"]).ok()?;
+    let name = name.trim().to_string();
+    if !name.is_empty() {
+        return Some(name);
+    }
+    let sha = git_ok(root, &["rev-parse", "--short", "HEAD"]).ok()?;
+    let sha = sha.trim().to_string();
+    (!sha.is_empty()).then(|| format!("HEAD:{sha}"))
+}
+
+/// Elenco delle branche locali (`git branch --format=…`), ordinato.
+pub fn local_branches(root: &Path) -> Vec<String> {
+    match git_ok(root, &["branch", "--format=%(refname:short)"]) {
+        Ok(out) => out
+            .lines()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// True se ci sono modifiche staged o nel working tree (non conta gli
+/// untracked: checkout con untracked è sicuro salvo conflitti di percorso).
+pub fn is_dirty(entries: &[RepoEntry]) -> bool {
+    entries
+        .iter()
+        .any(|e| (e.staged != ' ' && !e.is_untracked()) || e.unstaged != ' ')
+}
+
+/// Stage (`git add -- <rel>`) o unstage (`git reset -q -- <rel>`).
+pub fn stage_path(root: &Path, relative: &Path, stage: bool) -> Result<(), String> {
+    let rel = relative.to_string_lossy();
+    if stage {
+        git_ok(root, &["add", "--", &rel])?;
+    } else {
+        git_ok(root, &["reset", "-q", "--", &rel])?;
+    }
+    Ok(())
+}
+
+/// Checkout di una branca esistente, con guardia sull'albero sporco.
+pub fn checkout_branch(root: &Path, branch: &str) -> Result<(), String> {
+    let entries = repo_entries(root).unwrap_or_default();
+    if is_dirty(&entries) {
+        return Err("Albero con modifiche non salvate: niente checkout".to_string());
+    }
+    git_ok(root, &["checkout", branch])?;
+    Ok(())
+}
+
+/// Crea e passa a una nuova branca (`git checkout -b`), stessa guardia.
+pub fn create_branch(root: &Path, name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return Err("Nome branca non valido".to_string());
+    }
+    let entries = repo_entries(root).unwrap_or_default();
+    if is_dirty(&entries) {
+        return Err("Albero con modifiche non salvate: niente nuova branca".to_string());
+    }
+    git_ok(root, &["checkout", "-b", name])?;
+    Ok(())
 }
 
 fn run_git(directory: &Path, args: &[&str], path: &Path) -> Option<String> {
@@ -352,6 +498,7 @@ fn run_git(directory: &Path, args: &[&str], path: &Path) -> Option<String> {
 mod tests {
     use super::*;
     use oxi_editor::GitMarkKind;
+    use std::fs;
 
     #[test]
     fn diff_marks_added_modified_deleted() {
@@ -550,5 +697,64 @@ filename x.txt
         assert!(inspect(&untracked, false).marks.added.contains(&1));
         assert!(inspect(&staged, false).marks.added.contains(&0));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn blame_full_reads_sha_time_summary() {
+        let output = "\
+1111111111111111111111111111111111111111 1 1 1
+author Ada
+author-time 1700000000
+summary prima modifica
+filename x.txt
+\tuno
+";
+        let infos = parse_blame_full(output);
+        let info = infos.get(&0).expect("riga 0");
+        assert_eq!(info.author, "Ada");
+        assert_eq!(info.sha, "1111111111111111111111111111111111111111");
+        assert_eq!(info.time, 1_700_000_000);
+        assert_eq!(info.summary, "prima modifica");
+    }
+
+    #[test]
+    fn stage_unstage_and_branch_checkout() {
+        fn git(dir: &Path, args: &[&str]) -> bool {
+            Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .status()
+                .is_ok_and(|s| s.success())
+        }
+        let dir = std::env::temp_dir().join(format!("oxi-gitview-stage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        if !git(&dir, &["init", "-q"]) {
+            let _ = fs::remove_dir_all(dir);
+            return;
+        }
+        let file = dir.join("a.txt");
+        fs::write(&file, "uno\n").unwrap();
+        assert!(git(&dir, &["add", "a.txt"]));
+        assert!(git(&dir, &["commit", "-qm", "iniziale"]));
+        fs::write(&file, "due\n").unwrap();
+        assert!(is_dirty(&repo_entries(&dir).unwrap()));
+        assert!(checkout_branch(&dir, "trunk").is_err());
+        stage_path(&dir, Path::new("a.txt"), true).unwrap();
+        let entries = repo_entries(&dir).unwrap();
+        assert!(entries.iter().any(|e| e.staged == 'M' && e.unstaged == ' '));
+        stage_path(&dir, Path::new("a.txt"), false).unwrap();
+        let entries = repo_entries(&dir).unwrap();
+        assert!(entries.iter().any(|e| e.staged == ' ' && e.unstaged == 'M'));
+        fs::write(&file, "uno\n").unwrap();
+        create_branch(&dir, "feature-x").unwrap();
+        assert_eq!(current_branch(&dir).as_deref(), Some("feature-x"));
+        assert!(local_branches(&dir).iter().any(|b| b == "feature-x"));
+        checkout_branch(&dir, "feature-x").unwrap();
+        let _ = fs::remove_dir_all(dir);
     }
 }

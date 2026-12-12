@@ -130,12 +130,32 @@ struct Chrome {
 /// Palette dell'editor per il tema attivo (17 temi NotePadPQ più
 /// eventuali importati); senza tema noto ricade su Dark/Light.
 fn theme_palette(settings: &AppSettings) -> Palette {
-    let base = if settings.is_dark() {
-        Palette::default()
+    // Con «segui sistema», un tema salvato di luminosità opposta viene
+    // sostituito dal primo tema incorporato con quella giusta.
+    let want_dark = if settings.follow_system_theme() {
+        themes::system_prefers_dark()
     } else {
-        Palette::light()
+        None
     };
-    match themes::theme_named(&settings.theme_name()) {
+    let def = themes::theme_named(&settings.theme_name())
+        .filter(|def| want_dark.is_none_or(|want| def.dark == want))
+        .or_else(|| {
+            want_dark
+                .and_then(themes::first_theme_with_dark)
+                .and_then(|name| themes::theme_named(&name))
+        });
+    let base = match &def {
+        Some(def) if !def.dark => Palette::light(),
+        Some(_) => Palette::default(),
+        None => {
+            if settings.is_dark() {
+                Palette::default()
+            } else {
+                Palette::light()
+            }
+        }
+    };
+    match def {
         Some(def) => themes::apply_to_palette(&def, &base),
         None => base,
     }
@@ -660,6 +680,12 @@ enum Msg {
     LspCompletionDone(Result<Vec<CompletionItem>, String>),
     LspHoverDone(Result<Option<String>, String>),
     LspDefinitionDone(Result<Vec<oxi_lsp::LspLocation>, String>),
+    /// Apre una location LSP scelta dal popup (definizione/riferimenti).
+    OpenLocation(PathBuf, u64, u64),
+    LspCodeActionsDone(Result<Vec<oxi_lsp::LspCodeAction>, String>),
+    LspApplyCodeAction(usize),
+    WorkspaceSymbolsDone(Vec<oxi_lsp::LspSymbol>),
+    GotoLspDebounce(u64),
     LspReferencesDone(Result<Vec<oxi_lsp::LspLocation>, String>),
     LspRenameDone(Result<Vec<(PathBuf, Vec<oxi_lsp::TextEdit>)>, String>),
     LspFormatDone(Result<Vec<oxi_lsp::TextEdit>, String>),
@@ -697,6 +723,15 @@ enum Msg {
     SpellReplace(usize, usize, String),
     /// Seleziona il range (suggerimenti LanguageTool dal menu contestuale).
     SpellSelect(usize, usize),
+    /// Salto a una voce dell'outline (breadcrumb / outline).
+    OutlineJumpTo(usize),
+    ToastAction,
+    ToastDismiss,
+    WelcomeAct(Action),
+    WelcomeRecent(PathBuf),
+    WelcomeClose,
+    /// Doppio-click su splitter: ripristina la dimensione del pannello.
+    ResetPanelSize(ResizeKind),
     SpellAddWord(String),
     SpellIgnoreWord(String),
     /// Salto semantico LaTeX alla definizione di label/citazione al cursore.
@@ -724,6 +759,14 @@ enum Msg {
     ProjectAddPicked(Option<PathBuf>),
     IncludeInsert(String, PathBuf),
     IncludeRefresh,
+    GitRefresh,
+    GitSnapshotDone(Option<(PathBuf, Vec<gitview::RepoEntry>, Option<String>)>),
+    GitStage(PathBuf, bool),
+    GitOpDone(Result<(), String>),
+    GitBranchMenu,
+    GitBranchesDone(Vec<String>),
+    GitCheckout(String),
+    GitNewBranchPrompt,
     #[allow(dead_code)]
     TerminalRun,
     TerminalRestart,
@@ -762,6 +805,8 @@ enum Msg {
     SyncTexBackwardDone(TabId, Result<PdfToTex, String>),
     SearchInput(String),
     SearchDebounce(u64),
+    SearchToggleRegex,
+    SearchToggleWholeWord,
     /// Sostituisce la query con il testo di sostituzione in una riga di
     /// un risultato di ricerca progetto (menu contestuale).
     SearchReplaceHit(PathBuf, u64),
@@ -989,6 +1034,8 @@ enum PromptKind {
     FileRename,
     /// Smart-paste LaTeX: nome del file immagine da incollare.
     PasteImageName,
+    /// Nuova branca Git dal menu della scheda Git.
+    GitNewBranch,
 }
 
 /// Elenco di scelte di uno strumento (es. conversioni di testo).
@@ -1155,6 +1202,7 @@ enum PluginResult {
 #[derive(Debug, Clone, Copy)]
 enum SettingKind {
     Theme,
+    FollowSystemTheme,
     LineNumbers,
     Toolbar,
     Statusbar,
@@ -1347,6 +1395,11 @@ struct State {
     search_query: String,
     /// Generazione del debounce per la ricerca automatica alla digitazione.
     search_generation: u64,
+    /// Modalità regex della ricerca progetto (default: testo letterale).
+    search_regex: bool,
+    search_whole_word: bool,
+    /// Cronologia delle query di ricerca progetto (più recenti prima).
+    search_history: Vec<String>,
     search_filter: String,
     search_exclude: String,
     search_case: bool,
@@ -1418,6 +1471,21 @@ struct State {
     file_op_target: Option<PathBuf>,
     /// Immagine dagli appunti in attesa del nome file (smart-paste LaTeX).
     pending_clipboard_image: Option<(u32, u32, Vec<u8>)>,
+    /// Azioni rapide LSP dell'ultimo controllo (popup di scelta).
+    lsp_code_actions: Vec<oxi_lsp::LspCodeAction>,
+    /// Simboli workspace LSP fusi nel «Vai a…» per la query corrente.
+    goto_lsp_symbols: Vec<GotoTarget>,
+    goto_lsp_generation: u64,
+    /// mtime di `settings.toml` all'ultimo caricamento (reload a mano).
+    settings_mtime: Option<std::time::SystemTime>,
+    /// Istantanea della scheda Git: `(root, voci, branca corrente)`.
+    git_tab_snapshot: Option<(PathBuf, Vec<gitview::RepoEntry>, Option<String>)>,
+    /// Zoom del pannello laterale/inferiore a tutto campo.
+    panel_zoom: bool,
+    /// Toast corrente: `(testo, mostrato il, azione)`.
+    toast: Option<(String, Instant, Option<Box<Msg>>)>,
+    /// Pagina di benvenuto al primissimo avvio (prima di ogni scheda).
+    welcome: bool,
     /// Diagnostiche ortografiche dell'ultima scansione (throttled).
     spell_diags: Vec<oxi_editor::Diagnostic>,
     spell_last_run: Option<Instant>,
@@ -2218,6 +2286,11 @@ fn p2_bench_editor() -> Editor {
 
 impl State {
     fn new() -> (Self, Task<Msg>) {
+        // Primo avvio vero: nessun file impostazioni, nessun legacy 2.x
+        // importabile, nessuna sessione salvata → pagina di benvenuto.
+        let first_run = !paths::settings_path().is_file()
+            && paths::legacy_settings_path().is_none_or(|p| !p.is_file())
+            && !paths::session_path().is_file();
         let settings = AppSettings::load();
         let workspace = if settings.restore_session() {
             Workspace::load_or_default(paths::session_path()).ok()
@@ -2225,7 +2298,11 @@ impl State {
             None
         };
         let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-        Self::create(settings, workspace, paths, true)
+        let (mut state, task) = Self::create(settings, workspace, paths, true);
+        if first_run && std::env::args_os().len() <= 1 {
+            state.welcome = true;
+        }
+        (state, task)
     }
 
     /// Stato iniziale da impostazioni, sessione e file passati; separato da
@@ -2349,6 +2426,9 @@ impl State {
             pdf_views: HashMap::new(),
             search_query: String::new(),
             search_generation: 0,
+            search_regex: false,
+            search_whole_word: false,
+            search_history: Vec::new(),
             search_filter: "*.py;*.txt;*.md;*.tex".to_string(),
             search_exclude: String::new(),
             search_case: false,
@@ -2393,6 +2473,14 @@ impl State {
             popup_menu: None,
             file_op_target: None,
             pending_clipboard_image: None,
+            lsp_code_actions: Vec::new(),
+            goto_lsp_symbols: Vec::new(),
+            goto_lsp_generation: 0,
+            settings_mtime: None,
+            git_tab_snapshot: None,
+            panel_zoom: false,
+            toast: None,
+            welcome: false,
             spell_diags: Vec::new(),
             spell_last_run: None,
             pending_update: None,
@@ -3726,6 +3814,56 @@ impl State {
         } else {
             self.spell_diags.clear();
         }
+        // Diagnostiche build/LSP del file attivo come squiggle: ancorate
+        // per (riga, colonna) e ricalcolate sul testo corrente a ogni
+        // update, quindi non derivano dopo le modifiche.
+        if let Some(editor) = self.documents.get(&tab) {
+            let text = editor.text().to_string();
+            for diag in &self.build_diagnostics {
+                let (Some(line), Some(file)) = (diag.line, &diag.file) else {
+                    continue;
+                };
+                if !same_file(&Some(PathBuf::from(file))) {
+                    continue;
+                }
+                let column = diag.column.unwrap_or(1);
+                let start = editor
+                    .offset_for(
+                        (line.saturating_sub(1)) as u64,
+                        column.saturating_sub(1) as u64,
+                    )
+                    .0 as usize;
+                if start > text.len() {
+                    continue;
+                }
+                let mut end = start;
+                for ch in text[start..].chars() {
+                    if ch.is_alphanumeric() || ch == '_' {
+                        end += ch.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                if end == start {
+                    end = (start + 1).min(text.len());
+                }
+                let kind = if diag.severity.eq_ignore_ascii_case("error") {
+                    oxi_editor::DiagKind::Error
+                } else if diag.severity.eq_ignore_ascii_case("warning") {
+                    oxi_editor::DiagKind::Warning
+                } else {
+                    oxi_editor::DiagKind::Info
+                };
+                let candidate = oxi_editor::Diagnostic {
+                    start: start as u64,
+                    end: end as u64,
+                    kind,
+                };
+                if !diags.contains(&candidate) {
+                    diags.push(candidate);
+                }
+            }
+        }
         if let Some(editor) = self.documents.get_mut(&tab) {
             editor.set_diagnostics(diags);
         }
@@ -4698,6 +4836,26 @@ impl State {
         }
     }
 
+    /// Ricarica `settings.toml` se è cambiato su disco dall'ultimo
+    /// caricamento (es. modificato dall'editor): prima chiamata = baseline.
+    fn maybe_reload_settings(&mut self) {
+        let path = self.settings.path().to_path_buf();
+        let mtime = fs::metadata(&path).and_then(|meta| meta.modified()).ok();
+        match self.settings_mtime {
+            None => {
+                self.settings_mtime = mtime;
+            }
+            Some(previous) if Some(previous) != mtime => {
+                self.settings_mtime = mtime;
+                let mut fresh = AppSettings::load_from(path, paths::legacy_settings_path());
+                std::mem::swap(&mut fresh, &mut self.settings);
+                self.apply_settings();
+                self.status = "Impostazioni ricaricate dal file".to_string();
+            }
+            _ => {}
+        }
+    }
+
     fn save_active(&mut self) {
         if let Some(tab) = self.active() {
             self.save_tab(tab);
@@ -4790,6 +4948,8 @@ impl State {
             lang_toolbar: self.settings.lang_toolbar(),
             statusbar: self.settings.statusbar(),
             line_numbers: self.settings.show_line_numbers(),
+            breadcrumbs: self.settings.breadcrumbs_enabled(),
+            panel_zoom: self.panel_zoom,
             fold_margin: self.settings.show_fold_margin(),
             word_wrap: self.settings.word_wrap(),
             minimap: self.settings.show_minimap(),
@@ -5845,7 +6005,35 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 import_bibtex(state, &path);
             }
         }
+        Msg::ToastAction => {
+            let action = state.toast.take().and_then(|(_, _, action)| action);
+            if let Some(action) = action {
+                return update(state, *action);
+            }
+        }
+        Msg::ToastDismiss => {
+            state.toast = None;
+        }
+        Msg::WelcomeAct(action) => {
+            state.welcome = false;
+            return update(state, Msg::Activate(action));
+        }
+        Msg::WelcomeRecent(path) => {
+            state.welcome = false;
+            return update(state, Msg::Activate(Action::OpenRecent(path)));
+        }
+        Msg::WelcomeClose => {
+            state.welcome = false;
+            state.set_editor_keyboard(true);
+        }
         Msg::Tick => {
+            if state
+                .toast
+                .as_ref()
+                .is_some_and(|(_, shown, _)| shown.elapsed() > Duration::from_secs(6))
+            {
+                state.toast = None;
+            }
             state.clock = usage::clock_text(chrono::Local::now());
             let (text, sample) = usage::sample(state.cpu_sample);
             state.usage = text;
@@ -5919,6 +6107,17 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::GotoAnythingInput(value) => {
             state.goto_anything_query = value;
             state.goto_anything_selection = 0;
+            state.goto_lsp_symbols.clear();
+            // Simboli workspace LSP (one-shot, debounce) fusi nei risultati.
+            if state.goto_anything_query.trim().len() >= 3
+                && tokio::runtime::Handle::try_current().is_ok()
+            {
+                state.goto_lsp_generation += 1;
+                let generation = state.goto_lsp_generation;
+                return Task::perform(tokio::time::sleep(Duration::from_millis(400)), move |()| {
+                    Msg::GotoLspDebounce(generation)
+                });
+            }
         }
         Msg::GotoAnythingSubmit => {
             if !state.goto_anything_open {
@@ -6139,6 +6338,17 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                             state.status = format!("Immagine non salvata: {error}");
                         }
                     }
+                }
+                PromptKind::GitNewBranch => {
+                    let name = prompt.value.trim().to_string();
+                    let Some((root, _, _)) = state.git_tab_snapshot.clone() else {
+                        state.status = "Nessun repository Git".to_string();
+                        return Task::none();
+                    };
+                    return Task::perform(
+                        async move { gitview::create_branch(&root, &name) },
+                        Msg::GitOpDone,
+                    );
                 }
                 PromptKind::FileNewFile | PromptKind::FileNewFolder | PromptKind::FileRename => {
                     let name = prompt.value.trim().to_string();
@@ -6692,6 +6902,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::InfoClose => state.info = None,
         Msg::CloseMenus => state.close_menus(),
         Msg::Tab(id) => {
+            state.maybe_reload_settings();
             state.load_deferred_tab(id);
             state.model.apply(Command::ActivateTab(id));
             state.close_menus();
@@ -8196,6 +8407,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::LanguageToolEnabled => {
                     state.settings.toggle_languagetool_enabled();
                 }
+                SettingKind::FollowSystemTheme => {
+                    state.settings.toggle_follow_system_theme();
+                }
                 SettingKind::LanguageToolAutoStart => {
                     state.settings.toggle_languagetool_auto_start();
                 }
@@ -8291,6 +8505,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     "Controllo grammaticale (LanguageTool)",
                     state.settings.languagetool_enabled(),
                 ),
+                SettingKind::FollowSystemTheme => on_off(
+                    "Segui tema di sistema",
+                    state.settings.follow_system_theme(),
+                ),
                 SettingKind::LanguageToolAutoStart => on_off(
                     "Avvio automatico LanguageTool",
                     state.settings.languagetool_auto_start(),
@@ -8376,7 +8594,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::LeftTab(index) => {
-            state.panels.left_tab = index.min(4);
+            state.panels.left_tab = index.min(6);
             state.panels.left_open = true;
             state.set_editor_keyboard(true);
             if state.panels.left_tab == 1 {
@@ -8384,6 +8602,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             } else if state.panels.left_tab == 0 {
                 state.refresh_file_browser();
                 state.refresh_project_includes();
+            } else if state.panels.left_tab == 6 {
+                return update(state, Msg::GitRefresh);
             }
         }
         Msg::BottomTab(index) => {
@@ -8460,6 +8680,36 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.refresh_outline();
             state.status = "Struttura aggiornata".to_string();
         }
+        Msg::OutlineJumpTo(index) => {
+            state.popup_menu = None;
+            if let Some(item) = state
+                .active()
+                .and_then(|tab| state.outline_cache.get(&tab))
+                .and_then(|cache| cache.items.get(index))
+                .cloned()
+            {
+                let same_file = active_path(state).is_some_and(|path| path == item.file);
+                if same_file || item.file.as_os_str().is_empty() {
+                    if let Some(editor) = state.active_editor_mut() {
+                        let at = editor.offset_for(item.line, 0);
+                        editor.set_selection(Selection::caret(at));
+                        editor.ensure_cursor_visible();
+                    }
+                } else {
+                    state.open_path_at(item.file.clone(), item.line + 1, 1);
+                }
+                state.set_editor_keyboard(true);
+            }
+        }
+        Msg::ResetPanelSize(kind) => match kind {
+            ResizeKind::Left => state.panels.left_width = 240,
+            ResizeKind::Bottom => state.panels.bottom_height = 180,
+            ResizeKind::Right | ResizeKind::PreviewLeft => state.panels.right_width = 480,
+            ResizeKind::PreviewBottom => {
+                state.settings.set_preview_height_in_memory(280);
+            }
+            ResizeKind::Split => state.panels.split_ratio = 50,
+        },
         Msg::FileBrowserNewFile(dir) => {
             state.popup_menu = None;
             state.file_op_target = Some(dir);
@@ -8561,6 +8811,95 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.refresh_project_includes();
             state.status = "Elenco degli inclusi aggiornato".to_string();
         }
+        Msg::GitRefresh => {
+            let dir = state.file_browser_root.clone();
+            return Task::perform(
+                async move {
+                    let root = gitview::repo_root(&dir)?;
+                    let entries = gitview::repo_entries(&root)?;
+                    let branch = gitview::current_branch(&root);
+                    Some((root, entries, branch))
+                },
+                Msg::GitSnapshotDone,
+            );
+        }
+        Msg::GitSnapshotDone(snapshot) => {
+            state.git_tab_snapshot = snapshot;
+        }
+        Msg::GitStage(relative, stage) => {
+            let Some((root, _, _)) = state.git_tab_snapshot.clone() else {
+                return Task::none();
+            };
+            return Task::perform(
+                async move { gitview::stage_path(&root, &relative, stage) },
+                Msg::GitOpDone,
+            );
+        }
+        Msg::GitCheckout(branch) => {
+            state.popup_menu = None;
+            state.set_editor_keyboard(true);
+            let Some((root, _, _)) = state.git_tab_snapshot.clone() else {
+                return Task::none();
+            };
+            return Task::perform(
+                async move { gitview::checkout_branch(&root, &branch) },
+                Msg::GitOpDone,
+            );
+        }
+        Msg::GitBranchMenu => {
+            let Some((root, _, _)) = state.git_tab_snapshot.clone() else {
+                state.status = "Nessun repository Git per questa cartella".to_string();
+                return Task::none();
+            };
+            return Task::perform(
+                async move { gitview::local_branches(&root) },
+                Msg::GitBranchesDone,
+            );
+        }
+        Msg::GitBranchesDone(branches) => {
+            let current = state
+                .git_tab_snapshot
+                .as_ref()
+                .and_then(|(_, _, branch)| branch.clone())
+                .unwrap_or_default();
+            let mut items: Vec<PopupItem> = branches
+                .iter()
+                .map(|name| {
+                    let mark = if *name == current { "✓ " } else { "" };
+                    PopupItem::Item(format!("{mark}{name}"), Msg::GitCheckout(name.clone()))
+                })
+                .collect();
+            items.push(PopupItem::Sep);
+            items.push(PopupItem::Item(
+                "Nuova branca…".to_string(),
+                Msg::GitNewBranchPrompt,
+            ));
+            state.popup_menu = Some(PopupMenu {
+                x: state.pointer_pos.0,
+                y: state.pointer_pos.1,
+                items,
+            });
+            state.set_editor_keyboard(false);
+        }
+        Msg::GitNewBranchPrompt => {
+            state.popup_menu = None;
+            state.prompt = Some(Prompt {
+                title: "Nuova branca Git".to_string(),
+                hint: "Nome della branca (checkout -b)".to_string(),
+                value: String::new(),
+                kind: PromptKind::GitNewBranch,
+            });
+            state.set_editor_keyboard(false);
+            return operation::focus(PROMPT_INPUT);
+        }
+        Msg::GitOpDone(result) => match result {
+            Ok(()) => {
+                state.status = "Operazione Git completata".to_string();
+                show_toast(state, "Git: operazione completata".to_string(), None);
+                return update(state, Msg::GitRefresh);
+            }
+            Err(error) => state.status = format!("Git: {error}"),
+        },
         Msg::IncludeInsert(kind, target) => {
             state.popup_menu = None;
             state.set_editor_keyboard(true);
@@ -9264,8 +9603,27 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return Task::none();
             }
             let case_sensitive = state.search_case;
+            let pattern =
+                build_search_pattern(&needle, state.search_regex, state.search_whole_word);
+            let compiled = oxi_regex::python_compat::CompiledRegex::new(
+                &pattern,
+                oxi_regex::python_compat::Flags {
+                    case_insensitive: !case_sensitive,
+                    multiline: false,
+                    dot_all: false,
+                },
+            )
+            .ok();
             let find = |haystack: &str| -> Option<(usize, usize)> {
-                if case_sensitive {
+                if let Some(re) = &compiled {
+                    let mut found = None;
+                    let _ = re.find_iter(haystack, |start, end| {
+                        if found.is_none() {
+                            found = Some((start, end));
+                        }
+                    });
+                    found
+                } else if case_sensitive {
                     haystack.find(&needle).map(|at| (at, at + needle.len()))
                 } else {
                     let lower_h = haystack.to_lowercase();
@@ -9333,6 +9691,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::SearchFilterInput(value) => state.search_filter = value,
         Msg::SearchExcludeInput(value) => state.search_exclude = value,
         Msg::SearchToggleCase => state.search_case = !state.search_case,
+        Msg::SearchToggleRegex => state.search_regex = !state.search_regex,
+        Msg::SearchToggleWholeWord => state.search_whole_word = !state.search_whole_word,
         Msg::CycleHighlight => cycle_highlight(state),
         Msg::SearchRun => return start_search(state),
         Msg::SearchDone(result) => {
@@ -9488,10 +9848,17 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         lsp
                     };
                     state.status = format!("LSP: {count} diagnostiche");
+                    if count > 0 {
+                        show_toast(
+                            state,
+                            format!("LSP: {count} diagnostiche"),
+                            Some(Msg::BottomTab(0)),
+                        );
+                    }
                 }
                 Err(error) => {
                     state.build_diagnostics.clear();
-                    state.status = format!("LSP: {error}");
+                    state.status = format!("LSP: {}", lsp_error_hint(&error));
                 }
             }
         }
@@ -9524,7 +9891,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.completion_open = true;
                 }
                 Ok(_) => state.status = "LSP: nessun completamento".to_string(),
-                Err(error) => state.status = format!("LSP completion: {error}"),
+                Err(error) => state.status = format!("LSP completion: {}", lsp_error_hint(&error)),
             }
         }
         Msg::LspHoverDone(result) => {
@@ -9537,61 +9904,175 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.status = "LSP: hover nel pannello Plugins".to_string();
                 }
                 Ok(None) => state.status = "LSP: nessun hover".to_string(),
-                Err(error) => state.status = format!("LSP hover: {error}"),
+                Err(error) => state.status = format!("LSP hover: {}", lsp_error_hint(&error)),
+            }
+        }
+        Msg::LspCodeActionsDone(result) => {
+            state.lsp_running = false;
+            match result {
+                Ok(actions) if !actions.is_empty() => {
+                    state.popup_menu = Some(PopupMenu {
+                        x: state.pointer_pos.0,
+                        y: state.pointer_pos.1,
+                        items: actions
+                            .iter()
+                            .enumerate()
+                            .map(|(i, action)| {
+                                PopupItem::Item(action.title.clone(), Msg::LspApplyCodeAction(i))
+                            })
+                            .collect(),
+                    });
+                    state.lsp_code_actions = actions;
+                    state.set_editor_keyboard(false);
+                    state.status = "LSP: scegli un'azione rapida".to_string();
+                }
+                Ok(_) => state.status = "LSP: nessuna azione rapida qui".to_string(),
+                Err(error) => {
+                    state.status = format!("LSP azioni rapide: {}", lsp_error_hint(&error))
+                }
+            }
+        }
+        Msg::LspApplyCodeAction(index) => {
+            state.popup_menu = None;
+            state.set_editor_keyboard(true);
+            let Some(action) = state.lsp_code_actions.get(index).cloned() else {
+                return Task::none();
+            };
+            state.lsp_code_actions.clear();
+            if action.edits.is_empty() {
+                let what = action
+                    .command
+                    .as_ref()
+                    .map_or_else(|| "sconosciuto".to_string(), |(id, _)| id.clone());
+                state.status = format!("Comando LSP «{what}» non eseguibile dal client one-shot");
+                return Task::none();
+            }
+            let mut changed = 0usize;
+            for (path, edits) in &action.edits {
+                if apply_lsp_edits(state, path, edits) {
+                    changed += 1;
+                }
+            }
+            state.status = format!("Azione «{}» applicata a {changed} file", action.title);
+        }
+        Msg::WorkspaceSymbolsDone(symbols) => {
+            state.lsp_running = false;
+            state.goto_lsp_symbols = symbols
+                .into_iter()
+                .map(|symbol| {
+                    GotoTarget::symbol(
+                        format!("{} ({})", symbol.name, symbol.kind),
+                        Some(symbol.path),
+                        symbol.line,
+                    )
+                })
+                .collect();
+        }
+        Msg::GotoLspDebounce(generation) => {
+            if generation == state.goto_lsp_generation
+                && let Some((server, path, text, _, _)) = lsp_context(state)
+            {
+                let query = state.goto_anything_query.trim().to_string();
+                if query.len() >= 3 {
+                    state.lsp_running = true;
+                    return Task::perform(
+                        async move {
+                            oxi_lsp::workspace_symbols(
+                                &server,
+                                &path,
+                                &text,
+                                &query,
+                                Duration::from_secs(6),
+                            )
+                            .unwrap_or_default()
+                        },
+                        Msg::WorkspaceSymbolsDone,
+                    );
+                }
+            }
+        }
+        Msg::OpenLocation(path, line, column) => {
+            state.popup_menu = None;
+            state.set_editor_keyboard(true);
+            if state.open_path_at(path.clone(), line, column) {
+                state.status = format!("Aperto {}", path.display());
             }
         }
         Msg::LspDefinitionDone(result) => {
             state.lsp_running = false;
             match result {
-                Ok(locations) if !locations.is_empty() => {
-                    let first = locations[0].clone();
-                    let body = locations
-                        .iter()
-                        .map(|location| {
-                            format!(
-                                "{}:{}:{}",
-                                location.file.display(),
-                                location.line,
-                                location.column
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    state.info = Some((
-                        format!("LSP: definizione ({} risultati)", locations.len()),
-                        body,
-                    ));
+                Ok(locations) if locations.len() == 1 => {
+                    let first = locations.into_iter().next().expect("len 1");
                     state.open_path_at(first.file, first.line, first.column);
                     state.status = "LSP: definizione trovata".to_string();
                 }
+                Ok(locations) if !locations.is_empty() => {
+                    state.popup_menu = Some(PopupMenu {
+                        x: state.pointer_pos.0,
+                        y: state.pointer_pos.1,
+                        items: locations
+                            .iter()
+                            .map(|location| {
+                                PopupItem::Item(
+                                    format!(
+                                        "{}:{}:{}",
+                                        location.file.display(),
+                                        location.line,
+                                        location.column
+                                    ),
+                                    Msg::OpenLocation(
+                                        location.file.clone(),
+                                        location.line,
+                                        location.column,
+                                    ),
+                                )
+                            })
+                            .collect(),
+                    });
+                    state.set_editor_keyboard(false);
+                    state.status =
+                        format!("LSP: {} definizioni, scegli quella giusta", locations.len());
+                }
                 Ok(_) => state.status = "LSP: nessuna definizione".to_string(),
-                Err(error) => state.status = format!("LSP definizione: {error}"),
+                Err(error) => state.status = format!("LSP definizione: {}", lsp_error_hint(&error)),
             }
         }
         Msg::LspReferencesDone(result) => {
             state.lsp_running = false;
             match result {
+                Ok(locations) if locations.len() == 1 => {
+                    let first = locations.into_iter().next().expect("len 1");
+                    state.open_path_at(first.file, first.line, first.column);
+                    state.status = "LSP: 1 riferimento".to_string();
+                }
                 Ok(locations) if !locations.is_empty() => {
-                    let body = locations
-                        .iter()
-                        .map(|location| {
-                            format!(
-                                "{}:{}:{}",
-                                location.file.display(),
-                                location.line,
-                                location.column
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    state.info = Some((
-                        format!("LSP: riferimenti ({} risultati)", locations.len()),
-                        body,
-                    ));
+                    state.popup_menu = Some(PopupMenu {
+                        x: state.pointer_pos.0,
+                        y: state.pointer_pos.1,
+                        items: locations
+                            .iter()
+                            .map(|location| {
+                                PopupItem::Item(
+                                    format!(
+                                        "{}:{}:{}",
+                                        location.file.display(),
+                                        location.line,
+                                        location.column
+                                    ),
+                                    Msg::OpenLocation(
+                                        location.file.clone(),
+                                        location.line,
+                                        location.column,
+                                    ),
+                                )
+                            })
+                            .collect(),
+                    });
+                    state.set_editor_keyboard(false);
                     state.status = format!("LSP: {} riferimenti", locations.len());
                 }
                 Ok(_) => state.status = "LSP: nessun riferimento".to_string(),
-                Err(error) => state.status = format!("LSP riferimenti: {error}"),
+                Err(error) => state.status = format!("LSP riferimenti: {}", lsp_error_hint(&error)),
             }
         }
         Msg::LspRenameDone(result) => {
@@ -9607,7 +10088,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.status = format!("LSP: rinominato in {changed} file");
                 }
                 Ok(_) => state.status = "LSP: nessuna modifica da rinomina".to_string(),
-                Err(error) => state.status = format!("LSP rinomina: {error}"),
+                Err(error) => state.status = format!("LSP rinomina: {}", lsp_error_hint(&error)),
             }
         }
         Msg::LspFormatDone(result) => {
@@ -9626,7 +10107,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     }
                 }
                 Ok(_) => state.status = "LSP: nessuna modifica di formattazione".to_string(),
-                Err(error) => state.status = format!("LSP formattazione: {error}"),
+                Err(error) => {
+                    state.status = format!("LSP formattazione: {}", lsp_error_hint(&error))
+                }
             }
         }
         Msg::BuildEditDebounce(generation) => {
@@ -9690,8 +10173,23 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             UpdateEvent::Done(Ok(path)) => match apply_update(&path) {
                 Ok(note) => {
-                    state.status =
-                        format!("Aggiornamento installato{note}: riavvia OxiPad per usarlo");
+                    // Installa e riavvia (come Zed): salva la sessione,
+                    // lancia il nuovo binario, esci.
+                    state.save_workspace();
+                    match std::env::current_exe().map(|exe| std::process::Command::new(exe).spawn())
+                    {
+                        Ok(Ok(_)) => return iced::exit(),
+                        Ok(Err(error)) => {
+                            state.status = format!(
+                                "Aggiornamento installato{note}, avvio fallito ({error}): riavvia a mano"
+                            );
+                        }
+                        Err(error) => {
+                            state.status = format!(
+                                "Aggiornamento installato{note}, avvio fallito ({error}): riavvia a mano"
+                            );
+                        }
+                    }
                 }
                 Err(error) => state.status = format!("Aggiornamento non applicato: {error}"),
             },
@@ -10389,11 +10887,41 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// Pattern per il motore di ricerca progetto: letterale (escape regex)
+/// salvo modalita regex esplicita; parola intera avvolge in `\b(?:…)\b`.
+fn build_search_pattern(query: &str, regex: bool, whole_word: bool) -> String {
+    let base = if regex {
+        query.to_string()
+    } else {
+        let mut escaped = String::with_capacity(query.len());
+        for c in query.chars() {
+            if matches!(
+                c,
+                '.' | '^' | '$' | '*' | '+' | '?' | '{' | '}' | '[' | ']' | '\\' | '|' | '(' | ')'
+            ) {
+                escaped.push('\\');
+            }
+            escaped.push(c);
+        }
+        escaped
+    };
+    if whole_word {
+        format!(r"\b(?:{base})\b")
+    } else {
+        base
+    }
+}
+
 fn start_search(state: &mut State) -> Task<Msg> {
     let query = state.search_query.trim().to_string();
     if query.is_empty() || state.search_running {
         return Task::none();
     }
+    if !state.search_history.contains(&query) {
+        state.search_history.insert(0, query.clone());
+        state.search_history.truncate(20);
+    }
+    let pattern = build_search_pattern(&query, state.search_regex, state.search_whole_word);
     state.search_running = true;
     state.search_note = "Ricerca in corso...".to_string();
     state.panels.left_open = true;
@@ -10421,7 +10949,7 @@ fn start_search(state: &mut State) -> Task<Msg> {
                     continue;
                 };
                 let outcome =
-                    search_text(&text, &query, case, 20).map_err(|error| error.to_string())?;
+                    search_text(&text, &pattern, case, 20).map_err(|error| error.to_string())?;
                 for hit in outcome.hits {
                     hits.push(SearchHit {
                         path: path.clone(),
@@ -10808,6 +11336,45 @@ fn start_lsp_hover(state: &mut State) -> Task<Msg> {
                 .map_err(|error| error.to_string())
         },
         Msg::LspHoverDone,
+    )
+}
+
+/// Posizione LSP (riga 0-based, colonna in unità UTF-16) per un offset byte.
+fn lsp_pos_of(text: &str, byte: usize) -> (u64, u64) {
+    let upto = &text[..byte.min(text.len())];
+    let line = upto.matches('\n').count() as u64;
+    let start = upto.rfind('\n').map_or(0, |i| i + 1);
+    (line, upto[start..].encode_utf16().count() as u64)
+}
+
+fn start_lsp_code_actions(state: &mut State) -> Task<Msg> {
+    let Some((server, path, text, _, _)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    let Some(editor) = state.active_editor() else {
+        return Task::none();
+    };
+    let selection = editor.selection();
+    let (start_line, start_column) = lsp_pos_of(&text, selection.anchor.0 as usize);
+    let (end_line, end_column) = lsp_pos_of(&text, selection.head.0 as usize);
+    state.lsp_running = true;
+    state.status = format!("LSP: azioni rapide con {}", server.program);
+    Task::perform(
+        async move {
+            oxi_lsp::code_actions(
+                &server,
+                &path,
+                &text,
+                start_line,
+                start_column,
+                end_line,
+                end_column,
+                Duration::from_secs(6),
+            )
+            .map_err(|error| error.to_string())
+        },
+        Msg::LspCodeActionsDone,
     )
 }
 
@@ -11320,6 +11887,18 @@ fn spell_task(state: &mut State) -> Task<Msg> {
     )
 }
 
+/// Suggerimento installazione quando il server LSP non si avvia.
+fn lsp_error_hint(error: &str) -> String {
+    if error.contains("No such file") || error.contains("os error 2") {
+        format!(
+            "{error} — installa il server LSP per questo linguaggio \
+             o imposta la variabile OXIPAD_LSP_COMMAND"
+        )
+    } else {
+        error.to_string()
+    }
+}
+
 fn start_lsp(state: &mut State) -> Task<Msg> {
     if state.lsp_running {
         state.status = "LSP già in corso".to_string();
@@ -11394,6 +11973,17 @@ fn append_build_output(state: &mut State, chunk: &str) {
 /// Chiusura di una build (streaming o classica): diagnostiche,
 /// verdetto in statusbar e anteprima se il pannello è aperto.
 /// Con `streamed` l'output è già stato mostrato in tempo reale.
+/// Mostra un toast non modale; stesso testo = solo reset del timer (dedup).
+fn show_toast(state: &mut State, text: String, action: Option<Msg>) {
+    if matches!(&state.toast, Some((current, _, _)) if *current == text) {
+        if let Some((_, shown, _)) = &mut state.toast {
+            *shown = Instant::now();
+        }
+        return;
+    }
+    state.toast = Some((text, Instant::now(), action.map(Box::new)));
+}
+
 fn finish_build(
     state: &mut State,
     result: Result<ProcessOutput, String>,
@@ -11436,6 +12026,7 @@ fn finish_build(
                 format!("uscita {:?}", output.status)
             };
             state.status = format!("Build {verdict} in {:.1} s", output.duration.as_secs_f64());
+            show_toast(state, format!("Build {verdict}"), Some(Msg::BottomTab(0)));
         }
         Err(error) => {
             append_build_output(state, &format!("{error}\n"));
@@ -12334,7 +12925,12 @@ fn view(state: &State) -> Element<'_, Msg> {
 }
 
 /// Splitter verticale (9 px) con cursore di resize e tooltip.
-fn vertical_splitter<'a>(message: Msg, tooltip_text: String, c: Chrome) -> Element<'a, Msg> {
+fn vertical_splitter<'a>(
+    message: Msg,
+    reset: Msg,
+    tooltip_text: String,
+    c: Chrome,
+) -> Element<'a, Msg> {
     // Scanalatura sottile stile Qt (area di presa 9 px, linea 2 px).
     let groove =
         container(Space::new().width(Length::Fixed(2.0)).height(Length::Fill)).style(move |_| {
@@ -12353,6 +12949,7 @@ fn vertical_splitter<'a>(message: Msg, tooltip_text: String, c: Chrome) -> Eleme
         .align_y(iced::Alignment::Center),
     )
     .on_press(message)
+    .on_double_click(reset)
     .interaction(iced::mouse::Interaction::ResizingHorizontally)
     .into();
     iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
@@ -12365,7 +12962,12 @@ fn vertical_splitter<'a>(message: Msg, tooltip_text: String, c: Chrome) -> Eleme
 }
 
 /// Splitter orizzontale (9 px) con cursore di resize e tooltip.
-fn horizontal_splitter<'a>(message: Msg, tooltip_text: String, c: Chrome) -> Element<'a, Msg> {
+fn horizontal_splitter<'a>(
+    message: Msg,
+    reset: Msg,
+    tooltip_text: String,
+    c: Chrome,
+) -> Element<'a, Msg> {
     let groove =
         container(Space::new().width(Length::Fill).height(Length::Fixed(2.0))).style(move |_| {
             container::Style {
@@ -12383,6 +12985,7 @@ fn horizontal_splitter<'a>(message: Msg, tooltip_text: String, c: Chrome) -> Ele
         .align_x(iced::Alignment::Center),
     )
     .on_press(message)
+    .on_double_click(reset)
     .interaction(iced::mouse::Interaction::ResizingVertically)
     .into();
     iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
@@ -12394,24 +12997,110 @@ fn horizontal_splitter<'a>(message: Msg, tooltip_text: String, c: Chrome) -> Ele
     .into()
 }
 
+fn welcome_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let mut col = column![
+        text("Benvenuto in OxiPad").size(28).color(c.text),
+        text("L'editor di testo e LaTeX ispirato a NotePadPQ, interamente in Rust.")
+            .size(13)
+            .color(c.text_dim),
+        dynamic_button(c, "Apri un file…", Msg::WelcomeAct(Action::Open)),
+        dynamic_button(c, "Nuovo documento", Msg::WelcomeAct(Action::New)),
+        dynamic_button(c, "Preferenze…", Msg::WelcomeAct(Action::Preferences)),
+        dynamic_button(
+            c,
+            if state.settings.is_dark() {
+                "Tema chiaro"
+            } else {
+                "Tema scuro"
+            },
+            Msg::WelcomeAct(Action::ToggleTheme),
+        ),
+    ]
+    .spacing(10)
+    .align_x(iced::Alignment::Center);
+    let recent = state.settings.recent_files();
+    if !recent.is_empty() {
+        col = col.push(text("Recenti").size(13).color(c.text_dim));
+        for path in recent.iter().take(5) {
+            col = col.push(dynamic_button(
+                c,
+                &path.display().to_string(),
+                Msg::WelcomeRecent(path.clone()),
+            ));
+        }
+    }
+    col = col.push(dynamic_button(c, "Chiudi", Msg::WelcomeClose));
+    col = col.push(
+        text("Le impostazioni di NotePadPQ 2.x trovate sul disco vengono importate automaticamente all'avvio.")
+            .size(11)
+            .color(c.text_dim),
+    );
+    container(col)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .padding(Padding::from(24))
+        .into()
+}
+
 fn view_inner(state: &State) -> Element<'_, Msg> {
+    if state.welcome {
+        let c = chrome(state);
+        let mut base = column![menubar_view(state), toolbars::hairline(c)].height(Length::Fill);
+        if state.settings.toolbar() && !state.focus_mode {
+            base = base.push(toolbar_view(state));
+            base = base.push(toolbars::hairline(c));
+        }
+        base = base.push(welcome_view(state));
+        if state.settings.statusbar() && !state.focus_mode {
+            base = base.push(status_view(state));
+        }
+        return base.into();
+    }
     let editor_area: Element<'_, Msg> = if state.split.is_some() {
         split_editor_area(state)
     } else {
-        column![tabs_view(state), editor_view(state)]
-            .height(Length::Fill)
-            .into()
+        let mut col = column![tabs_view(state)];
+        if let Some(bar) = breadcrumb_view(state) {
+            col = col.push(bar);
+        }
+        col.push(editor_view(state)).height(Length::Fill).into()
     };
     let lang = i18n::effective_language(&state.settings);
     let tip = i18n::translate_key(&lang, "oxipad.tooltip.splitter_resize");
     let splitter_chrome = chrome(state);
-    let splitter_left = vertical_splitter(Msg::StartResizeLeft, tip.clone(), splitter_chrome);
-    let splitter_bottom = horizontal_splitter(Msg::StartResizeBottom, tip.clone(), splitter_chrome);
-    let splitter_right = vertical_splitter(Msg::StartResizeRight, tip.clone(), splitter_chrome);
-    let splitter_preview_left =
-        vertical_splitter(Msg::StartResizePreviewLeft, tip.clone(), splitter_chrome);
-    let splitter_preview_bottom =
-        horizontal_splitter(Msg::StartResizePreviewBottom, tip, splitter_chrome);
+    let splitter_left = vertical_splitter(
+        Msg::StartResizeLeft,
+        Msg::ResetPanelSize(ResizeKind::Left),
+        tip.clone(),
+        splitter_chrome,
+    );
+    let splitter_bottom = horizontal_splitter(
+        Msg::StartResizeBottom,
+        Msg::ResetPanelSize(ResizeKind::Bottom),
+        tip.clone(),
+        splitter_chrome,
+    );
+    let splitter_right = vertical_splitter(
+        Msg::StartResizeRight,
+        Msg::ResetPanelSize(ResizeKind::Right),
+        tip.clone(),
+        splitter_chrome,
+    );
+    let splitter_preview_left = vertical_splitter(
+        Msg::StartResizePreviewLeft,
+        Msg::ResetPanelSize(ResizeKind::PreviewLeft),
+        tip.clone(),
+        splitter_chrome,
+    );
+    let splitter_preview_bottom = horizontal_splitter(
+        Msg::StartResizePreviewBottom,
+        Msg::ResetPanelSize(ResizeKind::PreviewBottom),
+        tip,
+        splitter_chrome,
+    );
     let preview_pos = state.settings.preview_position();
     let main: Element<'_, Msg> = if state.panels.right_open && !state.focus_mode {
         match preview_pos.as_str() {
@@ -12440,38 +13129,50 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     } else {
         editor_area
     };
-    let main: Element<'_, Msg> = if state.panels.left_open && !state.focus_mode {
-        if state.settings.left_panel_on_right() {
-            row![
-                container(main).width(Length::Fill),
-                splitter_left,
-                left_panel(state),
+    let zoomed_left = state.panel_zoom && state.panels.left_open && !state.focus_mode;
+    let zoomed_bottom =
+        state.panel_zoom && !zoomed_left && state.panels.bottom_open && !state.focus_mode;
+    let main: Element<'_, Msg> = if zoomed_left {
+        left_panel(state)
+    } else if zoomed_bottom {
+        bottom_panel(state)
+    } else {
+        main
+    };
+    let main: Element<'_, Msg> =
+        if !zoomed_left && !zoomed_bottom && state.panels.left_open && !state.focus_mode {
+            if state.settings.left_panel_on_right() {
+                row![
+                    container(main).width(Length::Fill),
+                    splitter_left,
+                    left_panel(state),
+                ]
+                .height(Length::Fill)
+                .into()
+            } else {
+                row![
+                    left_panel(state),
+                    splitter_left,
+                    container(main).width(Length::Fill)
+                ]
+                .height(Length::Fill)
+                .into()
+            }
+        } else {
+            main
+        };
+    let main: Element<'_, Msg> =
+        if !zoomed_left && !zoomed_bottom && state.panels.bottom_open && !state.focus_mode {
+            column![
+                container(main).height(Length::Fill),
+                splitter_bottom,
+                bottom_panel(state),
             ]
             .height(Length::Fill)
             .into()
         } else {
-            row![
-                left_panel(state),
-                splitter_left,
-                container(main).width(Length::Fill)
-            ]
-            .height(Length::Fill)
-            .into()
-        }
-    } else {
-        main
-    };
-    let main: Element<'_, Msg> = if state.panels.bottom_open && !state.focus_mode {
-        column![
-            container(main).height(Length::Fill),
-            splitter_bottom,
-            bottom_panel(state),
-        ]
-        .height(Length::Fill)
-        .into()
-    } else {
-        main
-    };
+            main
+        };
 
     let c = chrome(state);
     let mut base = column![menubar_view(state), toolbars::hairline(c)].height(Length::Fill);
@@ -12486,6 +13187,27 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
         base = base.push(toolbars::hairline(c));
     }
     base = base.push(main);
+    if let Some((message_text, _, action)) = &state.toast {
+        let c = chrome(state);
+        let mut row = row![
+            text(message_text.clone()).size(12).color(c.text),
+            Space::new().width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+        if action.is_some() {
+            row = row.push(settings_button(c, "Apri", Msg::ToastAction));
+        }
+        row = row.push(settings_button(c, "✕", Msg::ToastDismiss));
+        base = base.push(
+            container(row)
+                .padding(Padding::from([4.0, 12.0]))
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(c.panel_alt)),
+                    ..Default::default()
+                }),
+        );
+    }
     if state.settings.statusbar() && !state.focus_mode {
         base = base.push(status_view(state));
     }
@@ -12674,6 +13396,7 @@ fn left_panel(state: &State) -> Element<'_, Msg> {
         3 => search_view(state),
         4 => project_view(state),
         5 => include_list_view(state),
+        6 => git_view(state),
         _ => file_browser_view(state),
     };
     container(column![header, body].height(Length::Fill))
@@ -12870,6 +13593,114 @@ fn include_list_view(state: &State) -> Element<'_, Msg> {
         background: Some(Background::Color(c.panel_alt)),
         ..Default::default()
     });
+    column![header, scrollable(list).height(Length::Fill)]
+        .height(Length::Fill)
+        .into()
+}
+
+/// Scheda Git: stato del repository in sezioni (staged / da preparare /
+/// non tracciati) con stage/unstage per file e menu della branca.
+fn git_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let Some((root, entries, branch)) = &state.git_tab_snapshot else {
+        return container(
+            text("Nessun repository Git per questa cartella (⟳ per riprovare)")
+                .size(11)
+                .color(c.text_dim),
+        )
+        .padding(Padding::from([6.0, 8.0]))
+        .height(Length::Fill)
+        .into();
+    };
+    let root = root.clone();
+    let branch_label = branch.clone().unwrap_or_else(|| "HEAD".to_string());
+    let header = container(
+        row![
+            dynamic_button(c, &format!("⑂ {branch_label} ▾"), Msg::GitBranchMenu),
+            Space::new().width(Length::Fill),
+            panel_tab("⟳", false, Msg::GitRefresh, c),
+        ]
+        .spacing(4)
+        .padding(Padding::from([4.0, 6.0])),
+    )
+    .width(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(c.panel_alt)),
+        ..Default::default()
+    });
+    let mut list = column![].spacing(0);
+    let sections: [(&str, Vec<&gitview::RepoEntry>); 3] = [
+        (
+            "Preparati (staged)",
+            entries
+                .iter()
+                .filter(|e| !e.is_untracked() && e.staged != ' ')
+                .collect(),
+        ),
+        (
+            "Modifiche (worktree)",
+            entries
+                .iter()
+                .filter(|e| !e.is_untracked() && e.unstaged != ' ')
+                .collect(),
+        ),
+        (
+            "Non tracciati",
+            entries.iter().filter(|e| e.is_untracked()).collect(),
+        ),
+    ];
+    for (title, group) in &sections {
+        list = list.push(
+            container(text(*title).size(11).color(c.text_dim)).padding(Padding::from([6.0, 8.0])),
+        );
+        if group.is_empty() {
+            list = list.push(
+                container(text("—").size(11).color(c.text_dim)).padding(Padding::from([2.0, 20.0])),
+            );
+            continue;
+        }
+        let staged_section = *title == "Preparati (staged)";
+        for entry in group {
+            let relative = PathBuf::from(&entry.path);
+            let full = root.join(&relative);
+            let check = if staged_section { "☑" } else { "☐" };
+            let codes = format!("{}{}", entry.staged, entry.unstaged);
+            list = list.push(
+                row![
+                    dynamic_button(c, check, Msg::GitStage(relative.clone(), !staged_section),),
+                    mouse_area(
+                        container(
+                            text(format!("{}  {}", codes, entry.path))
+                                .size(11)
+                                .font(Font::MONOSPACE)
+                                .width(Length::Fill),
+                        )
+                        .padding(Padding::from([3.0, 4.0]))
+                        .width(Length::Fill),
+                    )
+                    .on_press(Msg::ProjectOpen(full.clone()))
+                    .on_right_press(Msg::PopupOpen(vec![
+                        PopupItem::Item("Apri".to_string(), Msg::ProjectOpen(full.clone()),),
+                        PopupItem::Item(
+                            if staged_section {
+                                "Rimuovi dalla preparazione".to_string()
+                            } else {
+                                "Prepara (stage)".to_string()
+                            },
+                            Msg::GitStage(relative.clone(), !staged_section),
+                        ),
+                        PopupItem::Item(
+                            "Copia percorso".to_string(),
+                            Msg::CopyText(full.display().to_string()),
+                        ),
+                    ])),
+                ]
+                .spacing(4)
+                .align_y(iced::Alignment::Center)
+                .padding(Padding::from([0.0, 4.0])),
+            );
+        }
+    }
     column![header, scrollable(list).height(Length::Fill)]
         .height(Length::Fill)
         .into()
@@ -13615,6 +14446,56 @@ fn finish_outline_drag(state: &mut State, drag: OutlineDrag) -> Task<Msg> {
     Task::none()
 }
 
+/// Barra di navigazione (breadcrumbs): file corrente e catena di sezioni
+/// dell'outline che contiene il cursore; click su un segmento salta lì.
+fn breadcrumb_view(state: &State) -> Option<Element<'_, Msg>> {
+    if !state.settings.breadcrumbs_enabled() || state.focus_mode {
+        return None;
+    }
+    let tab = state.active()?;
+    let editor = state.documents.get(&tab)?;
+    let items = &state.outline_cache.get(&tab)?.items;
+    if items.is_empty() {
+        return None;
+    }
+    let (cursor_line, _) = editor.cursor_position();
+    let mut chain: Vec<usize> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        if item.line > cursor_line {
+            break;
+        }
+        while chain.last().is_some_and(|&i| items[i].level >= item.level) {
+            chain.pop();
+        }
+        chain.push(index);
+    }
+    let c = chrome(state);
+    let mut row = row![].spacing(4).align_y(iced::Alignment::Center);
+    if let Some(path) = active_path(state) {
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        row = row.push(text(name).size(11).color(c.text_dim));
+    }
+    for &index in &chain {
+        row = row.push(text("›").size(11).color(c.text_dim)).push(
+            mouse_area(text(items[index].name.clone()).size(11).color(c.text))
+                .on_press(Msg::OutlineJumpTo(index)),
+        );
+    }
+    Some(
+        container(row)
+            .padding(Padding::from([2.0, 8.0]))
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.bar)),
+                ..Default::default()
+            })
+            .into(),
+    )
+}
+
 fn outline_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let items = state
@@ -13622,12 +14503,18 @@ fn outline_view(state: &State) -> Element<'_, Msg> {
         .and_then(|tab| state.outline_cache.get(&tab))
         .map(|cache| cache.items.as_slice())
         .unwrap_or(&[]);
+    // Preselezione alla Zed: evidenzia la voce che contiene il cursore.
+    let cursor_line = state
+        .active_editor()
+        .map(|editor| editor.cursor_position().0)
+        .unwrap_or(0);
+    let current = items.iter().rposition(|item| item.line <= cursor_line);
     let mut list = column![].spacing(0);
     for (index, item) in items.iter().enumerate() {
         let indent = f32::from(item.level.saturating_sub(1)) * 10.0;
         let drag = state.outline_drag.as_ref();
         let is_target = drag.is_some_and(|d| d.target == Some(index) && d.src != index);
-        let is_source = drag.is_some_and(|d| d.src == index);
+        let is_source = drag.is_some_and(|d| d.src == index) || current == Some(index);
         if is_target {
             list = list.push(
                 container(Space::new().width(Length::Fill).height(Length::Fixed(2.0))).style(
@@ -13871,6 +14758,7 @@ fn plugins_view(state: &State) -> Element<'_, Msg> {
 }
 
 fn search_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
     let input = text_input("Cerca nella cartella...", &state.search_query)
         .style(qt_line_edit_style(chrome(state)))
         .id(SEARCH_INPUT)
@@ -13891,11 +14779,23 @@ fn search_view(state: &State) -> Element<'_, Msg> {
         .width(Length::Fill)
         .padding(Padding::from([4.0, 8.0]));
     let case_label = if state.search_case { "Aa ✓" } else { "Aa" };
+    let regex_label = if state.search_regex { ".* ✓" } else { ".*" };
+    let whole_label = if state.search_whole_word {
+        "Parola ✓"
+    } else {
+        "Parola"
+    };
+    let mut history_row = row![].spacing(4);
+    for entry in state.search_history.iter().take(5) {
+        history_row = history_row.push(dynamic_button(c, entry, Msg::SearchInput(entry.clone())));
+    }
     let controls = column![
         input,
         row![filter_input, exclude_input].spacing(4),
         row![
             setting_button(case_label, Msg::SearchToggleCase),
+            setting_button(regex_label, Msg::SearchToggleRegex),
+            setting_button(whole_label, Msg::SearchToggleWholeWord),
             setting_button(
                 if state.search_replace_open {
                     "↔ ✓"
@@ -13907,6 +14807,7 @@ fn search_view(state: &State) -> Element<'_, Msg> {
             setting_button("Cerca", Msg::SearchRun),
         ]
         .spacing(4),
+        history_row,
     ]
     .spacing(4)
     .padding(Padding::from([4.0, 4.0]));
@@ -16749,6 +17650,16 @@ fn goto_diagnostic(state: &mut State, forward: bool) -> Task<Msg> {
 
 fn run_action(state: &mut State, action: Action) -> Task<Msg> {
     state.close_menus();
+    if matches!(
+        action,
+        Action::New
+            | Action::NewFromTemplate(_)
+            | Action::Open
+            | Action::OpenRecent(_)
+            | Action::OpenSelectedFile
+    ) {
+        state.welcome = false;
+    }
     match action {
         Action::New => {
             state.model.apply(Command::NewUntitled);
@@ -17527,6 +18438,14 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             return iced::clipboard::read().map(Msg::ClipboardSeed);
         }
         Action::Preferences => state.settings_open = true,
+        Action::OpenSettingsFile => {
+            let path = state.settings.path().to_path_buf();
+            if state.open_path_at(path.clone(), 1, 1) {
+                state.status = format!("Impostazioni: {}", path.display());
+            } else {
+                state.status = format!("Impossibile aprire {}", path.display());
+            }
+        }
         Action::ToolsMacroRecord => {
             state.macro_recording = true;
             state.macro_steps.clear();
@@ -17857,6 +18776,14 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::ToggleLineNumbers => {
             return update(state, Msg::SettingToggle(SettingKind::LineNumbers));
         }
+        Action::ToggleBreadcrumbs => {
+            let value = state.settings.toggle_breadcrumbs();
+            state.status = on_off("Barra di navigazione", value);
+        }
+        Action::TogglePanelZoom => {
+            state.panel_zoom = !state.panel_zoom;
+            state.status = on_off("Pannello ingrandito", state.panel_zoom);
+        }
         Action::ToggleFoldMargin => {
             state.settings.toggle_fold_margin();
             state.apply_settings();
@@ -17996,6 +18923,9 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 state.panels.left_open = true;
                 state.panels.left_tab = index;
                 state.status = format!("Pannello: {label}");
+                if index == 6 {
+                    return update(state, Msg::GitRefresh);
+                }
             }
         }
         Action::ToggleLeftPanelSide => {
@@ -18672,6 +19602,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::LspHover => return start_lsp_hover(state),
         Action::LspDefinition => return start_lsp_definition(state),
+        Action::LspCodeActions => return start_lsp_code_actions(state),
         Action::LspReferences => return start_lsp_references(state),
         Action::LspRename => {
             let selected = state
@@ -21314,6 +22245,40 @@ fn theme_editor_overlay(state: &State) -> Element<'_, Msg> {
             .spacing(8)
             .align_y(iced::Alignment::Center),
             settings_divider(c),
+            {
+                // Anteprima dal vivo: campione colorato con i token del tema
+                // corrente (i campi UI qui sotto ne cambiano lo sfondo).
+                let palette = theme_palette(&state.settings);
+                let seg = |label: &'static str, class: oxi_editor::HighlightClass| {
+                    text(label)
+                        .size(12)
+                        .font(Font::MONOSPACE)
+                        .color(palette.syntax.color(class))
+                };
+                container(
+                    column![
+                        row![
+                            seg("fn ", oxi_editor::HighlightClass::Keyword),
+                            seg("main", oxi_editor::HighlightClass::Function),
+                            seg("() {  ", oxi_editor::HighlightClass::Default),
+                            seg("// commento", oxi_editor::HighlightClass::Comment),
+                        ],
+                        row![
+                            seg("    return ", oxi_editor::HighlightClass::Keyword),
+                            seg("\"testo\"", oxi_editor::HighlightClass::String),
+                            seg(" + ", oxi_editor::HighlightClass::Operator),
+                            seg("42", oxi_editor::HighlightClass::Number),
+                        ],
+                    ]
+                    .spacing(2),
+                )
+                .padding(Padding::from([8.0, 10.0]))
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(palette.background)),
+                    ..Default::default()
+                })
+            },
             row![
                 text("Nome")
                     .size(13)
@@ -21856,6 +22821,12 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
                     ]
                     .spacing(8)
                     .align_y(iced::Alignment::Center),
+                    settings_toggle_row(
+                        c,
+                        "Segui tema di sistema",
+                        settings.follow_system_theme(),
+                        SettingKind::FollowSystemTheme,
+                    ),
                     settings_toggle_row(c, "Toolbar", settings.toolbar(), SettingKind::Toolbar),
                     settings_toggle_row(
                         c,
@@ -22757,6 +23728,7 @@ fn goto_anything_matches(state: &State) -> Vec<GotoTarget> {
         let mut scored: Vec<(i32, GotoTarget)> = state
             .goto_anything_all
             .iter()
+            .chain(state.goto_lsp_symbols.iter())
             .filter_map(|target| {
                 let mut total = 0i32;
                 for word in &words {
@@ -24061,6 +25033,18 @@ fn status_view(state: &State) -> Element<'_, Msg> {
     );
     if overwrite {
         details.push_str("  ·  SOVRASCRIVI");
+    }
+    if state.settings.git_blame_inline()
+        && let Some(info) = tab
+            .and_then(|tab| state.git_cache.get(&tab))
+            .and_then(|cache| cache.snapshot.blame_info.get(&line))
+    {
+        let short_sha: String = info.sha.chars().take(7).collect();
+        let date = chrono::DateTime::from_timestamp(info.time, 0)
+            .map_or_else(String::new, |dt| dt.format("%Y-%m-%d").to_string());
+        if !info.author.is_empty() {
+            details.push_str(&format!("  ·  {} {short_sha} {date}", info.author));
+        }
     }
     if let Some(usage) = &state.usage {
         details.push_str("  ·  ");

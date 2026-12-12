@@ -33,7 +33,9 @@ pub struct AppSettings {
 
 /// Chiavi stabili delle schede del pannello laterale
 /// (`view/left_panels`): indice = `panels.left_tab`.
-pub const LEFT_PANEL_KEYS: [&str; 6] = ["file", "outline", "plugins", "find", "project", "include"];
+pub const LEFT_PANEL_KEYS: [&str; 7] = [
+    "file", "outline", "plugins", "find", "project", "include", "git",
+];
 
 impl AppSettings {
     /// Carica `settings.toml`; al primo avvio importa il QSettings 2.x.
@@ -44,7 +46,18 @@ impl AppSettings {
     pub fn load_from(path: PathBuf, legacy: Option<PathBuf>) -> Self {
         if path.is_file() {
             return match SettingsFile::load(&path) {
-                Ok(file) => Self::from_file(file, path, None),
+                Ok(file) => {
+                    let unknown = file.unknown_keys();
+                    let note = if unknown.is_empty() {
+                        None
+                    } else {
+                        Some(format!(
+                            "Chiavi impostazioni sconosciute ignorate: {}",
+                            unknown.join(", ")
+                        ))
+                    };
+                    Self::from_file(file, path, note)
+                }
                 Err(error) => {
                     // Backup del file corrotto prima che la prima `set()`
                     // lo sovrascriva con i soli default: recuperabile a mano.
@@ -197,6 +210,17 @@ impl AppSettings {
 
     pub fn show_minimap(&self) -> bool {
         self.file.get_bool("editor/show_minimap").unwrap_or(false)
+    }
+
+    /// Barra di navigazione (breadcrumbs) sopra l'editor, default spenta.
+    pub fn breadcrumbs_enabled(&self) -> bool {
+        self.file.get_bool("editor/breadcrumbs").unwrap_or(false)
+    }
+
+    pub fn toggle_breadcrumbs(&mut self) -> bool {
+        let value = !self.breadcrumbs_enabled();
+        self.set("editor/breadcrumbs", SettingValue::Bool(value));
+        value
     }
 
     pub fn minimap_hover_preview(&self) -> bool {
@@ -1491,7 +1515,23 @@ impl AppSettings {
             .unwrap_or_else(|| "Dark".to_string())
     }
 
+    /// Segui il tema chiaro/scuro di sistema (`theme/follow_system`).
+    pub fn follow_system_theme(&self) -> bool {
+        self.file.get_bool("theme/follow_system").unwrap_or(false)
+    }
+
+    pub fn toggle_follow_system_theme(&mut self) -> bool {
+        let value = !self.follow_system_theme();
+        self.set("theme/follow_system", SettingValue::Bool(value));
+        value
+    }
+
     pub fn is_dark(&self) -> bool {
+        if self.follow_system_theme()
+            && let Some(dark) = crate::themes::system_prefers_dark()
+        {
+            return dark;
+        }
         crate::themes::is_dark_name(&self.theme_name()).unwrap_or_else(|| {
             !matches!(
                 self.theme_name().as_str(),

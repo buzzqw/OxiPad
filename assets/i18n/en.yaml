@@ -1592,6 +1592,7 @@ strings:
   oxipad.tooltip.lsp_diagnostics: Request document LSP diagnostics
   oxipad.tooltip.lsp_format: Format the document with the LSP server
   oxipad.tooltip.lsp_hover: Show LSP hover information at the cursor
+  oxipad.tooltip.lsp_code_actions: LSP quick actions (quickfix and refactor)
   oxipad.tooltip.lsp_references: Find references to the symbol
   oxipad.tooltip.lsp_rename: Rename the symbol everywhere (LSP)
   oxipad.tooltip.magic_comment: Insert a magic comment (% !TEX …)
@@ -1701,6 +1702,8 @@ strings:
   oxipad.tooltip.toggle_lang_toolbar: Show or hide the LaTeX/Markdown toolbar
   oxipad.tooltip.toggle_left_panel: Show or hide the side panel
   oxipad.tooltip.toggle_line_numbers: Show or hide line numbers
+  oxipad.tooltip.toggle_breadcrumbs: Show or hide breadcrumbs
+  oxipad.tooltip.toggle_panel_zoom: Zoom the side or bottom panel to fill the window
   oxipad.tooltip.toggle_math: Toggle math delimiters
   oxipad.tooltip.toggle_minimap: Show or hide the minimap
   oxipad.tooltip.toggle_minimap_hover: Show minimap preview on mouse hover

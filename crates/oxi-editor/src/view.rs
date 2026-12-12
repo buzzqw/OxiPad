@@ -164,6 +164,28 @@ fn font_for_family(family: Option<&str>) -> Font {
     }
 }
 
+/// Font di un tratto sintattico: peso/stile dal tema, invariato se
+/// entrambi spenti (rendering di default identico a prima).
+#[cfg(feature = "highlight")]
+fn styled_font(base: Font, bold: bool, italic: bool) -> Font {
+    if !bold && !italic {
+        return base;
+    }
+    Font {
+        weight: if bold {
+            iced::font::Weight::Bold
+        } else {
+            base.weight
+        },
+        style: if italic {
+            iced::font::Style::Italic
+        } else {
+            base.style
+        },
+        ..base
+    }
+}
+
 use crate::ByteOffset;
 use crate::editor::{Editor, GitMarkKind, Key, KeyInput, Message, Selection};
 #[cfg(feature = "highlight")]
@@ -202,6 +224,12 @@ pub struct Palette {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SyntaxPalette {
     colors: [Color; HighlightClass::COUNT],
+    /// Sfondo per token (temi Zed/VS Code); `None` = sfondo editor.
+    backgrounds: [Option<Color>; HighlightClass::COUNT],
+    /// Grassetto per token (temi Zed/VS Code); `false` = normale.
+    bold: [bool; HighlightClass::COUNT],
+    /// Corsivo per token (temi Zed/VS Code); `false` = normale.
+    italic: [bool; HighlightClass::COUNT],
 }
 
 #[cfg(feature = "highlight")]
@@ -256,7 +284,12 @@ impl SyntaxPalette {
         set(HighlightClass::Bracket3, 0x4ec9b0);
         set(HighlightClass::Bracket4, 0xd7ba7d);
         set(HighlightClass::Bracket5, 0xce9178);
-        Self { colors }
+        Self {
+            colors,
+            backgrounds: [None; HighlightClass::COUNT],
+            bold: [false; HighlightClass::COUNT],
+            italic: [false; HighlightClass::COUNT],
+        }
     }
 
     /// Colori del tema Light 2.3.0.
@@ -302,7 +335,12 @@ impl SyntaxPalette {
         set(HighlightClass::Bracket3, 0x267f99);
         set(HighlightClass::Bracket4, 0x795e26);
         set(HighlightClass::Bracket5, 0xa31515);
-        Self { colors }
+        Self {
+            colors,
+            backgrounds: [None; HighlightClass::COUNT],
+            bold: [false; HighlightClass::COUNT],
+            italic: [false; HighlightClass::COUNT],
+        }
     }
 
     pub fn color(&self, class: HighlightClass) -> Color {
@@ -311,6 +349,32 @@ impl SyntaxPalette {
 
     pub fn set(&mut self, class: HighlightClass, color: Color) {
         self.colors[class.index()] = color;
+    }
+
+    /// Colore di sfondo del token, se il tema ne dichiara uno.
+    pub fn background(&self, class: HighlightClass) -> Option<Color> {
+        self.backgrounds[class.index()]
+    }
+
+    pub fn set_background(&mut self, class: HighlightClass, background: Option<Color>) {
+        self.backgrounds[class.index()] = background;
+    }
+
+    /// Grassetto dichiarato dal tema per il token.
+    pub fn bold(&self, class: HighlightClass) -> bool {
+        self.bold[class.index()]
+    }
+
+    /// Corsivo dichiarato dal tema per il token.
+    pub fn italic(&self, class: HighlightClass) -> bool {
+        self.italic[class.index()]
+    }
+
+    /// Imposta grassetto/corsivo del token (usato dall'applicazione
+    /// dei temi esterni).
+    pub fn set_style(&mut self, class: HighlightClass, bold: bool, italic: bool) {
+        self.bold[class.index()] = bold;
+        self.italic[class.index()] = italic;
     }
 }
 
@@ -965,15 +1029,18 @@ impl canvas::Program<Message> for Program<'_> {
         }
 
         let left = editor.left_column();
-        let text = |content: String, x: f32, y: f32, color: Color| Text {
+        let text_with_font = |content: String, x: f32, y: f32, color: Color, run_font: Font| Text {
             content,
             position: Point::new(x, y),
             color,
             size: Pixels(metrics.font_size),
             line_height: LineHeight::Absolute(Pixels(row_h)),
-            font,
+            font: run_font,
             shaping: Shaping::Advanced,
             ..Text::default()
+        };
+        let text = |content: String, x: f32, y: f32, color: Color| {
+            text_with_font(content, x, y, color, font)
         };
         let column_x = |column: u64| text_x + column.saturating_sub(left) as f32 * cell_w;
         // Riga guida verticale (`editor/edge_column`), se attiva e visibile.
@@ -1103,18 +1170,36 @@ impl canvas::Program<Message> for Program<'_> {
                     highlighted.get((line.saturating_sub(first_highlighted_line)) as usize)
                     && !spans.is_empty()
                 {
-                    for run in editor.styled_runs_for_row(
-                        line,
-                        row_in_line,
-                        left as usize,
-                        columns + 1,
-                        spans,
-                    ) {
-                        frame.fill_text(text(
+                    let mut runs = editor
+                        .styled_runs_for_row(line, row_in_line, left as usize, columns + 1, spans)
+                        .into_iter()
+                        .peekable();
+                    while let Some(run) = runs.next() {
+                        let x = row_column_x(run.column);
+                        if let Some(background) = palette.syntax.background(run.class) {
+                            let cells = runs.peek().map_or_else(
+                                || run.text.chars().count() as u64,
+                                |next| next.column.saturating_sub(run.column),
+                            );
+                            if cells > 0 {
+                                frame.fill_rectangle(
+                                    Point::new(x, y),
+                                    Size::new(cells as f32 * cell_w, row_h),
+                                    background,
+                                );
+                            }
+                        }
+                        let run_font = styled_font(
+                            font,
+                            palette.syntax.bold(run.class),
+                            palette.syntax.italic(run.class),
+                        );
+                        frame.fill_text(text_with_font(
                             run.text,
-                            row_column_x(run.column),
+                            x,
                             y,
                             palette.syntax.color(run.class),
+                            run_font,
                         ));
                     }
                     true
@@ -1243,16 +1328,40 @@ impl canvas::Program<Message> for Program<'_> {
             let drawn = if let Some(spans) = highlighted.get((line - top) as usize)
                 && !spans.is_empty()
             {
-                for run in editor.styled_runs(line, left as usize, columns + 1, spans) {
-                    frame.fill_text(text(
+                let mut runs = editor
+                    .styled_runs(line, left as usize, columns + 1, spans)
+                    .into_iter()
+                    .peekable();
+                while let Some(run) = runs.next() {
+                    let x = column_x(run.column);
+                    if let Some(background) = palette.syntax.background(run.class) {
+                        let cells = runs.peek().map_or_else(
+                            || run.text.chars().count() as u64,
+                            |next| next.column.saturating_sub(run.column),
+                        );
+                        if cells > 0 {
+                            frame.fill_rectangle(
+                                Point::new(x, y),
+                                Size::new(cells as f32 * cell_w, row_h),
+                                background,
+                            );
+                        }
+                    }
+                    let run_font = styled_font(
+                        font,
+                        palette.syntax.bold(run.class),
+                        palette.syntax.italic(run.class),
+                    );
+                    frame.fill_text(text_with_font(
                         run.text,
-                        column_x(run.column),
+                        x,
                         y,
                         if dim {
                             palette.dim_text
                         } else {
                             palette.syntax.color(run.class)
                         },
+                        run_font,
                     ));
                 }
                 true
@@ -1647,6 +1756,67 @@ mod tests {
         ));
         assert!(!is_double_click(last, now, Point::new(18.0, 10.0)));
         assert!(!is_double_click(None, now, Point::new(10.0, 10.0)));
+    }
+
+    #[cfg(feature = "highlight")]
+    #[test]
+    fn syntax_palette_default_senza_sfondo_ne_stili() {
+        use crate::highlight::HighlightClass;
+        for palette in [SyntaxPalette::dark(), SyntaxPalette::light()] {
+            for class in [
+                HighlightClass::Default,
+                HighlightClass::Keyword,
+                HighlightClass::Bold,
+                HighlightClass::Bracket5,
+            ] {
+                assert_eq!(palette.background(class), None, "{class:?}");
+                assert!(!palette.bold(class), "{class:?}");
+                assert!(!palette.italic(class), "{class:?}");
+            }
+        }
+    }
+
+    #[cfg(feature = "highlight")]
+    #[test]
+    fn syntax_palette_sfondo_e_stili_round_trip() {
+        use crate::highlight::HighlightClass;
+        let mut palette = SyntaxPalette::dark();
+        let background = Color::from_rgb8(0x11, 0x22, 0x33);
+        palette.set_background(HighlightClass::Comment, Some(background));
+        palette.set_style(HighlightClass::Comment, true, true);
+        palette.set_style(HighlightClass::Keyword, true, false);
+        assert_eq!(
+            palette.background(HighlightClass::Comment),
+            Some(background)
+        );
+        assert!(palette.bold(HighlightClass::Comment));
+        assert!(palette.italic(HighlightClass::Comment));
+        assert!(palette.bold(HighlightClass::Keyword));
+        assert!(!palette.italic(HighlightClass::Keyword));
+        assert_eq!(palette.background(HighlightClass::Keyword), None);
+        // Si può azzerare di nuovo.
+        palette.set_background(HighlightClass::Comment, None);
+        palette.set_style(HighlightClass::Comment, false, false);
+        assert_eq!(palette.background(HighlightClass::Comment), None);
+        assert!(!palette.bold(HighlightClass::Comment));
+        assert!(!palette.italic(HighlightClass::Comment));
+    }
+
+    #[cfg(feature = "highlight")]
+    #[test]
+    fn styled_font_applica_peso_e_stile_solo_se_richiesti() {
+        let base = Font::MONOSPACE;
+        assert_eq!(styled_font(base, false, false), base);
+        let bold = styled_font(base, true, false);
+        assert_eq!(bold.weight, iced::font::Weight::Bold);
+        assert_eq!(bold.style, base.style);
+        assert_eq!(bold.family, base.family);
+        let italic = styled_font(base, false, true);
+        assert_eq!(italic.weight, base.weight);
+        assert_eq!(italic.style, iced::font::Style::Italic);
+        let both = styled_font(base, true, true);
+        assert_eq!(both.weight, iced::font::Weight::Bold);
+        assert_eq!(both.style, iced::font::Style::Italic);
     }
 
     use super::captures_keyboard;

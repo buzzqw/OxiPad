@@ -71,6 +71,7 @@ pub enum Action {
     CopyName,
     ClipboardHistory,
     Preferences,
+    OpenSettingsFile,
     // Inserimenti LaTeX/Markdown
     Markup(Markup),
     CommentLines,
@@ -146,6 +147,8 @@ pub enum Action {
     ToggleLangToolbar,
     ToggleStatusbar,
     ToggleLineNumbers,
+    ToggleBreadcrumbs,
+    TogglePanelZoom,
     ToggleFoldMargin,
     ToggleWordWrap,
     ToggleMinimap,
@@ -243,6 +246,7 @@ pub enum Action {
     LspComplete,
     LspHover,
     LspDefinition,
+    LspCodeActions,
     LspReferences,
     LspRename,
     LspFormat,
@@ -341,6 +345,7 @@ impl Action {
             Self::CopyName => Some("oxipad.tooltip.copy_name"),
             Self::ClipboardHistory => Some("oxipad.tooltip.clipboard_history"),
             Self::Preferences => Some("oxipad.tooltip.preferences"),
+            Self::OpenSettingsFile => Some("oxipad.tooltip.preferences"),
             Self::Markup(..) => Some("oxipad.tooltip.markup"),
             Self::CommentLines => Some("oxipad.tooltip.comment_lines"),
             Self::UncommentLines => Some("oxipad.tooltip.uncomment_lines"),
@@ -400,6 +405,8 @@ impl Action {
             Self::ToggleLangToolbar => Some("oxipad.tooltip.toggle_lang_toolbar"),
             Self::ToggleStatusbar => Some("oxipad.tooltip.toggle_statusbar"),
             Self::ToggleLineNumbers => Some("oxipad.tooltip.toggle_line_numbers"),
+            Self::ToggleBreadcrumbs => Some("oxipad.tooltip.toggle_breadcrumbs"),
+            Self::TogglePanelZoom => Some("oxipad.tooltip.toggle_panel_zoom"),
             Self::ToggleFoldMargin => Some("oxipad.tooltip.toggle_fold_margin"),
             Self::ToggleWordWrap => Some("oxipad.tooltip.toggle_word_wrap"),
             Self::ToggleMinimap => Some("oxipad.tooltip.toggle_minimap"),
@@ -486,6 +493,7 @@ impl Action {
             Self::LspComplete => Some("oxipad.tooltip.lsp_complete"),
             Self::LspHover => Some("oxipad.tooltip.lsp_hover"),
             Self::LspDefinition => Some("oxipad.tooltip.lsp_definition"),
+            Self::LspCodeActions => Some("oxipad.tooltip.lsp_code_actions"),
             Self::LspReferences => Some("oxipad.tooltip.lsp_references"),
             Self::LspRename => Some("oxipad.tooltip.lsp_rename"),
             Self::LspFormat => Some("oxipad.tooltip.lsp_format"),
@@ -965,6 +973,8 @@ pub struct Context {
     pub lang_toolbar: bool,
     pub statusbar: bool,
     pub line_numbers: bool,
+    pub breadcrumbs: bool,
+    pub panel_zoom: bool,
     pub fold_margin: bool,
     pub word_wrap: bool,
     pub minimap: bool,
@@ -2051,13 +2061,14 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
     b.build()
 }
 
-pub(crate) const LEFT_TABS: [&str; 6] = [
+pub(crate) const LEFT_TABS: [&str; 7] = [
     "File",
     "Struttura",
     "Plugin",
     "Cerca nei file",
     "Progetto",
     "Include",
+    "Git",
 ];
 /// Scheda inferiore: `(indice, nome)`. L'indice 2 resta libero (era Anteprima,
 /// ora nel pannello a destra) per non rinumerare le schede salvate.
@@ -2161,6 +2172,18 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         ctx.show_whitespace,
     )
     .check("Mostra fine riga", Action::ToggleShowEol, "", ctx.show_eol)
+    .check(
+        "Barra di navigazione",
+        Action::ToggleBreadcrumbs,
+        "",
+        ctx.breadcrumbs,
+    )
+    .check(
+        "Ingrandisci pannello",
+        Action::TogglePanelZoom,
+        "",
+        ctx.panel_zoom,
+    )
     .check(
         "A capo automatico",
         Action::ToggleWordWrap,
@@ -2630,6 +2653,7 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
     .item("Ricarica configurazione", Action::ToolsReloadConfig, "")
     .sep()
     .item("Preferenze…", Action::Preferences, "Ctrl+Alt+P")
+    .item("Apri impostazioni (file)…", Action::OpenSettingsFile, "")
     .sep()
     .when(doc, "Apri terminale qui", Action::ToolsOpenTerminal, "");
     b.build()
@@ -3294,6 +3318,12 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
         .when(doc, "Completamento LSP", Action::LspComplete, "Ctrl+Space")
         .when(doc, "Informazioni al cursore (LSP)", Action::LspHover, "F1")
         .when(doc, "Vai a definizione", Action::LspDefinition, "Ctrl+F12")
+        .when(
+            doc,
+            "Azioni rapide (LSP)…",
+            Action::LspCodeActions,
+            "Ctrl+.",
+        )
         .when(doc, "Trova riferimenti", Action::LspReferences, "Shift+F12")
         .when(doc, "Rinomina simbolo", Action::LspRename, "Shift+F6")
         .when(
@@ -3535,6 +3565,8 @@ mod tests {
             lang_toolbar: false,
             statusbar: true,
             line_numbers: true,
+            breadcrumbs: false,
+            panel_zoom: false,
             fold_margin: true,
             word_wrap: false,
             minimap: false,
@@ -3590,7 +3622,7 @@ mod tests {
                 name: "Testo".to_string(),
                 commands: vec![("p".into(), "c".into(), "Comando".into())],
             }],
-            left_visible: vec![0, 1, 2, 3, 4, 5],
+            left_visible: vec![0, 1, 2, 3, 4, 5, 6],
             left_on_right: false,
             preview_position: PreviewPosition::Right,
         }

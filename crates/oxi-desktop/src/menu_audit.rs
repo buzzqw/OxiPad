@@ -2180,6 +2180,14 @@ fn check(
             );
         }
         Action::Preferences => ensure!(state.settings_open, "impostazioni non aperte"),
+        Action::OpenSettingsFile => {
+            let expected = state.settings.path();
+            ensure!(
+                active_path(state).as_deref() == Some(expected),
+                "file impostazioni non aperto: {:?}",
+                active_path(state)
+            );
+        }
         Action::Find => {
             ensure!(
                 state.find_open && state.find_query == "foo",
@@ -2359,6 +2367,22 @@ fn check(
         }
         Action::ToggleStatusbar => {
             ensure!(state.settings.statusbar() != before.statusbar, "invariato")
+        }
+        Action::ToggleBreadcrumbs => {
+            ensure!(
+                state.settings.breadcrumbs_enabled(),
+                "breadcrumbs non attivate"
+            );
+            let _ = run_action(state, Action::ToggleBreadcrumbs);
+            ensure!(
+                !state.settings.breadcrumbs_enabled(),
+                "breadcrumbs non disattivate al secondo click"
+            );
+        }
+        Action::TogglePanelZoom => {
+            ensure!(state.panel_zoom, "zoom pannello non attivo");
+            let _ = run_action(state, Action::TogglePanelZoom);
+            ensure!(!state.panel_zoom, "zoom pannello non disattivo");
         }
         Action::ToggleLineNumbers => {
             ensure!(
@@ -3039,13 +3063,22 @@ fn check(
                 "status={:?}",
                 state.status
             );
-            let (title, body) = state.info.clone().ok_or("nessun riquadro definizione")?;
-            ensure!(title.contains("definizione"), "{title}");
-            ensure!(!body.trim().is_empty(), "elenco vuoto");
-            return Ok(format!(
-                "{title}: {}",
-                body.lines().next().unwrap_or_default()
-            ));
+            // Un risultato: salto diretto. Più risultati: popup di scelta.
+            if let Some(menu) = &state.popup_menu {
+                ensure!(!menu.items.is_empty(), "popup definizioni vuoto");
+                state.popup_menu = None;
+                return Ok("definizione scelta dal popup".into());
+            }
+            return Ok("definizione raggiunta direttamente".into());
+        }
+        Action::LspCodeActions => {
+            ensure!(!state.lsp_running, "LSP ancora in corso");
+            ensure!(state.status.contains("LSP"), "status={:?}", state.status);
+            if let Some(menu) = &state.popup_menu {
+                ensure!(!menu.items.is_empty(), "popup azioni vuoto");
+                state.popup_menu = None;
+            }
+            return Ok(format!("azioni rapide: {}", state.status));
         }
         Action::LspReferences => {
             ensure!(
@@ -3053,13 +3086,12 @@ fn check(
                 "status={:?}",
                 state.status
             );
-            let (title, body) = state.info.clone().ok_or("nessun riquadro riferimenti")?;
-            ensure!(title.contains("riferimenti"), "{title}");
-            ensure!(!body.trim().is_empty(), "elenco vuoto");
-            return Ok(format!(
-                "{title}: {}",
-                body.lines().next().unwrap_or_default()
-            ));
+            if let Some(menu) = &state.popup_menu {
+                ensure!(!menu.items.is_empty(), "popup riferimenti vuoto");
+                state.popup_menu = None;
+                return Ok("riferimenti scelti dal popup".into());
+            }
+            return Ok("riferimento raggiunto direttamente".into());
         }
         Action::LspRename => {
             let prompt = state
@@ -3239,6 +3271,7 @@ fn missing_tool(action: &Action) -> Option<&'static str> {
         | Action::LspHover
         | Action::LspDefinition
         | Action::LspReferences
+        | Action::LspCodeActions
         | Action::LspRename
         | Action::LspFormat => &["texlab"],
         Action::ToggleSpellCheck | Action::SpellReview => &["hunspell"],

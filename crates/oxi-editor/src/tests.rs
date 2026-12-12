@@ -469,6 +469,209 @@ fn word_wrap_breaks_on_spaces_instead_of_inside_words() {
     assert_eq!(editor.visual_row_content_end(0, 0), 3);
 }
 
+/// Geometria di wrap completa esposta dalle API pubbliche, appiattita
+/// in un vettore confrontabile: totale, mappa riga visuale -> (logica,
+/// interna) e, per riga logica, partenza e triple
+/// (inizio, fine, fine-contenuto) di ogni riga visuale.
+fn wrap_geometry(editor: &Editor) -> Vec<u64> {
+    let total = editor.visual_line_count();
+    let mut geometry = vec![total];
+    for row in 0..total {
+        let (line, within) = editor.line_at_visual_row(row);
+        geometry.push(line);
+        geometry.push(within);
+    }
+    let lines = editor.line_count();
+    for line in 0..lines {
+        let first = editor.visual_row_for_line(line);
+        geometry.push(first);
+        let next = if line + 1 < lines {
+            editor.visual_row_for_line(line + 1)
+        } else {
+            total
+        };
+        geometry.push(next - first);
+        for row in first..next {
+            let within = row - first;
+            geometry.push(editor.visual_row_start(line, within));
+            geometry.push(editor.visual_row_end(line, within));
+            geometry.push(editor.visual_row_content_end(line, within));
+        }
+    }
+    geometry
+}
+
+/// Oracolo: stessa geometria ricalcolata da zero su un editor nuovo
+/// (subset `All` dell'indice), alla larghezza data.
+fn fresh_wrap_geometry(text: &str, columns: usize) -> Vec<u64> {
+    let mut editor = Editor::from_text(text);
+    editor.set_viewport(10, columns);
+    editor.set_word_wrap(true);
+    wrap_geometry(&editor)
+}
+
+#[test]
+fn wrap_incrementale_digitare_nel_mezzo_non_sposta_le_righe_sotto() {
+    let mut text = String::new();
+    for i in 0..5000 {
+        text.push_str(if i == 2500 { "ab\n" } else { "abcdefgh\n" });
+    }
+    let mut editor = Editor::from_text(&text);
+    editor.set_viewport(10, 4);
+    editor.set_word_wrap(true);
+    // 4999 righe da 2 visuali + la riga 2500 (1) + la riga vuota finale.
+    assert_eq!(editor.visual_line_count(), 10_000);
+    let below_before = editor.visual_row_for_line(2501);
+    let at_before = editor.visual_row_for_line(2500);
+    assert_eq!(at_before, 5000);
+    // Caret dopo "ab" sulla riga 2500 (9 byte per riga prima).
+    editor.set_selection(Selection::caret(at(2500 * 9 + 2)));
+    typed(&mut editor, "cd");
+    assert_eq!(editor.line_text(2500), "abcd");
+    assert_eq!(editor.visual_row_for_line(2500), at_before);
+    assert_eq!(editor.visual_row_for_line(2501), below_before);
+    assert_eq!(editor.visual_line_count(), 10_000);
+    assert_eq!(
+        wrap_geometry(&editor),
+        fresh_wrap_geometry(editor.text(), 4)
+    );
+}
+
+#[test]
+fn wrap_incrementale_inserisci_e_cancella_righe_sopra_sposta_sotto() {
+    let mut editor = Editor::from_text("abcdefgh\nabcdefgh\nabcdefgh\n");
+    editor.set_viewport(10, 4);
+    editor.set_word_wrap(true);
+    assert_eq!(editor.visual_row_for_line(1), 2);
+    assert_eq!(editor.visual_line_count(), 7);
+    // Due righe inserite in cima: 1 + 2 righe visuali.
+    assert!(editor.insert("abcd\nabcdefgh\n"));
+    assert_eq!(editor.visual_row_for_line(2), 3);
+    assert_eq!(editor.visual_row_for_line(3), 5);
+    assert_eq!(editor.visual_line_count(), 10);
+    assert_eq!(
+        wrap_geometry(&editor),
+        fresh_wrap_geometry(editor.text(), 4)
+    );
+    // Le stesse due righe cancellate: tutto torna indietro di 3.
+    editor.set_selection(Selection {
+        anchor: at(0),
+        head: at(14),
+    });
+    assert!(editor.insert(""));
+    assert_eq!(editor.text(), "abcdefgh\nabcdefgh\nabcdefgh\n");
+    assert_eq!(editor.visual_row_for_line(1), 2);
+    assert_eq!(editor.visual_line_count(), 7);
+    assert_eq!(
+        wrap_geometry(&editor),
+        fresh_wrap_geometry(editor.text(), 4)
+    );
+}
+
+#[test]
+fn wrap_incrementale_inserti_a_catena_senza_misure_intermedie() {
+    let mut editor = Editor::from_text("riga uno lunga lunga\nseconda riga qui\nterza\n");
+    editor.set_viewport(10, 6);
+    editor.set_word_wrap(true);
+    assert!(editor.visual_line_count() > editor.line_count());
+    // Catena di insert diretti: nessun accesso di wrap tra un edit
+    // e l'altro, gli intervalli sporchi si sovrappongono e si spostano.
+    assert!(editor.insert("nuovo inizio\ncon wrapwrapwrap\n"));
+    assert!(editor.insert("XYZ"));
+    assert!(editor.insert("\nquota quota\n"));
+    assert!(editor.insert("coda"));
+    assert_eq!(
+        wrap_geometry(&editor),
+        fresh_wrap_geometry(editor.text(), 6)
+    );
+    // Cancellazione che attraversa più righe sporche/pulite.
+    let start = editor.text().find("seconda").unwrap();
+    let end = editor.text().find("terza").unwrap();
+    editor.set_selection(Selection {
+        anchor: at(start as u64),
+        head: at(end as u64),
+    });
+    assert!(editor.insert(""));
+    assert_eq!(
+        wrap_geometry(&editor),
+        fresh_wrap_geometry(editor.text(), 6)
+    );
+}
+
+#[test]
+fn wrap_incrementale_rientra_piu_righe_in_una_transazione() {
+    let text = "abcdefghij\nklmnopqrst\nuvwxyz0123\n";
+    let mut editor = Editor::from_text(text);
+    editor.set_viewport(10, 6);
+    editor.set_word_wrap(true);
+    assert!(editor.visual_line_count() > 0);
+    editor.set_selection(Selection {
+        anchor: at(0),
+        head: at(text.find("uvwxyz").unwrap() as u64 + 3),
+    });
+    assert!(key(&mut editor, Key::Tab));
+    for (line, expected) in ["    abcdefghij", "    klmnopqrst", "    uvwxyz0123", ""]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(editor.line_text(line as u64), *expected);
+    }
+    assert_eq!(
+        wrap_geometry(&editor),
+        fresh_wrap_geometry(editor.text(), 6)
+    );
+    assert!(shift(&mut editor, Key::Tab));
+    assert_eq!(
+        wrap_geometry(&editor),
+        fresh_wrap_geometry(editor.text(), 6)
+    );
+}
+
+#[test]
+fn wrap_incrementale_cambio_larghezza_ricalcola_tutto() {
+    let mut editor = Editor::from_text("abcdefghij klmnop qrstuv\nxyz\n");
+    editor.set_viewport(10, 4);
+    editor.set_word_wrap(true);
+    assert!(editor.visual_line_count() > 0);
+    assert!(editor.insert("<<"));
+    assert_eq!(
+        wrap_geometry(&editor),
+        fresh_wrap_geometry(editor.text(), 4)
+    );
+    editor.set_wrap_width(3);
+    assert_eq!(
+        wrap_geometry(&editor),
+        fresh_wrap_geometry(editor.text(), 3)
+    );
+    editor.set_wrap_width(11);
+    assert_eq!(
+        wrap_geometry(&editor),
+        fresh_wrap_geometry(editor.text(), 11)
+    );
+    editor.set_viewport(10, 4);
+    assert_eq!(
+        wrap_geometry(&editor),
+        fresh_wrap_geometry(editor.text(), 4)
+    );
+}
+
+#[test]
+fn wrap_incrementale_undo_redo_ripristina_la_geometria() {
+    let mut editor = Editor::from_text("abcdefgh\nabcdefgh\n");
+    editor.set_viewport(10, 4);
+    editor.set_word_wrap(true);
+    let before = wrap_geometry(&editor);
+    assert!(editor.insert("abcd\nabcdefghij\n"));
+    let after = wrap_geometry(&editor);
+    assert_ne!(before, after);
+    assert_eq!(after, fresh_wrap_geometry(editor.text(), 4));
+    assert!(editor.undo());
+    assert_eq!(editor.text(), "abcdefgh\nabcdefgh\n");
+    assert_eq!(wrap_geometry(&editor), before);
+    assert!(editor.redo());
+    assert_eq!(wrap_geometry(&editor), after);
+}
+
 #[test]
 fn auto_chiusura_parentesi_e_virgolette() {
     let mut e = Editor::from_text("");
@@ -1348,4 +1551,79 @@ fn ctrl_shift_z_non_rifà_piu() {
     // Il redo resta Ctrl+Y.
     assert!(ctrl(&mut e, "y"));
     assert_eq!(e.text(), "xàb");
+}
+
+/// Typing at the bottom (and the top) of a 10k-line document goes
+/// through the incremental `refresh_from` splice: the snapshot text,
+/// line starts, line texts and cursor must stay exact.
+#[test]
+fn typing_at_end_of_large_document_stays_correct() {
+    let mut model: String = (0..10_000).map(|index| format!("row{index}\n")).collect();
+    model.pop(); // last line without terminator
+    let mut e = Editor::from_text(&model);
+    assert_eq!(e.line_count(), 10_000);
+    assert_eq!(e.line_text(0), "row0");
+    assert_eq!(e.line_text(9_999), "row9999");
+
+    // Type at the very end.
+    e.set_selection(Selection::caret(at(model.len() as u64)));
+    assert!(e.insert("!tail"));
+    model.push_str("!tail");
+    assert_eq!(e.text(), model);
+    assert_eq!(e.line_count(), 10_000);
+    assert_eq!(e.line_text(9_999), "row9999!tail");
+    assert_eq!(e.line_text(0), "row0");
+    assert_eq!(e.cursor_position(), (9_999, "row9999!tail".len() as u64));
+    assert_eq!(e.cursor(), at(model.len() as u64));
+
+    // Append whole new lines at the end in one insert.
+    assert!(e.insert("\nnew1\nnew2"));
+    model.push_str("\nnew1\nnew2");
+    assert_eq!(e.text(), model);
+    assert_eq!(e.line_count(), 10_002);
+    assert_eq!(e.line_text(9_999), "row9999!tail");
+    assert_eq!(e.line_text(10_000), "new1");
+    assert_eq!(e.line_text(10_001), "new2");
+    assert_eq!(e.cursor_position(), (10_001, 4));
+
+    // Type at the very top: every later line start shifts.
+    e.set_selection(Selection::caret(at(0)));
+    assert!(e.insert("top\n"));
+    model.insert_str(0, "top\n");
+    assert_eq!(e.text(), model);
+    assert_eq!(e.line_count(), 10_003);
+    assert_eq!(e.line_text(0), "top");
+    assert_eq!(e.line_text(1), "row0");
+    assert_eq!(e.line_text(10_002), "new2");
+    assert_eq!(e.cursor_position(), (1, 0));
+
+    // Delete at the top, merging the first two lines back.
+    e.set_selection(Selection {
+        anchor: at(0),
+        head: at(4),
+    });
+    assert!(e.insert(""));
+    model.replace_range(0..4, "");
+    assert_eq!(e.text(), model);
+    assert_eq!(e.line_count(), 10_002);
+    assert_eq!(e.line_text(0), "row0");
+
+    // Backspace at the end and text after a multi-line paste at the
+    // top keep the tail line starts aligned afterwards.
+    e.set_selection(Selection::caret(at(model.len() as u64)));
+    assert!(key(&mut e, Key::Backspace));
+    model.pop();
+    assert_eq!(e.text(), model);
+    assert_eq!(e.line_text(10_001), "new");
+    assert_eq!(e.cursor_position().0, 10_001);
+
+    // Undo/redo take the full-refresh path and must still agree.
+    assert!(e.undo());
+    model.push('2');
+    assert_eq!(e.text(), model);
+    assert_eq!(e.line_text(10_001), "new2");
+    assert!(e.redo());
+    model.pop();
+    assert_eq!(e.text(), model);
+    assert_eq!(e.line_text(10_001), "new");
 }
