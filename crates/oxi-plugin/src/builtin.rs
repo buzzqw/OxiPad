@@ -1938,22 +1938,33 @@ impl AiPlugin {
             manifest: Manifest::builtin(
                 "oxipad.ai",
                 "AI",
-                vec![PluginCommand {
-                    id: "chat".to_string(),
-                    title: "Chiedi all'AI sulla selezione".to_string(),
-                    description: "Endpoint compatibile OpenAI (anche Ollama locale)".to_string(),
-                    takes_selection: true,
-                }],
+                vec![
+                    PluginCommand {
+                        id: "chat".to_string(),
+                        title: "Chiedi all'AI sulla selezione".to_string(),
+                        description: "Endpoint compatibile OpenAI (anche Ollama locale)"
+                            .to_string(),
+                        takes_selection: true,
+                    },
+                    PluginCommand {
+                        id: "configure".to_string(),
+                        title: "Configura AI…".to_string(),
+                        description: "Endpoint, modello e chiave API (dialogo impostazioni)"
+                            .to_string(),
+                        takes_selection: false,
+                    },
+                ],
                 vec![Capability::Net],
             )
             .with_panels(vec![panel(
                 "ai",
                 "AI Assistant",
                 vec![
-                    lbl("Il prompt è la selezione, salvo il campo Prompt. Endpoint/modello/chiave: Preferenze → AI (o variabili OXIPAD_AI_*). In locale (Ollama) la chiave non serve."),
+                    lbl("Il prompt è la selezione, salvo il campo Prompt. In locale (Ollama) la chiave non serve."),
                     inp("prompt", "Prompt (vuoto = selezione)"),
                     inp("system", "System prompt (opzionale)"),
                     btn("chat", "Chiedi all'AI"),
+                    btn("configure", "Configura endpoint/modello/chiave…"),
                 ],
             )]),
         }
@@ -2133,7 +2144,7 @@ impl DatabasePlugin {
                 "Database (SQLite, sola lettura)",
                 vec![
                     lbl("Query nel campo SQL o nella selezione. PostgreSQL/MySQL richiedono un driver non incluso in questo build: errore spiegato."),
-                    inp("database", "Percorso database (vuoto = OXIPAD_DB_PATH)"),
+                    inp("database", "Percorso database (vuoto = salvato o OXIPAD_DB_PATH)"),
                     inp("sql", "Query SELECT (vuoto = selezione)"),
                     inp("table", "Tabella per lo schema"),
                     btn("query", "Esegui SELECT"),
@@ -2688,12 +2699,10 @@ fn rtf_to_plain_text(rtf: &str) -> String {
                         match word {
                             "par" | "line" => out.push('\n'),
                             "tab" => out.push('\t'),
-                            "u" => {
-                                // \uN (UTF-16 con fallback): salta il
-                                // carattere di fallback che segue.
-                                if bytes.get(k) == Some(&b'?') {
-                                    k += 1;
-                                }
+                            // \uN (UTF-16 con fallback): salta il
+                            // carattere di fallback che segue.
+                            "u" if bytes.get(k) == Some(&b'?') => {
+                                k += 1;
                             }
                             _ => {}
                         }

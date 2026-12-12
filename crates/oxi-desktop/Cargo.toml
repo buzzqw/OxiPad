@@ -26,6 +26,7 @@ iced = { version = "=0.14.0", default-features = false, features = [
     "svg",
 ] }
 oxi-ui-model = { path = "../oxi-ui-model" }
+oxi-fuzzy = { path = "../oxi-fuzzy" }
 oxi-editor = { path = "../oxi-editor" }
 oxi-encoding = { path = "../oxi-encoding" }
 oxi-session = { path = "../oxi-session" }
@@ -55,6 +56,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = { version = "=0.18.0", default-features = false, features = ["xdg-portal"] }
 tokio = { version = "1", features = ["time"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
+ureq = { version = "2", features = ["json"] }
+sha2 = "0.10"
 
 [dev-dependencies]
 iced_runtime = "=0.14.0"

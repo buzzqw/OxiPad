@@ -1,6 +1,6 @@
 # Project status
 
-> Updated: **2026-12-11**. This page replaces the former
+> Updated: **2026-12-12**. This page replaces the former
 > `docs/stato.md` session log (archived in
 > [`storico/stato-2026-12-11.md`](storico/stato-2026-12-11.md)).
 > Operational plan: [`todo.md`](todo.md). Resume guide:
@@ -11,9 +11,9 @@
 The Rust workspace is complete and green: all Phase-0 kernels are
 ported and differentially tested, the Linux G0 gate is closed, and
 the iced desktop (**OxiPad**) implements the full NotePadPQ 2.3.0
-menubar (**455/464** tracked items: 8 not applicable, 1 documented
-missing — `reStructuredText` beyond the 32 exported Pygments
-aliases) including build profiles, streaming build/terminal output,
+menubar (**460/464** tracked items: 4 not applicable, 0 missing;
+`reStructuredText` closed with the documented DIV-020 alias set)
+including build profiles, streaming build/terminal output,
 a complete PDF/SyncTeX preview panel, movable/resizable panels,
 context menus, signed WASM plugins plus 15 built-in Rust plugins,
 17 themes plus user themes, and a 9-language menubar/tooltip
@@ -29,7 +29,8 @@ localization (it/en/de/es/fr/pl/ru/zh/hi).
 - `cargo clippy --workspace --all-targets -- -D warnings`: green.
 - `cargo fmt --all -- --check`: green.
 - `python3 tools/ledger_check.py --strict`: 67 entries, 0 errors.
-- Menu parity test: 455/464 (`reStructuredText` documented missing).
+- Menu parity test: 460/464 (4 not applicable: Qt export placeholder,
+  empty upstream `Windows` menu, Python-fallback indicator, About Qt).
 - Full menu collaudo (`every_menu_item_works`): green — every menu
   leaf is executed with real effects (latexmk, synctex, texlab, git,
   rustfmt where present).

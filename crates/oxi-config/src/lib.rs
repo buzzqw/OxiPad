@@ -38,11 +38,20 @@
 //! lo schema delle chiavi in [`schema`], l'import una tantum dal formato 2.x
 //! in [`import`] ([`import_qsettings_ini`]). Il formato 2.x non viene mai
 //! scritto (ADR-0008, D-01).
+//!
+//! Il lettore `.editorconfig` (scoperta a catena, `root = true`, glob di
+//! sezione) vive in [`editorconfig`] ([`EditorConfig::for_file`]).
 
+pub mod editorconfig;
 pub mod file;
 pub mod import;
 pub mod schema;
 
+pub use editorconfig::Properties;
+pub use editorconfig::{
+    EditorConfig, EndOfLine, IndentSize, IndentStyle, MaxLineLength,
+    Properties as EditorConfigProperties,
+};
 pub use file::{LegacyValue, SettingValue, SettingsError, SettingsFile};
 pub use import::{
     ImportNote, ImportReport, import_qsettings_ini, import_qsettings_ini_with_report,

@@ -973,6 +973,10 @@ pub struct Context {
     pub typewriter_mode: bool,
     pub git_gutter: bool,
     pub git_blame: bool,
+    /// Pannello caratteri / riferimenti LaTeX globali aperti (checkable
+    /// upstream): derivati dal riquadro informativo corrente in `main.rs`.
+    pub character_panel: bool,
+    pub global_refs: bool,
     pub dark: bool,
     pub left_open: bool,
     pub left_tab: usize,
@@ -1297,17 +1301,6 @@ pub fn build(ctx: &Context) -> Vec<Menu> {
             items: tools_menu(ctx),
         },
     ];
-    match ctx.mode {
-        HighlightMode::Latex if ctx.has_doc => menus.push(Menu {
-            title: "LaTeX".to_string(),
-            items: latex_menu(ctx),
-        }),
-        HighlightMode::Markdown if ctx.has_doc => menus.push(Menu {
-            title: "Markdown".to_string(),
-            items: markdown_menu(),
-        }),
-        _ => {}
-    }
     menus.push(Menu {
         title: "Compila".to_string(),
         items: build_menu(ctx),
@@ -1320,6 +1313,18 @@ pub fn build(ctx: &Context) -> Vec<Menu> {
         title: "Finestre".to_string(),
         items: window_menu(ctx),
     });
+    // Come upstream: LaTeX è il penultimo menu, dopo Windows.
+    match ctx.mode {
+        HighlightMode::Latex if ctx.has_doc => menus.push(Menu {
+            title: "LaTeX".to_string(),
+            items: latex_menu(ctx),
+        }),
+        HighlightMode::Markdown if ctx.has_doc => menus.push(Menu {
+            title: "Markdown".to_string(),
+            items: markdown_menu(),
+        }),
+        _ => {}
+    }
     menus.push(Menu {
         title: "Aiuto".to_string(),
         items: help_menu(),
@@ -1428,7 +1433,8 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
         .item("Apri file recente…", Action::RestoreRecentPick, "");
     let restore = {
         let mut b = Builder::new();
-        b.item("Ricarica dal disco", Action::Reload, "Ctrl+Shift+R")
+        // Duplicato di «Ricarica dal disco»: upstream senza scorciatoia qui.
+        b.item("Ricarica dal disco", Action::Reload, "")
             .sub("File recenti", restore_recent.build());
         b.build()
     };
@@ -1444,7 +1450,6 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
             "Shift+Ctrl+O",
         )
         .sub("File recenti", recent.build())
-        .sub("Ripristina come", restore)
         .sep();
     b.push(
         "Salva",
@@ -1470,6 +1475,7 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
         doc,
         Some("File\x1fSave All"),
     )
+    .sep()
     .push(
         "Ricarica dal disco",
         Action::Reload,
@@ -1484,6 +1490,7 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
         Action::DiffSaved,
         "",
     )
+    .sub("Ripristina come", restore)
     .sep()
     .when(doc, "Proprietà", Action::FileProperties, "Ctrl+Shift+V")
     .when(doc, "Imposta pagina…", Action::PageSetup, "")
@@ -1645,12 +1652,7 @@ fn edit_menu(ctx: &Context) -> Vec<Entry> {
         Action::Lines(LineOp::MoveDown),
         "",
     )
-    .when(
-        writable,
-        "Unisci righe",
-        Action::Lines(LineOp::Join),
-        "Ctrl+J",
-    )
+    .when(writable, "Unisci righe", Action::Lines(LineOp::Join), "")
     .sep()
     .push(
         "Commenta/decommenta",
@@ -1851,7 +1853,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
         Entry::Sep,
         Entry::Note(line_scope.to_string()),
         case("MAIUSCOLO", Case::Upper, ""),
-        case("minuscolo", Case::Lower, "Ctrl+Alt+Shift+U"),
+        case("minuscolo", Case::Lower, ""),
         case("Iniziali Maiuscole", Case::Title, ""),
         case("iNVERTI mAIUSCOLE", Case::Invert, "Ctrl+Alt+U"),
         Entry::Sep,
@@ -2229,17 +2231,21 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         "Ctrl+Alt+N",
         ctx.mode == HighlightMode::Plain,
     )
-    .when(
-        ctx.has_doc,
+    .push(
         "Pannello caratteri",
         Action::CharacterPanel,
         "",
+        Some(ctx.character_panel),
+        ctx.has_doc,
+        None,
     )
-    .when(
-        ctx.has_doc && ctx.mode == HighlightMode::Latex,
+    .push(
         "Riferimenti LaTeX globali",
         Action::GlobalLatexReferences,
         "",
+        Some(ctx.global_refs),
+        ctx.has_doc && ctx.mode == HighlightMode::Latex,
+        None,
     )
     .sep()
     .item("Aumenta zoom", Action::ZoomIn, "Ctrl++")
@@ -2298,20 +2304,24 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
 }
 
 /// Modalità di evidenziazione selezionabili, nell'ordine del ciclo.
+/// Tabella statica: niente `Vec` a ogni ricostruzione del menu.
 #[must_use]
-pub fn languages() -> Vec<HighlightMode> {
-    let mut modes = vec![
-        HighlightMode::Plain,
-        HighlightMode::Latex,
-        HighlightMode::Markdown,
-        HighlightMode::Typst,
-    ];
-    modes.extend(
-        oxi_editor::languages::LANGUAGES
-            .iter()
-            .map(HighlightMode::Code),
-    );
-    modes
+pub fn languages() -> &'static [HighlightMode] {
+    static MODES: std::sync::OnceLock<Vec<HighlightMode>> = std::sync::OnceLock::new();
+    MODES.get_or_init(|| {
+        let mut modes = vec![
+            HighlightMode::Plain,
+            HighlightMode::Latex,
+            HighlightMode::Markdown,
+            HighlightMode::Typst,
+        ];
+        modes.extend(
+            oxi_editor::languages::LANGUAGES
+                .iter()
+                .map(HighlightMode::Code),
+        );
+        modes
+    })
 }
 
 #[must_use]
@@ -2349,7 +2359,7 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
         .when(doc, "Automatico", Action::SetLanguageAuto, "")
         .when(doc, "Successivo", Action::NextLanguage, "")
         .sep();
-    for (index, mode) in languages().into_iter().enumerate() {
+    for (index, &mode) in languages().iter().enumerate() {
         if index == 4 {
             languages_menu.sep();
         }
@@ -3512,7 +3522,7 @@ mod tests {
             mode: HighlightMode::Latex,
             toolbar: true,
             quick_search: false,
-            lang_toolbar: true,
+            lang_toolbar: false,
             statusbar: true,
             line_numbers: true,
             fold_margin: true,
@@ -3525,6 +3535,8 @@ mod tests {
             typewriter_mode: false,
             git_gutter: true,
             git_blame: false,
+            character_panel: false,
+            global_refs: false,
             dark: true,
             left_open: false,
             left_tab: 0,

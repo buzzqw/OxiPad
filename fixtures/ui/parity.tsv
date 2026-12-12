@@ -144,10 +144,10 @@ Document › Smart typography	ok	Documento › Tipografia intelligente
 Document › Paragraph focus	ok	Documento › Focus paragrafo
 Document › Dictionary Language › Italiano	ok	Documento › Lingua dizionario › Italiano
 Document › Dictionary Language › English	ok	Documento › Lingua dizionario › English
-Document › Dictionary Language › Deutsch	non-applicabile	dizionario hunspell non installato
-Document › Dictionary Language › Français	non-applicabile	dizionario hunspell non installato
-Document › Dictionary Language › Español	non-applicabile	dizionario hunspell non installato
-Document › Dictionary Language › Polski	non-applicabile	dizionario hunspell non installato
+Document › Dictionary Language › Deutsch	ok	Documento › Lingua dizionario › Deutsch
+Document › Dictionary Language › Français	ok	Documento › Lingua dizionario › Français
+Document › Dictionary Language › Español	ok	Documento › Lingua dizionario › Español
+Document › Dictionary Language › Polski	ok	Documento › Lingua dizionario › Polski
 Document › Indent Type › Tab size (Tab)	ok	Documento › Tipo di rientro › Tab size (Tab)
 Document › Indent Type › Use spaces instead of tabs	ok	Documento › Tipo di rientro › Usa spazi invece di tab
 Document › Indent Width	ok	Documento › Tipo di rientro › Larghezza rientro…
@@ -189,7 +189,7 @@ Document › Set File Type › Plain Text	ok	Documento › Linguaggio: LaTeX ›
 Document › Set File Type › TypeScript	ok	Documento › Linguaggio: LaTeX › TypeScript
 Document › Set File Type › XML	ok	Documento › Linguaggio: LaTeX › XML
 Document › Set File Type › YAML	ok	Documento › Linguaggio: LaTeX › YAML
-Document › Set File Type › reStructuredText	manca	
+Document › Set File Type › reStructuredText	ok	Documento › Linguaggio: LaTeX › reStructuredText
 Document › Set Encoding › UTF-8	ok	Documento › Codifica › UTF-8
 Document › Set Encoding › UTF-8 BOM	ok	Documento › Codifica › UTF-8 BOM
 Document › Set Encoding › UTF-16 LE	ok	Documento › Codifica › UTF-16 LE

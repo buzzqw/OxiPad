@@ -93,6 +93,26 @@ fn differential_is_consistent_and_pins_every_shipped_language() {
     }
 }
 
+/// DIV-020: i code-block RST con alias Pygments non esportati (non nei 32)
+/// ricadono su un unico token `Literal.String` per il corpo, come il
+/// `ClassNotFound` di Pygments; l'evidenza è fissata qui perché il
+/// differenziale curato non contiene tali alias.
+#[test]
+fn rst_unknown_code_alias_is_a_single_string_token() {
+    let lexer = Lexer::from_tables(TABLES_JSON, "rst").unwrap();
+    let source = ".. code:: brainfuck\n\n   ++++++[->++<]>\n   +++++.\n";
+    let tokens = lexer.tokenize(source);
+    let body: Vec<_> = tokens
+        .iter()
+        .filter(|token| source[token.start..token.end].contains("++++++"))
+        .collect();
+    assert_eq!(body.len(), 1, "corpo atteso in un token: {tokens:?}");
+    assert_eq!(body[0].token_type, "Token.Literal.String");
+    let body_text = &source[body[0].start..body[0].end];
+    assert!(body_text.starts_with("   "), "{body_text:?}");
+    assert!(body_text.contains("++++++[->++<]>"), "{body_text:?}");
+}
+
 #[test]
 fn every_shipped_language_is_token_identical_to_pygments() {
     let differential = differential();

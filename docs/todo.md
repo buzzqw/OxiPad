@@ -1,12 +1,12 @@
 # OxiPad — operational TODO
 
-> Updated: **2026-12-11**. Current state: [`status.md`](status.md).
+> Updated: **2026-12-12**. Current state: [`status.md`](status.md).
 > Resume on another machine: [`handoff.md`](handoff.md).
 > Truth sources: `docs/ledger.toml`, `fixtures/ui/parity.tsv`,
 > archived history in [`storico/`](storico/).
 > Last verification (2026-12-11): full release workspace green,
 > clippy/fmt green, ledger 67 entries / 0 errors, menubar parity
-> 455/464 (8 not applicable, 1 documented missing).
+> 460/464 (4 not applicable, 0 missing).
 
 ## Done (highlights)
 
@@ -15,7 +15,7 @@
       binary `oxipad`.
 - [x] `oxi-text` (UTF-8 piece table, undo, mmap large-file viewport),
       `oxi-editor` canvas, encoding with BOM/UTF-16/32 + `chardetng`.
-- [x] NotePadPQ 2.3.0 menubar parity: 13 menus, 455/464 items, every
+- [x] NotePadPQ 2.3.0 menubar parity: 13 menus, 460/464 items, every
       item executed by the `every_menu_item_works` collaudo.
 - [x] Full build profiles (all engines), streaming build/terminal
       output, clickable LaTeX log diagnostics.

@@ -629,6 +629,12 @@ impl Editor {
         &self.buffer
     }
 
+    /// Barriera esplicita del raggruppamento undo: la prossima modifica
+    /// inizia un nuovo passo anche se ravvicinata nel tempo.
+    pub fn break_undo_group(&mut self) {
+        self.buffer.break_undo_group();
+    }
+
     /// Testo corrente (istantanea coerente con il buffer).
     pub fn text(&self) -> &str {
         &self.text
@@ -2781,6 +2787,7 @@ impl Editor {
             carets[*index] = post_start + text.len();
             delta += text.len() as i64 - (*end - *start) as i64;
         }
+        let depth_before = self.buffer.undo_depth();
         if self.buffer.apply(edits).is_err() {
             return false;
         }
@@ -2794,11 +2801,7 @@ impl Editor {
         self.selection = selections.remove(0);
         self.extra_selections = selections;
         let after = self.selections_state();
-        self.undo_selections.push((before, after));
-        if self.undo_selections.len() > MAX_HISTORY {
-            self.undo_selections.remove(0);
-        }
-        self.redo_selections.clear();
+        self.record_undo(before, after, depth_before);
         true
     }
 
@@ -2923,6 +2926,7 @@ impl Editor {
             return false;
         }
         let before = self.selections_state();
+        let depth_before = self.buffer.undo_depth();
         let edit = Edit::replace(ByteOffset(start as u64), ByteOffset(end as u64), text);
         if self.buffer.apply(vec![edit]).is_err() {
             return false;
@@ -2947,12 +2951,25 @@ impl Editor {
         self.selection = Selection::caret(ByteOffset((start + text.len()) as u64));
         self.extra_selections.clear();
         let after = self.selections_state();
-        self.undo_selections.push((before, after));
-        if self.undo_selections.len() > MAX_HISTORY {
-            self.undo_selections.remove(0);
+        self.record_undo(before, after, depth_before);
+        true
+    }
+
+    /// Registra una coppia di selezioni per undo/redo. Se il buffer ha
+    /// raggruppato l'edit (profondità invariata), aggiorna solo lo stato
+    /// «dopo» della cima: l'undo del gruppo torna alla selezione iniziale.
+    fn record_undo(&mut self, before: SelectionSet, after: SelectionSet, depth_before: usize) {
+        if self.buffer.undo_depth() == depth_before
+            && let Some(top) = self.undo_selections.last_mut()
+        {
+            top.1 = after;
+        } else {
+            self.undo_selections.push((before, after));
+            if self.undo_selections.len() > MAX_HISTORY {
+                self.undo_selections.remove(0);
+            }
         }
         self.redo_selections.clear();
-        true
     }
 
     // ----- geometria del testo --------------------------------------------

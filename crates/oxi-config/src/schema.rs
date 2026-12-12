@@ -96,6 +96,7 @@ pub const SECTIONS: &[&str] = &[
     "languagetool",
     "latex",
     "function_list",
+    "plugin",
 ];
 
 /// Chiavi note dello schema 1 (da `_DEFAULTS` di `config/settings.py`).
@@ -228,6 +229,8 @@ pub const KEYS: &[KeySpec] = &[
     s("ai/api_key", ""),
     s("ai/endpoint", ""),
     s("ai/model", ""),
+    // plugin
+    s("plugin/database_path", ""),
     b("languagetool/enabled", false),
     s("languagetool/endpoint", "http://127.0.0.1:8081/v2/check"),
     s("languagetool/command", "languagetool"),

@@ -192,29 +192,35 @@ fn crlf_e_un_solo_passo() {
 
 #[test]
 fn undo_redo_una_transazione_per_tasto() {
+    // Digitazione ravvicinata raggruppata (300 ms): «àb» è un solo passo
+    // di undo, come in Zed/Notepad; il redo li ripristina insieme.
     let mut e = Editor::from_text("x");
     key(&mut e, Key::End);
     typed(&mut e, "àb");
     assert_eq!(e.text(), "xàb");
     let rev = e.revision();
     assert!(ctrl(&mut e, "z"));
-    assert_eq!(e.text(), "xà");
-    assert_eq!(e.cursor(), at(3));
-    assert!(ctrl(&mut e, "Z"));
     assert_eq!(e.text(), "x");
     assert_eq!(e.cursor(), at(1));
     assert!(!ctrl(&mut e, "z"));
     assert!(ctrl(&mut e, "y"));
-    assert_eq!(e.text(), "xà");
-    assert!(e.handle(Message::Key(KeyInput::text("z").ctrl().shift())));
     assert_eq!(e.text(), "xàb");
     assert_eq!(e.cursor(), at(4));
     assert!(e.revision() > rev);
+    // Con una barriera esplicita i tasti tornano passi separati.
+    e.set_selection(Selection::caret(at(4)));
+    e.break_undo_group();
+    typed(&mut e, "c");
+    assert_eq!(e.text(), "xàbc");
+    assert!(ctrl(&mut e, "z"));
+    assert_eq!(e.text(), "xàb");
+    assert!(ctrl(&mut e, "z"));
+    assert_eq!(e.text(), "x");
     // Una nuova modifica svuota il redo.
     ctrl(&mut e, "z");
     typed(&mut e, "q");
     assert!(!ctrl(&mut e, "y"));
-    assert_eq!(e.text(), "xàq");
+    assert_eq!(e.text(), "xq");
 }
 
 #[test]

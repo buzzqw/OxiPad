@@ -851,6 +851,21 @@ impl AppSettings {
         self.file.get_str("ai/model").unwrap_or_default()
     }
 
+    /// Percorso del database SQLite del plugin Database (vuoto = nessuno;
+    /// `OXIPAD_DB_PATH` resta come override da ambiente nel plugin).
+    pub fn database_path(&self) -> String {
+        self.file
+            .get_str("plugin/database_path")
+            .unwrap_or_default()
+    }
+
+    pub fn set_database_path(&mut self, path: &str) -> bool {
+        self.set(
+            "plugin/database_path",
+            SettingValue::String(path.trim().to_string()),
+        )
+    }
+
     pub fn set_ai(&mut self, endpoint: &str, model: &str) -> bool {
         let endpoint_ok = self.set(
             "ai/endpoint",
@@ -1576,8 +1591,9 @@ impl AppSettings {
     }
 
     /// Barra di formattazione LaTeX/Markdown (`view/lang_toolbar` della 2.x).
+    /// Default spento come `checked=false` upstream in 2.3.0.
     pub fn lang_toolbar(&self) -> bool {
-        self.file.get_bool("view/lang_toolbar").unwrap_or(true)
+        self.file.get_bool("view/lang_toolbar").unwrap_or(false)
     }
 
     pub fn toggle_lang_toolbar(&mut self) -> bool {

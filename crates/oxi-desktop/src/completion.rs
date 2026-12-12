@@ -364,7 +364,12 @@ pub fn fuzzy_score(needle: &str, haystack: &str) -> i32 {
 
 /// Espansione snippet: tabstop `${n:default}`, `${n}`, `$n`, `$0`,
 /// variabili `${FILENAME}`/`${DATE}`/`${CLIPBOARD}` da `vars`.
-/// I tabstop uguali sono specchi (stesso default del primo).
+/// I tabstop uguali sono specchi (stesso default del primo) e sono
+/// TUTTI restituiti, raggruppati per indice crescente (1..n, poi
+/// 0/finale), in ordine di documento dentro ogni gruppo.
+/// I default possono contenere placeholder annidati
+/// (`${1:a${2:b}c}`), espansi ricorsivamente, e gli escape
+/// `\$`, `\}` e `\\` producono i caratteri letterali `$`, `}`, `\`.
 /// Come [`expand_snippet`] ma restituisce tutti i tabstop in ordine
 /// di visita (1..n, poi 0/finale): `(testo, tabstops)`.
 #[must_use]
@@ -376,66 +381,130 @@ pub fn expand_snippet_full(
     (text, stops)
 }
 
-fn expand_snippet_inner(
+/// Indice della `}` che chiude il `${` il cui contenuto inizia a
+/// `start`. Conta la profondità dei `${` annidati e rispetta gli
+/// escape `\$`, `\}` ed `\\` (un `\}` non chiude, un `\\` consuma
+/// la seconda barra così la `}` seguente chiude regolarmente).
+fn find_placeholder_close(body: &str, start: usize) -> Option<usize> {
+    let bytes = body.as_bytes();
+    let mut depth = 1usize;
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if i + 1 < bytes.len() && matches!(bytes[i + 1], b'$' | b'}' | b'\\') => {
+                i += 2;
+            }
+            b'$' if i + 1 < bytes.len() && bytes[i + 1] == b'{' => {
+                depth += 1;
+                i += 2;
+            }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Espande un frammento di snippet (l'intero corpo o il default di
+/// un placeholder). Restituisce `(testo, tabstop, finale)`: i
+/// tabstop sono `(nome, inizio, lunghezza)` con offset relativi al
+/// frammento, in ordine di documento (ogni occorrenza, specchi
+/// inclusi); `finale` è l'offset relativo di `$0`, se presente.
+/// `defaults` è condivisa fra richiami annidati: la prima
+/// occorrenza di un nome ne definisce il valore (dopo espansione
+/// ricorsiva del default), le successive lo riusano come specchio.
+fn expand_snippet_fragment(
     body: &str,
     vars: &HashMap<&str, String>,
-) -> (String, usize, usize, Vec<(usize, usize)>) {
+    defaults: &mut HashMap<String, String>,
+) -> (String, Vec<(String, usize, usize)>, Option<usize>) {
     let mut out = String::with_capacity(body.len());
-    let mut defaults: HashMap<String, String> = HashMap::new();
-    let mut first_stop: Option<(usize, usize)> = None;
-    let mut final_stop: Option<usize> = None;
     let mut stops: Vec<(String, usize, usize)> = Vec::new();
+    let mut final_stop: Option<usize> = None;
     let bytes = body.as_bytes();
     let mut i = 0usize;
     while i < body.len() {
+        // Escape LSP: `\$`, `\}`, `\\` -> carattere letterale. Ogni
+        // altro `\x` resta com'è (i comandi LaTeX `\begin` ecc.).
+        if bytes[i] == b'\\' && i + 1 < body.len() && matches!(bytes[i + 1], b'$' | b'}' | b'\\') {
+            out.push(bytes[i + 1] as char);
+            i += 2;
+            continue;
+        }
         if bytes[i] == b'$' && i + 1 < body.len() {
             if bytes[i + 1] == b'{' {
-                if let Some(close) = body[i + 2..].find('}') {
-                    let inner = &body[i + 2..i + 2 + close];
+                if let Some(close) = find_placeholder_close(body, i + 2) {
+                    let inner = &body[i + 2..close];
                     let (name, default) = match inner.split_once(':') {
-                        Some((n, d)) => (n, d.to_string()),
-                        None => (inner, String::new()),
+                        Some((n, d)) => (n, d),
+                        None => (inner, ""),
                     };
-                    let value = if let Some(var) = vars.get(name) {
-                        var.clone()
-                    } else if name == "0" {
-                        default.clone()
-                    } else if let Some(previous) = defaults.get(name) {
-                        previous.clone()
-                    } else {
-                        defaults.insert(name.to_string(), default.clone());
-                        default
-                    };
-                    let at = out.len();
-                    if name == "0" {
-                        final_stop = Some(at);
-                    } else if name.chars().all(|c| c.is_ascii_digit()) && !name.is_empty() {
-                        if first_stop.is_none() {
-                            first_stop = Some((at, value.len()));
+                    let numeric = !name.is_empty() && name.chars().all(|c| c.is_ascii_digit());
+                    if let Some(var) = vars.get(name) {
+                        let at = out.len();
+                        if name == "0" {
+                            final_stop = Some(at);
+                        } else if numeric {
+                            stops.push((name.to_string(), at, var.len()));
                         }
-                        if !stops.iter().any(|(n, _, _)| n == name) {
+                        out.push_str(var);
+                    } else if name == "0" || !defaults.contains_key(name) {
+                        // Prima occorrenza (o `$0`): il default va
+                        // espanso ricorsivamente (annidati ed escape);
+                        // il testo espanso diventa il valore negli
+                        // specchi successivi. `$0` non entra mai in
+                        // `defaults` e resta il tabstop finale.
+                        let at = out.len();
+                        let (text, inner_stops, inner_final) =
+                            expand_snippet_fragment(default, vars, defaults);
+                        if name == "0" {
+                            for (n, s, l) in inner_stops {
+                                stops.push((n, at + s, l));
+                            }
+                            final_stop = Some(at);
+                        } else {
+                            defaults.insert(name.to_string(), text.clone());
+                            if numeric {
+                                stops.push((name.to_string(), at, text.len()));
+                            }
+                            for (n, s, l) in inner_stops {
+                                stops.push((n, at + s, l));
+                            }
+                            if let Some(f) = inner_final {
+                                final_stop = Some(at + f);
+                            }
+                        }
+                        out.push_str(&text);
+                    } else {
+                        // Specchio: riusa il default già espanso del
+                        // primo tabstop con questo nome, senza
+                        // riespandere (né ritabstoppare) l'annidato.
+                        let value = defaults.get(name).cloned().unwrap_or_default();
+                        let at = out.len();
+                        if numeric {
                             stops.push((name.to_string(), at, value.len()));
                         }
+                        out.push_str(&value);
                     }
-                    out.push_str(&value);
-                    i += close + 3;
+                    i = close + 1;
                     continue;
                 }
             } else if bytes[i + 1].is_ascii_digit() {
                 let num = (bytes[i + 1] - b'0').to_string();
-                let value = defaults.get(&num).cloned().unwrap_or_default();
                 let at = out.len();
                 if num == "0" {
                     final_stop = Some(at);
                 } else {
-                    if first_stop.is_none() {
-                        first_stop = Some((at, value.len()));
-                    }
-                    if !stops.iter().any(|(n, _, _)| n == &num) {
-                        stops.push((num.clone(), at, value.len()));
-                    }
+                    let value = defaults.get(&num).cloned().unwrap_or_default();
+                    stops.push((num, at, value.len()));
+                    out.push_str(&value);
                 }
-                out.push_str(&value);
                 i += 2;
                 continue;
             }
@@ -444,10 +513,25 @@ fn expand_snippet_inner(
         out.push_str(&body[i..i + ch_len]);
         i += ch_len;
     }
-    let (caret, select) = match first_stop {
-        Some((at, len)) => (at, len),
-        None => (final_stop.unwrap_or(out.len()), 0),
-    };
+    (out, stops, final_stop)
+}
+
+fn expand_snippet_inner(
+    body: &str,
+    vars: &HashMap<&str, String>,
+) -> (String, usize, usize, Vec<(usize, usize)>) {
+    let mut defaults: HashMap<String, String> = HashMap::new();
+    let (text, mut stops, final_stop) = expand_snippet_fragment(body, vars, &mut defaults);
+    // Caret/select: primo tabstop in ordine di documento (prima
+    // dell'ordinamento per indice qui sotto), come prima.
+    let (caret, select) = stops
+        .first()
+        .map_or((final_stop.unwrap_or(text.len()), 0), |(_, at, len)| {
+            (*at, *len)
+        });
+    // Ordine di visita: indici crescenti, `$0` per ultimo. La
+    // sort è stabile, quindi gli specchi dello stesso indice
+    // restano in ordine di documento e NESSUNO viene deduplicato.
     stops.sort_by_key(|(name, _, _)| name.parse::<usize>().unwrap_or(usize::MAX));
     let mut ordered: Vec<(usize, usize)> = stops.iter().map(|(_, at, len)| (*at, *len)).collect();
     if let Some(end) = final_stop
@@ -458,7 +542,7 @@ fn expand_snippet_inner(
     if ordered.is_empty() {
         ordered.push((caret, select));
     }
-    (out, caret, select, ordered)
+    (text, caret, select, ordered)
 }
 
 struct ParsedTerm {
@@ -509,6 +593,8 @@ pub struct Inputs<'a> {
     pub usage: &'a std::collections::HashMap<String, i64>,
     /// Conteggii uso ambienti (`ambiente -> n`).
     pub env_usage: &'a std::collections::HashMap<String, i64>,
+    /// Variabili snippet (`FILENAME`, `TM_FILENAME`, `DATE`, …) dal glue.
+    pub snippet_vars: &'a std::collections::HashMap<&'a str, String>,
 }
 
 /// Segnali di scoring aggiuntivi, retro-compatibili: [`candidates`]
@@ -1340,7 +1426,7 @@ fn word_candidates(
                         def.description.to_string(),
                         "snippet",
                     );
-                    let (text, stops) = expand_snippet_full(def.body, &HashMap::new());
+                    let (text, stops) = expand_snippet_full(def.body, inputs.snippet_vars);
                     let (caret, select) = stops.first().copied().unwrap_or((text.len(), 0));
                     cand.insert = text;
                     cand.caret_at = Some(caret);
@@ -1503,6 +1589,7 @@ mod tests {
             open_environments: &[],
             usage: Box::leak(Box::new(std::collections::HashMap::new())),
             env_usage: Box::leak(Box::new(std::collections::HashMap::new())),
+            snippet_vars: Box::leak(Box::new(std::collections::HashMap::new())),
         }
     }
 
@@ -1586,6 +1673,87 @@ mod tests {
         let (caret, select) = stops[0];
         assert_eq!(&text[caret..caret + select], "nome");
         assert_eq!(stops.len(), 3);
+    }
+
+    #[test]
+    fn snippet_mirrored_tabstops_all_returned_grouped_by_index() {
+        // Specchi braced e bare: TUTTE le occorrenze, non solo la
+        // prima per indice, in ordine di documento nel gruppo.
+        let (text, stops) = expand_snippet_full("${1:foo} and $1 and ${1}", &HashMap::new());
+        assert_eq!(text, "foo and foo and foo");
+        assert_eq!(stops, vec![(0, 3), (8, 3), (16, 3)]);
+
+        // Raggruppamento per indice crescente anche se nel testo
+        // l'indice 2 precede l'1; `$0` sempre per ultimo.
+        let (text, stops) = expand_snippet_full("${2:b} ${1:a} $2 $1 $0", &HashMap::new());
+        assert_eq!(text, "b a b a ");
+        assert_eq!(stops, vec![(2, 1), (6, 1), (0, 1), (4, 1), (8, 0)]);
+    }
+
+    #[test]
+    fn snippet_nested_placeholders_expand_recursively() {
+        // Il default esterno è il testo dell'annidato già espanso;
+        // entrambi i tabstop compaiono (esterno prima: indice 1 < 2).
+        let (text, stops) = expand_snippet_full("${1:a${2:b}c}", &HashMap::new());
+        assert_eq!(text, "abc");
+        assert_eq!(stops, vec![(0, 3), (1, 1)]);
+
+        let (text, stops) = expand_snippet_full("${1:${2:x}}", &HashMap::new());
+        assert_eq!(text, "x");
+        assert_eq!(stops, vec![(0, 1), (0, 1)]);
+
+        // Il default annidato entra nella mappa specchi: `$2`
+        // dopo l'annidato vale `x` e produce il suo tabstop.
+        let (text, stops) = expand_snippet_full("${1:${2:x}} $2", &HashMap::new());
+        assert_eq!(text, "x x");
+        assert_eq!(stops, vec![(0, 1), (0, 1), (2, 1)]);
+    }
+
+    #[test]
+    fn snippet_escapes_produce_literal_characters() {
+        // `\$` non apre un tabstop.
+        let (text, stops) = expand_snippet_full(r"\$1", &HashMap::new());
+        assert_eq!(text, "$1");
+        assert_eq!(stops, vec![(2, 0)]);
+
+        // `\}` dentro un default non lo chiude e vale `}` letterale.
+        let (text, stops) = expand_snippet_full(r"${1:a\}b} rest", &HashMap::new());
+        assert_eq!(text, "a}b rest");
+        assert_eq!(stops, vec![(0, 3)]);
+
+        // `\\` vale `\` e lascia attivo il `$1` che segue.
+        let (text, stops) = expand_snippet_full(r"\\$1", &HashMap::new());
+        assert_eq!(text, "\\");
+        assert_eq!(stops, vec![(1, 0)]);
+
+        // Escape anche nel corpo: `\$` letterale, poi tabstop vero.
+        let (text, stops) = expand_snippet_full(r"\$${1:x}", &HashMap::new());
+        assert_eq!(text, "$x");
+        assert_eq!(stops, vec![(1, 1)]);
+
+        // Un `\` non di escape (LaTeX `\b`) resta intatto.
+        let (text, stops) = expand_snippet_full(r"\begin{x}", &HashMap::new());
+        assert_eq!(text, r"\begin{x}");
+        assert_eq!(stops, vec![(text.len(), 0)]);
+    }
+
+    #[test]
+    fn snippet_basic_cases_and_variables_unchanged() {
+        // Variabile da `vars`, con precedenza sul default.
+        let vars: HashMap<&str, String> = HashMap::from([("FILENAME", "main.tex".to_string())]);
+        let (text, stops) = expand_snippet_full("${FILENAME:ignored} $0", &vars);
+        assert_eq!(text, "main.tex ");
+        assert_eq!(stops, vec![(9, 0)]);
+
+        // Solo `$0`: finale a lunghezza zero in fondo.
+        let (text, stops) = expand_snippet_full("x$0", &HashMap::new());
+        assert_eq!(text, "x");
+        assert_eq!(stops, vec![(1, 0)]);
+
+        // Nessun tabstop: un solo stop vuoto a fine testo.
+        let (text, stops) = expand_snippet_full("plain", &HashMap::new());
+        assert_eq!(text, "plain");
+        assert_eq!(stops, vec![(5, 0)]);
     }
 
     #[test]

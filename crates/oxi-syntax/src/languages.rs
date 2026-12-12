@@ -125,15 +125,18 @@ pub const LANGUAGES: &[Language] = &[
 ];
 
 pub fn by_alias(alias: &str) -> Option<&'static Language> {
-    let alias = alias.to_lowercase();
-    LANGUAGES.iter().find(|language| language.alias == alias)
+    LANGUAGES
+        .iter()
+        .find(|language| language.alias.eq_ignore_ascii_case(alias))
 }
 
 pub fn by_extension(extension: &str) -> Option<&'static Language> {
-    let extension = extension.to_lowercase();
-    LANGUAGES
-        .iter()
-        .find(|language| language.extensions.contains(&extension.as_str()))
+    LANGUAGES.iter().find(|language| {
+        language
+            .extensions
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+    })
 }
 
 #[cfg(test)]

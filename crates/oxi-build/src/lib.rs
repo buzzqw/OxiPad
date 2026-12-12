@@ -10,6 +10,13 @@ pub mod export;
 pub mod process;
 pub mod profiles;
 pub mod tasks;
+pub mod zed_tasks;
+
+pub use zed_tasks::{
+    Hide, ResolveContext, ResolvedTask, Reveal, SaveAction, Shell, TaskContext, TaskTemplate,
+    load_tasks, load_tasks_from_file, parse_tasks, parse_tasks_json, resolve, resolve_tasks,
+    substitute, try_parse_tasks,
+};
 
 /// Profili di compilazione LaTeX selezionabili («Build Profiles…»).
 pub const LATEX_PROFILES: &[&str] = &["latexmk", "pdflatex", "lualatex", "xelatex", "tectonic"];

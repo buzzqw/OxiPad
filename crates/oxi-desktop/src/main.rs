@@ -436,6 +436,16 @@ enum BuildEvent {
     Done(Result<ProcessOutput, String>),
 }
 
+/// Esito del controllo aggiornamenti: `(tag, url release, asset)`.
+type UpdateCheckResult = Result<(String, String, Option<(String, usize, Option<String>)>), String>;
+
+/// Eventi del download di aggiornamento (thread dedicato, progresso incluso).
+#[derive(Debug, Clone)]
+enum UpdateEvent {
+    Progress(usize, usize),
+    Done(Result<PathBuf, String>),
+}
+
 #[derive(Debug, Clone)]
 enum Msg {
     ToggleTop(usize),
@@ -626,6 +636,8 @@ enum Msg {
     /// Lo scrollable del log ha cambiato posizione: `true` se è al fondo.
     BuildLogScrolled(bool),
     TerminalStream(BuildEvent),
+    /// Click dentro un pannello modale (cattura: non deve chiuderlo).
+    PanelPress,
     // Gestore «Profili di compilazione…».
     ProfilesClose,
     ProfilesSelect(usize),
@@ -649,6 +661,8 @@ enum Msg {
     LspRenameDone(Result<Vec<(PathBuf, Vec<oxi_lsp::TextEdit>)>, String>),
     LspFormatDone(Result<Vec<oxi_lsp::TextEdit>, String>),
     SpellDone(Result<String, String>),
+    UpdateCheckDone(UpdateCheckResult),
+    UpdateDownloadStream(UpdateEvent),
     CompletionPick(usize),
     CompletionClose,
     SpreadsheetSelect(usize, usize),
@@ -673,6 +687,9 @@ enum Msg {
     #[allow(dead_code)]
     TerminalInput(String),
     TerminalFocus,
+    /// Doppio click su una riga del terminale: apre il riferimento
+    /// `file:riga[:colonna]` contenuto (indice nella vista a righe).
+    TerminalLineOpen(usize),
     #[allow(dead_code)]
     TerminalRun,
     TerminalRestart,
@@ -908,6 +925,8 @@ enum PromptKind {
     AutobackupDir,
     /// «Directory CWL»: separate da `;` o `:`.
     CwlDirs,
+    /// Conferma aggiornamento online: scrivere INSTALLA per applicarlo.
+    UpdateInstall,
 }
 
 /// Elenco di scelte di uno strumento (es. conversioni di testo).
@@ -1392,6 +1411,12 @@ struct State {
     /// Generazione del ricalcolo differito di outline/anteprima: un tasto
     /// nuovo invalida il timer precedente.
     panel_refresh_generation: u64,
+    /// Release trovata da «Controlla aggiornamenti» in attesa di conferma:
+    /// `(tag, url asset, dimensione attesa, url .sha256 opzionale)`.
+    pending_update: Option<(String, String, usize, Option<String>)>,
+    /// Cache `.editorconfig` per scheda: `(percorso, proprietà risolte)`.
+    editorconfig_cache:
+        std::collections::HashMap<TabId, (PathBuf, oxi_config::editorconfig::Properties)>,
 }
 
 fn profile_extension(path: &Path) -> String {
@@ -2286,6 +2311,8 @@ impl State {
             spell_words: Vec::new(),
             spell_diags: Vec::new(),
             spell_last_run: None,
+            pending_update: None,
+            editorconfig_cache: std::collections::HashMap::new(),
             refcheck_open: false,
             refcheck_items: Vec::new(),
             completion_suppressed_prefix: String::new(),
@@ -3986,6 +4013,51 @@ impl State {
             .map_or(&[], |(_, terms)| terms);
         let usage_map = self.settings.completion_usage_map();
         let env_usage_map = self.settings.env_usage_map();
+        // Variabili snippet dal documento attivo (nomi classici + stile TM).
+        let mut snippet_vars: std::collections::HashMap<&'static str, String> =
+            std::collections::HashMap::new();
+        if let Some(path) = active_path(self) {
+            let filename = path
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            let stem = path
+                .file_stem()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            let full = path.to_string_lossy().into_owned();
+            let dir = path
+                .parent()
+                .map_or_else(String::new, |dir| dir.to_string_lossy().into_owned());
+            let ext = path
+                .extension()
+                .map_or_else(String::new, |ext| ext.to_string_lossy().into_owned());
+            for (key, value) in [
+                ("FILENAME", &filename),
+                ("TM_FILENAME", &filename),
+                ("TM_FILENAME_BASE", &stem),
+                ("FILEPATH", &full),
+                ("TM_FILEPATH", &full),
+                ("DIRNAME", &dir),
+                ("TM_DIRNAME", &dir),
+                ("EXT", &ext),
+                ("TM_FILE_EXTENSION", &ext),
+            ] {
+                snippet_vars.insert(key, value.clone());
+            }
+        }
+        let now = chrono::Local::now();
+        snippet_vars.insert("DATE", now.format("%Y-%m-%d").to_string());
+        snippet_vars.insert("TIME", now.format("%H:%M:%S").to_string());
+        snippet_vars.insert("YEAR", now.format("%Y").to_string());
+        snippet_vars.insert("MONTH", now.format("%m").to_string());
+        snippet_vars.insert("DAY", now.format("%d").to_string());
+        if let Some(editor) = self.active_editor() {
+            let (line, column) = editor.cursor_position();
+            snippet_vars.insert("LINE_NUMBER", (line + 1).to_string());
+            snippet_vars.insert("COLUMN_NUMBER", (column + 1).to_string());
+        }
+        if let Some(clip) = self.clipboard_history.first() {
+            snippet_vars.insert("CLIPBOARD", clip.clone());
+        }
         let inputs = completion::Inputs {
             words: &doc_words,
             all_words: &all_words,
@@ -4000,6 +4072,7 @@ impl State {
             open_environments: &open_environments,
             usage: &usage_map,
             env_usage: &env_usage_map,
+            snippet_vars: &snippet_vars,
         };
         let scoring = completion::Scoring {
             docfreq: self.completion_document_word_counts(tab),
@@ -4441,6 +4514,64 @@ impl State {
         }
     }
 
+    /// Proprietà `.editorconfig` della scheda (cache per percorso): vuote
+    /// se il file non ha percorso o non esiste alcuna regola applicabile.
+    fn editorconfig_props(&mut self, tab: TabId) -> oxi_config::editorconfig::Properties {
+        let path = self
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|entry| entry.id == tab)
+            .and_then(|entry| entry.path.clone());
+        let Some(path) = path else {
+            return oxi_config::editorconfig::Properties::default();
+        };
+        if let Some((cached_path, props)) = self.editorconfig_cache.get(&tab)
+            && *cached_path == path
+        {
+            return props.clone();
+        }
+        let props = oxi_config::editorconfig::EditorConfig::for_file(&path).properties;
+        self.editorconfig_cache.insert(tab, (path, props.clone()));
+        props
+    }
+
+    /// Larghezza indentazione effettiva: `.editorconfig` della scheda,
+    /// altrimenti l'impostazione globale.
+    fn tab_width_for(&mut self, tab: TabId) -> usize {
+        let props = self.editorconfig_props(tab);
+        props
+            .effective_indent_size()
+            .map_or_else(|| self.settings.tab_width(), |n| n as usize)
+    }
+
+    /// Come [`Self::tab_width_for`] per lo stile (tab/spazi).
+    fn use_tabs_for(&mut self, tab: TabId) -> bool {
+        let props = self.editorconfig_props(tab);
+        match props.indent_style {
+            Some(oxi_config::editorconfig::IndentStyle::Tab) => true,
+            Some(oxi_config::editorconfig::IndentStyle::Space) => false,
+            None => self.settings.use_tabs(),
+        }
+    }
+
+    /// Larghezza indentazione della scheda attiva (fallback: globale).
+    fn active_tab_width(&mut self) -> usize {
+        match self.active() {
+            Some(tab) => self.tab_width_for(tab),
+            None => self.settings.tab_width(),
+        }
+    }
+
+    /// Stile indentazione della scheda attiva (fallback: globale).
+    fn active_use_tabs(&mut self) -> bool {
+        match self.active() {
+            Some(tab) => self.use_tabs_for(tab),
+            None => self.settings.use_tabs(),
+        }
+    }
+
     fn save_active(&mut self) {
         if let Some(tab) = self.active() {
             self.save_tab(tab);
@@ -4543,6 +4674,14 @@ impl State {
             typewriter_mode: self.settings.typewriter_mode(),
             git_gutter: self.settings.git_gutter(),
             git_blame: self.settings.git_blame_inline(),
+            character_panel: self
+                .info
+                .as_ref()
+                .is_some_and(|(title, _)| title == "Pannello caratteri"),
+            global_refs: self
+                .info
+                .as_ref()
+                .is_some_and(|(title, _)| title == "Riferimenti LaTeX globali"),
             dark: self.settings.is_dark(),
             left_open: self.panels.left_open && !self.focus_mode,
             left_tab: self.panels.left_tab,
@@ -5037,6 +5176,7 @@ impl State {
             self.status = "Save As non ancora collegato in U3".to_string();
             return;
         };
+        let ec_props = self.editorconfig_props(tab);
         let Some(editor) = self.documents.get(&tab) else {
             return;
         };
@@ -5045,14 +5185,16 @@ impl State {
         // applicate al buffer così disco e documento restano coerenti.
         let formatted = {
             let mut formatted = editor.text().to_string();
-            if self.settings.trim_trailing_on_save() {
+            if self.settings.trim_trailing_on_save()
+                || ec_props.trim_trailing_whitespace == Some(true)
+            {
                 let trimmed: Vec<&str> = formatted
                     .split('\n')
                     .map(|line| line.trim_end_matches([' ', '\t']))
                     .collect();
                 formatted = trimmed.join("\n");
             }
-            if self.settings.add_newline_eof()
+            if (self.settings.add_newline_eof() || ec_props.insert_final_newline == Some(true))
                 && !formatted.is_empty()
                 && !formatted.ends_with('\n')
             {
@@ -5403,6 +5545,30 @@ fn run_plugin_message(
     command: String,
     params: Option<serde_json::Value>,
 ) -> Task<Msg> {
+    // «Configura AI…» apre il dialogo impostazioni invece di eseguire un comando.
+    if plugin == "oxipad.ai" && command == "configure" {
+        return update(state, Msg::AiOpen);
+    }
+    // Database: percorso salvato nelle impostazioni se il pannello non ne dà uno.
+    let mut params = params;
+    if plugin == "oxipad.db" {
+        let saved = state.settings.database_path();
+        if !saved.is_empty() {
+            let obj = params.get_or_insert_with(|| serde_json::json!({"inputs": {}, "checks": {}}));
+            if let Some(inputs) = obj
+                .get_mut("inputs")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                let current = inputs
+                    .get("database")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                if current.trim().is_empty() {
+                    inputs.insert("database".to_string(), serde_json::Value::String(saved));
+                }
+            }
+        }
+    }
     let Some(tab) = state.active() else {
         state.status = "Nessun documento attivo".to_string();
         return Task::none();
@@ -5654,7 +5820,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::SortPick(choice) => state.sort_choice = choice,
         Msg::SortSubmit => {
             state.sort_dialog = false;
-            let tab_width = state.settings.tab_width();
+            let tab_width = state.active_tab_width();
             let op = state.sort_choice.op();
             state.edit_with(|text, sel| textops::line_op(text, sel, op, tab_width));
             state.set_editor_keyboard(true);
@@ -5672,7 +5838,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             let Some(prompt) = state.prompt.take() else {
                 return Task::none();
             };
-            let tab_width = state.settings.tab_width();
+            let tab_width = state.active_tab_width();
             match prompt.kind {
                 PromptKind::RemoveEveryNth => match prompt.value.trim().parse::<usize>() {
                     Ok(n) if (2..=100).contains(&n) => {
@@ -5790,6 +5956,21 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         "CWL: {packages} pacchetti caricati da {} directory",
                         dirs.len()
                     );
+                }
+                PromptKind::UpdateInstall => {
+                    if !prompt.value.trim().eq_ignore_ascii_case("installa") {
+                        state.pending_update = None;
+                        state.status = "Aggiornamento annullato".to_string();
+                    } else if std::env::var_os("OXIPAD_NO_UPDATE_CHECK").is_some() {
+                        state.pending_update = None;
+                        state.status =
+                            "Aggiornamento simulato nei test (rete disabilitata)".to_string();
+                    } else if let Some((tag, url, size, sha_url)) = state.pending_update.take() {
+                        state.status = format!("Scaricamento aggiornamento {tag}…");
+                        return start_update_download(url, size, sha_url);
+                    } else {
+                        state.status = "Nessun aggiornamento in attesa".to_string();
+                    }
                 }
                 PromptKind::PreviewZoom => {
                     let parsed = prompt
@@ -6071,6 +6252,38 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     let Some(name) = chooser.items.get(index).cloned() else {
                         return Task::none();
                     };
+                    // `save:` delle attività tasks.json: salva prima di eseguire.
+                    {
+                        let dir = active_path(state)
+                            .and_then(|path| path.parent().map(Path::to_path_buf))
+                            .unwrap_or_else(|| state.file_browser_root.clone());
+                        let ctx = task_context_for(state, &dir);
+                        let templates =
+                            oxi_build::zed_tasks::load_tasks(&[dir.clone(), paths::config_dir()]);
+                        let save = oxi_build::zed_tasks::resolve_tasks(&templates, &ctx)
+                            .iter()
+                            .find(|task| task.label == name)
+                            .map(|task| task.save);
+                        match save {
+                            Some(oxi_build::zed_tasks::SaveAction::Current) => {
+                                state.save_active();
+                            }
+                            Some(oxi_build::zed_tasks::SaveAction::All) => {
+                                let tabs: Vec<TabId> = state
+                                    .model
+                                    .snapshot()
+                                    .tabs
+                                    .iter()
+                                    .filter(|tab| tab.modified && tab.path.is_some())
+                                    .map(|tab| tab.id)
+                                    .collect();
+                                for tab in tabs {
+                                    state.save_tab(tab);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                     let dir = active_path(state)
                         .and_then(|path| path.parent().map(Path::to_path_buf))
                         .unwrap_or_else(|| state.file_browser_root.clone());
@@ -7021,7 +7234,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.status = "Nessun documento attivo".to_string();
                 return Task::none();
             };
-            let bytes = oxi_pdf::text_pdf(editor.text());
+            let (paper, margins) = state.settings.page_setup();
+            let bytes = page_pdf(editor.text(), &paper, margins);
             match fs::write(&path, bytes) {
                 Ok(()) => state.status = format!("PDF generato in {}", path.display()),
                 Err(error) => state.status = format!("Generazione PDF non riuscita: {error}"),
@@ -7044,6 +7258,18 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 .insert((plugin, panel, widget), value);
         }
         Msg::PluginPanelButton(plugin, panel, command) => {
+            // Il percorso digitato nel pannello Database diventa l'impostazione
+            // persistente (la prossima volta parte già compilato).
+            if plugin == "oxipad.db"
+                && let Some(path) = state.plugin_panel_inputs.get(&(
+                    plugin.clone(),
+                    panel.clone(),
+                    "database".to_string(),
+                ))
+                && !path.trim().is_empty()
+            {
+                state.settings.set_database_path(path);
+            }
             let params = plugin_panel_params(state, &plugin, &panel);
             let task = run_plugin_message(state, plugin, command, Some(params));
             if state.pending_plugin.is_none() {
@@ -7860,6 +8086,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::BottomTab(index) => {
             state.panels.bottom_tab = if index == 2 { 0 } else { index.min(4) };
             state.panels.bottom_open = true;
+            resize_terminal_pty(state);
             state.terminal_focused = false;
             state.set_editor_keyboard(true);
             if state.panels.bottom_tab == 4 {
@@ -8060,6 +8287,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return iced::clipboard::write(text);
             }
         }
+        Msg::PanelPress => {}
         Msg::ProfilesClose => {
             state.profiles_ui = None;
             state.set_editor_keyboard(true);
@@ -8830,6 +9058,71 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return start_build(state);
             }
         }
+        Msg::UpdateCheckDone(result) => {
+            let versione = env!("CARGO_PKG_VERSION");
+            match result {
+                Ok((tag, url, _asset)) if tag.trim_start_matches('v') == versione => {
+                    let body = format!("OxiPad {versione} è l'ultima release ({tag}).\n\n{url}");
+                    state.info = Some(("Controlla aggiornamenti".to_string(), body));
+                }
+                Ok((tag, url, Some((asset_url, size, sha_url)))) => {
+                    let body = format!(
+                        "OxiPad {versione}: disponibile la release {tag}.\n\n\
+                         Puoi aggiornare subito: scarica il nuovo binario e sostituisci \
+                         quello in esecuzione (serve riavviare dopo).\n\n{url}"
+                    );
+                    state.info = Some(("Controlla aggiornamenti".to_string(), body));
+                    state.pending_update = Some((tag.clone(), asset_url, size, sha_url));
+                    state.prompt = Some(Prompt {
+                        title: format!("Aggiornamento {tag} disponibile"),
+                        hint: "Scrivi INSTALLA e Invio per scaricare e applicare, \
+                               oppure qualsiasi altro testo per annullare"
+                            .to_string(),
+                        value: String::new(),
+                        kind: PromptKind::UpdateInstall,
+                    });
+                    state.set_editor_keyboard(false);
+                    state.status = format!("Aggiornamento {tag} disponibile");
+                    return operation::focus(PROMPT_INPUT);
+                }
+                Ok((tag, url, None)) => {
+                    let body = format!(
+                        "OxiPad {versione}: disponibile la release {tag}, ma nessun \
+                         binario scaricabile per questa piattaforma.\n\n{url}"
+                    );
+                    state.info = Some(("Controlla aggiornamenti".to_string(), body));
+                }
+                Err(error) => {
+                    let body = format!(
+                        "Controllo non riuscito ({error}).\nPuoi verificare manualmente:\n{OXI_RELEASES_URL}"
+                    );
+                    state.info = Some(("Controlla aggiornamenti".to_string(), body));
+                }
+            }
+            state.status = "Aggiornamenti verificati".to_string();
+        }
+        Msg::UpdateDownloadStream(event) => match event {
+            UpdateEvent::Progress(received, total) => {
+                state.status = if total > 0 {
+                    format!(
+                        "Scaricamento aggiornamento… {}%",
+                        (received * 100).div_ceil(total.max(1)).min(100)
+                    )
+                } else {
+                    format!("Scaricamento aggiornamento… {} KB", received / 1024)
+                };
+            }
+            UpdateEvent::Done(Ok(path)) => match apply_update(&path) {
+                Ok(note) => {
+                    state.status =
+                        format!("Aggiornamento installato{note}: riavvia OxiPad per usarlo");
+                }
+                Err(error) => state.status = format!("Aggiornamento non applicato: {error}"),
+            },
+            UpdateEvent::Done(Err(error)) => {
+                state.status = format!("Scaricamento aggiornamento fallito: {error}");
+            }
+        },
         Msg::SpellDone(result) => match result {
             Ok(words) => {
                 let mut seen: std::collections::BTreeMap<String, usize> =
@@ -9147,6 +9440,31 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 };
             }
         }
+        Msg::TerminalLineOpen(index) => {
+            let (start, lines) = terminal_display_lines(state);
+            let line = lines.get(index.saturating_sub(start));
+            match line.and_then(|line| terminal_line_link(line)) {
+                Some((path, line_no, col)) => {
+                    let path = PathBuf::from(path);
+                    let path = if path.is_absolute() {
+                        path
+                    } else {
+                        terminal_dir_of(state).join(path)
+                    };
+                    state.terminal_focused = true;
+                    state.set_editor_keyboard(true);
+                    if state.open_path_at(path, line_no, col) {
+                        state.status = format!("Aperto riferimento riga {line_no}");
+                    } else {
+                        state.status = "Riferimento non aperto (file non leggibile)".to_string();
+                    }
+                }
+                None => {
+                    state.status =
+                        "Nessun riferimento file:riga in questa riga di terminale".to_string();
+                }
+            }
+        }
         Msg::TerminalRun => return start_terminal(state),
         Msg::TerminalRestart => {
             stop_terminal_session(state);
@@ -9226,6 +9544,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::WindowResized(size) => {
             state.window_size = (size.width, size.height);
+            resize_terminal_pty(state);
             if let Some(tab) = state.active() {
                 let page = state.pdf_views.get(&tab).map_or(0, |(page, _)| *page);
                 if let Some(task) = pdf_page_scroll_task(state, tab, page) {
@@ -9260,6 +9579,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     let height = state.window_size.1 - position.y;
                     let max = (state.window_size.1 * 0.7).max(120.0);
                     state.panels.bottom_height = height.clamp(120.0, max) as u16;
+                    resize_terminal_pty(state);
                 }
                 Some(ResizeKind::Right) => {
                     let width = state.window_size.0 - position.x;
@@ -9934,8 +10254,8 @@ fn start_lsp_format(state: &mut State) -> Task<Msg> {
         state.status = "Nessun server LSP per il documento".to_string();
         return Task::none();
     };
-    let tab_size = state.settings.tab_width() as u64;
-    let insert_spaces = !state.settings.use_tabs();
+    let tab_size = state.active_tab_width() as u64;
+    let insert_spaces = !state.active_use_tabs();
     state.lsp_running = true;
     state.status = format!("LSP: formattazione con {}", server.program);
     Task::perform(
@@ -10072,7 +10392,18 @@ fn spell_task(state: &mut State) -> Task<Msg> {
                 .output();
             let _ = fs::remove_file(&path);
             match output {
-                Ok(output) => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
+                Ok(output) if output.status.success() => {
+                    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+                }
+                Ok(output) => {
+                    let detail = String::from_utf8_lossy(&output.stderr);
+                    let detail = detail.trim();
+                    Err(if detail.is_empty() {
+                        format!("hunspell è uscito con {}", output.status)
+                    } else {
+                        format!("hunspell ({dictionary}): {detail}")
+                    })
+                }
                 Err(error) => Err(error.to_string()),
             }
         },
@@ -10652,6 +10983,10 @@ fn open_containing_folder(path: &Path) -> String {
 struct TerminalSession {
     writer: Box<dyn std::io::Write + Send>,
     child: Box<dyn portable_pty::Child + Send>,
+    /// Master della PTY: serve per `resize` quando il pannello cambia.
+    master: Box<dyn portable_pty::MasterPty + Send>,
+    /// Ultime dimensioni (colonne, righe) impostate sulla PTY.
+    size: (u16, u16),
 }
 
 /// Directory del terminale: cartella scelta, poi documento, poi cwd.
@@ -10766,6 +11101,110 @@ fn start_terminal(state: &mut State) -> Task<Msg> {
     }
 }
 
+/// Dimensioni PTY (colonne, righe) derivate dalla geometria del pannello:
+/// larghezza finestra meno pannelli laterali aperti; altezza dal pannello
+/// inferiore meno header/pulsanti. Font terminale 11px: cella ≈6,6×15 px.
+fn terminal_pty_size(state: &State) -> (u16, u16) {
+    let hidden = |open: bool, width: u16| {
+        if open && !state.focus_mode {
+            f32::from(width)
+        } else {
+            0.0
+        }
+    };
+    let left_w = hidden(state.panels.left_open, state.panels.left_width);
+    let vertical_preview = matches!(
+        menu::PreviewPosition::from_key(&state.settings.preview_position()),
+        menu::PreviewPosition::Bottom
+    );
+    let right_w = if vertical_preview {
+        0.0
+    } else {
+        hidden(state.panels.right_open, state.panels.right_width)
+    };
+    let avail_w = (state.window_size.0 - left_w - right_w - 16.0).max(160.0);
+    let cols = (avail_w / 6.6) as u16;
+    let avail_h = (f32::from(state.panels.bottom_height.max(120)) - 86.0).max(60.0);
+    let rows = (avail_h / 15.0) as u16;
+    (cols.clamp(20, 400), rows.clamp(4, 200))
+}
+
+/// Ridimensiona la PTY viva se la geometria del pannello è cambiata.
+fn resize_terminal_pty(state: &mut State) {
+    let Some(session) = state.terminal_session.as_ref() else {
+        return;
+    };
+    let size = terminal_pty_size(state);
+    if session.size == size {
+        return;
+    }
+    let _ = session.master.resize(portable_pty::PtySize {
+        rows: size.1,
+        cols: size.0,
+        pixel_width: 0,
+        pixel_height: 0,
+    });
+    if let Some(session) = state.terminal_session.as_mut() {
+        session.size = size;
+    }
+}
+
+/// Contesto di sostituzione per le attività `tasks.json` dal documento
+/// attivo: file, cursore, selezione, simbolo dell'outline al cursore.
+fn task_context_for(state: &State, worktree_root: &Path) -> oxi_build::zed_tasks::TaskContext {
+    let mut ctx = match active_path(state) {
+        Some(path) => {
+            oxi_build::zed_tasks::TaskContext::from_file(path, worktree_root.to_path_buf())
+        }
+        None => oxi_build::zed_tasks::TaskContext {
+            worktree_root: Some(worktree_root.to_path_buf()),
+            ..Default::default()
+        },
+    };
+    if let Some(editor) = state.active_editor() {
+        let (line, column) = editor.cursor_position();
+        ctx.row = Some((line + 1) as usize);
+        ctx.column = Some((column + 1) as usize);
+        let selected = editor.selected_text();
+        if !selected.is_empty() {
+            ctx.selected_text = Some(selected.to_string());
+        }
+        ctx.language = Some(menu::language_label(editor.highlight_mode()).to_string());
+        if let Some(tab) = state.active()
+            && let Some(cache) = state.outline_cache.get(&tab)
+        {
+            ctx.symbol = cache
+                .items
+                .iter()
+                .rev()
+                .find(|item| item.line <= line)
+                .map(|item| item.name.clone());
+        }
+    }
+    ctx
+}
+
+/// Riga eseguibile per un'attività risolta: `cd` ed `export` codificati
+/// nella riga stessa, così girano nel pannello build esistente.
+fn task_shell_command(task: &oxi_build::zed_tasks::ResolvedTask) -> String {
+    let mut line = String::new();
+    if let Some(cwd) = &task.cwd {
+        line.push_str(&format!(
+            "cd {} && ",
+            oxi_build::quote_shell_value(&cwd.to_string_lossy(), false)
+        ));
+    }
+    for (key, value) in &task.env {
+        line.push_str(&format!(
+            "export {}={}; ",
+            key,
+            oxi_build::quote_shell_value(value, false)
+        ));
+    }
+    line.push_str(&task.shell_line());
+    line
+}
+
 fn spawn_terminal_pty(state: &mut State) -> Result<Task<Msg>, String> {
     use std::io::Read as _;
     let dir = terminal_dir_of(state);
@@ -10793,10 +11232,11 @@ fn spawn_terminal_pty(state: &mut State) -> Result<Task<Msg>, String> {
             }
         });
     let system = portable_pty::native_pty_system();
+    let (cols, rows) = terminal_pty_size(state);
     let pair = system
         .openpty(portable_pty::PtySize {
-            rows: 24,
-            cols: 100,
+            rows,
+            cols,
             pixel_width: 0,
             pixel_height: 0,
         })
@@ -10818,7 +11258,12 @@ fn spawn_terminal_pty(state: &mut State) -> Result<Task<Msg>, String> {
         .master
         .take_writer()
         .map_err(|error| error.to_string())?;
-    state.terminal_session = Some(TerminalSession { writer, child });
+    state.terminal_session = Some(TerminalSession {
+        writer,
+        child,
+        master: pair.master,
+        size: (cols, rows),
+    });
     state.terminal_pty_active = true;
     use futures::StreamExt as _;
     let (sender, receiver) = futures::channel::mpsc::unbounded::<BuildEvent>();
@@ -12202,11 +12647,20 @@ fn plugin_panel_rows<'a>(
                 }
                 oxi_plugin::PanelWidget::Input { id, placeholder } => {
                     let key = (plugin_id.to_string(), panel.id.clone(), id.clone());
-                    let value = state
-                        .plugin_panel_inputs
-                        .get(&key)
-                        .map(String::as_str)
-                        .unwrap_or("");
+                    // Il percorso del plugin Database parte dall'impostazione
+                    // salvata finché l'utente non digita nel campo.
+                    let saved_db_path;
+                    let value = match state.plugin_panel_inputs.get(&key) {
+                        Some(value) => value.as_str(),
+                        None => {
+                            saved_db_path = if plugin_id == "oxipad.db" && id == "database" {
+                                state.settings.database_path()
+                            } else {
+                                String::new()
+                            };
+                            saved_db_path.as_str()
+                        }
+                    };
                     rows.push(
                         mouse_area(
                             container(
@@ -12844,31 +13298,124 @@ fn build_view(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+/// Righe visualizzate del terminale: ultime `TERMINAL_VISIBLE_LINES` dopo
+/// il filtraggio ANSI. Restituisce `(indice prima riga, righe)`.
+fn terminal_display_lines(state: &State) -> (usize, Vec<String>) {
+    const WINDOW: usize = 400;
+    if state.terminal_output.is_empty() {
+        return (
+            0,
+            vec![
+                "Shell pronta: clicca qui dentro e digita (Invio esegue, Ctrl+C interrompe)"
+                    .to_string(),
+            ],
+        );
+    }
+    let text = terminal_display_text(&state.terminal_output);
+    let all: Vec<String> = text.lines().map(str::to_string).collect();
+    let start = all.len().saturating_sub(WINDOW);
+    (start, all[start..].to_vec())
+}
+
+/// Primo riferimento `percorso:riga[:colonna]` in una riga di terminale.
+fn terminal_line_link(line: &str) -> Option<(String, u64, u64)> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b':' {
+            let num_start = i + 1;
+            let mut j = num_start;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j > num_start
+                && let Ok(line_no) = line[num_start..j].parse::<u64>()
+                && line_no > 0
+            {
+                {
+                    let mut col = 0u64;
+                    let mut end = j;
+                    if bytes.get(j) == Some(&b':') {
+                        let col_start = j + 1;
+                        let mut k = col_start;
+                        while k < bytes.len() && bytes[k].is_ascii_digit() {
+                            k += 1;
+                        }
+                        if k > col_start
+                            && let Ok(parsed) = line[col_start..k].parse::<u64>()
+                        {
+                            col = parsed;
+                            end = k;
+                        }
+                    }
+                    let mut start = i;
+                    while start > 0 {
+                        let b = bytes[start - 1];
+                        if b.is_ascii_alphanumeric()
+                            || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+' | b'~')
+                        {
+                            start -= 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    let path = &line[start..i];
+                    if (path.contains('.') || path.contains('/'))
+                        && !path.contains("://")
+                        && !path.starts_with("//")
+                    {
+                        let _ = end;
+                        return Some((path.to_string(), line_no, col));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 fn terminal_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let ctrl_c = setting_button("Ctrl+C", Msg::TerminalCtrl('\x03'));
     let restart = setting_button("Riavvia", Msg::TerminalRestart);
     let stop = setting_button("Stop", Msg::TerminalStop);
     let clear = setting_button("Pulisci", Msg::TerminalClear);
-    let mut shown = if state.terminal_output.is_empty() {
-        "Shell pronta: clicca qui dentro e digita (Invio esegue, Ctrl+C interrompe)".to_string()
-    } else {
-        terminal_display_text(&state.terminal_output)
-    };
-    if state.terminal_focused {
-        shown.push('▊');
+    let (start, mut lines) = terminal_display_lines(state);
+    if state.terminal_focused
+        && let Some(last) = lines.last_mut()
+    {
+        last.push('▊');
     }
-    let output: Element<'_, Msg> = mouse_area(
-        scrollable(
-            container(text(shown).size(11).font(Font::MONOSPACE).color(c.text))
-                .padding(Padding::from([4.0, 8.0]))
-                .width(Length::Fill),
-        )
-        .id(TERMINAL_SCROLL_ID)
-        .height(Length::Fill)
-        .width(Length::Fill),
+    let mut rows = column![].spacing(0).width(Length::Fill);
+    if start > 0 {
+        rows = rows.push(
+            text(format!("… {start} righe precedenti omesse"))
+                .size(11)
+                .font(Font::MONOSPACE)
+                .color(c.text_dim),
+        );
+    }
+    for (index, line) in lines.iter().enumerate() {
+        let label = if line.is_empty() {
+            " ".to_string()
+        } else {
+            line.clone()
+        };
+        rows = rows.push(
+            mouse_area(text(label).size(11).font(Font::MONOSPACE).color(c.text))
+                .on_press(Msg::TerminalFocus)
+                .on_double_click(Msg::TerminalLineOpen(start + index)),
+        );
+    }
+    let output: Element<'_, Msg> = scrollable(
+        container(rows)
+            .padding(Padding::from([4.0, 8.0]))
+            .width(Length::Fill),
     )
-    .on_press(Msg::TerminalFocus)
+    .id(TERMINAL_SCROLL_ID)
+    .height(Length::Fill)
+    .width(Length::Fill)
     .into();
     column![
         row![ctrl_c, restart, stop, clear]
@@ -13718,20 +14265,171 @@ fn follow_file_tick(state: &mut State) {
     }
 }
 
-/// Stampa il documento con `lpr` su un file temporaneo. Nei test la stampa è
-/// simulata (`OXIPAD_NO_PRINT`) per non inviare nulla alla stampante.
-fn print_document(name: &str, text: &str) -> Result<String, String> {
+/// Avvia il download dell'aggiornamento su un thread: eventi di progresso
+/// via canale, verifica dimensione e (se pubblicato) hash SHA-256.
+fn start_update_download(url: String, expected_size: usize, sha_url: Option<String>) -> Task<Msg> {
+    use futures::StreamExt as _;
+    let (sender, receiver) = futures::channel::mpsc::unbounded::<UpdateEvent>();
+    std::thread::spawn(move || {
+        let result = download_update_thread(&url, expected_size, sha_url.as_deref(), &sender);
+        let _ = sender.unbounded_send(UpdateEvent::Done(result));
+    });
+    Task::stream(receiver.map(Msg::UpdateDownloadStream))
+}
+
+fn download_update_thread(
+    url: &str,
+    expected_size: usize,
+    sha_url: Option<&str>,
+    sender: &futures::channel::mpsc::UnboundedSender<UpdateEvent>,
+) -> Result<PathBuf, String> {
+    use sha2::Digest as _;
+    use std::io::{Read, Write};
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(600))
+        .build();
+    let expected_sha = match sha_url {
+        Some(sha_url) => {
+            let text = agent
+                .get(sha_url)
+                .set("User-Agent", "oxipad")
+                .call()
+                .map_err(|error| error.to_string())?
+                .into_string()
+                .map_err(|error| error.to_string())?;
+            let hex: String = text
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| c.is_ascii_hexdigit())
+                .take(64)
+                .collect();
+            if hex.len() != 64 {
+                return Err("file .sha256 illeggibile".to_string());
+            }
+            Some(hex.to_ascii_lowercase())
+        }
+        None => None,
+    };
+    let response = agent
+        .get(url)
+        .set("User-Agent", "oxipad")
+        .call()
+        .map_err(|error| error.to_string())?;
+    let total = response
+        .header("Content-Length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|size| *size > 0)
+        .unwrap_or(expected_size);
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let path = std::env::temp_dir().join(format!("oxipad-update-{}-{stamp}", std::process::id()));
+    let mut file = fs::File::create(&path).map_err(|error| error.to_string())?;
+    let mut reader = response.into_reader();
+    let mut hasher = sha2::Sha256::new();
+    let mut received = 0usize;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                let chunk = &buffer[..read];
+                file.write_all(chunk).map_err(|error| error.to_string())?;
+                hasher.update(chunk);
+                received += read;
+                if received > 512 * 1024 * 1024 {
+                    let _ = fs::remove_file(&path);
+                    return Err("aggiornamento oltre il limite di 512 MB".to_string());
+                }
+                let _ = sender.unbounded_send(UpdateEvent::Progress(received, total));
+            }
+            Err(error) => {
+                let _ = fs::remove_file(&path);
+                return Err(error.to_string());
+            }
+        }
+    }
+    drop(file);
+    if expected_size > 0 && received != expected_size {
+        let _ = fs::remove_file(&path);
+        return Err(format!(
+            "dimensione scaricata {received} ≠ attesa {expected_size}"
+        ));
+    }
+    if let Some(expected) = expected_sha {
+        let actual = format!("{:x}", hasher.finalize());
+        if actual != expected {
+            let _ = fs::remove_file(&path);
+            return Err("SHA-256 non corrispondente: download scartato".to_string());
+        }
+    }
+    Ok(path)
+}
+
+/// Sostituisce il binario in esecuzione con quello scaricato: prima salva
+/// il binario corrente come `oxipad.bak` (rollback manuale), poi copia
+/// accanto all'eseguibile, permessi di esecuzione, rename atomico.
+/// Restituisce una nota con l'esito del backup.
+fn apply_update(path: &Path) -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let dir = exe.parent().ok_or("eseguibile senza cartella")?;
+    let backup = dir.join("oxipad.bak");
+    let backup_note = match fs::copy(&exe, &backup) {
+        Ok(_) => format!(" (precedente salvato in {})", backup.display()),
+        Err(_) => String::new(),
+    };
+    let staged = dir.join("oxipad.new");
+    fs::copy(path, &staged).map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = fs::metadata(&staged)
+            .map_err(|error| error.to_string())?
+            .permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&staged, permissions).map_err(|error| error.to_string())?;
+    }
+    fs::rename(&staged, &exe).map_err(|error| {
+        let _ = fs::remove_file(&staged);
+        error.to_string()
+    })?;
+    let _ = fs::remove_file(path);
+    Ok(backup_note)
+}
+
+/// PDF di stampa con formato e margini di «Imposta pagina» (mm → pt).
+fn page_pdf(text: &str, paper: &str, margins_mm: [i64; 4]) -> Vec<u8> {
+    let margins_pt = margins_mm.map(|mm| mm as f32 * 72.0 / 25.4);
+    oxi_pdf::text_pdf_with_page(text, paper, margins_pt)
+}
+
+/// Stampa il documento con `lpr` su un PDF temporaneo impaginato secondo
+/// «Imposta pagina» (formato/margini rispettati dal MediaBox). Nei test la
+/// stampa è simulata (`OXIPAD_NO_PRINT`) per non inviare nulla alla stampante.
+fn print_document(
+    name: &str,
+    text: &str,
+    paper: &str,
+    margins_mm: [i64; 4],
+) -> Result<String, String> {
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
     let path =
-        std::env::temp_dir().join(format!("oxipad-print-{}-{stamp}.txt", std::process::id()));
-    fs::write(&path, text).map_err(|error| format!("Stampa: {error}"))?;
+        std::env::temp_dir().join(format!("oxipad-print-{}-{stamp}.pdf", std::process::id()));
+    let pdf = page_pdf(text, paper, margins_mm);
+    fs::write(&path, pdf).map_err(|error| format!("Stampa: {error}"))?;
     if std::env::var_os("OXIPAD_NO_PRINT").is_some() {
         let _ = fs::remove_file(&path);
         return Ok(format!(
-            "Stampa simulata: {name} ({} righe, lpr non invocato nei test)",
-            text.lines().count()
+            "Stampa simulata: {name} ({} righe, {paper} margini {} {} {} {} mm, lpr non invocato nei test)",
+            text.lines().count(),
+            margins_mm[0],
+            margins_mm[1],
+            margins_mm[2],
+            margins_mm[3]
         ));
     }
     let result = std::process::Command::new("lpr").arg(&path).status();
@@ -14432,6 +15130,15 @@ fn chktex_after_save(state: &mut State, path: &Path) {
 /// Salta al segnalibro successivo/precedente, con avvolgimento.
 /// Elenco delle definizioni (`\label`) del progetto LaTeX.
 fn latex_global_references(state: &mut State) {
+    // Checkable upstream: un secondo click chiude il pannello.
+    if state
+        .info
+        .as_ref()
+        .is_some_and(|(title, _)| title == "Riferimenti LaTeX globali")
+    {
+        state.info = None;
+        return;
+    }
     let Some((path, text, files)) = state.active_latex_sources() else {
         state.status = "Il documento non è LaTeX".to_string();
         return;
@@ -14964,21 +15671,26 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             for tab in &tabs {
                 state.save_tab(*tab);
             }
-            let untitled = state
+            let untitled: Vec<TabId> = state
                 .model
                 .snapshot()
                 .tabs
                 .iter()
                 .filter(|tab| tab.modified && tab.path.is_none())
-                .count();
-            state.status = if untitled > 0 {
-                format!(
-                    "Salvati {} documenti; {untitled} senza nome da salvare con nome",
-                    tabs.len()
-                )
-            } else {
-                format!("Salvati {} documenti", tabs.len())
-            };
+                .map(|tab| tab.id)
+                .collect();
+            if let Some(first) = untitled.first().copied() {
+                // Come upstream: la prima scheda senza nome va salvata con
+                // nome (le altre seguono a un successivo Salva tutto).
+                state.status = format!(
+                    "Salvati {} documenti; {} senza nome: salvo il primo con nome",
+                    tabs.len(),
+                    untitled.len()
+                );
+                let _ = update(state, Msg::Tab(first));
+                return save_as_task(state);
+            }
+            state.status = format!("Salvati {} documenti", tabs.len());
             if state.settings.trigger_on_save() {
                 return start_build(state);
             }
@@ -15125,7 +15837,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.edit_with(textops::delete_forward);
         }
         Action::Lines(op) => {
-            let tab_width = state.settings.tab_width();
+            let tab_width = state.active_tab_width();
             state.edit_with(|text, sel| textops::line_op(text, sel, op, tab_width));
         }
         Action::SortLinesDialog => {
@@ -15194,10 +15906,10 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             return operation::focus(PROMPT_INPUT);
         }
         Action::SmartIndent => {
-            let unit = if state.settings.use_tabs() {
+            let unit = if state.active_use_tabs() {
                 "\t".to_string()
             } else {
-                " ".repeat(state.settings.tab_width())
+                " ".repeat(state.active_tab_width())
             };
             let mut changed = false;
             state.edit_with(|text, sel| {
@@ -15212,18 +15924,50 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             };
         }
         Action::FormatDocument => {
-            let mut message = String::new();
-            state.edit_with(|text, _| match textops::format_document(text) {
-                Ok(edit) => Some(edit),
-                Err(error) => {
-                    message = error;
-                    None
+            let detected = state
+                .active_editor()
+                .map(|editor| textops::detect_document_format(editor.text()));
+            match detected {
+                Some(Some(_)) => {
+                    // JSON/XML: formattazione interna come upstream.
+                    let mut message = String::new();
+                    state.edit_with(|text, _| match textops::format_document(text) {
+                        Ok(edit) => Some(edit),
+                        Err(error) => {
+                            message = error;
+                            None
+                        }
+                    });
+                    state.status = if message.is_empty() {
+                        "Documento formattato".to_string()
+                    } else {
+                        message
+                    };
                 }
-            });
-            if !message.is_empty() {
-                state.status = message;
-            } else {
-                state.status = "Documento formattato".to_string();
+                Some(None) => {
+                    // Altri linguaggi: formatter esterno omonimo dal plugin
+                    // (rustfmt, black, gofmt, prettier, latexindent, …).
+                    let mode = state
+                        .active_editor()
+                        .map_or(HighlightMode::Plain, Editor::highlight_mode);
+                    let path = active_path(state).unwrap_or_default();
+                    match formatter_command_for(&mode, &path) {
+                        Some(command) => {
+                            return run_plugin_message(
+                                state,
+                                "oxipad.formatter".to_string(),
+                                command.to_string(),
+                                None,
+                            );
+                        }
+                        None => {
+                            state.status = "Formatta documento: supporta JSON e XML; per \
+                                             gli altri linguaggi usa il plugin di formattazione"
+                                .to_string();
+                        }
+                    }
+                }
+                None => state.status = "Nessun documento attivo".to_string(),
             }
         }
         Action::WrapEnvironment => {
@@ -16131,7 +16875,14 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
         }
         Action::CharacterPanel => {
-            if let Some(editor) = state.active_editor() {
+            // Checkable upstream: un secondo click chiude il pannello.
+            if state
+                .info
+                .as_ref()
+                .is_some_and(|(title, _)| title == "Pannello caratteri")
+            {
+                state.info = None;
+            } else if let Some(editor) = state.active_editor() {
                 let (line, column) = editor.cursor_position();
                 let text = editor.text();
                 let at = editor.cursor().0 as usize;
@@ -16485,8 +17236,9 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             let body = state
                 .active_editor()
                 .map(|editor| editor.text().to_string());
+            let (paper, margins) = state.settings.page_setup();
             match body {
-                Some(text) => match print_document(&name, &text) {
+                Some(text) => match print_document(&name, &text, &paper, margins) {
                     Ok(note) => state.status = note,
                     Err(error) => state.status = error,
                 },
@@ -16549,16 +17301,29 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             let dir = active_path(state)
                 .and_then(|path| path.parent().map(Path::to_path_buf))
                 .unwrap_or_else(|| state.file_browser_root.clone());
-            let tasks = oxi_build::tasks::discover_tasks(&dir);
-            if tasks.is_empty() {
+            // tasks.json utente (formato Zed, interop inclusa) risolti sul
+            // documento attivo, poi le attività scoperte per progetto.
+            let ctx = task_context_for(state, &dir);
+            let templates = oxi_build::zed_tasks::load_tasks(&[dir.clone(), paths::config_dir()]);
+            let mut names: Vec<String> = Vec::new();
+            let mut commands: Vec<String> = Vec::new();
+            for task in oxi_build::zed_tasks::resolve_tasks(&templates, &ctx) {
+                names.push(task.label.clone());
+                commands.push(task_shell_command(&task));
+            }
+            for task in oxi_build::tasks::discover_tasks(&dir) {
+                names.push(task.name);
+                commands.push(task.cmd);
+            }
+            if names.is_empty() {
                 state.status = format!("Nessuna attività di progetto in {}", dir.display());
                 return Task::none();
             }
             state.chooser = Some(Chooser {
                 title: format!("Attività di progetto — {}", dir.display()),
-                items: tasks.iter().map(|task| task.name.clone()).collect(),
+                items: names,
                 kind: ChooserKind::ProjectTask,
-                data: tasks.iter().map(|task| task.cmd.clone()).collect(),
+                data: commands,
             });
             state.set_editor_keyboard(false);
         }
@@ -16769,15 +17534,82 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::Manual => open_manual(state),
         Action::CheckUpdates => {
-            state.info = Some((
-                "Controlla aggiornamenti".to_string(),
-                format!(
-                    "OxiPad {versione} (commit {hash})\n\nQuesto è l'aggiornamento disponibile online:\n{URL}\n\nNessuna connessione è stata aperta: apri il collegamento nel browser.",
-                    versione = env!("CARGO_PKG_VERSION"),
-                    hash = GIT_HASH,
-                    URL = OXI_RELEASES_URL,
-                ),
-            ));
+            // Solo su richiesta esplicita: nessun controllo automatico
+            // all'avvio. Nei test `OXIPAD_NO_UPDATE_CHECK` evita la rete.
+            if std::env::var_os("OXIPAD_NO_UPDATE_CHECK").is_some() {
+                state.info = Some((
+                    "Controlla aggiornamenti".to_string(),
+                    format!(
+                        "OxiPad {versione} (commit {hash})\n\nPagina delle release:\n{URL}\n\nNessuna connessione è stata aperta nei test: apri il collegamento nel browser.",
+                        versione = env!("CARGO_PKG_VERSION"),
+                        hash = GIT_HASH,
+                        URL = OXI_RELEASES_URL,
+                    ),
+                ));
+                return Task::none();
+            }
+            state.status = "Controllo aggiornamenti…".to_string();
+            return Task::perform(
+                async {
+                    let agent = ureq::AgentBuilder::new()
+                        .timeout(std::time::Duration::from_secs(8))
+                        .build();
+                    let response = agent
+                        .get("https://api.github.com/repos/buzzqw/OxiPad/releases/latest")
+                        .set("User-Agent", "oxipad")
+                        .call()
+                        .map_err(|error| error.to_string())?;
+                    let body: serde_json::Value =
+                        response.into_json().map_err(|error| error.to_string())?;
+                    let tag = body
+                        .get("tag_name")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("?")
+                        .to_string();
+                    let url = body
+                        .get("html_url")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(OXI_RELEASES_URL)
+                        .to_string();
+                    let asset = body
+                        .get("assets")
+                        .and_then(serde_json::Value::as_array)
+                        .and_then(|assets| {
+                            let arch = std::env::consts::ARCH;
+                            let found = assets.iter().find_map(|asset| {
+                                let name = asset.get("name")?.as_str()?;
+                                let lower = name.to_ascii_lowercase();
+                                // Convenzione asset: `oxipad-<tag>-linux-<arch>`
+                                // (binario grezzo) oppure `<arch>.bin`.
+                                let is_binary = lower.starts_with("oxipad")
+                                    && (lower.ends_with(arch)
+                                        || lower.ends_with(&format!("{arch}.bin")));
+                                if !is_binary {
+                                    return None;
+                                }
+                                let download = asset.get("browser_download_url")?.as_str()?;
+                                let size = asset.get("size")?.as_u64()? as usize;
+                                Some((name.to_string(), download.to_string(), size))
+                            })?;
+                            let (name, download, size) = found;
+                            let sha_url = assets.iter().find_map(|asset| {
+                                let candidate = asset.get("name")?.as_str()?;
+                                if candidate != format!("{name}.sha256") {
+                                    return None;
+                                }
+                                asset
+                                    .get("browser_download_url")?
+                                    .as_str()
+                                    .map(str::to_string)
+                            });
+                            Some((download, size, sha_url))
+                        });
+                    Ok::<(String, String, Option<(String, usize, Option<String>)>), String>((
+                        tag, url, asset,
+                    ))
+                },
+                Msg::UpdateCheckDone,
+            );
         }
         Action::SupportProject => {
             let status = open_url(PAYPAL_URL);
@@ -17010,6 +17842,20 @@ fn default_formatter_command(language: &str) -> &'static str {
 
 /// Chiave linguaggio del formatter per un documento (come la mappa
 /// lexer upstream più il fallback per estensione).
+/// Comando del plugin formatter per il linguaggio del documento.
+fn formatter_command_for(mode: &HighlightMode, path: &Path) -> Option<&'static str> {
+    match formatter_language(mode, path)?.as_str() {
+        "rust" => Some("rustfmt"),
+        "python" => Some("black"),
+        "go" => Some("gofmt"),
+        "javascript" | "typescript" | "json" => Some("prettier"),
+        "c_cpp" | "cpp" | "c" => Some("clang_format"),
+        "bash" | "sh" | "shell" => Some("shfmt"),
+        "latex" => Some("latexindent"),
+        _ => None,
+    }
+}
+
 fn formatter_language(mode: &HighlightMode, path: &Path) -> Option<String> {
     fn from_alias(alias: &str) -> &str {
         match alias {
@@ -17371,7 +18217,7 @@ fn find_overlay(state: &State) -> Element<'_, Msg> {
         .padding(Padding::from(10))
         .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
@@ -18817,7 +19663,7 @@ fn profiles_overlay(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from(20))
     .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
@@ -18950,7 +19796,7 @@ fn color_picker_overlay(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from(24))
     .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
@@ -18994,7 +19840,7 @@ fn regex_tester_overlay(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from(24))
     .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
@@ -19083,7 +19929,7 @@ fn ai_overlay(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from(24))
     .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
@@ -19159,7 +20005,7 @@ fn languagetool_overlay(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from(24))
     .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
@@ -19242,7 +20088,7 @@ fn formatter_overlay(state: &State) -> Element<'_, Msg> {
         .padding(Padding::from(24))
         .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
@@ -19322,7 +20168,7 @@ fn theme_editor_overlay(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from(24))
     .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
@@ -19367,7 +20213,10 @@ fn editor_context_overlay(state: &State) -> Element<'_, Msg> {
         container(
             column![
                 Space::new().height(Length::Fixed(cm.y.max(0.0))),
-                row![Space::new().width(Length::Fixed(cm.x.max(0.0))), panel],
+                row![
+                    Space::new().width(Length::Fixed(cm.x.max(0.0))),
+                    mouse_area(panel).on_press(Msg::PanelPress)
+                ],
             ]
             .width(Length::Fill)
             .height(Length::Fill),
@@ -19423,7 +20272,10 @@ fn tab_context_overlay(state: &State, tab: TabId) -> Element<'_, Msg> {
         container(
             column![
                 Space::new().height(Length::Fixed(36.0)),
-                row![Space::new().width(Length::Fixed(8.0)), panel],
+                row![
+                    Space::new().width(Length::Fixed(8.0)),
+                    mouse_area(panel).on_press(Msg::PanelPress)
+                ],
             ]
             .width(Length::Fill)
             .height(Length::Fill),
@@ -20229,10 +21081,9 @@ fn confirm_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
 /// Voci della palette: `(percorso, azione, scorciatoia)`. Solo voci attive;
 /// il filtro richiede tutte le parole della ricerca, in qualsiasi ordine.
 fn filtered_actions(state: &State) -> Vec<(String, Action, String)> {
-    let query = state.palette_query.to_lowercase();
-    let words: Vec<&str> = query.split_whitespace().collect();
+    let words: Vec<&str> = state.palette_query.split_whitespace().collect();
     let menus = state.menus();
-    menu::leaves(&menus)
+    let mut scored: Vec<(i32, String, Action, String)> = menu::leaves(&menus)
         .into_iter()
         .filter_map(|(path, entry)| match entry {
             Entry::Item {
@@ -20241,15 +21092,23 @@ fn filtered_actions(state: &State) -> Vec<(String, Action, String)> {
                 enabled: true,
                 ..
             } => {
-                let haystack = path.to_lowercase();
-                words
-                    .iter()
-                    .all(|word| haystack.contains(word))
-                    .then(|| (path, action.clone(), shortcut.to_string()))
+                // Fuzzy per parola (sottosequenza con bonus di confine):
+                // «salvat» trova «Salva tutto», «mn» trova «main».
+                let mut total = 0i32;
+                for word in &words {
+                    total += oxi_fuzzy::score(word, &path)?.0;
+                }
+                Some((total, path, action.clone(), shortcut.to_string()))
             }
             _ => None,
         })
+        .collect();
+    // Stabile: a pari punteggio resta l'ordine dei menu.
+    scored.sort_by_key(|(score, ..)| std::cmp::Reverse(*score));
+    scored
+        .into_iter()
         .take(60)
+        .map(|(_, path, action, shortcut)| (path, action, shortcut))
         .collect()
 }
 
@@ -20337,7 +21196,7 @@ fn palette_overlay(state: &State) -> Element<'_, Msg> {
         .padding(Padding::from(8))
         .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
@@ -20412,26 +21271,33 @@ fn goto_anything_matches(state: &State) -> Vec<GotoTarget> {
         out.extend(state.goto_anything_all.iter().cloned());
     } else {
         let words: Vec<&str> = query.split_whitespace().collect();
-        out.extend(
-            state
-                .goto_anything_all
-                .iter()
-                .filter(|target| words.iter().all(|word| target.haystack.contains(word)))
-                .cloned(),
-        );
-        // Chi corrisponde nel nome viene prima di chi corrisponde solo nel
-        // percorso (es. «doc» non deve scegliere un file dentro `docs/`) e i
-        // file sorgente prima degli artefatti di build (`doc.tex` vs `doc.aux`).
-        out.sort_by_key(|target| {
-            let source_rank = match &target.kind {
-                GotoKind::File(path) => goto_file_rank(path),
-                GotoKind::Line { .. } | GotoKind::Symbol { .. } => 0,
+        let mut scored: Vec<(i32, GotoTarget)> = state
+            .goto_anything_all
+            .iter()
+            .filter_map(|target| {
+                let mut total = 0i32;
+                for word in &words {
+                    total += oxi_fuzzy::score(word, &target.haystack)?.0;
+                }
+                Some((total, target.clone()))
+            })
+            .collect();
+        // Ranking storico primario (nome sopra percorso, sorgenti sopra
+        // artefatti di build); il punteggio fuzzy ordina a parità.
+        scored.sort_by(|(score_a, a), (score_b, b)| {
+            let rank = |target: &GotoTarget| {
+                let source_rank = match &target.kind {
+                    GotoKind::File(path) => goto_file_rank(path),
+                    GotoKind::Line { .. } | GotoKind::Symbol { .. } => 0,
+                };
+                (
+                    !target.primary().to_lowercase().contains(&query),
+                    source_rank,
+                )
             };
-            (
-                !target.primary().to_lowercase().contains(&query),
-                source_rank,
-            )
+            rank(a).cmp(&rank(b)).then_with(|| score_b.cmp(score_a))
         });
+        out.extend(scored.into_iter().map(|(_, target)| target));
     }
     out.truncate(200);
     out
@@ -20704,7 +21570,7 @@ fn goto_anything_overlay(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from(8))
     .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
@@ -20760,7 +21626,7 @@ fn goto_overlay(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from(10))
     .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
@@ -20811,7 +21677,7 @@ fn sort_dialog_overlay(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from(16))
     .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
@@ -20850,7 +21716,7 @@ fn prompt_overlay(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from(16))
     .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
@@ -20892,7 +21758,7 @@ fn chooser_overlay(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from(16))
     .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
@@ -20931,7 +21797,7 @@ fn info_overlay(state: &State) -> Element<'_, Msg> {
     .padding(Padding::from(16))
     .style(move |_| overlay_style(c, dark));
     mouse_area(
-        container(panel)
+        container(mouse_area(panel).on_press(Msg::PanelPress))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
@@ -21727,6 +22593,25 @@ fn status_view(state: &State) -> Element<'_, Msg> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_line_link_parses_file_references() {
+        assert_eq!(
+            terminal_line_link("error: src/main.rs:42:7: expected value"),
+            Some(("src/main.rs".to_string(), 42, 7))
+        );
+        assert_eq!(
+            terminal_line_link("warning: /home/u/a-b_c.tex:3 changed"),
+            Some(("/home/u/a-b_c.tex".to_string(), 3, 0))
+        );
+        assert_eq!(
+            terminal_line_link("./rel/path.py:10"),
+            Some(("./rel/path.py".to_string(), 10, 0))
+        );
+        assert_eq!(terminal_line_link("nessun riferimento qui"), None);
+        assert_eq!(terminal_line_link("ore 12:30:45"), None);
+        assert_eq!(terminal_line_link("http://localhost:8080/x"), None);
+    }
 
     #[test]
     fn highlight_cycle_wraps_and_visits_the_languages() {

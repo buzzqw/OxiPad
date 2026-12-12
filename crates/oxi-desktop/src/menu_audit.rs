@@ -158,6 +158,7 @@ fn isolate_network() {
             // Stampa e browser non devono uscire dalla macchina nei test.
             std::env::set_var("OXIPAD_NO_PRINT", "1");
             std::env::set_var("OXIPAD_NO_OPEN", "1");
+            std::env::set_var("OXIPAD_NO_UPDATE_CHECK", "1");
         }
     });
 }
@@ -1111,6 +1112,11 @@ fn check_plugin(
                 graceful_error(state, command)?;
                 Ok(format!("programma assente o rifiuto: {status}"))
             }
+        }
+        ("oxipad.ai", "configure") => {
+            ensure!(state.ai_open, "dialogo impostazioni AI non aperto");
+            let _ = update(state, Msg::AiClose);
+            Ok("dialogo impostazioni AI aperto".into())
         }
         (
             "oxipad.rest" | "oxipad.websearch" | "oxipad.languagetool" | "oxipad.ai" | "oxipad.ftp",
@@ -2583,7 +2589,24 @@ fn check(
                 "posizione anteprima invariata"
             );
         }
-        Action::OpenContainingFolder | Action::PinRecentToggle => {}
+        Action::OpenContainingFolder => {
+            // Nei test `OXIPAD_NO_OPEN` il browser non si apre: resta il
+            // collegamento `file://` della cartella contenente.
+            ensure!(
+                state.status.contains("file://"),
+                "cartella non aperta: {}",
+                state.status
+            );
+        }
+        Action::PinRecentToggle => {
+            let path = active_path(state).expect("documento attivo");
+            let pinned = state.settings.pinned_paths().contains(&path);
+            ensure!(
+                pinned == state.status.starts_with("Fissato nei recenti"),
+                "toggle fissati incoerente: pinned={pinned}, status={}",
+                state.status
+            );
+        }
         Action::ToggleBottomPanel => {
             ensure!(state.panels.bottom_open != before.bottom_open, "invariato")
         }
@@ -2716,6 +2739,16 @@ fn check(
             let tab = state.active().ok_or("nessun documento")?;
             let detection = state.detections.get(&tab).ok_or("nessun rilevamento")?;
             ensure!(detection.bom.is_some(), "BOM non attivato");
+            // Effetto su disco: il salvataggio deve scrivere i byte BOM.
+            let task = run_action(state, Action::Save);
+            drive(state, task, rt);
+            let file = active_path(state).ok_or("nessun percorso")?;
+            let bytes = fs::read(&file).map_err(|error| error.to_string())?;
+            ensure!(
+                bytes.starts_with(&[0xEF, 0xBB, 0xBF]),
+                "BOM assente su disco: {:02X?}",
+                &bytes[..bytes.len().min(3)]
+            );
         }
         Action::SetEncoding(choice) => {
             let tab = state.active().ok_or("nessun documento")?;
@@ -2838,6 +2871,9 @@ fn check(
             let (title, body) = state.info.clone().ok_or("nessun riquadro")?;
             ensure!(title.contains("caratteri"), "{title}");
             ensure!(body.contains("Code point: U+"), "{body}");
+            // Checkable upstream: il secondo click chiude il pannello.
+            let _ = run_action(state, Action::CharacterPanel);
+            ensure!(state.info.is_none(), "pannello caratteri non chiuso");
         }
         Action::LatexRefCheck => {
             ensure!(state.refcheck_open, "checker riferimenti non aperto");
@@ -2857,6 +2893,9 @@ fn check(
         Action::GlobalLatexReferences => {
             let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
             ensure!(body.contains("sec:uno"), "{body}");
+            // Checkable upstream: il secondo click chiude il pannello.
+            let _ = run_action(state, Action::GlobalLatexReferences);
+            ensure!(state.info.is_none(), "riferimenti globali non chiusi");
         }
         Action::WordCount => {
             let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
@@ -3271,6 +3310,65 @@ fn profile_actions_change_overrides() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// Aggiornamento online: nei test la rete è isolata, quindi la conferma
+/// INSTALLA si ferma alla simulazione senza scaricare nulla.
+#[test]
+fn update_install_confirm_is_simulated_in_tests() {
+    isolate_network();
+    let env = Env::new("aggiorna");
+    let (mut state, _) = fresh(&env, 990, Doc::Tex);
+    state.pending_update = Some((
+        "v99.0.0".to_string(),
+        "https://127.0.0.1:9/oxipad".to_string(),
+        1,
+        None,
+    ));
+    state.prompt = Some(Prompt {
+        title: "Aggiornamento v99.0.0 disponibile".to_string(),
+        hint: "Scrivi INSTALLA".to_string(),
+        value: "installa".to_string(),
+        kind: PromptKind::UpdateInstall,
+    });
+    let _ = update(&mut state, Msg::PromptSubmit);
+    assert!(
+        state.status.contains("simulato"),
+        "atteso esito simulato, ottenuto: {}",
+        state.status
+    );
+    assert!(state.pending_update.is_none(), "aggiornamento consumato");
+    assert!(state.prompt.is_none(), "prompt chiuso");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// «Salva tutto» con una scheda senza nome modificata: salva i documenti
+/// con percorso e chiede dove salvare la prima scheda senza nome.
+#[test]
+fn save_all_asks_name_for_untitled() {
+    isolate_network();
+    let env = Env::new("salva-tutto");
+    let (mut state, mut rt) = fresh(&env, 991, Doc::Tex);
+    let task = run_action(&mut state, Action::New);
+    drive(&mut state, task, &mut rt);
+    let task = run_action(&mut state, Action::InsertDateTime);
+    drive(&mut state, task, &mut rt);
+    SAVE_REPLY.with(|reply| *reply.borrow_mut() = Some(env.file("senza-nome.txt")));
+    let task = run_action(&mut state, Action::SaveAll);
+    drive(&mut state, task, &mut rt);
+    let saved = env.file("senza-nome.txt");
+    assert!(saved.is_file(), "file senza nome non salvato");
+    assert!(
+        !fs::read_to_string(&saved).unwrap_or_default().is_empty(),
+        "file salvato vuoto"
+    );
+    assert_eq!(
+        active_path(&state).as_deref(),
+        Some(saved.as_path()),
+        "la scheda salvata deve diventare attiva col percorso"
+    );
+    SAVE_REPLY.with(|reply| *reply.borrow_mut() = None);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 #[test]
 fn every_menu_item_works() {
     isolate_network();
@@ -3516,7 +3614,11 @@ fn every_toolbar_button_works() {
     let mut failures = Vec::new();
     let mut checked = 0;
     for doc in [Doc::Tex, Doc::Md] {
-        let (state, _) = fresh(&env, 960, doc);
+        let (mut state, _) = fresh(&env, 960, doc);
+        // Default upstream spento: attiva la barra per collaudarla.
+        if !state.settings.lang_toolbar() {
+            state.settings.toggle_lang_toolbar();
+        }
         let tools = toolbars::tools(state.active_editor().unwrap().highlight_mode());
         assert!(!tools.is_empty(), "{doc:?}: barra assente");
         assert!(
@@ -3701,7 +3803,7 @@ fn dropped_files_open() {
 
 /// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
 /// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
-const PARITY_OK_MIN: usize = 455;
+const PARITY_OK_MIN: usize = 460;
 
 fn notepadpq_leaves() -> Vec<String> {
     fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {

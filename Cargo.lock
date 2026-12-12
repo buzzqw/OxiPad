@@ -4013,6 +4013,7 @@ dependencies = [
  "oxi-cwl",
  "oxi-editor",
  "oxi-encoding",
+ "oxi-fuzzy",
  "oxi-latex",
  "oxi-latex-project",
  "oxi-lsp",
@@ -4032,8 +4033,10 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "sha2",
  "similar",
  "tokio",
+ "ureq",
 ]
 
 [[package]]
@@ -4063,6 +4066,10 @@ dependencies = [
  "chardetng",
  "encoding_rs",
 ]
+
+[[package]]
+name = "oxi-fuzzy"
+version = "0.1.0"
 
 [[package]]
 name = "oxi-http"
@@ -6324,6 +6331,8 @@ dependencies = [
  "once_cell",
  "rustls",
  "rustls-pki-types",
+ "serde",
+ "serde_json",
  "url",
  "webpki-roots 0.26.11",
 ]

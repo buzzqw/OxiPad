@@ -82,6 +82,22 @@ fn invalid_utf8_is_rejected() {
     assert!(TextBuffer::from_bytes(vec![0xff, 0xfe]).is_err());
 }
 
+/// Buffer with the grouping clock frozen; [`advance_clock`] moves it.
+fn frozen_buffer(text: &str) -> TextBuffer {
+    let mut buffer = TextBuffer::from_bytes(text).unwrap();
+    buffer.now_override = Some(std::time::Instant::now());
+    buffer
+}
+
+fn advance_clock(buffer: &mut TextBuffer, delta: std::time::Duration) {
+    let now = buffer.now_override.expect("clock must be frozen");
+    buffer.now_override = Some(now + delta);
+}
+
+fn ms(value: u64) -> std::time::Duration {
+    std::time::Duration::from_millis(value)
+}
+
 fn byte_index_at_char(text: &str, char_index: usize) -> usize {
     text.char_indices()
         .nth(char_index)
@@ -97,9 +113,253 @@ fn lcg(state: &mut u64) -> u64 {
 }
 
 #[test]
+fn typing_burst_merges_into_one_undo_step() {
+    let mut buffer = frozen_buffer("");
+    assert_eq!(
+        buffer.undo_group_window(),
+        std::time::Duration::from_millis(300)
+    );
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(0), "h")])
+        .unwrap();
+    advance_clock(&mut buffer, ms(100));
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(1), "i")])
+        .unwrap();
+    advance_clock(&mut buffer, ms(100));
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(2), "!")])
+        .unwrap();
+    assert_eq!(buffer.text(), "hi!");
+    assert_eq!(buffer.undo_depth(), 1);
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "");
+    assert!(!buffer.undo());
+    assert!(buffer.redo());
+    assert_eq!(buffer.text(), "hi!");
+}
+
+#[test]
+fn barrier_splits_group() {
+    let mut buffer = frozen_buffer("");
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(0), "a")])
+        .unwrap();
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(1), "b")])
+        .unwrap();
+    assert_eq!(buffer.undo_depth(), 1);
+    buffer.break_undo_group();
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(2), "c")])
+        .unwrap();
+    assert_eq!(buffer.undo_depth(), 2);
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "ab");
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "");
+    assert!(buffer.redo());
+    assert_eq!(buffer.text(), "ab");
+    assert!(buffer.redo());
+    assert_eq!(buffer.text(), "abc");
+}
+
+#[test]
+fn window_expiry_splits_group() {
+    let mut buffer = frozen_buffer("");
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(0), "a")])
+        .unwrap();
+    // 100 ms after the previous edit: merges (sliding window).
+    advance_clock(&mut buffer, ms(100));
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(1), "b")])
+        .unwrap();
+    assert_eq!(buffer.undo_depth(), 1);
+    // 301 ms after the previous edit (401 ms after the group started): a
+    // new step, because expiry is measured from the last edit.
+    advance_clock(&mut buffer, ms(301));
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(2), "c")])
+        .unwrap();
+    assert_eq!(buffer.undo_depth(), 2);
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "ab");
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "");
+}
+
+#[test]
+fn zero_window_disables_grouping() {
+    let mut buffer = frozen_buffer("").with_undo_group_window(std::time::Duration::ZERO);
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(0), "a")])
+        .unwrap();
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(1), "b")])
+        .unwrap();
+    assert_eq!(buffer.undo_depth(), 2);
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "a");
+}
+
+#[test]
+fn non_contiguous_and_multi_range_edits_split() {
+    let mut buffer = frozen_buffer("abcd");
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(4), "X")])
+        .unwrap();
+    // Far from the previous edit end (5): new step.
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(0), "Y")])
+        .unwrap();
+    assert_eq!(buffer.undo_depth(), 2);
+    assert_eq!(buffer.text(), "YabcdX");
+    // A multi-range transaction never merges, and the following
+    // single edit cannot merge into it either.
+    buffer
+        .apply(vec![
+            Edit::insert(ByteOffset(6), "Z"),
+            Edit::insert(ByteOffset(0), "W"),
+        ])
+        .unwrap();
+    assert_eq!(buffer.undo_depth(), 3);
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(8), "!")])
+        .unwrap();
+    assert_eq!(buffer.text(), "WYabcdXZ!");
+    assert_eq!(buffer.undo_depth(), 4);
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "WYabcdXZ");
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "YabcdX");
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "abcdX");
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "abcd");
+}
+
+#[test]
+fn undo_and_redo_break_group() {
+    let mut buffer = frozen_buffer("");
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(0), "a")])
+        .unwrap();
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(1), "b")])
+        .unwrap();
+    assert_eq!(buffer.undo_depth(), 1);
+    assert!(buffer.undo());
+    assert!(buffer.redo());
+    assert_eq!(buffer.text(), "ab");
+    // Same instant, contiguous position: still a new step after redo.
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(2), "c")])
+        .unwrap();
+    assert_eq!(buffer.undo_depth(), 2);
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "ab");
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "");
+}
+
+#[test]
+fn backspace_burst_merges() {
+    let mut buffer = frozen_buffer("hello");
+    buffer
+        .apply(vec![Edit::replace(ByteOffset(4), ByteOffset(5), "")])
+        .unwrap();
+    advance_clock(&mut buffer, ms(50));
+    buffer
+        .apply(vec![Edit::replace(ByteOffset(3), ByteOffset(4), "")])
+        .unwrap();
+    advance_clock(&mut buffer, ms(50));
+    buffer
+        .apply(vec![Edit::replace(ByteOffset(2), ByteOffset(3), "")])
+        .unwrap();
+    assert_eq!(buffer.text(), "he");
+    assert_eq!(buffer.undo_depth(), 1);
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "hello");
+    assert!(buffer.redo());
+    assert_eq!(buffer.text(), "he");
+}
+
+#[test]
+fn forward_delete_burst_merges_and_mixed_direction_splits() {
+    let mut buffer = frozen_buffer("hello");
+    buffer
+        .apply(vec![Edit::replace(ByteOffset(0), ByteOffset(1), "")])
+        .unwrap();
+    buffer
+        .apply(vec![Edit::replace(ByteOffset(0), ByteOffset(1), "")])
+        .unwrap();
+    assert_eq!(buffer.text(), "llo");
+    assert_eq!(buffer.undo_depth(), 1);
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "hello");
+
+    let mut buffer = frozen_buffer("abcd");
+    // Two backspaces establish a backward run over "bc".
+    buffer
+        .apply(vec![Edit::replace(ByteOffset(2), ByteOffset(3), "")])
+        .unwrap();
+    buffer
+        .apply(vec![Edit::replace(ByteOffset(1), ByteOffset(2), "")])
+        .unwrap();
+    assert_eq!(buffer.undo_depth(), 1);
+    // A forward delete at the gap is a different run.
+    buffer
+        .apply(vec![Edit::replace(ByteOffset(1), ByteOffset(2), "")])
+        .unwrap();
+    assert_eq!(buffer.text(), "a");
+    assert_eq!(buffer.undo_depth(), 2);
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "ad");
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "abcd");
+}
+
+#[test]
+fn insert_then_backspace_and_replace_do_not_merge() {
+    let mut buffer = frozen_buffer("");
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(0), "a")])
+        .unwrap();
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(1), "b")])
+        .unwrap();
+    buffer
+        .apply(vec![Edit::replace(ByteOffset(1), ByteOffset(2), "")])
+        .unwrap();
+    assert_eq!(buffer.undo_depth(), 2);
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "ab");
+
+    let mut buffer = frozen_buffer("xy");
+    buffer
+        .apply(vec![Edit::replace(ByteOffset(0), ByteOffset(1), "a")])
+        .unwrap();
+    // Contiguous with the replacement's end, but replacements are not
+    // groupable, so typing after one starts a new step.
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(1), "b")])
+        .unwrap();
+    assert_eq!(buffer.text(), "aby");
+    assert_eq!(buffer.undo_depth(), 2);
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "ay");
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "xy");
+}
+
+#[test]
 fn random_edits_undo_redo_match_a_string_model() {
     let original = "αβγ\nhello 😀 world\nfine";
-    let mut buffer = TextBuffer::from_bytes(original).unwrap();
+    // One snapshot per undo step: grouping off for this model test.
+    let mut buffer = TextBuffer::from_bytes(original)
+        .unwrap()
+        .with_undo_group_window(std::time::Duration::ZERO);
     let mut model = original.to_string();
     let mut snapshots = vec![model.clone()];
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;

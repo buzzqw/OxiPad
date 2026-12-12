@@ -353,6 +353,26 @@ const MARGIN: f32 = 40.0;
 const FONT_SIZE: f32 = 10.0;
 const LINE_HEIGHT: f32 = 14.0;
 
+/// Dimensioni carta in punti PDF (72/inch): `Imposta pagina` di NotePadPQ
+/// (`QPrinter.setPageSize`). Nome ignoto → A4.
+#[must_use]
+pub fn paper_size_pt(paper: &str) -> (f32, f32) {
+    let name: String = paper
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_uppercase();
+    match name.as_str() {
+        "A3" => (842.0, 1191.0),
+        "A5" => (420.0, 595.0),
+        "A6" => (298.0, 420.0),
+        "LETTER" => (612.0, 792.0),
+        "LEGAL" => (612.0, 1008.0),
+        "B5" => (499.0, 709.0),
+        _ => (PAGE_WIDTH, PAGE_HEIGHT),
+    }
+}
+
 /// Carica il primo font sans di sistema (per nome famiglia generica)
 /// tramite fontdb; restituisce (dati, indice nella facciata).
 fn load_system_font() -> Option<(std::sync::Arc<Vec<u8>>, u32)> {
@@ -443,6 +463,22 @@ fn blank_pdf() -> Vec<u8> {
 /// shaping Unicode (rustybuzz), a-capo con metriche reali.
 #[must_use]
 pub fn text_pdf(text: &str) -> Vec<u8> {
+    text_pdf_with_page(text, "A4", [MARGIN, MARGIN, MARGIN, MARGIN])
+}
+
+/// Come [`text_pdf`] con formato carta e margini espliciti in punti
+/// (ordine: superiore, inferiore, sinistro, destro), da «Imposta pagina».
+/// Margini assurdi (area di stampa nulla) ricadono sul margine uniforme.
+#[must_use]
+pub fn text_pdf_with_page(text: &str, paper: &str, margins_pt: [f32; 4]) -> Vec<u8> {
+    let (page_width, page_height) = paper_size_pt(paper);
+    let [top, bottom, left, right] = margins_pt.map(|m| m.clamp(0.0, 400.0));
+    let (left, right, top, bottom) =
+        if page_width - left - right < 120.0 || page_height - top - bottom < LINE_HEIGHT * 2.0 {
+            (MARGIN, MARGIN, MARGIN, MARGIN)
+        } else {
+            (left, right, top, bottom)
+        };
     let Some((font_data, face_index)) = load_system_font() else {
         return blank_pdf();
     };
@@ -452,7 +488,7 @@ pub fn text_pdf(text: &str) -> Vec<u8> {
     let Some(font) = krilla::text::Font::new(font_data.clone().into(), face_index) else {
         return blank_pdf();
     };
-    let max_width = PAGE_WIDTH - 2.0 * MARGIN;
+    let max_width = page_width - left - right;
     let mut lines: Vec<String> = Vec::new();
     for logical in text.lines() {
         let expanded = logical.replace('\t', "    ");
@@ -461,12 +497,12 @@ pub fn text_pdf(text: &str) -> Vec<u8> {
     if lines.is_empty() {
         lines.push(String::new());
     }
-    let per_page = ((PAGE_HEIGHT - 2.0 * MARGIN) / LINE_HEIGHT) as usize;
+    let per_page = ((page_height - top - bottom) / LINE_HEIGHT) as usize;
 
     let mut document = krilla::Document::new();
     for page_lines in lines.chunks(per_page.max(1)) {
         let mut page = document
-            .start_page_with(krilla::page::PageSettings::from_wh(PAGE_WIDTH, PAGE_HEIGHT).unwrap());
+            .start_page_with(krilla::page::PageSettings::from_wh(page_width, page_height).unwrap());
         let mut surface = page.surface();
         surface.set_fill(Some(krilla::paint::Fill {
             paint: krilla::color::rgb::Color::new(0, 0, 0).into(),
@@ -477,9 +513,9 @@ pub fn text_pdf(text: &str) -> Vec<u8> {
             if line.is_empty() {
                 continue;
             }
-            let y = MARGIN + FONT_SIZE + index as f32 * LINE_HEIGHT;
+            let y = top + FONT_SIZE + index as f32 * LINE_HEIGHT;
             surface.draw_text(
-                krilla::geom::Point::from_xy(MARGIN, y),
+                krilla::geom::Point::from_xy(left, y),
                 font.clone(),
                 FONT_SIZE,
                 line,
@@ -553,6 +589,23 @@ mod tests {
 
         let blank = text_pdf("");
         assert_eq!(page_count(&blank).unwrap(), 1);
+    }
+
+    #[test]
+    fn paper_sizes_and_page_setup_margins() {
+        assert_eq!(paper_size_pt("A4"), (595.0, 842.0));
+        assert_eq!(paper_size_pt(" letter "), (612.0, 792.0));
+        assert_eq!(paper_size_pt("Legal"), (612.0, 1008.0));
+        assert_eq!(paper_size_pt("sconosciuto"), (595.0, 842.0));
+        // Margini ampi → più pagine; margini assurdi → ricadono su quelli base.
+        let text = "riga di testo\n".repeat(120);
+        let wide = text_pdf_with_page(&text, "A4", [300.0, 300.0, 200.0, 200.0]);
+        assert!(page_count(&wide).unwrap() > page_count(&text_pdf(&text)).unwrap());
+        let absurd = text_pdf_with_page(&text, "A4", [400.0, 400.0, 400.0, 400.0]);
+        assert_eq!(
+            page_count(&absurd).unwrap(),
+            page_count(&text_pdf(&text)).unwrap()
+        );
     }
 
     #[test]

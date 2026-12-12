@@ -5,6 +5,10 @@
 //!   buffer.  A batch of edits is one atomic transaction.
 //! - Undo/redo is a transaction tree (here a bounded stack of transactions;
 //!   it is the same data model the UI needs, with no global undo pile).
+//!   Consecutive single-edit insertions/deletions within
+//!   [`DEFAULT_UNDO_GROUP_WINDOW`] of each other merge into one undo step
+//!   (see [`TextBuffer::with_undo_group_window`] /
+//!   [`TextBuffer::break_undo_group`]).
 //! - Line starts and char/UTF-16 conversions are computed lazily.
 //!
 //! The crate has no UI and no unsafe code.
@@ -14,6 +18,7 @@
 use std::fmt;
 use std::ops::{Add, Sub};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use memmap2::Mmap;
 
@@ -156,6 +161,67 @@ struct Piece {
     len: u64,
 }
 
+/// Default gap between successive [`TextBuffer::apply`] calls within which
+/// consecutive edits may merge into a single undo step (300 ms, as in Zed).
+pub const DEFAULT_UNDO_GROUP_WINDOW: Duration = Duration::from_millis(300);
+
+/// Direction of a run of single-edit deletions that may keep merging.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupKind {
+    /// Forward typing: each new insertion starts where the last one ended.
+    Insert,
+    /// Backspace run: each new deletion ends where the previous one started.
+    DeleteBackward,
+    /// Delete-key run: each new deletion starts where the previous one started.
+    DeleteForward,
+    /// A lone deletion; the next deletion decides the direction.
+    DeleteFresh,
+}
+
+/// State of the groupable run on top of the undo stack, if any.
+///
+/// Invariant: this is `Some` only immediately after a successful
+/// [`TextBuffer::apply`] whose (possibly merged) transaction is on top of
+/// the undo stack and consists of a single pure insertion or deletion.
+/// Anything else (undo/redo, [`TextBuffer::break_undo_group`], a
+/// multi-edit or replace transaction) clears it.
+#[derive(Debug, Clone, Copy)]
+struct LastGroup {
+    kind: GroupKind,
+    /// Position in the *current* buffer where a continuation must attach:
+    /// for [`GroupKind::Insert`] the end of the inserted span, for the
+    /// deletion kinds the start of the (now empty) deleted span.
+    position: u64,
+}
+
+fn classify_group(transaction: &Transaction) -> Option<LastGroup> {
+    if transaction.edits.len() != 1 || transaction.inverse.len() != 1 {
+        return None;
+    }
+    let edit = &transaction.edits[0];
+    if edit.start == edit.end && !edit.text.is_empty() {
+        Some(LastGroup {
+            kind: GroupKind::Insert,
+            position: edit.start.0 + edit.text.len() as u64,
+        })
+    } else if edit.text.is_empty() && edit.start < edit.end {
+        Some(LastGroup {
+            kind: GroupKind::DeleteFresh,
+            position: edit.start.0,
+        })
+    } else {
+        None
+    }
+}
+
+fn is_pure_insert(edit: &Edit) -> bool {
+    edit.start == edit.end && !edit.text.is_empty()
+}
+
+fn is_pure_delete(edit: &Edit) -> bool {
+    edit.text.is_empty() && edit.start < edit.end
+}
+
 /// A UTF-8 text buffer with a piece table.
 #[derive(Debug)]
 pub struct TextBuffer {
@@ -167,6 +233,13 @@ pub struct TextBuffer {
     undo: Vec<Transaction>,
     redo: Vec<Transaction>,
     max_undo: usize,
+    undo_group_window: Duration,
+    last_group: Option<LastGroup>,
+    last_edit_at: Option<Instant>,
+    /// Test hook: when set inside the crate, [`TextBuffer::now`] returns
+    /// this instead of the system clock so grouping tests are
+    /// deterministic.  No public setter exists.
+    now_override: Option<Instant>,
 }
 
 impl Clone for Original {
@@ -199,6 +272,10 @@ impl TextBuffer {
             undo: Vec::new(),
             redo: Vec::new(),
             max_undo: 256,
+            undo_group_window: DEFAULT_UNDO_GROUP_WINDOW,
+            last_group: None,
+            last_edit_at: None,
+            now_override: None,
         })
     }
 
@@ -232,7 +309,141 @@ impl TextBuffer {
             undo: Vec::new(),
             redo: Vec::new(),
             max_undo: 256,
+            undo_group_window: DEFAULT_UNDO_GROUP_WINDOW,
+            last_group: None,
+            last_edit_at: None,
+            now_override: None,
         })
+    }
+
+    /// Builder: set the undo-grouping window (see
+    /// [`Self::set_undo_group_window`]).
+    pub fn with_undo_group_window(mut self, window: Duration) -> Self {
+        self.undo_group_window = window;
+        self
+    }
+
+    /// Set the maximum gap between successive [`Self::apply`] calls for
+    /// their edits to merge into one undo step.  The gap is measured from
+    /// the previous edit (a sliding window), not from the start of the
+    /// group.  [`Duration::ZERO`] disables grouping: every `apply` is its
+    /// own undo step.
+    pub fn set_undo_group_window(&mut self, window: Duration) {
+        self.undo_group_window = window;
+    }
+
+    /// The undo-grouping window currently in effect.
+    pub fn undo_group_window(&self) -> Duration {
+        self.undo_group_window
+    }
+
+    /// Force the next [`Self::apply`] to start a new undo step, however
+    /// soon and however contiguous it is.  Callers should invoke this on
+    /// barriers such as cursor movement or focus changes.  No-op when no
+    /// group is open.
+    pub fn break_undo_group(&mut self) {
+        self.last_group = None;
+        self.last_edit_at = None;
+    }
+
+    /// Number of undo steps currently on the undo stack (after grouping).
+    pub fn undo_depth(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Number of steps currently on the redo stack.
+    pub fn redo_depth(&self) -> usize {
+        self.redo.len()
+    }
+
+    fn now(&self) -> Instant {
+        self.now_override.unwrap_or_else(Instant::now)
+    }
+
+    /// If `transaction` (already validated, coordinates in the current
+    /// buffer) continues the group on top of the undo stack, return the
+    /// kind of the merged group.  Only single-edit transactions merge:
+    /// a pure insertion continuing forward, or a pure deletion continuing
+    /// backward (backspace) or forward (delete key).
+    fn mergeable_kind(&self, now: Instant, transaction: &Transaction) -> Option<GroupKind> {
+        if self.undo_group_window.is_zero() || transaction.edits.len() != 1 {
+            return None;
+        }
+        let last = self.last_group?;
+        let last_at = self.last_edit_at?;
+        // A clock that went backwards (only possible via the test hook)
+        // counts as expired rather than panicking.
+        let elapsed = now.checked_duration_since(last_at)?;
+        if elapsed > self.undo_group_window {
+            return None;
+        }
+        let top = self.undo.last()?;
+        if top.edits.len() != 1 || top.inverse.len() != 1 {
+            return None;
+        }
+        let edit = &transaction.edits[0];
+        match last.kind {
+            GroupKind::Insert if is_pure_insert(edit) && edit.start.0 == last.position => {
+                Some(GroupKind::Insert)
+            }
+            GroupKind::DeleteBackward if is_pure_delete(edit) && edit.end.0 == last.position => {
+                Some(GroupKind::DeleteBackward)
+            }
+            GroupKind::DeleteForward if is_pure_delete(edit) && edit.start.0 == last.position => {
+                Some(GroupKind::DeleteForward)
+            }
+            GroupKind::DeleteFresh if is_pure_delete(edit) && edit.end.0 == last.position => {
+                Some(GroupKind::DeleteBackward)
+            }
+            GroupKind::DeleteFresh if is_pure_delete(edit) && edit.start.0 == last.position => {
+                Some(GroupKind::DeleteForward)
+            }
+            _ => None,
+        }
+    }
+
+    /// Coalesce `transaction` into the group on top of the undo stack.
+    /// Both stay single-edit transactions, so the existing batch
+    /// undo/redo (`apply_raw`) semantics are unchanged.
+    fn merge_into_top(&mut self, kind: GroupKind, transaction: &Transaction) -> LastGroup {
+        let top = self
+            .undo
+            .last_mut()
+            .expect("mergeable_kind required a top transaction");
+        let edit = &transaction.edits[0];
+        let inverse = &transaction.inverse[0];
+        match kind {
+            GroupKind::Insert => {
+                top.edits[0].text.push_str(&edit.text);
+                top.inverse[0].end = ByteOffset(top.inverse[0].end.0 + edit.text.len() as u64);
+                LastGroup {
+                    kind,
+                    position: edit.start.0 + edit.text.len() as u64,
+                }
+            }
+            GroupKind::DeleteBackward => {
+                // The newly deleted text precedes what the group already
+                // deleted, in both the forward span and the inverse text.
+                let deleted = format!("{}{}", inverse.text, top.inverse[0].text);
+                top.edits[0].start = edit.start;
+                top.inverse[0].start = edit.start;
+                top.inverse[0].end = edit.start;
+                top.inverse[0].text = deleted;
+                LastGroup {
+                    kind,
+                    position: edit.start.0,
+                }
+            }
+            GroupKind::DeleteForward => {
+                top.edits[0].end = ByteOffset(top.edits[0].end.0 + (edit.end.0 - edit.start.0));
+                top.inverse[0].text.push_str(&inverse.text);
+                LastGroup {
+                    kind,
+                    position: edit.start.0,
+                }
+            }
+            GroupKind::DeleteFresh => unreachable!("fresh deletions resolve to a direction"),
+        }
     }
 
     pub fn len_bytes(&self) -> u64 {
@@ -283,6 +494,15 @@ impl TextBuffer {
 
     /// Applies a non-overlapping batch atomically.  Returns the transaction
     /// that can be undone.
+    ///
+    /// Undo grouping: a single-edit transaction that continues the
+    /// previous one (forward insertion, backspace run or delete-key run)
+    /// within [`Self::undo_group_window`] of it merges into the top undo
+    /// step instead of creating a new one; the returned transaction is
+    /// then the merged group.  Multi-edit batches and replacements never
+    /// merge, and neither do edits after a gap in position or time, after
+    /// [`Self::break_undo_group`], or after undo/redo.  A rejected edit
+    /// leaves the open group untouched.
     pub fn apply(&mut self, mut edits: Vec<Edit>) -> Result<Transaction, BufferError> {
         if edits.is_empty() {
             return Ok(Transaction {
@@ -348,12 +568,28 @@ impl TextBuffer {
         self.line_starts = None;
 
         let transaction = Transaction { edits, inverse };
-        self.undo.push(transaction.clone());
-        if self.undo.len() > self.max_undo {
-            self.undo.remove(0);
-        }
+        // Decide before mutating the group state; `transaction` coordinates
+        // are in the pre-edit buffer, like `last_group.position`.
+        let now = self.now();
+        let merge_kind = self.mergeable_kind(now, &transaction);
+
         self.redo.clear();
-        Ok(transaction)
+        let result = if let Some(kind) = merge_kind {
+            self.last_group = Some(self.merge_into_top(kind, &transaction));
+            self.undo
+                .last()
+                .expect("mergeable_kind required a top transaction")
+                .clone()
+        } else {
+            self.undo.push(transaction.clone());
+            if self.undo.len() > self.max_undo {
+                self.undo.remove(0);
+            }
+            self.last_group = classify_group(&transaction);
+            transaction
+        };
+        self.last_edit_at = Some(now);
+        Ok(result)
     }
 
     fn emit_range(&self, out: &mut Vec<Piece>, start: u64, end: u64) {
@@ -380,6 +616,9 @@ impl TextBuffer {
     }
 
     pub fn undo(&mut self) -> bool {
+        // Undo/redo are themselves grouping barriers: an edit after them
+        // never merges into the transaction they moved between stacks.
+        self.break_undo_group();
         let Some(transaction) = self.undo.pop() else {
             return false;
         };
@@ -392,6 +631,7 @@ impl TextBuffer {
     }
 
     pub fn redo(&mut self) -> bool {
+        self.break_undo_group();
         let Some(transaction) = self.redo.pop() else {
             return false;
         };
