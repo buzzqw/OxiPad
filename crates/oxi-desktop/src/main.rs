@@ -1480,7 +1480,7 @@ impl KeybindingState {
     fn new(state: &State) -> Self {
         let mut ctx = state.menu_context();
         ctx.shortcut_overrides.clear();
-        let menus = menu::build(&ctx);
+        let menus = menu::commands(&ctx);
         let defaults = state.default_shortcuts();
         let overrides = state.settings.shortcut_overrides();
         let mut rows = Vec::new();
@@ -5799,6 +5799,17 @@ impl State {
         }
     }
 
+    /// Menu e comandi nascosti, tradotti: per palette, scorciatoie e
+    /// catalogo della barra degli strumenti.
+    fn commands(&self) -> Vec<menu::Menu> {
+        let mut menus = menu::commands(&self.menu_context());
+        let lang = i18n::effective_language(&self.settings);
+        if lang != "it" {
+            i18n::translate_menus(&mut menus, &lang);
+        }
+        menus
+    }
+
     fn menus(&self) -> Arc<Vec<menu::Menu>> {
         // Una ricostruzione per ciclo di update (`menus_generation`
         // cresce a ogni `update`): le chiamate successive nello
@@ -5828,7 +5839,7 @@ impl State {
     fn default_shortcuts(&self) -> HashMap<String, String> {
         let mut ctx = self.menu_context();
         ctx.shortcut_overrides.clear();
-        let menus = menu::build(&ctx);
+        let menus = menu::commands(&ctx);
         menu::leaves(&menus)
             .into_iter()
             .filter_map(|(path, entry)| match entry {
@@ -21007,7 +21018,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
         }
         Action::Shortcuts => {
-            let menus = state.menus();
+            let menus = state.commands();
             let mut body = String::new();
             for (path, entry) in menu::leaves(&menus) {
                 if let Entry::Item { shortcut, .. } = entry
@@ -25174,9 +25185,18 @@ fn confirm_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
 /// il filtro richiede tutte le parole della ricerca, in qualsiasi ordine.
 fn filtered_actions(state: &State) -> Vec<(String, Action, String)> {
     let words: Vec<&str> = state.palette_query.split_whitespace().collect();
-    let menus = state.menus();
+    let menus = state.commands();
+    // Un comando nascosto può ripetere una voce della barra: una volta sola.
+    let mut seen = Vec::new();
     let mut scored: Vec<(i32, String, Action, String)> = menu::leaves(&menus)
         .into_iter()
+        .filter(|(_, entry)| match entry {
+            Entry::Item { action, .. } if !seen.contains(&action) => {
+                seen.push(action);
+                true
+            }
+            _ => false,
+        })
         .filter_map(|(path, entry)| match entry {
             Entry::Item {
                 action,
@@ -26063,7 +26083,7 @@ fn dispatch_shortcut(
     {
         return Some(run_action(state, Action::Bar(langbar::BarCmd::AskLink)));
     }
-    let menus = state.menus();
+    let menus = state.commands();
     let action = menu::action_for(&menus, &pressed)?;
     if action.editor_native() || (action.needs_editor_focus() && !state.editor_keyboard) {
         return None;

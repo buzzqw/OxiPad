@@ -1536,7 +1536,7 @@ fn check(
                 overrides.get(&target).map(String::as_str) == Some("Ctrl+Alt+9"),
                 "scorciatoia non salvata per {target}: {overrides:?}"
             );
-            let menus = state.menus();
+            let menus = state.commands();
             let entry = find_entry(&menus, &target).ok_or("voce non trovata")?;
             let Entry::Item { shortcut, .. } = entry else {
                 return Err("voce non è un comando".to_string());
@@ -3864,7 +3864,7 @@ fn every_action_variant_is_in_a_menu_or_allowlisted() {
     let mut present = std::collections::HashSet::new();
     for doc in [Doc::Tex, Doc::Md, Doc::Rs] {
         let (state, _) = fresh(&env, 993, doc);
-        for (_, entry) in menu::leaves(&state.menus()) {
+        for (_, entry) in menu::leaves(&state.commands()) {
             let menu::Entry::Item { action, .. } = entry else {
                 continue;
             };
@@ -3981,7 +3981,7 @@ fn every_menu_item_works() {
     let mut items: Vec<(String, Action, Doc)> = Vec::new();
     for doc in [Doc::Tex, Doc::Md] {
         let (state, _) = fresh(&env, 0, doc);
-        for (path, entry) in menu::leaves(&state.menus()) {
+        for (path, entry) in menu::leaves(&state.commands()) {
             let Entry::Item { action, .. } = entry else {
                 continue;
             };
@@ -4010,7 +4010,7 @@ fn every_menu_item_works() {
         let (mut state, mut rt) = fresh(&env, index + 1, *doc);
         setup(&env, &mut state, &mut rt, action);
         // La voce deve essere cliccabile nello stato in cui la si usa.
-        let menus = state.menus();
+        let menus = state.commands();
         let enabled = match find_entry(&menus, path) {
             Some(Entry::Item { enabled, .. }) => *enabled,
             _ => false,
@@ -4063,7 +4063,7 @@ fn every_shortcut_reaches_its_item() {
     let mut failures = Vec::new();
     for doc in [Doc::Tex, Doc::Md] {
         let (state, _) = fresh(&env, 900, doc);
-        let menus = state.menus();
+        let menus = state.commands();
         for (path, entry) in menu::leaves(&menus) {
             let Entry::Item {
                 action, shortcut, ..
@@ -4447,7 +4447,7 @@ fn notepadpq_parity() {
     let mut oxipad = HashSet::new();
     for doc in [Doc::Tex, Doc::Md] {
         let (state, _) = fresh(&env, 980, doc);
-        for (path, _) in menu::leaves(&state.menus()) {
+        for (path, _) in menu::leaves(&state.commands()) {
             oxipad.insert(path);
         }
     }
@@ -4604,7 +4604,7 @@ fn submenu_structure_matches_notepadpq() {
     }
     for doc in [Doc::Tex, Doc::Md] {
         let (state, _) = fresh(&env, 985, doc);
-        for menu in state.menus().iter() {
+        for menu in state.commands().iter() {
             oxi_subs.insert(menu.title.clone());
             walk_oxi(&menu.title, &menu.items, &mut oxi_subs, &mut oxi_shortcuts);
         }
@@ -5340,7 +5340,7 @@ fn language_choice_translates_menubar() {
     // Indice 2 = English.
     let _ = update(&mut state, Msg::ChooserPick(2));
     assert_eq!(state.settings.language().as_deref(), Some("en"));
-    let menus = state.menus();
+    let menus = state.commands();
     fn labels(menus: &[menu::Menu]) -> Vec<String> {
         fn walk(items: &[menu::Entry], out: &mut Vec<String>) {
             for entry in items {

@@ -1273,6 +1273,72 @@ pub fn submenu_tooltip_key(label: &str) -> Option<&'static str> {
 /// Costruisce l'intera menubar.
 #[must_use]
 pub fn build(ctx: &Context) -> Vec<Menu> {
+    let mut menus = commands(ctx);
+    for menu in &mut menus {
+        hide_extras(&menu.title, &mut menu.items);
+    }
+    menus
+}
+
+/// Comandi solo di OxiPad: fuori dalla barra dei menu, che resta quella di
+/// NotePadPQ, ma raggiungibili da palette e scorciatoie.
+const HIDDEN: &[&str] = &[
+    "Modifica › Duplica riga",
+    "Modifica › Elimina riga",
+    "Modifica › Sposta riga su",
+    "Modifica › Sposta riga giù",
+    "Cerca › Sostituisci nei file…",
+    "Visualizza › Barra di navigazione",
+    "Visualizza › Ingrandisci pannello",
+    "Visualizza › Tema scuro",
+    "Visualizza › Pannello laterale",
+    "Visualizza › Pannello inferiore",
+    "Visualizza › Pannello anteprima",
+    "Visualizza › Posizione anteprima",
+    "Documento › Imposta tipo di file › Successivo",
+    "Strumenti › Apri impostazioni (file)…",
+    "Compila/Esegui › Attività progetto…",
+    "Compila/Esegui › SyncTeX: mostra nel PDF",
+    "Compila/Esegui › Completamento LSP",
+    "Compila/Esegui › Informazioni al cursore (LSP)",
+    "Compila/Esegui › Azioni rapide (LSP)…",
+    "Plugin › Text tools",
+    "Finestre › Documento precedente (MRU)",
+    "LaTeX › Anteprima formula",
+    "LaTeX › Modifica tabelle › Modifica tabella (dialog)…",
+    "LaTeX › Strumenti progetto › Controllo riferimenti LaTeX…",
+    "Aiuto › Scorciatoie da tastiera",
+    "Aiuto › Palette comandi…",
+];
+
+fn hide_extras(prefix: &str, items: &mut Vec<Entry>) {
+    items.retain_mut(|entry| match entry {
+        Entry::Item { label, .. } => !HIDDEN.contains(&format!("{prefix} › {label}").as_str()),
+        Entry::Sub { label, items } => {
+            let path = format!("{prefix} › {label}");
+            if HIDDEN.contains(&path.as_str()) {
+                return false;
+            }
+            hide_extras(&path, items);
+            true
+        }
+        Entry::Note(_) | Entry::Sep => true,
+    });
+    // Niente separatori doppi o in testa e in coda.
+    let mut previous_sep = true;
+    items.retain(|entry| {
+        let sep = matches!(entry, Entry::Sep);
+        let keep = !(sep && previous_sep);
+        previous_sep = sep;
+        keep
+    });
+    while matches!(items.last(), Some(Entry::Sep)) {
+        items.pop();
+    }
+}
+
+/// Tutti i comandi, compresi quelli che la barra dei menu non mostra.
+pub fn commands(ctx: &Context) -> Vec<Menu> {
     let mut menus = vec![
         Menu {
             title: "File".to_string(),
@@ -1554,7 +1620,6 @@ fn edit_menu(ctx: &Context) -> Vec<Entry> {
         .sub("Multi-cursore", multicursor.build())
         // Extra di OxiPad.
         .sep()
-        .item("Cronologia appunti…", Action::ClipboardHistory, "")
         .when(
             writable,
             "Duplica riga",
@@ -3185,9 +3250,11 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
 
 fn plugin_menu(ctx: &Context) -> Vec<Entry> {
     let mut b = Builder::new();
-    b.item("Gestione plugin...", Action::LeftPanel(2), "").sep();
+    b.item("Gestione plugin...", Action::LeftPanel(2), "")
+        .sep()
+        .item("Cronologia appunti", Action::ClipboardHistory, "Ctrl+Alt+V");
     for plugin in &ctx.plugins {
-        let items = plugin
+        let mut items: Vec<Entry> = plugin
             .commands
             .iter()
             .map(|(id, command, title)| Entry::Item {
@@ -3199,6 +3266,10 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
                 radio: false,
             })
             .collect();
+        // Il pannello Git si apre da qui: in Visualizza upstream non c'è.
+        if plugin.name == "Git" {
+            items.push(action_item("Pannello Git", Action::LeftPanel(6)));
+        }
         b.sub(&plugin.name, items);
     }
     if ctx.plugins.is_empty() {
@@ -3466,6 +3537,34 @@ mod tests {
             left_on_right: false,
             preview_position: PreviewPosition::Right,
         }
+    }
+
+    /// La barra dei menu non aggiunge voci a quelle di NotePadPQ.
+    #[test]
+    fn the_bar_adds_nothing_to_notepadpq() {
+        let upstream = include_str!("../../../fixtures/ui/npq_menu.tsv");
+        let norm = |path: &str| {
+            path.replace("...", "…")
+                .replace('…', "")
+                .replace("🖊  ", "")
+                .to_lowercase()
+        };
+        let known: std::collections::HashSet<String> = upstream
+            .lines()
+            .filter_map(|line| line.split('\t').next())
+            .map(norm)
+            .collect();
+        let extra: Vec<String> = leaves(&build(&context()))
+            .into_iter()
+            .map(|(path, _)| path)
+            .filter(|path| {
+                ["Modifica", "Cerca", "Visualizza"]
+                    .iter()
+                    .any(|menu| path.starts_with(&format!("{menu} › ")))
+            })
+            .filter(|path| !known.contains(&norm(path)))
+            .collect();
+        assert!(extra.is_empty(), "voci in più: {extra:#?}");
     }
 
     #[test]

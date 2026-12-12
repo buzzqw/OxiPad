@@ -230,7 +230,7 @@ pub(crate) fn overlay(state: &State) -> Element<'_, Msg> {
     };
     let c = crate::chrome(state);
     let dark = state.settings.is_dark();
-    let choices = catalog(&state.menus());
+    let choices = catalog(&state.commands());
     let row_of = move |label: Element<'static, Msg>, selected: bool| {
         container(label)
             .width(Length::Fill)
@@ -426,7 +426,7 @@ mod tests {
     #[test]
     fn the_catalog_covers_the_menus_with_upstream_keys() {
         let (state, _) = crate::State::new();
-        let catalog = catalog(&state.menus());
+        let catalog = catalog(&state.commands());
         assert!(catalog.len() > 150, "solo {}", catalog.len());
         let align = catalog.iter().find(|c| c.key == "align_table").unwrap();
         assert_eq!(align.label, "Allinea Tabella");

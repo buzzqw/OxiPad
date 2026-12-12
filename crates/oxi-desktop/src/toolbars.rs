@@ -599,7 +599,7 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
     let dark = state.settings.is_dark();
     // Ordine e separatori come salvati (`"|"` in lista = separatore);
     // le chiavi sconosciute (import upstream) sono ignorate.
-    let catalog = crate::customize_toolbar::catalog(&state.menus());
+    let catalog = crate::customize_toolbar::catalog(&state.commands());
     let mut bar = row![].spacing(1).align_y(iced::alignment::Vertical::Center);
     let mut shown_any = false;
     let mut last_was_separator = true;
