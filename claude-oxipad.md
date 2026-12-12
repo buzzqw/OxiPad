@@ -34,9 +34,12 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | D-10 editor a colonne | ✅ | Dialogo come `ui/column_editor.py` (Numeri/Testo, inizio, incremento, formato, padding, prefisso, suffisso, anteprima di 5 righe), inserimento alla colonna di inizio della selezione. Test `column_dialog::tests`, `column_editor_dialog_shows_every_control` |
 | 2026-12-12 | D-03 revisione ortografica | ✅ | Dialogo come `ui/spell_check_dialog.py` (lingua, parola, contesto, suggerimenti, Ignora, Ignora tutto, Sostituisci, Sostituisci tutto, Aggiungi al dizionario, errori rimanenti). Differenza voluta: «Aggiungi al dizionario» salva davvero (upstream lì solo per la sessione). Niente più finestra di riepilogo dopo F4. Test `spell::tests`, `spell_review_dialog_shows_every_control`, audit dei menu |
 | 2026-12-12 | E-06 ortografia e LaTeX | ✅ | `spell::words` riporta `iter_spell_words` in Rust: comandi, argomenti di chiave/percorso/colore, matematica, ambienti opachi, commenti, URL, percorsi, elisioni e accenti TeX. Confronto con l'originale su 16 casi (`tools/npq_spell_oracle.py`, `words_match_notepadpq`). Resta `hunspell` esterno |
+| 2026-12-12 | D-07 impostazioni pagina | ✅ | Formato (anche personalizzato), orientamento, unità mm/pollici/punti, margini con decimali, pagine per foglio e ordine (passati a CUPS), miniatura del foglio. Test `units_convert_margins_and_custom_paper`, `print_dialogs_show_every_control` |
+| 2026-12-12 | D-08 stampa | ✅ | Opzioni come `ui/print_options_dialog.py` (4 preset, intestazione e piè a tre campi, linee, carattere, segnaposto), poi stampante, copie e intervallo; invio con `lp`. Corpo nel font dell'editor |
+| 2026-12-12 | D-09 anteprima di stampa e PDF | ✅ | Anteprima in finestra navigabile (pagine, zoom, Stampa) invece che nel pannello. «Genera PDF» resta testo semplice, come upstream (`setPlainText`: la riga «syntax highlighting» di D-09 era un errore di analisi), e ora apre il file generato |
 | 2026-12-12 | A-01 riferimento vivo | 🟡 | `tools/npq_export.py` → `fixtures/ui/npq_menu.tsv` (544 voci). Fatto per i menu; restano barre e contestuali |
 
-Test: `oxi-desktop` 236 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
+Test: `oxi-desktop` 241 passati, `oxi-editor` 106; clippy pulito sui crate toccati.
 
 Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo della riga (upstream sì); «Riga sopra» sull'intestazione Markdown inserisce dopo il separatore invece di rompere la tabella.
 
@@ -378,10 +381,10 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | ↳ Ricarica dal disco |  | NV | — |  |
 | ↳ File recenti |  | NV | — |  |
 | Proprietà | Ctrl+Shift+V | OK | sì | dialogo visto |
-| Impostazioni pagina |  | PARZ | — | mancano unità, pagine per foglio, ordine pagine, anteprima; Esc non chiude (X2): D-07 |
-| Stampa... | Ctrl+P | PARZ | sì | solo conferma + lpr: mancano preset, intestazione/piè, token, font, dialogo stampante; Esc non chiude: D-08 |
-| Anteprima di stampa |  | PARZ | sì | PDF nel pannello invece del dialogo di anteprima navigabile: D-09 |
-| Genera PDF |  | PARZ | sì | generatore testuale minimo: D-09 |
+| Impostazioni pagina |  | OK | sì | D-07 |
+| Stampa... | Ctrl+P | OK | sì | D-08 |
+| Anteprima di stampa |  | OK | sì | D-09 |
+| Genera PDF |  | OK | sì | testo semplice come upstream |
 | Esporta come… |  | PARZ | — | DOCX/ODT = un paragrafo per riga; upstream usa pandoc e conserva la struttura: F-09 |
 | Chiudi | Ctrl+W | NV | sì |  |
 | Chiudi gli altri |  | NV | sì |  |

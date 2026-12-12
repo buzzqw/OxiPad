@@ -46,13 +46,13 @@ fn escape_closes_print_and_page_setup() {
     let env = Env::new("vista-stampa");
     let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
     let _ = run_action(&mut state, Action::Print);
-    assert!(state.print_open);
+    assert!(state.print.is_some());
     ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);
-    assert!(!state.print_open, "Esc non chiude Stampa");
+    assert!(state.print.is_none(), "Esc non chiude Stampa");
     let _ = run_action(&mut state, Action::PageSetup);
-    assert!(state.page_setup_open);
+    assert!(state.print.is_some());
     ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);
-    assert!(!state.page_setup_open, "Esc non chiude Imposta pagina");
+    assert!(state.print.is_none(), "Esc non chiude Imposta pagina");
 }
 
 /// Con un dialogo modale aperto le scorciatoie dell'applicazione non
@@ -70,7 +70,7 @@ fn shortcuts_are_blocked_while_a_dialog_is_open() {
         tabs,
         "Ctrl+N passa sotto il dialogo"
     );
-    assert!(state.print_open);
+    assert!(state.print.is_some());
 }
 
 fn ctrl(c: char) -> keyboard::Event {
@@ -714,4 +714,49 @@ fn spell_review_dialog_shows_every_control() {
     ] {
         assert!(visible(&state, label).is_some(), "manca «{label}»");
     }
+}
+
+/// Impostazioni pagina, opzioni di stampa e stampante.
+#[test]
+fn print_dialogs_show_every_control() {
+    isolate_network();
+    let env = Env::new("vista-opzioni-stampa");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    let shown = |state: &State, labels: &[&str]| {
+        for label in labels {
+            assert!(visible(state, label).is_some(), "manca «{label}»");
+        }
+    };
+    let _ = run_action(&mut state, Action::PageSetup);
+    shown(
+        &state,
+        &[
+            "Formato carta",
+            "Orientamento:",
+            "Unità:",
+            "Margini",
+            "Pagine per foglio:",
+            "Ordine delle pagine:",
+            "OK",
+            "Annulla",
+        ],
+    );
+    let _ = update(&mut state, Msg::Print(print::Edit::Cancel));
+    let _ = run_action(&mut state, Action::Print);
+    shown(
+        &state,
+        &[
+            "Preset:",
+            "Intestazione (header)",
+            "Piè di pagina (footer)",
+            "Carattere:",
+            "Dimensione:",
+            "OK",
+        ],
+    );
+    let _ = update(&mut state, Msg::Print(print::Edit::Accept));
+    shown(
+        &state,
+        &["Stampante:", "Copie:", "Pagine:", "Stampa", "Annulla"],
+    );
 }

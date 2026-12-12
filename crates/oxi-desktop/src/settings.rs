@@ -1716,6 +1716,58 @@ impl AppSettings {
         changed
     }
 
+    /// Margini in mm con i decimali; in mancanza, quelli interi.
+    pub fn page_margins_mm(&self) -> [f32; 4] {
+        let (_, whole) = self.page_setup();
+        let exact: Vec<f32> = self
+            .file
+            .get_str("file/page_margins_mm")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|value| value.trim().parse::<f32>().ok())
+            .collect();
+        match exact.as_slice() {
+            [top, bottom, left, right] => {
+                [*top, *bottom, *left, *right].map(|v| v.clamp(0.0, 100.0))
+            }
+            _ => whole.map(|value| value as f32),
+        }
+    }
+
+    pub fn set_page_margins_mm(&mut self, margins: [f32; 4]) -> bool {
+        let value = margins.map(|mm| format!("{mm}")).join(",");
+        self.set("file/page_margins_mm", SettingValue::String(value))
+    }
+
+    /// Unità mostrata in «Impostazioni pagina»: `mm`, `in` o `pt`.
+    pub fn page_unit(&self) -> String {
+        self.file
+            .get_str("file/page_unit")
+            .unwrap_or_else(|| "mm".to_string())
+    }
+
+    pub fn set_page_unit(&mut self, unit: &str) -> bool {
+        self.set("file/page_unit", SettingValue::String(unit.to_string()))
+    }
+
+    pub fn pages_per_sheet(&self) -> u8 {
+        self.file
+            .get_int("file/pages_per_sheet")
+            .unwrap_or(1)
+            .clamp(1, 16) as u8
+    }
+
+    pub fn page_order(&self) -> String {
+        self.file
+            .get_str("file/page_order")
+            .unwrap_or_else(|| "lrtb".to_string())
+    }
+
+    pub fn set_pages_per_sheet(&mut self, pages: u8, order: &str) -> bool {
+        self.set("file/pages_per_sheet", SettingValue::Int(i64::from(pages)));
+        self.set("file/page_order", SettingValue::String(order.to_string()))
+    }
+
     /// Scorciatoie personalizzate: percorso di menu (`File › Salva`) → chord.
     pub fn shortcut_overrides(&self) -> BTreeMap<String, String> {
         self.file

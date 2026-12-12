@@ -363,6 +363,18 @@ pub fn paper_size_pt(paper: &str) -> (f32, f32) {
 /// Come [`paper_size_pt`] con orientamento: orizzontale scambia i lati.
 #[must_use]
 pub fn paper_size_pt_oriented(paper: &str, landscape: bool) -> (f32, f32) {
+    // «Custom:210x297», in millimetri.
+    if let Some((w, h)) = paper
+        .trim()
+        .strip_prefix("Custom:")
+        .and_then(|size| size.split_once('x'))
+        && let (Ok(w), Ok(h)) = (w.trim().parse::<f32>(), h.trim().parse::<f32>())
+        && w >= 40.0
+        && h >= 40.0
+    {
+        let (w, h) = (w * 72.0 / 25.4, h * 72.0 / 25.4);
+        return if landscape && w < h { (h, w) } else { (w, h) };
+    }
     let name: String = paper
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
@@ -402,6 +414,35 @@ fn load_system_font() -> Option<(std::sync::Arc<Vec<u8>>, u32)> {
     face_data
 }
 
+/// Il font della famiglia chiesta; se manca, quello generico.
+fn load_family(
+    family: &str,
+    fallback: fontdb::Family<'_>,
+) -> Option<(std::sync::Arc<Vec<u8>>, u32)> {
+    static FONTS: std::sync::OnceLock<fontdb::Database> = std::sync::OnceLock::new();
+    let db = FONTS.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        db
+    });
+    // Il generico «monospace» di fontdb è Courier New: meglio i font che il
+    // sistema usa a schermo.
+    let mut families = vec![fontdb::Family::Name(family)];
+    if fallback == fontdb::Family::Monospace {
+        families.extend(
+            ["DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono"].map(fontdb::Family::Name),
+        );
+    }
+    families.push(fallback);
+    let id = db.query(&fontdb::Query {
+        families: &families,
+        ..fontdb::Query::default()
+    })?;
+    db.with_face_data(id, |data, index| {
+        (std::sync::Arc::new(data.to_vec()), index)
+    })
+}
+
 /// Larghezza di una stringa in punti con le metriche reali del font
 /// (`ttf-parser`), usata per l'a-capo ai margini (niente conteggi a
 /// caratteri fissi).
@@ -419,8 +460,8 @@ fn text_width(face: &ttf_parser::Face<'_>, text: &str, size: f32) -> f32 {
 /// Spezzatura a parole entro `max_width`; parole più lunghe della
 /// riga vengono spezzate per caratteri. Le righe logiche vuote
 /// restano una riga vuota.
-fn wrap_line(line: &str, face: &ttf_parser::Face<'_>, max_width: f32) -> Vec<String> {
-    let width = |s: &str| text_width(face, s, FONT_SIZE);
+fn wrap_line(line: &str, face: &ttf_parser::Face<'_>, size: f32, max_width: f32) -> Vec<String> {
+    let width = |s: &str| text_width(face, s, size);
     let mut lines = Vec::new();
     let mut current = String::new();
     for word in line.split(' ') {
@@ -514,7 +555,7 @@ pub fn text_pdf_with_page_oriented(
     let mut lines: Vec<String> = Vec::new();
     for logical in text.lines() {
         let expanded = logical.replace('\t', "    ");
-        lines.extend(wrap_line(&expanded, &face, max_width));
+        lines.extend(wrap_line(&expanded, &face, FONT_SIZE, max_width));
     }
     if lines.is_empty() {
         lines.push(String::new());
@@ -551,6 +592,151 @@ pub fn text_pdf_with_page_oriented(
     document.finish().unwrap_or_else(|_| blank_pdf())
 }
 
+/// Intestazione o piè di pagina: sinistra, centro, destra.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Band {
+    pub fields: [String; 3],
+    /// Linea di separazione dal corpo.
+    pub line: bool,
+}
+
+/// Impaginazione di «Stampa» e «Anteprima di stampa».
+#[derive(Debug, Clone)]
+pub struct PrintJob<'a> {
+    pub paper: &'a str,
+    pub landscape: bool,
+    /// Superiore, inferiore, sinistro, destro, in punti.
+    pub margins_pt: [f32; 4],
+    pub body_family: &'a str,
+    pub body_size: f32,
+    pub band_family: &'a str,
+    pub band_size: f32,
+    pub header: Option<Band>,
+    pub footer: Option<Band>,
+}
+
+/// PDF di stampa: corpo nel font dell'editor, intestazione e piè su ogni
+/// pagina. `resolve(campo, pagina, totale)` sostituisce i segnaposto.
+#[must_use]
+pub fn print_pdf(
+    text: &str,
+    job: &PrintJob<'_>,
+    resolve: &dyn Fn(&str, usize, usize) -> String,
+) -> Vec<u8> {
+    let (page_width, page_height) = paper_size_pt_oriented(job.paper, job.landscape);
+    let [top, bottom, left, right] = job.margins_pt.map(|m| m.clamp(0.0, 400.0));
+    let (left, right, top, bottom) =
+        if page_width - left - right < 120.0 || page_height - top - bottom < 120.0 {
+            (MARGIN, MARGIN, MARGIN, MARGIN)
+        } else {
+            (left, right, top, bottom)
+        };
+    let load = |family: &str, fallback| {
+        let (data, index) = load_family(family, fallback)?;
+        let font = krilla::text::Font::new(data.clone().into(), index)?;
+        Some((data, index, font))
+    };
+    let Some((body_data, body_index, body_font)) = load(job.body_family, fontdb::Family::Monospace)
+    else {
+        return blank_pdf();
+    };
+    let Some((band_data, band_index, band_font)) = load(job.band_family, fontdb::Family::SansSerif)
+    else {
+        return blank_pdf();
+    };
+    let (Ok(body_face), Ok(band_face)) = (
+        ttf_parser::Face::parse(&body_data, body_index),
+        ttf_parser::Face::parse(&band_data, band_index),
+    ) else {
+        return blank_pdf();
+    };
+    let body_size = job.body_size.clamp(4.0, 72.0);
+    let line_height = body_size * 1.3;
+    let band_size = job.band_size.clamp(6.0, 24.0);
+    let band_height = band_size * 1.3 + 4.0;
+    let header_space = job.header.as_ref().map_or(0.0, |_| band_height + 6.0);
+    let footer_space = job.footer.as_ref().map_or(0.0, |_| band_height + 6.0);
+    let max_width = page_width - left - right;
+    let mut lines: Vec<String> = Vec::new();
+    for logical in text.lines() {
+        let expanded = logical.replace('\t', "    ");
+        lines.extend(wrap_line(&expanded, &body_face, body_size, max_width));
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    let body_height = page_height - top - bottom - header_space - footer_space;
+    let per_page = ((body_height / line_height) as usize).max(1);
+    let pages = lines.len().div_ceil(per_page);
+
+    let black = || krilla::paint::Fill {
+        paint: krilla::color::rgb::Color::new(0, 0, 0).into(),
+        opacity: krilla::num::NormalizedF32::ONE,
+        rule: Default::default(),
+    };
+    let mut document = krilla::Document::new();
+    for (number, page_lines) in lines.chunks(per_page).enumerate() {
+        let Some(settings) = krilla::page::PageSettings::from_wh(page_width, page_height) else {
+            return blank_pdf();
+        };
+        let mut page = document.start_page_with(settings);
+        let mut surface = page.surface();
+        surface.set_fill(Some(black()));
+        let mut draw = |x: f32, y: f32, font: &krilla::text::Font, size: f32, line: &str| {
+            if !line.is_empty() {
+                surface.draw_text(
+                    krilla::geom::Point::from_xy(x, y),
+                    font.clone(),
+                    size,
+                    line,
+                    false,
+                    krilla::text::TextDirection::Auto,
+                );
+            }
+        };
+        let mut rules = Vec::new();
+        for (band, baseline, rule) in [
+            (&job.header, top + band_size, top + band_height + 2.0),
+            (
+                &job.footer,
+                page_height - bottom - 4.0,
+                page_height - bottom - band_height - 2.0,
+            ),
+        ] {
+            let Some(band) = band else { continue };
+            for (slot, template) in band.fields.iter().enumerate() {
+                let value = resolve(template, number + 1, pages);
+                let width = text_width(&band_face, &value, band_size);
+                let x = match slot {
+                    0 => left,
+                    1 => left + (max_width - width) / 2.0,
+                    _ => left + max_width - width,
+                };
+                draw(x, baseline, &band_font, band_size, &value);
+            }
+            if band.line {
+                rules.push(rule);
+            }
+        }
+        for (index, line) in page_lines.iter().enumerate() {
+            let y = top + header_space + body_size + index as f32 * line_height;
+            draw(left, y, &body_font, body_size, line);
+        }
+        for y in rules {
+            let mut path = krilla::geom::PathBuilder::new();
+            if let Some(rect) = krilla::geom::Rect::from_xywh(left, y, max_width, 0.6) {
+                path.push_rect(rect);
+            }
+            if let Some(path) = path.finish() {
+                surface.draw_path(&path);
+            }
+        }
+        surface.finish();
+        page.finish();
+    }
+    document.finish().unwrap_or_else(|_| blank_pdf())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -578,6 +764,39 @@ mod tests {
             objects.len() + 1
         ));
         pdf.into_bytes()
+    }
+
+    #[test]
+    fn print_job_repeats_header_and_footer_with_page_numbers() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let job = PrintJob {
+            paper: "A4",
+            landscape: false,
+            margins_pt: [40.0; 4],
+            body_family: "DejaVu Sans Mono",
+            body_size: 10.0,
+            band_family: "Sans Serif",
+            band_size: 8.0,
+            header: Some(Band {
+                fields: ["{file}".into(), String::new(), String::new()],
+                line: true,
+            }),
+            footer: None,
+        };
+        let bytes = print_pdf(&"riga\n".repeat(200), &job, &|field, page, pages| {
+            seen.borrow_mut().push((field.to_string(), page, pages));
+            field.replace("{file}", "prova.txt")
+        });
+        let pages = page_count(&bytes).unwrap();
+        assert!(pages > 1);
+        let headers: Vec<_> = seen
+            .borrow()
+            .iter()
+            .filter(|(field, ..)| field == "{file}")
+            .map(|(_, page, total)| (*page, *total))
+            .collect();
+        assert_eq!(headers, (1..=pages).map(|p| (p, pages)).collect::<Vec<_>>());
+        assert_eq!(paper_size_pt("Custom:100x200"), (283.46457, 566.92914));
     }
 
     #[test]

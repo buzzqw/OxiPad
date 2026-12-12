@@ -1676,28 +1676,25 @@ fn check(
             );
         }
         Action::PrintPreview => {
-            ensure!(state.panels.right_open, "anteprima non aperta");
-            let (tab, pdf) = state
-                .print_preview
-                .clone()
-                .ok_or("PDF di anteprima di stampa non generato")?;
-            ensure!(tab == state.active().unwrap(), "scheda anteprima errata");
-            ensure!(pdf.is_file(), "file anteprima assente: {}", pdf.display());
-            let bytes = fs::read(&pdf).map_err(|e| e.to_string())?;
-            ensure!(bytes.starts_with(b"%PDF-"), "anteprima non è un PDF");
+            let _ = update(state, Msg::Print(print::Edit::Accept));
+            match &state.print {
+                Some(print::Dialog::Preview(_, preview)) => {
+                    ensure!(preview.pdf.page_count() >= 1, "anteprima senza pagine");
+                    ensure!(preview.image.is_some(), "pagina non disegnata");
+                }
+                _ => return Err("anteprima non aperta".into()),
+            }
         }
         Action::PageSetup => {
-            ensure!(state.page_setup_open, "dialogo imposta pagina non aperto");
-            let _ = update(state, Msg::PageSetupPaper("A5".to_string()));
-            let _ = update(state, Msg::PageSetupOrientation(true));
+            ensure!(state.print.is_some(), "dialogo imposta pagina non aperto");
+            let _ = update(state, Msg::Print(print::Edit::Paper("A5".into())));
+            let _ = update(state, Msg::Print(print::Edit::Landscape(true)));
             for (index, value) in ["10", "10", "15", "15"].iter().enumerate() {
-                let _ = update(
-                    state,
-                    Msg::PageSetupMargin(index as u8, (*value).to_string()),
-                );
+                let edit = print::Edit::Margin(index as u8, (*value).to_string());
+                let _ = update(state, Msg::Print(edit));
             }
-            let _ = update(state, Msg::PageSetupSave);
-            ensure!(!state.page_setup_open, "dialogo non chiuso");
+            let _ = update(state, Msg::Print(print::Edit::Accept));
+            ensure!(state.print.is_none(), "dialogo non chiuso");
             let (paper, margins) = state.settings.page_setup();
             ensure!(
                 paper == "A5" && margins == [10, 10, 15, 15] && state.settings.page_landscape(),
@@ -1711,9 +1708,10 @@ fn check(
             );
         }
         Action::Print => {
-            ensure!(state.print_open, "dialogo stampa non aperto");
-            let _ = update(state, Msg::PrintNow);
-            ensure!(!state.print_open, "dialogo stampa non chiuso");
+            ensure!(state.print.is_some(), "dialogo stampa non aperto");
+            let _ = update(state, Msg::Print(print::Edit::Accept));
+            let _ = update(state, Msg::Print(print::Edit::Accept));
+            ensure!(state.print.is_none(), "dialogo stampa non chiuso");
             ensure!(
                 state.status.contains("Stampa"),
                 "stampa non eseguita: {:?}",
@@ -3451,7 +3449,7 @@ fn missing_tool(action: &Action) -> Option<&'static str> {
         Action::RunAux(latex_tools::AuxTool::MakeIndex) => &["makeindex"],
         Action::RunAux(latex_tools::AuxTool::MakeGlossaries) => &["makeglossaries"],
         Action::RunAux(latex_tools::AuxTool::Nomencl) => &["makeindex"],
-        Action::Print => &["lpr"],
+        Action::Print => &["lp"],
         Action::ProjectTasks => &["make"],
         Action::SupportProject => &["xdg-open"],
         Action::Plugin(plugin, command) => match (plugin.as_str(), command.as_str()) {
