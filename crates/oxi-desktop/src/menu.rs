@@ -212,6 +212,7 @@ pub enum Action {
     // Compila
     Build,
     Run,
+    BuildOnly,
     BuildAndView,
     StopBuild,
     BuildProfiles,
@@ -460,6 +461,7 @@ impl Action {
             Self::RemoveErrors => Some("oxipad.tooltip.remove_errors"),
             Self::Build => Some("oxipad.tooltip.build"),
             Self::Run => Some("oxipad.tooltip.run"),
+            Self::BuildOnly => Some("oxipad.tooltip.build"),
             Self::BuildAndView => Some("oxipad.tooltip.build_and_view"),
             Self::StopBuild => Some("oxipad.tooltip.stop_build"),
             Self::BuildProfiles => Some("oxipad.tooltip.build_profiles"),
@@ -2049,7 +2051,14 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
     b.build()
 }
 
-const LEFT_TABS: [&str; 5] = ["File", "Struttura", "Plugin", "Cerca nei file", "Progetto"];
+pub(crate) const LEFT_TABS: [&str; 6] = [
+    "File",
+    "Struttura",
+    "Plugin",
+    "Cerca nei file",
+    "Progetto",
+    "Include",
+];
 /// Scheda inferiore: `(indice, nome)`. L'indice 2 resta libero (era Anteprima,
 /// ora nel pannello a destra) per non rinumerare le schede salvate.
 const BOTTOM_TABS: [(usize, &str); 4] = [
@@ -3119,8 +3128,8 @@ fn markdown_menu() -> Vec<Entry> {
         }
     };
     vec![
-        w("Grassetto  **…**", "**", "**", "Ctrl+Shift+B"),
-        w("Corsivo  *…*", "*", "*", "Ctrl+Shift+T"),
+        w("Grassetto  **…**", "**", "**", ""),
+        w("Corsivo  *…*", "*", "*", ""),
         w("Barrato  ~~…~~", "~~", "~~", ""),
         w("Codice in linea  `…`", "`", "`", ""),
         Entry::Sep,
@@ -3174,6 +3183,7 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
     let mut b = Builder::new();
     b.when(doc, "Esegui", Action::Run, "F5")
         .when(doc, "Compila", Action::Build, "F6")
+        .when(doc, "Compila completa", Action::BuildOnly, "F7")
         .when(doc, "Compila e mostra", Action::BuildAndView, "")
         .when(ctx.build_running, "Interrompi build", Action::StopBuild, "")
         .when(doc, "Profili di compilazione…", Action::BuildProfiles, "F8")
@@ -3580,7 +3590,7 @@ mod tests {
                 name: "Testo".to_string(),
                 commands: vec![("p".into(), "c".into(), "Comando".into())],
             }],
-            left_visible: vec![0, 1, 2, 3, 4],
+            left_visible: vec![0, 1, 2, 3, 4, 5],
             left_on_right: false,
             preview_position: PreviewPosition::Right,
         }

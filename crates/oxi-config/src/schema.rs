@@ -97,6 +97,7 @@ pub const SECTIONS: &[&str] = &[
     "latex",
     "function_list",
     "plugin",
+    "project",
 ];
 
 /// Chiavi note dello schema 1 (da `_DEFAULTS` di `config/settings.py`).
@@ -209,7 +210,7 @@ pub const KEYS: &[KeySpec] = &[
     b("window/fullscreen", false),
     // view
     b("view/toolbar", true),
-    b("view/lang_toolbar", true),
+    b("view/lang_toolbar", false),
     b("view/quick_search", false),
     b("view/statusbar", true),
     b("view/focus_mode", false),
@@ -225,12 +226,15 @@ pub const KEYS: &[KeySpec] = &[
     KeySpec { key: "toolbar/items", kind: Kind::StringList, default: Default::EmptyList },
     // spellcheck, languagetool
     b("spellcheck/enabled", false),
+    s("spellcheck/user_words", ""),
     s("spellcheck/language", "it"),
     s("ai/api_key", ""),
     s("ai/endpoint", ""),
     s("ai/model", ""),
     // plugin
     s("plugin/database_path", ""),
+    // project
+    s("project/files", ""),
     b("languagetool/enabled", false),
     s("languagetool/endpoint", "http://127.0.0.1:8081/v2/check"),
     s("languagetool/command", "languagetool"),

@@ -14,6 +14,14 @@ fn ctrl(editor: &mut Editor, c: &str) -> bool {
     editor.handle(Message::Key(KeyInput::text(c).ctrl()))
 }
 
+fn ctrl_key(editor: &mut Editor, key: Key) -> bool {
+    editor.handle(Message::Key(KeyInput::new(key).ctrl()))
+}
+
+fn ctrl_shift_key(editor: &mut Editor, key: Key) -> bool {
+    editor.handle(Message::Key(KeyInput::new(key).ctrl().shift()))
+}
+
 fn typed(editor: &mut Editor, text: &str) {
     for c in text.chars() {
         editor.handle(Message::Key(KeyInput::text(c.to_string())));
@@ -509,6 +517,139 @@ fn auto_rientro_su_invio() {
 }
 
 #[test]
+fn invio_dopo_apertura_aggiunge_un_livello() {
+    for (text, expected) in [
+        ("if (x) {", "if (x) {\n    "),
+        ("    if {", "    if {\n        "),
+        ("arr[", "arr[\n    "),
+        ("foo(", "foo(\n    "),
+        // Spazi dopo l'apertura non cambiano la regola.
+        ("if {  ", "if {  \n    "),
+    ] {
+        let mut e = Editor::from_text(text);
+        key(&mut e, Key::End);
+        key(&mut e, Key::Enter);
+        assert_eq!(e.text(), expected, "testo iniziale {text:?}");
+    }
+}
+
+#[test]
+fn invio_prima_di_chiusura_toglie_un_livello() {
+    for (text, caret, expected) in [
+        ("    }", 4, "    \n}"),
+        ("        ]", 8, "        \n    ]"),
+        ("    foo)", 7, "    foo\n)"),
+        // Meno di un livello: il rientro della nuova riga si ferma a 0.
+        ("  }", 2, "  \n}"),
+    ] {
+        let mut e = Editor::from_text(text);
+        e.set_selection(Selection::caret(at(caret)));
+        key(&mut e, Key::Enter);
+        assert_eq!(e.text(), expected, "testo iniziale {text:?}");
+    }
+}
+
+#[test]
+fn invio_tra_coppia_apre_tre_righe() {
+    for (text, caret, expected, middle) in [
+        ("()", 1, "(\n    \n)", 6),
+        ("[]", 1, "[\n    \n]", 6),
+        ("{}", 1, "{\n    \n}", 6),
+        ("    ()", 5, "    (\n        \n    )", 14),
+    ] {
+        let mut e = Editor::from_text(text);
+        e.set_selection(Selection::caret(at(caret)));
+        key(&mut e, Key::Enter);
+        assert_eq!(e.text(), expected, "testo iniziale {text:?}");
+        assert_eq!(e.cursor(), at(middle), "caret per {text:?}");
+        assert_eq!(e.cursor_position().0, 1, "riga del caret per {text:?}");
+    }
+}
+
+#[test]
+fn invio_tra_coppie_su_piu_cursori() {
+    let mut e = Editor::from_text("()\n()\n");
+    e.set_selection(Selection::caret(at(1)));
+    assert!(e.add_cursor_below());
+    assert_eq!(e.selection_count(), 2);
+    key(&mut e, Key::Enter);
+    assert_eq!(e.text(), "(\n    \n)\n(\n    \n)\n");
+    let mut heads: Vec<u64> = e
+        .all_selections()
+        .iter()
+        .map(|selection| selection.head.0)
+        .collect();
+    heads.sort_unstable();
+    assert_eq!(heads, [6, 15]);
+    // Un solo passo di undo per l'Invio su entrambi i cursori.
+    assert!(e.undo());
+    assert_eq!(e.text(), "()\n()\n");
+    assert_eq!(e.selection_count(), 2);
+}
+
+#[test]
+fn invio_annidato_accumula_i_livelli() {
+    let mut e = Editor::from_text("if {");
+    key(&mut e, Key::End);
+    key(&mut e, Key::Enter);
+    assert_eq!(e.text(), "if {\n    ");
+    assert!(e.insert("while ["));
+    key(&mut e, Key::Enter);
+    assert_eq!(e.text(), "if {\n    while [\n        ");
+    assert!(e.insert("for ("));
+    key(&mut e, Key::Enter);
+    assert_eq!(e.text(), "if {\n    while [\n        for (\n            ");
+}
+
+#[test]
+fn invio_in_modalita_tab_usa_tabulazioni() {
+    let mut e = Editor::from_text("\tif {");
+    e.set_use_tabs(true);
+    key(&mut e, Key::End);
+    key(&mut e, Key::Enter);
+    assert_eq!(e.text(), "\tif {\n\t\t");
+
+    let mut e = Editor::from_text("\t\t}");
+    e.set_use_tabs(true);
+    e.set_selection(Selection::caret(at(2)));
+    key(&mut e, Key::Enter);
+    assert_eq!(e.text(), "\t\t\n\t}");
+
+    let mut e = Editor::from_text("()");
+    e.set_use_tabs(true);
+    e.set_selection(Selection::caret(at(1)));
+    key(&mut e, Key::Enter);
+    assert_eq!(e.text(), "(\n\t\n)");
+    assert_eq!(e.cursor(), at(3));
+}
+
+#[test]
+fn invio_auto_indentato_e_un_solo_passo_di_undo() {
+    let mut e = Editor::from_text("if {");
+    key(&mut e, Key::End);
+    key(&mut e, Key::Enter);
+    assert_eq!(e.text(), "if {\n    ");
+    assert!(e.undo());
+    assert_eq!(e.text(), "if {");
+    assert_eq!(e.cursor(), at(4));
+    assert!(!e.undo());
+
+    let mut e = Editor::from_text("()");
+    e.set_selection(Selection::caret(at(1)));
+    key(&mut e, Key::Enter);
+    assert_eq!(e.text(), "(\n    \n)");
+    assert_eq!(e.cursor(), at(6));
+    assert!(e.undo());
+    assert_eq!(e.text(), "()");
+    assert_eq!(e.cursor(), at(1));
+    assert!(!e.undo());
+    // Anche il redo riporta il caret sulla riga centrale.
+    assert!(e.redo());
+    assert_eq!(e.text(), "(\n    \n)");
+    assert_eq!(e.cursor(), at(6));
+}
+
+#[test]
 fn tab_usa_spazi_o_tabulazione_secondo_impostazione() {
     let mut e = Editor::from_text("");
     key(&mut e, Key::Tab);
@@ -941,4 +1082,270 @@ fn doppio_click_a_fine_testo_e_con_caratteri_multibyte() {
             head: at(16)
         }
     );
+}
+
+#[test]
+fn ctrl_freccia_salta_ai_confini_di_parola() {
+    // "foo bar_baz  qux!": avanti salta separatori e parola (fine
+    // parola), indietro salta separatori e parola (inizio parola).
+    let mut e = Editor::from_text("foo bar_baz  qux!");
+    assert!(ctrl_key(&mut e, Key::Right));
+    assert_eq!(e.cursor(), at(3));
+    assert!(ctrl_key(&mut e, Key::Right));
+    assert_eq!(e.cursor(), at(11));
+    assert!(ctrl_key(&mut e, Key::Right));
+    assert_eq!(e.cursor(), at(16));
+    assert!(ctrl_key(&mut e, Key::Right));
+    assert_eq!(e.cursor(), at(17));
+    assert!(!ctrl_key(&mut e, Key::Right));
+    assert!(ctrl_key(&mut e, Key::Left));
+    assert_eq!(e.cursor(), at(13));
+    assert!(ctrl_key(&mut e, Key::Left));
+    assert_eq!(e.cursor(), at(4));
+    assert!(ctrl_key(&mut e, Key::Left));
+    assert_eq!(e.cursor(), at(0));
+    assert!(!ctrl_key(&mut e, Key::Left));
+    // Da dentro una parola: inizio/fine della stessa.
+    e.set_selection(Selection::caret(at(6)));
+    assert!(ctrl_key(&mut e, Key::Left));
+    assert_eq!(e.cursor(), at(4));
+    assert!(ctrl_key(&mut e, Key::Right));
+    assert_eq!(e.cursor(), at(11));
+    // Parole Unicode: `ò` è alfanumerico (2 byte).
+    let mut e = Editor::from_text("mòndo foo");
+    e.set_selection(Selection::caret(at(6)));
+    assert!(ctrl_key(&mut e, Key::Left));
+    assert_eq!(e.cursor(), at(0));
+}
+
+#[test]
+fn ctrl_shift_freccia_estende_ai_confini_di_parola() {
+    let mut e = Editor::from_text("foo bar_baz  qux");
+    assert!(ctrl_shift_key(&mut e, Key::Right));
+    assert_eq!(e.selected_text(), "foo");
+    assert!(ctrl_shift_key(&mut e, Key::Right));
+    assert_eq!(e.selected_text(), "foo bar_baz");
+    assert!(ctrl_shift_key(&mut e, Key::Left));
+    assert_eq!(
+        e.selection(),
+        Selection {
+            anchor: at(0),
+            head: at(4)
+        }
+    );
+    assert_eq!(e.selected_text(), "foo ");
+}
+
+#[test]
+fn ctrl_su_giu_conserva_la_colonna_come_le_frecce() {
+    let mut e = Editor::from_text("abcdef\nxy\nàèìòùz");
+    key(&mut e, Key::End); // colonna 6
+    assert!(ctrl_key(&mut e, Key::Down));
+    assert_eq!(e.cursor_position(), (1, 2));
+    assert!(ctrl_key(&mut e, Key::Down));
+    assert_eq!(e.cursor_position(), (2, 6));
+    assert!(ctrl_key(&mut e, Key::Up));
+    assert!(ctrl_key(&mut e, Key::Up));
+    assert_eq!(e.cursor(), at(6));
+}
+
+#[test]
+fn ctrl_freccia_muove_tutti_i_cursori() {
+    let mut e = Editor::from_text("aa bb\ncc dd\n");
+    e.set_selection(Selection::caret(at(1)));
+    assert!(e.add_cursor_below());
+    assert!(ctrl_key(&mut e, Key::Right));
+    let mut heads: Vec<u64> = e
+        .all_selections()
+        .iter()
+        .map(|selection| selection.head.0)
+        .collect();
+    heads.sort_unstable();
+    assert_eq!(heads, [2, 8]);
+}
+
+#[test]
+fn ctrl_backspace_e_delete_cancellano_per_parola() {
+    let mut e = Editor::from_text("foo bar baz");
+    key(&mut e, Key::End);
+    assert!(ctrl_key(&mut e, Key::Backspace));
+    assert_eq!(e.text(), "foo bar ");
+    assert_eq!(e.cursor(), at(8));
+    // Salta lo spazio e cancella "bar ".
+    assert!(ctrl_key(&mut e, Key::Backspace));
+    assert_eq!(e.text(), "foo ");
+    assert_eq!(e.cursor(), at(4));
+
+    let mut e = Editor::from_text("foo bar baz");
+    assert!(ctrl_key(&mut e, Key::Delete));
+    assert_eq!(e.text(), " bar baz");
+    assert_eq!(e.cursor(), at(0));
+    assert!(ctrl_key(&mut e, Key::Delete));
+    assert_eq!(e.text(), " baz");
+
+    // Con selezione: cancella la selezione, non la parola.
+    let mut e = Editor::from_text("foo bar baz");
+    e.set_selection(Selection {
+        anchor: at(4),
+        head: at(7),
+    });
+    assert!(ctrl_key(&mut e, Key::Delete));
+    assert_eq!(e.text(), "foo  baz");
+    assert_eq!(e.cursor(), at(4));
+    // Da qui Ctrl+Backspace salta lo spazio prima del cursore e
+    // cancella "foo " (resta il secondo spazio).
+    assert!(ctrl_key(&mut e, Key::Backspace));
+    assert_eq!(e.text(), " baz");
+    assert_eq!(e.cursor(), at(0));
+}
+
+#[test]
+fn shift_tab_dedenta_le_righe_selezionate() {
+    let mut e = Editor::from_text("    foo\n\tbar\n  baz\nqux");
+    // Selezione 0..19: copre le righe 0-2 (19 è l'inizio della riga 3).
+    e.set_selection(Selection {
+        anchor: at(0),
+        head: at(19),
+    });
+    assert!(shift(&mut e, Key::Tab));
+    assert_eq!(e.text(), "foo\nbar\nbaz\nqux");
+    assert_eq!(e.selected_text(), "foo\nbar\nbaz\n");
+    assert_eq!(e.cursor(), at(12));
+    // Undo in un solo passo ripristina rientri e selezione.
+    assert!(e.undo());
+    assert_eq!(e.text(), "    foo\n\tbar\n  baz\nqux");
+
+    // Senza selezione: riga corrente.
+    let mut e = Editor::from_text("    foo\nbar");
+    e.set_selection(Selection::caret(at(6)));
+    assert!(shift(&mut e, Key::Tab));
+    assert_eq!(e.text(), "foo\nbar");
+    assert_eq!(e.cursor(), at(2));
+
+    // Nessun rientro da togliere: nulla cambia.
+    let mut e = Editor::from_text("foo");
+    e.set_selection(Selection::caret(at(1)));
+    assert!(!shift(&mut e, Key::Tab));
+    assert_eq!(e.text(), "foo");
+}
+
+#[test]
+fn tab_rientra_le_righe_di_una_selezione_multiriga() {
+    let mut e = Editor::from_text("foo\nbar\nbaz");
+    e.set_selection(Selection {
+        anchor: at(0),
+        head: at(7),
+    });
+    assert!(key(&mut e, Key::Tab));
+    assert_eq!(e.text(), "    foo\n    bar\nbaz");
+    // L'ancora a inizio riga si sposta dopo il rientro inserito.
+    assert_eq!(e.selected_text(), "foo\n    bar");
+    // Un solo passo di undo per tutte le righe.
+    assert!(e.undo());
+    assert_eq!(e.text(), "foo\nbar\nbaz");
+    assert_eq!(e.selected_text(), "foo\nbar");
+
+    // Con le tabulazioni il rientro è un `\t` per riga.
+    let mut e = Editor::from_text("foo\nbar\n");
+    e.set_use_tabs(true);
+    e.set_selection(Selection {
+        anchor: at(0),
+        head: at(8),
+    });
+    assert!(key(&mut e, Key::Tab));
+    assert_eq!(e.text(), "\tfoo\n\tbar\n");
+
+    // Selezione su una sola riga: Tab sostituisce come prima.
+    let mut e = Editor::from_text("foo bar");
+    e.set_selection(Selection {
+        anchor: at(0),
+        head: at(3),
+    });
+    assert!(key(&mut e, Key::Tab));
+    assert_eq!(e.text(), "     bar");
+    assert_eq!(e.cursor(), at(4));
+}
+
+#[test]
+fn tab_rientra_le_righe_con_piu_cursori() {
+    let mut e = Editor::from_text("a\nb\nc");
+    e.set_selection(Selection::caret(at(0)));
+    assert!(e.add_cursor_below());
+    assert!(e.add_cursor_below());
+    assert_eq!(e.selection_count(), 3);
+    assert!(key(&mut e, Key::Tab));
+    assert_eq!(e.text(), "    a\n    b\n    c");
+    assert!(e.undo());
+    assert_eq!(e.text(), "a\nb\nc");
+    assert_eq!(e.selection_count(), 3);
+}
+
+#[test]
+fn escape_riporta_al_solo_cursore_primario() {
+    let mut e = Editor::from_text("abc\ndef\nghi");
+    e.set_selection(Selection::caret(at(1)));
+    assert!(e.add_cursor_below());
+    assert!(e.add_cursor_below());
+    assert_eq!(e.selection_count(), 3);
+    // Esc consumato: restano solo primario (l'ultimo aggiunto, by
+    // add_cursor_below è primario il più in basso: offset 9).
+    assert!(key(&mut e, Key::Escape));
+    assert_eq!(e.selection_count(), 1);
+    assert_eq!(e.cursor(), at(9));
+    // Senza extra: Esc torna alla shell.
+    assert!(!key(&mut e, Key::Escape));
+}
+
+#[test]
+fn insert_alterna_overwrite_e_sostituisce_il_carattere() {
+    let mut e = Editor::from_text("abc");
+    assert!(!e.insert_mode());
+    assert!(key(&mut e, Key::Insert));
+    assert!(e.insert_mode());
+    typed(&mut e, "X");
+    assert_eq!(e.text(), "Xbc");
+    assert_eq!(e.cursor(), at(1));
+    typed(&mut e, "Y");
+    assert_eq!(e.text(), "XYc");
+    assert!(key(&mut e, Key::Insert));
+    assert!(!e.insert_mode());
+    typed(&mut e, "Z");
+    assert_eq!(e.text(), "XYZc");
+    assert_eq!(e.cursor(), at(3));
+
+    // Con selezione non vuota: sostituzione ordinaria.
+    let mut e = Editor::from_text("abc");
+    e.set_selection(Selection {
+        anchor: at(1),
+        head: at(2),
+    });
+    assert!(key(&mut e, Key::Insert));
+    typed(&mut e, "X");
+    assert_eq!(e.text(), "aXc");
+    assert_eq!(e.cursor(), at(2));
+
+    // A fine riga/testo e sul terminatore inserisce, non mangia.
+    let mut e = Editor::from_text("ab\ncd");
+    assert!(key(&mut e, Key::Insert));
+    e.set_selection(Selection::caret(at(2)));
+    typed(&mut e, "X");
+    assert_eq!(e.text(), "abX\ncd");
+    e.set_selection(Selection::caret(at(6)));
+    typed(&mut e, "Y");
+    assert_eq!(e.text(), "abX\ncdY");
+}
+
+#[test]
+fn ctrl_shift_z_non_rifà_piu() {
+    let mut e = Editor::from_text("x");
+    key(&mut e, Key::End);
+    typed(&mut e, "àb");
+    assert!(ctrl(&mut e, "z"));
+    assert_eq!(e.text(), "x");
+    // Ctrl+Shift+Z: non gestito (né redo né undo).
+    assert!(!e.handle(Message::Key(KeyInput::text("Z").ctrl().shift())));
+    assert_eq!(e.text(), "x");
+    // Il redo resta Ctrl+Y.
+    assert!(ctrl(&mut e, "y"));
+    assert_eq!(e.text(), "xàb");
 }

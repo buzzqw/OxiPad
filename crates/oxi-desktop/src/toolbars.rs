@@ -102,6 +102,14 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             action: Action::Build,
         },
         ToolItem {
+            key: "run",
+            group: "Compila",
+            label: "Esegui",
+            tip: "Esegui (F5)",
+            icon: "Build/Run\x1fRun",
+            action: Action::Run,
+        },
+        ToolItem {
             key: "preview",
             group: "Compila",
             label: "Anteprima",
@@ -109,15 +117,142 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
             icon: "View\x1fShow/Hide Preview",
             action: Action::Preview,
         },
+        // Catalogo esteso per il dialogo Personalizza (upstream: tutte le
+        // azioni registrate; qui le statiche principali — i comandi con
+        // payload dinamici restano raggiungibili da menu/palette).
+        ToolItem {
+            key: "cut",
+            group: "Modifica",
+            label: "Taglia",
+            tip: "Taglia (Ctrl+X)",
+            icon: "Edit\x1fCut",
+            action: Action::Cut,
+        },
+        ToolItem {
+            key: "copy",
+            group: "Modifica",
+            label: "Copia",
+            tip: "Copia (Ctrl+C)",
+            icon: "Edit\x1fCopy",
+            action: Action::Copy,
+        },
+        ToolItem {
+            key: "paste",
+            group: "Modifica",
+            label: "Incolla",
+            tip: "Incolla (Ctrl+V)",
+            icon: "Edit\x1fPaste",
+            action: Action::Paste,
+        },
+        ToolItem {
+            key: "save_as",
+            group: "File",
+            label: "Salva con nome",
+            tip: "Salva con nome…",
+            icon: "File\x1fSave As...",
+            action: Action::SaveAs,
+        },
+        ToolItem {
+            key: "close",
+            group: "File",
+            label: "Chiudi",
+            tip: "Chiudi (Ctrl+W)",
+            icon: "File\x1fClose",
+            action: Action::Close,
+        },
+        ToolItem {
+            key: "print",
+            group: "File",
+            label: "Stampa",
+            tip: "Stampa… (Ctrl+P)",
+            icon: "File\x1fPrint...",
+            action: Action::Print,
+        },
+        ToolItem {
+            key: "preferences",
+            group: "File",
+            label: "Preferenze",
+            tip: "Preferenze (Ctrl+Alt+P)",
+            icon: "Tools\x1fPreferences...",
+            action: Action::Preferences,
+        },
+        ToolItem {
+            key: "find_next",
+            group: "Cerca",
+            label: "Trova successivo",
+            tip: "Trova successivo (F3)",
+            icon: "Search\x1fFind Next",
+            action: Action::FindNext,
+        },
+        ToolItem {
+            key: "find_previous",
+            group: "Cerca",
+            label: "Trova precedente",
+            tip: "Trova precedente (Shift+F3)",
+            icon: "Search\x1fFind Previous",
+            action: Action::FindPrevious,
+        },
+        ToolItem {
+            key: "goto_line",
+            group: "Cerca",
+            label: "Vai alla riga",
+            tip: "Vai alla riga… (Ctrl+G)",
+            icon: "Search\x1fGo to Line...",
+            action: Action::GotoLine,
+        },
+        ToolItem {
+            key: "zoom_in",
+            group: "Visualizza",
+            label: "Aumenta zoom",
+            tip: "Aumenta zoom (Ctrl++)",
+            icon: "View\x1fZoom In",
+            action: Action::ZoomIn,
+        },
+        ToolItem {
+            key: "zoom_out",
+            group: "Visualizza",
+            label: "Riduci zoom",
+            tip: "Riduci zoom (Ctrl+-)",
+            icon: "View\x1fZoom Out",
+            action: Action::ZoomOut,
+        },
+        ToolItem {
+            key: "focus_mode",
+            group: "Visualizza",
+            label: "Focus",
+            tip: "Focus Mode (F11)",
+            icon: "View\x1fFocus Mode (Distraction-Free)",
+            action: Action::ToggleFocusMode,
+        },
+        ToolItem {
+            key: "outline_panel",
+            group: "Visualizza",
+            label: "Struttura",
+            tip: "Pannello Struttura",
+            icon: "View\x1fFile Browser",
+            action: Action::LeftPanel(1),
+        },
+        ToolItem {
+            key: "project_panel",
+            group: "Visualizza",
+            label: "Progetto",
+            tip: "Pannello Progetto",
+            icon: "View\x1fProject Manager",
+            action: Action::ToggleProjectManager,
+        },
     ]
 }
 
-/// Elenco predefinito dei pulsanti della barra principale.
+/// Elenco predefinito dei pulsanti della barra principale: quello upstream
+/// (`customize_toolbar_dialog.DEFAULT_TOOLBAR`), separatori `"|"` inclusi.
 pub(crate) fn default_toolbar_items() -> Vec<String> {
-    toolbar_items()
-        .into_iter()
-        .map(|item| item.key.to_string())
-        .collect()
+    [
+        "new", "open", "save", "save_all", "|", "find", "replace", "|", "undo", "redo", "|",
+        "build", "run",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
 }
 
 /// Elemento della barra LaTeX/Markdown.
@@ -505,19 +640,28 @@ pub(crate) fn hairline<'a>(c: Chrome) -> Element<'a, Msg> {
 pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
-    let selected = state.settings.toolbar_items();
+    // Ordine e separatori come salvati (`"|"` in lista = separatore);
+    // le chiavi sconosciute (import upstream) sono ignorate.
+    let catalog = toolbar_items();
     let mut bar = row![].spacing(1).align_y(iced::alignment::Vertical::Center);
-    let mut current_group: Option<&'static str> = None;
-    for (index, item) in toolbar_items()
-        .into_iter()
-        .filter(|item| selected.iter().any(|key| key == item.key))
-        .enumerate()
-    {
-        if current_group.is_some_and(|group| group != item.group) {
-            bar = bar.push(separator(c, TOOLBAR_H));
+    let mut shown_any = false;
+    let mut last_was_separator = true;
+    let mut index = 0usize;
+    for key in state.settings.toolbar_items() {
+        if key == "|" {
+            if shown_any && !last_was_separator {
+                bar = bar.push(separator(c, TOOLBAR_H));
+                last_was_separator = true;
+            }
+            continue;
         }
-        current_group = Some(item.group);
+        let Some(item) = catalog.iter().find(|candidate| candidate.key == key) else {
+            continue;
+        };
         let id = u16::try_from(index).unwrap_or(u16::MAX);
+        index += 1;
+        shown_any = true;
+        last_was_separator = false;
         let content: Element<'_, Msg> = match state.icon_set().get(item.icon) {
             Some(handle) => image(handle.clone())
                 .width(Length::Fixed(18.0))
@@ -531,18 +675,31 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
             state.tool_hover == Some(id),
             dark,
             TOOLBAR_H,
-            Msg::Activate(item.action),
+            Msg::Activate(item.action.clone()),
             item.tip,
             c,
         ));
     }
     if state.settings.quick_search() {
-        if current_group.is_some() {
+        if shown_any {
             bar = bar.push(separator(c, TOOLBAR_H));
         }
         bar = bar.push(quick_search_bar(state, 80));
     }
-    bar_container(bar.into(), c, TOOLBAR_H)
+    // Click destro sulla barra: come upstream, scorciatoie a Personalizza
+    // e alla barra di ricerca rapida.
+    mouse_area(bar_container(bar.into(), c, TOOLBAR_H))
+        .on_right_press(Msg::PopupOpen(vec![
+            PopupItem::Item(
+                "Personalizza barra degli strumenti…".to_string(),
+                Msg::Activate(Action::CustomizeToolbar),
+            ),
+            PopupItem::Item(
+                "Barra di ricerca rapida".to_string(),
+                Msg::Activate(Action::ToggleQuickSearch),
+            ),
+        ]))
+        .into()
 }
 
 /// Campo della barra di ricerca rapida con i pulsanti occorrenza

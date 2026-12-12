@@ -33,7 +33,7 @@ pub struct AppSettings {
 
 /// Chiavi stabili delle schede del pannello laterale
 /// (`view/left_panels`): indice = `panels.left_tab`.
-pub const LEFT_PANEL_KEYS: [&str; 5] = ["file", "outline", "plugins", "find", "project"];
+pub const LEFT_PANEL_KEYS: [&str; 6] = ["file", "outline", "plugins", "find", "project", "include"];
 
 impl AppSettings {
     /// Carica `settings.toml`; al primo avvio importa il QSettings 2.x.
@@ -45,11 +45,20 @@ impl AppSettings {
         if path.is_file() {
             return match SettingsFile::load(&path) {
                 Ok(file) => Self::from_file(file, path, None),
-                Err(error) => Self::from_file(
-                    SettingsFile::new(),
-                    path,
-                    Some(format!("Impostazioni non valide: {error}")),
-                ),
+                Err(error) => {
+                    // Backup del file corrotto prima che la prima `set()`
+                    // lo sovrascriva con i soli default: recuperabile a mano.
+                    let backup = path.with_extension("toml.bak-corrupt");
+                    let _ = std::fs::copy(&path, &backup);
+                    Self::from_file(
+                        SettingsFile::new(),
+                        path,
+                        Some(format!(
+                            "Impostazioni non valide: {error} (copia in {})",
+                            backup.display()
+                        )),
+                    )
+                }
             };
         }
 
@@ -85,7 +94,7 @@ impl AppSettings {
         );
         let env_usage_cache =
             parse_counts_json(&file.get_str("latex/env_usage_counts").unwrap_or_default());
-        Self {
+        let mut settings = Self {
             file,
             path,
             note,
@@ -93,7 +102,24 @@ impl AppSettings {
             env_usage_cache,
             usage_dirty: false,
             env_usage_dirty: false,
+        };
+        settings.migrate_legacy_ai_key();
+        settings
+    }
+
+    /// Migrazione una tantum: un `ai/api_key` finito in `settings.toml`
+    /// (import QSettings) viene spostato nel file segreti dedicato e
+    /// rimosso dal file principale.
+    fn migrate_legacy_ai_key(&mut self) {
+        let main_key = self.file.get_str("ai/api_key").unwrap_or_default();
+        if main_key.trim().is_empty() {
+            return;
         }
+        if self.ai_api_key().trim().is_empty() {
+            self.set_ai_api_key(&main_key);
+        }
+        self.file.unset("ai/api_key");
+        let _ = self.file.save(&self.path);
     }
 
     pub fn save(&self) -> Result<(), oxi_config::SettingsError> {
@@ -146,16 +172,14 @@ impl AppSettings {
         self.set("view/quick_search", SettingValue::Bool(value))
     }
 
-    /// Pulsanti della barra principale (`toolbar/items`); chiave assente =
-    /// elenco predefinito, lista vuota = barra senza pulsanti.
+    /// Pulsanti della barra principale (`toolbar/items`); chiave assente
+    /// o lista vuota = elenco predefinito upstream.
     pub fn toolbar_items(&self) -> Vec<String> {
-        // `get_or` distingue «chiave assente» (default) da una lista vuota
-        // impostata esplicitamente dall'utente.
         match self.file.get_or(
             "toolbar/items",
             SettingValue::StringList(crate::toolbars::default_toolbar_items()),
         ) {
-            SettingValue::StringList(items) => items,
+            SettingValue::StringList(items) if !items.is_empty() => items,
             _ => crate::toolbars::default_toolbar_items(),
         }
     }
@@ -568,8 +592,18 @@ impl AppSettings {
         )
     }
 
+    /// Nome visuale del fine riga predefinito (`LF`/`CRLF`/`CR`), per le
+    /// liste di scelta: [`Self::default_line_ending`] dà la sequenza reale.
+    pub fn default_line_ending_name(&self) -> &'static str {
+        match self.default_line_ending() {
+            "\r\n" => "CRLF",
+            "\r" => "CR",
+            _ => "LF",
+        }
+    }
+
     pub fn set_default_line_ending_pref(&mut self, ending: &str) -> bool {
-        if !matches!(ending, "LF" | "CRLF" | "CR") || ending == self.default_line_ending() {
+        if !matches!(ending, "LF" | "CRLF" | "CR") || ending == self.default_line_ending_name() {
             return false;
         }
         self.set(
@@ -834,7 +868,94 @@ impl AppSettings {
         for spec in oxi_config::schema::KEYS {
             self.file.unset(spec.key);
         }
+        // Anche il segreto AI torna vuoto: il reset non lascia chiavi vive.
+        let _ = self.set_ai_api_key("");
         self.save().is_ok()
+    }
+
+    /// Ricerca progetto automatica alla digitazione
+    /// (`search/auto_refresh_results`, default acceso come upstream).
+    pub fn search_auto_refresh(&self) -> bool {
+        self.file
+            .get_bool("search/auto_refresh_results")
+            .unwrap_or(true)
+    }
+
+    /// File del Project Manager aggiunti a mano dall'utente
+    /// (`project/files`, percorsi separati da newline); vuota = lista
+    /// derivata (inclusi LaTeX o file del browser).
+    pub fn project_files_persisted(&self) -> Vec<PathBuf> {
+        self.file
+            .get_str("project/files")
+            .unwrap_or_default()
+            .lines()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .collect()
+    }
+
+    pub fn set_project_files_persisted(&mut self, files: &[PathBuf]) -> bool {
+        let joined = files
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.set("project/files", SettingValue::String(joined))
+    }
+
+    /// Ritardo del debounce «compila durante la modifica» in millisecondi
+    /// (`build/trigger_on_edit_delay_ms`).
+    pub fn trigger_on_edit_delay_ms(&self) -> u64 {
+        let value = self
+            .file
+            .get_int("build/trigger_on_edit_delay_ms")
+            .unwrap_or(900);
+        value.clamp(0, 60_000) as u64
+    }
+
+    /// Il file browser segue la cartella del documento attivo a ogni
+    /// cambio scheda (`file_browser/follow_active_file`).
+    pub fn follow_active_file(&self) -> bool {
+        self.file
+            .get_bool("file_browser/follow_active_file")
+            .unwrap_or(true)
+    }
+
+    /// Tetto totale dei file `.autosave` conservati nella cartella di
+    /// backup (`file/autobackup_max_total`); 0 = nessun pruning.
+    pub fn autobackup_max_total(&self) -> usize {
+        let value = self
+            .file
+            .get_int("file/autobackup_max_total")
+            .unwrap_or(200);
+        value.max(0) as usize
+    }
+
+    /// Parole aggiunte al dizionario dal menu contestuale dell'editor
+    /// («Aggiungi al dizionario»), persistite in `spellcheck/user_words`.
+    pub fn spell_user_words(&self) -> Vec<String> {
+        self.file
+            .get_str("spellcheck/user_words")
+            .unwrap_or_default()
+            .lines()
+            .map(str::trim)
+            .filter(|word| !word.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    pub fn add_spell_user_word(&mut self, word: &str) -> bool {
+        let word = word.trim();
+        if word.is_empty() || self.spell_user_words().iter().any(|w| w == word) {
+            return false;
+        }
+        let mut words = self.spell_user_words();
+        words.push(word.to_string());
+        self.set(
+            "spellcheck/user_words",
+            SettingValue::String(words.join("\n")),
+        )
     }
 
     pub fn languagetool_enabled(&self) -> bool {
@@ -1917,10 +2038,13 @@ mod tests {
         assert!(settings.set_toolbar_items(&custom));
         let mut reloaded = AppSettings::load_from(path.clone(), None);
         assert_eq!(reloaded.toolbar_items(), custom);
-        // Una lista esplicitamente vuota resta vuota (non torna al default).
+        // Come upstream: lista vuota/mancante ricade sul default.
         assert!(reloaded.set_toolbar_items(&[]));
         let empty = AppSettings::load_from(path, None);
-        assert!(empty.toolbar_items().is_empty());
+        assert_eq!(
+            empty.toolbar_items(),
+            crate::toolbars::default_toolbar_items()
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 

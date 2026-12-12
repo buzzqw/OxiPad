@@ -126,6 +126,8 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    /// Tasto Insert: alterna la modalità insert/overwrite.
+    Insert,
 }
 
 /// Un tasto con i modificatori che contano per l'editor.
@@ -522,6 +524,9 @@ pub struct Editor {
     auto_close: bool,
     /// Tab con tabulazione (true) o con spazi (false).
     use_tabs: bool,
+    /// Modalità overwrite (tasto Insert): digitare sostituisce il
+    /// carattere sotto il cursore invece di inserirlo.
+    overwrite: bool,
     /// Sostituisce `--`, `---`, `...` e virgolette dritte con caratteri
     /// tipografici (escluso codice e LaTeX).
     smart_typography: bool,
@@ -596,6 +601,7 @@ impl Editor {
             auto_indent: true,
             auto_close: true,
             use_tabs: false,
+            overwrite: false,
             smart_typography: false,
             paragraph_focus: false,
             folded: Vec::new(),
@@ -713,6 +719,11 @@ impl Editor {
 
     pub fn use_tabs(&self) -> bool {
         self.use_tabs
+    }
+
+    /// True se la modalità overwrite è attiva (tasto Insert).
+    pub fn insert_mode(&self) -> bool {
+        self.overwrite
     }
 
     pub fn set_smart_typography(&mut self, enabled: bool) {
@@ -1326,7 +1337,9 @@ impl Editor {
         let top_index = ordered[0].2;
         let mut entries = Vec::with_capacity(ordered.len());
         for (rank, (start, end, index)) in ordered.into_iter().enumerate() {
-            entries.push((start, end, index, (rank + 1).to_string()));
+            let text = (rank + 1).to_string();
+            let caret = text.len();
+            entries.push((start, end, index, text, caret));
         }
         if !self.apply_entries(entries) {
             return false;
@@ -2226,6 +2239,21 @@ impl Editor {
         self.replace(start, end, text)
     }
 
+    /// Digitazione in overwrite: sostituisce il passo di carattere
+    /// sotto il cursore; a fine riga/testo (o sul terminatore)
+    /// inserisce normalmente.
+    fn insert_overwriting(&mut self, text: &str) -> bool {
+        let head = self.selection.head.0 as usize;
+        if head >= self.text.len() {
+            return self.insert(text);
+        }
+        let next = self.next_boundary(head);
+        if self.text[head..next].starts_with(['\r', '\n']) {
+            return self.insert(text);
+        }
+        self.replace(head, next, text)
+    }
+
     pub fn undo(&mut self) -> bool {
         if !self.buffer.undo() {
             return false;
@@ -2273,10 +2301,16 @@ impl Editor {
             }
         }
         match key {
-            Key::Escape => false,
+            // Esc collassa i cursori extra sul primario (true se ne
+            // rimossi); senza extra resta libero per la shell.
+            Key::Escape => self.clear_extra_selections(),
+            Key::Insert => {
+                self.overwrite = !self.overwrite;
+                true
+            }
             Key::Text(text) if ctrl => match text.to_lowercase().as_str() {
-                "z" if shift => self.redo(),
-                "z" => self.undo(),
+                // Solo Ctrl+Y rifà (upstream); Ctrl+Shift+Z non è mappato.
+                "z" if !shift => self.undo(),
                 "y" => self.redo(),
                 "a" => {
                     self.selection = Selection {
@@ -2295,6 +2329,11 @@ impl Editor {
                 if !self.extra_selections.is_empty() {
                     let texts = vec![text.clone(); self.selection_count()];
                     return self.replace_selections_with(&texts);
+                }
+                // Overwrite: solo cursore singolo senza selezione;
+                // con selezione vale la sostituzione normale.
+                if self.overwrite && self.selection.is_empty() {
+                    return self.insert_overwriting(&text);
                 }
                 if self.smart_typography && text.chars().count() == 1 {
                     let c = text.chars().next().unwrap_or_default();
@@ -2341,46 +2380,42 @@ impl Editor {
             }
             Key::Enter => {
                 let eol = self.line_ending();
-                if !self.extra_selections.is_empty() {
-                    let mut texts = Vec::with_capacity(self.selection_count());
-                    for selection in self.all_selections() {
-                        if self.auto_indent {
-                            let head = selection.head.0 as usize;
-                            let line = self.line_of(head);
-                            let start = self.line_starts[line];
-                            let indent: String = self.text[start..head]
-                                .chars()
-                                .take_while(|c| *c == ' ' || *c == '\t')
-                                .collect();
-                            texts.push(format!("{eol}{indent}"));
-                        } else {
-                            texts.push(eol.to_string());
-                        }
-                    }
-                    return self.replace_selections_with(&texts);
-                }
-                if self.auto_indent {
-                    let head = self.selection.head.0 as usize;
-                    let line = self.line_of(head);
-                    let start = self.line_starts[line];
-                    let indent: String = self.text[start..head]
-                        .chars()
-                        .take_while(|c| *c == ' ' || *c == '\t')
-                        .collect();
-                    self.insert(&format!("{eol}{indent}"))
+                let plans: Vec<(String, usize)> = self
+                    .all_selections()
+                    .iter()
+                    .map(|selection| self.enter_text(selection, eol))
+                    .collect();
+                let texts: Vec<String> = plans.iter().map(|(text, _)| text.clone()).collect();
+                let carets: Vec<usize> = plans.iter().map(|(_, caret)| *caret).collect();
+                // Il percorso a cursore singolo resta `insert` (segna i
+                // marchi); solo un cursore tra parentesi da dividere
+                // (caret prima della fine del testo inserito) o il
+                // multi-cursore passano dalla sostituzione con caret
+                // espliciti, sempre in un'unica transazione.
+                if !self.extra_selections.is_empty()
+                    || carets
+                        .iter()
+                        .zip(&texts)
+                        .any(|(caret, text)| *caret != text.len())
+                {
+                    self.replace_selections_with_carets(&texts, &carets)
                 } else {
-                    self.insert(eol)
+                    self.insert(&texts[0])
                 }
             }
+            Key::Tab if shift => self.dedent_lines(),
             Key::Tab => {
-                if !self.extra_selections.is_empty() {
-                    let text = if self.use_tabs {
-                        "\t".to_string()
-                    } else {
-                        " ".repeat(self.metrics.tab_width.max(1))
-                    };
-                    let texts = vec![text; self.selection_count()];
-                    return self.replace_selections_with(&texts);
+                // Con più cursori o una selezione su più righe Tab
+                // rientra le righe coinvolte invece di sostituire
+                // la selezione; altrimenti inserisce tab/spazi.
+                let multiline = {
+                    let (start, end) = self.selected_range();
+                    start != end
+                        && self.line_of(self.clamp_offset(start))
+                            != self.line_of(self.clamp_offset(end))
+                };
+                if self.selection_count() > 1 || multiline {
+                    return self.indent_lines();
                 }
                 if self.use_tabs {
                     self.insert("\t")
@@ -2390,11 +2425,18 @@ impl Editor {
             }
             Key::Backspace => {
                 if !self.extra_selections.is_empty() {
-                    return self.delete_selections_multi(true);
+                    return self.delete_selections_multi(true, ctrl);
                 }
                 let (start, end) = self.selected_range();
                 if start != end {
                     self.replace(start, end, "")
+                } else if ctrl {
+                    let target = self.prev_word_boundary(start);
+                    if target < start {
+                        self.replace(target, start, "")
+                    } else {
+                        false
+                    }
                 } else if start > 0 {
                     self.replace(self.prev_boundary(start), start, "")
                 } else {
@@ -2403,11 +2445,18 @@ impl Editor {
             }
             Key::Delete => {
                 if !self.extra_selections.is_empty() {
-                    return self.delete_selections_multi(false);
+                    return self.delete_selections_multi(false, ctrl);
                 }
                 let (start, end) = self.selected_range();
                 if start != end {
                     self.replace(start, end, "")
+                } else if ctrl {
+                    let target = self.next_word_boundary(start);
+                    if target > start {
+                        self.replace(start, target, "")
+                    } else {
+                        false
+                    }
                 } else if start < self.text.len() {
                     self.replace(start, self.next_boundary(start), "")
                 } else {
@@ -2420,7 +2469,9 @@ impl Editor {
                     .all_selections()
                     .iter()
                     .map(|selection| {
-                        if !shift && !selection.is_empty() {
+                        if ctrl {
+                            self.prev_word_boundary(selection.head.0 as usize)
+                        } else if !shift && !selection.is_empty() {
                             selection.start().0 as usize
                         } else {
                             self.prev_boundary(selection.head.0 as usize)
@@ -2435,7 +2486,9 @@ impl Editor {
                     .all_selections()
                     .iter()
                     .map(|selection| {
-                        if !shift && !selection.is_empty() {
+                        if ctrl {
+                            self.next_word_boundary(selection.head.0 as usize)
+                        } else if !shift && !selection.is_empty() {
                             selection.end().0 as usize
                         } else {
                             self.next_boundary(selection.head.0 as usize)
@@ -2704,10 +2757,18 @@ impl Editor {
     /// transazione. Usa la posizione di ogni selezione per ricalcolare i
     /// cursori dopo le modifiche.
     fn replace_selections_with(&mut self, texts: &[String]) -> bool {
-        if texts.len() != self.selection_count() {
+        let carets: Vec<usize> = texts.iter().map(String::len).collect();
+        self.replace_selections_with_carets(texts, &carets)
+    }
+
+    /// Come [`Self::replace_selections_with`], ma ogni caret finisce a
+    /// `carets[i]` byte dentro il testo inserito per la selezione `i`
+    /// (Invio tra parentesi: caret sulla riga centrale).
+    fn replace_selections_with_carets(&mut self, texts: &[String], carets: &[usize]) -> bool {
+        if texts.len() != self.selection_count() || carets.len() != texts.len() {
             return false;
         }
-        let entries: Vec<(usize, usize, usize, String)> = self
+        let entries: Vec<(usize, usize, usize, String, usize)> = self
             .all_selections()
             .iter()
             .enumerate()
@@ -2717,13 +2778,14 @@ impl Editor {
                     selection.end().0 as usize,
                     index,
                     texts[index].clone(),
+                    carets[index],
                 )
             })
             .collect();
         self.apply_entries(entries)
     }
 
-    fn delete_selections_multi(&mut self, backspace: bool) -> bool {
+    fn delete_selections_multi(&mut self, backspace: bool, word: bool) -> bool {
         let len = self.text.len();
         let mut entries = Vec::with_capacity(self.selection_count());
         let mut changed = false;
@@ -2733,19 +2795,29 @@ impl Editor {
                 changed = true;
                 (start, end)
             } else if backspace {
-                if start == 0 {
-                    (start, start)
+                let from = if word {
+                    self.prev_word_boundary(start)
                 } else {
+                    self.prev_boundary(start)
+                };
+                if from < start {
                     changed = true;
-                    (self.prev_boundary(start), start)
                 }
-            } else if end < len {
-                changed = true;
-                (end, self.next_boundary(end))
+                (from, start)
+            } else if end < len || word {
+                let to = if word {
+                    self.next_word_boundary(end)
+                } else {
+                    self.next_boundary(end)
+                };
+                if to > end {
+                    changed = true;
+                }
+                (end, to)
             } else {
                 (end, end)
             };
-            entries.push((from, to, index, String::new()));
+            entries.push((from, to, index, String::new(), 0));
         }
         if !changed {
             return false;
@@ -2753,10 +2825,202 @@ impl Editor {
         self.apply_entries(entries)
     }
 
-    fn apply_entries(&mut self, mut entries: Vec<(usize, usize, usize, String)>) -> bool {
-        entries.sort_unstable_by_key(|(start, end, _, _)| (*start, *end));
+    /// Righe toccate da ogni selezione: per una selezione non vuota
+    /// che finisce a colonna 0 la riga finale è esclusa; un cursore
+    /// vuoto tocca la sua riga.
+    fn lines_touched_by_selections(&self) -> BTreeSet<usize> {
+        let mut lines = BTreeSet::new();
+        for selection in self.all_selections() {
+            let start = self.clamp_offset(selection.start().0 as usize);
+            let end = self.clamp_offset(selection.end().0 as usize);
+            let first = self.line_of(start);
+            let mut last = self.line_of(end);
+            if end > start && last > first && end == self.line_starts[last] {
+                last -= 1;
+            }
+            for line in first..=last {
+                lines.insert(line);
+            }
+        }
+        lines
+    }
+
+    /// Testo inserito da Invio per una selezione e offset del caret
+    /// dentro il testo inserito. Con auto-indent: copia il rientro
+    /// della riga; se prima del caret l'ultimo carattere non-spazio è
+    /// `{`/`[`/`(` aggiunge un'unità, se dopo è `}`/`]`/`)` toglie
+    /// un'unità e, tra una coppia `{|}`, apre tre righe col caret in
+    /// mezzo. Senza auto-indent (o senza parentesi) resta il
+    /// comportamento storico: `eol` più rientro invariato.
+    fn enter_text(&self, selection: &Selection, eol: &str) -> (String, usize) {
+        if !self.auto_indent {
+            return (eol.to_string(), eol.len());
+        }
+        let head = self.clamp_offset(selection.head.0 as usize);
+        let line = self.line_of(head);
+        let start = self.line_starts[line];
+        let indent: String = self.text[start..head]
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect();
+        let before = self.text[start..head]
+            .chars()
+            .rev()
+            .find(|c| !c.is_whitespace());
+        let after = self.text[head..self.line_end(line)]
+            .chars()
+            .find(|c| !c.is_whitespace());
+        let unit = self.indent_unit();
+        let opener = before.filter(|c| matches!(c, '{' | '[' | '('));
+        // Coppia da dividere: `{|}` diventa tre righe, caret in mezzo.
+        if let Some(open) = opener
+            && after == closing_for(open).and_then(|close| close.chars().next())
+        {
+            let text = format!("{eol}{indent}{unit}{eol}{indent}");
+            let caret = eol.len() + indent.len() + unit.len();
+            return (text, caret);
+        }
+        if after.is_some_and(|c| matches!(c, '}' | ']' | ')')) {
+            let text = format!("{eol}{}", self.dedent_one_unit(&indent));
+            let caret = text.len();
+            return (text, caret);
+        }
+        let text = match opener {
+            Some(_) => format!("{eol}{indent}{unit}"),
+            None => format!("{eol}{indent}"),
+        };
+        let caret = text.len();
+        (text, caret)
+    }
+
+    /// Togle un'unità di rientro da `indent` (minimo stringa vuota):
+    /// una tabulazione finale, o fino a `tab_width` spazi finali.
+    fn dedent_one_unit(&self, indent: &str) -> String {
+        if let Some(stripped) = indent.strip_suffix('\t') {
+            return stripped.to_string();
+        }
+        let trailing = indent.chars().rev().take_while(|c| *c == ' ').count();
+        let remove = trailing.min(self.metrics.tab_width.max(1));
+        indent[..indent.len() - remove].to_string()
+    }
+
+    fn indent_unit(&self) -> String {
+        if self.use_tabs {
+            "\t".to_string()
+        } else {
+            " ".repeat(self.metrics.tab_width.max(1))
+        }
+    }
+
+    /// Tab con selezione multi-riga o più cursori: aggiunge un
+    /// livello di rientro a ogni riga toccata, in una transazione.
+    fn indent_lines(&mut self) -> bool {
+        let unit = self.indent_unit();
+        let edits: Vec<(usize, usize, String)> = self
+            .lines_touched_by_selections()
+            .iter()
+            .map(|&line| {
+                let at = self.line_starts[line];
+                (at, at, unit.clone())
+            })
+            .collect();
+        self.apply_line_edits(edits)
+    }
+
+    /// Shift+Tab: toglie un livello di rientro (una tabulazione o
+    /// fino a `tab_width` spazi) dalle righe toccate.
+    fn dedent_lines(&mut self) -> bool {
+        let width = self.metrics.tab_width.max(1);
+        let mut edits = Vec::new();
+        for line in self.lines_touched_by_selections() {
+            let start = self.line_starts[line];
+            let text = &self.text[start..self.line_end(line)];
+            let remove = if text.starts_with('\t') {
+                1
+            } else {
+                text.chars().take_while(|c| *c == ' ').count().min(width)
+            };
+            if remove > 0 {
+                edits.push((start, start + remove, String::new()));
+            }
+        }
+        self.apply_line_edits(edits)
+    }
+
+    /// Applica edit ordinati e non sovrapposti in una sola
+    /// transazione rimappando le selezioni (ancora e cursore)
+    /// attraverso gli edit, invece di collassarle come
+    /// [`Self::apply_entries`].
+    fn apply_line_edits(&mut self, edits: Vec<(usize, usize, String)>) -> bool {
         let mut previous_end = 0usize;
-        for (start, end, _, _) in &entries {
+        for (start, end, _) in &edits {
+            if start > end
+                || *end > self.text.len()
+                || *start < previous_end
+                || !self.text.is_char_boundary(*start)
+                || !self.text.is_char_boundary(*end)
+            {
+                return false;
+            }
+            previous_end = *end;
+        }
+        if !edits
+            .iter()
+            .any(|(start, end, text)| start != end || !text.is_empty())
+        {
+            return false;
+        }
+        let before = self.selections_state();
+        let depth_before = self.buffer.undo_depth();
+        let buffer_edits: Vec<Edit> = edits
+            .iter()
+            .map(|(start, end, text)| {
+                Edit::replace(ByteOffset(*start as u64), ByteOffset(*end as u64), text)
+            })
+            .collect();
+        if self.buffer.apply(buffer_edits).is_err() {
+            return false;
+        }
+        self.refresh();
+        self.revision += 1;
+        self.goal_column = None;
+        let map = |offset: usize| -> usize {
+            let mut delta: i64 = 0;
+            for (start, end, text) in &edits {
+                if offset < *start {
+                    break;
+                }
+                if start == end {
+                    // Inserimento (rientro): chi sta sul punto si
+                    // sposta dopo il testo inserito.
+                    delta += text.len() as i64;
+                } else if offset > *start && offset < *end {
+                    return (*start as i64 + delta).max(0) as usize;
+                } else if offset >= *end {
+                    delta += text.len() as i64 - (*end - *start) as i64;
+                }
+            }
+            (offset as i64 + delta).max(0) as usize
+        };
+        let map_selection = |selection: &Selection| Selection {
+            anchor: ByteOffset(self.clamp_offset(map(selection.anchor.0 as usize)) as u64),
+            head: ByteOffset(self.clamp_offset(map(selection.head.0 as usize)) as u64),
+        };
+        let mut all: Vec<Selection> = self.all_selections().iter().map(map_selection).collect();
+        self.selection = all.remove(0);
+        self.extra_selections = all;
+        let after = self.selections_state();
+        self.record_undo(before, after, depth_before);
+        true
+    }
+
+    /// Ogni voce è `(start, end, indice, testo, caret)`: dopo
+    /// l'applicazione il caret dell'indice `indice` sta a `caret` byte
+    /// dall'inizio del testo inserito in quella voce.
+    fn apply_entries(&mut self, mut entries: Vec<(usize, usize, usize, String, usize)>) -> bool {
+        entries.sort_unstable_by_key(|(start, end, _, _, _)| (*start, *end));
+        let mut previous_end = 0usize;
+        for (start, end, _, _, _) in &entries {
             if start > end
                 || *end > self.text.len()
                 || *start < previous_end
@@ -2769,22 +3033,22 @@ impl Editor {
         }
         if !entries
             .iter()
-            .any(|(start, end, _, text)| start != end || !text.is_empty())
+            .any(|(start, end, _, text, _)| start != end || !text.is_empty())
         {
             return false;
         }
         let before = self.selections_state();
         let edits: Vec<Edit> = entries
             .iter()
-            .map(|(start, end, _, text)| {
+            .map(|(start, end, _, text, _)| {
                 Edit::replace(ByteOffset(*start as u64), ByteOffset(*end as u64), text)
             })
             .collect();
         let mut carets = vec![0usize; entries.len()];
         let mut delta: i64 = 0;
-        for (start, end, index, text) in &entries {
+        for (start, end, index, text, caret) in &entries {
             let post_start = (*start as i64 + delta) as usize;
-            carets[*index] = post_start + text.len();
+            carets[*index] = post_start + (*caret).min(text.len());
             delta += text.len() as i64 - (*end - *start) as i64;
         }
         let depth_before = self.buffer.undo_depth();
@@ -2821,6 +3085,63 @@ impl Editor {
             .match_indices(needle)
             .map(|(start, value)| (start, start + value.len()))
             .collect()
+    }
+
+    /// Confine parola indietro (Ctrl+Sinistra): salta i separatori
+    /// e poi i caratteri-parola; da dentro una parola va al suo
+    /// inizio.
+    fn prev_word_boundary(&self, from: usize) -> usize {
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut at = self.clamp_offset(from);
+        while at > 0 {
+            let previous = self.prev_boundary(at);
+            let Some(c) = self.text[previous..at].chars().next() else {
+                break;
+            };
+            if is_word(c) {
+                break;
+            }
+            at = previous;
+        }
+        while at > 0 {
+            let previous = self.prev_boundary(at);
+            let Some(c) = self.text[previous..at].chars().next() else {
+                break;
+            };
+            if !is_word(c) {
+                break;
+            }
+            at = previous;
+        }
+        at
+    }
+
+    /// Confine parola avanti (Ctrl+Destra): salta i separatori e
+    /// poi i caratteri-parola; da dentro una parola va alla sua fine.
+    fn next_word_boundary(&self, from: usize) -> usize {
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut at = self.clamp_offset(from);
+        while at < self.text.len() {
+            let next = self.next_boundary(at);
+            let Some(c) = self.text[at..next].chars().next() else {
+                break;
+            };
+            if is_word(c) {
+                break;
+            }
+            at = next;
+        }
+        while at < self.text.len() {
+            let next = self.next_boundary(at);
+            let Some(c) = self.text[at..next].chars().next() else {
+                break;
+            };
+            if !is_word(c) {
+                break;
+            }
+            at = next;
+        }
+        at
     }
 
     /// Intervallo della parola (lettere, cifre, `_`) attorno a `head`.

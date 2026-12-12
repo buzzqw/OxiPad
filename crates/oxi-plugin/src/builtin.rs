@@ -1723,6 +1723,11 @@ impl BuiltinPlugin for LanguageToolPlugin {
                 "comando sconosciuto: {command}"
             )));
         }
+        if args.get("languagetool_enabled").and_then(Value::as_bool) == Some(false) {
+            return Err(PluginError::Protocol(
+                "LanguageTool disabilitato nelle impostazioni".into(),
+            ));
+        }
         let text_arg = text_arg(args)?;
         let truncated: String;
         let text = if let Some(max_chars) = args
@@ -1773,7 +1778,12 @@ impl BuiltinPlugin for LanguageToolPlugin {
             Err(error) => {
                 // Come il plugin 2.3.0: se il server locale non gira e
                 // il binario è del PATH, avvialo e riprova una volta.
-                if try_start_languagetool(&endpoint) {
+                // Con l'avvio automatico disattivo nelle impostazioni, no.
+                let auto_start = args
+                    .get("languagetool_auto_start")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                if auto_start && try_start_languagetool(&endpoint) {
                     post(&endpoint).map_err(|retry| {
                         PluginError::Protocol(format!(
                             "LanguageTool: {retry} (server avviato in locale, endpoint {endpoint})"

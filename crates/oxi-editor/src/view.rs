@@ -465,6 +465,7 @@ pub fn key_input(event: &keyboard::Event) -> Option<KeyInput> {
                 Named::End => Key::End,
                 Named::PageUp => Key::PageUp,
                 Named::PageDown => Key::PageDown,
+                Named::Insert => Key::Insert,
                 Named::Space if !modifiers.control() => Key::Text(" ".into()),
                 _ => return None,
             };

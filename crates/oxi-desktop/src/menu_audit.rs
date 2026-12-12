@@ -2908,6 +2908,12 @@ fn check(
             ensure!(pdf.is_file(), "PDF non prodotto; status={:?}", state.status);
             return Ok(format!("PDF prodotto ({})", state.status));
         }
+        Action::BuildOnly => {
+            ensure!(!state.build_running, "build ancora in corso");
+            let pdf = env.file("doc.pdf");
+            ensure!(pdf.is_file(), "PDF non prodotto; status={:?}", state.status);
+            return Ok(format!("PDF prodotto ({})", state.status));
+        }
         Action::Run => {
             ensure!(!state.build_running, "run ancora in corso");
             ensure!(
@@ -3223,6 +3229,7 @@ fn missing_tool(action: &Action) -> Option<&'static str> {
     let needed: &[&'static str] = match action {
         Action::Build
         | Action::Run
+        | Action::BuildOnly
         | Action::BuildAndView
         | Action::Preview
         | Action::PrintPreview => &["latexmk", "pdflatex"],
@@ -3367,6 +3374,313 @@ fn save_all_asks_name_for_untitled() {
     );
     SAVE_REPLY.with(|reply| *reply.borrow_mut() = None);
     let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Plugin Database: il percorso salvato nelle impostazioni (`plugin/
+/// database_path`) deve bastare a eseguire query/tabelle, senza pannello
+/// né variabile d'ambiente.
+#[test]
+fn database_plugin_uses_saved_path() {
+    isolate_network();
+    let env = Env::new("db-path");
+    let (mut state, mut rt) = fresh(&env, 992, Doc::Tex);
+    state.settings.set_database_path(":memory:");
+    assert_eq!(state.settings.database_path(), ":memory:");
+    set_text(&mut state, "select 42 as risposta");
+    select_all(&mut state);
+    let task = run_action(
+        &mut state,
+        Action::Plugin("oxipad.db".to_string(), "query".to_string()),
+    );
+    drive(&mut state, task, &mut rt);
+    assert!(
+        state.plugin_output.contains("42"),
+        "atteso 42 nell'output DB, ottenuto: {}",
+        state.plugin_output
+    );
+    let task = run_action(
+        &mut state,
+        Action::Plugin("oxipad.db".to_string(), "tables".to_string()),
+    );
+    drive(&mut state, task, &mut rt);
+    assert!(
+        state.status.contains("completato"),
+        "elenco tabelle non riuscito: {}",
+        state.status
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Ogni variante di `Action` è raggiungibile da una voce di menu (o è in
+/// allowlist perché vive solo in menu contestuali/stati speciali):
+/// chi aggiunge un'azione senza agganciarla a una voce deve motivarlo qui.
+#[test]
+fn every_action_variant_is_in_a_menu_or_allowlisted() {
+    isolate_network();
+    let env = Env::new("azioni-menu");
+    const ALL: &[&str] = &[
+        "New",
+        "NewFromTemplate",
+        "Open",
+        "OpenSelectedFile",
+        "OpenRecent",
+        "ClearRecent",
+        "Save",
+        "SaveAs",
+        "SaveAll",
+        "Reload",
+        "DiffSaved",
+        "FileProperties",
+        "CloneDocument",
+        "GeneratePdf",
+        "PrintPreview",
+        "Print",
+        "PageSetup",
+        "RestoreRecentPick",
+        "ExportAs",
+        "Close",
+        "CloseOthers",
+        "CloseAll",
+        "Quit",
+        "Undo",
+        "Redo",
+        "Cut",
+        "Copy",
+        "Paste",
+        "SelectAll",
+        "DeleteSelection",
+        "SelectNextOccurrence",
+        "SelectAllOccurrences",
+        "AddCursorAbove",
+        "AddCursorBelow",
+        "InsertIncrementalNumbers",
+        "RemoveExtraCursors",
+        "Lines",
+        "SortLinesDialog",
+        "RemoveEveryNthDialog",
+        "Case",
+        "ToggleComment",
+        "InsertDateTime",
+        "CopyPath",
+        "CopyName",
+        "ClipboardHistory",
+        "Preferences",
+        "Markup",
+        "CommentLines",
+        "UncommentLines",
+        "AlignTable",
+        "ConvertTableMarkdown",
+        "ConvertTableLatex",
+        "ColumnEditor",
+        "WrapLines",
+        "SmartIndent",
+        "FormatDocument",
+        "WrapEnvironment",
+        "InsertLineBreak",
+        "Wrap",
+        "Insert",
+        "InsertCaret",
+        "Env",
+        "MagicComment",
+        "SurroundEnv",
+        "ToggleMath",
+        "PromoteSection",
+        "DemoteSection",
+        "RefLabel",
+        "InsertImage",
+        "BibFormat",
+        "BibSort",
+        "BibDuplicates",
+        "ChooseCitation",
+        "BibWizard",
+        "BibImport",
+        "Table",
+        "LatexWizard",
+        "SymbolPalette",
+        "ProjectDashboard",
+        "BuildRecipes",
+        "Toolchain",
+        "ExternalTools",
+        "ToggleChktexOnSave",
+        "RunAux",
+        "Find",
+        "FindNext",
+        "FindPrevious",
+        "Replace",
+        "FindInFiles",
+        "ReplaceInFiles",
+        "GotoAnything",
+        "GotoLine",
+        "ToggleBookmark",
+        "NextBookmark",
+        "PreviousBookmark",
+        "ClearBookmarks",
+        "MarkWithColor",
+        "ClearMarks",
+        "FindOpenDocuments",
+        "GotoMatch",
+        "Palette",
+        "ToggleToolbar",
+        "CustomizeToolbar",
+        "ToggleQuickSearch",
+        "ToggleLangToolbar",
+        "ToggleStatusbar",
+        "ToggleLineNumbers",
+        "ToggleFoldMargin",
+        "ToggleWordWrap",
+        "ToggleMinimap",
+        "ToggleMinimapHover",
+        "ToggleTheme",
+        "ZoomIn",
+        "ZoomOut",
+        "ZoomReset",
+        "SplitSideBySide",
+        "SplitTopBottom",
+        "RotateSplit",
+        "MoveTabToOtherPanel",
+        "ToggleSyncCursor",
+        "ToggleSyncZoom",
+        "CloseSplitView",
+        "ClosePanel",
+        "ToggleLeftPanel",
+        "LeftPanel",
+        "ToggleBottomPanel",
+        "BottomPanel",
+        "ToggleRightPanel",
+        "ToggleProjectManager",
+        "ToggleShowWhitespace",
+        "ToggleShowEol",
+        "ToggleFocusMode",
+        "ToggleTypewriterMode",
+        "ToggleGitGutter",
+        "ToggleGitBlame",
+        "CharacterPanel",
+        "GlobalLatexReferences",
+        "LatexRefCheck",
+        "TogglePlainTextMode",
+        "SetLanguage",
+        "SetLanguageAuto",
+        "NextLanguage",
+        "ToggleReadOnly",
+        "ToggleAutoIndent",
+        "ToggleAutoIndentPaste",
+        "ToggleAutoClose",
+        "ToggleSmartTypography",
+        "ToggleParagraphFocus",
+        "ToggleFollowFile",
+        "FoldAll",
+        "UnfoldAll",
+        "SetLineEnding",
+        "SetEncoding",
+        "SetIndentTabs",
+        "IndentWidth",
+        "ToggleSpellCheck",
+        "SpellReview",
+        "SetDictionary",
+        "ToggleBom",
+        "WordCount",
+        "WordFrequency",
+        "WritingGoal",
+        "ToggleTask",
+        "MarkdownToc",
+        "MarkdownWikilink",
+        "MarkdownBacklinks",
+        "RemoveMarkers",
+        "RemoveErrors",
+        "Build",
+        "Run",
+        "BuildOnly",
+        "BuildAndView",
+        "StopBuild",
+        "BuildProfiles",
+        "ProjectTasks",
+        "ToggleLeftPanelSide",
+        "SetPreviewPosition",
+        "OpenContainingFolder",
+        "PinRecentToggle",
+        "BuildProfile",
+        "BuildProfileAuto",
+        "NextError",
+        "PreviousError",
+        "CleanAuxNow",
+        "ToggleCleanAuxBefore",
+        "ToggleCleanAuxAfter",
+        "ToggleKeepSynctex",
+        "ToggleDraftMode",
+        "ToggleAuxiliaryAuto",
+        "ToggleAutoCleanRetry",
+        "ToggleBuildOnSave",
+        "ToggleBuildOnEdit",
+        "ToggleBuildOnFileChange",
+        "ToggleUnifiedErrors",
+        "Preview",
+        "MathPreview",
+        "SyncTexForward",
+        "LspDiagnostics",
+        "LspComplete",
+        "LspHover",
+        "LspDefinition",
+        "LspReferences",
+        "LspRename",
+        "LspFormat",
+        "Plugin",
+        "ToolsMacroRecord",
+        "ToolsMacroStop",
+        "ToolsMacroPlay",
+        "ToolsMacroPlayN",
+        "ToolsMacroSave",
+        "ToolsMacroLoad",
+        "ToolsSessionManager",
+        "ToolsCompareFiles",
+        "ToolsColorPicker",
+        "ToolsRegexTester",
+        "ToolsNumberConverter",
+        "ToolsColumnStats",
+        "ToolsLoremIpsum",
+        "ToolsTextConverter",
+        "ToolsShortcutEditor",
+        "ToolsReloadConfig",
+        "ToolsOpenTerminal",
+        "ActivateTab",
+        "NextTab",
+        "Shortcuts",
+        "Manual",
+        "CheckUpdates",
+        "SupportProject",
+        "About",
+    ];
+    // Azioni raggiungibili solo fuori dalla barra dei menu (contestuali,
+    // status bar, scorciatoie editoriali): motivate per nome.
+    const NOT_IN_MENU: &[&str] = &[
+        // Solo nel menu contestuale della scheda (come upstream).
+        "OpenContainingFolder",
+        "PinRecentToggle",
+    ];
+    let mut present = std::collections::HashSet::new();
+    for doc in [Doc::Tex, Doc::Md, Doc::Rs] {
+        let (state, _) = fresh(&env, 993, doc);
+        for (_, entry) in menu::leaves(&state.menus()) {
+            let menu::Entry::Item { action, .. } = entry else {
+                continue;
+            };
+            let name = format!("{action:?}");
+            let name = name.split('(').next().unwrap_or(&name).trim();
+            present.insert(name.to_string());
+        }
+    }
+    let _ = fs::remove_dir_all(&env.root);
+    let missing: Vec<&str> = ALL
+        .iter()
+        .filter(|name| !present.contains(**name) && !NOT_IN_MENU.contains(name))
+        .copied()
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "azioni senza voce di menu (agganciarle o metterle in allowlist motivata): {missing:?}"
+    );
+    for name in NOT_IN_MENU {
+        assert!(ALL.contains(name), "allowlist: {name} non è una variante");
+    }
 }
 
 #[test]
@@ -4204,7 +4518,13 @@ fn preferences_controls_match_notepadpq() {
     // memoria e ricaricato alla prima attivazione.
     let first_path = active_path(&state).expect("documento iniziale");
     let second_path = first_path.with_file_name("secondo.tex");
-    fs::write(&second_path, "% secondo\n").unwrap();
+    // Sopra la soglia (4 MB): solo i file grandi si differiscono.
+    let mut big = String::from("% secondo\n");
+    while big.len() < 4 * 1024 * 1024 {
+        big.push_str(&"x".repeat(4096));
+        big.push('\n');
+    }
+    fs::write(&second_path, &big).unwrap();
     assert!(state.open_path_at(second_path.clone(), 1, 1));
     let second = state.active().expect("secondo tab attivo");
     assert!(state.documents.contains_key(&second));
