@@ -2068,6 +2068,11 @@ impl AppSettings {
         self.set_font_size(11)
     }
 
+    /// Cartella della configurazione (accanto a `settings.toml`).
+    pub fn config_dir(&self) -> Option<PathBuf> {
+        self.path.parent().map(Path::to_path_buf)
+    }
+
     /// Stringa qualsiasi (chiavi del pannello AI).
     pub fn get_string(&self, key: &str) -> String {
         self.file.get_str(key).unwrap_or_default()

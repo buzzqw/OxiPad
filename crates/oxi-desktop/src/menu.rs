@@ -272,6 +272,8 @@ pub enum Action {
     WebSearch,
     /// «Plugin › AI Assistant» (Ctrl+Alt+A): dock della chat.
     AiAssistant,
+    /// «Plugin › Navigatore FTP/SFTP/SMB»: dock dei file remoti.
+    FtpBrowser,
     /// «Plugin › Confronta e unisci…» (F9).
     CompareMerge,
     /// «Plugin › Ricerca Web › Impostazioni Ricerca Web…».
@@ -1969,7 +1971,7 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
     b.build()
 }
 
-pub(crate) const LEFT_TABS: [&str; 11] = [
+pub(crate) const LEFT_TABS: [&str; 12] = [
     "File",
     "Struttura",
     "Plugin",
@@ -1981,6 +1983,7 @@ pub(crate) const LEFT_TABS: [&str; 11] = [
     "Visualizzatore Hex",
     "Ricerca Web",
     "AI Assistant",
+    "Navigatore FTP/SFTP/SMB",
 ];
 /// Scheda inferiore: `(indice, nome)`. L'indice 2 resta libero (era Anteprima,
 /// ora nel pannello a destra) per non rinumerare le schede salvate.
@@ -3446,6 +3449,20 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
                 items.push(action_item("Impostazioni...", Action::LtSettings));
             }
             "Foglio di calcolo" => items.push(action_item("Apri foglio…", Action::SpreadsheetOpen)),
+            "Navigatore FTP/SFTP/SMB" => {
+                entries.push((
+                    plugin.name.clone(),
+                    Entry::Item {
+                        label: plugin.name.clone(),
+                        action: Action::FtpBrowser,
+                        shortcut: "".into(),
+                        check: None,
+                        enabled: true,
+                        radio: false,
+                    },
+                ));
+                continue;
+            }
             "AI Assistant" => {
                 entries.push((
                     plugin.name.clone(),

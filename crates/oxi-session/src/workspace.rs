@@ -105,7 +105,7 @@ fn split_ratio() -> u16 {
 }
 
 /// Numero dei dock.
-pub const DOCKS: usize = 11;
+pub const DOCKS: usize = 12;
 
 impl Panels {
     #[must_use]
@@ -362,7 +362,7 @@ mod tests {
         assert!(panels.dock_open(4) && panels.dock_on_right(4));
         panels.set_dock(4, false);
         assert!(!panels.dock_open(4));
-        let bad = br#"{"schema":1,"tabs":[],"panels":{"docks_open":3000}}"#;
+        let bad = br#"{"schema":1,"tabs":[],"panels":{"docks_open":5000}}"#;
         assert!(Workspace::from_json(bad).is_err());
     }
 

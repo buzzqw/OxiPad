@@ -63,6 +63,7 @@ mod env_sync;
 mod export_as;
 mod file_browser;
 mod find_dock;
+mod ftp_panel;
 mod function_presets;
 mod git_panel;
 mod gitview;
@@ -1067,6 +1068,7 @@ enum Msg {
     PluginManager(plugin_manager::Edit),
     WebSearch(web_search::Edit),
     Ai(ai_panel::Edit),
+    Ftp(ftp_panel::Edit),
     Compare(compare_view::Edit),
     WindowFocused,
     History(local_history::Edit),
@@ -2174,6 +2176,10 @@ struct State {
     web_search_settings: Option<web_search::SettingsUi>,
     ai: ai_panel::Ai,
     ai_settings: Option<ai_panel::SettingsUi>,
+    ftp: ftp_panel::Ftp,
+    ftp_profile: Option<ftp_panel::ProfileUi>,
+    /// Schede aperte dal Navigatore FTP: Ctrl+S le ricarica sul server.
+    remote_tabs: HashMap<TabId, ftp_panel::RemoteFile>,
     project: project::Project,
     file_browser_selected: Option<PathBuf>,
     file_browser_descending: bool,
@@ -3287,6 +3293,9 @@ impl State {
             web_search_settings: None,
             ai: ai_panel::Ai::default(),
             ai_settings: None,
+            ftp: ftp_panel::Ftp::default(),
+            ftp_profile: None,
+            remote_tabs: HashMap::new(),
             json_view: Default::default(),
             project: saved_project,
             file_browser_selected: None,
@@ -4362,6 +4371,7 @@ impl State {
             || self.plugin_manager.is_some()
             || self.web_search_settings.is_some()
             || self.ai_settings.is_some()
+            || self.ftp_profile.is_some()
     }
 
     /// La struttura è a video: scheda laterale, o anteprima di un `.tex`
@@ -7047,9 +7057,9 @@ fn window_title(state: &State) -> String {
         .and_then(|id| snapshot.tabs.iter().find(|tab| tab.id == id));
     match active {
         Some(tab) => {
-            let name = match &tab.title {
-                TabTitle::Untitled => "Untitled".to_string(),
-                TabTitle::Name(name) => name.clone(),
+            let name = match state.remote_tabs.get(&tab.id) {
+                Some(remote) => remote.profile.uri(&remote.path),
+                None => tab_title(state, tab.id),
             };
             let star = if tab.modified { " *" } else { "" };
             format!("{name}{star} — OxiPad")
@@ -8924,6 +8934,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_opt!(plugin_manager);
                     close_opt!(web_search_settings);
                     close_opt!(ai_settings);
+                    close_opt!(ftp_profile);
                     close_opt!(lorem);
                     close_opt!(text_converter);
                     close_opt!(column_stats);
@@ -10494,6 +10505,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::PluginManager(edit) => return plugin_manager::update(state, edit),
         Msg::WebSearch(edit) => return web_search::update(state, edit),
         Msg::Ai(edit) => return ai_panel::update(state, edit),
+        Msg::Ftp(edit) => return ftp_panel::update(state, edit),
         Msg::Compare(edit) => return compare_view::update(state, edit),
         // Ciò che è stato copiato in altre applicazioni mentre si era via.
         Msg::WindowFocused => return iced::clipboard::read().map(Msg::ClipboardSeed),
@@ -15350,6 +15362,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.regex_tester.is_some() {
         root = root.push(regex_tester_overlay(state));
     }
+    if state.ftp_profile.is_some() {
+        root = root.push(ftp_panel::profile_overlay(state));
+    }
     if state.ai_settings.is_some() {
         root = root.push(ai_panel::settings_overlay(state));
     }
@@ -15539,6 +15554,15 @@ fn open_dock(state: &mut State, dock: usize) -> Task<Msg> {
             *width = (*width).max(wanted);
             hex_view::load_current(state);
         }
+        11 => {
+            let wanted = ftp_panel::DOCK_WIDTH.min((state.window_size.0 * 0.4) as u16);
+            let width = if state.panels.dock_on_right(11) {
+                &mut state.panels.docks_right_width
+            } else {
+                &mut state.panels.left_width
+            };
+            *width = (*width).max(wanted);
+        }
         10 => {
             let wanted = ai_panel::DOCK_WIDTH.min((state.window_size.0 * 0.4) as u16);
             let width = if state.panels.dock_on_right(10) {
@@ -15614,6 +15638,7 @@ fn dock_column(state: &State, right: bool, width: Length) -> Element<'_, Msg> {
             8 => hex_view::view(state),
             9 => web_search::view(state),
             10 => ai_panel::view(state),
+            11 => ftp_panel::view(state),
             6 => git_panel::view(state),
             _ => file_browser::view(state),
         };
@@ -17944,15 +17969,29 @@ fn doc_tab(
     }
 }
 
+/// Titolo della linguetta: il nome del file remoto per le schede FTP.
+fn tab_title(state: &State, tab: TabId) -> String {
+    if let Some(remote) = state.remote_tabs.get(&tab) {
+        return remote.name();
+    }
+    let snapshot = state.model.snapshot();
+    match snapshot
+        .tabs
+        .iter()
+        .find(|entry| entry.id == tab)
+        .map(|entry| &entry.title)
+    {
+        Some(TabTitle::Name(name)) => name.clone(),
+        _ => "Untitled".to_string(),
+    }
+}
+
 fn tabs_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let snapshot = state.model.snapshot();
     let mut tabs = row![].spacing(1).height(Length::Fixed(34.0));
     for tab in snapshot.tabs.iter() {
-        let title = match &tab.title {
-            TabTitle::Untitled => "Untitled".to_string(),
-            TabTitle::Name(name) => name.clone(),
-        };
+        let title = tab_title(state, tab.id);
         let active = snapshot.active == Some(tab.id);
         let label = if tab.modified {
             format!("* {title}")
@@ -17992,10 +18031,7 @@ fn panel_tabs_view(state: &State, panel: usize) -> Element<'_, Msg> {
         if state.panel_of.get(&tab.id).copied().unwrap_or(0) != panel {
             continue;
         }
-        let title = match &tab.title {
-            TabTitle::Untitled => "Untitled".to_string(),
-            TabTitle::Name(name) => name.clone(),
-        };
+        let title = tab_title(state, tab.id);
         let active = state.split_panel_tab(panel) == Some(tab.id);
         let label = if tab.modified {
             format!("* {title}")
@@ -19767,6 +19803,11 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.status = "Elenco dei file recenti svuotato".to_string();
         }
         Action::Save => {
+            if let Some(tab) = state.active()
+                && state.remote_tabs.contains_key(&tab)
+            {
+                return ftp_panel::upload(state, tab);
+            }
             if active_path(state).is_none() {
                 return save_as_task(state);
             }
@@ -20096,6 +20137,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::CompareMerge => return compare_view::open(state, None),
         Action::AiAssistant => return ai_panel::toggle(state),
+        Action::FtpBrowser => return ftp_panel::toggle(state),
         Action::WebSearchSettings => {
             return web_search::update(state, web_search::Edit::SettingsOpen);
         }

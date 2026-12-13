@@ -101,6 +101,7 @@ pub const SECTIONS: &[&str] = &[
     "project",
     "git",
     "websearch",
+    "ftp",
 ];
 
 /// Chiavi note dello schema 1 (da `_DEFAULTS` di `config/settings.py`).
@@ -267,6 +268,10 @@ pub const KEYS: &[KeySpec] = &[
     s("ai/deepseek_key", ""),
     s("ai/ollama_key", ""),
     s("ai/llamacpp_key", ""),
+    // Navigatore FTP/SFTP/SMB: profili (JSON, senza password) e password
+    // ricordate (JSON, solo nel file segreti).
+    s("ftp/profiles", "[]"),
+    s("ftp/passwords", ""),
     s("ai/model", ""),
     // plugin
     s("plugin/database_path", ""),

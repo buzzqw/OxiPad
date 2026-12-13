@@ -37,6 +37,7 @@ oxi-session = { path = "../oxi-session" }
 oxi-config = { path = "../oxi-config" }
 oxi-crypto = { path = "../oxi-crypto" }
 oxi-http = { path = "../oxi-http" }
+oxi-remote = { path = "../oxi-remote" }
 base64 = "0.22"
 oxi-build = { path = "../oxi-build" }
 oxi-latex = { path = "../oxi-latex" }
