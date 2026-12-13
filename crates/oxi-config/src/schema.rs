@@ -281,6 +281,10 @@ pub const KEYS: &[KeySpec] = &[
     s("db/connections", "[]"),
     s("db/passwords", ""),
     s("db/query_history", "[]"),
+    // REST Client: raccolta, cronologia, ambienti e bozza (JSON senza
+    // segreti: quelli stanno nel segreto `rest/secrets`).
+    s("rest/data", ""),
+    s("rest/secrets", ""),
     s("ai/model", ""),
     // plugin
     s("plugin/database_path", ""),

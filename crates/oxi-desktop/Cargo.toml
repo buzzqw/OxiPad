@@ -39,6 +39,7 @@ oxi-crypto = { path = "../oxi-crypto" }
 oxi-http = { path = "../oxi-http" }
 oxi-remote = { path = "../oxi-remote" }
 oxi-db = { path = "../oxi-db" }
+oxi-rest = { path = "../oxi-rest" }
 resvg = "0.45"
 base64 = "0.22"
 oxi-build = { path = "../oxi-build" }

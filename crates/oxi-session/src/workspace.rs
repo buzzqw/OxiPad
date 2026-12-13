@@ -267,7 +267,7 @@ impl Workspace {
         if !self.tabs.is_empty() && self.active >= self.tabs.len() {
             return Err(SessionError::Invalid("active tab out of range"));
         }
-        if usize::from(self.panels.docks_open) >= 1 << DOCKS || self.panels.bottom_tab > 4 {
+        if usize::from(self.panels.docks_open) >= 1 << DOCKS || self.panels.bottom_tab > 5 {
             return Err(SessionError::Invalid("panel tab out of range"));
         }
         for tab in &self.tabs {

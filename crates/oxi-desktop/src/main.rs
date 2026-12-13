@@ -92,6 +92,7 @@ mod plugin_manager;
 mod print;
 mod profiles_panel;
 mod project;
+mod rest_panel;
 mod settings;
 mod sheet_tab;
 mod single_instance;
@@ -1073,6 +1074,7 @@ enum Msg {
     Ftp(ftp_panel::Edit),
     Db(TabId, db_tab::Edit),
     DbConn(db_tab::ConnEdit),
+    Rest(rest_panel::Edit),
     Sheet(TabId, sheet_tab::Edit),
     SheetPicked(Option<PathBuf>),
     CsvOpen(u8),
@@ -2188,6 +2190,7 @@ struct State {
     ftp_profile: Option<ftp_panel::ProfileUi>,
     db_tabs: HashMap<TabId, db_tab::DbTab>,
     db_dialog: Option<db_tab::Dialog>,
+    rest: rest_panel::Rest,
     /// Schede aperte dal Navigatore FTP: Ctrl+S le ricarica sul server.
     remote_tabs: HashMap<TabId, ftp_panel::RemoteFile>,
     /// Schede aperte come foglio di calcolo (P-15).
@@ -3317,6 +3320,7 @@ impl State {
             ftp_profile: None,
             db_tabs: HashMap::new(),
             db_dialog: None,
+            rest: rest_panel::Rest::default(),
             remote_tabs: HashMap::new(),
             sheet_tabs: HashMap::new(),
             sheet_requests: HashSet::new(),
@@ -4400,6 +4404,7 @@ impl State {
             || self.ai_settings.is_some()
             || self.ftp_profile.is_some()
             || self.db_dialog.is_some()
+            || self.rest.dialog.is_some()
             || self.csv_ask.is_some()
     }
 
@@ -9005,6 +9010,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_opt!(ai_settings);
                     close_opt!(ftp_profile);
                     close_opt!(db_dialog);
+                    if state.rest.dialog.is_some() {
+                        let _ = rest_panel::update(state, rest_panel::Edit::Close);
+                        closed = true;
+                    }
                     close_opt!(csv_ask);
                     close_opt!(lorem);
                     close_opt!(text_converter);
@@ -10402,13 +10411,20 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 resize_terminal_pty(state);
                 return update(state, Msg::TerminalFocus);
             }
-            state.panels.bottom_tab = if index == 2 { 0 } else { index.min(4) };
+            state.panels.bottom_tab = if index == 2 {
+                0
+            } else {
+                index.min(rest_panel::TAB)
+            };
             state.panels.bottom_open = true;
             resize_terminal_pty(state);
             state.terminal_focused = false;
             state.set_editor_keyboard(true);
             if state.panels.bottom_tab == 4 {
                 state.refresh_spreadsheet();
+            }
+            if state.panels.bottom_tab == rest_panel::TAB {
+                return update(state, Msg::Rest(rest_panel::Edit::Open));
             }
         }
         Msg::FileBrowserUp => {
@@ -10579,6 +10595,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Ftp(edit) => return ftp_panel::update(state, edit),
         Msg::Db(tab, edit) => return db_tab::update(state, tab, edit),
         Msg::DbConn(edit) => return db_tab::dialog_update(state, edit),
+        Msg::Rest(edit) => return rest_panel::update(state, edit),
         Msg::Sheet(tab, edit) => return sheet_tab::update(state, tab, edit),
         Msg::CsvOpen(choice) => return sheet_tab::csv_answer(state, choice),
         Msg::CsvRemember(on) => {
@@ -12497,6 +12514,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::StartResizeSplit => state.resizing = Some(ResizeKind::Split),
         Msg::PointerRelease => {
             state.tab_reorder = None;
+            rest_panel::pointer_release(state);
             if let Some(dialog) = &mut state.toolbar_dialog {
                 dialog.dragging = false;
             }
@@ -15453,6 +15471,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.ftp_profile.is_some() {
         root = root.push(ftp_panel::profile_overlay(state));
     }
+    if state.rest.dialog.is_some() {
+        root = root.push(rest_panel::dialog_overlay(state));
+    }
     if state.db_dialog.is_some() {
         root = root.push(db_tab::dialog_overlay(state));
     }
@@ -17135,6 +17156,21 @@ fn bottom_panel(state: &State) -> Element<'_, Msg> {
         panel_tab("Build", state.panels.bottom_tab <= 1, Msg::BottomTab(0), c),
         panel_tab("Clip", state.panels.bottom_tab == 3, Msg::BottomTab(3), c),
         panel_tab("Data", state.panels.bottom_tab == 4, Msg::BottomTab(4), c),
+    ]
+    .spacing(1);
+    // La scheda REST compare quando il REST Client è stato aperto.
+    let header = if state.rest.loaded || state.panels.bottom_tab == rest_panel::TAB {
+        header.push(panel_tab(
+            "REST",
+            state.panels.bottom_tab == rest_panel::TAB,
+            Msg::BottomTab(rest_panel::TAB),
+            c,
+        ))
+    } else {
+        header
+    };
+    let header = row![
+        header,
         Space::new().width(Length::Fill),
         panel_tab("×", false, Msg::ToggleBottomPanel, c),
     ]
@@ -17142,6 +17178,7 @@ fn bottom_panel(state: &State) -> Element<'_, Msg> {
     let body: Element<'_, Msg> = match state.panels.bottom_tab {
         3 => clip_history::view(state),
         4 => spreadsheet_view(state),
+        rest_panel::TAB => rest_panel::view(state),
         _ => build_panel::view(state),
     };
     container(column![header, body].height(Length::Fill))
@@ -20237,6 +20274,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::CompareMerge => return compare_view::open(state, None),
         Action::AiAssistant => return ai_panel::toggle(state),
         Action::FtpBrowser => return ftp_panel::toggle(state),
+        Action::RestClient => return rest_panel::toggle(state),
         Action::DbNewConnection => return db_tab::dialog_update(state, db_tab::ConnEdit::New),
         Action::DbSavedConnections => {
             return db_tab::dialog_update(state, db_tab::ConnEdit::Saved);

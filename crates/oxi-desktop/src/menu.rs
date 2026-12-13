@@ -274,6 +274,8 @@ pub enum Action {
     AiAssistant,
     /// «Plugin › Navigatore FTP/SFTP/SMB»: dock dei file remoti.
     FtpBrowser,
+    /// «Plugin › REST Client» (Ctrl+Alt+R): scheda REST del pannello in basso.
+    RestClient,
     /// «Plugin › Confronta e unisci…» (F9).
     CompareMerge,
     /// «Plugin › Ricerca Web › Impostazioni Ricerca Web…».
@@ -3497,6 +3499,21 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
                 ));
                 continue;
             }
+            // Upstream: una voce sola che mostra/nasconde il dock.
+            "REST Client" => {
+                entries.push((
+                    plugin.name.clone(),
+                    Entry::Item {
+                        label: plugin.name.clone(),
+                        action: Action::RestClient,
+                        shortcut: "Ctrl+Alt+R".into(),
+                        check: None,
+                        enabled: true,
+                        radio: false,
+                    },
+                ));
+                continue;
+            }
             // Upstream: una voce sola (F9) che apre la finestra.
             "Confronta e unisci…" => {
                 entries.push((
@@ -3792,7 +3809,7 @@ pub fn action_for(menus: &[Menu], pressed: &Chord) -> Option<Action> {
 fn contextual_duplicate(action: &Action, shortcut: &str) -> bool {
     matches!(
         (action, shortcut),
-        (Action::ClearMarks, "Ctrl+0") | (Action::RefLabel(_), "Ctrl+Alt+R")
+        (Action::ClearMarks, "Ctrl+0") | (Action::RefLabel(_) | Action::RestClient, "Ctrl+Alt+R")
     )
 }
 
@@ -3985,6 +4002,16 @@ mod tests {
                         | ("Ctrl+0", Action::ZoomReset, Action::ClearMarks)
                         | ("Ctrl+Alt+R", Action::RefLabel(true), Action::RotateSplit)
                         | ("Ctrl+Alt+R", Action::RotateSplit, Action::RefLabel(true))
+                        | (
+                            "Ctrl+Alt+R",
+                            Action::RestClient,
+                            Action::RefLabel(true) | Action::RotateSplit
+                        )
+                        | (
+                            "Ctrl+Alt+R",
+                            Action::RefLabel(true) | Action::RotateSplit,
+                            Action::RestClient
+                        )
                 );
                 assert!(
                     upstream_duplicate || other_action == action,

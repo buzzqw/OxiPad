@@ -2046,6 +2046,14 @@ fn check(
             ensure!(state.plugin_manager.is_some(), "Gestione plugin non aperta");
             state.plugin_manager = None;
         }
+        Action::RestClient => {
+            ensure!(
+                state.panels.bottom_open && state.panels.bottom_tab == crate::rest_panel::TAB,
+                "scheda REST non aperta"
+            );
+            let _ = run_action(state, Action::RestClient);
+            ensure!(!state.panels.bottom_open, "scheda REST non chiusa");
+        }
         Action::FtpBrowser => {
             ensure!(state.panels.dock_open(11), "dock FTP non aperto");
             let _ = run_action(state, Action::FtpBrowser);
@@ -4292,6 +4300,12 @@ fn every_shortcut_reaches_its_item() {
             // Ctrl+0 su «Rimuovi tutti i mark» passa dal dispatcher (marchi
             // presenti): verificato da `ctrl_zero_clears_marks_or_resets_zoom`.
             if matches!(action, Action::ClearMarks) {
+                continue;
+            }
+            // Ctrl+Alt+R è anche «REST Client» upstream (tripla, inerte in
+            // NotePadPQ): qui resta a riferimento/rotazione (DEC-4); la voce
+            // si apre dal menu.
+            if matches!(action, Action::RestClient) {
                 continue;
             }
             let context = menu::KeyContext {

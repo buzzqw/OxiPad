@@ -653,6 +653,7 @@ pub(crate) fn for_action(action: &Action) -> Option<&'static str> {
         A::CompareMerge => "git-compare",
         A::AiAssistant => "sparkles",
         A::FtpBrowser => "server",
+        A::RestClient => "send",
         A::DbNewConnection | A::DbSavedConnections | A::DbDrivers => "database",
         A::CharacterPanel => "type",
         A::Preview => "eye",

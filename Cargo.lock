@@ -4815,6 +4815,7 @@ dependencies = [
  "oxi-plugin",
  "oxi-regex",
  "oxi-remote",
+ "oxi-rest",
  "oxi-search",
  "oxi-session",
  "oxi-spreadsheet",
@@ -4984,6 +4985,17 @@ dependencies = [
  "suppaftp",
  "tokio",
  "webpki-roots 1.0.12",
+]
+
+[[package]]
+name = "oxi-rest"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "rustls",
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]
