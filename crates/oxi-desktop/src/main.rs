@@ -51,6 +51,7 @@ mod bar_dialogs;
 mod build_panel;
 mod clip_history;
 mod column_dialog;
+mod compare_view;
 mod completion;
 mod completion_data;
 mod completion_match;
@@ -84,6 +85,7 @@ mod ordered_json;
 mod outline;
 mod paths;
 mod pdf_tab;
+mod plugin_manager;
 mod print;
 mod profiles_panel;
 mod project;
@@ -96,6 +98,7 @@ mod terminal_emu;
 mod textops;
 mod themes;
 mod tools;
+mod web_search;
 use textops::LineOp;
 mod toolbars;
 mod usage;
@@ -162,7 +165,10 @@ const MD_RICH_PREVIEW_MAX_ITEMS: usize = 600;
 /// oltre, pixel/link/crop si buttano (scroll lungo un PDF da 500
 /// pagine tratteneva altrimenti ogni pagina visitata).
 const PDF_PREVIEW_KEEP_RADIUS: usize = 6;
-/// Attesa dopo l'ultimo tasto prima di ricalcolare outline/anteprima.
+/// Dimensione iniziale della finestra; lo stato parte con la stessa, così
+/// i menu restano dentro anche prima del primo evento di ridimensionamento
+/// (senza window manager non arriva mai).
+const INITIAL_WINDOW: (f32, f32) = (1200.0, 750.0);
 
 #[derive(Debug, Clone, Copy)]
 struct Chrome {
@@ -826,13 +832,6 @@ enum Msg {
     TextConverterClose,
     ColumnStatsCopy,
     ColumnStatsClose,
-    ComparePickOther,
-    ComparePrevDiff,
-    CompareNextDiff,
-    CompareCopyLeft,
-    CompareCopyRight,
-    CompareApply,
-    CompareClose,
     KeybindingFilter(String),
     KeybindingSelect(usize),
     KeybindingDraft(String),
@@ -1065,6 +1064,9 @@ enum Msg {
     JsonXml(json_xml::Edit),
     Hex(hex_view::Edit),
     Clip(clip_history::Edit),
+    PluginManager(plugin_manager::Edit),
+    WebSearch(web_search::Edit),
+    Compare(compare_view::Edit),
     WindowFocused,
     History(local_history::Edit),
     GitRefresh,
@@ -1496,219 +1498,6 @@ struct EditorContextMenu;
 /// Stato del selettore colore (traduttore upstream).
 struct ColorPickerState {
     input: String,
-}
-
-/// Tipo di cella nella vista affiancata di «Confronta file».
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CompareKind {
-    Equal,
-    Delete,
-    Insert,
-    Replace,
-}
-
-/// Riga allineata: indici nelle due liste di righe (con fine riga) e tipo.
-#[derive(Debug, Clone, Copy)]
-struct CompareRow {
-    left: Option<usize>,
-    right: Option<usize>,
-    left_kind: CompareKind,
-    right_kind: CompareKind,
-}
-
-/// Confronto affiancato con navigazione differenze e merge, come
-/// `ui/compare.py`. Le righe conservano il fine riga originale; i widget
-/// disegnano solo le prime `MAX_COMPARE_ROWS` per non costruire migliaia di
-/// widget su file enormi.
-struct CompareState {
-    left_name: String,
-    right_path: PathBuf,
-    right_name: String,
-    left_lines: Vec<String>,
-    right_lines: Vec<String>,
-    rows: Vec<CompareRow>,
-    /// Opcode non `equal` per merge e navigazione.
-    ops: Vec<similar::DiffOp>,
-    /// Riga iniziale di ogni differenza (per lo scroll).
-    diff_rows: Vec<usize>,
-    diff_idx: usize,
-}
-
-const COMPARE_VIEW_ID: &str = "oxipad-compare-view";
-const MAX_COMPARE_ROWS: usize = 2000;
-
-fn split_keep_ends(text: &str) -> Vec<String> {
-    text.split_inclusive('\n').map(str::to_string).collect()
-}
-
-fn display_line(line: &str) -> &str {
-    line.trim_end_matches(['\n', '\r'])
-}
-
-impl CompareState {
-    fn new(left_name: String, left_text: &str, path: &Path) -> Result<Self, String> {
-        let right_text = fs::read_to_string(path).map_err(|error| error.to_string())?;
-        let mut state = Self {
-            left_name,
-            right_path: path.to_path_buf(),
-            right_name: path.file_name().map_or_else(
-                || path.display().to_string(),
-                |name| name.to_string_lossy().into_owned(),
-            ),
-            left_lines: split_keep_ends(left_text),
-            right_lines: split_keep_ends(&right_text),
-            rows: Vec::new(),
-            ops: Vec::new(),
-            diff_rows: Vec::new(),
-            diff_idx: 0,
-        };
-        state.rebuild();
-        Ok(state)
-    }
-
-    fn rebuild(&mut self) {
-        let left = self.left_lines.concat();
-        let right = self.right_lines.concat();
-        let diff = similar::TextDiff::from_lines(&left, &right);
-        let mut rows = Vec::new();
-        let mut ops = Vec::new();
-        let mut diff_rows = Vec::new();
-        for op in diff.ops() {
-            match *op {
-                similar::DiffOp::Equal {
-                    old_index,
-                    new_index,
-                    len,
-                } => {
-                    for offset in 0..len {
-                        rows.push(CompareRow {
-                            left: Some(old_index + offset),
-                            right: Some(new_index + offset),
-                            left_kind: CompareKind::Equal,
-                            right_kind: CompareKind::Equal,
-                        });
-                    }
-                }
-                similar::DiffOp::Delete {
-                    old_index, old_len, ..
-                } => {
-                    diff_rows.push(rows.len());
-                    ops.push(*op);
-                    for offset in 0..old_len {
-                        rows.push(CompareRow {
-                            left: Some(old_index + offset),
-                            right: None,
-                            left_kind: CompareKind::Delete,
-                            right_kind: CompareKind::Equal,
-                        });
-                    }
-                }
-                similar::DiffOp::Insert {
-                    new_index, new_len, ..
-                } => {
-                    diff_rows.push(rows.len());
-                    ops.push(*op);
-                    for offset in 0..new_len {
-                        rows.push(CompareRow {
-                            left: None,
-                            right: Some(new_index + offset),
-                            left_kind: CompareKind::Equal,
-                            right_kind: CompareKind::Insert,
-                        });
-                    }
-                }
-                similar::DiffOp::Replace {
-                    old_index,
-                    old_len,
-                    new_index,
-                    new_len,
-                } => {
-                    diff_rows.push(rows.len());
-                    ops.push(*op);
-                    for offset in 0..old_len.max(new_len) {
-                        rows.push(CompareRow {
-                            left: (offset < old_len).then_some(old_index + offset),
-                            right: (offset < new_len).then_some(new_index + offset),
-                            left_kind: CompareKind::Replace,
-                            right_kind: CompareKind::Replace,
-                        });
-                    }
-                }
-            }
-        }
-        self.rows = rows;
-        self.ops = ops;
-        self.diff_rows = diff_rows;
-        self.diff_idx = self.diff_idx.min(self.ops.len().saturating_sub(1));
-    }
-
-    fn current_op(&self) -> Option<similar::DiffOp> {
-        self.ops.get(self.diff_idx).copied()
-    }
-
-    fn merge_to_right(&mut self) {
-        let Some(op) = self.current_op() else {
-            return;
-        };
-        let (old_index, old_len, new_index, new_len) = match op {
-            similar::DiffOp::Delete {
-                old_index,
-                old_len,
-                new_index,
-                ..
-            } => (old_index, old_len, new_index, 0),
-            similar::DiffOp::Insert {
-                old_index,
-                new_index,
-                new_len,
-            } => (old_index, 0, new_index, new_len),
-            similar::DiffOp::Replace {
-                old_index,
-                old_len,
-                new_index,
-                new_len,
-            } => (old_index, old_len, new_index, new_len),
-            similar::DiffOp::Equal { .. } => return,
-        };
-        let replacement: Vec<String> = self.left_lines[old_index..old_index + old_len].to_vec();
-        self.right_lines
-            .splice(new_index..new_index + new_len, replacement);
-        self.rebuild();
-    }
-
-    fn merge_to_left(&mut self) {
-        let Some(op) = self.current_op() else {
-            return;
-        };
-        let (old_index, old_len, new_index, new_len) = match op {
-            similar::DiffOp::Delete {
-                old_index,
-                old_len,
-                new_index,
-                ..
-            } => (old_index, old_len, new_index, 0),
-            similar::DiffOp::Insert {
-                old_index,
-                new_index,
-                new_len,
-            } => (old_index, 0, new_index, new_len),
-            similar::DiffOp::Replace {
-                old_index,
-                old_len,
-                new_index,
-                new_len,
-            } => (old_index, old_len, new_index, new_len),
-            similar::DiffOp::Equal { .. } => return,
-        };
-        let replacement: Vec<String> = self.right_lines[new_index..new_index + new_len].to_vec();
-        self.left_lines
-            .splice(old_index..old_index + old_len, replacement);
-        self.rebuild();
-    }
-
-    fn apply(&self) -> Result<(), String> {
-        fs::write(&self.right_path, self.right_lines.concat()).map_err(|error| error.to_string())
-    }
 }
 
 /// Riga dell'editor scorciatoie: percorso stabile (non tradotto), azione,
@@ -2379,6 +2168,9 @@ struct State {
     json_view: json_xml::View,
     hex_view: hex_view::HexView,
     clip: clip_history::ClipState,
+    plugin_manager: Option<plugin_manager::PluginManagerUi>,
+    web_search: web_search::WebSearch,
+    web_search_settings: Option<web_search::SettingsUi>,
     project: project::Project,
     file_browser_selected: Option<PathBuf>,
     file_browser_descending: bool,
@@ -2582,7 +2374,7 @@ struct State {
     lorem: Option<LoremState>,
     text_converter: Option<TextConverterState>,
     column_stats: Option<ColumnStatsState>,
-    compare: Option<CompareState>,
+    compare: Option<compare_view::CompareUi>,
     keybinding: Option<KeybindingState>,
     regex_tester: Option<RegexTesterState>,
     /// Editor temi: campi UI del tema in modifica (vedi
@@ -3487,6 +3279,9 @@ impl State {
             json_xml: None,
             hex_view: hex_view::HexView::default(),
             clip: clip_history::ClipState::default(),
+            plugin_manager: None,
+            web_search: web_search::WebSearch::default(),
+            web_search_settings: None,
             json_view: Default::default(),
             project: saved_project,
             file_browser_selected: None,
@@ -3660,7 +3455,7 @@ impl State {
             plugin_password: String::new(),
             editor_keyboard: true,
             resizing: None,
-            window_size: (1200.0, 800.0),
+            window_size: INITIAL_WINDOW,
             pending_window_close: None,
             pending_quit: false,
             panel_refresh_generation: 0,
@@ -4559,6 +4354,8 @@ impl State {
             || self.pending_spreadsheet_save.is_some()
             || self.pending_window_close.is_some()
             || self.confirm_close.is_some()
+            || self.plugin_manager.is_some()
+            || self.web_search_settings.is_some()
     }
 
     /// La struttura è a video: scheda laterale, o anteprima di un `.tex`
@@ -6286,9 +6083,11 @@ impl State {
                 recent.push(path);
             }
         }
+        let disabled_plugins = self.settings.disabled_plugins();
         let mut plugins: Vec<menu::PluginMenu> = self
             .plugins
             .plugins()
+            .filter(|plugin| !disabled_plugins.contains(&plugin.manifest().id))
             .map(|plugin| {
                 let manifest = plugin.manifest();
                 menu::PluginMenu {
@@ -6301,17 +6100,20 @@ impl State {
                 }
             })
             .collect();
-        plugins.extend(self.external_plugins.iter().map(|plugin| {
-            menu::PluginMenu {
-                name: format!("{} (WASM)", plugin.manifest.name),
-                commands: plugin
-                    .manifest
-                    .commands
-                    .iter()
-                    .map(|c| (plugin.manifest.id.clone(), c.id.clone(), c.title.clone()))
-                    .collect(),
-            }
-        }));
+        plugins.extend(
+            self.external_plugins
+                .iter()
+                .filter(|plugin| !disabled_plugins.contains(&plugin.manifest.id))
+                .map(|plugin| menu::PluginMenu {
+                    name: format!("{} (WASM)", plugin.manifest.name),
+                    commands: plugin
+                        .manifest
+                        .commands
+                        .iter()
+                        .map(|c| (plugin.manifest.id.clone(), c.id.clone(), c.title.clone()))
+                        .collect(),
+                }),
+        );
         let (eol, bom) = editor.map_or(("LF", false), |editor| {
             let text = editor.text();
             let eol = if text.contains("\r\n") {
@@ -6431,6 +6233,7 @@ impl State {
             shortcut_overrides: self.settings.shortcut_overrides(),
             tabs,
             plugins,
+            disabled_plugins,
             left_on_right: self.settings.left_panel_on_right(),
             preview_position: menu::PreviewPosition::from_key(&self.settings.preview_position()),
         }
@@ -7166,7 +6969,7 @@ fn main() -> iced::Result {
         // `exit_on_close_request(false)`: la X deve arrivare alla subscription
         // come CloseRequested, altrimenti la sessione non viene salvata.
         .window(iced::window::Settings {
-            size: Size::new(1200.0, 750.0),
+            size: Size::new(INITIAL_WINDOW.0, INITIAL_WINDOW.1),
             min_size: Some(Size::new(900.0, 480.0)),
             exit_on_close_request: false,
             ..Default::default()
@@ -7208,7 +7011,10 @@ fn main() -> iced::Result {
                 }),
                 iced::window::resize_events().map(|(_id, size)| Msg::WindowResized(size)),
                 iced::time::every(tick).map(|_| Msg::Tick),
-                if state.panels.bottom_open && state.panels.bottom_tab == 3 {
+                if state.panels.bottom_open
+                    && state.panels.bottom_tab == 3
+                    && plugin_manager::is_enabled(state, plugin_manager::CLIPBOARD_ID)
+                {
                     iced::time::every(clip_history::POLL)
                         .map(|_| Msg::Clip(clip_history::Edit::Poll))
                 } else {
@@ -8877,6 +8683,13 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 {
                     return task;
                 }
+                if state.compare.is_some()
+                    && state.open_top.is_none()
+                    && state.popup.is_none()
+                    && let Some(task) = compare_view::key(state, &key, modifiers)
+                {
+                    return task;
+                }
                 if !state.terminal_focused
                     && state.open_top.is_none()
                     && state.popup.is_none()
@@ -9101,6 +8914,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_opt!(color_picker);
                     close_opt!(regex_tester);
                     close_opt!(number_converter);
+                    close_opt!(plugin_manager);
+                    close_opt!(web_search_settings);
                     close_opt!(lorem);
                     close_opt!(text_converter);
                     close_opt!(column_stats);
@@ -9341,7 +9156,13 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.status = "Confronto annullato".to_string();
                 return Task::none();
             };
-            compare_with_file(state, &path);
+            return match compare_view::file_source(&path) {
+                Ok(source) => compare_view::open(state, Some(source)),
+                Err(error) => {
+                    state.status = error;
+                    Task::none()
+                }
+            };
         }
         Msg::MacroPicked(path) => {
             match path {
@@ -9395,6 +9216,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::RunPlugin(plugin, command) => {
+            if !plugin_manager::is_enabled(state, &plugin) {
+                state.status =
+                    format!("Plugin disabilitato: {plugin} (Plugin › Gestione plugin...)");
+                return Task::none();
+            }
             return run_plugin_message(state, plugin, command, None);
         }
         Msg::ToolbarEdit(edit) => customize_toolbar::update(state, edit),
@@ -9881,60 +9707,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::ColumnStatsClose => {
             state.column_stats = None;
-            state.set_editor_keyboard(true);
-        }
-        Msg::ComparePickOther => {
-            state.status = "Scegli il file B da confrontare...".to_string();
-            return Task::perform(open_dialog(), |paths| {
-                Msg::ComparePicked(paths.into_iter().next())
-            });
-        }
-        Msg::ComparePrevDiff => {
-            if let Some(compare) = state.compare.as_mut()
-                && compare.diff_idx > 0
-            {
-                compare.diff_idx -= 1;
-            }
-            return compare_scroll_task(state);
-        }
-        Msg::CompareNextDiff => {
-            if let Some(compare) = state.compare.as_mut()
-                && compare.diff_idx + 1 < compare.diff_rows.len()
-            {
-                compare.diff_idx += 1;
-            }
-            return compare_scroll_task(state);
-        }
-        Msg::CompareCopyLeft => {
-            if let Some(compare) = state.compare.as_mut() {
-                compare.merge_to_left();
-            }
-            return compare_scroll_task(state);
-        }
-        Msg::CompareCopyRight => {
-            if let Some(compare) = state.compare.as_mut() {
-                compare.merge_to_right();
-            }
-            return compare_scroll_task(state);
-        }
-        Msg::CompareApply => {
-            if let Some(compare) = &state.compare {
-                match compare.apply() {
-                    Ok(()) => {
-                        state.status =
-                            format!("Confronto: salvato {}", compare.right_path.display());
-                    }
-                    Err(error) => {
-                        state.status = format!("Confronto non salvato: {error}");
-                        return Task::none();
-                    }
-                }
-            }
-            state.compare = None;
-            state.set_editor_keyboard(true);
-        }
-        Msg::CompareClose => {
-            state.compare = None;
             state.set_editor_keyboard(true);
         }
         Msg::KeybindingFilter(filter) => {
@@ -10712,6 +10484,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::JsonXml(edit) => return json_xml::update(state, edit),
         Msg::Hex(edit) => return hex_view::update(state, edit),
         Msg::Clip(edit) => return clip_history::update(state, edit),
+        Msg::PluginManager(edit) => return plugin_manager::update(state, edit),
+        Msg::WebSearch(edit) => return web_search::update(state, edit),
+        Msg::Compare(edit) => return compare_view::update(state, edit),
         // Ciò che è stato copiato in altre applicazioni mentre si era via.
         Msg::WindowFocused => return iced::clipboard::read().map(Msg::ClipboardSeed),
         Msg::History(edit) => return local_history::update(state, edit),
@@ -14740,6 +14515,7 @@ fn editor_context_info(state: &State, clicked: Option<usize>) -> context_menu::I
             .then(|| wikilink_at_cursor(editor))
             .flatten(),
         language_tool: languagetool_entries_at(&state.plugin_output, text, at),
+        engines: Some(web_search::engines(&state.settings)),
     }
 }
 
@@ -15566,6 +15342,12 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.regex_tester.is_some() {
         root = root.push(regex_tester_overlay(state));
     }
+    if state.web_search_settings.is_some() {
+        root = root.push(web_search::settings_overlay(state));
+    }
+    if state.plugin_manager.is_some() {
+        root = root.push(plugin_manager::overlay(state));
+    }
     if state.number_converter.is_some() {
         root = root.push(number_converter_overlay(state));
     }
@@ -15579,7 +15361,7 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
         root = root.push(column_stats_overlay(state));
     }
     if state.compare.is_some() {
-        root = root.push(compare_overlay(state));
+        root = root.push(compare_view::overlay(state));
     }
     if state.keybinding.is_some() {
         root = root.push(keybinding_overlay(state));
@@ -15746,6 +15528,15 @@ fn open_dock(state: &mut State, dock: usize) -> Task<Msg> {
             *width = (*width).max(wanted);
             hex_view::load_current(state);
         }
+        9 => {
+            let wanted = web_search::DOCK_WIDTH.min((state.window_size.0 * 0.4) as u16);
+            let width = if state.panels.dock_on_right(9) {
+                &mut state.panels.docks_right_width
+            } else {
+                &mut state.panels.left_width
+            };
+            *width = (*width).max(wanted);
+        }
         _ => {}
     }
     Task::none()
@@ -15801,6 +15592,7 @@ fn dock_column(state: &State, right: bool, width: Length) -> Element<'_, Msg> {
             5 => include_list::view(state),
             7 => json_xml::view(state),
             8 => hex_view::view(state),
+            9 => web_search::view(state),
             6 => git_panel::view(state),
             _ => file_browser::view(state),
         };
@@ -19744,39 +19536,6 @@ fn active_name(state: &State) -> String {
         .unwrap_or_else(|| "senza-nome.txt".to_string())
 }
 
-/// Diff unificato tra il documento attivo e un file, nel riquadro informazioni.
-fn compare_with_file(state: &mut State, path: &Path) {
-    let Some(editor) = state.active_editor() else {
-        state.status = "Nessun documento attivo".to_string();
-        return;
-    };
-    let left = editor.text().to_string();
-    let name = active_name(state);
-    match CompareState::new(name, &left, path) {
-        Ok(compare) => {
-            state.compare = Some(compare);
-            state.set_editor_keyboard(false);
-        }
-        Err(error) => state.status = format!("{}: {error}", path.display()),
-    }
-}
-
-fn compare_scroll_task(state: &State) -> Task<Msg> {
-    let Some(compare) = &state.compare else {
-        return Task::none();
-    };
-    let Some(&row) = compare.diff_rows.get(compare.diff_idx) else {
-        return Task::none();
-    };
-    operation::scroll_to(
-        COMPARE_VIEW_ID,
-        iced::widget::scrollable::AbsoluteOffset {
-            x: Some(0.0),
-            y: Some(row as f32 * 17.0),
-        },
-    )
-}
-
 async fn open_file_dialog() -> Option<PathBuf> {
     #[cfg(test)]
     return menu_audit::dialog_open().into_iter().next();
@@ -20062,7 +19821,13 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::DiffSaved => {
             if let Some(path) = active_path(state) {
-                compare_with_file(state, &path);
+                return match compare_view::file_source(&path) {
+                    Ok(source) => compare_view::open(state, Some(source)),
+                    Err(error) => {
+                        state.status = error;
+                        Task::none()
+                    }
+                };
             } else {
                 state.status = "Il documento non ha un percorso".to_string();
             }
@@ -20291,6 +20056,27 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::FormatterPreferences => return update(state, Msg::FmtOpen),
         Action::ContextHelp => return update(state, Msg::HelpOpen),
         Action::PdfViewerOpen => return update(state, Msg::PdfViewerOpen),
+        Action::PluginManager => {
+            return plugin_manager::update(state, plugin_manager::Edit::Open);
+        }
+        Action::WebSearch => {
+            if state.panels.dock_open(web_search::DOCK) {
+                state.panels.set_dock(web_search::DOCK, false);
+                return Task::none();
+            }
+            let query = web_search::query_at_cursor(state);
+            if query.is_empty() {
+                return Task::batch([
+                    open_dock(state, web_search::DOCK),
+                    operation::focus(web_search::INPUT_ID),
+                ]);
+            }
+            return web_search::search_wikipedia(state, &query);
+        }
+        Action::CompareMerge => return compare_view::open(state, None),
+        Action::WebSearchSettings => {
+            return web_search::update(state, web_search::Edit::SettingsOpen);
+        }
         Action::LtToggle => {
             return update(state, Msg::SettingToggle(SettingKind::LanguageToolEnabled));
         }
@@ -24482,152 +24268,6 @@ fn keybinding_overlay(state: &State) -> Element<'_, Msg> {
             .center_y(Length::Fill),
     )
     .on_press(Msg::KeybindingCancel)
-    .into()
-}
-
-/// Overlay «Confronta file» affiancato con colori, navigazione e merge.
-fn compare_overlay(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
-    let dark = state.settings.is_dark();
-    let Some(compare) = &state.compare else {
-        return Space::new().into();
-    };
-    let (del, ins, chg, empty) = if dark {
-        (
-            Color::from_rgb8(0x5c, 0x23, 0x23),
-            Color::from_rgb8(0x1f, 0x4a, 0x1f),
-            Color::from_rgb8(0x5c, 0x4a, 0x00),
-            Color::from_rgb8(0x2a, 0x2d, 0x32),
-        )
-    } else {
-        (
-            Color::from_rgb8(0xff, 0xd7, 0xd5),
-            Color::from_rgb8(0xc8, 0xf7, 0xc5),
-            Color::from_rgb8(0xff, 0xf3, 0xb0),
-            Color::from_rgb8(0xf0, 0xf0, 0xf0),
-        )
-    };
-    let cell = |line: Option<&String>, kind: CompareKind| -> Element<'_, Msg> {
-        let (value, background) = match line {
-            None => (String::new(), Some(empty)),
-            Some(line) => (
-                display_line(line).to_string(),
-                match kind {
-                    CompareKind::Equal => None,
-                    CompareKind::Delete => Some(del),
-                    CompareKind::Insert => Some(ins),
-                    CompareKind::Replace => Some(chg),
-                },
-            ),
-        };
-        container(text(value).size(11).font(Font::MONOSPACE).color(c.text))
-            .padding(Padding::from([1.0, 4.0]))
-            .width(Length::Fill)
-            .height(Length::Fixed(16.0))
-            .clip(true)
-            .style(move |_| container::Style {
-                background: background.map(Background::Color),
-                ..Default::default()
-            })
-            .into()
-    };
-    let shown = compare.rows.len().min(MAX_COMPARE_ROWS);
-    let mut body = column![].spacing(0);
-    for row in compare.rows.iter().take(shown) {
-        body = body.push(
-            row![
-                cell(
-                    row.left.and_then(|index| compare.left_lines.get(index)),
-                    row.left_kind
-                ),
-                cell(
-                    row.right.and_then(|index| compare.right_lines.get(index)),
-                    row.right_kind
-                ),
-            ]
-            .spacing(1),
-        );
-    }
-    if compare.rows.len() > shown {
-        body = body.push(
-            text(format!(
-                "… {} righe non mostrate (limite {MAX_COMPARE_ROWS})",
-                compare.rows.len() - shown
-            ))
-            .size(11)
-            .color(c.text_dim),
-        );
-    }
-    let current = if compare.ops.is_empty() {
-        "nessuna differenza".to_string()
-    } else {
-        format!(
-            "differenza {} di {}",
-            (compare.diff_idx + 1).min(compare.ops.len()),
-            compare.ops.len()
-        )
-    };
-    let panel = container(
-        column![
-            row![
-                text("Confronta file").size(20).color(c.text),
-                Space::new().width(Length::Fill),
-                settings_button(c, "Chiudi", Msg::CompareClose),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-            settings_divider(c),
-            row![
-                text(format!("A (documento): {}", compare.left_name))
-                    .size(12)
-                    .color(c.text)
-                    .width(Length::Fill),
-                text(format!("B: {}", compare.right_name))
-                    .size(12)
-                    .color(c.text)
-                    .width(Length::Fill),
-                dynamic_button(c, "Scegli file B…", Msg::ComparePickOther),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-            row![
-                settings_button(c, "▲ Prec.", Msg::ComparePrevDiff),
-                settings_button(c, "▼ Succ.", Msg::CompareNextDiff),
-                text(current).size(12).color(c.text_dim),
-                Space::new().width(Length::Fill),
-                settings_button(c, "◀ Copia a sinistra", Msg::CompareCopyLeft),
-                settings_button(c, "Copia a destra ▶", Msg::CompareCopyRight),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-            scrollable(body)
-                .id(COMPARE_VIEW_ID)
-                .height(Length::Fixed(470.0))
-                .width(Length::Fill),
-            row![
-                text(format!("{} differenze", compare.ops.len()))
-                    .size(11)
-                    .color(c.text_dim),
-                Space::new().width(Length::Fill),
-                settings_button(c, "Applica a B", Msg::CompareApply),
-                settings_button(c, "Chiudi", Msg::CompareClose),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-        ]
-        .spacing(10),
-    )
-    .width(Length::Fixed(1080.0))
-    .padding(Padding::from(16))
-    .style(move |_| overlay_style(c, dark));
-    mouse_area(
-        container(mouse_area(panel).on_press(Msg::PanelPress))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill),
-    )
-    .on_press(Msg::CompareClose)
     .into()
 }
 
@@ -28893,37 +28533,6 @@ mod tests {
         assert!(parts[part].0 <= 25_000 && parts.get(part + 1).is_none_or(|next| next.0 > 25_000));
         let items = markdown_part_items(&text, &parts, part);
         assert!(!items.is_empty() && items.len() <= MD_PART_HARD_LINES as usize);
-    }
-
-    #[test]
-    fn compare_aligns_rows_and_merges_both_ways() {
-        let stamp = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_nanos());
-        let path =
-            std::env::temp_dir().join(format!("oxipad-compare-{}-{stamp}.txt", std::process::id()));
-        fs::write(&path, "a\nx\nc\nd\n").unwrap();
-        let mut compare = CompareState::new("doc".to_string(), "a\nb\nc\n", &path).unwrap();
-        assert!(!compare.ops.is_empty());
-        assert_eq!(compare.rows[0].left, Some(0));
-        assert_eq!(compare.rows[0].right, Some(0));
-        // Il blocco sostituito e l'inserimento sono evidenziati.
-        assert!(compare.rows.iter().any(|row| {
-            row.left_kind == CompareKind::Replace || row.right_kind == CompareKind::Insert
-        }));
-        // Merge ripetuto A→B: alla fine B coincide con A.
-        let mut guard = 0;
-        while !compare.ops.is_empty() && guard < 20 {
-            compare.merge_to_right();
-            guard += 1;
-        }
-        assert!(compare.ops.is_empty(), "merge non convergente");
-        assert_eq!(compare.right_lines.concat(), "a\nb\nc\n");
-        // B→A sul primo blocco riscrive A con il contenuto di B.
-        let mut compare = CompareState::new("doc".to_string(), "a\nb\n", &path).unwrap();
-        compare.merge_to_left();
-        assert!(!compare.left_lines.is_empty());
-        let _ = fs::remove_file(&path);
     }
 
     #[test]

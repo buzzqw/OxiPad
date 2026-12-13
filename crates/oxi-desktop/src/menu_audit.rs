@@ -1625,11 +1625,15 @@ fn check(
         Action::ToolsCompareFiles => {
             let compare = state.compare.as_ref().ok_or("nessun confronto")?;
             ensure!(!compare.rows.is_empty(), "vista confronto vuota");
-            ensure!(compare.right_name.contains("extra"), "file B errato");
-            let _ = update(state, Msg::CompareNextDiff);
-            let _ = update(state, Msg::CompareCopyRight);
-            let _ = update(state, Msg::CompareCopyLeft);
-            let _ = update(state, Msg::CompareClose);
+            ensure!(
+                compare.sources[compare.b].name.contains("extra"),
+                "file B errato"
+            );
+            use crate::compare_view::Edit as C;
+            let _ = update(state, Msg::Compare(C::Next));
+            let _ = update(state, Msg::Compare(C::CopyToB));
+            let _ = update(state, Msg::Compare(C::CopyToA));
+            let _ = update(state, Msg::Compare(C::Close));
             ensure!(state.compare.is_none(), "confronto non chiuso");
         }
         Action::ToolsSessionManager => {
@@ -1671,13 +1675,10 @@ fn check(
             let compare = state.compare.as_ref().ok_or("nessun confronto")?;
             ensure!(!compare.rows.is_empty(), "vista confronto vuota");
             ensure!(
-                compare
-                    .left_lines
-                    .iter()
-                    .any(|line| line.contains("modifica")),
+                compare.lines_a.iter().any(|line| line.contains("modifica")),
                 "testo modificato assente dal confronto"
             );
-            let _ = update(state, Msg::CompareClose);
+            let _ = update(state, Msg::Compare(crate::compare_view::Edit::Close));
             ensure!(state.compare.is_none(), "confronto non chiuso");
         }
         Action::GeneratePdf => {
@@ -2019,6 +2020,29 @@ fn check(
         Action::ContextHelp => {
             ensure!(state.help.is_some(), "aiuto contestuale non aperto");
             state.help = None;
+        }
+        Action::PluginManager => {
+            ensure!(state.plugin_manager.is_some(), "Gestione plugin non aperta");
+            state.plugin_manager = None;
+        }
+        Action::CompareMerge => {
+            let compare = state
+                .compare
+                .as_ref()
+                .ok_or("Confronta e unisci non aperto")?;
+            ensure!(!compare.sources.is_empty(), "nessuna sorgente");
+            let _ = update(state, Msg::Compare(crate::compare_view::Edit::Close));
+        }
+        Action::WebSearch => {
+            ensure!(state.panels.dock_open(9), "dock Ricerca Web non aperto");
+            state.panels.set_dock(9, false);
+        }
+        Action::WebSearchSettings => {
+            ensure!(
+                state.web_search_settings.is_some(),
+                "Impostazioni Ricerca Web non aperte"
+            );
+            state.web_search_settings = None;
         }
         Action::PdfViewerOpen => {
             let tab = state.active();

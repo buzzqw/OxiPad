@@ -338,10 +338,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "P-01: upstream è una voce che apre il pannello",
     ),
     (
-        "plugin › confronta e unisci",
-        "P-05: upstream è una voce che apre il dock",
-    ),
-    (
         "plugin › rest client",
         "P-12: upstream è una voce che apre il dock",
     ),
@@ -352,8 +348,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ("plugin › database › nuova connessione", "P-06"),
     ("plugin › database › connessioni salvate", "P-06"),
     ("plugin › database › gestione driver", "P-06"),
-    ("plugin › ricerca web › web search", "P-16"),
-    ("plugin › ricerca web › impostazioni ricerca web", "P-16"),
     (
         "visualizza › lista degli include",
         "DEC-4: Ctrl+Shift+I resta «Aumenta indentazione»",

@@ -839,6 +839,71 @@ impl AppSettings {
         self.set("autocomplete/threshold", SettingValue::Int(value))
     }
 
+    /// Motori integrati abilitati (`websearch/enabled_engines`); assente =
+    /// tutti, come `_DEFAULT_ENABLED` di upstream.
+    pub fn websearch_enabled(&self) -> Vec<String> {
+        let all: Vec<String> = crate::web_search::BUILTIN
+            .iter()
+            .map(|(id, _, _)| id.to_string())
+            .collect();
+        match self
+            .file
+            .get_or("websearch/enabled_engines", SettingValue::StringList(all))
+        {
+            SettingValue::StringList(list) => list,
+            _ => Vec::new(),
+        }
+    }
+
+    /// Motori personalizzati `(nome, url)` (`websearch/custom_engines`,
+    /// JSON `[{"name","url"}]` come upstream).
+    pub fn websearch_custom(&self) -> Vec<(String, String)> {
+        let raw = self
+            .file
+            .get_str("websearch/custom_engines")
+            .unwrap_or_default();
+        serde_json::from_str::<Vec<serde_json::Value>>(&raw)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|item| {
+                Some((
+                    item.get("name")?.as_str()?.to_string(),
+                    item.get("url")?.as_str()?.to_string(),
+                ))
+            })
+            .collect()
+    }
+
+    pub fn set_websearch(&mut self, enabled: &[String], custom: &[(String, String)]) -> bool {
+        let json = serde_json::Value::Array(
+            custom
+                .iter()
+                .map(|(name, url)| serde_json::json!({"name": name, "url": url}))
+                .collect(),
+        );
+        let a = self.set(
+            "websearch/enabled_engines",
+            SettingValue::StringList(enabled.to_vec()),
+        );
+        let b = self.set(
+            "websearch/custom_engines",
+            SettingValue::String(json.to_string()),
+        );
+        a || b
+    }
+
+    /// Id dei plugin disabilitati (`plugin/disabled`).
+    pub fn disabled_plugins(&self) -> Vec<String> {
+        match self.file.get("plugin/disabled") {
+            Some(SettingValue::StringList(list)) => list,
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn set_disabled_plugins(&mut self, ids: &[String]) -> bool {
+        self.set("plugin/disabled", SettingValue::StringList(ids.to_vec()))
+    }
+
     pub fn cwl_directories(&self) -> Vec<String> {
         match self.file.get("latex/cwl_directories") {
             Some(SettingValue::StringList(list)) => list.clone(),

@@ -84,6 +84,11 @@ pub struct Manifest {
     pub commands: Vec<PluginCommand>,
     #[serde(default)]
     pub panels: Vec<PluginPanel>,
+    /// Facoltativi, per la Gestione plugin.
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub author: String,
 }
 
 impl Manifest {
@@ -180,6 +185,8 @@ impl Manifest {
             capabilities,
             commands,
             panels: Vec::new(),
+            description: String::new(),
+            author: "OxiPad".to_string(),
         }
     }
 }

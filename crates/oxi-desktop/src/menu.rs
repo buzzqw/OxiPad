@@ -266,6 +266,14 @@ pub enum Action {
     ContextHelp,
     /// «Visualizzatore PDF › Apri PDF…».
     PdfViewerOpen,
+    /// «Plugin › Gestione plugin...».
+    PluginManager,
+    /// «Plugin › Ricerca Web › Web Search»: dock Ricerca Web.
+    WebSearch,
+    /// «Plugin › Confronta e unisci…» (F9).
+    CompareMerge,
+    /// «Plugin › Ricerca Web › Impostazioni Ricerca Web…».
+    WebSearchSettings,
     /// LanguageTool: attiva/disattiva il controllo.
     LtToggle,
     /// LanguageTool: impostazioni.
@@ -1061,6 +1069,8 @@ pub struct Context {
     /// `(id, titolo, attivo, modificato)`.
     pub tabs: Vec<(TabId, String, bool, bool)>,
     pub plugins: Vec<PluginMenu>,
+    /// Id dei plugin disabilitati nella Gestione plugin.
+    pub disabled_plugins: Vec<String>,
     /// Il pannello laterale sta a destra invece che a sinistra.
     pub left_on_right: bool,
     pub preview_position: PreviewPosition,
@@ -1957,7 +1967,7 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
     b.build()
 }
 
-pub(crate) const LEFT_TABS: [&str; 9] = [
+pub(crate) const LEFT_TABS: [&str; 10] = [
     "File",
     "Struttura",
     "Plugin",
@@ -1967,6 +1977,7 @@ pub(crate) const LEFT_TABS: [&str; 9] = [
     "Git",
     "Struttura JSON/XML",
     "Visualizzatore Hex",
+    "Ricerca Web",
 ];
 /// Scheda inferiore: `(indice, nome)`. L'indice 2 resta libero (era Anteprima,
 /// ora nel pannello a destra) per non rinumerare le schede salvate.
@@ -3400,17 +3411,21 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
         enabled: ctx.has_doc,
         radio: false,
     };
-    let mut entries: Vec<(String, Entry)> = vec![(
-        "Cronologia appunti".to_string(),
-        Entry::Item {
-            label: "Cronologia appunti".to_string(),
-            action: Action::ClipboardHistory,
-            shortcut: "Ctrl+Alt+V".into(),
-            check: None,
-            enabled: true,
-            radio: false,
-        },
-    )];
+    let mut entries: Vec<(String, Entry)> = Vec::new();
+    let enabled = |id: &str| !ctx.disabled_plugins.iter().any(|entry| entry == id);
+    if enabled("oxipad.clipboard_history") {
+        entries.push((
+            "Cronologia appunti".to_string(),
+            Entry::Item {
+                label: "Cronologia appunti".to_string(),
+                action: Action::ClipboardHistory,
+                shortcut: "Ctrl+Alt+V".into(),
+                check: None,
+                enabled: true,
+                radio: false,
+            },
+        ));
+    }
     for plugin in &ctx.plugins {
         // Prima le voci di upstream, poi i comandi in più del plugin.
         let mut items: Vec<Entry> = Vec::new();
@@ -3428,6 +3443,35 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
                 items.push(action_item("Impostazioni...", Action::LtSettings));
             }
             "Foglio di calcolo" => items.push(action_item("Apri foglio…", Action::SpreadsheetOpen)),
+            // Upstream: una voce sola (F9) che apre la finestra.
+            "Confronta e unisci…" => {
+                entries.push((
+                    plugin.name.clone(),
+                    Entry::Item {
+                        label: plugin.name.clone(),
+                        action: Action::CompareMerge,
+                        shortcut: "F9".into(),
+                        check: None,
+                        enabled: true,
+                        radio: false,
+                    },
+                ));
+                continue;
+            }
+            // Upstream: le due voci del plugin; la ricerca vera è nel dock.
+            "Ricerca Web" => {
+                entries.push((
+                    plugin.name.clone(),
+                    Entry::Sub {
+                        label: plugin.name.clone(),
+                        items: vec![
+                            action_item("Web Search", Action::WebSearch),
+                            action_item("Impostazioni Ricerca Web…", Action::WebSearchSettings),
+                        ],
+                    },
+                ));
+                continue;
+            }
             // Upstream: una voce sola che mostra/nasconde il dock.
             "Visualizzatore Hex" => {
                 entries.push((
@@ -3470,20 +3514,22 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
     }
     // Visualizzatore PDF: upstream lo fornisce come plugin; qui usa il
     // motore dell'anteprima e non richiede dipendenze Python.
-    entries.push((
-        "Visualizzatore PDF".to_string(),
-        Entry::Sub {
-            label: "Visualizzatore PDF".to_string(),
-            items: vec![Entry::Item {
-                label: "Apri PDF…".to_string(),
-                action: Action::PdfViewerOpen,
-                shortcut: "".into(),
-                check: None,
-                enabled: true,
-                radio: false,
-            }],
-        },
-    ));
+    if enabled("oxipad.pdf_viewer") {
+        entries.push((
+            "Visualizzatore PDF".to_string(),
+            Entry::Sub {
+                label: "Visualizzatore PDF".to_string(),
+                items: vec![Entry::Item {
+                    label: "Apri PDF…".to_string(),
+                    action: Action::PdfViewerOpen,
+                    shortcut: "".into(),
+                    check: None,
+                    enabled: true,
+                    radio: false,
+                }],
+            },
+        ));
+    }
     // Ordine di upstream; i plugin sconosciuti (di terzi) in coda, stabili.
     entries.sort_by_key(|(name, _)| {
         UPSTREAM_PLUGIN_ORDER
@@ -3492,7 +3538,8 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
             .unwrap_or(UPSTREAM_PLUGIN_ORDER.len())
     });
     let mut b = Builder::new();
-    b.item("Gestione plugin...", Action::LeftPanel(2), "").sep();
+    b.item("Gestione plugin...", Action::PluginManager, "")
+        .sep();
     let mut items = b.build();
     items.extend(entries.into_iter().map(|(_, entry)| entry));
     if ctx.plugins.is_empty() {
@@ -3818,6 +3865,7 @@ mod tests {
                 name: "Testo".to_string(),
                 commands: vec![("p".into(), "c".into(), "Comando".into())],
             }],
+            disabled_plugins: Vec::new(),
             left_on_right: false,
             preview_position: PreviewPosition::Right,
         }

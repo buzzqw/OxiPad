@@ -46,7 +46,7 @@ impl WorkspaceTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Panels {
     /// Dock aperti, un bit ciascuno: 0 file, 1 struttura, 2 plugin,
-    /// 3 cerca nei file, 4 progetto, 5 include, 6 git, 7 JSON/XML, 8 hex.
+    /// 3 cerca nei file, 4 progetto, 5 include, 6 git, 7 JSON/XML, 8 hex, 9 ricerca web.
     /// All'avvio nessuno, come in NotePadPQ. `u16` dal 2026-12-13 (prima
     /// `u8`): le sessioni salvate restano leggibili.
     #[serde(default)]
@@ -105,7 +105,7 @@ fn split_ratio() -> u16 {
 }
 
 /// Numero dei dock.
-pub const DOCKS: usize = 9;
+pub const DOCKS: usize = 10;
 
 impl Panels {
     #[must_use]

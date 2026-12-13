@@ -4130,6 +4130,7 @@ dependencies = [
  "oxi-editor",
  "oxi-encoding",
  "oxi-fuzzy",
+ "oxi-http",
  "oxi-latex",
  "oxi-latex-project",
  "oxi-lsp",

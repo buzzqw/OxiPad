@@ -27,6 +27,8 @@ pub(crate) struct Info {
     pub wikilink: Option<String>,
     /// Segnalazioni LanguageTool al cursore.
     pub language_tool: Vec<(usize, usize, String, Vec<String>)>,
+    /// Motori di «Cerca su…» `(nome, url)`; `None` = i sei integrati.
+    pub engines: Option<Vec<(String, String)>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -49,7 +51,8 @@ pub(crate) enum Cmd {
     Texdoc(String),
     Ctan(String),
     Search {
-        engine: &'static str,
+        name: String,
+        url: String,
         query: String,
     },
     Ai(AiAsk),
@@ -338,19 +341,28 @@ pub(crate) fn items(info: &Info) -> Vec<Entry> {
             shown = shown.chars().take(30).collect();
             shown.push('…');
         }
-        let engines = ENGINES
-            .iter()
-            .map(|&(engine, _)| {
+        let list = info.engines.clone().unwrap_or_else(|| {
+            ENGINES
+                .iter()
+                .map(|(name, url)| (name.to_string(), url.to_string()))
+                .collect()
+        });
+        let engines: Vec<Entry> = list
+            .into_iter()
+            .map(|(name, url)| {
                 item(
-                    engine,
+                    name.clone(),
                     Cmd::Search {
-                        engine,
+                        name,
+                        url,
                         query: query.to_string(),
                     },
                 )
             })
             .collect();
-        out.push(sub(format!("Cerca su… \"{shown}\""), engines));
+        if !engines.is_empty() {
+            out.push(sub(format!("Cerca su… \"{shown}\""), engines));
+        }
     }
 
     out
@@ -457,22 +469,12 @@ fn ai(state: &mut State, ask: AiAsk) -> Task<Msg> {
     crate::update(state, Msg::LeftTab(2))
 }
 
-fn search(state: &mut State, engine: &str, query: &str) -> Task<Msg> {
-    let Some(&(_, url)) = ENGINES.iter().find(|(name, _)| *name == engine) else {
-        return Task::none();
-    };
+fn search(state: &mut State, url: &str, query: &str) -> Task<Msg> {
+    // Wikipedia: voce nel dock «Ricerca Web», come il pannello di upstream.
     if url.is_empty() {
-        let params = serde_json::json!({"inputs": {"query": query}, "checks": {}});
-        send(
-            state,
-            "oxipad.websearch",
-            "wikipedia",
-            query.to_string(),
-            params,
-        );
-        return Task::none();
+        return crate::web_search::search_wikipedia(state, query);
     }
-    state.status = crate::open_url(&url.replace("{query}", &quote_plus(query)));
+    state.status = crate::open_url(&crate::web_search::engine_url(url, query));
     Task::none()
 }
 
@@ -547,7 +549,7 @@ pub(crate) fn run(state: &mut State, cmd: Cmd) -> Task<Msg> {
             );
             return Task::none();
         }
-        Cmd::Search { engine, query } => return search(state, engine, &query),
+        Cmd::Search { url, query, .. } => return search(state, &url, &query),
         Cmd::Ai(ask) => return ai(state, ask),
         Cmd::Popup(index) => {
             let picked = state

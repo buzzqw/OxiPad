@@ -100,6 +100,7 @@ pub const SECTIONS: &[&str] = &[
     "plugin",
     "project",
     "git",
+    "websearch",
 ];
 
 /// Chiavi note dello schema 1 (da `_DEFAULTS` di `config/settings.py`).
@@ -248,6 +249,11 @@ pub const KEYS: &[KeySpec] = &[
     s("git/gitlab_token", ""),
     // Chiave della cronologia appunti cifrata (solo nel file segreti).
     s("plugin/clipboard_history_key", ""),
+    // Ricerca Web: motori integrati abilitati (id) e personalizzati (JSON).
+    KeySpec { key: "websearch/enabled_engines", kind: Kind::StringList, default: Default::EmptyList },
+    s("websearch/custom_engines", "[]"),
+    // Plugin disabilitati dalla Gestione plugin (id).
+    KeySpec { key: "plugin/disabled", kind: Kind::StringList, default: Default::EmptyList },
     s("ai/endpoint", ""),
     s("ai/model", ""),
     // plugin

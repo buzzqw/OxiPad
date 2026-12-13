@@ -36,6 +36,7 @@ oxi-encoding = { path = "../oxi-encoding" }
 oxi-session = { path = "../oxi-session" }
 oxi-config = { path = "../oxi-config" }
 oxi-crypto = { path = "../oxi-crypto" }
+oxi-http = { path = "../oxi-http" }
 oxi-build = { path = "../oxi-build" }
 oxi-latex = { path = "../oxi-latex" }
 oxi-bibtex = { path = "../oxi-bibtex" }
