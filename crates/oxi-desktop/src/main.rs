@@ -27934,7 +27934,7 @@ fn status_view(state: &State) -> Element<'_, Msg> {
             .width(Length::Fixed(1.0))
             .height(Length::Fixed(14.0))
             .style(move |_| container::Style {
-                background: Some(Background::Color(c.border)),
+                background: Some(Background::Color(c.text_dim)),
                 ..Default::default()
             })
     };
