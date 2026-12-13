@@ -2072,7 +2072,14 @@ fn check(
             state.lt_open = false;
         }
         Action::SpreadsheetOpen => {
-            ensure!(!state.status.is_empty(), "nessun esito da «Apri foglio…»");
+            ensure!(
+                state
+                    .sheet_tabs
+                    .values()
+                    .any(|s| s.path.ends_with("foglio.csv")),
+                "«Apri foglio…» non apre il foglio: {}",
+                state.status
+            );
         }
         Action::InsertDateTime => {
             let added = &now[before.text.len()..];

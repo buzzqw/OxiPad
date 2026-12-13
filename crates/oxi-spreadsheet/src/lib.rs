@@ -6,6 +6,10 @@
 
 #![forbid(unsafe_code)]
 
+pub mod book;
+pub mod chart;
+pub mod formula;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Table {
     pub delimiter: char,

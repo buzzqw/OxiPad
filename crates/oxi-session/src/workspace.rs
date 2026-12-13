@@ -30,6 +30,9 @@ pub struct WorkspaceTab {
     pub line: u32,
     #[serde(default)]
     pub col: u32,
+    /// Aperto come foglio di calcolo (CSV/TSV; XLSX e ODS lo sono sempre).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sheet: bool,
 }
 
 impl WorkspaceTab {
@@ -38,6 +41,7 @@ impl WorkspaceTab {
             path: path.into(),
             line: 0,
             col: 0,
+            sheet: false,
         }
     }
 }
@@ -307,6 +311,7 @@ mod tests {
             path: PathBuf::from("/tmp/a.tex"),
             line: 12,
             col: 4,
+            sheet: true,
         });
         workspace.active = 0;
         workspace.panels.bottom_open = true;

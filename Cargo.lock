@@ -4639,6 +4639,7 @@ dependencies = [
  "portable-pty",
  "pulldown-cmark 0.13.6",
  "regex",
+ "resvg",
  "rfd",
  "roxmltree 0.21.3",
  "rustc-hash 2.1.4",
@@ -4823,6 +4824,8 @@ name = "oxi-spreadsheet"
 version = "0.1.0"
 dependencies = [
  "calamine",
+ "rust_xlsxwriter",
+ "zip",
 ]
 
 [[package]]
@@ -6031,6 +6034,15 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-time",
+]
+
+[[package]]
+name = "rust_xlsxwriter"
+version = "0.106.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aaa3476bc9f6fa85789163b4f7ee65b25c984aa1d5f5db19a48371c8fa72174f"
+dependencies = [
+ "zip",
 ]
 
 [[package]]

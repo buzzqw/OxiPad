@@ -92,6 +92,7 @@ mod print;
 mod profiles_panel;
 mod project;
 mod settings;
+mod sheet_tab;
 mod single_instance;
 mod spell;
 mod statusbar;
@@ -1069,6 +1070,10 @@ enum Msg {
     WebSearch(web_search::Edit),
     Ai(ai_panel::Edit),
     Ftp(ftp_panel::Edit),
+    Sheet(TabId, sheet_tab::Edit),
+    SheetPicked(Option<PathBuf>),
+    CsvOpen(u8),
+    CsvRemember(bool),
     Compare(compare_view::Edit),
     WindowFocused,
     History(local_history::Edit),
@@ -2180,6 +2185,16 @@ struct State {
     ftp_profile: Option<ftp_panel::ProfileUi>,
     /// Schede aperte dal Navigatore FTP: Ctrl+S le ricarica sul server.
     remote_tabs: HashMap<TabId, ftp_panel::RemoteFile>,
+    /// Schede aperte come foglio di calcolo (P-15).
+    sheet_tabs: HashMap<TabId, sheet_tab::SheetTab>,
+    /// File da aprire come foglio al prossimo caricamento (CSV/TSV).
+    sheet_requests: HashSet<PathBuf>,
+    /// Tasti modificatori premuti (Maiuscolo+clic nel foglio).
+    key_modifiers: keyboard::Modifiers,
+    /// Durante il ripristino della sessione: niente domande all'apertura.
+    quiet_open: bool,
+    /// «Apri file CSV»: scheda, percorso, «Ricorda la scelta».
+    csv_ask: Option<(TabId, PathBuf, bool)>,
     project: project::Project,
     file_browser_selected: Option<PathBuf>,
     file_browser_descending: bool,
@@ -3296,6 +3311,11 @@ impl State {
             ftp: ftp_panel::Ftp::default(),
             ftp_profile: None,
             remote_tabs: HashMap::new(),
+            sheet_tabs: HashMap::new(),
+            sheet_requests: HashSet::new(),
+            key_modifiers: keyboard::Modifiers::default(),
+            quiet_open: false,
+            csv_ask: None,
             json_view: Default::default(),
             project: saved_project,
             file_browser_selected: None,
@@ -4372,6 +4392,7 @@ impl State {
             || self.web_search_settings.is_some()
             || self.ai_settings.is_some()
             || self.ftp_profile.is_some()
+            || self.csv_ask.is_some()
     }
 
     /// La struttura è a video: scheda laterale, o anteprima di un `.tex`
@@ -4585,6 +4606,7 @@ impl State {
                 .get(&tab.id)
                 .map_or((0, 0), Editor::cursor_position);
             tabs.push(WorkspaceTab {
+                sheet: self.sheet_tabs.contains_key(&tab.id),
                 path,
                 line: (line + 1) as u32,
                 col: (column + 1) as u32,
@@ -4650,12 +4672,22 @@ impl State {
         self.bookmarks.clear();
         self.panels = workspace.panels;
         let paths: Vec<PathBuf> = workspace.tabs.iter().map(|tab| tab.path.clone()).collect();
+        self.sheet_requests.extend(
+            workspace
+                .tabs
+                .iter()
+                .filter(|tab| tab.sheet)
+                .map(|tab| tab.path.clone()),
+        );
         if paths.is_empty() {
             self.model.apply(Command::NewUntitled);
             self.insert_empty_tab();
         } else {
+            // Nessuna domanda «Apri file CSV» per le schede della sessione.
+            self.quiet_open = true;
             let events = self.model.apply(Command::OpenPaths(paths));
             self.handle_events(events);
+            self.quiet_open = false;
         }
         if let Some(tab) = self
             .model
@@ -5803,6 +5835,9 @@ impl State {
                         .and_then(OsStr::to_str)
                         .unwrap_or_default()
                         .to_ascii_lowercase();
+                    if sheet_tab::load(self, tab, &path) {
+                        continue;
+                    }
                     if extension == "pdf" {
                         self.doc_stats.insert(tab, (0, 0));
                         self.pdf_tabs
@@ -5924,6 +5959,7 @@ impl State {
                 }
                 Event::TabClosed { tab } => {
                     self.pdf_tabs.remove(&tab);
+                    self.sheet_tabs.remove(&tab);
                     self.documents.remove(&tab);
                     self.doc_stats.remove(&tab);
                     self.readonly.remove(&tab);
@@ -6752,6 +6788,10 @@ impl State {
     }
 
     fn save_tab(&mut self, tab: TabId) {
+        if self.sheet_tabs.contains_key(&tab) {
+            let _ = sheet_tab::update(self, tab, sheet_tab::Edit::Save);
+            return;
+        }
         if self.pdf_tabs.contains_key(&tab) {
             self.status = "PDF: il visualizzatore è in sola lettura".to_string();
             return;
@@ -8668,6 +8708,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.update_editor_diagnostics();
         }
         Msg::Key(event) => {
+            if let keyboard::Event::ModifiersChanged(modifiers) = &event {
+                state.key_modifiers = *modifiers;
+            }
             if let keyboard::Event::KeyPressed {
                 key,
                 modified_key,
@@ -8712,6 +8755,15 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     && state.popup.is_none()
                     && !state.dialog_open()
                     && let Some(task) = pdf_tab::key(state, &key, modifiers)
+                {
+                    return task;
+                }
+                if !state.terminal_focused
+                    && state.open_top.is_none()
+                    && state.popup.is_none()
+                    && !state.dialog_open()
+                    && state.editor_keyboard
+                    && let Some(task) = sheet_tab::key(state, &key, modifiers)
                 {
                     return task;
                 }
@@ -8935,6 +8987,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_opt!(web_search_settings);
                     close_opt!(ai_settings);
                     close_opt!(ftp_profile);
+                    close_opt!(csv_ask);
                     close_opt!(lorem);
                     close_opt!(text_converter);
                     close_opt!(column_stats);
@@ -10506,6 +10559,18 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::WebSearch(edit) => return web_search::update(state, edit),
         Msg::Ai(edit) => return ai_panel::update(state, edit),
         Msg::Ftp(edit) => return ftp_panel::update(state, edit),
+        Msg::Sheet(tab, edit) => return sheet_tab::update(state, tab, edit),
+        Msg::CsvOpen(choice) => return sheet_tab::csv_answer(state, choice),
+        Msg::CsvRemember(on) => {
+            if let Some((_, _, remember)) = &mut state.csv_ask {
+                *remember = on;
+            }
+        }
+        Msg::SheetPicked(path) => {
+            if let Some(path) = path {
+                sheet_tab::open_path(state, path);
+            }
+        }
         Msg::Compare(edit) => return compare_view::update(state, edit),
         // Ciò che è stato copiato in altre applicazioni mentre si era via.
         Msg::WindowFocused => return iced::clipboard::read().map(Msg::ClipboardSeed),
@@ -15362,6 +15427,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.regex_tester.is_some() {
         root = root.push(regex_tester_overlay(state));
     }
+    if state.csv_ask.is_some() {
+        root = root.push(sheet_tab::csv_overlay(state));
+    }
     if state.ftp_profile.is_some() {
         root = root.push(ftp_panel::profile_overlay(state));
     }
@@ -19808,6 +19876,11 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             {
                 return ftp_panel::upload(state, tab);
             }
+            if let Some(tab) = state.active()
+                && state.sheet_tabs.contains_key(&tab)
+            {
+                return sheet_tab::update(state, tab, sheet_tab::Edit::Save);
+            }
             if active_path(state).is_none() {
                 return save_as_task(state);
             }
@@ -20147,7 +20220,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::LtSettings => return update(state, Msg::LtOpen),
         Action::SpreadsheetOpen => {
             state.status = "Apri foglio: scegli il file…".to_string();
-            return update(state, Msg::SpreadsheetImport);
+            return Task::perform(open_sheet_dialog(), Msg::SheetPicked);
         }
         Action::EncryptText => return update(state, Msg::CryptoOpen(false)),
         Action::DecryptText => return update(state, Msg::CryptoOpen(true)),
@@ -27857,6 +27930,11 @@ fn editor_view(state: &State) -> Element<'_, Msg> {
         && let Some(pdf) = state.pdf_tabs.get(&tab)
     {
         return pdf_tab::view(state, tab, pdf);
+    }
+    if let Some(tab) = tab
+        && let Some(sheet) = state.sheet_tabs.get(&tab)
+    {
+        return sheet_tab::view(state, tab, sheet);
     }
     let readonly = tab.is_some_and(|tab| state.readonly.contains(&tab));
     if readonly {

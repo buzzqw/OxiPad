@@ -10,3 +10,5 @@ publish = false
 
 [dependencies]
 calamine = "0.40"
+rust_xlsxwriter = { version = "0.106", default-features = false }
+zip = { version = "9", default-features = false, features = ["deflate"] }
