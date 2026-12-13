@@ -284,6 +284,10 @@ pub enum Action {
     LtSettings,
     /// Foglio di calcolo: apri un file.
     SpreadsheetOpen,
+    /// Database: nuova connessione, connessioni salvate, driver.
+    DbNewConnection,
+    DbSavedConnections,
+    DbDrivers,
     LspDefinition,
     LspCodeActions,
     LspReferences,
@@ -3449,6 +3453,22 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
                 items.push(action_item("Impostazioni...", Action::LtSettings));
             }
             "Foglio di calcolo" => items.push(action_item("Apri foglio…", Action::SpreadsheetOpen)),
+            // Upstream: le tre voci del plugin Database.
+            "Database" => {
+                entries.push((
+                    plugin.name.clone(),
+                    Entry::Sub {
+                        label: plugin.name.clone(),
+                        items: vec![
+                            action_item("Nuova connessione…", Action::DbNewConnection),
+                            action_item("Connessioni salvate…", Action::DbSavedConnections),
+                            Entry::Sep,
+                            action_item("Gestione driver…", Action::DbDrivers),
+                        ],
+                    },
+                ));
+                continue;
+            }
             "Navigatore FTP/SFTP/SMB" => {
                 entries.push((
                     plugin.name.clone(),

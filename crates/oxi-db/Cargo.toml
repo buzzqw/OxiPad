@@ -1,0 +1,15 @@
+[package]
+name = "oxi-db"
+version = "0.1.0"
+description = "Database per OxiPad: SQLite, PostgreSQL e MySQL/MariaDB con un'interfaccia sola."
+edition.workspace = true
+rust-version = "1.89"
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+rusqlite = { version = "0.44", features = ["bundled"] }
+postgres = "0.19"
+mysql = { version = "28", default-features = false, features = ["minimal-rust", "buffer-pool", "rustls-tls-ring"] }
+serde = { version = "1", features = ["derive"] }

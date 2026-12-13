@@ -341,9 +341,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "plugin › cerca pq",
         "P-14: upstream è una voce che apre il dock",
     ),
-    ("plugin › database › nuova connessione", "P-06"),
-    ("plugin › database › connessioni salvate", "P-06"),
-    ("plugin › database › gestione driver", "P-06"),
     (
         "visualizza › lista degli include",
         "DEC-4: Ctrl+Shift+I resta «Aumenta indentazione»",

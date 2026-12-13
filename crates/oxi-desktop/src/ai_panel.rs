@@ -737,6 +737,48 @@ fn request(
     })
 }
 
+/// Richiesta singola con il provider e il modello scelti nell'AI
+/// Assistant (per «Genera SQL» del database e simili).
+pub fn one_shot(state: &mut State, system: &str, prompt: &str) -> Result<Request, String> {
+    ensure_loaded(state);
+    let p = provider(&state.ai);
+    let key = if p.local {
+        String::new()
+    } else {
+        state.settings.secret(&key_setting(p.id))
+    };
+    if !p.local && key.trim().is_empty() {
+        return Err(format!(
+            "Nessun provider AI configurato: apri «AI Assistant» › ⚙ e inserisci la chiave di {}.",
+            p.name
+        ));
+    }
+    Ok(Request {
+        pid: p.id,
+        base: if p.local {
+            local_url(&state.settings, p.id)
+        } else {
+            String::new()
+        },
+        model: state.ai.model.clone(),
+        key,
+        messages: vec![Message::new(Role::User, prompt.to_string())],
+        system: system.to_string(),
+        max_tokens: 4096,
+        thinking: false,
+    })
+}
+
+/// «Provider · modello» dell'AI Assistant.
+pub fn current_model(state: &State) -> String {
+    let p = provider(&state.ai);
+    if state.ai.model.is_empty() {
+        format!("{} · {}", p.name, p.default)
+    } else {
+        format!("{} · {}", p.name, state.ai.model)
+    }
+}
+
 fn friendly_error(error: oxi_http::HttpError) -> String {
     match error {
         oxi_http::HttpError::Status(code, body) => {

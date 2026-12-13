@@ -2021,6 +2021,27 @@ fn check(
             ensure!(state.help.is_some(), "aiuto contestuale non aperto");
             state.help = None;
         }
+        Action::DbNewConnection => {
+            ensure!(
+                matches!(state.db_dialog, Some(crate::db_tab::Dialog::Connect(_))),
+                "«Nuova connessione…» non apre il dialogo"
+            );
+            state.db_dialog = None;
+        }
+        Action::DbSavedConnections => {
+            ensure!(
+                matches!(state.db_dialog, Some(crate::db_tab::Dialog::Saved { .. })),
+                "«Connessioni salvate…» non apre l'elenco"
+            );
+            state.db_dialog = None;
+        }
+        Action::DbDrivers => {
+            ensure!(
+                matches!(state.db_dialog, Some(crate::db_tab::Dialog::Drivers)),
+                "«Gestione driver…» non apre il dialogo"
+            );
+            state.db_dialog = None;
+        }
         Action::PluginManager => {
             ensure!(state.plugin_manager.is_some(), "Gestione plugin non aperta");
             state.plugin_manager = None;

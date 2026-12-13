@@ -59,6 +59,7 @@ mod completion_match;
 mod context_menu;
 mod css_colors;
 mod customize_toolbar;
+mod db_tab;
 mod env_sync;
 mod export_as;
 mod file_browser;
@@ -1070,6 +1071,8 @@ enum Msg {
     WebSearch(web_search::Edit),
     Ai(ai_panel::Edit),
     Ftp(ftp_panel::Edit),
+    Db(TabId, db_tab::Edit),
+    DbConn(db_tab::ConnEdit),
     Sheet(TabId, sheet_tab::Edit),
     SheetPicked(Option<PathBuf>),
     CsvOpen(u8),
@@ -2183,6 +2186,8 @@ struct State {
     ai_settings: Option<ai_panel::SettingsUi>,
     ftp: ftp_panel::Ftp,
     ftp_profile: Option<ftp_panel::ProfileUi>,
+    db_tabs: HashMap<TabId, db_tab::DbTab>,
+    db_dialog: Option<db_tab::Dialog>,
     /// Schede aperte dal Navigatore FTP: Ctrl+S le ricarica sul server.
     remote_tabs: HashMap<TabId, ftp_panel::RemoteFile>,
     /// Schede aperte come foglio di calcolo (P-15).
@@ -3310,6 +3315,8 @@ impl State {
             ai_settings: None,
             ftp: ftp_panel::Ftp::default(),
             ftp_profile: None,
+            db_tabs: HashMap::new(),
+            db_dialog: None,
             remote_tabs: HashMap::new(),
             sheet_tabs: HashMap::new(),
             sheet_requests: HashSet::new(),
@@ -4392,6 +4399,7 @@ impl State {
             || self.web_search_settings.is_some()
             || self.ai_settings.is_some()
             || self.ftp_profile.is_some()
+            || self.db_dialog.is_some()
             || self.csv_ask.is_some()
     }
 
@@ -5960,6 +5968,7 @@ impl State {
                 Event::TabClosed { tab } => {
                     self.pdf_tabs.remove(&tab);
                     self.sheet_tabs.remove(&tab);
+                    self.db_tabs.remove(&tab);
                     self.documents.remove(&tab);
                     self.doc_stats.remove(&tab);
                     self.readonly.remove(&tab);
@@ -8767,6 +8776,14 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 {
                     return task;
                 }
+                if !state.terminal_focused
+                    && state.open_top.is_none()
+                    && state.popup.is_none()
+                    && !state.dialog_open()
+                    && let Some(task) = db_tab::key(state, &key, modifiers)
+                {
+                    return task;
+                }
                 if matches!(&key, keyboard::Key::Named(Named::F10))
                     && state.open_top.is_none()
                     && !state.terminal_focused
@@ -8987,6 +9004,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_opt!(web_search_settings);
                     close_opt!(ai_settings);
                     close_opt!(ftp_profile);
+                    close_opt!(db_dialog);
                     close_opt!(csv_ask);
                     close_opt!(lorem);
                     close_opt!(text_converter);
@@ -10559,6 +10577,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::WebSearch(edit) => return web_search::update(state, edit),
         Msg::Ai(edit) => return ai_panel::update(state, edit),
         Msg::Ftp(edit) => return ftp_panel::update(state, edit),
+        Msg::Db(tab, edit) => return db_tab::update(state, tab, edit),
+        Msg::DbConn(edit) => return db_tab::dialog_update(state, edit),
         Msg::Sheet(tab, edit) => return sheet_tab::update(state, tab, edit),
         Msg::CsvOpen(choice) => return sheet_tab::csv_answer(state, choice),
         Msg::CsvRemember(on) => {
@@ -15433,6 +15453,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.ftp_profile.is_some() {
         root = root.push(ftp_panel::profile_overlay(state));
     }
+    if state.db_dialog.is_some() {
+        root = root.push(db_tab::dialog_overlay(state));
+    }
     if state.ai_settings.is_some() {
         root = root.push(ai_panel::settings_overlay(state));
     }
@@ -18042,6 +18065,9 @@ fn tab_title(state: &State, tab: TabId) -> String {
     if let Some(remote) = state.remote_tabs.get(&tab) {
         return remote.name();
     }
+    if let Some(db) = state.db_tabs.get(&tab) {
+        return db.info.name.clone();
+    }
     let snapshot = state.model.snapshot();
     match snapshot
         .tabs
@@ -20211,6 +20237,11 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::CompareMerge => return compare_view::open(state, None),
         Action::AiAssistant => return ai_panel::toggle(state),
         Action::FtpBrowser => return ftp_panel::toggle(state),
+        Action::DbNewConnection => return db_tab::dialog_update(state, db_tab::ConnEdit::New),
+        Action::DbSavedConnections => {
+            return db_tab::dialog_update(state, db_tab::ConnEdit::Saved);
+        }
+        Action::DbDrivers => return db_tab::dialog_update(state, db_tab::ConnEdit::Drivers),
         Action::WebSearchSettings => {
             return web_search::update(state, web_search::Edit::SettingsOpen);
         }
@@ -27935,6 +27966,11 @@ fn editor_view(state: &State) -> Element<'_, Msg> {
         && let Some(sheet) = state.sheet_tabs.get(&tab)
     {
         return sheet_tab::view(state, tab, sheet);
+    }
+    if let Some(tab) = tab
+        && let Some(db) = state.db_tabs.get(&tab)
+    {
+        return db_tab::view(state, tab, db);
     }
     let readonly = tab.is_some_and(|tab| state.readonly.contains(&tab));
     if readonly {

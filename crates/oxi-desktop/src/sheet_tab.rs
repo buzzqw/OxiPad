@@ -1923,7 +1923,7 @@ pub fn view<'a>(state: &'a State, tab: TabId, sheet: &'a SheetTab) -> Element<'a
     layers.into()
 }
 
-fn dialog<'a>(
+pub fn dialog<'a>(
     c: Chrome,
     dark: bool,
     content: Element<'a, Msg>,

@@ -528,6 +528,7 @@ pub(crate) fn for_submenu(items: &[Entry]) -> Option<&'static str> {
         Action::EncryptText | Action::DecryptText => "lock",
         Action::PdfViewerOpen => "file-text",
         Action::SpreadsheetOpen => "table",
+        Action::DbNewConnection => "database",
         Action::SplitSideBySide => "columns-2",
         Action::SetIndentTabs(_) => "sliders",
         Action::Plugin(id, _) => match id.strip_prefix("oxipad.")? {
@@ -652,6 +653,7 @@ pub(crate) fn for_action(action: &Action) -> Option<&'static str> {
         A::CompareMerge => "git-compare",
         A::AiAssistant => "sparkles",
         A::FtpBrowser => "server",
+        A::DbNewConnection | A::DbSavedConnections | A::DbDrivers => "database",
         A::CharacterPanel => "type",
         A::Preview => "eye",
         A::ZoomIn => "zoom-in",

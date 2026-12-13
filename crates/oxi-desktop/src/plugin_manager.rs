@@ -79,7 +79,9 @@ fn builtin_description(id: &str) -> &'static str {
         "oxipad.ai" => {
             "Assistente AI su endpoint compatibili OpenAI, Anthropic, Ollama o LlamaCPP."
         }
-        "oxipad.db" => "Navigatore di database SQLite: tabelle, schema e interrogazioni.",
+        "oxipad.db" => {
+            "Database SQLite, PostgreSQL e MySQL/MariaDB: connessioni salvate, schema, editor SQL, risultati modificabili ed esportazione."
+        }
         "oxipad.ftp" => "Navigazione e trasferimento file FTP.",
         "oxipad.richtext" => "Editor di documenti rich text (ODT/HTML).",
         "oxipad.search" => "Ricerca nei file con risultati raggruppati e anteprima (Cerca PQ).",

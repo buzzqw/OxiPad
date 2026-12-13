@@ -103,6 +103,7 @@ pub const SECTIONS: &[&str] = &[
     "websearch",
     "ftp",
     "spreadsheet",
+    "db",
 ];
 
 /// Chiavi note dello schema 1 (da `_DEFAULTS` di `config/settings.py`).
@@ -275,6 +276,11 @@ pub const KEYS: &[KeySpec] = &[
     s("ftp/passwords", ""),
     // Foglio di calcolo: come aprire un CSV/TSV (ask, sheet, text).
     s("spreadsheet/csv_open", "ask"),
+    // Database: connessioni salvate (JSON, senza password: quelle stanno
+    // nel segreto `db/passwords`) e cronologia delle query.
+    s("db/connections", "[]"),
+    s("db/passwords", ""),
+    s("db/query_history", "[]"),
     s("ai/model", ""),
     // plugin
     s("plugin/database_path", ""),
