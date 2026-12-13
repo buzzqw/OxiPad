@@ -35,8 +35,12 @@
 
 ### Next audit items (2026-12-12)
 
-- [ ] X-6: rendered preview for Markdown books (>600 blocks) without building
-      thousands of widgets per frame (currently virtualized source).
+- [x] X-6: rendered preview for Markdown books, one part at a time following
+      the cursor (2026-12-13).
+- [ ] Native SyncTeX: confirm forward/backward against `synctex view/edit`
+      on real pdfTeX/XeLaTeX/Tectonic output (no TeX Live on the dev machine).
+- [ ] Typst: incremental reparse (`Source::edit`) — today ~29 ms per edit
+      on a 265 KB file (was 40 s per frame).
 - [ ] DOCX/ODT fallback: embed local images (alt text is kept today).
 - [ ] Re-run pandoc/TeX Live/hunspell paths on a machine that has them.
 - [ ] Legacy crypto readers: AES-CBC/128-CBC, 3DES-CBC, DES-CBC.

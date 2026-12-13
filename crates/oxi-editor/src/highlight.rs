@@ -21,7 +21,7 @@ use oxi_syntax::Style as CodeStyle;
 use oxi_syntax::engine::Lexer;
 use oxi_syntax::languages::{self, Language as CodeLanguage};
 use oxi_syntax::style::style_bytes;
-use typst_syntax::{FileId, RootedPath, Source, SpanKind, SyntaxKind, VirtualPath, VirtualRoot};
+use typst_syntax::{LinkedNode, SyntaxKind};
 
 /// Numero massimo di righe di contesto prima della finestra visibile.
 const CODE_CONTEXT_LINES: usize = 400;
@@ -29,6 +29,8 @@ const CODE_CONTEXT_LINES: usize = 400;
 const CODE_CONTEXT_BYTES: usize = 64 * 1024;
 /// Oltre questo numero di checkpoint LaTeX si potano quelli troppo vecchi.
 const MAX_LATEX_CHECKPOINTS: usize = 8192;
+/// Distanza fra gli stati LaTeX di lungo raggio (mai potati).
+const LATEX_FAR_BYTES: usize = 256 * 1024;
 
 /// Classe di evidenziazione, unione dei 17 stili Pygments e degli 11 stili
 /// del lexer LaTeX. Ogni classe ha una chiave tema della 2.3.0.
@@ -303,8 +305,18 @@ pub struct Highlighter {
     mode: HighlightMode,
     latex_states: BTreeMap<usize, LatexState>,
     latex_window: Option<Window>,
+    /// Stati LaTeX ogni ~256 KB: sopravvivono alla potatura di
+    /// `latex_states`, che tiene solo i dintorni della vista.
+    latex_far_states: BTreeMap<usize, LatexState>,
     markdown_fences: BTreeMap<usize, bool>,
     code: Option<CodeState>,
+    /// Classi per byte del documento Typst, valide fino al prossimo edit.
+    typst: Option<Vec<HighlightClass>>,
+    /// Punti di ripresa della scansione delle parentesi colorate (LaTeX).
+    bracket_checkpoints: BTreeMap<usize, BracketScan>,
+    /// Primo byte modificato dall'ultimo calcolo Markdown: gli stati dei
+    /// blocchi di codice dalla sua riga in giù vanno ricalcolati.
+    markdown_dirty_from: Option<usize>,
 }
 
 impl Highlighter {
@@ -313,8 +325,12 @@ impl Highlighter {
             mode,
             latex_states: BTreeMap::new(),
             latex_window: None,
+            latex_far_states: BTreeMap::new(),
             markdown_fences: BTreeMap::new(),
             code: None,
+            typst: None,
+            bracket_checkpoints: BTreeMap::new(),
+            markdown_dirty_from: None,
         };
         highlighter.configure();
         highlighter
@@ -332,8 +348,11 @@ impl Highlighter {
         self.mode = mode;
         self.latex_states.clear();
         self.latex_window = None;
+        self.latex_far_states.clear();
         self.markdown_fences.clear();
         self.code = None;
+        self.typst = None;
+        self.bracket_checkpoints.clear();
         self.configure();
     }
 
@@ -363,13 +382,18 @@ impl Highlighter {
 
     /// Il testo è cambiato: gli stati a valle non sono più validi.
     pub fn invalidate(&mut self) {
+        self.typst = None;
+        self.bracket_checkpoints.clear();
+        self.latex_far_states.clear();
         self.latex_window = None;
         self.latex_states.clear();
         if self.mode == HighlightMode::Latex {
             self.latex_states.insert(0, LatexState::initial());
         }
         if self.mode == HighlightMode::Markdown {
+            self.markdown_fences.clear();
             self.markdown_fences.insert(0, false);
+            self.markdown_dirty_from = None;
         }
         if let Some(code) = &mut self.code {
             code.window = None;
@@ -380,6 +404,14 @@ impl Highlighter {
     /// stati e la finestra di stile precedenti all'edit. Digitare in fondo a
     /// un documento grande non deve rileggere tutto il prefisso.
     pub fn invalidate_from(&mut self, offset: usize) {
+        if self.mode == HighlightMode::Markdown {
+            // Le righe prima dell'edit conservano numero e stato.
+            self.markdown_dirty_from = Some(
+                self.markdown_dirty_from
+                    .map_or(offset, |dirty| dirty.min(offset)),
+            );
+            return;
+        }
         if self.mode != HighlightMode::Latex {
             self.invalidate();
             return;
@@ -397,7 +429,9 @@ impl Highlighter {
         if drop_window {
             self.latex_window = None;
         }
-        self.latex_states.retain(|position, _| *position <= offset);
+        drop(self.latex_states.split_off(&(offset + 1)));
+        drop(self.latex_far_states.split_off(&(offset + 1)));
+        drop(self.bracket_checkpoints.split_off(&(offset + 1)));
         if self.latex_states.is_empty() {
             self.latex_states.insert(0, LatexState::initial());
         }
@@ -420,7 +454,11 @@ impl Highlighter {
             HighlightMode::Plain => vec![Vec::new(); count],
             HighlightMode::Latex => self.latex_lines(text, line_starts, first, last),
             HighlightMode::Markdown => self.markdown_lines(text, line_starts, first, last),
-            HighlightMode::Typst => typst_lines(text, line_starts, first, last),
+            HighlightMode::Typst => {
+                // Analisi una volta per revisione del testo, non per fotogramma.
+                let classes = self.typst.get_or_insert_with(|| typst_classes(text));
+                typst_lines(classes, text, line_starts, first, last)
+            }
             HighlightMode::Code(_) => self.code_lines(text, line_starts, first, last),
         }
     }
@@ -438,12 +476,30 @@ impl Highlighter {
             return vec![Vec::new(); last - first + 1];
         }
 
-        let (checkpoint, state) = self
-            .latex_states
-            .range(..=start)
-            .next_back()
-            .map(|(position, state)| (*position, state.clone()))
-            .unwrap_or((0, LatexState::initial()));
+        let near = self.latex_states.range(..=start).next_back();
+        let far = self.latex_far_states.range(..=start).next_back();
+        let (mut checkpoint, mut state) = match (near, far) {
+            (Some(near), Some(far)) if far.0 > near.0 => (*far.0, far.1.clone()),
+            (Some(near), _) => (*near.0, near.1.clone()),
+            (None, Some(far)) => (*far.0, far.1.clone()),
+            (None, None) => (0, LatexState::initial()),
+        };
+        // Lunghi salti (Ctrl+End, vai alla riga): uno stato ogni 256 KB a
+        // inizio riga, così il salto successivo non riparte da capo.
+        while start - checkpoint > LATEX_FAR_BYTES {
+            let Some(newline) = text.as_bytes()[checkpoint + LATEX_FAR_BYTES..start]
+                .iter()
+                .position(|&b| b == b'\n')
+            else {
+                break;
+            };
+            let next = checkpoint + LATEX_FAR_BYTES + newline + 1;
+            let (mode, envs) =
+                latex::scan_state(text.as_bytes(), checkpoint, next, state.mode, &state.envs);
+            state = LatexState { mode, envs };
+            checkpoint = next;
+            self.latex_far_states.insert(checkpoint, state.clone());
+        }
         let (mode, envs) = if checkpoint < start {
             latex::scan_state(text.as_bytes(), checkpoint, start, state.mode, &state.envs)
         } else {
@@ -486,7 +542,11 @@ impl Highlighter {
             self.latex_window = Some(Window {
                 start: output.safe,
                 end: output.safe + output.styles.len(),
-                bracket_stack: bracket_stack_at(text, output.safe),
+                bracket_stack: bracket_stack_cached(
+                    &mut self.bracket_checkpoints,
+                    text,
+                    output.safe,
+                ),
                 styles: output.styles,
             });
         }
@@ -514,6 +574,14 @@ impl Highlighter {
         first: usize,
         last: usize,
     ) -> Vec<Vec<HighlightSpan>> {
+        if let Some(offset) = self.markdown_dirty_from.take() {
+            let line = line_starts
+                .partition_point(|&start| start <= offset)
+                .saturating_sub(1);
+            // `split_off` taglia solo la coda: `retain` visitava ogni riga.
+            drop(self.markdown_fences.split_off(&(line + 1)));
+            self.markdown_fences.entry(0).or_insert(false);
+        }
         let (checkpoint, mut fenced) = self
             .markdown_fences
             .range(..=first)
@@ -521,8 +589,12 @@ impl Highlighter {
             .map(|(line, fenced)| (*line, *fenced))
             .unwrap_or((0, false));
         for line in checkpoint..first {
-            fenced = markdown_line_text(text, line_starts, line, fenced).1;
-            self.markdown_fences.insert(line + 1, fenced);
+            fenced = markdown_fence_after(text, line_starts, line, fenced);
+            // Un punto di ripresa ogni 64 righe basta: inserirne uno per
+            // riga costava più della scansione stessa.
+            if (line + 1) % 64 == 0 {
+                self.markdown_fences.insert(line + 1, fenced);
+            }
         }
         let mut lines = Vec::with_capacity(last - first + 1);
         for line in first..=last {
@@ -571,6 +643,22 @@ impl Highlighter {
     }
 }
 
+fn is_markdown_fence(trimmed: &str) -> bool {
+    trimmed.starts_with("```") || trimmed.starts_with("~~~")
+}
+
+/// Stato «dentro un blocco di codice» dopo la riga `line`, senza calcolare
+/// i colori: per arrivare in fondo a un file grande basta questo.
+fn markdown_fence_after(text: &str, line_starts: &[usize], line: usize, fenced: bool) -> bool {
+    let start = line_starts[line];
+    let end = line_content_end(text, line_starts, line);
+    if end > start && is_markdown_fence(text[start..end].trim_start()) {
+        !fenced
+    } else {
+        fenced
+    }
+}
+
 fn markdown_line_text(
     text: &str,
     line_starts: &[usize],
@@ -584,7 +672,7 @@ fn markdown_line_text(
     }
     let line_text = &text[start..end];
     let trimmed = line_text.trim_start();
-    let is_fence = trimmed.starts_with("```") || trimmed.starts_with("~~~");
+    let is_fence = is_markdown_fence(trimmed);
     if fenced {
         return (
             vec![HighlightSpan {
@@ -810,47 +898,38 @@ fn typst_class(kind: SyntaxKind) -> HighlightClass {
     }
 }
 
-fn typst_range(node: &typst_syntax::SyntaxNode, source: &Source) -> Option<std::ops::Range<usize>> {
-    match node.span().get() {
-        SpanKind::Range { range, .. } => Some(range),
-        SpanKind::Number { num, .. } => source.range(num, None),
-        SpanKind::Detached => None,
-    }
+/// Classe di ogni byte del documento Typst. `LinkedNode` porta con sé
+/// l'offset di ogni nodo: prima la posizione era cercata ripartendo dalla
+/// radice per ogni nodo (costo quadratico, 40 s per un file da 265 KB).
+fn typst_classes(text: &str) -> Vec<HighlightClass> {
+    let root = typst_syntax::parse(text);
+    let mut classes = vec![HighlightClass::Default; text.len()];
+    typst_visit(&LinkedNode::new(&root), &mut classes);
+    classes
 }
 
-fn typst_visit(node: &typst_syntax::SyntaxNode, source: &Source, classes: &mut [HighlightClass]) {
-    if let Some(range) = typst_range(node, source)
-        && range.start < range.end
-        && range.end <= classes.len()
-    {
-        let class = typst_class(node.kind());
-        if class != HighlightClass::Default {
-            for slot in &mut classes[range] {
-                if *slot == HighlightClass::Default {
-                    *slot = class;
-                }
+fn typst_visit(node: &LinkedNode<'_>, classes: &mut [HighlightClass]) {
+    let range = node.range();
+    let class = typst_class(node.kind());
+    if class != HighlightClass::Default && range.start < range.end && range.end <= classes.len() {
+        for slot in &mut classes[range] {
+            if *slot == HighlightClass::Default {
+                *slot = class;
             }
         }
     }
     for child in node.children() {
-        typst_visit(child, source, classes);
+        typst_visit(&child, classes);
     }
 }
 
 fn typst_lines(
+    classes: &[HighlightClass],
     text: &str,
     line_starts: &[usize],
     first: usize,
     last: usize,
 ) -> Vec<Vec<HighlightSpan>> {
-    let id = FileId::new(RootedPath::new(
-        VirtualRoot::Project,
-        VirtualPath::new("main.typ").expect("valid typst virtual path"),
-    ));
-    let source = Source::new(id, text.to_string());
-    let mut classes = vec![HighlightClass::Default; text.len()];
-    typst_visit(source.root(), &source, &mut classes);
-
     (first..=last)
         .map(|line| {
             let start = line_starts[line];
@@ -921,35 +1000,77 @@ fn matching_pair(open: u8, close: u8) -> bool {
     matches!((open, close), (b'{', b'}') | (b'(', b')') | (b'[', b']'))
 }
 
-/// Stack delle parentesi aperte in `text[..upto]`, ignorando escape
-/// e commenti `%` (approssimazione dichiarata per il prefisso).
-fn bracket_stack_at(text: &str, upto: usize) -> Vec<u8> {
-    let mut stack: Vec<u8> = Vec::new();
-    let bytes = text.as_bytes();
-    let mut escaped = false;
-    let mut in_comment = false;
-    for &b in &bytes[..upto.min(bytes.len())] {
-        if in_comment {
-            if b == b'\n' {
-                in_comment = false;
+/// Stato della scansione delle parentesi in un punto del testo: dipende
+/// solo dal prefisso, quindi resta valido finché l'edit è più avanti.
+#[derive(Debug, Clone, Default)]
+struct BracketScan {
+    stack: Vec<u8>,
+    escaped: bool,
+    in_comment: bool,
+}
+
+impl BracketScan {
+    /// Avanza ignorando escape e commenti `%` (approssimazione dichiarata).
+    fn feed(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            if self.in_comment {
+                if b == b'\n' {
+                    self.in_comment = false;
+                }
+                continue;
             }
-            continue;
-        }
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match b {
-            b'\\' => escaped = true,
-            b'%' => in_comment = true,
-            b'{' | b'(' | b'[' => stack.push(b),
-            b'}' | b')' | b']' if stack.last().is_some_and(|top| matching_pair(*top, b)) => {
-                stack.pop();
+            if self.escaped {
+                self.escaped = false;
+                continue;
             }
-            _ => {}
+            match b {
+                b'\\' => self.escaped = true,
+                b'%' => self.in_comment = true,
+                b'{' | b'(' | b'[' => self.stack.push(b),
+                b'}' | b')' | b']'
+                    if self.stack.last().is_some_and(|top| matching_pair(*top, b)) =>
+                {
+                    self.stack.pop();
+                }
+                _ => {}
+            }
         }
     }
-    stack
+}
+
+/// Distanza fra due punti di ripresa della scansione delle parentesi.
+const BRACKET_CHECKPOINT_BYTES: usize = 64 * 1024;
+
+/// Stack delle parentesi aperte in `text[..upto]`, ripartendo dal punto di
+/// ripresa più vicino: prima si rileggeva tutto il prefisso a ogni tasto
+/// (7 ms per 3 MB).
+fn bracket_stack_cached(
+    checkpoints: &mut BTreeMap<usize, BracketScan>,
+    text: &str,
+    upto: usize,
+) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let upto = upto.min(bytes.len());
+    let (mut position, mut scan) = checkpoints
+        .range(..=upto)
+        .next_back()
+        .map(|(position, scan)| (*position, scan.clone()))
+        .unwrap_or_default();
+    while upto - position > BRACKET_CHECKPOINT_BYTES {
+        let next = position + BRACKET_CHECKPOINT_BYTES;
+        scan.feed(&bytes[position..next]);
+        position = next;
+        checkpoints.insert(position, scan.clone());
+    }
+    scan.feed(&bytes[position..upto]);
+    scan.stack
+}
+
+#[cfg(test)]
+fn bracket_stack_at(text: &str, upto: usize) -> Vec<u8> {
+    let mut scan = BracketScan::default();
+    scan.feed(&text.as_bytes()[..upto.min(text.len())]);
+    scan.stack
 }
 
 /// Classe di profondità per una parentesi, aggiornando lo stack.
@@ -1121,7 +1242,12 @@ mod tests {
         first: usize,
         last: usize,
     ) -> Vec<Vec<HighlightClass>> {
-        let output = latex::style(text.as_bytes(), 0, text.len(), Mode::Default, &[]);
+        // Riferimento indipendente dalla cache: stato letto da capo, poi
+        // colori delle sole righe richieste (`style` ha un tetto di 256 KB).
+        let from = line_starts[first];
+        let to = line_starts.get(last + 1).copied().unwrap_or(text.len());
+        let (mode, envs) = latex::scan_state(text.as_bytes(), 0, from, Mode::Default, &[]);
+        let output = latex::style(text.as_bytes(), from, to, mode, &envs);
         let mut lines = Vec::new();
         for line in first..=last {
             let start = line_starts[line];
@@ -1296,6 +1422,68 @@ mod tests {
         let starts = vec![0, 10, 11];
         assert_eq!(code_window_start(text, &starts, 2), 10);
         assert_eq!(code_window_start(text, &starts, 0), 0);
+    }
+
+    /// Salti lunghi in un documento grande (stati di lungo raggio e punti di
+    /// ripresa delle parentesi) danno gli stessi colori di una lettura
+    /// completa, anche dopo un edit che apre un ambiente matematico.
+    #[test]
+    fn latex_long_jumps_match_a_full_scan() {
+        let mut text = String::new();
+        let mut i = 0;
+        while text.len() < 700 * 1024 {
+            text.push_str(&format!(
+                "\\section{{S{i}}} testo {{a [b] (c)}} $x_{i}$ % nota {{\n\\begin{{align}}\na &= {i} \\\\\n\\end{{align}}\n"
+            ));
+            i += 1;
+        }
+        text.push_str("\\begin{verbatim}\n{ $ \\x\n");
+        for _ in 0..3 {
+            text.push_str("riga finale {x}\n");
+        }
+        let mut editor = Editor::from_text(&text);
+        editor.set_highlight_mode(HighlightMode::Latex);
+        let line_starts = editor.line_starts_for_tests();
+        let last = editor.line_count() - 1;
+        let mid = last / 2;
+        let check = |editor: &Editor, first: u64, last: u64| {
+            let actual: Vec<Vec<HighlightClass>> = editor
+                .highlight_lines(first, last)
+                .iter()
+                .zip(first..=last)
+                .map(|(spans, line)| expand(editor.line_text(line), spans))
+                .collect();
+            assert_eq!(
+                actual,
+                latex_expected(editor.text(), &line_starts, first as usize, last as usize),
+                "righe {first}..={last}"
+            );
+        };
+        check(&editor, last - 20, last);
+        check(&editor, mid, mid + 20);
+        check(&editor, 0, 10);
+        check(&editor, last - 20, last);
+        // Un edit a metà invalida gli stati e i punti di ripresa a valle.
+        let at = line_starts[mid as usize];
+        editor.set_selection(crate::Selection::caret(oxi_text::ByteOffset(at as u64)));
+        editor.insert("{\\begin{equation}\n");
+        let line_starts = editor.line_starts_for_tests();
+        let last = editor.line_count() - 1;
+        let actual: Vec<Vec<HighlightClass>> = editor
+            .highlight_lines(last - 20, last)
+            .iter()
+            .zip(last - 20..=last)
+            .map(|(spans, line)| expand(editor.line_text(line), spans))
+            .collect();
+        assert_eq!(
+            actual,
+            latex_expected(
+                editor.text(),
+                &line_starts,
+                last as usize - 20,
+                last as usize
+            )
+        );
     }
 
     #[test]
@@ -1514,6 +1702,27 @@ mod tests {
                 editor.highlight_lines(0, 1),
                 fresh.highlight_lines(0, 1),
                 "edit a {at}"
+            );
+        }
+    }
+
+    /// Aprire un blocco di codice in cima cambia lo stile delle righe sotto:
+    /// gli stati dei blocchi già calcolati non devono sopravvivere all'edit.
+    #[test]
+    fn markdown_edits_refresh_the_fence_state_below() {
+        let text = "# A\n\ntesto **b**\n\nfine **c**\n";
+        for (at, insert) in [(0usize, "```\n"), (4, "```\n"), (0, "")] {
+            let mut editor = Editor::from_text(text);
+            editor.set_highlight_mode(HighlightMode::Markdown);
+            let _ = editor.highlight_lines(0, 5);
+            editor.set_selection(crate::Selection::caret(oxi_text::ByteOffset(at as u64)));
+            editor.insert(insert);
+            let mut fresh = Editor::from_text(editor.text());
+            fresh.set_highlight_mode(HighlightMode::Markdown);
+            assert_eq!(
+                editor.highlight_lines(3, 6),
+                fresh.highlight_lines(3, 6),
+                "inserito {insert:?} a {at}"
             );
         }
     }

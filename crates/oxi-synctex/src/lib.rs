@@ -7,9 +7,18 @@
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use oxi_build::process;
+
+pub mod index;
+pub use index::{PdfSpot, SyncIndex};
+
+/// Ultimo indice letto, valido finché il file synctex non cambia
+/// (percorso, data di modifica, dimensione).
+type CachedIndex = (PathBuf, Option<SystemTime>, u64, Arc<SyncIndex>);
+static INDEX_CACHE: Mutex<Option<CachedIndex>> = Mutex::new(None);
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -50,14 +59,53 @@ impl SyncTex {
 
     /// True se accanto al PDF esiste `pdf.synctex` o `pdf.synctex.gz`.
     pub fn has_synctex_file(&self) -> bool {
-        self.pdf_path.with_extension("synctex").is_file()
-            || self.pdf_path.with_extension("synctex.gz").is_file()
+        self.synctex_file().is_some()
     }
 
-    /// Sorgente → PDF: riga/colonna 1-based del `.tex`.
+    fn synctex_file(&self) -> Option<PathBuf> {
+        [
+            self.pdf_path.with_extension("synctex.gz"),
+            self.pdf_path.with_extension("synctex"),
+        ]
+        .into_iter()
+        .find(|path| path.is_file())
+    }
+
+    /// Indice nativo del file synctex, dalla cache se il file è lo stesso.
+    pub fn index(&self) -> Option<Arc<SyncIndex>> {
+        let path = self.synctex_file()?;
+        let metadata = std::fs::metadata(&path).ok()?;
+        let (modified, len) = (metadata.modified().ok(), metadata.len());
+        let mut cache = INDEX_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((cached, cached_modified, cached_len, index)) = cache.as_ref()
+            && *cached == path
+            && *cached_modified == modified
+            && *cached_len == len
+        {
+            return Some(Arc::clone(index));
+        }
+        let index = Arc::new(SyncIndex::load(&path).ok()?);
+        *cache = Some((path, modified, len, Arc::clone(&index)));
+        Some(index)
+    }
+
+    /// Sorgente → PDF: riga/colonna 1-based del `.tex`. Indice nativo;
+    /// il CLI `synctex` resta come ripiego.
     pub fn tex_to_pdf(&self, line: usize, col: usize) -> Option<TexToPdf> {
         if !self.has_synctex_file() {
             return None;
+        }
+        if let Some(spot) = self
+            .index()
+            .and_then(|index| index.forward(&self.tex_path, line))
+        {
+            return Some(TexToPdf {
+                page: spot.page,
+                x: spot.x,
+                y: spot.y,
+            });
         }
         let output = process::run(
             "synctex",
@@ -79,6 +127,9 @@ impl SyncTex {
     pub fn pdf_to_tex(&self, page: usize, x: f32, y: f32) -> Option<PdfToTex> {
         if !self.has_synctex_file() {
             return None;
+        }
+        if let Some((file, line)) = self.index().and_then(|index| index.backward(page, x, y)) {
+            return Some(PdfToTex { file, line });
         }
         let output = process::run(
             "synctex",

@@ -21,8 +21,22 @@ pub const DEFAULT_SCALE: f32 = 1.5;
 /// Margini di ritaglio in punti PDF (alto, basso, sinistra, destra).
 pub type CropMargins = (f32, f32, f32, f32);
 
-/// Pagina renderizzata di una finestra: (indice, png, margini applicati).
-pub type RenderedPage = (usize, Vec<u8>, CropMargins);
+/// Pixel RGBA non premoltiplicati di una pagina, pronti per
+/// `iced::widget::image::Handle::from_rgba`: niente codifica PNG da
+/// rifare a ogni pagina (costava più del rendering stesso).
+#[derive(Debug, Clone)]
+pub struct RgbaPage {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+/// Pagina renderizzata di una finestra: (indice, pixel, margini applicati).
+pub type RenderedPage = (usize, RgbaPage, CropMargins);
+
+/// Documento lopdf per i link, caricato in un thread a parte: costa più
+/// del parsing hayro e serve solo a fine finestra.
+type LinksDoc = std::sync::Arc<std::sync::OnceLock<Option<lopdf::Document>>>;
 
 #[derive(Debug)]
 pub enum PdfError {
@@ -84,22 +98,44 @@ pub fn render_page_png(bytes: Vec<u8>, page_index: usize, scale: f32) -> Result<
 /// tempo di anteprima.
 pub struct PdfDocument {
     pdf: Pdf,
-    links_doc: Option<lopdf::Document>,
+    links_doc: LinksDoc,
+}
+
+impl std::fmt::Debug for PdfDocument {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PdfDocument")
+            .field("pages", &self.page_count())
+            .finish_non_exhaustive()
+    }
 }
 
 impl PdfDocument {
     /// Apre il documento una volta (hayro per il render, lopdf per
     /// i link; se lopdf non riesce, i link sono semplicemente vuoti).
     pub fn open(bytes: Vec<u8>) -> Result<Self, PdfError> {
-        let links_doc = lopdf::Document::load_mem(&bytes).ok();
+        let links_doc = LinksDoc::default();
+        let pending = std::sync::Arc::clone(&links_doc);
+        let copy = bytes.clone();
+        // lopdf (83 ms su un PDF da 1,4 MB contro 5 ms di hayro) lavora
+        // mentre hayro disegna; un panic di lopdf lascia solo i link vuoti.
+        std::thread::spawn(move || {
+            let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                lopdf::Document::load_mem(&copy).ok()
+            }))
+            .ok()
+            .flatten();
+            let _ = pending.set(loaded);
+        });
         Self::from_parts(bytes, links_doc)
     }
 
     fn open_render_only(bytes: Vec<u8>) -> Result<Self, PdfError> {
-        Self::from_parts(bytes, None)
+        let links_doc = LinksDoc::default();
+        let _ = links_doc.set(None);
+        Self::from_parts(bytes, links_doc)
     }
 
-    fn from_parts(bytes: Vec<u8>, links_doc: Option<lopdf::Document>) -> Result<Self, PdfError> {
+    fn from_parts(bytes: Vec<u8>, links_doc: LinksDoc) -> Result<Self, PdfError> {
         let pdf = Pdf::new(bytes).map_err(|error| PdfError::Parse(format!("{error:?}")))?;
         Ok(Self { pdf, links_doc })
     }
@@ -291,31 +327,84 @@ impl PdfDocument {
         crop: (f32, f32, f32, f32),
         autocrop: bool,
     ) -> Result<Vec<RenderedPage>, PdfError> {
-        let cache = RenderCache::new();
-        let mut out = Vec::with_capacity(indices.len());
-        for &index in indices {
-            let img = self.render_page_image_with(index, scale, &cache)?;
-            let (img, eff) = if crop != (0.0, 0.0, 0.0, 0.0) {
-                let (page_w, page_h) = self.page_dimensions(index)?;
-                (Self::crop_image(&img, page_w, page_h, crop)?, crop)
-            } else if autocrop {
-                let (page_w, page_h) = self.page_dimensions(index)?;
-                Self::autocrop_image(&img, page_w, page_h)
-            } else {
-                (img, (0.0, 0.0, 0.0, 0.0))
-            };
-            out.push((index, encode_png(&img)?, eff));
+        // Pagine in parallelo (fino a 4 thread, ognuno con la sua cache
+        // hayro): la finestra continua da 5 pagine era tutta in serie.
+        let workers = std::thread::available_parallelism()
+            .map_or(1, std::num::NonZero::get)
+            .min(4)
+            .min(indices.len())
+            .max(1);
+        let render_chunk = |chunk: &[usize]| -> Result<Vec<RenderedPage>, PdfError> {
+            let cache = RenderCache::new();
+            chunk
+                .iter()
+                .map(|&index| self.render_window_page(index, scale, crop, autocrop, &cache))
+                .collect()
+        };
+        if workers == 1 {
+            return render_chunk(indices);
         }
-        Ok(out)
+        let size = indices.len().div_ceil(workers);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = indices
+                .chunks(size)
+                .map(|chunk| scope.spawn(move || render_chunk(chunk)))
+                .collect();
+            let mut out = Vec::with_capacity(indices.len());
+            for handle in handles {
+                let pages = handle
+                    .join()
+                    .map_err(|_| PdfError::Render("thread di rendering interrotto".into()))??;
+                out.extend(pages);
+            }
+            Ok(out)
+        })
+    }
+
+    fn render_window_page<'a>(
+        &'a self,
+        index: usize,
+        scale: f32,
+        crop: (f32, f32, f32, f32),
+        autocrop: bool,
+        cache: &RenderCache<'a>,
+    ) -> Result<RenderedPage, PdfError> {
+        let img = self.render_page_image_with(index, scale, cache)?;
+        let (img, eff) = if crop != (0.0, 0.0, 0.0, 0.0) {
+            let (page_w, page_h) = self.page_dimensions(index)?;
+            (Self::crop_image(&img, page_w, page_h, crop)?, crop)
+        } else if autocrop {
+            let (page_w, page_h) = self.page_dimensions(index)?;
+            Self::autocrop_image(&img, page_w, page_h)
+        } else {
+            (img, (0.0, 0.0, 0.0, 0.0))
+        };
+        let rgba = img.into_rgba8();
+        let page = RgbaPage {
+            width: rgba.width(),
+            height: rgba.height(),
+            pixels: rgba.into_raw(),
+        };
+        Ok((index, page, eff))
     }
 
     /// Link cliccabili della pagina (0-based); vuoti se il documento
     /// lopdf non è disponibile.
     pub fn page_links(&self, page_index: usize) -> Result<Vec<PdfLink>, PdfError> {
-        match &self.links_doc {
+        match self.links_doc.wait() {
             Some(doc) => page_links_in_doc(doc, page_index),
             None => Ok(Vec::new()),
         }
+    }
+
+    /// Come [`Self::page_links`] ma senza attendere `lopdf`: `None` finché
+    /// il caricamento in sottofondo non è finito.
+    pub fn page_links_if_ready(&self, page_index: usize) -> Option<Vec<PdfLink>> {
+        let doc = self.links_doc.get()?;
+        Some(match doc {
+            Some(doc) => page_links_in_doc(doc, page_index).unwrap_or_default(),
+            None => Vec::new(),
+        })
     }
 
     /// Margini di auto-crop della pagina (vedi [`autocrop_margins`]).
@@ -1290,20 +1379,14 @@ pub fn page_links(bytes: &[u8], page_index: usize) -> Result<Vec<PdfLink>, PdfEr
 }
 
 fn page_links_in_doc(doc: &lopdf::Document, page_index: usize) -> Result<Vec<PdfLink>, PdfError> {
-    let pages_map = doc.get_pages();
-    let mut page_ids: Vec<lopdf::ObjectId> = pages_map.values().copied().collect();
-    page_ids.sort_by_key(|id| {
-        pages_map
-            .iter()
-            .find(|(_, page)| *page == id)
-            .map(|(number, _)| *number)
-            .unwrap_or(u32::MAX)
-    });
-    let Some(page_id) = page_ids.get(page_index) else {
+    // `get_pages` è già ordinata per numero di pagina (prima: un
+    // ordinamento con ricerca lineare per elemento, quadratico).
+    let page_ids: Vec<lopdf::ObjectId> = doc.get_pages().into_values().collect();
+    let Some(&page_id) = page_ids.get(page_index) else {
         return Err(PdfError::Empty);
     };
     let annotations = doc
-        .get_page_annotations(*page_id)
+        .get_page_annotations(page_id)
         .map_err(|error| PdfError::Parse(format!("{error:?}")))?;
     let mut links = Vec::new();
     for annot in annotations {

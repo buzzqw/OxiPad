@@ -4272,6 +4272,7 @@ dependencies = [
 name = "oxi-synctex"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "oxi-build",
 ]
 

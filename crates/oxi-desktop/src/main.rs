@@ -334,26 +334,65 @@ struct OutlineCache {
 
 struct MarkdownCache {
     revision: u64,
+    /// Blocchi della parte mostrata (o dell'intero documento se piccolo).
     items: Vec<markdown::Item>,
-    /// `Some` = documento troppo grande per la vista ricca: `items`
-    /// resta vuoto e l'anteprima mostra questo editor read-only con
-    /// la sorgente Markdown (disegna solo le righe visibili).
-    source_editor: Option<Editor>,
+    /// Documento grande: inizio (riga 0-based, byte) di ogni parte. Vuoto
+    /// se il documento si mostra intero.
+    parts: Vec<(u64, usize)>,
+    /// Parte mostrata.
+    part: usize,
+    /// Scelta con ◀ ▶: la parte non segue il cursore finché non si scrive.
+    pinned: bool,
 }
 
-/// Vero se la vista ricca costerebbe troppi widget: il conteggio righe
-/// (controllo pre-parse, blocchi ≤ righe a meno di espansioni) o quello
-/// dei blocchi parsati supera la soglia.
-fn markdown_use_source_fallback(line_count: u64, item_count: usize) -> bool {
-    line_count as usize > MD_RICH_PREVIEW_MAX_ITEMS || item_count > MD_RICH_PREVIEW_MAX_ITEMS
+/// Vero se il documento va mostrato a parti: costruire un widget per ogni
+/// blocco di un libro (migliaia) costava RAM e millisecondi a fotogramma.
+fn markdown_needs_parts(line_count: u64) -> bool {
+    line_count as usize > MD_RICH_PREVIEW_MAX_ITEMS
 }
 
-/// Editor read-only con evidenziazione Markdown per il fallback.
-fn markdown_source_editor(text: &str) -> Editor {
-    let mut editor = Editor::from_text(text);
-    editor.set_read_only(true);
-    editor.set_highlight_mode(HighlightMode::Markdown);
-    editor
+/// Una parte si chiude a un titolo dopo almeno 200 righe, o a una riga
+/// vuota dopo 600; mai dentro un blocco di codice, salvo oltre 2000 righe.
+const MD_PART_MIN_LINES: u64 = 200;
+const MD_PART_MAX_LINES: u64 = 600;
+const MD_PART_HARD_LINES: u64 = 2000;
+
+/// Inizio (riga 0-based, byte) di ogni parte di un Markdown grande.
+fn markdown_parts(text: &str) -> Vec<(u64, usize)> {
+    let mut parts = vec![(0u64, 0usize)];
+    let mut fenced = false;
+    let mut offset = 0usize;
+    for (line, raw) in text.split_inclusive('\n').enumerate() {
+        let line = line as u64;
+        let trimmed = raw.trim_start();
+        let length = line - parts.last().map_or(0, |part| part.0);
+        let fence = trimmed.starts_with("```") || trimmed.starts_with("~~~");
+        let cut = length >= MD_PART_HARD_LINES
+            || (!fenced && trimmed.starts_with('#') && length >= MD_PART_MIN_LINES)
+            || (!fenced && trimmed.trim().is_empty() && length >= MD_PART_MAX_LINES);
+        if cut && line > 0 {
+            parts.push((line, offset));
+        }
+        if fence {
+            fenced = !fenced;
+        }
+        offset += raw.len();
+    }
+    parts
+}
+
+/// Parte che contiene la riga `line`.
+fn markdown_part_of(parts: &[(u64, usize)], line: u64) -> usize {
+    parts
+        .partition_point(|part| part.0 <= line)
+        .saturating_sub(1)
+}
+
+/// Blocchi della parte `part` (o di tutto il testo se `parts` è vuoto).
+fn markdown_part_items(text: &str, parts: &[(u64, usize)], part: usize) -> Vec<markdown::Item> {
+    let start = parts.get(part).map_or(0, |part| part.1);
+    let end = parts.get(part + 1).map_or(text.len(), |part| part.1);
+    markdown::parse(&text[start..end]).collect()
 }
 
 /// Butta handle, crop e link delle pagine fuori dal raggio trattenuto
@@ -451,6 +490,8 @@ type PdfRender = Result<
         usize,
         f32,
         (f32, f32),
+        // Documento i cui link sono ancora in caricamento (vedi `PdfLinks`).
+        Option<Arc<oxi_pdf::PdfDocument>>,
     ),
     String,
 >;
@@ -670,7 +711,8 @@ enum Msg {
     Editor(EditorMsg),
     /// Eventi dell'editor sorgente dell'anteprima Markdown grande
     /// (fallback): instradati alla cache, mai al documento vero.
-    MarkdownPreviewEditor(EditorMsg),
+    /// Parte precedente/successiva dell'anteprima di un Markdown grande.
+    MarkdownPart(i32),
     Key(keyboard::Event),
     PaletteInput(String),
     PaletteSubmit,
@@ -992,6 +1034,8 @@ enum Msg {
     TerminalClear,
     TerminalCtrl(char),
     PdfRendered(TabId, PdfRender),
+    /// Link delle pagine appena disegnate, arrivati dopo le pagine.
+    PdfLinks(TabId, (u64, u64, u64), Vec<(usize, Vec<oxi_pdf::PdfLink>)>),
     PdfPage(i32),
     PdfPageInput(String),
     PdfPageSubmit,
@@ -4068,59 +4112,106 @@ impl State {
             .and_then(OsStr::to_str)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        // Il conteggio righe basta a decidere il fallback: su 50.000 righe
-        // non si parsano nemmeno i blocchi, che restavano in memoria fino
-        // alla scelta della vista virtualizzata.
-        let line_fallback = markdown_use_source_fallback(editor.line_count(), 0);
-        let items = if !line_fallback && matches!(extension.as_str(), "md" | "markdown") {
-            markdown::parse(editor.text()).collect()
+        let markdown_file = matches!(extension.as_str(), "md" | "markdown");
+        // Documento grande: si analizza solo la parte col cursore (costo
+        // costante anche su un libro da 50.000 righe).
+        let parts = if markdown_file && markdown_needs_parts(editor.line_count()) {
+            markdown_parts(editor.text())
         } else {
             Vec::new()
         };
-        if self.settings.preview_mermaid() {
-            for item in &items {
-                if let markdown::Item::CodeBlock {
-                    language: Some(language),
-                    code,
-                    ..
-                } = item
-                    && language == "mermaid"
-                    && !self.mermaid_cache.contains_key(code)
-                    && let Ok(svg) = oxmaid::render(&if code.trim_start().starts_with("---") {
-                        code.clone()
-                    } else {
-                        // Look classic: etichette come veri <text> SVG
-                        // (il neo usa foreignObject HTML, invisibile a resvg).
-                        format!("---\nconfig:\n  look: classic\n  theme: default\n---\n{code}")
-                    })
-                {
-                    self.mermaid_cache.insert(
-                        code.clone(),
-                        iced::widget::svg::Handle::from_memory(svg.into_bytes()),
-                    );
-                }
-            }
-        }
-        // Documento enorme: la vista ricca costruirebbe migliaia di
-        // widget (RAM e frame alle stelle). Si mostra la sorgente con
-        // l'editor virtualizzato (solo righe visibili).
-        let source_editor = if markdown_use_source_fallback(editor.line_count(), items.len()) {
-            Some(markdown_source_editor(editor.text()))
+        let part = markdown_part_of(&parts, editor.source_position().0);
+        let items = if markdown_file {
+            markdown_part_items(editor.text(), &parts, part)
         } else {
-            None
+            Vec::new()
         };
+        let revision = editor.revision();
+        self.render_mermaid(&items);
         self.markdown_cache.insert(
             tab,
             MarkdownCache {
-                revision: editor.revision(),
-                items: if source_editor.is_some() {
-                    Vec::new()
-                } else {
-                    items
-                },
-                source_editor,
+                revision,
+                items,
+                parts,
+                part,
+                pinned: false,
             },
         );
+    }
+
+    /// Diagrammi Mermaid dei blocchi, in cache per sorgente.
+    fn render_mermaid(&mut self, items: &[markdown::Item]) {
+        if !self.settings.preview_mermaid() {
+            return;
+        }
+        for item in items {
+            if let markdown::Item::CodeBlock {
+                language: Some(language),
+                code,
+                ..
+            } = item
+                && language == "mermaid"
+                && !self.mermaid_cache.contains_key(code)
+                && let Ok(svg) = oxmaid::render(&if code.trim_start().starts_with("---") {
+                    code.clone()
+                } else {
+                    // Look classic: etichette come veri <text> SVG
+                    // (il neo usa foreignObject HTML, invisibile a resvg).
+                    format!("---\nconfig:\n  look: classic\n  theme: default\n---\n{code}")
+                })
+            {
+                self.mermaid_cache.insert(
+                    code.clone(),
+                    iced::widget::svg::Handle::from_memory(svg.into_bytes()),
+                );
+            }
+        }
+    }
+
+    /// Mostra la parte `part` del Markdown grande attivo; `pinned` la
+    /// blocca finché non si scrive (navigazione con ◀ ▶).
+    fn show_markdown_part(&mut self, part: usize, pinned: bool) {
+        let Some(tab) = self.active() else { return };
+        let Some(editor) = self.documents.get(&tab) else {
+            return;
+        };
+        let Some(cache) = self.markdown_cache.get(&tab) else {
+            return;
+        };
+        if cache.parts.is_empty() || cache.revision != editor.revision() {
+            return;
+        }
+        let part = part.min(cache.parts.len() - 1);
+        if part == cache.part {
+            if let Some(cache) = self.markdown_cache.get_mut(&tab) {
+                cache.pinned |= pinned;
+            }
+            return;
+        }
+        let items = markdown_part_items(editor.text(), &cache.parts, part);
+        self.render_mermaid(&items);
+        if let Some(cache) = self.markdown_cache.get_mut(&tab) {
+            cache.items = items;
+            cache.part = part;
+            cache.pinned = pinned;
+        }
+    }
+
+    /// Il cursore è passato in un'altra parte: l'anteprima lo segue.
+    fn follow_markdown_part(&mut self) {
+        let Some(tab) = self.active() else { return };
+        let (Some(editor), Some(cache)) = (self.documents.get(&tab), self.markdown_cache.get(&tab))
+        else {
+            return;
+        };
+        if cache.parts.is_empty() || cache.pinned || cache.revision != editor.revision() {
+            return;
+        }
+        let part = markdown_part_of(&cache.parts, editor.source_position().0);
+        if part != cache.part {
+            self.show_markdown_part(part, false);
+        }
     }
 
     fn commit_spreadsheet(&mut self) -> Result<(), String> {
@@ -6819,7 +6910,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     // movimento, hover, tick orologio, scroll/resize) non li toccano:
     // senza questo gate, passare il mouse sulla menubar ricostruiva
     // le ~600 voci (con letture FS dei profili) a ogni evento -> CPU 100%.
-    let editor_msg = matches!(msg, Msg::Editor(_) | Msg::MarkdownPreviewEditor(_));
+    let editor_msg = matches!(msg, Msg::Editor(_));
     let tick_msg = matches!(msg, Msg::Tick);
     let flood_msg = matches!(
         msg,
@@ -6834,7 +6925,6 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             | Msg::MenuScroll { .. }
             | Msg::WindowResized(_)
             | Msg::Editor(_)
-            | Msg::MarkdownPreviewEditor(_)
     );
     if !flood_msg {
         state.menus_generation = state.menus_generation.wrapping_add(1);
@@ -6854,6 +6944,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     }
     if editor_msg {
         env_sync::follow(state);
+        if state.panels.right_open {
+            state.follow_markdown_part();
+        }
     }
     // Il testo si rianalizza al battito dell'orologio, non a ogni tasto.
     let mut follow = None;
@@ -8181,13 +8274,12 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             });
             state.close_menus();
         }
-        Msg::MarkdownPreviewEditor(action) => {
-            // Sorgente dell'anteprima Markdown grande (read-only).
+        Msg::MarkdownPart(delta) => {
             if let Some(tab) = state.active()
-                && let Some(cache) = state.markdown_cache.get_mut(&tab)
-                && let Some(editor) = cache.source_editor.as_mut()
+                && let Some(cache) = state.markdown_cache.get(&tab)
             {
-                let _ = editor.handle(action);
+                let part = cache.part.saturating_add_signed(delta as isize);
+                state.show_markdown_part(part, true);
             }
         }
         Msg::Editor(action) => {
@@ -10634,7 +10726,25 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::PdfRendered(tab, result) => {
             state.pdf_pending.remove(&tab);
             match result {
-                Ok((rendered, stamp, page, pages, zoom, page_size)) => {
+                Ok((rendered, stamp, page, pages, zoom, page_size, links_doc)) => {
+                    let indices: Vec<usize> = rendered.iter().map(|page| page.0).collect();
+                    let links_task = links_doc.map(|doc| {
+                        Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    indices
+                                        .into_iter()
+                                        .map(|index| {
+                                            (index, doc.page_links(index).unwrap_or_default())
+                                        })
+                                        .collect()
+                                })
+                                .await
+                                .unwrap_or_default()
+                            },
+                            move |links| Msg::PdfLinks(tab, stamp, links),
+                        )
+                    });
                     let crop_requested = if state.settings.preview_crop_enabled() {
                         state.settings.preview_crop_margins()
                     } else {
@@ -10701,8 +10811,22 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.pdf_views.insert(tab, (anchored, zoom));
                     state.pdf_page_text = (anchored + 1).to_string();
                     state.status = format!("Anteprima PDF: pagina {} di {pages}", anchored + 1);
+                    if let Some(task) = links_task {
+                        return task;
+                    }
                 }
                 Err(error) => state.status = format!("Anteprima PDF: {error}"),
+            }
+        }
+        Msg::PdfLinks(tab, stamp, links) => {
+            if let Some(preview) = state.pdf_previews.get_mut(&tab)
+                && preview.stamp == stamp
+            {
+                for (index, page_links) in links {
+                    if let Some(slot) = preview.links.get_mut(index) {
+                        *slot = page_links;
+                    }
+                }
             }
         }
         Msg::PdfPage(delta) => {
@@ -12430,6 +12554,26 @@ fn start_search(state: &mut State) -> Task<Msg> {
     )
 }
 
+/// Dimensioni di una pagina in punti PDF, dal documento già aperto per
+/// l'anteprima se è lo stesso file: prima ogni clic SyncTeX rileggeva e
+/// riparsava l'intero PDF.
+fn pdf_page_size(pdf: &Path, page: usize) -> Result<(f32, f32), String> {
+    let stamp = pdf_stamp(pdf);
+    let cached = PDF_DOC_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .filter(|(path, cached_stamp, _)| path == pdf && Some(*cached_stamp) == stamp)
+        .map(|(_, _, doc)| Arc::clone(doc));
+    match cached {
+        Some(doc) => doc.page_dimensions(page).map_err(|error| error.to_string()),
+        None => {
+            let bytes = fs::read(pdf).map_err(|error| error.to_string())?;
+            oxi_pdf::page_dimensions(bytes, page).map_err(|error| error.to_string())
+        }
+    }
+}
+
 fn pdf_stamp(path: &Path) -> Option<(u64, u64, u64)> {
     let metadata = fs::metadata(path).ok()?;
     let modified = metadata
@@ -12635,15 +12779,23 @@ fn request_pdf_preview(state: &mut State) -> Task<Msg> {
                 .render_window(&indices, eff_zoom, crop, crop_enabled)
                 .map_err(|error| error.to_string())?;
             let mut rendered = Vec::with_capacity(window.len());
-            for (index, png, eff) in window {
+            let mut links_pending = false;
+            for (index, page, eff) in window {
+                // I link arrivano dopo, se lopdf sta ancora caricando: le
+                // pagine non aspettano (prima 83 ms in più per PDF nuovo).
                 let links = if show_links_flag {
-                    doc.page_links(index).unwrap_or_default()
+                    doc.page_links_if_ready(index).unwrap_or_else(|| {
+                        links_pending = true;
+                        Vec::new()
+                    })
                 } else {
                     Vec::new()
                 };
-                rendered.push((index, image::Handle::from_bytes(png), eff, links));
+                let handle = image::Handle::from_rgba(page.width, page.height, page.pixels);
+                rendered.push((index, handle, eff, links));
             }
-            Ok((rendered, stamp, page, pages, zoom, page_size))
+            let links_doc = links_pending.then_some(doc);
+            Ok((rendered, stamp, page, pages, zoom, page_size, links_doc))
         },
         move |result| Msg::PdfRendered(tab, result),
     )
@@ -12721,9 +12873,7 @@ fn sync_tex_backward(state: &mut State) -> Task<Msg> {
     state.status = "SyncTeX: cerco la riga...".to_string();
     Task::perform(
         async move {
-            let bytes = fs::read(&pdf).map_err(|error| error.to_string())?;
-            let (width, height) =
-                oxi_pdf::page_dimensions(bytes, page).map_err(|error| error.to_string())?;
+            let (width, height) = pdf_page_size(&pdf, page)?;
             SyncTex::new(path, pdf)
                 .pdf_to_tex(page + 1, width / 2.0, height / 2.0)
                 .ok_or_else(|| "nessun risultato SyncTeX per questa pagina".to_string())
@@ -12761,9 +12911,7 @@ fn sync_tex_click(state: &mut State, page: usize, x_ratio: f32, y_ratio: f32) ->
     state.status = "SyncTeX: cerco la riga...".to_string();
     Task::perform(
         async move {
-            let bytes = fs::read(&pdf).map_err(|error| error.to_string())?;
-            let (width, height) =
-                oxi_pdf::page_dimensions(bytes, page).map_err(|error| error.to_string())?;
+            let (width, height) = pdf_page_size(&pdf, page)?;
             let x = (x_ratio.clamp(0.0, 1.0) * width).max(0.0);
             let y = (y_ratio.clamp(0.0, 1.0) * height).max(0.0);
             SyncTex::new(path, pdf)
@@ -17201,7 +17349,7 @@ fn preview_button_dyn<'a>(
     }
 }
 
-fn preview_view(state: &State) -> Element<'_, Msg> {
+fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
     let Some(path) = active_path(state) else {
         return text("Nessun documento attivo").size(12).into();
     };
@@ -17217,11 +17365,35 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
         let Some(cache) = state.markdown_cache.get(&tab) else {
             return text("Anteprima in aggiornamento...").size(12).into();
         };
-        if let Some(editor) = &cache.source_editor {
-            // Fallback per documenti enormi: sorgente virtualizzata.
-            let palette = theme_palette(&state.settings);
-            return editor.view_with(palette).map(Msg::MarkdownPreviewEditor);
-        }
+        // Documento grande: barra delle parti sopra la parte mostrata.
+        let part_bar = (!cache.parts.is_empty()).then(|| {
+            let c = chrome(state);
+            let first = cache.parts[cache.part].0 + 1;
+            let last = cache.parts.get(cache.part + 1).map_or_else(
+                || state.active_editor().map_or(first, Editor::line_count),
+                |next| next.0,
+            );
+            row![
+                preview_button(c, "◀", Msg::MarkdownPart(-1), None),
+                text(format!(
+                    "Parte {} di {} · righe {first}–{last}",
+                    cache.part + 1,
+                    cache.parts.len()
+                ))
+                .size(11)
+                .color(c.text_dim),
+                preview_button(c, "▶", Msg::MarkdownPart(1), None),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center)
+            .padding(Padding::from([4.0, 8.0]))
+        });
+        let with_bar = |body: Element<'a, Msg>| -> Element<'a, Msg> {
+            match part_bar {
+                Some(bar) => column![bar, body].height(Length::Fill).into(),
+                None => body,
+            }
+        };
         let theme = if state.settings.is_dark() {
             Theme::Dark
         } else {
@@ -17235,19 +17407,21 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
         if !has_mermaid {
             // Via veloce: una sola vista per tutti gli item (quella
             // per-item ricostruisce migliaia di viste a ogni frame).
-            return scrollable(
-                container(markdown::view(cache.items.iter(), theme).map(|_uri| Msg::Nothing))
-                    .padding(Padding::from(8)),
-            )
-            .id(MD_PREVIEW_ID)
-            .direction(iced::widget::scrollable::Direction::Vertical(
-                iced::widget::scrollable::Scrollbar::new()
-                    .width(12.0)
-                    .scroller_width(10.0),
-            ))
-            .height(Length::Fill)
-            .width(Length::Fill)
-            .into();
+            return with_bar(
+                scrollable(
+                    container(markdown::view(cache.items.iter(), theme).map(|_uri| Msg::Nothing))
+                        .padding(Padding::from(8)),
+                )
+                .id(MD_PREVIEW_ID)
+                .direction(iced::widget::scrollable::Direction::Vertical(
+                    iced::widget::scrollable::Scrollbar::new()
+                        .width(12.0)
+                        .scroller_width(10.0),
+                ))
+                .height(Length::Fill)
+                .width(Length::Fill)
+                .into(),
+            );
         }
         let mut blocks = column![].spacing(8);
         for item in &cache.items {
@@ -17271,16 +17445,18 @@ fn preview_view(state: &State) -> Element<'_, Msg> {
                 );
             }
         }
-        return scrollable(container(blocks).padding(Padding::from(8)))
-            .id(MD_PREVIEW_ID)
-            .direction(iced::widget::scrollable::Direction::Vertical(
-                iced::widget::scrollable::Scrollbar::new()
-                    .width(12.0)
-                    .scroller_width(10.0),
-            ))
-            .height(Length::Fill)
-            .width(Length::Fill)
-            .into();
+        return with_bar(
+            scrollable(container(blocks).padding(Padding::from(8)))
+                .id(MD_PREVIEW_ID)
+                .direction(iced::widget::scrollable::Direction::Vertical(
+                    iced::widget::scrollable::Scrollbar::new()
+                        .width(12.0)
+                        .scroller_width(10.0),
+                ))
+                .height(Length::Fill)
+                .width(Length::Fill)
+                .into(),
+        );
     }
     let pdf = project_pdf_path(state).unwrap_or_else(|| path.with_extension("pdf"));
     if pdf.is_file() {
@@ -28396,31 +28572,42 @@ mod tests {
     }
 
     #[test]
-    fn markdown_50k_lines_uses_the_virtualized_fallback() {
+    fn markdown_50k_lines_is_previewed_in_parts() {
         // Il caso della segnalazione U11: 50.000 righe costruivano la vista
-        // ricca (un widget per blocco) e consumavano centinaia di MB.
-        let text: String = (0..50_000)
-            .map(|index| {
-                if index % 100 == 0 {
-                    format!("## Sezione {}\n", index / 100)
-                } else {
-                    format!("Riga {index}: **grassetto** e `codice` con lorem ipsum.\n")
-                }
-            })
-            .collect();
-        let editor = Editor::from_text(&text);
-        assert!(editor.line_count() >= 50_000);
-        // La decisione avviene sul conteggio righe, prima del parse dei
-        // blocchi: è il percorso usato da `refresh_markdown`.
-        assert!(markdown_use_source_fallback(editor.line_count(), 0));
-        let source = markdown_source_editor(editor.text());
-        // L'editor virtualizzato disegna solo le righe visibili.
-        assert!(source.is_read_only());
-        assert!(source.line_count() >= 50_000);
-        // Soglia: sotto i 600 blocchi resta la vista ricca.
-        assert!(!markdown_use_source_fallback(600, 600));
-        assert!(markdown_use_source_fallback(601, 10));
-        assert!(markdown_use_source_fallback(10, 601));
+        // ricca (un widget per blocco) e consumavano centinaia di MB; poi
+        // si ripiegava sulla sola sorgente (X-6). Ora la vista ricca mostra
+        // una parte alla volta, tagliata ai titoli.
+        let mut text = String::new();
+        for index in 0..50_000 {
+            if index % 100 == 0 {
+                text.push_str(&format!("## Sezione {}\n", index / 100));
+            } else if index == 30_150 {
+                text.push_str("```\n# non è un titolo\n");
+            } else if index == 30_450 {
+                text.push_str("```\n");
+            } else {
+                text.push_str(&format!("Riga {index}: **grassetto** e `codice`.\n"));
+            }
+        }
+        assert!(markdown_needs_parts(50_000));
+        assert!(!markdown_needs_parts(600));
+        let parts = markdown_parts(&text);
+        assert!(parts.len() > 50, "{} parti", parts.len());
+        for pair in parts.windows(2) {
+            let lines = pair[1].0 - pair[0].0;
+            assert!(
+                (MD_PART_MIN_LINES..=MD_PART_HARD_LINES).contains(&lines),
+                "{pair:?}"
+            );
+            // Ogni parte comincia al byte della sua riga, su un titolo.
+            assert!(text[pair[1].1..].starts_with("## Sezione"), "{pair:?}");
+        }
+        // Nessun taglio dentro il blocco di codice.
+        assert!(!parts.iter().any(|part| (30_151..=30_451).contains(&part.0)));
+        let part = markdown_part_of(&parts, 25_000);
+        assert!(parts[part].0 <= 25_000 && parts.get(part + 1).is_none_or(|next| next.0 > 25_000));
+        let items = markdown_part_items(&text, &parts, part);
+        assert!(!items.is_empty() && items.len() <= MD_PART_HARD_LINES as usize);
     }
 
     #[test]

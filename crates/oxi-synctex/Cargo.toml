@@ -10,3 +10,4 @@ publish = false
 
 [dependencies]
 oxi-build = { path = "../oxi-build" }
+flate2 = "1.1"
