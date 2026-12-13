@@ -37,8 +37,11 @@
 
 - [x] X-6: rendered preview for Markdown books, one part at a time following
       the cursor (2026-12-13).
-- [ ] Native SyncTeX: confirm forward/backward against `synctex view/edit`
-      on real pdfTeX/XeLaTeX/Tectonic output (no TeX Live on the dev machine).
+- [x] Native SyncTeX confirmed against `synctex view/edit` (TeX Live 2026:
+      pdfLaTeX, XeLaTeX, LuaLaTeX; OBSSv2 578 pages): forward page equal
+      99–100%, backward exact line 74–78% (rest in margins/whitespace).
+      Harness: `crates/oxi-synctex/tests/compare_cli.rs` (ignored).
+- [ ] Native SyncTeX: check Tectonic output (not installed on the test box).
 - [ ] Typst: incremental reparse (`Source::edit`) — today ~29 ms per edit
       on a 265 KB file (was 40 s per frame).
 - [ ] DOCX/ODT fallback: embed local images (alt text is kept today).

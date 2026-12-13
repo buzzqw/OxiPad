@@ -20,6 +20,18 @@ struct Point {
     line: u32,
     h: i32,
     v: i32,
+    /// Stessa riga del box che lo contiene: in pdfTeX/XeTeX/LuaTeX ogni
+    /// riga visiva comincia con un record che porta la riga di *fine*
+    /// paragrafo, non quella del testo. Si usa solo se non c'è altro.
+    weak: bool,
+    /// Estensione verticale del box che lo contiene (v - altezza,
+    /// v + profondità): un clic dentro il box sceglie questa riga visiva.
+    top: i32,
+    bottom: i32,
+    /// Estensione orizzontale dello stesso box: nelle pagine a più colonne
+    /// la riga visiva si sceglie anche in orizzontale.
+    left: i32,
+    right: i32,
 }
 
 /// Posizione nel PDF: pagina 1-based e coordinate in punti PDF
@@ -34,10 +46,16 @@ pub struct PdfSpot {
 #[derive(Debug, Default)]
 pub struct SyncIndex {
     inputs: HashMap<u32, PathBuf>,
+    /// File del progetto (sotto la cartella del synctex): nei clic hanno la
+    /// precedenza su quelli della distribuzione TeX (pgf, classi...).
+    local: std::collections::HashSet<u32>,
     /// Punti per pagina (indice 0 = pagina 1), in ordine di lettura.
     pages: Vec<Vec<Point>>,
     /// Prima occorrenza di ogni riga: tag → riga → (pagina 1-based, h, v).
     first: HashMap<u32, BTreeMap<u32, (u32, i32, i32)>>,
+    /// Righe che compaiono solo come fine paragrafo (riga vuota, `\item`
+    /// successivo): prima occorrenza, come `synctex view`.
+    weak: HashMap<u32, BTreeMap<u32, (u32, i32, i32)>>,
     /// Come `first`, dai soli box: usata quando una riga non ha glifi.
     first_box: HashMap<u32, BTreeMap<u32, (u32, i32, i32)>>,
     unit: f64,
@@ -72,6 +90,12 @@ impl SyncIndex {
         let mut reader = BufReader::with_capacity(256 * 1024, reader);
         let mut line = Vec::new();
         let mut page: u32 = 0;
+        // Righe dei box aperti, per riconoscere i record «deboli».
+        let mut boxes: Vec<Point> = Vec::new();
+        // Riga del box esterno della pagina (dove è scattata la
+        // composizione): LuaTeX la assegna anche a crenature e glifi di
+        // paragrafi di altre righe.
+        let mut page_line: Option<(u32, u32)> = None;
         while {
             line.clear();
             reader.read_until(b'\n', &mut line)? > 0
@@ -88,13 +112,37 @@ impl SyncIndex {
                         index.pages.resize_with(page as usize, Vec::new);
                     }
                 }
-                b'}' => page = 0,
+                b'}' => {
+                    page = 0;
+                    boxes.clear();
+                    page_line = None;
+                }
                 b'x' | b'k' | b'g' | b'$' => {
-                    if let Some(point) = parse_point(rest) {
+                    if let Some(mut point) = parse_point(rest) {
+                        if let Some(outer) = boxes.last() {
+                            point.weak = (outer.tag == point.tag && outer.line == point.line)
+                                || page_line == Some((point.tag, point.line));
+                            point.top = outer.top.min(point.v);
+                            point.bottom = outer.bottom.max(point.v);
+                            point.left = outer.left.min(point.h);
+                            point.right = outer.right.max(point.h);
+                        }
                         index.add_point(page, point, false);
                     }
                 }
-                b'(' | b'h' | b'[' | b'v' => {
+                b'(' | b'[' => {
+                    if let Some(point) = parse_point(rest) {
+                        if kind == b'[' && boxes.is_empty() {
+                            page_line = Some((point.tag, point.line));
+                        }
+                        boxes.push(point);
+                        index.add_point(page, point, true);
+                    }
+                }
+                b')' | b']' => {
+                    boxes.pop();
+                }
+                b'h' | b'v' => {
                     if let Some(point) = parse_point(rest) {
                         index.add_point(page, point, true);
                     }
@@ -144,30 +192,46 @@ impl SyncIndex {
         } else {
             base.join(path)
         };
-        self.inputs.insert(tag, normalize(&path));
+        let path = normalize(&path);
+        if path.starts_with(normalize(base)) {
+            self.local.insert(tag);
+        }
+        self.inputs.insert(tag, path);
     }
 
     fn add_point(&mut self, page: u32, point: Point, is_box: bool) {
         if page == 0 || point.line == 0 {
             return;
         }
-        let firsts = if is_box {
-            &mut self.first_box
-        } else {
-            &mut self.first
-        };
-        firsts
-            .entry(point.tag)
-            .or_default()
-            .entry(point.line)
-            .or_insert((page, point.h, point.v));
+        let spot = (page, point.h, point.v);
         if is_box {
+            self.first_box
+                .entry(point.tag)
+                .or_default()
+                .entry(point.line)
+                .or_insert(spot);
             return;
+        }
+        if point.weak {
+            self.weak
+                .entry(point.tag)
+                .or_default()
+                .entry(point.line)
+                .or_insert(spot);
+        } else {
+            self.first
+                .entry(point.tag)
+                .or_default()
+                .entry(point.line)
+                .or_insert(spot);
         }
         let points = &mut self.pages[page as usize - 1];
         // Un punto per tratto: stessa riga sorgente sulla stessa riga visiva.
         if points.last().is_some_and(|last| {
-            last.tag == point.tag && last.line == point.line && last.v == point.v
+            last.tag == point.tag
+                && last.line == point.line
+                && last.v == point.v
+                && last.weak == point.weak
         }) {
             return;
         }
@@ -210,21 +274,37 @@ impl SyncIndex {
     pub fn forward(&self, source: &Path, line: usize) -> Option<PdfSpot> {
         let tag = self.tag_for(source)?;
         let line = u32::try_from(line).ok()?;
-        let lookup = |map: &HashMap<u32, BTreeMap<u32, (u32, i32, i32)>>| {
-            let lines = map.get(&tag)?;
-            lines
-                .get(&line)
-                .or_else(|| lines.range(line..).next().map(|(_, hit)| hit))
-                .or_else(|| lines.range(..line).next_back().map(|(_, hit)| hit))
-                .copied()
+        let maps = [&self.first, &self.weak, &self.first_box];
+        // Riga esatta: testo, poi fine paragrafo, poi box.
+        let exact = maps
+            .iter()
+            .find_map(|map| map.get(&tag).and_then(|lines| lines.get(&line)).copied());
+        // Altrimenti la riga più vicina che ha qualcosa nel PDF, di
+        // qualunque tipo: il contenuto di un ambiente (multicols, tabelle)
+        // è spesso attribuito solo alla riga che lo chiude.
+        let nearest = |following: bool| {
+            maps.iter()
+                .filter_map(|map| {
+                    let lines = map.get(&tag)?;
+                    if following {
+                        lines.range(line..).next()
+                    } else {
+                        lines.range(..line).next_back()
+                    }
+                    .map(|(&found, &hit)| (found, hit))
+                })
+                // A parità di riga vince la prima mappa (testo).
+                .reduce(|best, next| {
+                    let closer = if following {
+                        next.0 < best.0
+                    } else {
+                        next.0 > best.0
+                    };
+                    if closer { next } else { best }
+                })
+                .map(|(_, hit)| hit)
         };
-        let exact = |map: &HashMap<u32, BTreeMap<u32, (u32, i32, i32)>>| {
-            map.get(&tag).and_then(|lines| lines.get(&line)).copied()
-        };
-        let (page, h, v) = exact(&self.first)
-            .or_else(|| exact(&self.first_box))
-            .or_else(|| lookup(&self.first))
-            .or_else(|| lookup(&self.first_box))?;
+        let (page, h, v) = exact.or_else(|| nearest(true)).or_else(|| nearest(false))?;
         Some(PdfSpot {
             page: page as usize,
             x: self.sp_to_bp(h, self.x_offset),
@@ -239,23 +319,45 @@ impl SyncIndex {
         let points = self.pages.get(page.checked_sub(1)?)?;
         let h = self.bp_to_sp(x, self.x_offset);
         let v = self.bp_to_sp(y, self.y_offset);
-        // La linea di base sta sotto il testo: si preferisce la prima riga
-        // visiva la cui base è sotto il punto, entro un'interlinea.
-        let row = points.iter().map(|point| point.v).min_by_key(|&row| {
-            let below = i64::from(row) - i64::from(v);
-            if below >= 0 { below } else { -below * 2 }
+        // Prima i file del progetto, se la pagina ne ha.
+        let local = points.iter().any(|point| self.local.contains(&point.tag));
+        let candidates = || {
+            points
+                .iter()
+                .filter(move |point| !local || self.local.contains(&point.tag))
+        };
+        // Riga visiva (box) che contiene il punto, altrimenti la più vicina:
+        // distanza dai bordi in verticale e in orizzontale (colonne).
+        let outside = |low: i32, high: i32, at: i32| {
+            if at < low {
+                i64::from(low) - i64::from(at)
+            } else if at > high {
+                i64::from(at) - i64::from(high)
+            } else {
+                0
+            }
+        };
+        let chosen = candidates().min_by_key(|point| {
+            (
+                outside(point.top, point.bottom, v) + outside(point.left, point.right, h),
+                i64::from(point.v).abs_diff(i64::from(v)),
+            )
         })?;
-        let best = points
-            .iter()
-            .filter(|point| point.v == row)
+        let same_box = |point: &&Point| {
+            point.v == chosen.v && point.left == chosen.left && point.right == chosen.right
+        };
+        // Sulla riga visiva contano i record del testo; quelli «deboli»
+        // (riga di fine paragrafo) solo se la riga non ha altro.
+        let strong = candidates().filter(same_box).any(|point| !point.weak);
+        let on_row = || {
+            candidates()
+                .filter(same_box)
+                .filter(move |point| !strong || !point.weak)
+        };
+        let best = on_row()
             .filter(|point| point.h <= h)
             .max_by_key(|point| point.h)
-            .or_else(|| {
-                points
-                    .iter()
-                    .filter(|point| point.v == row)
-                    .min_by_key(|point| point.h)
-            })?;
+            .or_else(|| on_row().min_by_key(|point| point.h))?;
         let file = self.inputs.get(&best.tag)?.clone();
         Some((file, best.line as usize))
     }
@@ -303,13 +405,29 @@ fn parse_point(rest: &[u8]) -> Option<Point> {
     let tag = parse_int(place.next()?)?;
     let line = parse_int(place.next()?)?;
     let mut position = parts.next()?.split(|&b| b == b',');
-    let h = parse_int(position.next()?)?;
-    let v = parse_int(position.next()?)?;
+    let h = i32::try_from(parse_int(position.next()?)?).ok()?;
+    let v = i32::try_from(parse_int(position.next()?)?).ok()?;
+    // Box: larghezza, altezza, profondità.
+    let (mut top, mut bottom, mut right) = (v, v, h);
+    if let Some(size) = parts.next() {
+        let mut size = size.split(|&b| b == b',');
+        let width = size.next().and_then(parse_int).unwrap_or(0).max(0);
+        right = h.saturating_add(i32::try_from(width).unwrap_or(0));
+        let height = size.next().and_then(parse_int).unwrap_or(0).max(0);
+        let depth = size.next().and_then(parse_int).unwrap_or(0).max(0);
+        top = v.saturating_sub(i32::try_from(height).unwrap_or(0));
+        bottom = v.saturating_add(i32::try_from(depth).unwrap_or(0));
+    }
     Some(Point {
         tag: u32::try_from(tag).ok()?,
         line: u32::try_from(line).ok()?,
-        h: i32::try_from(h).ok()?,
-        v: i32::try_from(v).ok()?,
+        h,
+        v,
+        weak: false,
+        top,
+        bottom,
+        left: h,
+        right,
     })
 }
 
@@ -317,7 +435,10 @@ fn parse_point(rest: &[u8]) -> Option<Point> {
 mod tests {
     use super::*;
 
-    /// Estratto nel formato di pdfTeX: due pagine, un file incluso.
+    /// Estratto nel formato reale di pdfTeX (verificato su TeX Live 2026):
+    /// ogni riga visiva comincia con un `x` che porta la riga di *fine*
+    /// paragrafo (15, 17), come il box che la contiene; il box esterno della
+    /// pagina ha la riga dove è scattata la composizione (40).
     const SAMPLE: &str = "SyncTeX Version:1\n\
 Input:1:/lavoro/./main.tex\n\
 Input:2:/lavoro/capitoli/intro.tex\n\
@@ -329,30 +450,40 @@ Y Offset:0\n\
 Content:\n\
 !300\n\
 {1\n\
-[1,12:4736286,4736286:25510464,41484288,0\n\
-(1,14:4736286,5980000:25510464,655360,0\n\
-x1,13:4736286,5980000\n\
+[1,40:4736286,4736286:25510464,41484288,0\n\
+(1,15:4736286,5980000:25510464,498346,139537\n\
+x1,15:4736286,5980000\n\
+x1,13:5300000,5980000\n\
 g1,13:6000000,5980000\n\
+k1,40:6500000,5980000:-20000\n\
 k1,14:9000000,5980000:65536\n\
 g1,14:9500000,5980000\n\
 )\n\
-(1,16:4736286,7000000:25510464,655360,0\n\
-g1,16:4736286,7000000\n\
+(1,15:4736286,7000000:25510464,498346,139537\n\
+x1,15:4736286,7000000\n\
+g1,14:5200000,7000000\n\
+k1,15:20000000,7000000:500000\n\
+g1,15:20000000,7000000\n\
+)\n\
+(1,17:4736286,8000000:25510464,498346,139537\n\
+x1,17:4736286,8000000\n\
+g1,16:5200000,8000000\n\
 )\n\
 ]\n\
 }1\n\
 !120\n\
 {2\n\
-[1,20:4736286,4736286:25510464,41484288,0\n\
-(2,3:4736286,5980000:25510464,655360,0\n\
-x2,3:4736286,5980000\n\
+[1,40:4736286,4736286:25510464,41484288,0\n\
+(2,5:4736286,5980000:25510464,498346,139537\n\
+x2,5:4736286,5980000\n\
+x2,3:5000000,5980000\n\
 g2,4:7000000,5980000\n\
 )\n\
 h1,21:4736286,9000000:1000000,500000,0\n\
 ]\n\
 }2\n\
 Postamble:\n\
-Count:20\n";
+Count:30\n";
 
     fn index() -> SyncIndex {
         SyncIndex::parse(SAMPLE.as_bytes(), Path::new("/lavoro")).unwrap()
@@ -361,29 +492,23 @@ Count:20\n";
     #[test]
     fn forward_finds_the_page_and_baseline_of_a_line() {
         let index = index();
-        let hit = index.forward(Path::new("/lavoro/main.tex"), 13).unwrap();
+        let main = Path::new("/lavoro/main.tex");
+        let hit = index.forward(main, 13).unwrap();
         assert_eq!(hit.page, 1);
-        assert!((hit.x - 4_736_286.0 / SP_PER_BP as f32).abs() < 0.01);
+        assert!((hit.x - 5_300_000.0 / SP_PER_BP as f32).abs() < 0.01);
         assert!((hit.y - 5_980_000.0 / SP_PER_BP as f32).abs() < 0.01);
+        // Il testo della riga 14 comincia sulla prima riga visiva.
+        assert!((index.forward(main, 14).unwrap().y - 5_980_000.0 / SP_PER_BP as f32).abs() < 0.01);
+        // Riga vuota di fine paragrafo: dove il paragrafo comincia.
+        assert_eq!(index.forward(main, 15).unwrap().page, 1);
         let included = index
             .forward(Path::new("/lavoro/capitoli/intro.tex"), 4)
             .unwrap();
         assert_eq!(included.page, 2);
-        // Riga senza glifi: si usa il box (h), poi la riga successiva.
-        assert_eq!(
-            index
-                .forward(Path::new("/lavoro/main.tex"), 21)
-                .unwrap()
-                .page,
-            2
-        );
-        assert_eq!(
-            index
-                .forward(Path::new("/lavoro/main.tex"), 15)
-                .unwrap()
-                .page,
-            1
-        );
+        // Riga senza glifi: si usa il box, altrimenti la riga successiva
+        // più vicina che ha qualcosa nel PDF (come `synctex view`).
+        assert_eq!(index.forward(main, 21).unwrap().page, 2);
+        assert_eq!(index.forward(main, 18).unwrap().page, 2);
         assert!(index.forward(Path::new("/altrove/x.tex"), 1).is_none());
     }
 
@@ -391,15 +516,31 @@ Count:20\n";
     fn backward_picks_the_run_under_the_click() {
         let index = index();
         let bp = |sp: f64| (sp / SP_PER_BP) as f32;
-        // Sulla prima riga visiva, dopo il kern della riga 14.
-        let (file, line) = index.backward(1, bp(9_600_000.0), bp(5_900_000.0)).unwrap();
-        assert_eq!((file, line), (PathBuf::from("/lavoro/main.tex"), 14));
-        // Inizio della stessa riga visiva: riga 13.
-        let (_, line) = index.backward(1, bp(5_000_000.0), bp(5_900_000.0)).unwrap();
-        assert_eq!(line, 13);
-        // Seconda riga visiva.
-        let (_, line) = index.backward(1, bp(5_000_000.0), bp(6_900_000.0)).unwrap();
-        assert_eq!(line, 16);
+        let main = PathBuf::from("/lavoro/main.tex");
+        // Prima riga visiva, dopo il kern della riga 14.
+        assert_eq!(
+            index.backward(1, bp(9_600_000.0), bp(5_900_000.0)),
+            Some((main.clone(), 14))
+        );
+        // Inizio della riga visiva: il testo (13), non la fine paragrafo
+        // (15) né la riga della composizione di pagina (40).
+        assert_eq!(
+            index.backward(1, bp(4_800_000.0), bp(5_900_000.0)),
+            Some((main.clone(), 13))
+        );
+        assert_eq!(
+            index.backward(1, bp(6_600_000.0), bp(5_900_000.0)),
+            Some((main.clone(), 13))
+        );
+        // Seconda e terza riga visiva.
+        assert_eq!(
+            index.backward(1, bp(6_000_000.0), bp(6_950_000.0)),
+            Some((main.clone(), 14))
+        );
+        assert_eq!(
+            index.backward(1, bp(6_000_000.0), bp(8_050_000.0)),
+            Some((main, 16))
+        );
         let (file, line) = index.backward(2, bp(8_000_000.0), bp(5_900_000.0)).unwrap();
         assert_eq!(
             (file, line),
@@ -419,8 +560,8 @@ Count:20\n";
         std::fs::write(&path, encoder.finish().unwrap()).unwrap();
         let index = SyncIndex::load(&path).unwrap();
         assert_eq!(index.page_count(), 2);
-        // x+g della riga 13 sulla stessa riga visiva diventano un punto solo.
-        assert_eq!(index.stored_points(), 5);
+        // Un punto per tratto (riga sorgente su riga visiva), non per record.
+        assert_eq!(index.stored_points(), 12);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
