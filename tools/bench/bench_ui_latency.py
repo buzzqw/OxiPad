@@ -47,7 +47,24 @@ UNIT = (
 SCENARIOS = ("base", "outline", "preview", "minimap")
 
 
-def make_document(directory: pathlib.Path) -> pathlib.Path:
+def proc_stats(pid: int) -> tuple[int, float]:
+    """RSS in KB e tempo CPU (utente+sistema) in secondi da /proc."""
+    rss = 0
+    for line in pathlib.Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith("VmRSS:"):
+            rss = int(line.split()[1])
+    fields = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    ticks = os.sysconf("SC_CLK_TCK")
+    return rss, (int(fields[11]) + int(fields[12])) / ticks
+
+
+def make_document(directory: pathlib.Path, source: str | None = None) -> pathlib.Path:
+    if source:
+        # Documento reale: copiato nella cartella temporanea (mai modificato).
+        original = pathlib.Path(source)
+        path = directory / original.name
+        shutil.copyfile(original, path)
+        return path
     path = directory / "bench.tex"
     text = UNIT * (TARGET_BYTES // len(UNIT) + 2)
     path.write_text(text[:TARGET_BYTES], encoding="utf-8")
@@ -186,6 +203,13 @@ def inject_keys(
         # Come il benchmark P2: cursore in fondo al documento da 1 MB.
         run_xdotool(display, "key", "--clearmodifiers", "ctrl+End")
         time.sleep(0.5)
+    elif cursor == "middle":
+        # Metà documento: Ctrl+G (vai alla riga) non serve, bastano PagGiù.
+        run_xdotool(display, "key", "--clearmodifiers", "ctrl+End")
+        time.sleep(0.3)
+        for _ in range(4):
+            run_xdotool(display, "key", "--clearmodifiers", "--repeat", "200", "Page_Up")
+        time.sleep(0.5)
     interval = max(0, interval_ms) / 1000.0
     misses = 0
     for index in range(warmup + keys):
@@ -268,6 +292,7 @@ def run_scenario(
     cursor: str,
     jitter: bool,
     keep_temp: bool,
+    document_source: str | None = None,
 ) -> dict:
     work = pathlib.Path(tempfile.mkdtemp(prefix=f"oxipad-bench-{scenario}-", dir="/tmp"))
     display = free_display()
@@ -276,7 +301,7 @@ def run_scenario(
     log_path = work / "app.log"
     csv_path = work / "typing.csv"
     try:
-        document = make_document(work)
+        document = make_document(work, document_source)
         home = make_home(work, scenario)
         env = dict(
             os.environ,
@@ -304,11 +329,21 @@ def run_scenario(
             raise RuntimeError("impossibile dare il fuoco alla finestra OxiPad")
         # Lascia finire apertura del MB, primo outline e primo frame.
         time.sleep(2.0)
+        rss_open, _ = proc_stats(app.pid)
+        # CPU a riposo su 5 s, prima di scrivere.
+        _, cpu_before = proc_stats(app.pid)
+        time.sleep(5.0)
+        _, cpu_after = proc_stats(app.pid)
+        idle_cpu = (cpu_after - cpu_before) / 5.0 * 100.0
+        typing_start = time.monotonic()
+        _, cpu_typing_before = proc_stats(app.pid)
         misses = inject_keys(
             display, window, keys, interval_ms, warmup, csv_path, wait_ms, cursor, jitter
         )
         # Attende l'ultimo frame strumentato.
         time.sleep(0.3)
+        rss_typed, cpu_typing_after = proc_stats(app.pid)
+        typing_cpu = (cpu_typing_after - cpu_typing_before) / (time.monotonic() - typing_start) * 100.0
         if app.poll() is not None:
             raise RuntimeError(f"oxipad è uscito con codice {app.returncode}")
         rows = read_rows(csv_path)
@@ -333,6 +368,12 @@ def run_scenario(
             "counters": counters,
             "coalesced": int(measured[-1].get("coalesced", 0)),
             "sync_misses": misses,
+            "document": document.name,
+            "document_bytes": document.stat().st_size,
+            "rss_open_mb": rss_open / 1024,
+            "rss_typed_mb": rss_typed / 1024,
+            "idle_cpu_pct": idle_cpu,
+            "typing_cpu_pct": typing_cpu,
             "log": str(log_path),
         }
         return result
@@ -385,6 +426,11 @@ def print_result(result: dict) -> None:
             f"{format_ms(stats['p99'])} {format_ms(stats['max'])} "
             f"{format_ms(stats['mean'])}"
         )
+    print(
+        f"  documento {result['document']} ({result['document_bytes'] // 1024} KB): "
+        f"RSS {result['rss_open_mb']:.0f} MB aperto, {result['rss_typed_mb']:.0f} MB dopo la digitazione; "
+        f"CPU a riposo {result['idle_cpu_pct']:.2f}%, durante la digitazione {result['typing_cpu_pct']:.1f}%"
+    )
     counters = result["counters"]
     print(
         "  lavoro: menubar {menus_builds_total}/{menus_calls_total} costruzioni, "
@@ -408,11 +454,15 @@ def main() -> int:
     )
     parser.add_argument(
         "--cursor",
-        choices=("end", "click"),
+        choices=("end", "click", "middle"),
         default="end",
         help="posizione iniziale del cursore (default: fondo del documento)",
     )
     parser.add_argument("--keep-temp", action="store_true")
+    parser.add_argument(
+        "--document",
+        help="documento reale da aprire (copiato in una cartella temporanea)",
+    )
     parser.add_argument(
         "--mouse-jitter",
         action="store_true",
@@ -443,6 +493,7 @@ def main() -> int:
             args.cursor,
             args.mouse_jitter,
             args.keep_temp,
+            args.document,
         )
         results.append(result)
         print_result(result)

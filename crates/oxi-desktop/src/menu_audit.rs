@@ -5077,6 +5077,169 @@ fn local_completion_typing_flow() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// Suggerimenti su un documento grande dopo il passaggio all'indice
+/// incrementale delle parole e all'indice LaTeX in sottofondo: parole del
+/// documento, parola nuova appena scritta, etichetta appena aggiunta in
+/// `\\ref{`, citazioni, comandi, e sostituzione del prefisso.
+#[test]
+fn completion_suggestions_on_a_large_document() {
+    isolate_network();
+    let env = Env::new("compl-grande");
+    let (mut state, _rt) = fresh(&env, 995, Doc::Tex);
+    // ~600 KB: più blocchi dell'indice parole, come un libro.
+    let mut body = String::from("\\documentclass{book}\n\\begin{document}\n");
+    for index in 0..4000 {
+        body.push_str(&format!(
+            "\\section{{Capitolo {index}}}\\label{{sec:capitolo{index}}}\nIncantesimo fulminante numero {index}, vedi \\cite{{manuale}}.\n\n"
+        ));
+    }
+    body.push_str(
+        "\\begin{thebibliography}{9}\n\\bibitem{manuale} Manuale.\n\\end{thebibliography}\n",
+    );
+    let end_of_body = body.len();
+    body.push_str("\\end{document}\n");
+    set_text(&mut state, &body);
+    let type_text = |state: &mut State, typed: &str| {
+        for ch in typed.chars() {
+            let _ = update(
+                state,
+                Msg::Editor(EditorMsg::Key(oxi_editor::KeyInput::text(ch.to_string()))),
+            );
+        }
+    };
+    let caret_to = |state: &mut State, at: usize| select(state, at, at);
+    let labels = |state: &State| -> Vec<String> {
+        state
+            .completion_items
+            .iter()
+            .map(|c| c.label.clone())
+            .collect()
+    };
+
+    // 1. Parola del documento.
+    caret_to(&mut state, end_of_body);
+    type_text(&mut state, " Incant");
+    assert!(state.completion_open, "popup parole non aperto");
+    assert!(
+        labels(&state).iter().any(|l| l == "Incantesimo"),
+        "{:?}",
+        labels(&state)
+    );
+    // Accettazione: il prefisso diventa la parola intera.
+    let index = labels(&state)
+        .iter()
+        .position(|l| l == "Incantesimo")
+        .unwrap();
+    state.accept_completion(index);
+    let after = text(&state);
+    assert!(
+        after[end_of_body..].starts_with(" Incantesimo"),
+        "accettazione: {:?}",
+        after
+            .get(end_of_body.saturating_sub(10)..)
+            .map(|t| &t[..t.len().min(40)])
+    );
+
+    // 2. Parola nuova scritta ora: suggerita dopo il ritardo dell'elenco.
+    type_text(&mut state, " zanzariera ");
+    std::thread::sleep(Duration::from_millis(1600));
+    type_text(&mut state, "zanz");
+    assert!(
+        labels(&state).iter().any(|l| l == "zanzariera"),
+        "parola nuova assente: {:?}",
+        labels(&state)
+    );
+    type_text(&mut state, " ");
+
+    // 3. Etichetta aggiunta ora: compare in \\ref{ appena l'indice in
+    // sottofondo ha finito.
+    type_text(&mut state, "\\label{tab:nuova} ");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut found = false;
+    let before_ref = text(&state);
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(450));
+        set_text(&mut state, &before_ref);
+        let at = before_ref.find("\\end{document}").unwrap();
+        caret_to(&mut state, at);
+        type_text(&mut state, "\\ref{tab:");
+        if labels(&state).iter().any(|l| l.contains("tab:nuova")) {
+            found = true;
+            break;
+        }
+    }
+    assert!(found, "etichetta nuova mai suggerita: {:?}", labels(&state));
+    // Le etichette del documento restano: filtro per prefisso.
+    set_text(&mut state, &before_ref);
+    let at = before_ref.find("\\end{document}").unwrap();
+    caret_to(&mut state, at);
+    type_text(&mut state, "\\ref{sec:capitolo399");
+    assert!(
+        labels(&state)
+            .iter()
+            .any(|l| l.contains("sec:capitolo3999")),
+        "{:?}",
+        labels(&state)
+    );
+
+    // 4. Citazione dal \\bibitem.
+    set_text(&mut state, &before_ref);
+    caret_to(&mut state, at);
+    type_text(&mut state, "\\cite{man");
+    assert!(
+        labels(&state).iter().any(|l| l.contains("manuale")),
+        "citazione: {:?}",
+        labels(&state)
+    );
+
+    // 5. Comando LaTeX.
+    set_text(&mut state, &before_ref);
+    caret_to(&mut state, at);
+    type_text(&mut state, "\\subsec");
+    assert!(
+        labels(&state).iter().any(|l| l.contains("subsection")),
+        "comando: {:?}",
+        labels(&state)
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Anteprima Markdown a parti: ogni ▶ avanza di una parte, ◀ torna
+/// indietro, e la parte resta scelta finché non si scrive. Prima solo il
+/// primo ▶ funzionava (verificato a vista su OBSSv2.md).
+#[test]
+fn markdown_part_buttons_advance_every_time() {
+    isolate_network();
+    let env = Env::new("md-parti");
+    let (mut state, _rt) = fresh(&env, 994, Doc::Md);
+    let mut body = String::new();
+    for index in 0..3000 {
+        if index % 250 == 0 {
+            body.push_str(&format!("## Sezione {index}\n"));
+        } else {
+            body.push_str(&format!("Riga {index} di testo.\n"));
+        }
+    }
+    set_text(&mut state, &body);
+    state.panels.right_open = true;
+    state.refresh_markdown();
+    let part = |state: &State| {
+        let tab = state.active().unwrap();
+        let cache = state.markdown_cache.get(&tab).unwrap();
+        (cache.part, cache.parts.len())
+    };
+    let (first, count) = part(&state);
+    assert_eq!(first, 0);
+    assert!(count > 4, "{count} parti");
+    for expected in 1..=3 {
+        let _ = update(&mut state, Msg::MarkdownPart(1));
+        assert_eq!(part(&state).0, expected, "▶ numero {expected}");
+    }
+    let _ = update(&mut state, Msg::MarkdownPart(-1));
+    assert_eq!(part(&state).0, 2, "◀");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// Diagnostiche inline (riferimenti non definiti/duplicati) e matching
 /// di coppia sotto il cursore, come il checker di TeXstudio.
 #[test]

@@ -42,17 +42,20 @@
       99–100%, backward exact line 74–78% (rest in margins/whitespace).
       Harness: `crates/oxi-synctex/tests/compare_cli.rs` (ignored).
 - [ ] Native SyncTeX: check Tectonic output (not installed on the test box).
-- [ ] Typst: incremental reparse (`Source::edit`) — today ~29 ms per edit
+- [ ] Typst (low priority, per the user): incremental reparse (`Source::edit`) — today ~29 ms per edit
       on a 265 KB file (was 40 s per frame).
 - [ ] DOCX/ODT fallback: embed local images (alt text is kept today).
-- [ ] Re-run pandoc/TeX Live/hunspell paths on a machine that has them.
+- [x] TeX Live/hunspell/chktex/latexindent/typst/pandoc paths run on a machine
+      that has them (`crates/oxi-build/tests/live_tools.rs` and strict tool
+      tests; found makeindex never writing the index — fixed).
 - [ ] Legacy crypto readers: AES-CBC/128-CBC, 3DES-CBC, DES-CBC.
 - [ ] PDF viewer as a tab instead of a modal; Git commit file selection.
 - [ ] Plugin depth: AI, DB connections, FTP/SFTP/SMB, Hex, Compare,
       Spreadsheet features, REST, Web Search settings.
 - [ ] A-03 modal stack and A-05 command registry; full UI i18n (T-01).
-- [ ] Typing latency on a real GPU and with a 3 MB LaTeX document; keep RSS
-      under the 2026-12-12 measurements (124 MB on `OBSSv2.tex`).
+- [x] Typing latency with a 3 MB LaTeX document (software rendering, Xvfb):
+      OBSSv2.tex 227 → 8.7 ms median, p95 435 → 22 ms; RSS 118 MB after typing.
+- [ ] Same measurement on a real GPU (wgpu backend).
 
 
 ### 0. Widget kit / accessibility

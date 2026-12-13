@@ -15,7 +15,7 @@ use regex::Regex;
 use crate::annotations::{Token, scan_annotations};
 use crate::labels::{LabelDefinition, LabelSource, label_contexts};
 use crate::mask_latex_comments;
-use crate::tokenizer::{scan_bib_entries, scan_document};
+use crate::tokenizer::{scan_bib_entries, scan_bibitems, scan_document};
 
 fn word_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -305,6 +305,7 @@ impl LatexIndex {
             }
 
             index.bibtex_keys.extend(scan_bib_entries(&source.code));
+            index.bibtex_keys.extend(scan_bibitems(&source.code));
             bib_details(&source.code, &mut index.bibtex_details);
             if !spans.bibliography_references.is_empty() {
                 if let Some(path) = &source.path {
@@ -491,6 +492,17 @@ fn load_bibliographies(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bibitem_keys_are_citable() {
+        let keys = crate::tokenizer::scan_bibitems(
+            "\\begin{thebibliography}{9}\n\\bibitem{knuth84} Knuth.\n\\bibitem[Lam{\\'e}94]{ lamport94 } Lamport.\n\\setlength{\\bibitemsep}{0pt}\n\\end{thebibliography}",
+        );
+        assert_eq!(
+            keys.into_iter().collect::<Vec<_>>(),
+            ["knuth84", "lamport94"]
+        );
+    }
+
     use super::*;
 
     fn source(text: &str) -> IndexedSource {

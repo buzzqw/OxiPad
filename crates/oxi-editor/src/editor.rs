@@ -314,9 +314,95 @@ pub fn find_matching_pair(text: &str, at: usize) -> Option<[(usize, usize); 2]> 
     }
 }
 
-/// Coppia `\begin{name}`/`\end{name}` che contiene `at` (TeXstudio
-/// evidenzia entrambe). Scansione a stack sui token ambiente.
+/// Coppia `\\begin{name}`/`\\end{name}` che contiene `at` (TeXstudio
+/// evidenzia entrambe). Si parte dal cursore: se non è dentro un token
+/// d'ambiente si esce subito, altrimenti si scorre solo fino alla coppia.
+/// Prima si tokenizzava l'intero documento (3 MB, una `String` per nome)
+/// a ogni tasto vicino a una graffa.
 fn matching_environment(text: &str, at: usize) -> Option<[(usize, usize); 2]> {
+    let at = at.min(text.len());
+    let line_start = text[..floor_char(text, at)]
+        .rfind('\n')
+        .map_or(0, |nl| nl + 1);
+    // Token che contiene `at`: comincia sulla riga del cursore, prima di lui.
+    let mut anchor = None;
+    let mut search = line_start;
+    while let Some(rel) = text[search..at].find('\\') {
+        let start = search + rel;
+        if let Some((stop, name, begin)) = environment_token(text, start)
+            && at <= stop
+        {
+            anchor = Some((start, stop, name, begin));
+            break;
+        }
+        search = start + 1;
+    }
+    let (anchor_start, anchor_stop, anchor_name, anchor_begin) = anchor?;
+    let mut depth = 1i32;
+    if anchor_begin {
+        let mut search = anchor_stop;
+        while let Some(rel) = text[search..].find('\\') {
+            let start = search + rel;
+            match environment_token(text, start) {
+                Some((stop, name, begin)) => {
+                    if name == anchor_name {
+                        depth += if begin { 1 } else { -1 };
+                        if depth == 0 {
+                            return Some([(anchor_start, anchor_stop), (start, stop)]);
+                        }
+                    }
+                    search = stop;
+                }
+                None => search = start + 1,
+            }
+        }
+    } else {
+        let mut end = anchor_start;
+        while let Some(start) = text[..end].rfind('\\') {
+            if let Some((stop, name, begin)) = environment_token(text, start)
+                && name == anchor_name
+            {
+                depth += if begin { -1 } else { 1 };
+                if depth == 0 {
+                    return Some([(start, stop), (anchor_start, anchor_stop)]);
+                }
+            }
+            end = start;
+        }
+    }
+    None
+}
+
+fn floor_char(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// `\\begin{name}` o `\\end{name}` che comincia a `start`: (fine, nome, è begin).
+fn environment_token(text: &str, start: usize) -> Option<(usize, &str, bool)> {
+    let rest = &text[start..];
+    let (begin, name_start) = if rest.starts_with("\\begin{") {
+        (true, start + 7)
+    } else if rest.starts_with("\\end{") {
+        (false, start + 5)
+    } else {
+        return None;
+    };
+    let close = text[name_start..].find('}')?;
+    let name = &text[name_start..name_start + close];
+    (!name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '*' || c == '@'))
+    .then_some((name_start + close + 1, name, begin))
+}
+
+/// Versione precedente (tokenizza tutto il testo): riferimento dei test.
+#[cfg(test)]
+fn matching_environment_full(text: &str, at: usize) -> Option<[(usize, usize); 2]> {
     #[derive(Clone)]
     struct Token {
         start: usize,
@@ -530,6 +616,9 @@ pub struct Editor {
     wheel_rest: f32,
     /// `(righe, colonne)` interamente visibili; aggiornato dal widget.
     viewport: Cell<(usize, usize)>,
+    /// Rettangolo del widget in coordinate finestra all'ultimo disegno
+    /// (x, y, larghezza, altezza): ancora i popup al caret.
+    screen_bounds: Cell<Option<(f32, f32, f32, f32)>>,
     /// Colonne massime (cache incrementale per la barra orizzontale).
     /// Cresce con gli edit; può restare più grande dopo una cancellazione
     /// della riga più lunga finché non si ricarica il documento.
@@ -630,6 +719,7 @@ impl Editor {
             wrap_dirty: Cell::new(WrapDirty::All),
             wheel_rest: 0.0,
             viewport: Cell::new((DEFAULT_ROWS, DEFAULT_COLUMNS)),
+            screen_bounds: Cell::new(None),
             max_columns_value: Cell::new(0),
             metrics: Metrics::default(),
             undo_selections: Vec::new(),
@@ -1910,6 +2000,17 @@ impl Editor {
     }
 
     /// Il widget la chiama in `draw`; i test la impostano a mano.
+    /// Registra dove il widget è stato disegnato (coordinate finestra).
+    pub fn set_screen_bounds(&self, x: f32, y: f32, width: f32, height: f32) {
+        self.screen_bounds.set(Some((x, y, width, height)));
+    }
+
+    /// Ultimo rettangolo del widget in coordinate finestra, se disegnato.
+    #[must_use]
+    pub fn screen_bounds(&self) -> Option<(f32, f32, f32, f32)> {
+        self.screen_bounds.get()
+    }
+
     pub fn set_viewport(&self, rows: usize, columns: usize) {
         self.viewport.set((rows.max(1), columns.max(1)));
         if self.word_wrap {
@@ -4269,5 +4370,29 @@ impl Editor {
         let first = first.max(row_start);
         let last = last.min(row_end);
         (last > first).then_some((first, last))
+    }
+}
+
+#[cfg(test)]
+mod environment_tests {
+    use super::{matching_environment, matching_environment_full};
+
+    #[test]
+    fn local_environment_match_equals_the_full_scan() {
+        let unit = "\\begin{itemize}\n  \\item città {a}\n  \\begin{itemize}\\item x\\end{itemize}\n\\end{itemize}\n\\begin{equation*} x \\end{equation*} \\end{orfano}\n\\begin{non chiuso}\n";
+        let text = format!(
+            "\\begin{{document}}\n{}\\end{{document}}\n",
+            unit.repeat(40)
+        );
+        for at in 0..=text.len() {
+            if !text.is_char_boundary(at) {
+                continue;
+            }
+            assert_eq!(
+                matching_environment(&text, at),
+                matching_environment_full(&text, at),
+                "posizione {at}"
+            );
+        }
     }
 }

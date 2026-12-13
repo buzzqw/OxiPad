@@ -345,6 +345,58 @@ struct MarkdownCache {
     pinned: bool,
 }
 
+/// Indice LaTeX del progetto: il file attivo dal testo in memoria, gli
+/// altri da disco (una volta ciascuno).
+fn build_latex_index(path: Option<PathBuf>, text: String, files: Vec<PathBuf>) -> LatexIndex {
+    let current = path.as_ref().and_then(|p| p.canonicalize().ok());
+    let mut sources = Vec::new();
+    let mut seen = HashSet::new();
+    let mut text = Some(text);
+    for file in files {
+        let Ok(canonical) = file.canonicalize() else {
+            continue;
+        };
+        if !seen.insert(canonical.clone()) {
+            continue;
+        }
+        let content = if current.as_ref() == Some(&canonical) {
+            text.take().unwrap_or_default()
+        } else {
+            fs::read_to_string(&file).unwrap_or_default()
+        };
+        sources.push(IndexedSource::new(Some(file), content));
+    }
+    LatexIndex::build(sources, path)
+}
+
+/// Circa 32 byte per lato attorno al cursore, ai confini di carattere: con
+/// una lettera accentata al bordo il taglio a byte andava in panic
+/// (trovato scrivendo in OBSSv2.tex).
+fn pair_window(text: &str, caret: usize) -> &str {
+    let caret = caret.min(text.len());
+    let start = floor_boundary(text, caret.saturating_sub(32));
+    let end = ceil_boundary(text, caret + 32);
+    &text[start..end]
+}
+
+/// Confine di carattere ≤ `at` (`str::floor_char_boundary` è oltre l'MSRV).
+fn floor_boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// Confine di carattere ≥ `at`, al massimo la fine del testo.
+fn ceil_boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at += 1;
+    }
+    at
+}
+
 /// Vero se il documento va mostrato a parti: costruire un widget per ogni
 /// blocco di un libro (migliaia) costava RAM e millisecondi a fotogramma.
 fn markdown_needs_parts(line_count: u64) -> bool {
@@ -664,6 +716,8 @@ enum Msg {
     FileDropped(PathBuf),
     /// Ogni 2 s: orologio e consumo di risorse.
     Tick,
+    /// Ricampiona RAM e CPU a fine avvio.
+    UsageRefresh,
     BibImportPicked(Option<PathBuf>),
     GotoInput(String),
     GotoSubmit,
@@ -942,7 +996,6 @@ enum Msg {
     UpdateCheckDone(UpdateCheckResult),
     UpdateDownloadStream(UpdateEvent),
     CompletionPick(usize),
-    CompletionClose,
     SpreadsheetSelect(usize, usize),
     SpreadsheetInput(String),
     SpreadsheetCommit,
@@ -2179,9 +2232,6 @@ struct GitCache {
     snapshot: gitview::GitSnapshot,
 }
 
-/// Cache dei conteggi parole per il completamento: (tab, revisione, conteggi).
-type WordCountsCache = Option<(TabId, u64, Arc<HashMap<String, u32>>)>;
-
 /// Cache profilo build: (tab, revisione, mtime, nome, ha_run, ha_compile, ha_build).
 type BuildProfileCache = Option<(TabId, u64, u128, String, bool, bool, bool)>;
 
@@ -2472,11 +2522,17 @@ struct State {
     /// Modello CWL caricato pigramente al primo contesto LaTeX.
     cwl_model: Option<Arc<oxi_cwl::CwlModel>>,
     cwl_model_root: Option<PathBuf>,
+    /// Radice di progetto per (file, mtime, dimensione): risolverla rilegge
+    /// il file da disco e ne toglie i commenti (3 MB su OBSS) e si faceva
+    /// due volte a ogni tasto.
+    project_root_cache: Option<(PathBuf, Option<SystemTime>, u64, PathBuf)>,
     /// Cache indice LaTeX per il completamento (tab, revisione, build).
     completion_latex_cache: Option<(TabId, u64, Instant, Arc<LatexIndex>)>,
+    /// Ricostruzione dell'indice LaTeX in sottofondo (scheda, revisione).
+    latex_index_job: Option<(TabId, u64, std::sync::mpsc::Receiver<Arc<LatexIndex>>)>,
     /// Cache parole documento (tab, revisione).
-    completion_words_cache: Option<(TabId, u64, Vec<String>)>,
-    completion_word_counts_cache: WordCountsCache,
+    /// Parole di ogni scheda per l'autocompletamento, aggiornate a blocchi.
+    completion_word_index: HashMap<TabId, completion::WordIndex>,
     terminal_input: String,
     /// Cartella fissata da «Apri terminale qui»: i comandi girano lì
     /// anche cambiando tab (come il widget terminale di NotePadPQ).
@@ -3261,7 +3317,16 @@ impl State {
         if first_run && std::env::args_os().len() <= 1 {
             state.welcome = true;
         }
-        (state, task)
+        // Il campione dell'avvio è preso prima di aprire i documenti e
+        // disegnare la finestra (25 MB contro 82 reali su OBSS); con un
+        // documento grande il tick successivo arriva dopo un minuto. Si
+        // ricampiona appena l'avvio è finito.
+        // Il timer nasce quando il task parte (dentro il runtime).
+        let resample = Task::perform(
+            async { tokio::time::sleep(Duration::from_secs(2)).await },
+            |()| Msg::UsageRefresh,
+        );
+        (state, Task::batch([task, resample]))
     }
 
     /// Stato iniziale da impostazioni, sessione e file passati; separato da
@@ -3486,9 +3551,10 @@ impl State {
             completion_suppressed_prefix: String::new(),
             cwl_model: None,
             cwl_model_root: None,
+            project_root_cache: None,
             completion_latex_cache: None,
-            completion_words_cache: None,
-            completion_word_counts_cache: None,
+            latex_index_job: None,
+            completion_word_index: HashMap::new(),
             terminal_input: String::new(),
             terminal_dir: None,
             context_menu: None,
@@ -4914,8 +4980,12 @@ impl State {
         // Diagnostiche build/LSP del file attivo come squiggle: ancorate
         // per (riga, colonna) e ricalcolate sul testo corrente a ogni
         // update, quindi non derivano dopo le modifiche.
-        if let Some(editor) = self.documents.get(&tab) {
-            let text = editor.text().to_string();
+        if !self.build_diagnostics.is_empty()
+            && let Some(editor) = self.documents.get(&tab)
+        {
+            // Prima copiava l'intero testo (3 MB su OBSS) a ogni refresh,
+            // anche senza diagnostiche.
+            let text = editor.text();
             for diag in &self.build_diagnostics {
                 let (Some(line), Some(file)) = (diag.line, &diag.file) else {
                     continue;
@@ -4930,7 +5000,7 @@ impl State {
                         column.saturating_sub(1) as u64,
                     )
                     .0 as usize;
-                if start > text.len() {
+                if start > text.len() || !text.is_char_boundary(start) {
                     continue;
                 }
                 let mut end = start;
@@ -4942,7 +5012,7 @@ impl State {
                     }
                 }
                 if end == start {
-                    end = (start + 1).min(text.len());
+                    end = ceil_boundary(text, start + 1);
                 }
                 let kind = if diag.severity.eq_ignore_ascii_case("error") {
                     oxi_editor::DiagKind::Error
@@ -4979,9 +5049,7 @@ impl State {
             };
             let text = editor.text();
             let caret = (editor.selection().head.0 as usize).min(text.len());
-            let window_start = caret.saturating_sub(32);
-            let window_end = (caret + 32).min(text.len());
-            let window = &text[window_start..window_end];
+            let window = pair_window(text, caret);
             let near_pair = window
                 .bytes()
                 .any(|b| matches!(b, b'{' | b'}' | b'[' | b']' | b'(' | b')'))
@@ -5133,7 +5201,25 @@ impl State {
     /// progetto) al primo contesto LaTeX, come upstream.
     fn ensure_cwl_model(&mut self, doc_path: Option<&Path>) -> Option<Arc<oxi_cwl::CwlModel>> {
         let root = doc_path.map(|path| {
-            resolve_project_root(path, None)
+            let meta = fs::metadata(path).ok();
+            let stamp = (
+                meta.as_ref().and_then(|m| m.modified().ok()),
+                meta.map_or(0, |m| m.len()),
+            );
+            let project = match &self.project_root_cache {
+                Some((cached, modified, len, root))
+                    if cached == path && (*modified, *len) == stamp =>
+                {
+                    root.clone()
+                }
+                _ => {
+                    let root = resolve_project_root(path, None);
+                    self.project_root_cache =
+                        Some((path.to_path_buf(), stamp.0, stamp.1, root.clone()));
+                    root
+                }
+            };
+            project
                 .parent()
                 .map_or_else(|| path.to_path_buf(), Path::to_path_buf)
         });
@@ -5172,70 +5258,57 @@ impl State {
 
     fn completion_latex_index_inner(&mut self, tab: TabId, force: bool) -> Option<Arc<LatexIndex>> {
         let revision = self.documents.get(&tab)?.revision();
+        if let Some((job_tab, job_revision, receiver)) = &self.latex_index_job {
+            match receiver.try_recv() {
+                Ok(index) => {
+                    let (job_tab, job_revision) = (*job_tab, *job_revision);
+                    self.latex_index_job = None;
+                    self.completion_latex_cache =
+                        Some((job_tab, job_revision, Instant::now(), index));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.latex_index_job = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
         if let Some((cached_tab, cached_revision, built_at, index)) = &self.completion_latex_cache
             && *cached_tab == tab
-            && (*cached_revision == revision
-                || (!force && built_at.elapsed() < Duration::from_millis(400)))
+            && (*cached_revision == revision || !force)
         {
-            return Some(index.clone());
+            let index = Arc::clone(index);
+            // Indice vecchio mentre si scrive: si ricostruisce in
+            // sottofondo al più ogni 400 ms. Prima la ricostruzione (testo
+            // intero, file inclusi) fermava l'interfaccia ogni 400 ms:
+            // picchi di 120 ms per tasto su OBSSv2.tex.
+            if *cached_revision != revision
+                && self.latex_index_job.is_none()
+                && built_at.elapsed() >= Duration::from_millis(400)
+                && let Some((path, text, files)) = self.active_latex_sources()
+            {
+                let (sender, receiver) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = sender.send(Arc::new(build_latex_index(path, text, files)));
+                });
+                self.latex_index_job = Some((tab, revision, receiver));
+            }
+            return Some(index);
         }
         let (path, text, files) = self.active_latex_sources()?;
-        let mut sources = Vec::new();
-        let mut seen = HashSet::new();
-        for file in files {
-            let Ok(canonical) = file.canonicalize() else {
-                continue;
-            };
-            if !seen.insert(canonical) {
-                continue;
-            }
-            let is_current = path
-                .as_ref()
-                .and_then(|p| p.canonicalize().ok())
-                .zip(file.canonicalize().ok())
-                .is_some_and(|(a, b)| a == b);
-            let content = if is_current {
-                text.clone()
-            } else {
-                fs::read_to_string(&file).unwrap_or_default()
-            };
-            sources.push(IndexedSource::new(Some(file), content));
-        }
-        let index = Arc::new(LatexIndex::build(sources, path));
+        let index = Arc::new(build_latex_index(path, text, files));
         self.completion_latex_cache = Some((tab, revision, Instant::now(), index.clone()));
         Some(index)
     }
 
-    fn completion_document_word_counts(&mut self, tab: TabId) -> Arc<HashMap<String, u32>> {
-        let Some(editor) = self.documents.get(&tab) else {
-            return Arc::new(HashMap::new());
-        };
-        let revision = editor.revision();
-        if let Some((cached_tab, cached_revision, counts)) = &self.completion_word_counts_cache
-            && *cached_tab == tab
-            && *cached_revision == revision
-        {
-            return Arc::clone(counts);
-        }
-        let counts = Arc::new(completion::extract_word_counts(editor.text()));
-        self.completion_word_counts_cache = Some((tab, revision, Arc::clone(&counts)));
-        counts
+    /// Indice delle parole della scheda, portato alla revisione attuale.
+    fn completion_word_index(&mut self, tab: TabId) -> Option<&mut completion::WordIndex> {
+        let editor = self.documents.get(&tab)?;
+        let index = self.completion_word_index.entry(tab).or_default();
+        index.update(editor.text(), editor.revision());
+        Some(index)
     }
 
-    fn completion_document_words(&mut self, tab: TabId) -> Vec<String> {
-        let Some(editor) = self.documents.get(&tab) else {
-            return Vec::new();
-        };
-        let revision = editor.revision();
-        if let Some((cached_tab, cached_revision, words)) = &self.completion_words_cache
-            && *cached_tab == tab
-            && *cached_revision == revision
-        {
-            return words.clone();
-        }
-        let words = completion::extract_words(editor.text());
-        self.completion_words_cache = Some((tab, revision, words.clone()));
-        words
+    fn completion_document_words(&mut self, tab: TabId) -> Arc<Vec<String>> {
+        self.completion_word_index(tab)
+            .map_or_else(|| Arc::new(Vec::new()), completion::WordIndex::words)
     }
 
     fn completion_all_words(&mut self) -> Vec<String> {
@@ -5246,9 +5319,9 @@ impl State {
         let mut out = Vec::new();
         let tabs: Vec<TabId> = self.model.snapshot().tabs.iter().map(|t| t.id).collect();
         for tab in tabs {
-            for word in self.completion_document_words(tab) {
+            for word in self.completion_document_words(tab).iter() {
                 if seen.insert(word.clone()) {
-                    out.push(word);
+                    out.push(word.clone());
                 }
             }
         }
@@ -5435,8 +5508,13 @@ impl State {
             env_usage: &env_usage_map,
             snippet_vars: &snippet_vars,
         };
+        let (docfreq, docfreq_lower) = self
+            .completion_word_index(tab)
+            .map(|index| (index.counts(), index.lower_counts()))
+            .unwrap_or_default();
         let scoring = completion::Scoring {
-            docfreq: self.completion_document_word_counts(tab),
+            docfreq,
+            docfreq_lower,
             api_dict_enabled: self.settings.autocomplete_flag("api_dict"),
         };
         let items =
@@ -6917,6 +6995,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Pointer(_)
             | Msg::PointerRelease
             | Msg::Tick
+            | Msg::UsageRefresh
             | Msg::HoverTop(_)
             | Msg::BarLeave(_)
             | Msg::HoverItem { .. }
@@ -7217,6 +7296,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::WelcomeClose => {
             state.welcome = false;
             state.set_editor_keyboard(true);
+        }
+        Msg::UsageRefresh => {
+            let (text, sample) = usage::sample(state.cpu_sample);
+            state.usage = text;
+            state.cpu_sample = sample;
         }
         Msg::Tick => {
             // Al posto del watcher di Qt: l'albero visibile si rilegge.
@@ -11814,10 +11898,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.accept_completion(index);
             state.set_editor_keyboard(true);
         }
-        Msg::CompletionClose => {
-            state.close_local_completion(true);
-            state.set_editor_keyboard(true);
-        }
         Msg::SpreadsheetSelect(row, col) => {
             state.spreadsheet_selection = Some((row, col));
             if let Some(tab) = state.active()
@@ -13930,12 +14010,12 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                 aux_tools,
                 ..
             } = prepared;
-            let run_one = |launch: LaunchCommand| -> Result<ProcessOutput, String> {
+            let run_in = |launch: LaunchCommand, cwd: &Path| -> Result<ProcessOutput, String> {
                 let program = launch.program.clone();
                 process::run_streaming_with_env(
                     &launch.program,
                     &launch.args,
-                    Some(&dir),
+                    Some(cwd),
                     timeout,
                     &cancel,
                     &env,
@@ -13945,6 +14025,13 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                 )
                 .map_err(|error| format!("{program}: {error}"))
             };
+            let run_one = |launch: LaunchCommand| run_in(launch, &dir);
+            // Gli ausiliari lavorano dove stanno i loro file (anche nella
+            // cartella di output), e li ricevono per nome.
+            let aux_dir = base
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map_or_else(|| dir.clone(), Path::to_path_buf);
             let mut output = ProcessOutput {
                 program: plan.program.clone(),
                 args: plan.args.clone(),
@@ -13995,7 +14082,7 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
                 };
                 // Un tool assente non deve interrompere la build: la seconda
                 // passata del motore riporta comunque lo stato reale.
-                if let Ok(tool_output) = run_one(tool) {
+                if let Ok(tool_output) = run_in(tool, &aux_dir) {
                     append_output(&mut output, tool_output);
                 }
             }
@@ -17373,8 +17460,13 @@ fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                 || state.active_editor().map_or(first, Editor::line_count),
                 |next| next.0,
             );
+            // ◀ ▶ affiancati e prima dell'etichetta: con ▶ dopo il testo il
+            // pulsante si spostava quando «righe 1–229» diventava «righe
+            // 230–443», e il clic successivo nello stesso punto cadeva
+            // sul testo (serviva cliccare due volte).
             row![
                 preview_button(c, "◀", Msg::MarkdownPart(-1), None),
+                preview_button(c, "▶", Msg::MarkdownPart(1), None),
                 text(format!(
                     "Parte {} di {} · righe {first}–{last}",
                     cache.part + 1,
@@ -17382,7 +17474,6 @@ fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                 ))
                 .size(11)
                 .color(c.text_dim),
-                preview_button(c, "▶", Msg::MarkdownPart(1), None),
             ]
             .spacing(6)
             .align_y(iced::Alignment::Center)
@@ -23217,34 +23308,64 @@ fn completion_overlay(state: &State) -> Element<'_, Msg> {
             );
         }
     }
-    let panel = container(
-        column![
-            row![
-                text("Completamenti").size(14),
-                Space::new().width(Length::Fill),
-                setting_button("×", Msg::CompletionClose),
-            ],
-            scrollable(list).height(Length::Fixed(320.0)),
-        ]
-        .spacing(8),
-    )
-    .width(Length::Fixed(520.0))
-    .padding(Padding::from(12))
-    .style(move |_| container::Style {
-        background: Some(Background::Color(chrome(state).panel_alt)),
-        border: Border {
-            color: c.border,
-            width: 1.0,
-            radius: 4.0.into(),
-        },
-        ..Default::default()
-    });
-    container(panel)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_x(iced::alignment::Horizontal::Center)
-        .align_y(iced::alignment::Vertical::Center)
-        .into()
+    // Elenco compatto ancorato al caret, come il QCompleter di NotePadPQ:
+    // prima era una finestra fissa al centro con titolo e ×, lontana dal
+    // punto in cui si scrive. Esc chiude, Invio/Tab accettano.
+    const WIDTH: f32 = 420.0;
+    let rows = state
+        .completion_items
+        .len()
+        .max(state.lsp_completions.len())
+        .clamp(1, 12);
+    #[allow(clippy::cast_precision_loss)]
+    let height = rows as f32 * 21.5 + 4.0;
+    let panel = container(scrollable(list).height(Length::Fixed(height)))
+        .width(Length::Fixed(WIDTH))
+        .padding(Padding::from(2))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(chrome(state).panel_alt)),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: 3.0.into(),
+            },
+            shadow: iced::Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+                offset: iced::Vector::new(0.0, 3.0),
+                blur_radius: 8.0,
+            },
+            ..Default::default()
+        });
+    let editor = state.active_editor();
+    let anchor = editor.and_then(Editor::caret_anchor);
+    let area = editor.and_then(Editor::screen_bounds);
+    let (Some(caret), Some((area_x, area_y, area_width, area_height))) = (anchor, area) else {
+        return container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .into();
+    };
+    // Limiti: l'area dell'editor (`window_size` può non seguire la
+    // finestra reale). Sotto il caret; sopra se in fondo non c'è spazio.
+    let bottom = area_y + area_height;
+    let below = caret.y + caret.height + 2.0;
+    let total = height + 6.0;
+    let y = if below + total <= bottom || caret.y - total < area_y {
+        below.min((bottom - total).max(area_y))
+    } else {
+        caret.y - total - 2.0
+    };
+    let x = caret
+        .x
+        .min((area_x + area_width - WIDTH - 4.0).max(area_x))
+        .max(0.0);
+    column![
+        Space::new().height(Length::Fixed(y)),
+        row![Space::new().width(Length::Fixed(x)), panel],
+    ]
+    .into()
 }
 
 fn password_overlay(state: &State) -> Element<'_, Msg> {
@@ -28569,6 +28690,19 @@ mod tests {
         assert!(oxi_pdf::looks_like_pdf(&bytes));
         assert!(bytes.windows(6).any(|window| window == b"/Image"));
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn pair_window_never_splits_a_character() {
+        // Testo misto: a 32 byte dal cursore cade spesso il secondo byte
+        // di una «é» (il caso di OBSSv2.tex).
+        let text = "aé".repeat(60);
+        let carets: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+        for caret in carets {
+            let window = pair_window(&text, caret);
+            assert!(window.len() >= 32.min(text.len()));
+        }
+        assert_eq!(pair_window("abc", 10), "abc");
     }
 
     #[test]

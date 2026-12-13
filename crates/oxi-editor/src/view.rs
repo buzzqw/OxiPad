@@ -524,6 +524,18 @@ impl Editor {
     /// clampato dentro `bounds` (con scroll orizzontale il caret può
     /// stare fuori a sinistra: meglio la finestrella al bordo che
     /// coordinate negative).
+    /// Caret in coordinate finestra secondo l'ultimo disegno del widget.
+    #[must_use]
+    pub fn caret_anchor(&self) -> Option<Rectangle> {
+        let (x, y, width, height) = self.screen_bounds()?;
+        Some(self.caret_rect(Rectangle {
+            x,
+            y,
+            width,
+            height,
+        }))
+    }
+
     pub fn caret_rect(&self, bounds: Rectangle) -> Rectangle {
         let metrics = self.metrics();
         let head = self.selection().head;
@@ -850,6 +862,9 @@ impl Widget<Message, Theme, Renderer> for EditorWidget<'_> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        let bounds = layout.bounds();
+        self.editor
+            .set_screen_bounds(bounds.x, bounds.y, bounds.width, bounds.height);
         <Canvas<Program<'_>, Message> as Widget<Message, Theme, Renderer>>::draw(
             &self.canvas,
             tree,

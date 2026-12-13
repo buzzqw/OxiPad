@@ -1508,7 +1508,7 @@ fn local_history_lists_and_restores_saved_versions() {
 #[test]
 fn preferences_buttons_are_visible_on_every_tab_at_the_default_size() {
     isolate_network();
-    let env = Env::new("vista-preferenze");
+    let env = Env::new("vista-preferenze-pulsanti");
     let (mut state, _) = fresh(&env, 1, Doc::Tex);
     let size = iced::Size::new(1200.0, 750.0);
     let _ = update(&mut state, Msg::WindowResized(size));

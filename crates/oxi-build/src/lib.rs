@@ -125,26 +125,31 @@ pub fn latex_build_command(engine: &str, file: &str, draft: bool, run: bool) -> 
     }
 }
 
-/// Argomenti di un tool ausiliario richiesto dal sorgente.
+/// Argomenti di un tool ausiliario richiesto dal sorgente, da eseguire
+/// nella cartella di `base`. I file sono passati per nome: con TeX Live
+/// (`openout_any = p`) `makeindex` rifiuta di scrivere un percorso
+/// assoluto («Not writing to /…/doc.ind»), e l'indice non si generava.
 #[must_use]
 pub fn auxiliary_command(kind: &str, base: &Path) -> Option<BuildCommand> {
+    let stem = base.file_name()?.to_string_lossy().into_owned();
+    let named = |extension: &str| format!("{stem}.{extension}");
     match kind {
         "makeindex" => Some(BuildCommand {
             program: "makeindex".to_string(),
-            args: vec![base.with_extension("idx").display().to_string()],
+            args: vec![named("idx")],
         }),
         "makeglossaries" => Some(BuildCommand {
             program: "makeglossaries".to_string(),
-            args: vec![base.display().to_string()],
+            args: vec![stem],
         }),
         "nomencl" => Some(BuildCommand {
             program: "makeindex".to_string(),
             args: vec![
                 "-s".to_string(),
                 "nomencl.ist".to_string(),
-                base.with_extension("nlo").display().to_string(),
+                named("nlo"),
                 "-o".to_string(),
-                base.with_extension("nls").display().to_string(),
+                named("nls"),
             ],
         }),
         _ => None,

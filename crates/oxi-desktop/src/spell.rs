@@ -857,6 +857,31 @@ mod tests {
     }
 
     #[test]
+    fn real_hunspell_finds_italian_typos_when_installed() {
+        let installed = std::process::Command::new("hunspell")
+            .args(["-d", "it_IT", "-l"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|output| output.status.success());
+        if !installed {
+            return;
+        }
+        let words: Vec<String> = ["casa", "perché", "casaa", "città"]
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let unknown = check(&words, "it").expect("hunspell");
+        assert!(unknown.contains_key("casaa"), "{unknown:?}");
+        assert!(
+            unknown["casaa"].iter().any(|s| s == "casa" || s == "cassa"),
+            "{unknown:?}"
+        );
+        for good in ["casa", "perché", "città"] {
+            assert!(!unknown.contains_key(good), "{good}: {unknown:?}");
+        }
+    }
+
+    #[test]
     fn review_skips_ignored_and_uppercase_words() {
         let mut review = Review {
             unknown: parse_pipe("# ABC 1\n# zzz 1\n# qqq 1\n"),

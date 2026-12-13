@@ -13,6 +13,7 @@ name = "oxipad"
 path = "src/main.rs"
 
 [dependencies]
+rustc-hash = "2.1"
 oxmaid = "0.4"
 unicode-normalization = "0.1"
 fontdb = "0.23"

@@ -2174,13 +2174,37 @@ mod tests {
 
     #[test]
     fn external_checker_runs_when_installed() {
-        if !any_external_tool() {
+        if !probe_tool("chktex").available {
             return;
         }
-        let text = "\\documentclass{article}\n\\begin{document}\nTesto.\n\\end{document}\n";
-        let result = run_external_tool("chktex", text);
-        if let Ok(run) = result {
-            assert!(run.formatted.is_none());
+        // `\\LaTeX` seguito da spazio: avviso 1 di ChkTeX alla riga 3.
+        let text =
+            "\\documentclass{article}\n\\begin{document}\n\\LaTeX is nice.\n\\end{document}\n";
+        let run = run_external_tool("chktex", text).expect("chktex");
+        assert!(run.formatted.is_none());
+        let diagnostics =
+            oxi_build::diagnostics::parse_latex_diagnostics(&run.output, "chktex", None);
+        assert!(
+            diagnostics.iter().any(|d| d.line == Some(3)),
+            "nessun avviso alla riga 3: {}",
+            run.output
+        );
+    }
+
+    #[test]
+    fn latexindent_formats_or_explains_why_not() {
+        if !probe_tool("latexindent").available {
+            return;
+        }
+        let text = "\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\n\\item uno\n\\end{itemize}\n\\end{document}\n";
+        match run_external_tool("latexindent", text) {
+            Ok(run) => {
+                let formatted = run.formatted.expect("testo formattato");
+                assert!(formatted.contains("\\item uno"), "{formatted}");
+            }
+            // Installazione rotta (es. modulo Perl mancante): l'errore deve
+            // dire perché, non essere vuoto.
+            Err(message) => assert!(message.trim().len() > 10, "errore vuoto"),
         }
     }
     #[test]

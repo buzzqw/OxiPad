@@ -7,6 +7,7 @@
 //! quando abilitato nelle Preferenze.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use oxi_cwl::CwlModel;
 use oxi_latex::index::LatexIndex;
@@ -91,6 +92,10 @@ fn rfind(haystack: &str, needle: &str) -> Option<usize> {
 fn last_token_start(line: &str) -> usize {
     let mut start = line.len();
     for (index, ch) in line.char_indices().rev() {
+        if ch == '\\' {
+            // Il backslash apre un comando: fa parte del token e lo chiude.
+            return index;
+        }
         if word_char(ch) {
             start = index;
         } else {
@@ -98,6 +103,36 @@ fn last_token_start(line: &str) -> usize {
         }
     }
     start
+}
+
+/// Token del testo per le parole del documento: lettere, cifre, `_` e `@`,
+/// con al più un `\\` iniziale (comando). Upstream usava `[\w\\]{2,}`,
+/// che attaccava il `\\\\` di fine riga alla parola (`incantatore\\\\`
+/// tra i suggerimenti); qui un backslash chiude la parola e ne apre una
+/// nuova. Solo token di almeno 2 caratteri.
+fn word_tokens(text: &str) -> impl Iterator<Item = &str> {
+    let mut chars = text.char_indices().peekable();
+    std::iter::from_fn(move || {
+        loop {
+            let (start, first) = chars.next()?;
+            if !word_char(first) {
+                continue;
+            }
+            let mut end = start + first.len_utf8();
+            let mut count = 1usize;
+            while let Some(&(index, ch)) = chars.peek() {
+                if ch == '\\' || !word_char(ch) {
+                    break;
+                }
+                end = index + ch.len_utf8();
+                count += 1;
+                chars.next();
+            }
+            if count >= 2 {
+                return Some(&text[start..end]);
+            }
+        }
+    })
 }
 
 /// Rileva il contesto di completamento dalla riga prima del cursore
@@ -282,25 +317,13 @@ pub fn caret_inside_pairs(insert: &str) -> Option<usize> {
 /// Estrae le parole del documento (`[\w\\]{2,}` upstream, deduplicate
 /// in ordine di apparizione).
 #[must_use]
+#[cfg(test)]
 pub fn extract_words(text: &str) -> Vec<String> {
     let mut seen = HashSet::new();
-    let mut words = Vec::new();
-    let mut current = String::new();
-    for ch in text.chars() {
-        if word_char(ch) {
-            current.push(ch);
-        } else {
-            if current.chars().count() >= 2 && seen.insert(current.clone()) {
-                words.push(std::mem::take(&mut current));
-            } else {
-                current.clear();
-            }
-        }
-    }
-    if current.chars().count() >= 2 && seen.insert(current.clone()) {
-        words.push(current);
-    }
-    words
+    word_tokens(text)
+        .filter(|word| seen.insert(*word))
+        .map(str::to_string)
+        .collect()
 }
 
 /// Come [`extract_words`] ma conserva le occorrenze reali di ogni
@@ -315,22 +338,150 @@ pub fn extract_words(text: &str) -> Vec<String> {
 #[must_use]
 pub fn extract_word_counts(text: &str) -> HashMap<String, u32> {
     let mut counts: HashMap<String, u32> = HashMap::new();
-    let mut current = String::new();
-    for ch in text.chars() {
-        if word_char(ch) {
-            current.push(ch);
+    for word in word_tokens(text) {
+        // Nessuna allocazione per le parole già viste.
+        if let Some(count) = counts.get_mut(word) {
+            *count += 1;
         } else {
-            if current.chars().count() >= 2 {
-                *counts.entry(std::mem::take(&mut current)).or_insert(0) += 1;
-            } else {
-                current.clear();
-            }
+            counts.insert(word.to_string(), 1);
         }
     }
-    if current.chars().count() >= 2 {
-        *counts.entry(current).or_insert(0) += 1;
-    }
     counts
+}
+
+/// Parole del documento tenute aggiornate a blocchi: il testo si divide in
+/// blocchi di ~32 KB chiusi a fine riga, e a ogni modifica si rianalizzano
+/// solo i blocchi il cui contenuto è cambiato (riconosciuti per hash).
+/// Prima ogni tasto rileggeva tutto il documento: 70–230 ms per tasto su
+/// OBSSv2.tex (3 MB), misurati nell'app vera.
+#[derive(Debug, Default)]
+pub struct WordIndex {
+    revision: Option<u64>,
+    /// Hash dei blocchi del testo, in ordine.
+    chunks: Vec<u64>,
+    /// Conteggi di ogni blocco presente, per hash.
+    chunk_counts: HashMap<u64, HashMap<String, u32>>,
+    /// Somma dei conteggi di tutti i blocchi.
+    counts: Arc<HashMap<String, u32>>,
+    /// Gli stessi conteggi per parola in minuscolo.
+    lower: Arc<HashMap<String, u32>>,
+    /// Parole distinte in ordine alfabetico; ricostruite al più ogni
+    /// `WORDS_REFRESH`: la parola che si sta scrivendo non serve subito.
+    words: Arc<Vec<String>>,
+    words_built: Option<std::time::Instant>,
+    words_dirty: bool,
+}
+
+const WORD_CHUNK_BYTES: usize = 32 * 1024;
+const WORDS_REFRESH: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Blocchi di ~32 KB chiusi dopo un `\n`: una parola non attraversa mai
+/// due blocchi, e dopo un inserimento i confini a valle si riallineano.
+fn word_chunks(text: &str) -> impl Iterator<Item = &str> {
+    let mut start = 0usize;
+    std::iter::from_fn(move || {
+        if start >= text.len() {
+            return None;
+        }
+        let target = start + WORD_CHUNK_BYTES;
+        let end = if target >= text.len() {
+            text.len()
+        } else {
+            text.as_bytes()[target..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(text.len(), |at| target + at + 1)
+        };
+        let chunk = &text[start..end];
+        start = end;
+        Some(chunk)
+    })
+}
+
+fn apply_count(counts: &mut HashMap<String, u32>, word: String, change: i64) {
+    let total = i64::from(counts.get(&word).copied().unwrap_or(0)) + change;
+    if total <= 0 {
+        counts.remove(&word);
+    } else {
+        counts.insert(word, u32::try_from(total).unwrap_or(u32::MAX));
+    }
+}
+
+fn chunk_hash(chunk: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = rustc_hash::FxHasher::default();
+    chunk.hash(&mut hasher);
+    hasher.finish()
+}
+
+impl WordIndex {
+    /// Porta l'indice al testo della revisione `revision`.
+    pub fn update(&mut self, text: &str, revision: u64) {
+        if self.revision == Some(revision) {
+            return;
+        }
+        self.revision = Some(revision);
+        let mut fresh = Vec::new();
+        let mut delta: HashMap<u64, i64> = HashMap::new();
+        for chunk in word_chunks(text) {
+            let hash = chunk_hash(chunk);
+            self.chunk_counts
+                .entry(hash)
+                .or_insert_with(|| extract_word_counts(chunk));
+            *delta.entry(hash).or_default() += 1;
+            fresh.push(hash);
+        }
+        for hash in &self.chunks {
+            *delta.entry(*hash).or_default() -= 1;
+        }
+        let counts = Arc::make_mut(&mut self.counts);
+        let lower = Arc::make_mut(&mut self.lower);
+        for (hash, times) in delta {
+            if times == 0 {
+                continue;
+            }
+            let Some(chunk) = self.chunk_counts.get(&hash) else {
+                continue;
+            };
+            for (word, count) in chunk {
+                let change = i64::from(*count) * times;
+                apply_count(counts, word.clone(), change);
+                apply_count(lower, word.to_lowercase(), change);
+            }
+            self.words_dirty = true;
+        }
+        self.chunks = fresh;
+        // Solo i blocchi presenti: la memoria non cresce con le modifiche.
+        let live: HashSet<u64> = self.chunks.iter().copied().collect();
+        self.chunk_counts.retain(|hash, _| live.contains(hash));
+    }
+
+    /// Come [`Self::counts`], per parola in minuscolo.
+    #[must_use]
+    pub fn lower_counts(&self) -> Arc<HashMap<String, u32>> {
+        Arc::clone(&self.lower)
+    }
+
+    /// Occorrenze di ogni parola (≥2 caratteri) nel testo attuale.
+    #[must_use]
+    pub fn counts(&self) -> Arc<HashMap<String, u32>> {
+        Arc::clone(&self.counts)
+    }
+
+    /// Parole distinte, in ordine alfabetico.
+    pub fn words(&mut self) -> Arc<Vec<String>> {
+        let due = self
+            .words_built
+            .is_none_or(|built| built.elapsed() >= WORDS_REFRESH);
+        if self.words_dirty && (due || self.words.is_empty()) {
+            let mut words: Vec<String> = self.counts.keys().cloned().collect();
+            words.sort_unstable();
+            self.words = Arc::new(words);
+            self.words_built = Some(std::time::Instant::now());
+            self.words_dirty = false;
+        }
+        Arc::clone(&self.words)
+    }
 }
 
 /// Punteggio fuzzy delle citazioni (port di `_fuzzy_match_score`).
@@ -614,6 +765,9 @@ pub struct Scoring {
     /// Occorrenze reali delle parole nel documento corrente
     /// (da [`extract_word_counts`]), chiave = token esatto.
     pub docfreq: std::sync::Arc<std::collections::HashMap<String, u32>>,
+    /// Le stesse frequenze per parola in minuscolo (somma delle varianti),
+    /// tenute dall'indice: prima si ricostruivano a ogni tasto.
+    pub docfreq_lower: std::sync::Arc<std::collections::HashMap<String, u32>>,
     /// Toggle `autocomplete/api_dict`: `false` esclude i termini
     /// del dizionario API statico (`inputs.api_terms`).
     pub api_dict_enabled: bool,
@@ -623,6 +777,7 @@ impl Default for Scoring {
     fn default() -> Self {
         Self {
             docfreq: std::sync::Arc::new(std::collections::HashMap::new()),
+            docfreq_lower: std::sync::Arc::new(std::collections::HashMap::new()),
             api_dict_enabled: true,
         }
     }
@@ -635,6 +790,7 @@ impl Scoring {
     pub fn from_docfreq(docfreq: std::collections::HashMap<String, u32>) -> Self {
         Self {
             docfreq: std::sync::Arc::new(docfreq),
+            docfreq_lower: std::sync::Arc::new(std::collections::HashMap::new()),
             api_dict_enabled: true,
         }
     }
@@ -1047,6 +1203,16 @@ fn api_priorities(inputs: &Inputs<'_>) -> HashMap<String, u32> {
 /// Occorrenze nel documento per un candidato: prova chiave esatta
 /// (valore normalizzato, poi label), poi ripiego case-insensitive
 /// sulla mappa minuscola costruita una sola volta per ranking.
+/// Frequenze per parola in minuscolo: somma delle varianti di maiuscole.
+fn lower_counts(counts: &HashMap<String, u32>) -> HashMap<String, u32> {
+    let mut lower: HashMap<String, u32> = HashMap::new();
+    for (word, count) in counts {
+        let entry = lower.entry(word.to_lowercase()).or_insert(0);
+        *entry = entry.saturating_add(*count);
+    }
+    lower
+}
+
 fn docfreq_lookup<'a>(
     scoring: &'a Scoring,
     lowered: &'a HashMap<String, u32>,
@@ -1088,15 +1254,14 @@ fn rank_candidates(
         }
     };
     let priorities = api_priorities(inputs);
-    let lowered_docfreq: HashMap<String, u32> = if scoring.docfreq.is_empty() {
-        HashMap::new()
-    } else {
-        scoring
-            .docfreq
-            .iter()
-            .map(|(word, count)| (word.to_lowercase(), *count))
-            .collect()
-    };
+    let computed;
+    let lowered_docfreq: &HashMap<String, u32> =
+        if scoring.docfreq.is_empty() || !scoring.docfreq_lower.is_empty() {
+            &scoring.docfreq_lower
+        } else {
+            computed = lower_counts(&scoring.docfreq);
+            &computed
+        };
     out.sort_by_cached_key(|cand| {
         let (accept, value): (i64, String) = if is_environment {
             (
@@ -1126,7 +1291,7 @@ fn rank_candidates(
                 .unwrap_or(0);
             (accept, value)
         };
-        let docfreq = docfreq_lookup(scoring, &lowered_docfreq, &value, &cand.label);
+        let docfreq = docfreq_lookup(scoring, lowered_docfreq, &value, &cand.label);
         let docfreq_term = (((1.0 + f64::from(docfreq)).ln() * 100.0).min(5_000.0)) as i64;
         let priority_bonus = priorities.get(&value.to_lowercase()).map_or(0, |priority| {
             i64::from(10_u32.saturating_sub((*priority).min(10))) * 5
@@ -1569,6 +1734,46 @@ fn word_candidates(
 mod tests {
     use super::*;
 
+    #[test]
+    fn word_index_follows_edits_like_a_full_scan() {
+        let unit = "\\section{Prima} parola città perché\nriga_due altro testo x\n";
+        let mut text = unit.repeat(3_000);
+        let mut index = WordIndex::default();
+        index.update(&text, 1);
+        assert_eq!(*index.counts(), extract_word_counts(&text));
+        // Modifiche in punti diversi: inserimento, cancellazione, a capo.
+        let edits: [(usize, usize, &str); 5] = [
+            (10, 0, "nuova"),
+            (text.len() / 2, 0, "\nmetà inserita\n"),
+            (text.len() - 5, 3, ""),
+            (40_000, 10, "zz"),
+            (0, 0, "inizio "),
+        ];
+        for (revision, (at, remove, insert)) in edits.into_iter().enumerate() {
+            let at = (0..=at).rev().find(|&i| text.is_char_boundary(i)).unwrap();
+            let mut end = at + remove;
+            while !text.is_char_boundary(end) {
+                end += 1;
+            }
+            text.replace_range(at..end, insert);
+            index.update(&text, revision as u64 + 2);
+            assert_eq!(
+                *index.counts(),
+                extract_word_counts(&text),
+                "modifica {revision}"
+            );
+            assert_eq!(
+                *index.lower_counts(),
+                lower_counts(&extract_word_counts(&text)),
+                "minuscole {revision}"
+            );
+        }
+        let words = index.words();
+        let mut expected: Vec<String> = extract_words(&text);
+        expected.sort_unstable();
+        assert_eq!(*words, expected);
+    }
+
     fn inputs<'a>(
         words: &'a [String],
         index: Option<&'a LatexIndex>,
@@ -1830,6 +2035,15 @@ mod tests {
         assert_eq!(counts.get("bar"), Some(&1));
         assert!(!counts.contains_key("x"), "token <2 caratteri: {counts:?}");
         assert_eq!(extract_words("foo bar foo"), vec!["foo", "bar"]);
+        // Il `\\\\` di fine riga non resta attaccato alla parola.
+        let counts = extract_word_counts("incantatore\\\\ prova\\textbf{x} \\\\");
+        assert_eq!(counts.get("incantatore"), Some(&1));
+        assert_eq!(counts.get("prova"), Some(&1));
+        assert_eq!(counts.get("\\textbf"), Some(&1));
+        assert!(
+            counts.keys().all(|word| !word[1..].contains('\\')),
+            "{counts:?}"
+        );
     }
 
     #[test]

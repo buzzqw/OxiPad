@@ -418,6 +418,51 @@ pub fn scan_package_options(code: &str) -> Vec<(String, BTreeSet<String>)> {
     options
 }
 
+/// Chiavi di `\\bibitem[etichetta]{chiave}` (ambiente `thebibliography`):
+/// senza queste un `\\cite` verso una bibliografia scritta a mano risultava
+/// non definito e non veniva suggerito.
+#[must_use]
+pub fn scan_bibitems(code: &str) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    let mut rest = code;
+    while let Some(at) = rest.find("\\bibitem") {
+        rest = &rest[at + "\\bibitem".len()..];
+        // `\\bibitemsep` e simili non sono \\bibitem.
+        if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        let mut tail = rest.trim_start();
+        if let Some(after) = tail.strip_prefix('[') {
+            let mut depth = 1usize;
+            let mut end = None;
+            for (index, ch) in after.char_indices() {
+                match ch {
+                    '[' => depth += 1,
+                    ']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(index);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let Some(end) = end else { continue };
+            tail = after[end + 1..].trim_start();
+        }
+        if let Some(after) = tail.strip_prefix('{')
+            && let Some(close) = after.find('}')
+        {
+            let key = after[..close].trim();
+            if !key.is_empty() && !key.contains(char::is_whitespace) {
+                keys.insert(key.to_string());
+            }
+        }
+    }
+    keys
+}
+
 /// BibTeX entry keys from a `.bib` source.
 pub fn scan_bib_entries(code: &str) -> BTreeSet<String> {
     let chars: Vec<char> = code.chars().collect();

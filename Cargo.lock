@@ -4025,6 +4025,7 @@ version = "0.1.0"
 dependencies = [
  "nix 0.29.0",
  "oxi-odf",
+ "oxi-synctex",
  "pulldown-cmark 0.13.6",
  "regex",
  "roxmltree 0.21.3",
@@ -4099,6 +4100,7 @@ dependencies = [
  "regex",
  "rfd",
  "roxmltree 0.21.3",
+ "rustc-hash 2.1.4",
  "serde",
  "serde_json",
  "serde_yaml",
