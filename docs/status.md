@@ -14,6 +14,31 @@ Every closed item needs behavioural and (where visual) screenshot proof; hot
 paths need before/after numbers. LaTeX comes first when in doubt.
 See [`adr/0015-obiettivo-superare-notepadpq.md`](adr/0015-obiettivo-superare-notepadpq.md).
 
+## Update 2026-12-12 (audit + performance)
+
+- **Desktop:** `cargo test --profile fast -p oxi-desktop` → **286 passed**;
+  `every_menu_item_works` executes **625** entries (20 skipped for missing
+  external programs); `NOT_YET` is down to Rich Text (out of scope) and
+  About Qt (not applicable).
+- **Workspace:** `cargo test --profile fast --workspace` green; clippy
+  `-D warnings` and `fmt --check` green on the touched crates.
+- **Exports:** DOCX/ODT are opened by LibreOffice (headings, bullet and
+  numbered lists, multi-column tables, quotes, code); Markdown PDF is read by
+  `pdftotext` and contains embedded images (`pdfimages`). Checked by
+  `tools/export_validate.sh`; DOCX/ODT XML parts are parsed by a unit test.
+- **Crypto:** byte-compatible vectors generated with the real Python
+  `cryptography` (AES-256-GCM, ChaCha20-Poly1305, legacy envelopes).
+- **LaTeX:** F1 manual search, 339-command hover tooltips, formatter, PDF
+  viewer, build tabs, commit/push/pull/stash in the Git panel.
+- **Measured against NotePadPQ 2.3.2, same Xvfb/X11 software rendering, same
+  files:** startup **121 ms vs 640 ms**; RSS **63 MB vs 186 MB** (small doc)
+  and **124 MB vs 252 MB** (`OBSSv2.tex`, 3 MB); idle CPU **0.37 % vs 0.40 %**
+  (small) and **0.00 % vs 0.20 %** (3 MB). Method: window-up time (median of
+  5), `VmRSS`, `utime+stime` deltas from `/proc`.
+- **Idle tick:** adaptive (20 s under 1 MB, 60 s for large documents or when
+  the status bar is hidden). This avoids a full-window redraw on huge files;
+  RAM/CPU/clock on large documents refresh once a minute.
+
 ## In one line
 
 The Rust workspace is complete and green: all Phase-0 kernels are
@@ -27,7 +52,7 @@ context menus, signed WASM plugins plus 15 built-in Rust plugins,
 17 themes plus user themes, and a 9-language menubar/tooltip
 localization (it/en/de/es/fr/pl/ru/zh/hi).
 
-## Verified (2026-12-11 milestone)
+## Verified (2026-12-11 milestone, historical)
 
 - `cargo test --release --workspace`: **all green** (Rust-only
   workspace since the PyO3 oracle removal; desktop suite alone is
@@ -62,6 +87,18 @@ machine with TeX Live before releasing.
   application-side work (update+view+geometry) is ~6 ms p50 here.
 
 ## Known limitations
+
+- This machine has **no pandoc, no TeX Live and no hunspell**: the Rust
+  fallbacks are used and tested, but the pandoc/TeX paths still need a run on
+  a machine that has them. DOCX/ODT fallback embeds structure but not images
+  (alt text is kept); Markdown PDF does embed local PNG/JPEG.
+- Legacy crypto readers for AES-CBC/128-CBC, 3DES-CBC and DES-CBC are not in
+  Rust yet (modern and legacy GCM/ChaCha, XOR and Caesar are).
+- Large Markdown documents (>600 blocks) use the virtualized source preview
+  instead of a rendered preview; this is the main remaining rendering gap.
+- PDF viewer opens in a modal, not as a tab; Git commit has no per-file
+  selection; i18n covers menus/tooltips, not every dialog.
+
 
 - Terminal builds keep piped stdout (`/dev/null` stdin); the
   terminal panel itself is a persistent PTY shell with interactive

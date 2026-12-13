@@ -33,6 +33,21 @@
 
 ## Remaining, in order
 
+### Next audit items (2026-12-12)
+
+- [ ] X-6: rendered preview for Markdown books (>600 blocks) without building
+      thousands of widgets per frame (currently virtualized source).
+- [ ] DOCX/ODT fallback: embed local images (alt text is kept today).
+- [ ] Re-run pandoc/TeX Live/hunspell paths on a machine that has them.
+- [ ] Legacy crypto readers: AES-CBC/128-CBC, 3DES-CBC, DES-CBC.
+- [ ] PDF viewer as a tab instead of a modal; Git commit file selection.
+- [ ] Plugin depth: AI, DB connections, FTP/SFTP/SMB, Hex, Compare,
+      Spreadsheet features, REST, Web Search settings.
+- [ ] A-03 modal stack and A-05 command registry; full UI i18n (T-01).
+- [ ] Typing latency on a real GPU and with a 3 MB LaTeX document; keep RSS
+      under the 2026-12-12 measurements (124 MB on `OBSSv2.tex`).
+
+
 ### 0. Widget kit / accessibility
 
 - [x] Built-in iced widgets integrated: Checkbox (settings toggles),
