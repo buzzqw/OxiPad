@@ -188,7 +188,14 @@ pub(crate) fn drive(state: &mut State, task: Task<Msg>, rt: &mut Runtime) {
             continue;
         };
         let mut produced = Vec::new();
-        executor.block_on(async {
+        // Il flusso di una shell viva non finisce mai: con il terminale
+        // aperto si raccoglie l'output dei primi secondi e si prosegue.
+        let limit = if state.terminal_session.is_some() {
+            std::time::Duration::from_secs(3)
+        } else {
+            std::time::Duration::from_secs(600)
+        };
+        let collect = async {
             while let Some(action) = stream.next().await {
                 match action {
                     RtAction::Output(msg) => produced.push(msg),
@@ -206,7 +213,8 @@ pub(crate) fn drive(state: &mut State, task: Task<Msg>, rt: &mut Runtime) {
                     _ => {}
                 }
             }
-        });
+        };
+        let _ = executor.block_on(async { tokio::time::timeout(limit, collect).await });
         for msg in produced {
             let mut name = format!("{msg:?}");
             name.truncate(160);
@@ -2013,8 +2021,11 @@ fn check(
             state.help = None;
         }
         Action::PdfViewerOpen => {
-            ensure!(state.pdf_viewer.is_some(), "visualizzatore PDF non aperto");
-            state.pdf_viewer = None;
+            let tab = state.active();
+            ensure!(
+                tab.is_some_and(|tab| state.pdf_tabs.contains_key(&tab)),
+                "PDF non aperto in una scheda"
+            );
         }
         Action::LtToggle => {
             ensure!(
@@ -2817,6 +2828,14 @@ fn check(
         }
         Action::ToggleBottomPanel => {
             ensure!(state.panels.bottom_open != before.bottom_open, "invariato")
+        }
+        Action::BottomPanel(1) => {
+            // Terminale unificato: la shell vera prende il posto del log.
+            ensure!(
+                state.panels.bottom_open && state.build_terminal && state.terminal_emu.is_some(),
+                "terminale non aperto nel pannello Build"
+            );
+            crate::stop_terminal_session(state);
         }
         Action::BottomPanel(index) => {
             ensure!(
@@ -4930,6 +4949,119 @@ fn preferences_controls_match_notepadpq() {
 }
 
 /// Terminale PTY: la shell resta viva tra i comandi (export persistente).
+/// Terminale vero nel pannello Build: i caratteri con Maiusc arrivano dal
+/// testo prodotto (non dal tasto «nudo»: «:» non deve diventare «;»), i
+/// colori ANSI finiscono nello schermo dell'emulatore, Esc va al programma.
+#[test]
+fn terminal_emulator_gets_shifted_characters_and_colors() {
+    isolate_network();
+    let env = Env::new("pty-emu");
+    let (mut state, _rt) = fresh(&env, 993, Doc::Tex);
+    let task = update(&mut state, Msg::BottomTab(1));
+    assert!(state.build_terminal && state.terminal_focused);
+    assert!(
+        state.terminal_emu.is_some(),
+        "emulatore assente: {}",
+        state.status
+    );
+    let press = |state: &mut State, ch: char| {
+        // Come winit: `key` senza Maiusc, testo e `modified_key` con.
+        let bare = match ch {
+            ':' => ";".to_string(),
+            '|' => "\\".to_string(),
+            '\'' => "'".to_string(),
+            other => other.to_lowercase().to_string(),
+        };
+        let event = keyboard::Event::KeyPressed {
+            key: keyboard::Key::Character(bare.into()),
+            modified_key: keyboard::Key::Character(ch.to_string().into()),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: if ch == ':' || ch == '|' {
+                keyboard::Modifiers::SHIFT
+            } else {
+                keyboard::Modifiers::empty()
+            },
+            text: Some(ch.to_string().into()),
+            repeat: false,
+        };
+        let _ = update(state, Msg::Key(event));
+    };
+    for ch in "printf '\\033[31mROSSO\\033[0m a:b|c\\n'".chars() {
+        press(&mut state, ch);
+    }
+    let enter = keyboard::Event::KeyPressed {
+        key: keyboard::Key::Named(Named::Enter),
+        modified_key: keyboard::Key::Named(Named::Enter),
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        modifiers: keyboard::Modifiers::empty(),
+        text: Some("\r".into()),
+        repeat: false,
+    };
+    let _ = update(&mut state, Msg::Key(enter.clone()));
+    // Esc resta al terminale (non toglie il focus).
+    let escape = keyboard::Event::KeyPressed {
+        key: keyboard::Key::Named(Named::Escape),
+        modified_key: keyboard::Key::Named(Named::Escape),
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        modifiers: keyboard::Modifiers::empty(),
+        text: None,
+        repeat: false,
+    };
+    let _ = update(&mut state, Msg::Key(escape));
+    assert!(state.terminal_focused, "Esc deve arrivare al programma");
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+        panic!("stream PTY assente");
+    };
+    let done = |state: &State| {
+        state
+            .terminal_emu
+            .as_ref()
+            .is_some_and(|emu| emu.text().lines().any(|line| line.trim() == "ROSSO a:b|c"))
+    };
+    executor.block_on(async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+        while tokio::time::Instant::now() < deadline && !done(&state) {
+            match tokio::time::timeout(Duration::from_millis(200), stream.next()).await {
+                Ok(Some(RtAction::Output(msg))) => {
+                    let _ = update(&mut state, msg);
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(_) => {}
+            }
+        }
+    });
+    let emu = state.terminal_emu.as_ref().expect("emulatore");
+    assert!(done(&state), "schermo: {}", emu.text());
+    let palette = crate::terminal_emu::Palette {
+        foreground: iced::Color::WHITE,
+        background: iced::Color::BLACK,
+        dark: true,
+    };
+    let red = emu
+        .rows(palette, false)
+        .into_iter()
+        .flatten()
+        .find(|run| run.text == "ROSSO")
+        .expect("segmento ROSSO");
+    assert_eq!(red.fg, iced::Color::from_rgb8(0xcd, 0x31, 0x31));
+    stop_terminal_session(&mut state);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 #[test]
 fn pty_terminal_shell_persists_between_commands() {
     isolate_network();
@@ -5287,6 +5419,156 @@ fn probe_completion_cost_on_obss() {
             state.completion_items.len()
         );
     }
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Pannello Build come NotePadPQ: Task con comando libero (pipe e PTY con
+/// input al processo, Stop), Override del profilo, riga di stato,
+/// «Analizza log con AI» e terminale al posto del log.
+#[test]
+fn build_panel_runs_tasks_with_input_and_stop_and_analyzes_log() {
+    use crate::build_panel::{Edit, Status};
+    isolate_network();
+    let env = Env::new("build-pannello");
+    let (mut state, mut rt) = fresh(&env, 994, Doc::Tex);
+
+    // Comando libero, output su pipe ed esito.
+    let _ = update(
+        &mut state,
+        Msg::BuildPanel(Edit::TaskCommand(
+            "echo ciao; echo guai >&2; exit 3".to_string(),
+        )),
+    );
+    let task = update(&mut state, Msg::BuildPanel(Edit::TaskRun));
+    drive(&mut state, task, &mut rt);
+    let output = &state.build_task.output;
+    assert!(output.starts_with("$ echo ciao"), "{output}");
+    assert!(
+        output.contains("ciao") && output.contains("guai"),
+        "{output}"
+    );
+    assert!(output.contains("✗ Fallito (uscita 3)"), "{output}");
+    assert_eq!(state.build_task.done, Some(false));
+    assert!(!state.build_task.running);
+
+    // Variabili del profilo: ${FILENAME} del documento attivo.
+    let _ = update(
+        &mut state,
+        Msg::BuildPanel(Edit::TaskCommand("echo file=${FILENAME}".to_string())),
+    );
+    let task = update(&mut state, Msg::BuildPanel(Edit::TaskRun));
+    drive(&mut state, task, &mut rt);
+    assert!(
+        state.build_task.output.contains("file=doc.tex"),
+        "{}",
+        state.build_task.output
+    );
+    assert!(
+        state.build_task.output.contains("✓ OK"),
+        "{}",
+        state.build_task.output
+    );
+
+    // PTY: il campo di input arriva al processo.
+    let _ = update(&mut state, Msg::BuildPanel(Edit::TaskPty));
+    let _ = update(
+        &mut state,
+        Msg::BuildPanel(Edit::TaskCommand(
+            "read valore; echo ricevuto:$valore".to_string(),
+        )),
+    );
+    let task = update(&mut state, Msg::BuildPanel(Edit::TaskRun));
+    assert!(state.build_task.running);
+    let _ = update(
+        &mut state,
+        Msg::BuildPanel(Edit::TaskInput("pippo".to_string())),
+    );
+    let _ = update(&mut state, Msg::BuildPanel(Edit::TaskSend));
+    drive(&mut state, task, &mut rt);
+    assert!(
+        state.build_task.output.contains("ricevuto:pippo"),
+        "{}",
+        state.build_task.output
+    );
+    assert_eq!(state.build_task.done, Some(true));
+
+    // Stop interrompe un processo lungo, con e senza PTY.
+    for _ in 0..2 {
+        let _ = update(&mut state, Msg::BuildPanel(Edit::TaskPty));
+        let _ = update(
+            &mut state,
+            Msg::BuildPanel(Edit::TaskCommand("sleep 30".to_string())),
+        );
+        let started = std::time::Instant::now();
+        let task = update(&mut state, Msg::BuildPanel(Edit::TaskRun));
+        let _ = update(&mut state, Msg::BuildPanel(Edit::TaskStop));
+        drive(&mut state, task, &mut rt);
+        assert!(
+            started.elapsed().as_secs() < 10,
+            "Stop non ha fermato sleep"
+        );
+        assert_eq!(
+            state.build_task.done,
+            Some(false),
+            "{}",
+            state.build_task.output
+        );
+    }
+
+    // Override del profilo per l'estensione del documento, poi automatico.
+    let name = state
+        .profile_store
+        .names()
+        .into_iter()
+        .next()
+        .expect("profili");
+    let _ = update(&mut state, Msg::BuildPanel(Edit::Override(name.clone())));
+    assert_eq!(state.profile_store.overrides().get(".tex"), Some(&name));
+    let _ = update(
+        &mut state,
+        Msg::BuildPanel(Edit::Override(crate::build_panel::AUTO.to_string())),
+    );
+    assert_eq!(state.profile_store.overrides().get(".tex"), None);
+
+    // Riga di stato dopo una build fallita.
+    let _ = update(
+        &mut state,
+        Msg::BuildDone(Err("compilatore assente".to_string())),
+    );
+    assert!(
+        matches!(&state.build_status, Status::Done(false, text) if text.contains("compilatore assente")),
+        "{:?}",
+        state.build_status
+    );
+
+    // Analizza log con AI: il dialogo mostra la coda, il prompt ha tutto.
+    state.build_output = format!(
+        "INIZIO-LOG\n{}\n! Undefined control sequence.\n",
+        "x".repeat(5_000)
+    );
+    let _ = update(&mut state, Msg::BuildPanel(Edit::Ai));
+    let ai = state.build_ai.clone().expect("dialogo AI");
+    assert!(ai.instruction.starts_with("Analizza questo log"));
+    let prompt = crate::build_panel::ai_prompt(&ai);
+    assert!(prompt.contains("INIZIO-LOG") && prompt.contains("Undefined control sequence"));
+    let task = update(&mut state, Msg::BuildPanel(Edit::AiSend));
+    drive(&mut state, task, &mut rt);
+    let ai = state.build_ai.clone().expect("dialogo AI");
+    assert!(!ai.busy);
+    assert!(
+        matches!(ai.answer, Some(Err(_))),
+        "porta chiusa: {:?}",
+        ai.answer
+    );
+    let _ = update(&mut state, Msg::BuildPanel(Edit::AiClose));
+    assert!(state.build_ai.is_none());
+
+    // Terminale unificato: la shell prende il posto del log.
+    let task = update(&mut state, Msg::BottomTab(1));
+    assert!(state.build_terminal && state.panels.bottom_tab == 0 && state.build_tab == 0);
+    drop(task);
+    let _ = update(&mut state, Msg::BuildPanel(Edit::Terminal));
+    assert!(!state.build_terminal);
     let _ = fs::remove_dir_all(&env.root);
 }
 

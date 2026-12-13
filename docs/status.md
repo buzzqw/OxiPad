@@ -96,9 +96,11 @@ machine with TeX Live before releasing.
   Rust yet (modern and legacy GCM/ChaCha, XOR and Caesar are).
 - Large Markdown documents (>600 blocks) use the virtualized source preview
   instead of a rendered preview; this is the main remaining rendering gap.
-- PDF viewer opens in a modal, not as a tab; i18n covers menus/tooltips,
+- The PDF viewer is a tab with the upstream toolbar (no `/PageLabels` or
+  text selection yet); i18n covers menus/tooltips,
   not every dialog. The Git panel matches NotePadPQ (tabs, per-file commit,
-  discard, tokens); SVN is not ported yet.
+  discard, tokens); SVN is out of scope (ADR-0016). The Build panel
+  matches upstream and hosts a real VT terminal (alacritty_terminal).
 
 
 - Terminal builds keep piped stdout (`/dev/null` stdin); the

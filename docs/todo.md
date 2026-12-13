@@ -50,8 +50,8 @@
       tests; found makeindex never writing the index — fixed).
 - [ ] Legacy crypto readers: AES-CBC/128-CBC, 3DES-CBC, DES-CBC.
 - [x] Git panel parity: Status/Log/Diff/Branch/Config, per-file commit.
-- [ ] PDF viewer as a tab instead of a modal.
-- [ ] SVN panel (upstream `svn_plugin.py`).
+- [x] PDF viewer as a tab (thumbnails, bookmarks, continuous/single page, zoom modes, search, links, magnifier, print, auto-reload). Remaining: `/PageLabels`, text selection.
+- [x] Build panel parity (Profile/Override, Stop, AI log analysis, Task with PTY input) and a real VT terminal (alacritty_terminal) in the Build panel. SVN is out of scope (ADR-0016).
 - [ ] Plugin depth: AI, DB connections, FTP/SFTP/SMB, Hex, Compare,
       Spreadsheet features, REST, Web Search settings.
 - [ ] A-03 modal stack and A-05 command registry; full UI i18n (T-01).

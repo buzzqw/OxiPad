@@ -407,6 +407,44 @@ impl PdfDocument {
         })
     }
 
+    /// Testo della pagina (0-based) glifo per glifo, con il rettangolo
+    /// di ciascuno in punti, origine in alto a sinistra (come l'immagine
+    /// renderizzata a scala 1). Serve per cercare e selezionare nel PDF.
+    pub fn page_text(&self, page_index: usize) -> Result<Vec<PdfGlyph>, PdfError> {
+        use hayro::hayro_interpret::{Context, InterpreterCache, TransformExt, interpret_page};
+        let Some(page) = self.pdf.pages().get(page_index) else {
+            return Err(PdfError::Empty);
+        };
+        let (width, height) = page.render_dimensions();
+        let transform = page.initial_transform(true).to_kurbo();
+        let cache = InterpreterCache::new();
+        let mut context = Context::new(
+            transform,
+            hayro::kurbo::Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+            &cache,
+            page.xref(),
+            InterpreterSettings::default(),
+        );
+        let mut device = TextDevice::default();
+        interpret_page(page, &mut context, &mut device);
+        Ok(device.glyphs)
+    }
+
+    /// Indice (segnalibri) del documento: `(livello, titolo, pagina 0-based)`.
+    pub fn outline(&self) -> Vec<(usize, String, usize)> {
+        let Some(doc) = self.links_doc.wait() else {
+            return Vec::new();
+        };
+        doc.get_toc()
+            .map(|toc| {
+                toc.toc
+                    .into_iter()
+                    .map(|entry| (entry.level, entry.title, entry.page.saturating_sub(1)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Margini di auto-crop della pagina (vedi [`autocrop_margins`]).
     pub fn autocrop_margins(
         &self,
@@ -831,6 +869,24 @@ pub fn print_pdf(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn page_text_finds_words_with_their_place() {
+        let bytes = text_pdf("Ciao mondo\nseconda riga con àè");
+        let document = PdfDocument::open(bytes).unwrap();
+        let (width, height) = document.page_dimensions(0).unwrap();
+        let glyphs = document.page_text(0).unwrap();
+        let (text, owners) = glyphs_to_text(&glyphs);
+        assert!(text.contains("Ciao mondo"), "{text:?}");
+        assert!(text.contains("seconda riga"), "{text:?}");
+        assert_eq!(text.chars().count(), owners.len());
+        let first = &glyphs[0];
+        assert!(first.rect[0] >= 0.0 && first.rect[2] <= width, "{first:?}");
+        assert!(first.rect[1] >= 0.0 && first.rect[3] <= height, "{first:?}");
+        // La prima riga sta sopra la seconda (origine in alto).
+        let line_two = glyphs.iter().find(|glyph| glyph.text == "s").unwrap();
+        assert!(line_two.rect[1] > first.rect[1]);
+    }
+
     use super::*;
 
     fn minimal_pdf() -> Vec<u8> {
@@ -1087,6 +1143,24 @@ mod tests {
         named.set("Rect", rect());
         named.set("Dest", Object::Name(b"cap2".to_vec()));
         doc.objects.insert(named_dest_id, Object::Dictionary(named));
+        // 4) azione indiretta (`/A n 0 R`) verso un nome dell'albero.
+        let indirect_action_id = doc.new_object_id();
+        let indirect_annot_id = doc.new_object_id();
+        let mut indirect_action = Dictionary::new();
+        indirect_action.set("S", Object::Name(b"GoTo".to_vec()));
+        indirect_action.set(
+            "D",
+            Object::String(b"cap2".to_vec(), lopdf::StringFormat::Literal),
+        );
+        doc.objects
+            .insert(indirect_action_id, Object::Dictionary(indirect_action));
+        let mut indirect = Dictionary::new();
+        indirect.set("Type", Object::Name(b"Annot".to_vec()));
+        indirect.set("Subtype", Object::Name(b"Link".to_vec()));
+        indirect.set("Rect", rect());
+        indirect.set("A", Object::Reference(indirect_action_id));
+        doc.objects
+            .insert(indirect_annot_id, Object::Dictionary(indirect));
         let mut first = Dictionary::new();
         first.set("Type", Object::Name(b"Page".to_vec()));
         first.set("Parent", Object::Reference(pages_id));
@@ -1106,6 +1180,7 @@ mod tests {
                 Object::Reference(goto_action_id),
                 Object::Reference(direct_dest_id),
                 Object::Reference(named_dest_id),
+                Object::Reference(indirect_annot_id),
             ]),
         );
         doc.objects.insert(first_id, Object::Dictionary(first));
@@ -1149,9 +1224,37 @@ mod tests {
                 ]),
             ]),
         );
+        // Albero dei nomi come lo scrive pdfTeX/dblatex: radice indiretta
+        // con `/Kids`, foglie con `/Limits`; la prima foglia non contiene
+        // la chiave e va saltata.
+        let decoy_id = doc.new_object_id();
+        let leaf_id = doc.new_object_id();
+        let root_id = doc.new_object_id();
+        let literal = |text: &[u8]| Object::String(text.to_vec(), lopdf::StringFormat::Literal);
+        let mut decoy = Dictionary::new();
+        decoy.set("Limits", Object::Array(vec![literal(b"a"), literal(b"b")]));
+        decoy.set(
+            "Names",
+            Object::Array(vec![literal(b"a"), Object::Reference(first_id)]),
+        );
+        doc.objects.insert(decoy_id, Object::Dictionary(decoy));
+        names_dict.set(
+            "Limits",
+            Object::Array(vec![literal(b"cap1"), literal(b"cap3")]),
+        );
+        doc.objects.insert(leaf_id, Object::Dictionary(names_dict));
+        let mut root = Dictionary::new();
+        root.set(
+            "Kids",
+            Object::Array(vec![
+                Object::Reference(decoy_id),
+                Object::Reference(leaf_id),
+            ]),
+        );
+        doc.objects.insert(root_id, Object::Dictionary(root));
         let names = {
             let mut names = Dictionary::new();
-            names.set("Dests", Object::Dictionary(names_dict));
+            names.set("Dests", Object::Reference(root_id));
             names
         };
         let mut catalog = Dictionary::new();
@@ -1163,7 +1266,7 @@ mod tests {
         let mut buf = Vec::new();
         doc.save_to(&mut buf).unwrap();
         let links = page_links(&buf, 0).unwrap();
-        assert_eq!(links.len(), 3, "{links:?}");
+        assert_eq!(links.len(), 4, "{links:?}");
         for link in &links {
             assert_eq!(
                 link.dest_page,
@@ -1332,43 +1435,233 @@ fn resolve_dest_at_depth(
         return None;
     }
     match dest {
-        lopdf::Object::Reference(id) => pages.iter().position(|page| page == id),
+        // Riferimento alla pagina, oppure a un oggetto destinazione
+        // (array o dizionario) da seguire.
+        lopdf::Object::Reference(id) => pages.iter().position(|page| page == id).or_else(|| {
+            doc.get_object(*id)
+                .ok()
+                .and_then(|object| resolve_dest_at_depth(doc, pages, object, depth + 1))
+        }),
         lopdf::Object::Array(items) => items.first().and_then(|first| {
             first
                 .as_reference()
                 .ok()
                 .and_then(|id| pages.iter().position(|page| page == &id))
         }),
-        lopdf::Object::Name(name) | lopdf::Object::String(name, _) => doc
-            .catalog()
-            .ok()
-            .and_then(|catalog| catalog.get(b"Names").ok())
-            .and_then(|names| names.as_dict().ok())
-            .and_then(|names| names.get(b"Dests").ok())
-            .and_then(|dests| dests.as_dict().ok())
-            .and_then(|dests| dests.get(b"Names").ok())
-            .and_then(|names| names.as_array().ok())
-            .and_then(|entries| {
-                let mut i = 0;
-                while i + 1 < entries.len() {
-                    let is_match = match &entries[i] {
-                        lopdf::Object::String(key, _) => key == name,
-                        lopdf::Object::Name(key) => key == name,
-                        _ => false,
-                    };
-                    if is_match {
-                        return resolve_dest_at_depth(doc, pages, &entries[i + 1], depth + 1);
-                    }
-                    i += 2;
-                }
-                None
-            }),
+        lopdf::Object::Name(name) | lopdf::Object::String(name, _) => {
+            let catalog = doc.catalog().ok()?;
+            fn deref_dict<'a>(
+                doc: &'a lopdf::Document,
+                object: &'a lopdf::Object,
+            ) -> Option<&'a lopdf::Dictionary> {
+                doc.dereference(object)
+                    .ok()
+                    .and_then(|(_, object)| object.as_dict().ok())
+            }
+            let deref = |object| deref_dict(doc, object);
+            // Albero dei nomi `/Names /Dests` (con `/Kids`), poi il
+            // vecchio dizionario `/Dests` del catalogo (PDF 1.1).
+            let from_tree = catalog
+                .get(b"Names")
+                .ok()
+                .and_then(deref)
+                .and_then(|names| names.get(b"Dests").ok())
+                .and_then(deref)
+                .and_then(|root| name_tree_lookup(doc, root, name, 0));
+            let found = from_tree.or_else(|| {
+                catalog
+                    .get(b"Dests")
+                    .ok()
+                    .and_then(deref)
+                    .and_then(|dests| dests.get(name).ok())
+            })?;
+            resolve_dest_at_depth(doc, pages, found, depth + 1)
+        }
         lopdf::Object::Dictionary(dict) => dict
             .get(b"D")
             .ok()
             .and_then(|dest| resolve_dest_at_depth(doc, pages, dest, depth + 1)),
         _ => None,
     }
+}
+
+/// Un glifo del testo della pagina.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PdfGlyph {
+    pub text: String,
+    /// `[x0, y0, x1, y1]` in punti, origine in alto a sinistra.
+    pub rect: [f32; 4],
+}
+
+/// Unisce i glifi in righe di testo (per la ricerca e la copia): un salto
+/// verticale apre una riga nuova, uno spazio orizzontale ampio inserisce
+/// uno spazio. Restituisce il testo e, per ogni carattere, l'indice del
+/// glifo da cui viene (`usize::MAX` per spazi e a capo aggiunti).
+pub fn glyphs_to_text(glyphs: &[PdfGlyph]) -> (String, Vec<usize>) {
+    let mut text = String::new();
+    let mut owners = Vec::new();
+    let mut previous: Option<&PdfGlyph> = None;
+    for (index, glyph) in glyphs.iter().enumerate() {
+        if let Some(last) = previous {
+            let height = (last.rect[3] - last.rect[1]).max(1.0);
+            let same_line = (glyph.rect[1] - last.rect[1]).abs() < height * 0.5;
+            if !same_line {
+                text.push('\n');
+                owners.push(usize::MAX);
+            } else if glyph.rect[0] - last.rect[2] > height * 0.15
+                && !last.text.ends_with(' ')
+                && !glyph.text.starts_with(' ')
+            {
+                text.push(' ');
+                owners.push(usize::MAX);
+            }
+        }
+        for ch in glyph.text.chars() {
+            text.push(ch);
+            owners.push(index);
+        }
+        previous = Some(glyph);
+    }
+    (text, owners)
+}
+
+/// `Device` di hayro che non disegna: raccoglie i glifi con il loro
+/// rettangolo (glifi a 1000 unità per em, come i contorni di hayro).
+#[derive(Default)]
+struct TextDevice {
+    glyphs: Vec<PdfGlyph>,
+}
+
+impl<'a> hayro::hayro_interpret::Device<'a> for TextDevice {
+    fn draw_path(
+        &mut self,
+        _: &hayro::kurbo::BezPath,
+        _: hayro::hayro_interpret::DrawProps<'a>,
+        _: &hayro::hayro_interpret::DrawMode,
+    ) {
+    }
+
+    fn push_clip_path(&mut self, _: &hayro::hayro_interpret::ClipPath) {}
+
+    fn push_transparency_group(
+        &mut self,
+        _: f32,
+        _: Option<hayro::hayro_interpret::SoftMask<'a>>,
+        _: hayro::hayro_interpret::BlendMode,
+        _: bool,
+        _: bool,
+    ) {
+    }
+
+    fn draw_glyph_run(
+        &mut self,
+        glyph_run: &hayro::hayro_interpret::font::GlyphRun<'_, 'a>,
+        props: hayro::hayro_interpret::DrawProps<'a>,
+        _: &hayro::hayro_interpret::DrawMode,
+    ) {
+        use hayro::hayro_interpret::font::Glyph;
+        use hayro::hayro_interpret::hayro_cmap::BfString;
+        for glyph in glyph_run.glyphs() {
+            let text = match glyph.as_unicode() {
+                Some(BfString::Char(ch)) => ch.to_string(),
+                Some(BfString::String(text)) => text,
+                None => continue,
+            };
+            let advance = match &**glyph {
+                Glyph::Outline(outline) => outline.advance_width(),
+                Glyph::Type3(type3) => type3.advance_width(),
+            }
+            .filter(|advance| *advance > 0.0)
+            .unwrap_or(500.0);
+            let transform = props.transform * glyph.transform();
+            let corners = [
+                (0.0, -200.0),
+                (f64::from(advance), -200.0),
+                (0.0, 800.0),
+                (f64::from(advance), 800.0),
+            ]
+            .map(|(x, y)| transform * hayro::kurbo::Point::new(x, y));
+            let xs = corners.map(|point| point.x as f32);
+            let ys = corners.map(|point| point.y as f32);
+            let min = |values: [f32; 4]| values.into_iter().fold(f32::INFINITY, f32::min);
+            let max = |values: [f32; 4]| values.into_iter().fold(f32::NEG_INFINITY, f32::max);
+            self.glyphs.push(PdfGlyph {
+                text,
+                rect: [min(xs), min(ys), max(xs), max(ys)],
+            });
+        }
+    }
+
+    fn draw_image(
+        &mut self,
+        _: hayro::hayro_interpret::Image<'a, '_>,
+        _: hayro::hayro_interpret::ImageDrawProps<'a>,
+    ) {
+    }
+
+    fn pop_clip(&mut self) {}
+
+    fn pop_transparency_group(&mut self) {}
+}
+
+/// Cerca `key` in un albero dei nomi PDF (`/Names` a coppie, `/Kids`
+/// per i sottoalberi), con profondità limitata contro i cicli.
+fn name_tree_lookup<'a>(
+    doc: &'a lopdf::Document,
+    node: &'a lopdf::Dictionary,
+    key: &[u8],
+    depth: usize,
+) -> Option<&'a lopdf::Object> {
+    if depth >= MAX_DEST_DEPTH {
+        return None;
+    }
+    let deref = |object: &'a lopdf::Object| -> &'a lopdf::Object {
+        doc.dereference(object).map_or(object, |(_, object)| object)
+    };
+    if let Ok(names) = node
+        .get(b"Names")
+        .map(deref)
+        .and_then(lopdf::Object::as_array)
+    {
+        let mut i = 0;
+        while i + 1 < names.len() {
+            let matches = match deref(&names[i]) {
+                lopdf::Object::String(candidate, _) | lopdf::Object::Name(candidate) => {
+                    candidate.as_slice() == key
+                }
+                _ => false,
+            };
+            if matches {
+                return Some(deref(&names[i + 1]));
+            }
+            i += 2;
+        }
+    }
+    let kids = node
+        .get(b"Kids")
+        .map(deref)
+        .and_then(lopdf::Object::as_array)
+        .ok()?;
+    for kid in kids {
+        let Ok(kid) = deref(kid).as_dict() else {
+            continue;
+        };
+        // `/Limits [primo ultimo]`: si scende solo dove la chiave può stare.
+        if let Ok(limits) = kid
+            .get(b"Limits")
+            .map(deref)
+            .and_then(lopdf::Object::as_array)
+            && let (Some(low), Some(high)) = (limits.first(), limits.get(1))
+            && let (Ok(low), Ok(high)) = (deref(low).as_str(), deref(high).as_str())
+            && (key < low || key > high)
+        {
+            continue;
+        }
+        if let Some(found) = name_tree_lookup(doc, kid, key, depth + 1) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// Link cliccabili di una pagina (0-based), in ordine di annotazione.
@@ -1422,6 +1715,7 @@ fn page_links_in_doc(doc: &lopdf::Document, page_index: usize) -> Result<Vec<Pdf
         // interne (GoTo). Il `/Dest` diretto sull'annotazione è la forma
         // più vecchia; molti PDF usano solo l'azione.
         let action = annot.get(b"A").ok().and_then(|action| {
+            let action = doc.dereference(action).map_or(action, |(_, object)| object);
             action.as_dict().ok().or_else(|| {
                 action
                     .as_array()

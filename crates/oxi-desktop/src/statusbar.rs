@@ -18,6 +18,8 @@ pub(crate) struct Info {
     pub selection: Option<(usize, usize, usize)>,
     pub line: usize,
     pub column: usize,
+    /// Scheda PDF: `(pagina 1-based, pagine, zoom %)`.
+    pub pdf: Option<(usize, usize, u32)>,
 }
 
 /// Colore della barra dell'obiettivo di scrittura.
@@ -39,6 +41,15 @@ pub(crate) const GOAL_FIELD: usize = 7;
 /// Campi a destra, nell'ordine di NotePadPQ; quelli vuoti restano (i loro
 /// separatori si vedono).
 pub(crate) fn fields(info: &Info) -> Vec<String> {
+    // Scheda PDF: niente cursore, codifica o modalità di inserimento.
+    if let Some((page, pages, zoom)) = info.pdf {
+        return vec![
+            "SOLA LETTURA".into(),
+            "PDF".into(),
+            format!("Zoom {zoom}%"),
+            format!("Pagina {page} di {pages}"),
+        ];
+    }
     let zoom = if info.zoom == 0 {
         String::new()
     } else {
@@ -97,6 +108,7 @@ mod tests {
             selection: None,
             line: 1,
             column: 1,
+            pdf: None,
         }
     }
 
@@ -154,6 +166,14 @@ mod tests {
         };
         assert_eq!(fields(&ascii)[3], "Zoom -1");
         assert_eq!(fields(&ascii)[8], "(selezione: 4 caratteri, 1 righe)");
+        let pdf = Info {
+            pdf: Some((3, 67, 125)),
+            ..info()
+        };
+        assert_eq!(
+            fields(&pdf),
+            ["SOLA LETTURA", "PDF", "Zoom 125%", "Pagina 3 di 67"]
+        );
     }
 
     #[test]

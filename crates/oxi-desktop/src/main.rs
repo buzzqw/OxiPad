@@ -48,6 +48,7 @@ use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, 
 use settings::AppSettings;
 
 mod bar_dialogs;
+mod build_panel;
 mod column_dialog;
 mod completion;
 mod completion_data;
@@ -79,6 +80,7 @@ mod menu_view;
 mod ordered_json;
 mod outline;
 mod paths;
+mod pdf_tab;
 mod print;
 mod profiles_panel;
 mod project;
@@ -87,6 +89,7 @@ mod single_instance;
 mod spell;
 mod statusbar;
 mod tabular_text;
+mod terminal_emu;
 mod textops;
 mod themes;
 mod tools;
@@ -747,10 +750,6 @@ enum Msg {
     HelpPick(usize),
     PdfViewerOpen,
     PdfViewerPicked(Option<PathBuf>),
-    PdfViewerClose,
-    PdfViewerStep(i32),
-    PdfViewerZoom(f32),
-    PdfViewerRendered(Result<(usize, Vec<u8>, u32, u32), String>),
     PromptSubmit,
     PromptClose,
     ColumnDialog(column_dialog::Edit),
@@ -1077,13 +1076,21 @@ enum Msg {
     GitStashPop,
     GitCommandDone(Result<String, String>),
     BuildTab(usize),
-    RunBuildTask(usize),
+    BuildPanel(build_panel::Edit),
+    PdfTab(TabId, pdf_tab::Edit),
+    BuildMoreMenu,
     GitCheckout(String),
     GitNewBranchPrompt,
     Print(print::Edit),
     #[allow(dead_code)]
     TerminalRun,
     TerminalRestart,
+    /// Rotella sul terminale: righe di cronologia (positivo = su).
+    TerminalScroll(i32),
+    TerminalPaste(Option<String>),
+    /// Dimensioni reali dello schermo del terminale (da `sensor`).
+    TerminalArea(iced::Size),
+    TerminalCopy,
     TerminalStop,
     TerminalClear,
     TerminalCtrl(char),
@@ -1301,19 +1308,6 @@ struct HelpEntry {
 struct HelpDialog {
     query: String,
     entries: Vec<HelpEntry>,
-}
-
-/// Visualizzatore PDF autonomo (plugin «Visualizzatore PDF» di NotePadPQ):
-/// pagina corrente, zoom e raster reso dal motore dell'anteprima.
-#[derive(Debug, Clone)]
-struct PdfViewer {
-    path: PathBuf,
-    page: usize,
-    pages: usize,
-    zoom: f32,
-    size: (u32, u32),
-    png: Option<Vec<u8>>,
-    pending: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -2283,7 +2277,10 @@ struct State {
     prompt: Option<Prompt>,
     crypto: Option<CryptoDialog>,
     help: Option<HelpDialog>,
-    pdf_viewer: Option<PdfViewer>,
+    /// Schede PDF (P-11): visualizzatore al posto dell'editor.
+    pdf_tabs: HashMap<TabId, pdf_tab::PdfTab>,
+    /// Ultima scheda PDF mostrata (per riportarne lo scorrimento).
+    pdf_last_active: Option<TabId>,
     column_dialog: Option<column_dialog::Dialog>,
     /// Elenco di scelte (conversioni di testo, sessioni, ...).
     chooser: Option<Chooser>,
@@ -2444,6 +2441,12 @@ struct State {
     build_tab: usize,
     /// Attività di progetto raccolte all'apertura della scheda Task.
     build_tasks: Vec<(String, String)>,
+    /// Riga di stato del pannello Build, terminale al posto del log,
+    /// scheda Task e dialogo «Analizza log con AI».
+    build_status: build_panel::Status,
+    build_terminal: bool,
+    build_task: build_panel::Tasks,
+    build_ai: Option<build_panel::AiAnalyze>,
     build_running: bool,
     /// Profilo usato dall'ultima build (per il parser degli errori).
     build_profile_used: Option<BuildProfile>,
@@ -2592,6 +2595,10 @@ struct State {
     terminal_running: bool,
     terminal_focused: bool,
     terminal_session: Option<TerminalSession>,
+    /// Schermo del terminale (griglia VT con colori e cursore).
+    terminal_emu: Option<terminal_emu::Emulator>,
+    /// Area misurata dello schermo del terminale (larghezza, altezza).
+    terminal_area: Option<(f32, f32)>,
     terminal_pty_active: bool,
     plugins: BuiltinRegistry,
     external_plugins: Vec<ExternalPlugin>,
@@ -3397,7 +3404,8 @@ impl State {
             prompt: None,
             crypto: None,
             help: None,
-            pdf_viewer: None,
+            pdf_tabs: HashMap::new(),
+            pdf_last_active: None,
             column_dialog: None,
             chooser: None,
             citation_keys: Vec::new(),
@@ -3516,6 +3524,10 @@ impl State {
             build_diagnostics: Vec::new(),
             build_tab: 0,
             build_tasks: Vec::new(),
+            build_status: build_panel::Status::Ready,
+            build_terminal: false,
+            build_task: build_panel::Tasks::default(),
+            build_ai: None,
             build_running: false,
             build_profile_used: None,
             build_command_line: String::new(),
@@ -3612,6 +3624,8 @@ impl State {
             terminal_running: false,
             terminal_focused: false,
             terminal_session: None,
+            terminal_emu: None,
+            terminal_area: None,
             terminal_pty_active: false,
             plugins: BuiltinRegistry::new(),
             external_plugins: Vec::new(),
@@ -4506,7 +4520,6 @@ impl State {
             || self.prompt.is_some()
             || self.crypto.is_some()
             || self.help.is_some()
-            || self.pdf_viewer.is_some()
             || self.info.is_some()
             || self.chooser.is_some()
             || self.bib_wizard.is_some()
@@ -4521,6 +4534,7 @@ impl State {
             || self.profiles_ui.is_some()
             || self.table_dialog.is_some()
             || self.git_commit.is_some()
+            || self.build_ai.is_some()
             || self.git_credentials.is_some()
             || self.git_discard.is_some()
             || self.pending_plugin.is_some()
@@ -4698,7 +4712,7 @@ impl State {
             let Some(path) = tab.path.clone() else {
                 continue;
             };
-            if dirty.contains(&path) {
+            if dirty.contains(&path) || self.pdf_tabs.contains_key(&tab.id) {
                 continue;
             }
             if let Ok(mut editor) = Editor::open(&path) {
@@ -5959,6 +5973,12 @@ impl State {
                         .and_then(OsStr::to_str)
                         .unwrap_or_default()
                         .to_ascii_lowercase();
+                    if extension == "pdf" {
+                        self.doc_stats.insert(tab, (0, 0));
+                        self.pdf_tabs
+                            .insert(tab, pdf_tab::PdfTab::open(path.clone()));
+                        continue;
+                    }
                     if extension == "odt" {
                         match oxi_odf::read_odt(&path) {
                             Ok(text) => {
@@ -6073,6 +6093,7 @@ impl State {
                     }
                 }
                 Event::TabClosed { tab } => {
+                    self.pdf_tabs.remove(&tab);
                     self.documents.remove(&tab);
                     self.doc_stats.remove(&tab);
                     self.readonly.remove(&tab);
@@ -6340,7 +6361,13 @@ impl State {
                 self.panels.docks_open
             },
             bottom_open: self.panels.bottom_open && !self.focus_mode,
-            bottom_tab: self.panels.bottom_tab,
+            // Il terminale vive nel pannello Build: «Visualizza › Terminale»
+            // risulta spuntato quando la shell sostituisce il log.
+            bottom_tab: if self.build_terminal && self.panels.bottom_tab == 0 {
+                1
+            } else {
+                self.panels.bottom_tab
+            },
             right_open: self.panels.right_open && !self.focus_mode,
             split_open: self.split.is_some(),
             split_sync_cursor: self.split.as_ref().is_some_and(|split| split.sync_cursor),
@@ -6889,6 +6916,10 @@ impl State {
     }
 
     fn save_tab(&mut self, tab: TabId) {
+        if self.pdf_tabs.contains_key(&tab) {
+            self.status = "PDF: il visualizzatore è in sola lettura".to_string();
+            return;
+        }
         if self.readonly.contains(&tab) {
             self.status = "File in sola lettura: salvataggio rifiutato".to_string();
             return;
@@ -7272,6 +7303,12 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     let task = match follow {
         Some(follow) => Task::batch([task, follow]),
         None => task,
+    };
+    // Scheda PDF attiva: pagine visibili, ricarica se il file cambia.
+    let task = if (!flood_msg || tick_msg) && !state.pdf_tabs.is_empty() {
+        Task::batch([task, pdf_tab::pump(state)])
+    } else {
+        task
     };
     if state.panels.right_open && !state.focus_mode && !flood_msg {
         let preview_task = request_pdf_preview(state);
@@ -7733,52 +7770,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.status = "Apertura PDF annullata".to_string();
                 return Task::none();
             };
-            state.pdf_viewer = Some(PdfViewer {
-                path,
-                page: 0,
-                pages: 0,
-                zoom: 1.25,
-                size: (0, 0),
-                png: None,
-                pending: false,
-            });
-            state.set_editor_keyboard(false);
-            return render_pdf_viewer(state);
-        }
-        Msg::PdfViewerClose => {
-            state.pdf_viewer = None;
-            state.set_editor_keyboard(true);
-        }
-        Msg::PdfViewerStep(delta) => {
-            if let Some(viewer) = &mut state.pdf_viewer {
-                let pages = viewer.pages.max(1);
-                let page = (viewer.page as i32 + delta).clamp(0, pages as i32 - 1);
-                viewer.page = page as usize;
-            }
-            return render_pdf_viewer(state);
-        }
-        Msg::PdfViewerZoom(factor) => {
-            if let Some(viewer) = &mut state.pdf_viewer {
-                viewer.zoom = (viewer.zoom * factor).clamp(0.1, 4.0);
-            }
-            return render_pdf_viewer(state);
-        }
-        Msg::PdfViewerRendered(result) => {
-            if let Some(viewer) = &mut state.pdf_viewer {
-                viewer.pending = false;
-                match result {
-                    Ok((pages, png, width, height)) => {
-                        viewer.pages = pages;
-                        viewer.size = (width, height);
-                        viewer.png = Some(png);
-                        viewer.page = viewer.page.min(pages.saturating_sub(1));
-                    }
-                    Err(error) => {
-                        state.status = format!("PDF: {error}");
-                        viewer.png = None;
-                    }
-                }
-            }
+            // Come upstream: il PDF si apre in una scheda (riusata se
+            // già aperta).
+            state.open_path_at(path, 1, 1);
+            return pdf_tab::pump(state);
         }
         Msg::PromptSubmit => {
             let Some(prompt) = state.prompt.take() else {
@@ -8778,7 +8773,14 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.update_editor_diagnostics();
         }
         Msg::Key(event) => {
-            if let keyboard::Event::KeyPressed { key, modifiers, .. } = event {
+            if let keyboard::Event::KeyPressed {
+                key,
+                modified_key,
+                modifiers,
+                text: typed,
+                ..
+            } = event
+            {
                 if let Some(keybinding) = state.keybinding.as_mut() {
                     if keybinding.capturing {
                         if matches!(key, keyboard::Key::Named(Named::Escape)) {
@@ -8803,7 +8805,18 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 {
                     return task;
                 }
-                if matches!(&key, keyboard::Key::Named(Named::F10)) && state.open_top.is_none() {
+                if !state.terminal_focused
+                    && state.open_top.is_none()
+                    && state.popup.is_none()
+                    && !state.dialog_open()
+                    && let Some(task) = pdf_tab::key(state, &key, modifiers)
+                {
+                    return task;
+                }
+                if matches!(&key, keyboard::Key::Named(Named::F10))
+                    && state.open_top.is_none()
+                    && !state.terminal_focused
+                {
                     let first = state.menus()[0].items.iter().position(Entry::is_selectable);
                     state.open_top = Some(0);
                     state.open_path.clear();
@@ -8816,14 +8829,50 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
                 // Terminale integrato con focus: i tasti vanno grezzi
                 // alla PTY (niente più riga/form di comando).
+                // Esc e F10 vanno al programma (vim, less, htop): si esce
+                // dal terminale cliccando nell'editor.
                 if state.terminal_focused {
-                    if matches!(key, keyboard::Key::Named(Named::Escape)) {
-                        state.terminal_focused = false;
-                        state.set_editor_keyboard(true);
-                        return Task::none();
+                    // Ctrl+Maiusc+V/C: incolla e copia (come i terminali).
+                    if modifiers.control()
+                        && modifiers.shift()
+                        && let keyboard::Key::Character(c) = &key
+                    {
+                        match c.to_lowercase().as_str() {
+                            "v" => return iced::clipboard::read().map(Msg::TerminalPaste),
+                            "c" => return update(state, Msg::TerminalCopy),
+                            _ => {}
+                        }
                     }
-                    return match terminal_key_bytes(&key, modifiers) {
-                        Some(bytes) => terminal_write_bytes(state, &bytes),
+                    let app_cursor = state
+                        .terminal_emu
+                        .as_ref()
+                        .is_some_and(terminal_emu::Emulator::app_cursor);
+                    // `key` è il tasto senza Maiusc («;» per «:», «\\» per
+                    // «|»): i caratteri si prendono dal testo prodotto,
+                    // che include anche accentate e tasti morti.
+                    let typed = typed
+                        .as_deref()
+                        .filter(|typed| {
+                            !typed.is_empty()
+                                && !modifiers.control()
+                                && !modifiers.alt()
+                                && !typed.chars().any(char::is_control)
+                        })
+                        .map(|typed| typed.as_bytes().to_vec());
+                    let pressed = if modifiers.control() {
+                        &key
+                    } else {
+                        &modified_key
+                    };
+                    let bytes =
+                        typed.or_else(|| terminal_emu::key_bytes(pressed, modifiers, app_cursor));
+                    return match bytes {
+                        Some(bytes) => {
+                            if let Some(emulator) = state.terminal_emu.as_mut() {
+                                emulator.scroll_to_bottom();
+                            }
+                            terminal_write_bytes(state, &bytes)
+                        }
                         None => Task::none(),
                     };
                 }
@@ -8975,7 +9024,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_opt!(prompt);
                     close_opt!(crypto);
                     close_opt!(help);
-                    close_opt!(pdf_viewer);
                     close_opt!(chooser);
                     close_opt!(bib_wizard);
                     close_opt!(color_picker);
@@ -10411,6 +10459,16 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(true);
         }
         Msg::BottomTab(index) => {
+            // Terminale unificato (NotePadPQ 2.3.1): la shell prende il
+            // posto del log nel pannello Build.
+            if index == 1 {
+                state.panels.bottom_tab = 0;
+                state.panels.bottom_open = true;
+                state.build_tab = 0;
+                state.build_terminal = true;
+                resize_terminal_pty(state);
+                return update(state, Msg::TerminalFocus);
+            }
             state.panels.bottom_tab = if index == 2 { 0 } else { index.min(4) };
             state.panels.bottom_open = true;
             resize_terminal_pty(state);
@@ -10600,19 +10658,22 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
         }
-        Msg::RunBuildTask(index) => {
-            let Some((name, _)) = state.build_tasks.get(index).cloned() else {
-                return Task::none();
-            };
-            let tasks = state.build_tasks.clone();
-            state.chooser = Some(Chooser {
-                title: format!("Attività di progetto — {name}"),
-                items: tasks.iter().map(|(name, _)| name.clone()).collect(),
-                kind: ChooserKind::ProjectTask,
-                data: tasks.into_iter().map(|(_, command)| command).collect(),
-            });
-            state.set_editor_keyboard(false);
-            return update(state, Msg::ChooserPick(index));
+        Msg::BuildPanel(edit) => return build_panel::update(state, edit),
+        Msg::PdfTab(tab, edit) => return pdf_tab::update(state, tab, edit),
+        Msg::BuildMoreMenu => {
+            show_popup(
+                state,
+                vec![
+                    PopupItem::Item("Copia log".to_string(), Msg::CopyBuildLog),
+                    PopupItem::Item("Profili…".to_string(), Msg::Activate(Action::BuildProfiles)),
+                    PopupItem::Item(
+                        "Pulisci ausiliari".to_string(),
+                        Msg::Activate(Action::CleanAuxNow),
+                    ),
+                    PopupItem::Sep,
+                    PopupItem::Item("Avvia LSP".to_string(), Msg::LspStart),
+                ],
+            );
         }
         Msg::GitActionsMenu => {
             if state.git_tab_snapshot.is_none() {
@@ -10939,17 +11000,25 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             return finish_build(state, result, true);
         }
         Msg::TerminalStream(BuildEvent::Partial(chunk)) => {
+            // Trascrizione grezza (limitata) per «file:riga» e i test.
             state.terminal_output.push_str(&chunk);
-            let lines = state.terminal_output.matches('\n').count();
-            if lines > 3000 {
-                let cut = state
-                    .terminal_output
-                    .char_indices()
-                    .nth(500 * 40)
-                    .map_or(0, |(at, _)| at);
-                if cut > 0 {
-                    state.terminal_output.drain(..cut);
+            if state.terminal_output.len() > 400_000 {
+                let mut cut = state.terminal_output.len() - 300_000;
+                while !state.terminal_output.is_char_boundary(cut) {
+                    cut += 1;
                 }
+                state.terminal_output.drain(..cut);
+            }
+            if let Some(emulator) = state.terminal_emu.as_mut() {
+                let replies = emulator.feed(chunk.as_bytes());
+                if !replies.is_empty()
+                    && let Some(session) = state.terminal_session.as_mut()
+                {
+                    use std::io::Write as _;
+                    let _ = session.writer.write_all(&replies);
+                    let _ = session.writer.flush();
+                }
+                return Task::none();
             }
             return operation::snap_to(
                 TERMINAL_SCROLL_ID,
@@ -10958,6 +11027,36 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     y: Some(1.0),
                 },
             );
+        }
+        Msg::TerminalArea(size) => {
+            state.terminal_area = Some((size.width, size.height));
+            resize_terminal_pty(state);
+        }
+        Msg::TerminalScroll(lines) => {
+            if let Some(emulator) = state.terminal_emu.as_mut() {
+                emulator.scroll(lines);
+            }
+        }
+        Msg::TerminalPaste(text) => {
+            let Some(text) = text.filter(|text| !text.is_empty()) else {
+                return Task::none();
+            };
+            let bracketed = state
+                .terminal_emu
+                .as_ref()
+                .is_some_and(terminal_emu::Emulator::bracketed_paste);
+            if let Some(emulator) = state.terminal_emu.as_mut() {
+                emulator.scroll_to_bottom();
+            }
+            return terminal_write_bytes(state, &terminal_emu::paste_bytes(&text, bracketed));
+        }
+        Msg::TerminalCopy => {
+            let text = state.terminal_emu.as_ref().map_or_else(
+                || terminal_display_text(&state.terminal_output),
+                terminal_emu::Emulator::text,
+            );
+            state.status = "Contenuto del terminale copiato".to_string();
+            return iced::clipboard::write(text);
         }
         Msg::TerminalStream(BuildEvent::Done(result)) => {
             if state.terminal_pty_active {
@@ -12340,9 +12439,14 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::TerminalLineOpen(index) => {
-            let (start, lines) = terminal_display_lines(state);
-            let line = lines.get(index.saturating_sub(start));
-            match line.and_then(|line| terminal_line_link(line)) {
+            let line = match &state.terminal_emu {
+                Some(emulator) => Some(emulator.row_text(index)),
+                None => {
+                    let (start, lines) = terminal_display_lines(state);
+                    lines.get(index.saturating_sub(start)).cloned()
+                }
+            };
+            match line.as_deref().and_then(terminal_line_link) {
                 Some((path, line_no, col)) => {
                     let path = PathBuf::from(path);
                     let path = if path.is_absolute() {
@@ -12373,9 +12477,19 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::TerminalStop => {
             stop_terminal_session(state);
             state.terminal_output.push_str("[processo terminato]\n");
+            // Come «Ferma» upstream: la shell termina e torna il log.
+            state.build_terminal = false;
+            state.terminal_focused = false;
+            state.set_editor_keyboard(true);
         }
         Msg::TerminalClear => {
             state.terminal_output.clear();
+            if let Some(emulator) = state.terminal_emu.as_mut() {
+                let (columns, lines) = emulator.size();
+                *emulator = terminal_emu::Emulator::new(columns, lines);
+                // Ctrl+L: la shell ridisegna il prompt sullo schermo pulito.
+                return terminal_write_bytes(state, b"\x0c");
+            }
         }
         Msg::TerminalCtrl(ch) => {
             use std::io::Write as _;
@@ -13978,14 +14092,28 @@ fn finish_build(
             } else if output.timed_out {
                 "timeout".to_string()
             } else {
-                format!("uscita {:?}", output.status)
+                output
+                    .status
+                    .map_or_else(|| "terminata".to_string(), |code| format!("uscita {code}"))
             };
             state.status = format!("Build {verdict} in {:.1} s", output.duration.as_secs_f64());
+            state.build_status = build_panel::Status::Done(
+                succeeded,
+                format!(
+                    "{verdict} in {:.1} s — {}",
+                    output.duration.as_secs_f64(),
+                    state
+                        .build_profile_used
+                        .as_ref()
+                        .map_or("typst", |profile| profile.name.as_str())
+                ),
+            );
             show_toast(state, format!("Build {verdict}"), Some(Msg::BottomTab(0)));
         }
         Err(error) => {
             append_build_output(state, &format!("{error}\n"));
             state.status = format!("Build non avviata: {error}");
+            state.build_status = build_panel::Status::Done(false, format!("non avviata: {error}"));
         }
     }
     state.refresh_file_browser();
@@ -14102,6 +14230,8 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
             state.panels.bottom_tab = 0;
         }
         state.build_running = true;
+        state.build_status =
+            build_panel::Status::Running("▶ Compila in corso — typst …".to_string());
         state.build_profile_used = None;
         let cancel = process::CancelHandle::new();
         state.build_cancel = cancel.clone();
@@ -14137,6 +14267,15 @@ fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> {
     state.panels.bottom_open = true;
     state.panels.bottom_tab = 0;
     state.build_running = true;
+    state.build_status = build_panel::Status::Running(format!(
+        "▶ {} in corso — profilo: {} …",
+        match mode {
+            BuildMode::Run => "Esegui",
+            BuildMode::Compile => "Compila",
+            BuildMode::Build => "Build",
+        },
+        prepared.profile.name
+    ));
     state.build_profile_used = Some(prepared.profile.clone());
     let cancel = process::CancelHandle::new();
     state.build_cancel = cancel.clone();
@@ -14592,42 +14731,6 @@ fn terminal_write_bytes(state: &mut State, bytes: &[u8]) -> Task<Msg> {
 
 /// Traduce un tasto nel byte stream della PTY (terminale integrato):
 /// caratteri, Invio=CR, Backspace=DEL, frecce/control come escape.
-fn terminal_key_bytes(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Vec<u8>> {
-    match key {
-        keyboard::Key::Character(c) => {
-            if modifiers.control() && !modifiers.alt() {
-                let ch = c.chars().next()?;
-                let code = ch as u32;
-                ((64..=95).contains(&code) || ch.is_ascii_alphabetic())
-                    .then(|| vec![((ch.to_ascii_uppercase() as u8) & 0x1f)])
-            } else if modifiers.alt() && !modifiers.control() {
-                let mut bytes = vec![0x1b];
-                bytes.extend(c.bytes());
-                Some(bytes)
-            } else {
-                Some(c.bytes().collect())
-            }
-        }
-        keyboard::Key::Named(named) => match named {
-            Named::Enter => Some(b"\r".to_vec()),
-            Named::Tab => Some(b"\t".to_vec()),
-            Named::Backspace => Some(vec![0x7f]),
-            Named::ArrowUp => Some(b"\x1b[A".to_vec()),
-            Named::ArrowDown => Some(b"\x1b[B".to_vec()),
-            Named::ArrowRight => Some(b"\x1b[C".to_vec()),
-            Named::ArrowLeft => Some(b"\x1b[D".to_vec()),
-            Named::Home => Some(b"\x1b[H".to_vec()),
-            Named::End => Some(b"\x1b[F".to_vec()),
-            Named::Delete => Some(b"\x1b[3~".to_vec()),
-            Named::PageUp => Some(b"\x1b[5~".to_vec()),
-            Named::PageDown => Some(b"\x1b[6~".to_vec()),
-            Named::Space => Some(b" ".to_vec()),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 /// Avvia (o riusa) la shell persistente su PTY e scrive la riga corrente.
 /// In caso di errore di spawn ripiega sul comando one-shot precedente.
 fn start_terminal(state: &mut State) -> Task<Msg> {
@@ -14664,6 +14767,12 @@ fn start_terminal(state: &mut State) -> Task<Msg> {
 /// larghezza finestra meno pannelli laterali aperti; altezza dal pannello
 /// inferiore meno header/pulsanti. Font terminale 11px: cella ≈6,6×15 px.
 fn terminal_pty_size(state: &State) -> (u16, u16) {
+    // Area misurata dal widget: righe e colonne esatte.
+    if let Some((width, height)) = state.terminal_area {
+        let cols = ((width - 16.0) / TERMINAL_CELL_WIDTH) as u16;
+        let rows = ((height - 4.0) / TERMINAL_LINE_HEIGHT) as u16;
+        return (cols.clamp(20, 400), rows.clamp(2, 200));
+    }
     let hidden = |open: bool, width: u16| {
         if open && !state.focus_mode {
             f32::from(width)
@@ -14684,8 +14793,9 @@ fn terminal_pty_size(state: &State) -> (u16, u16) {
     };
     let avail_w = (state.window_size.0 - left_w - right_w - 16.0).max(160.0);
     let cols = (avail_w / 6.6) as u16;
-    let avail_h = (f32::from(state.panels.bottom_height.max(120)) - 86.0).max(60.0);
-    let rows = (avail_h / 15.0) as u16;
+    // Linguette in alto, barra Build, barra del terminale, schede in basso.
+    let avail_h = (f32::from(state.panels.bottom_height.max(120)) - 124.0).max(45.0);
+    let rows = (avail_h / TERMINAL_LINE_HEIGHT) as u16;
     (cols.clamp(20, 400), rows.clamp(4, 200))
 }
 
@@ -14695,6 +14805,9 @@ fn resize_terminal_pty(state: &mut State) {
         return;
     };
     let size = terminal_pty_size(state);
+    if let Some(emulator) = state.terminal_emu.as_mut() {
+        emulator.resize(size.0, size.1);
+    }
     if session.size == size {
         return;
     }
@@ -14825,15 +14938,37 @@ fn spawn_terminal_pty(state: &mut State) -> Result<Task<Msg>, String> {
         size: (cols, rows),
     });
     state.terminal_pty_active = true;
+    let mut emulator = terminal_emu::Emulator::new(cols, rows);
+    // Come upstream: il log di compilazione resta leggibile sopra il prompt.
+    if state.build_terminal && !state.build_output.trim().is_empty() {
+        let replay = state.build_output.trim_end().replace('\n', "\r\n");
+        emulator.feed(replay.as_bytes());
+        emulator.feed(b"\r\n");
+    }
+    state.terminal_emu = Some(emulator);
     use futures::StreamExt as _;
     let (sender, receiver) = futures::channel::mpsc::unbounded::<BuildEvent>();
     std::thread::spawn(move || {
         let mut buffer = [0u8; 8192];
+        // Un carattere UTF-8 può arrivare spezzato fra due letture: la
+        // coda incompleta aspetta la lettura successiva.
+        let mut pending: Vec<u8> = Vec::new();
         loop {
             match reader.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
                 Ok(read) => {
-                    let chunk = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                    pending.extend_from_slice(&buffer[..read]);
+                    let valid = match std::str::from_utf8(&pending) {
+                        Ok(_) => pending.len(),
+                        Err(error) if error.error_len().is_none() => error.valid_up_to(),
+                        Err(_) => pending.len(),
+                    };
+                    let rest = pending.split_off(valid);
+                    let chunk = String::from_utf8_lossy(&pending).into_owned();
+                    pending = rest;
+                    if chunk.is_empty() {
+                        continue;
+                    }
                     if sender.unbounded_send(BuildEvent::Partial(chunk)).is_err() {
                         break;
                     }
@@ -14852,6 +14987,7 @@ fn stop_terminal_session(state: &mut State) {
     }
     state.terminal_pty_active = false;
     state.terminal_running = false;
+    state.terminal_emu = None;
 }
 
 /// Rendering minimale del testo PTY: rimuove le sequenze ANSI e applica
@@ -15324,9 +15460,6 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.help.is_some() {
         root = root.push(help_overlay(state));
     }
-    if state.pdf_viewer.is_some() {
-        root = root.push(pdf_viewer_overlay(state));
-    }
     if state.info.is_some() {
         root = root.push(info_overlay(state));
     }
@@ -15388,6 +15521,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
     if state.git_commit.is_some() {
         root = root.push(git_panel::commit_overlay(state));
+    }
+    if state.build_ai.is_some() {
+        root = root.push(build_panel::ai_overlay(state));
     }
     if state.git_credentials.is_some() {
         root = root.push(git_panel::credentials_overlay(state));
@@ -15595,10 +15731,15 @@ fn collect_project_tasks(state: &State) -> Vec<(String, String)> {
     let templates = oxi_build::zed_tasks::load_tasks(&[dir.clone(), paths::config_dir()]);
     let mut tasks: Vec<(String, String)> = oxi_build::zed_tasks::resolve_tasks(&templates, &ctx)
         .iter()
-        .map(|task| (task.label.clone(), task_shell_command(task)))
+        .map(|task| {
+            (
+                format!("[tasks.json]  {}", task.label),
+                task_shell_command(task),
+            )
+        })
         .collect();
     for task in oxi_build::tasks::discover_tasks(&dir) {
-        tasks.push((task.name, task.cmd));
+        tasks.push((format!("[{}]  {}", task.source, task.name), task.cmd));
     }
     tasks
 }
@@ -17001,13 +17142,7 @@ fn clipboard_view(state: &State) -> Element<'_, Msg> {
 fn bottom_panel(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let header = row![
-        panel_tab("Build", state.panels.bottom_tab == 0, Msg::BottomTab(0), c),
-        panel_tab(
-            "Terminal",
-            state.panels.bottom_tab == 1,
-            Msg::BottomTab(1),
-            c
-        ),
+        panel_tab("Build", state.panels.bottom_tab <= 1, Msg::BottomTab(0), c),
         panel_tab("Clip", state.panels.bottom_tab == 3, Msg::BottomTab(3), c),
         panel_tab("Data", state.panels.bottom_tab == 4, Msg::BottomTab(4), c),
         Space::new().width(Length::Fill),
@@ -17015,10 +17150,9 @@ fn bottom_panel(state: &State) -> Element<'_, Msg> {
     ]
     .spacing(1);
     let body: Element<'_, Msg> = match state.panels.bottom_tab {
-        1 => terminal_view(state),
         3 => clipboard_view(state),
         4 => spreadsheet_view(state),
-        _ => build_view(state),
+        _ => build_panel::view(state),
     };
     container(column![header, body].height(Length::Fill))
         .height(Length::Fixed(f32::from(
@@ -17068,196 +17202,6 @@ fn right_panel(state: &State, vertical: bool) -> Element<'_, Msg> {
         .into()
 }
 
-fn build_view(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
-    let path = active_path(state);
-    // Cache per (tab, revisione, mtime): prima document_text+resolve
-    // (clone documento, letture FS profili, scan progetto) giravano
-    // a ogni frame con la linguetta Build visibile.
-    let tab = state.active();
-    let revision = state
-        .active_editor()
-        .map_or(0, oxi_editor::Editor::revision);
-    let stamp = path.as_deref().map_or(0, mtime_nanos);
-    let cached_profile = tab.and_then(|tab| {
-        state
-            .build_profile_cache
-            .borrow()
-            .as_ref()
-            .and_then(|cache| {
-                (cache.0 == tab && cache.1 == revision && cache.2 == stamp)
-                    .then(|| (cache.3.clone(), cache.4, cache.5, cache.6))
-            })
-    });
-    let (profile_name, has_run, has_compile, has_build) = match cached_profile {
-        Some(cached) => cached,
-        None => {
-            let document = path
-                .as_deref()
-                .map(|path| document_text(state, path))
-                .unwrap_or_default();
-            let resolved = path.as_deref().and_then(|path| {
-                resolve_document_profile(&state.profile_store, &state.settings, path, &document)
-            });
-            let computed = (
-                resolved
-                    .as_ref()
-                    .map(|(name, _)| name.clone())
-                    .unwrap_or_else(|| "nessuno".to_string()),
-                resolved
-                    .as_ref()
-                    .is_some_and(|(_, profile)| profile.has_action(BuildAction::Run)),
-                resolved
-                    .as_ref()
-                    .is_some_and(|(_, profile)| profile.has_action(BuildAction::Compile)),
-                resolved
-                    .as_ref()
-                    .is_some_and(|(_, profile)| profile.has_action(BuildAction::Build)),
-            );
-            if let Some(tab) = tab {
-                *state.build_profile_cache.borrow_mut() = Some((
-                    tab,
-                    revision,
-                    stamp,
-                    computed.0.clone(),
-                    computed.1,
-                    computed.2,
-                    computed.3,
-                ));
-            }
-            computed
-        }
-    };
-    let action_button = |action: BuildAction, label: &str, msg: Msg| -> Element<'_, Msg> {
-        let enabled = match action {
-            BuildAction::Run => has_run,
-            BuildAction::Compile => has_compile,
-            BuildAction::Build => has_build,
-        };
-        if enabled {
-            dynamic_button(chrome(state), label, msg)
-        } else {
-            text(format!("{label} (assente)"))
-                .size(12)
-                .color(chrome(state).text_dim)
-                .into()
-        }
-    };
-    let buttons = row![
-        action_button(BuildAction::Run, "Esegui (F5)", Msg::Activate(Action::Run)),
-        action_button(BuildAction::Compile, "Compila (F6)", Msg::BuildStart),
-        action_button(
-            BuildAction::Build,
-            "Build & View",
-            Msg::Activate(Action::BuildAndView)
-        ),
-        setting_button("Interrompi", Msg::Activate(Action::StopBuild)),
-        setting_button("Copia log", Msg::CopyBuildLog),
-        setting_button("Profili…", Msg::Activate(Action::BuildProfiles)),
-        setting_button("Pulisci ausiliari", Msg::Activate(Action::CleanAuxNow)),
-        setting_button("LSP", Msg::LspStart),
-        text(format!("profilo: {profile_name}")).size(11),
-        text(if state.build_running || state.lsp_running {
-            "in corso…"
-        } else {
-            ""
-        })
-        .size(11),
-    ]
-    .spacing(8)
-    .padding(Padding::from([6.0, 8.0]));
-    let inner_tabs = row![
-        panel_tab("Log", state.build_tab == 0, Msg::BuildTab(0), c),
-        panel_tab("Errori", state.build_tab == 1, Msg::BuildTab(1), c),
-        panel_tab("Diagnostica", state.build_tab == 2, Msg::BuildTab(2), c),
-        panel_tab("Task", state.build_tab == 3, Msg::BuildTab(3), c),
-    ]
-    .spacing(1)
-    .padding(Padding::from([0.0, 8.0]));
-    let output = if state.build_output.is_empty() {
-        "Premi Build per compilare il documento LaTeX attivo."
-    } else {
-        state.build_output.as_str()
-    };
-    let mut diagnostics = column![].spacing(0);
-    for (diag_index, diagnostic) in state.build_diagnostics.iter().enumerate() {
-        let file = diagnostic.file.clone().unwrap_or_default();
-        let line = diagnostic.line.unwrap_or(1) as u64;
-        let column = diagnostic.column.unwrap_or(1) as u64;
-        let label = format!(
-            "{}:{}:{}  {}",
-            if file.is_empty() { "log" } else { &file },
-            line,
-            column,
-            diagnostic.message
-        );
-        let path = diagnostic_path(state, diagnostic);
-        let fixable = diagnostic_fixable(state, diagnostic);
-        let row: Element<'_, Msg> = if let Some(path) = path {
-            let main: Element<'_, Msg> = mouse_area(
-                container(
-                    text(label)
-                        .size(10)
-                        .font(Font::MONOSPACE)
-                        .width(Length::Fill),
-                )
-                .padding(Padding::from([2.0, 8.0]))
-                .width(Length::Fill),
-            )
-            .on_press(Msg::DiagnosticOpen(path, line, column))
-            .into();
-            if fixable {
-                row![
-                    main,
-                    setting_button("Correggi", Msg::DiagnosticFix(diag_index)),
-                ]
-                .spacing(4)
-                .into()
-            } else {
-                main
-            }
-        } else {
-            container(text(label).size(10).font(Font::MONOSPACE))
-                .padding(Padding::from([2.0, 8.0]))
-                .into()
-        };
-        diagnostics = diagnostics.push(row);
-    }
-    let errors_body: Element<'_, Msg> = if state.build_diagnostics.is_empty() {
-        container(
-            text("Nessun errore di compilazione")
-                .size(11)
-                .color(c.text_dim),
-        )
-        .padding(Padding::from([8.0, 12.0]))
-        .into()
-    } else {
-        scrollable(diagnostics)
-            .height(Length::Fill)
-            .width(Length::Fill)
-            .into()
-    };
-    let content: Element<'_, Msg> = match state.build_tab {
-        1 => errors_body,
-        2 => build_diagnostics_panel(state),
-        3 => build_tasks_panel(state),
-        _ => scrollable(text(output).size(11).font(Font::MONOSPACE))
-            .id(BUILD_LOG_ID)
-            .on_scroll(|viewport| {
-                Msg::BuildLogScrolled(
-                    viewport.absolute_offset().y + viewport.bounds().height
-                        >= viewport.content_bounds().height - 1.0,
-                )
-            })
-            .height(Length::Fill)
-            .width(Length::Fill)
-            .into(),
-    };
-    column![buttons, inner_tabs, content]
-        .height(Length::Fill)
-        .into()
-}
-
 /// Scheda «Diagnostica»: marcatori inline dell'editor (errori, avvisi,
 /// informazioni) con riga/colonna e salto al punto.
 fn build_diagnostics_panel(state: &State) -> Element<'_, Msg> {
@@ -17299,40 +17243,6 @@ fn build_diagnostics_panel(state: &State) -> Element<'_, Msg> {
                 .into(),
         };
         list = list.push(row);
-    }
-    scrollable(list).height(Length::Fill).into()
-}
-
-/// Scheda «Task»: attività di progetto con comando ed esecuzione.
-fn build_tasks_panel(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
-    if state.build_tasks.is_empty() {
-        return container(
-            text("Nessuna attività: apri la scheda per rileggere tasks.json e i task del progetto")
-                .size(11)
-                .color(c.text_dim),
-        )
-        .padding(Padding::from([8.0, 12.0]))
-        .into();
-    }
-    let mut list = column![].spacing(2);
-    for (index, (name, command)) in state.build_tasks.iter().enumerate() {
-        list = list.push(
-            row![
-                setting_button("Esegui", Msg::RunBuildTask(index)),
-                container(
-                    text(format!("{name}  ·  {command}"))
-                        .size(10)
-                        .font(Font::MONOSPACE)
-                        .width(Length::Fill),
-                )
-                .padding(Padding::from([2.0, 6.0]))
-                .width(Length::Fill),
-            ]
-            .spacing(6)
-            .align_y(iced::Alignment::Center)
-            .padding(Padding::from([2.0, 6.0])),
-        );
     }
     scrollable(list).height(Length::Fill).into()
 }
@@ -17416,16 +17326,136 @@ fn terminal_line_link(line: &str) -> Option<(String, u64, u64)> {
 
 fn terminal_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
-    let ctrl_c = setting_button("Ctrl+C", Msg::TerminalCtrl('\x03'));
-    let restart = setting_button("Riavvia", Msg::TerminalRestart);
-    let stop = setting_button("Stop", Msg::TerminalStop);
-    let clear = setting_button("Pulisci", Msg::TerminalClear);
-    let (start, mut lines) = terminal_display_lines(state);
-    if state.terminal_focused
-        && let Some(last) = lines.last_mut()
+    let red = Color::from_rgb8(0xf4, 0x47, 0x47);
+    let tool = |label: &str, message: Msg, color: Color| -> Element<'_, Msg> {
+        iced::widget::button(text(label.to_string()).size(11).color(color))
+            .on_press(message)
+            .padding(Padding::from([2.0, 8.0]))
+            .style(chrome_button_style(c, 4.0))
+            .into()
+    };
+    // Barra come `TerminalPanel` upstream: cartella a sinistra, azioni a destra.
+    let bar = row![
+        text(terminal_dir_of(state).display().to_string())
+            .size(11)
+            .color(Color::from_rgb8(0x7e, 0xc8, 0xe3)),
+        Space::new().width(Length::Fill),
+        tool("Ctrl+C", Msg::TerminalCtrl('\x03'), c.text),
+        tool("Copia", Msg::TerminalCopy, c.text),
+        tool("Pulisci", Msg::TerminalClear, c.text),
+        tool("Riavvia", Msg::TerminalRestart, c.text),
+        tool("Stop", Msg::TerminalStop, red),
+    ]
+    .spacing(6)
+    .align_y(iced::Alignment::Center)
+    .padding(Padding::from([3.0, 8.0]));
+    let output: Element<'_, Msg> = match &state.terminal_emu {
+        Some(emulator) => terminal_grid(state, emulator, c),
+        None => terminal_plain(state, c),
+    };
+    column![bar, output].height(Length::Fill).into()
+}
+
+/// Altezza di una riga del terminale (11 px di carattere): deve
+/// corrispondere a `terminal_pty_size`.
+const TERMINAL_LINE_HEIGHT: f32 = 15.0;
+/// Larghezza di una cella con il carattere monospaziato a 11 px.
+const TERMINAL_CELL_WIDTH: f32 = 6.62;
+
+/// Schermo dell'emulatore: una riga di segmenti colorati per riga VT.
+fn terminal_grid<'a>(
+    state: &'a State,
+    emulator: &terminal_emu::Emulator,
+    c: Chrome,
+) -> Element<'a, Msg> {
+    let palette = terminal_emu::Palette {
+        foreground: c.text,
+        background: c.panel,
+        dark: state.settings.is_dark(),
+    };
+    let mut lines = column![].spacing(0).width(Length::Fill);
+    for (index, runs) in emulator
+        .rows(palette, state.terminal_focused)
+        .into_iter()
+        .enumerate()
     {
-        last.push('▊');
+        let spans: Vec<iced::widget::text::Span<'static, (), Font>> = runs
+            .into_iter()
+            .map(|run| {
+                let font = Font {
+                    weight: if run.bold {
+                        iced::font::Weight::Bold
+                    } else {
+                        iced::font::Weight::Normal
+                    },
+                    style: if run.italic {
+                        iced::font::Style::Italic
+                    } else {
+                        iced::font::Style::Normal
+                    },
+                    ..Font::MONOSPACE
+                };
+                iced::widget::text::Span::new(run.text)
+                    .font(font)
+                    .color(run.fg)
+                    .background_maybe(run.bg.map(Background::Color))
+                    .underline(run.underline)
+                    .strikethrough(run.strikethrough)
+            })
+            .collect();
+        let line = iced::widget::rich_text(spans)
+            .size(11)
+            .line_height(iced::widget::text::LineHeight::Absolute(
+                TERMINAL_LINE_HEIGHT.into(),
+            ))
+            .wrapping(iced::widget::text::Wrapping::None)
+            .width(Length::Fill)
+            .height(Length::Fixed(TERMINAL_LINE_HEIGHT));
+        lines = lines.push(
+            mouse_area(line)
+                .on_press(Msg::TerminalFocus)
+                .on_double_click(Msg::TerminalLineOpen(index)),
+        );
     }
+    let history = emulator.display_offset();
+    let mut body = column![].height(Length::Fill);
+    if history > 0 {
+        body = body.push(
+            text(format!(
+                "↑ cronologia: {history} righe sopra la fine (rotella per tornare giù)"
+            ))
+            .size(10)
+            .color(c.text_dim),
+        );
+    }
+    body = body.push(lines);
+    let area = iced::widget::sensor(
+        container(body)
+            .padding(Padding::from([2.0, 8.0]))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            // Se l'area è più bassa dello schermo VT si perde la riga in
+            // alto, mai quella del prompt.
+            .align_y(iced::alignment::Vertical::Bottom)
+            .clip(true),
+    )
+    .on_show(Msg::TerminalArea)
+    .on_resize(Msg::TerminalArea);
+    mouse_area(area)
+        .on_press(Msg::TerminalFocus)
+        .on_scroll(|delta| {
+            let lines = match delta {
+                iced::mouse::ScrollDelta::Lines { y, .. } => y * 3.0,
+                iced::mouse::ScrollDelta::Pixels { y, .. } => y / TERMINAL_LINE_HEIGHT,
+            };
+            Msg::TerminalScroll(lines.round() as i32)
+        })
+        .into()
+}
+
+/// Senza PTY (comandi singoli): output come testo semplice.
+fn terminal_plain(state: &State, c: Chrome) -> Element<'_, Msg> {
+    let (start, lines) = terminal_display_lines(state);
     let mut rows = column![].spacing(0).width(Length::Fill);
     if start > 0 {
         rows = rows.push(
@@ -17447,7 +17477,7 @@ fn terminal_view(state: &State) -> Element<'_, Msg> {
                 .on_double_click(Msg::TerminalLineOpen(start + index)),
         );
     }
-    let output: Element<'_, Msg> = scrollable(
+    scrollable(
         container(rows)
             .padding(Padding::from([4.0, 8.0]))
             .width(Length::Fill),
@@ -17455,14 +17485,6 @@ fn terminal_view(state: &State) -> Element<'_, Msg> {
     .id(TERMINAL_SCROLL_ID)
     .height(Length::Fill)
     .width(Length::Fill)
-    .into();
-    column![
-        row![ctrl_c, restart, stop, clear]
-            .spacing(6)
-            .padding(Padding::from([6.0, 8.0])),
-        output,
-    ]
-    .height(Length::Fill)
     .into()
 }
 
@@ -19729,45 +19751,6 @@ async fn open_pdf_dialog() -> Option<PathBuf> {
         .pick_file()
         .await
         .map(|handle| handle.path().to_path_buf())
-}
-
-/// Rende la pagina corrente del visualizzatore PDF in un thread dedicato.
-fn render_pdf_viewer(state: &mut State) -> Task<Msg> {
-    let Some(viewer) = &mut state.pdf_viewer else {
-        return Task::none();
-    };
-    if viewer.pending {
-        return Task::none();
-    }
-    viewer.pending = true;
-    let path = viewer.path.clone();
-    let page = viewer.page;
-    let zoom = viewer.zoom;
-    state.status = "Rendering PDF…".to_string();
-    Task::perform(
-        async move {
-            let bytes = fs::read(&path).map_err(|error| error.to_string())?;
-            let document = oxi_pdf::PdfDocument::open(bytes).map_err(|error| error.to_string())?;
-            let pages = document.page_count();
-            if pages == 0 {
-                return Err("il PDF non contiene pagine".to_string());
-            }
-            let page = page.min(pages - 1);
-            let (width, height) = document
-                .page_dimensions(page)
-                .map_err(|error| error.to_string())?;
-            let png = document
-                .render_page_png(page, zoom)
-                .map_err(|error| error.to_string())?;
-            Ok((
-                pages,
-                png,
-                (width * zoom).round().max(1.0) as u32,
-                (height * zoom).round().max(1.0) as u32,
-            ))
-        },
-        Msg::PdfViewerRendered,
-    )
 }
 
 async fn save_as_dialog(name: String) -> Option<PathBuf> {
@@ -26982,80 +26965,6 @@ fn prompt_overlay(state: &State) -> Element<'_, Msg> {
     modal_layer(panel.into(), dark, Msg::PromptClose)
 }
 
-/// Visualizzatore PDF: pagina corrente con navigazione e zoom.
-fn pdf_viewer_overlay(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
-    let dark = state.settings.is_dark();
-    let Some(viewer) = &state.pdf_viewer else {
-        return Space::new().into();
-    };
-    let name = viewer
-        .path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| viewer.path.display().to_string());
-    let page_label = if viewer.pages == 0 {
-        "pagina —".to_string()
-    } else {
-        format!("pagina {} / {}", viewer.page + 1, viewer.pages)
-    };
-    let header = row![
-        text(name).size(13).color(c.text),
-        Space::new().width(Length::Fill),
-        text(page_label).size(11).color(c.text_dim),
-        setting_button("◀", Msg::PdfViewerStep(-1)),
-        setting_button("▶", Msg::PdfViewerStep(1)),
-        setting_button("−", Msg::PdfViewerZoom(1.0 / 1.25)),
-        text(format!("{:.0}%", viewer.zoom * 100.0))
-            .size(11)
-            .color(c.text_dim),
-        setting_button("+", Msg::PdfViewerZoom(1.25)),
-        setting_button("✕", Msg::PdfViewerClose),
-    ]
-    .spacing(6)
-    .align_y(iced::alignment::Vertical::Center);
-    let body: Element<'_, Msg> = if let Some(png) = &viewer.png {
-        let handle = image::Handle::from_bytes(png.clone());
-        let scrollbar = || {
-            iced::widget::scrollable::Scrollbar::new()
-                .width(10.0)
-                .scroller_width(8.0)
-        };
-        scrollable(
-            image(handle)
-                .width(Length::Fixed(viewer.size.0.max(1) as f32))
-                .height(Length::Fixed(viewer.size.1.max(1) as f32)),
-        )
-        .direction(iced::widget::scrollable::Direction::Both {
-            vertical: scrollbar(),
-            horizontal: scrollbar(),
-        })
-        .height(Length::Fill)
-        .width(Length::Fill)
-        .into()
-    } else if viewer.pending {
-        container(text("Rendering della pagina…").size(12).color(c.text_dim))
-            .center(Length::Fill)
-            .into()
-    } else {
-        container(text("Anteprima non disponibile").size(12).color(c.text_dim))
-            .center(Length::Fill)
-            .into()
-    };
-    let panel = container(
-        column![
-            header,
-            settings_divider(c),
-            container(body).height(Length::Fixed(620.0)),
-        ]
-        .spacing(8),
-    )
-    .width(Length::Fixed(900.0))
-    .padding(Padding::from(16))
-    .style(move |_| overlay_style(c, dark));
-    modal_layer(panel.into(), dark, Msg::PdfViewerClose)
-}
-
 /// Dialogo «Aiuto contestuale»: ricerca nell'indice del manuale.
 fn help_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
@@ -28178,6 +28087,11 @@ fn minimap_excerpt(line: &str, max: usize) -> String {
 
 fn editor_view(state: &State) -> Element<'_, Msg> {
     let tab = state.active();
+    if let Some(tab) = tab
+        && let Some(pdf) = state.pdf_tabs.get(&tab)
+    {
+        return pdf_tab::view(state, tab, pdf);
+    }
     let readonly = tab.is_some_and(|tab| state.readonly.contains(&tab));
     if readonly {
         return text("File non UTF-8: la modifica arriva con D-15")
@@ -28305,6 +28219,13 @@ fn status_info(state: &State) -> statusbar::Info {
         selection,
         line: usize::try_from(line).unwrap_or(0) + 1,
         column: usize::try_from(column).unwrap_or(0) + 1,
+        pdf: tab.and_then(|tab| state.pdf_tabs.get(&tab)).map(|pdf| {
+            (
+                pdf.page + 1,
+                pdf.page_count(),
+                (pdf.scale() * 100.0).round() as u32,
+            )
+        }),
     }
 }
 
@@ -28509,31 +28430,124 @@ mod tests {
     }
 
     #[test]
-    fn pdf_viewer_opens_navigates_and_closes() {
+    fn pdf_viewer_opens_in_a_tab_navigates_searches_and_reloads() {
         let directory =
             std::env::temp_dir().join(format!("oxipad-pdf-viewer-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("prova.pdf");
-        std::fs::write(&path, oxi_pdf::text_pdf("ciao PDF")).unwrap();
+        let long: String = (1..=140)
+            .map(|line| format!("riga {line} del documento\n"))
+            .collect();
+        std::fs::write(
+            &path,
+            oxi_pdf::text_pdf(&format!("{long}parola cercata qui\n")),
+        )
+        .unwrap();
         let env = crate::menu_audit::Env::new("pdf-viewer");
         let (mut state, _) = crate::menu_audit::fresh(&env, 1, crate::menu_audit::Doc::Tex);
+        let tabs_before = state.model.snapshot().tabs.len();
         let _ = update(&mut state, Msg::PdfViewerPicked(Some(path.clone())));
-        let viewer = state.pdf_viewer.as_ref().expect("visualizzatore aperto");
-        assert!(viewer.pending);
+        let tab = state.active().expect("scheda attiva");
+        assert_eq!(state.model.snapshot().tabs.len(), tabs_before + 1);
+        let pdf = state.pdf_tabs.get(&tab).expect("PDF aperto in una scheda");
+        let pages = pdf.page_count();
+        assert!(pages >= 2, "pagine: {pages}");
+        assert!(
+            !state.documents.contains_key(&tab),
+            "nessun editor di testo"
+        );
+        // Una seconda apertura riusa la scheda.
+        let _ = update(&mut state, Msg::PdfViewerPicked(Some(path.clone())));
+        assert_eq!(state.model.snapshot().tabs.len(), tabs_before + 1);
+        // Navigazione: successiva, campo pagina, fine, inizio.
+        let _ = update(&mut state, Msg::PdfTab(tab, pdf_tab::Edit::Step(1)));
+        assert_eq!(state.pdf_tabs[&tab].page, 1);
         let _ = update(
             &mut state,
-            Msg::PdfViewerRendered(Ok((1, vec![0x89, b'P'], 600, 800))),
+            Msg::PdfTab(tab, pdf_tab::Edit::PageInput("9x9".into())),
         );
-        let viewer = state.pdf_viewer.as_ref().unwrap();
-        assert_eq!(viewer.pages, 1);
-        assert!(!viewer.pending);
-        assert_eq!(viewer.size, (600, 800));
-        let _ = update(&mut state, Msg::PdfViewerZoom(1.25));
-        let _ = update(&mut state, Msg::PdfViewerStep(1));
-        assert_eq!(state.pdf_viewer.as_ref().unwrap().page, 0);
-        let _ = update(&mut state, Msg::PdfViewerClose);
-        assert!(state.pdf_viewer.is_none());
+        assert_eq!(state.pdf_tabs[&tab].page_input, "99");
+        let _ = update(&mut state, Msg::PdfTab(tab, pdf_tab::Edit::PageSubmit));
+        assert_eq!(state.pdf_tabs[&tab].page, pages - 1);
+        let _ = update(&mut state, Msg::PdfTab(tab, pdf_tab::Edit::Home));
+        assert_eq!(state.pdf_tabs[&tab].page, 0);
+        // Zoom: le voci della combo e i passi.
+        let _ = update(
+            &mut state,
+            Msg::PdfTab(tab, pdf_tab::Edit::Area(Size::new(800.0, 600.0))),
+        );
+        let _ = update(
+            &mut state,
+            Msg::PdfTab(tab, pdf_tab::Edit::Zoom("200%".into())),
+        );
+        assert!((state.pdf_tabs[&tab].scale() - 2.0).abs() < 1e-4);
+        let _ = update(&mut state, Msg::PdfTab(tab, pdf_tab::Edit::ZoomStep(-1)));
+        assert!((state.pdf_tabs[&tab].scale() - 1.9).abs() < 1e-4);
+        let _ = update(
+            &mut state,
+            Msg::PdfTab(tab, pdf_tab::Edit::Zoom("Larghezza pagina".into())),
+        );
+        let fit = state.pdf_tabs[&tab].scale();
+        let _ = update(
+            &mut state,
+            Msg::PdfTab(tab, pdf_tab::Edit::Zoom("Auto".into())),
+        );
+        assert!((state.pdf_tabs[&tab].scale() - fit.min(1.25)).abs() < 1e-4);
+        // Ricerca sincrona (il thread della UI la farebbe in sottofondo).
+        let document = oxi_pdf::PdfDocument::open(std::fs::read(&path).unwrap()).unwrap();
+        let hits = pdf_tab::search(&document, "PAROLA cercata");
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].page, pages - 1);
+        assert_eq!(pdf_tab::search(&document, "riga 1 ").len(), 1);
+        assert!(pdf_tab::search(&document, "assente").is_empty());
+        let _ = update(&mut state, Msg::PdfTab(tab, pdf_tab::Edit::SearchToggle));
+        let _ = update(
+            &mut state,
+            Msg::PdfTab(
+                tab,
+                pdf_tab::Edit::SearchDone(1, "parola cercata".into(), hits),
+            ),
+        );
+        assert_eq!(state.pdf_tabs[&tab].page, pages - 1, "va al risultato");
+        // Pagina singola: la rotella cambia pagina.
+        let _ = update(
+            &mut state,
+            Msg::PdfTab(tab, pdf_tab::Edit::ToggleContinuous),
+        );
+        let _ = update(&mut state, Msg::PdfTab(tab, pdf_tab::Edit::Wheel(1.0)));
+        assert_eq!(state.pdf_tabs[&tab].page, pages - 2);
+        // Link interno: porta alla pagina di destinazione.
+        let link = oxi_pdf::PdfLink {
+            rect: [0.0, 0.0, 10.0, 10.0],
+            uri: None,
+            dest_page: Some(0),
+        };
+        let _ = update(&mut state, Msg::PdfTab(tab, pdf_tab::Edit::Follow(link)));
+        assert_eq!(state.pdf_tabs[&tab].page, 0);
+        // Stampa simulata e salvataggio rifiutato.
+        unsafe { std::env::set_var("OXIPAD_NO_PRINT", "1") };
+        let _ = update(
+            &mut state,
+            Msg::PdfTab(tab, pdf_tab::Edit::PrintDone(Ok("Stampa simulata".into()))),
+        );
+        assert_eq!(state.status, "Stampa simulata");
+        state.save_active();
+        assert!(state.status.contains("sola lettura"), "{}", state.status);
+        // Il PDF ricompilato si ricarica da solo.
+        std::fs::write(&path, oxi_pdf::text_pdf("una pagina sola")).unwrap();
+        let file = std::fs::File::options().append(true).open(&path).unwrap();
+        file.set_modified(SystemTime::now() + Duration::from_secs(5))
+            .unwrap();
+        let _ = pdf_tab::pump(&mut state);
+        assert_eq!(state.pdf_tabs[&tab].page_count(), 1);
+        // Chiusura della scheda.
+        let events = state.model.apply(Command::CloseTab {
+            tab,
+            unsaved: UnsavedPolicy::Discard,
+        });
+        state.handle_events(events);
+        assert!(state.pdf_tabs.is_empty());
         let _ = std::fs::remove_dir_all(directory);
     }
 
@@ -28601,7 +28615,7 @@ mod tests {
             state
                 .build_tasks
                 .iter()
-                .any(|(name, _)| name == "Prova task"),
+                .any(|(name, _)| name == "[tasks.json]  Prova task"),
             "{:?}",
             state.build_tasks
         );
