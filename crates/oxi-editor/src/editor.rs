@@ -530,8 +530,10 @@ pub struct Editor {
     wheel_rest: f32,
     /// `(righe, colonne)` interamente visibili; aggiornato dal widget.
     viewport: Cell<(usize, usize)>,
-    /// `(revisione, colonne massime)` per la barra orizzontale.
-    max_columns_cache: Cell<(u64, usize)>,
+    /// Colonne massime (cache incrementale per la barra orizzontale).
+    /// Cresce con gli edit; può restare più grande dopo una cancellazione
+    /// della riga più lunga finché non si ricarica il documento.
+    max_columns_value: Cell<usize>,
     metrics: Metrics,
     /// Selezioni `(prima, dopo)` di ogni transazione, parallele allo stack
     /// di undo/redo di `oxi-text`. Ogni istantanea include i cursori extra.
@@ -628,7 +630,7 @@ impl Editor {
             wrap_dirty: Cell::new(WrapDirty::All),
             wheel_rest: 0.0,
             viewport: Cell::new((DEFAULT_ROWS, DEFAULT_COLUMNS)),
-            max_columns_cache: Cell::new((0, 0)),
+            max_columns_value: Cell::new(0),
             metrics: Metrics::default(),
             undo_selections: Vec::new(),
             redo_selections: Vec::new(),
@@ -1915,21 +1917,13 @@ impl Editor {
         }
     }
 
-    /// Numero massimo di colonne del documento (cache per revisione):
-    /// serve alla barra di scorrimento orizzontale.
+    /// Numero massimo di colonne del documento, per la barra di
+    /// scorrimento orizzontale. Il valore è calcolato al caricamento e
+    /// aggiornato in modo incrementale dagli edit: mai una scansione del
+    /// file a ogni tasto o a ogni disegno.
     #[must_use]
     pub fn max_columns(&self) -> usize {
-        let revision = self.revision;
-        let (cached_revision, cached) = self.max_columns_cache.get();
-        if cached_revision == revision && cached > 0 {
-            return cached;
-        }
-        let mut max = 1;
-        for line in 0..self.line_starts.len() {
-            max = max.max(self.line_text(line as u64).chars().count());
-        }
-        self.max_columns_cache.set((revision, max));
-        max
+        self.max_columns_value.get().max(1)
     }
 
     /// Porta la prima riga visibile a `row` (barra verticale).
@@ -3773,6 +3767,11 @@ impl Editor {
                 .map(|(index, _)| index + 1),
         );
         self.mark_wrap_all();
+        let mut max_columns = 1;
+        for line in 0..self.line_starts.len() {
+            max_columns = max_columns.max(self.line_text(line as u64).chars().count());
+        }
+        self.max_columns_value.set(max_columns);
         // Gli intervalli piegati sono validi finché il testo non cambia.
         self.folded.clear();
         self.fold_cache.replace(None);
@@ -3804,6 +3803,16 @@ impl Editor {
         self.refresh_highlighter(edits.first().map(|&(start, _, _)| start));
         for &(start, end, inserted) in edits.iter().rev() {
             self.text.replace_range(start..end, inserted);
+            // Solo il testo inserito: contare la riga intera a ogni tasto
+            // sarebbe O(riga) e su una riga da 1 MB si sentirebbe.
+            let longest = inserted
+                .split('\n')
+                .map(|line| line.chars().count())
+                .max()
+                .unwrap_or(0);
+            if longest > self.max_columns_value.get() {
+                self.max_columns_value.set(longest);
+            }
         }
         // Cache di wrap: stessa scansione inversa degli splice di
         // `line_starts`; per ogni edit (coordinate pre-edit) si
