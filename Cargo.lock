@@ -4016,6 +4016,7 @@ dependencies = [
  "oxi-odf",
  "pulldown-cmark 0.13.6",
  "regex",
+ "roxmltree 0.21.3",
  "serde_json",
  "zip",
 ]

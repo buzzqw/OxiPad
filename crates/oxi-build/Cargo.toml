@@ -18,3 +18,4 @@ nix = { version = "0.29", features = ["signal", "process"] }
 
 [dev-dependencies]
 oxi-odf = { path = "../oxi-odf" }
+roxmltree = "0.21"

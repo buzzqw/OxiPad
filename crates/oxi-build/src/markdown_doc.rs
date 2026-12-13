@@ -705,7 +705,7 @@ impl DocxWriter {
         out.push_str(&self.body);
         out.push_str(
             "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/>\
-             <w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\"\
+             <w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" \
              w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>\
              </w:body></w:document>",
         );
@@ -737,7 +737,7 @@ impl DocxWriter {
         for level in 0..9 {
             out.push_str(&format!(
                 "<w:lvl w:ilvl=\"{level}\"><w:start w:val=\"1\"/>\
-                 <w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%{}\\.\"/>\
+                 <w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%{}.\"/>\
                  <w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"{}\" w:hanging=\"360\"/></w:pPr></w:lvl>",
                 level + 1,
                 720 * (level + 1)
@@ -968,6 +968,14 @@ fn odt_blocks(blocks: &[Block], out: &mut String) {
             }
             Block::Table { header, rows } => {
                 out.push_str("<table:table table:name=\"Tabella\" table:style-name=\"TableGrid\">");
+                let columns = header
+                    .len()
+                    .max(rows.iter().map(Vec::len).max().unwrap_or(0));
+                if columns > 0 {
+                    out.push_str(&format!(
+                        "<table:table-column table:number-columns-repeated=\"{columns}\"/>"
+                    ));
+                }
                 if !header.is_empty() {
                     out.push_str("<table:table-row>");
                     for cell in header {
@@ -1012,7 +1020,7 @@ fn odt_styles() -> String {
                 ));
             } else {
                 lists.push_str(&format!(
-                    "<text:list-level-style-number text:level=\"{level}\" style:num-format=\"1\">\
+                    "<text:list-level-style-number text:level=\"{level}\" style:num-format=\"1\" style:num-suffix=\".\">\
                      <style:list-level-properties text:space-before=\"{}pt\" text:min-label-width=\"18pt\"/>\
                      </text:list-level-style-number>",
                     (level - 1) * 18
@@ -1023,10 +1031,11 @@ fn odt_styles() -> String {
     }
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-         <office:document-styles xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"\
-         xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\"\
-         xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"\
-         xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\"\
+         <office:document-styles xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
+         xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" \
+         xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" \
+         xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" \
+         xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" \
          office:version=\"1.2\"><office:styles>\
          <style:style style:name=\"Code\" style:family=\"paragraph\"><style:paragraph-properties fo:background-color=\"#f5f5f5\" fo:margin-bottom=\"0pt\"/>\
          <style:text-properties style:font-name=\"Liberation Mono\" fo:font-family=\"monospace\" fo:font-size=\"9pt\"/></style:style>\
@@ -1039,8 +1048,6 @@ fn odt_styles() -> String {
          <style:style style:name=\"BoldItalic\" style:family=\"text\"><style:text-properties fo:font-weight=\"bold\" fo:font-style=\"italic\"/></style:style>\
          <style:style style:name=\"Strike\" style:family=\"text\"><style:text-properties style:text-line-through-style=\"solid\"/></style:style>\
          <style:style style:name=\"CodeChar\" style:family=\"text\"><style:text-properties style:font-name=\"Liberation Mono\" fo:font-family=\"monospace\" fo:background-color=\"#f0f0f0\"/></style:style>\
-         <style:style style:name=\"TableGrid\" style:family=\"table\"><style:table-properties table:border-model=\"collapsing\"/></style:style>\
-         <style:style style:name=\"Cell\" style:family=\"table-cell\"><style:table-cell-properties fo:border=\"0.5pt solid #808080\" fo:padding=\"0.1cm\"/></style:style>\
          {lists}</office:styles></office:document-styles>"
     )
 }
@@ -1052,16 +1059,19 @@ pub fn write_odt(markdown: &str, path: &Path) -> Result<(), String> {
     odt_blocks(&blocks, &mut body);
     let content = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-         <office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"\
-         xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"\
-         xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\"\
-         xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\"\
-         xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\"\
-         office:version=\"1.2\"><office:body><office:text>{body}</office:text></office:body></office:document-content>"
+         <office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
+         xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" \
+         xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" \
+         xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" \
+         xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" \
+         office:version=\"1.2\"><office:automatic-styles>\
+         <style:style style:name=\"TableGrid\" style:family=\"table\"><style:table-properties table:border-model=\"collapsing\" style:width=\"16cm\"/></style:style>\
+         <style:style style:name=\"Cell\" style:family=\"table-cell\"><style:table-cell-properties fo:border=\"0.5pt solid #808080\" fo:padding=\"0.1cm\"/></style:style>\
+         </office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document-content>"
     );
     let meta = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-         <office:document-meta xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"\
+         <office:document-meta xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
          xmlns:meta=\"urn:oasis:names:tc:opendocument:xmlns:meta:1.0\" office:version=\"1.2\">\
          <office:meta><meta:generator>OxiPad</meta:generator><dc:title xmlns:dc=\"http://purl.org/dc/elements/1.1/\">{}</dc:title></office:meta></office:document-meta>",
         xml_escape(&document_title(&blocks))
@@ -1260,8 +1270,8 @@ mod tests {
     #[test]
     fn parses_structure_and_inline_styles() {
         let blocks = parse(
-            "# Titolo\n\nTesto **grassetto** e *corsivo* con `codice`.\n\n\
-             - uno\n- due\n  - annidato\n\n1. primo\n2. secondo\n\n\
+            "# Titolo\n\nTesto **grassetto** e *corsivo* con `codice`.\n\n \
+             - uno\n- due\n  - annidato\n\n1. primo\n2. secondo\n\n \
              | A | B |\n|---|---|\n| 1 | 2 |\n\n```rust\nfn main() {}\n```\n",
         );
         assert!(matches!(&blocks[0], Block::Heading { level: 1, .. }));
@@ -1344,6 +1354,51 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    fn xml_parts_are_well_formed(path: &std::path::Path) -> Vec<(String, String)> {
+        let file = File::open(path).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let mut parts = Vec::new();
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).unwrap();
+            let Ok(entry_name) = entry.name() else {
+                continue;
+            };
+            if !entry_name.ends_with(".xml") && !entry_name.ends_with(".rels") {
+                continue;
+            }
+            let name = entry_name.to_string();
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut text).unwrap();
+            parts.push((name, text));
+        }
+        parts
+    }
+
+    #[test]
+    fn docx_and_odt_are_well_formed_xml() {
+        let docx = temp("docx-xml", "prova.docx");
+        write_docx("# Titolo\n\nTesto **forte**.\n\n- uno\n", &docx).unwrap();
+        let parts = xml_parts_are_well_formed(&docx);
+        assert!(parts.len() >= 5, "parti DOCX: {parts:?}");
+        for (name, text) in &parts {
+            if let Err(error) = roxmltree::Document::parse(text) {
+                panic!("XML non valido in {name}: {error}\n{text}");
+            }
+        }
+        let _ = std::fs::remove_file(docx);
+
+        let odt = temp("odt-xml", "prova.odt");
+        write_odt("# Titolo\n\nTesto **forte**.\n\n- uno\n", &odt).unwrap();
+        let parts = xml_parts_are_well_formed(&odt);
+        assert!(parts.len() >= 4, "parti ODT: {parts:?}");
+        for (name, text) in &parts {
+            if let Err(error) = roxmltree::Document::parse(text) {
+                panic!("XML non valido in {name}: {error}\n{text}");
+            }
+        }
+        let _ = std::fs::remove_file(odt);
+    }
+
     #[test]
     fn odt_round_trips_through_the_odf_reader() {
         let path = temp("odt", "prova.odt");
@@ -1363,7 +1418,7 @@ mod tests {
     #[test]
     fn latex_escapes_and_maps_structure() {
         let tex = markdown_to_latex(
-            "# A & B\n\nTesto con 100% e [link](https://example.org).\n\n1. uno\n2. due\n\n\
+            "# A & B\n\nTesto con 100% e [link](https://example.org).\n\n1. uno\n2. due\n\n \
              | X | Y |\n|---|---|\n| a_b | c |\n",
         );
         assert!(tex.contains("\\section{A \\& B}"), "{tex}");

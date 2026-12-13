@@ -803,6 +803,62 @@ mod action_tests {
     use super::*;
 
     #[test]
+    fn pushes_and_pulls_through_a_local_bare_remote() {
+        let base = std::env::temp_dir().join(format!("oxipad-git-remote-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let remote = base.join("remote.git");
+        std::fs::create_dir_all(&remote).unwrap();
+        git_ok(&remote, &["init", "--bare", "-q"]).unwrap();
+        let work = base.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        git_ok(&work, &["init", "-q"]).unwrap();
+        git_ok(&work, &["config", "user.email", "test@example.invalid"]).unwrap();
+        git_ok(&work, &["config", "user.name", "OxiPad Test"]).unwrap();
+        std::fs::write(work.join("nota.txt"), "prima\n").unwrap();
+        stage_all(&work).unwrap();
+        commit(&work, "primo").unwrap();
+        git_ok(
+            &work,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        )
+        .unwrap();
+        git_ok(&work, &["push", "-u", "origin", "HEAD"]).unwrap();
+        assert_eq!(
+            git_ok(&remote, &["log", "-1", "--pretty=%s"])
+                .unwrap()
+                .trim(),
+            "primo"
+        );
+        // Un secondo commit usa push() senza argomenti (upstream già impostato).
+        std::fs::write(work.join("nota.txt"), "seconda\n").unwrap();
+        stage_all(&work).unwrap();
+        commit(&work, "secondo").unwrap();
+        push(&work).unwrap();
+        assert_eq!(
+            git_ok(&remote, &["log", "-1", "--pretty=%s"])
+                .unwrap()
+                .trim(),
+            "secondo"
+        );
+        // Clone separato: pull() porta il nuovo commit nel clone.
+        git_ok(&base, &["clone", remote.to_str().unwrap(), "clone"]).unwrap();
+        let clone = base.join("clone");
+        git_ok(&clone, &["config", "user.email", "test@example.invalid"]).unwrap();
+        git_ok(&clone, &["config", "user.name", "OxiPad Test"]).unwrap();
+        std::fs::write(work.join("nota.txt"), "terza\n").unwrap();
+        stage_all(&work).unwrap();
+        commit(&work, "terzo").unwrap();
+        push(&work).unwrap();
+        pull(&clone).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(clone.join("nota.txt")).unwrap(),
+            "terza\n"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn stages_and_commits_in_a_temporary_repository() {
         let dir = std::env::temp_dir().join(format!("oxipad-git-actions-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

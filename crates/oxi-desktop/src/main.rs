@@ -6716,7 +6716,19 @@ fn main() -> iced::Result {
             exit_on_close_request: false,
             ..Default::default()
         })
-        .subscription(|_| {
+        .subscription(|state| {
+            // Il tick ricostruisce l'intera vista: 2 s costavano ~2% di CPU
+            // inattiva sotto Xvfb e un file da 3 MB pagava ~0,2 s per
+            // ridisegno. Documenti piccoli aggiornano RAM/CPU/orologio ogni
+            // 20 s; i grandi ogni 60 s; barra nascosta ogni 60 s.
+            let large = state
+                .active_editor()
+                .is_some_and(|editor| editor.buffer().len_bytes() > 1_000_000);
+            let tick = if state.settings.statusbar() && !large {
+                Duration::from_secs(20)
+            } else {
+                Duration::from_secs(60)
+            };
             iced::Subscription::batch([
                 keyboard::listen().map(Msg::Key),
                 single_instance::subscription(),
@@ -6739,7 +6751,7 @@ fn main() -> iced::Result {
                     _ => None,
                 }),
                 iced::window::resize_events().map(|(_id, size)| Msg::WindowResized(size)),
-                iced::time::every(Duration::from_secs(2)).map(|_| Msg::Tick),
+                iced::time::every(tick).map(|_| Msg::Tick),
             ])
         })
         .run()
@@ -28098,6 +28110,63 @@ mod tests {
         let _ = update(&mut state, Msg::PdfViewerClose);
         assert!(state.pdf_viewer.is_none());
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn formatter_formats_a_rust_document_with_the_external_tool() {
+        if std::process::Command::new("rustfmt")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("rustfmt assente: test saltato");
+            return;
+        }
+        use crate::menu_audit::{Doc, Env, fresh, set_text, text};
+        let env = Env::new("formatter-doc");
+        let (mut state, _) = fresh(&env, 1, Doc::Rs);
+        set_text(&mut state, "fn  main( ){println!(\"x\");}\n");
+        state.status.clear();
+        let _ = update(&mut state, Msg::Activate(Action::FormatExternal));
+        let formatted = text(&state);
+        assert!(formatted.contains("fn main() {"), "{formatted}");
+        assert!(!formatted.contains("fn  main"), "{formatted}");
+        assert!(state.status.contains("applicato"), "{}", state.status);
+    }
+
+    #[test]
+    fn build_task_tab_collects_project_tasks_json() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("build-task-json");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        let directory = active_path(&state)
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+            .expect("cartella del documento");
+        std::fs::write(
+            directory.join("tasks.json"),
+            r#"[{"label":"Prova task","command":"echo ciao"}]"#,
+        )
+        .unwrap();
+        let _ = update(&mut state, Msg::BuildTab(3));
+        assert!(
+            state
+                .build_tasks
+                .iter()
+                .any(|(name, _)| name == "Prova task"),
+            "{:?}",
+            state.build_tasks
+        );
+        let _ = std::fs::remove_file(directory.join("tasks.json"));
+    }
+
+    #[test]
+    fn pdf_viewer_renders_a_real_page() {
+        let bytes = oxi_pdf::text_pdf("ciao PDF");
+        let document = oxi_pdf::PdfDocument::open(bytes).unwrap();
+        assert!(document.page_count() >= 1);
+        let png = document.render_page_png(0, 1.0).unwrap();
+        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']), "PNG non valido");
+        assert!(png.len() > 1000, "PNG vuoto: {}", png.len());
     }
 
     #[test]

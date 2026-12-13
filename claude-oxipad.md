@@ -72,6 +72,8 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | P-11 Visualizzatore PDF | 🟡 | «Plugin › Visualizzatore PDF › Apri PDF…» apre un visualizzatore con rendering reale (hayro), pagina precedente/successiva, zoom −/+ e percentuale, file e pagina nell'intestazione; Esc/× chiudono. Differenza dichiarata: finestra modale invece di una scheda come upstream (P-11). Test `pdf_viewer_opens_navigates_and_closes`, `every_menu_item_works`, `menu_icons_match_notepadpq` |
 | 2026-12-12 | Menu Plugin: nomi e icone di upstream | ✅ | Rinominati i plugin come NotePadPQ («AI Assistant», «Confronta e unisci…», «Navigatore FTP/SFTP/SMB», «Visualizzatore Hex», «LanguageTool locale», «Cerca PQ», «Foglio di calcolo», «Ricerca Web», «REST Client») e aggiunta l'icona `clipboard` a «Cronologia appunti». `NOT_YET` scende a due voci: Rich Text (fuori ambito) e About Qt (non applicabile). Restano le voci dei sottomenu dei plugin non ancora realizzate (connessioni DB, impostazioni LanguageTool, «Apri foglio…», Web Search). Test `menu_icons_match_notepadpq`, `every_menu_item_works` |
 | 2026-12-12 | LanguageTool e Foglio di calcolo nel menu | ✅ | «LanguageTool locale» ha «Attiva controllo LanguageTool» (impostazione), «Controlla documento corrente» (plugin) e «Impostazioni...» (dialogo); il sottomenu resta senza icona come upstream. «Foglio di calcolo › Apri foglio…» apre CSV/TSV/Excel/ODS. Il dialogo del foglio ora passa dal meccanismo testabile (`cfg(test)`), prima apriva un dialogo reale anche nei test. Test `every_menu_item_works`, `menu_icons_match_notepadpq` |
+| 2026-12-12 | Verifica esterna delle esportazioni (LibreOffice/pdftotext) | ✅ | La verifica «chi è chiuso» ha trovato **tre difetti reali** nel writer appena scritto: namespace XML concatenati (`xmlns:text` senza spazio), `w:lvlText` con `\.` letterale nei numeri di elenco DOCX, e ODT senza `table:table-column` (la tabella si apriva a una colonna). Corretti; ora LibreOffice apre DOCX/ODT e conserva titoli, elenchi numerati/puntati, tabelle a più colonne, citazioni e codice; `pdftotext` estrae titoli, elenchi, tabella e coda del PDF. Test `docx_and_odt_are_well_formed_xml` (roxmltree su ogni parte XML) + `tools/export_validate.sh` |
+| 2026-12-12 | Prestazioni: tick e risorse | ✅ | Il tick di 2 s ricostruiva l'intera vista: ~2% CPU inattiva e ~0,2 s per ridisegno su 3 MB. Ora il tick è adattivo (20 s per documenti <1 MB, 60 s per i grandi o barra nascosta). Misure sotto Xvfb sullo stesso file: avvio 121 ms contro 640 ms; RSS 63 MB contro 186 MB (piccolo), 124 MB contro 252 MB (`OBSSv2.tex` 3 MB); CPU inattiva 0,37% contro 0,40% (piccolo), 0,00% contro 0,20% (grande). Metodo: `VmRSS` e delta `utime+stime` da `/proc`, 5 avvii per l'avvio |
 
 **Sessione 2026-12-12 (pomeriggio/sera):** chiusi in questo giro F-09 senza pandoc, G-06 PDF Markdown impaginato, D-12 caselle numeriche, P-02 formatter, P-03 cifra/decifra, E-07 tooltip LaTeX, E-08 aiuto contestuale F1, scrollbar dell'editor, barra di stato/orologio, P-08 commit/push/pull/stash, F-05 schede Build, P-11 visualizzatore PDF, nomi/icone del menu Plugin, LanguageTool e «Apri foglio…». Confronto visivo reale in §5.
 
@@ -329,6 +331,24 @@ Il documento di progetto punta alla 2.3.0, ma la versione che usi ora è la 2.3.
 | A-03 | **Pila di modali** `Vec<Modal>` con `enum Modal`: Esc e ordine di disegno gestiti in un solo punto, `match` esaustivo | Sostituisce decine di `Option`/`bool` nello `State` |
 | A-04 | **Spezzare `main.rs`** (oltre 27.000 righe, 388 varianti di `Msg`) per funzione: `dialogs/`, `panels/`, `preview/`, `export/`, `print/`, ognuno con proprio `Msg`, `update`, `view`. Gradualmente, spostando senza riscrivere | Compilazioni e revisioni gestibili |
 | A-05 | **Registro comandi unico**: id, etichetta, icona, scorciatoia, condizione di abilitazione. Menu, toolbar, contestuali, palette e scorciatoie ne sono viste | Impossibile che un'icona o una voce compaia in un posto e non nell'altro |
+
+### Misure misurate (2026-12-12, Xvfb, rendering software)
+
+Stesso file, stessa macchina (Intel N97), NotePadPQ 2.3.2 dalla sorgente e OxiPad `fast`.
+Metodo: avvio = tempo fino alla comparsa della finestra (5 prove, mediana);
+RAM = `VmRSS` dopo 8-10 s; CPU = delta `utime+stime` su 20-30 s di inattività, un core.
+
+| Misura | OxiPad | NotePadPQ | Esito |
+|---|---|---|---|
+| Avvio, documento piccolo | **121 ms** | 640 ms | ~5,3× più veloce |
+| RAM, documento piccolo | **63 MB** | 186 MB | ~3× meno |
+| RAM, `OBSSv2.tex` (3 MB) | **124 MB** | 252 MB | ~2× meno |
+| CPU inattiva, piccolo | **0,37%** | 0,40% | leggermente meglio |
+| CPU inattiva, 3 MB | **0,00%** | 0,20% | meglio |
+
+Il tick adattivo è il compromesso: su file grandi RAM/CPU/orologio si aggiornano ogni
+60 s invece che in tempo reale, per non ridisegnare la finestra (un tick costava
+~0,2 s su 3 MB). I campi della barra di stato restano quelli di upstream.
 
 ### Prestazioni e garanzie da mantenere
 
