@@ -46,13 +46,14 @@ impl WorkspaceTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Panels {
     /// Dock aperti, un bit ciascuno: 0 file, 1 struttura, 2 plugin,
-    /// 3 cerca nei file, 4 progetto, 5 include, 6 git. All'avvio nessuno,
-    /// come in NotePadPQ.
+    /// 3 cerca nei file, 4 progetto, 5 include, 6 git, 7 JSON/XML, 8 hex.
+    /// All'avvio nessuno, come in NotePadPQ. `u16` dal 2026-12-13 (prima
+    /// `u8`): le sessioni salvate restano leggibili.
     #[serde(default)]
-    pub docks_open: u8,
+    pub docks_open: u16,
     /// Dock agganciati a destra (gli altri stanno a sinistra).
     #[serde(default = "docks_right")]
-    pub docks_right: u8,
+    pub docks_right: u16,
     /// Larghezza della colonna dei dock di destra.
     #[serde(default = "left_width")]
     pub docks_right_width: u16,
@@ -83,7 +84,7 @@ pub struct Panels {
 }
 
 /// Struttura e include a destra, come in NotePadPQ.
-fn docks_right() -> u8 {
+fn docks_right() -> u16 {
     1 << 1 | 1 << 5 | 1 << 7
 }
 fn find_height() -> u16 {
@@ -104,7 +105,7 @@ fn split_ratio() -> u16 {
 }
 
 /// Numero dei dock.
-pub const DOCKS: usize = 8;
+pub const DOCKS: usize = 9;
 
 impl Panels {
     #[must_use]
@@ -114,7 +115,7 @@ impl Panels {
 
     pub fn set_dock(&mut self, dock: usize, open: bool) {
         if dock < DOCKS {
-            self.docks_open = (self.docks_open & !(1 << dock)) | (u8::from(open) << dock);
+            self.docks_open = (self.docks_open & !(1 << dock)) | (u16::from(open) << dock);
         }
     }
 
@@ -125,7 +126,7 @@ impl Panels {
 
     pub fn set_dock_side(&mut self, dock: usize, right: bool) {
         if dock < DOCKS {
-            self.docks_right = (self.docks_right & !(1 << dock)) | (u8::from(right) << dock);
+            self.docks_right = (self.docks_right & !(1 << dock)) | (u16::from(right) << dock);
         }
     }
 }
@@ -361,7 +362,7 @@ mod tests {
         assert!(panels.dock_open(4) && panels.dock_on_right(4));
         panels.set_dock(4, false);
         assert!(!panels.dock_open(4));
-        let bad = br#"{"schema":1,"tabs":[],"panels":{"docks_open":300}}"#;
+        let bad = br#"{"schema":1,"tabs":[],"panels":{"docks_open":3000}}"#;
         assert!(Workspace::from_json(bad).is_err());
     }
 

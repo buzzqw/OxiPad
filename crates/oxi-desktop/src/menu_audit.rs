@@ -356,7 +356,7 @@ struct Before {
     git_gutter: bool,
     git_blame: bool,
     dark: bool,
-    docks: u8,
+    docks: u16,
     bottom_open: bool,
     right_open: bool,
     auto_indent: bool,

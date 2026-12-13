@@ -1775,3 +1775,65 @@ fn scrollbars_clamp_to_the_document_and_track_the_longest_line() {
     assert!(editor.max_columns() >= 5);
     assert_eq!(Editor::from_text("corto\n").max_columns(), 5);
 }
+
+fn select(editor: &mut Editor, from: u64, to: u64) {
+    editor.set_selection(Selection {
+        anchor: ByteOffset(from),
+        head: ByteOffset(to),
+    });
+}
+
+#[test]
+fn dragging_selected_text_moves_it_in_one_undo_step() {
+    let mut e = Editor::from_text("uno due tre\nquattro\n");
+    select(&mut e, 4, 8); // «due »
+    assert!(e.is_in_selection(0, 5));
+    assert!(!e.is_in_selection(0, 9));
+    assert!(!e.is_in_selection(1, 2));
+    // Avanti: dopo «quattro».
+    assert!(e.handle(Message::DropText {
+        line: 1,
+        column: 7,
+        copy: false
+    }));
+    assert_eq!(e.text(), "uno tre\nquattrodue \n");
+    assert_eq!(e.selected_text(), "due ");
+    assert!(e.undo());
+    assert_eq!(e.text(), "uno due tre\nquattro\n", "un solo passo");
+    // Indietro: in testa al documento.
+    select(&mut e, 8, 11); // «tre»
+    assert!(e.handle(Message::DropText {
+        line: 0,
+        column: 0,
+        copy: false
+    }));
+    assert_eq!(e.text(), "treuno due \nquattro\n");
+    assert_eq!(e.selected_text(), "tre");
+    // Con Ctrl si copia.
+    select(&mut e, 0, 3);
+    assert!(e.handle(Message::DropText {
+        line: 1,
+        column: 0,
+        copy: true
+    }));
+    assert_eq!(e.text(), "treuno due \ntrequattro\n");
+    assert_eq!(e.selected_text(), "tre");
+    // Rilasciato dentro la selezione: solo il cursore nel punto.
+    select(&mut e, 0, 6);
+    assert!(!e.handle(Message::DropText {
+        line: 0,
+        column: 2,
+        copy: false
+    }));
+    assert_eq!(e.text(), "treuno due \ntrequattro\n");
+    assert_eq!(e.selection(), Selection::caret(ByteOffset(2)));
+}
+
+#[test]
+fn middle_click_moves_the_caret_without_selecting() {
+    let mut e = Editor::from_text("alfa beta\ngamma\n");
+    select(&mut e, 0, 4);
+    assert!(e.handle(Message::MiddleClick { line: 1, column: 3 }));
+    assert_eq!(e.selection(), Selection::caret(ByteOffset(13)));
+    assert!(!e.handle(Message::MouseUp));
+}

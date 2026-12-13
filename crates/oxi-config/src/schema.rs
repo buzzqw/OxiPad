@@ -132,6 +132,7 @@ pub const KEYS: &[KeySpec] = &[
     b("editor/paragraph_focus", false),
     b("editor/follow_file", false),
     b("editor/smart_highlight_enabled", true),
+    b("editor/inline_math_preview", true),
     s("editor/shortcut_overrides", "{}"),
     // theme
     s("theme/active", "Dark"),
@@ -245,6 +246,8 @@ pub const KEYS: &[KeySpec] = &[
     // Token Git (solo nel file segreti, come la chiave AI).
     s("git/github_token", ""),
     s("git/gitlab_token", ""),
+    // Chiave della cronologia appunti cifrata (solo nel file segreti).
+    s("plugin/clipboard_history_key", ""),
     s("ai/endpoint", ""),
     s("ai/model", ""),
     // plugin

@@ -507,6 +507,15 @@ pub enum Message {
     RectKey(Key),
     /// Rotella, in righe (positivo = verso il basso).
     Scroll { lines: f32 },
+    /// Tasto centrale: il cursore va nel punto; il desktop vi incolla la
+    /// selezione primaria (X11), come QScintilla.
+    MiddleClick { line: u64, column: u64 },
+    /// Rilascio del tasto sinistro dopo una selezione col mouse: il
+    /// desktop la copia nella selezione primaria.
+    MouseUp,
+    /// Trascinamento del testo selezionato rilasciato in `line`/`column`:
+    /// lo sposta (con Ctrl lo copia).
+    DropText { line: u64, column: u64, copy: bool },
     /// Zoom carattere (Ctrl+rotella): delta in punti font, segno =
     /// direzione (positivo ingrandisce). Il desktop lo instrada sulla
     /// sua logica globale/per-pannello; in standalone lo applica
@@ -2549,7 +2558,18 @@ impl Editor {
             self.rectangle = None;
         }
         match message {
-            Message::ContextMenu { .. } | Message::Hover { .. } => false,
+            Message::ContextMenu { .. } | Message::Hover { .. } | Message::MouseUp => false,
+            Message::MiddleClick { line, column } => {
+                let at = self.byte_at_column(self.clamp_line(line), column as usize);
+                self.goal_column = None;
+                self.extra_selections.clear();
+                self.move_head(at, false);
+                true
+            }
+            Message::DropText { line, column, copy } => {
+                let at = self.byte_at_column(self.clamp_line(line), column as usize);
+                self.move_selection_to(ByteOffset(at as u64), copy)
+            }
             Message::ScrollToRow(row) => self.scroll_to_row(row),
             Message::ScrollToColumn(column) => self.scroll_to_column(column),
             Message::RectStart {
@@ -2783,6 +2803,60 @@ impl Editor {
         let changed = self.replace(0, len, &text);
         let caret = self.offset_for(line, column);
         self.set_selection(Selection::caret(caret));
+        changed
+    }
+
+    /// La cella (riga, colonna di visualizzazione) cade dentro la
+    /// selezione principale non vuota: lì un clic inizia a trascinare.
+    pub fn is_in_selection(&self, line: u64, column: u64) -> bool {
+        if self.selection.is_empty()
+            || !self.extra_selections.is_empty()
+            || self.rectangle.is_some()
+        {
+            return false;
+        }
+        let line = self.clamp_line(line);
+        let at = self.byte_at_column(line, column as usize) as u64;
+        // Oltre la fine della riga la cella non è testo selezionato.
+        let (_, end_column) = self.cursor_position_of(ByteOffset(self.line_end(line) as u64));
+        column < end_column + 1 && at >= self.selection.start().0 && at < self.selection.end().0
+    }
+
+    /// Sposta (o con `copy` duplica) il testo selezionato in `at`, in un
+    /// solo passo di annullamento; il testo resta selezionato nella nuova
+    /// posizione. Rilasciato dentro la selezione stessa non cambia nulla.
+    pub fn move_selection_to(&mut self, at: ByteOffset, copy: bool) -> bool {
+        let (start, end) = (
+            self.selection.start().0 as usize,
+            self.selection.end().0 as usize,
+        );
+        let at = (at.0 as usize).min(self.text.len());
+        if start == end || (at >= start && at <= end && !copy) {
+            self.set_selection(Selection::caret(ByteOffset(at as u64)));
+            return false;
+        }
+        let moved = self.text[start..end].to_string();
+        let len = moved.len();
+        self.extra_selections.clear();
+        self.break_undo_group();
+        let (from, to, replacement, selected_from) = if copy {
+            (at, at, moved, at)
+        } else if at < start {
+            (at, end, format!("{moved}{}", &self.text[at..start]), at)
+        } else {
+            (
+                start,
+                at,
+                format!("{}{moved}", &self.text[end..at]),
+                at - len,
+            )
+        };
+        let changed = self.replace(from, to, &replacement);
+        self.break_undo_group();
+        self.set_selection(Selection {
+            anchor: ByteOffset(selected_from as u64),
+            head: ByteOffset((selected_from + len) as u64),
+        });
         changed
     }
 

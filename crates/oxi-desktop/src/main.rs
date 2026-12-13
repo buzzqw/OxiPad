@@ -49,6 +49,7 @@ use settings::AppSettings;
 
 mod bar_dialogs;
 mod build_panel;
+mod clip_history;
 mod column_dialog;
 mod completion;
 mod completion_data;
@@ -63,11 +64,13 @@ mod find_dock;
 mod function_presets;
 mod git_panel;
 mod gitview;
+mod hex_view;
 mod i18n;
 mod icons;
 mod image_drop;
 mod include_list;
 mod incremental;
+mod inline_math;
 mod json_xml;
 mod langbar;
 mod latex_tools;
@@ -1060,6 +1063,9 @@ enum Msg {
     Include(include_list::Edit),
     Forwarded(Vec<PathBuf>),
     JsonXml(json_xml::Edit),
+    Hex(hex_view::Edit),
+    Clip(clip_history::Edit),
+    WindowFocused,
     History(local_history::Edit),
     GitRefresh,
     GitSnapshotDone(Option<(PathBuf, Vec<gitview::RepoEntry>, Option<String>)>),
@@ -1078,6 +1084,9 @@ enum Msg {
     BuildTab(usize),
     BuildPanel(build_panel::Edit),
     PdfTab(TabId, pdf_tab::Edit),
+    InlineMathCheck(u64),
+    InlineMathRendered(String, Result<inline_math::Rendered, String>),
+    InlineMathHide(u64),
     BuildMoreMenu,
     GitCheckout(String),
     GitNewBranchPrompt,
@@ -1147,7 +1156,6 @@ enum Msg {
     SearchReplaceCancel,
     SearchReplaceDone(Result<(usize, usize, usize), String>),
     Paste(Option<String>),
-    ClipboardUse(usize),
     ClipboardSeed(Option<String>),
     RunPlugin(String, String),
     /// Widget pannello plugin: (plugin, pannello, widget, valore).
@@ -2281,6 +2289,12 @@ struct State {
     pdf_tabs: HashMap<TabId, pdf_tab::PdfTab>,
     /// Ultima scheda PDF mostrata (per riportarne lo scorrimento).
     pdf_last_active: Option<TabId>,
+    /// Anteprima della formula al cursore (E-09).
+    inline_math: Option<inline_math::InlineMath>,
+    inline_math_generation: u64,
+    inline_math_cache: HashMap<String, inline_math::Rendered>,
+    /// Ultima posizione nota del cursore `(scheda, revisione, testa)`.
+    inline_math_caret: Option<(TabId, u64, u64)>,
     column_dialog: Option<column_dialog::Dialog>,
     /// Elenco di scelte (conversioni di testo, sessioni, ...).
     chooser: Option<Chooser>,
@@ -2348,7 +2362,7 @@ struct State {
     git_last_run: Option<Instant>,
     panels: Panels,
     /// Dock aperti prima dell'ultima chiusura di gruppo.
-    docks_last: u8,
+    docks_last: u16,
     /// Vista divisa (secondo editor) e pannello di ogni tab (0 = principale).
     split: Option<SplitView>,
     panel_of: HashMap<TabId, usize>,
@@ -2363,6 +2377,8 @@ struct State {
     history: Option<local_history::History>,
     json_xml: Option<json_xml::Panel>,
     json_view: json_xml::View,
+    hex_view: hex_view::HexView,
+    clip: clip_history::ClipState,
     project: project::Project,
     file_browser_selected: Option<PathBuf>,
     file_browser_descending: bool,
@@ -3406,6 +3422,10 @@ impl State {
             help: None,
             pdf_tabs: HashMap::new(),
             pdf_last_active: None,
+            inline_math: None,
+            inline_math_generation: 0,
+            inline_math_cache: HashMap::new(),
+            inline_math_caret: None,
             column_dialog: None,
             chooser: None,
             citation_keys: Vec::new(),
@@ -3465,6 +3485,8 @@ impl State {
             export_cancel: None,
             history: None,
             json_xml: None,
+            hex_view: hex_view::HexView::default(),
+            clip: clip_history::ClipState::default(),
             json_view: Default::default(),
             project: saved_project,
             file_browser_selected: None,
@@ -4056,12 +4078,7 @@ impl State {
     }
 
     fn remember_clipboard(&mut self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        self.clipboard_history.retain(|entry| entry != text);
-        self.clipboard_history.insert(0, text.to_string());
-        self.clipboard_history.truncate(30);
+        clip_history::remember(self, text);
     }
 
     fn copy_selection(&mut self, cut: bool) -> Task<Msg> {
@@ -7186,10 +7203,17 @@ fn main() -> iced::Result {
                     iced::Event::Window(iced::window::Event::Unfocused) => {
                         Some(Msg::WindowUnfocused)
                     }
+                    iced::Event::Window(iced::window::Event::Focused) => Some(Msg::WindowFocused),
                     _ => None,
                 }),
                 iced::window::resize_events().map(|(_id, size)| Msg::WindowResized(size)),
                 iced::time::every(tick).map(|_| Msg::Tick),
+                if state.panels.bottom_open && state.panels.bottom_tab == 3 {
+                    iced::time::every(clip_history::POLL)
+                        .map(|_| Msg::Clip(clip_history::Edit::Poll))
+                } else {
+                    iced::Subscription::none()
+                },
             ])
         })
         .run()
@@ -7275,6 +7299,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     if state.panels.dock_open(7) && editor_msg {
         follow = json_xml::follow_cursor(state);
     }
+    if state.panels.dock_open(8) && !flood_msg {
+        hex_view::follow_active(state);
+    }
     if state.panels.dock_open(5) && (!flood_msg || editor_msg) {
         include_list::refresh(state, false);
     }
@@ -7303,6 +7330,30 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     let task = match follow {
         Some(follow) => Task::batch([task, follow]),
         None => task,
+    };
+    // Cronologia appunti cambiata: salvataggio cifrato raggruppato.
+    let task = if state.clip.dirty {
+        Task::batch([task, clip_history::schedule_save(state)])
+    } else {
+        task
+    };
+    // Formula al cursore: si riarma solo se cursore o testo sono cambiati
+    // (il passaggio del mouse sull'editor manda messaggi a raffica).
+    let task = if editor_msg {
+        let caret = state.active().and_then(|tab| {
+            state
+                .documents
+                .get(&tab)
+                .map(|editor| (tab, editor.revision(), editor.selection().head.0))
+        });
+        if caret != state.inline_math_caret {
+            state.inline_math_caret = caret;
+            Task::batch([task, inline_math::arm(state)])
+        } else {
+            task
+        }
+    } else {
+        task
     };
     // Scheda PDF attiva: pagine visibili, ricarica se il file cambia.
     let task = if (!flood_msg || tick_msg) && !state.pdf_tabs.is_empty() {
@@ -8583,6 +8634,27 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             if let EditorMsg::ContextMenu { x, y } = action {
                 open_editor_context_menu(state, None, x, y);
                 return Task::none();
+            }
+            // Selezione primaria di X11, come QScintilla: ciò che si
+            // seleziona col mouse si incolla col tasto centrale.
+            if matches!(action, EditorMsg::MouseUp) {
+                let selected = state
+                    .active_editor()
+                    .map(|editor| editor.selected_text().to_string())
+                    .unwrap_or_default();
+                return if selected.is_empty() {
+                    Task::none()
+                } else {
+                    iced::clipboard::write_primary(selected)
+                };
+            }
+            if let EditorMsg::MiddleClick { .. } = action {
+                if let Some(editor) = state.active_editor_mut() {
+                    editor.handle(action);
+                }
+                state.set_editor_keyboard(true);
+                state.terminal_focused = false;
+                return iced::clipboard::read_primary().map(Msg::Paste);
             }
             // Ctrl+rotella: stessa logica di ZoomIn/ZoomOut (globale o
             // per pannello in split), non le metriche standalone.
@@ -10527,15 +10599,21 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::ClipboardRemove(index) => {
             state.popup_menu = None;
             state.set_editor_keyboard(true);
+            clip_history::ensure_loaded(state);
             if index < state.clipboard_history.len() {
                 let _ = state.clipboard_history.remove(index);
+                state.clip.selected = None;
+                state.clip.dirty = true;
                 state.status = "Voce rimossa dalla cronologia appunti".to_string();
             }
         }
         Msg::ClipboardClearHistory => {
             state.popup_menu = None;
             state.set_editor_keyboard(true);
+            clip_history::ensure_loaded(state);
             state.clipboard_history.clear();
+            state.clip.selected = None;
+            state.clip.dirty = true;
             state.status = "Cronologia appunti svuotata".to_string();
         }
         Msg::OutlineFilter(filter) => {
@@ -10632,6 +10710,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Include(edit) => return include_list::update(state, edit),
         Msg::Forwarded(paths) => return single_instance::open(state, paths),
         Msg::JsonXml(edit) => return json_xml::update(state, edit),
+        Msg::Hex(edit) => return hex_view::update(state, edit),
+        Msg::Clip(edit) => return clip_history::update(state, edit),
+        // Ciò che è stato copiato in altre applicazioni mentre si era via.
+        Msg::WindowFocused => return iced::clipboard::read().map(Msg::ClipboardSeed),
         Msg::History(edit) => return local_history::update(state, edit),
         Msg::GitRefresh => {
             let dir = git_panel::search_dir(state);
@@ -10660,6 +10742,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::BuildPanel(edit) => return build_panel::update(state, edit),
         Msg::PdfTab(tab, edit) => return pdf_tab::update(state, tab, edit),
+        Msg::InlineMathCheck(generation) => return inline_math::check(state, generation),
+        Msg::InlineMathRendered(formula, result) => inline_math::rendered(state, formula, result),
+        Msg::InlineMathHide(generation) => inline_math::hide(state, generation),
         Msg::BuildMoreMenu => {
             show_popup(
                 state,
@@ -11757,11 +11842,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             None => return iced::clipboard::read().map(Msg::Paste),
         },
-        Msg::ClipboardUse(index) => {
-            if let Some(text) = state.clipboard_history.get(index).cloned() {
-                state.paste_clipboard(&text);
-            }
-        }
         Msg::ClipboardSeed(text) => {
             if let Some(text) = text.filter(|text| !text.is_empty()) {
                 state.remember_clipboard(&text);
@@ -15429,6 +15509,15 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
 
     let mut root = stack![base];
+    if state.inline_math.is_some()
+        && !state.dialog_open()
+        && !state.completion_open
+        && state.open_top.is_none()
+        && state.context_menu.is_none()
+        && let Some(overlay) = inline_math::overlay(state)
+    {
+        root = root.push(overlay);
+    }
     if state.latex_hover.is_some()
         && !state.dialog_open()
         && state.open_top.is_none()
@@ -15645,6 +15734,18 @@ fn open_dock(state: &mut State, dock: usize) -> Task<Msg> {
             state.refresh_outline();
         }
         6 => return update(state, Msg::GitRefresh),
+        8 => {
+            // 16 byte con la resa ASCII: la colonna si allarga se stretta,
+            // senza superare metà finestra.
+            let wanted = hex_view::DOCK_WIDTH.min((state.window_size.0 * 0.5) as u16);
+            let width = if state.panels.dock_on_right(8) {
+                &mut state.panels.docks_right_width
+            } else {
+                &mut state.panels.left_width
+            };
+            *width = (*width).max(wanted);
+            hex_view::load_current(state);
+        }
         _ => {}
     }
     Task::none()
@@ -15699,6 +15800,7 @@ fn dock_column(state: &State, right: bool, width: Length) -> Element<'_, Msg> {
             4 => project::view(state),
             5 => include_list::view(state),
             7 => json_xml::view(state),
+            8 => hex_view::view(state),
             6 => git_panel::view(state),
             _ => file_browser::view(state),
         };
@@ -17098,47 +17200,6 @@ fn spreadsheet_view(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
-fn clipboard_view(state: &State) -> Element<'_, Msg> {
-    let empty = state.clipboard_history.is_empty();
-    let mut list = column![].spacing(0);
-    for (index, entry) in state.clipboard_history.iter().enumerate() {
-        let preview: String = entry.chars().take(120).collect();
-        list = list.push(
-            mouse_area(
-                container(
-                    text(preview.replace('\n', " ⏎ "))
-                        .size(11)
-                        .font(Font::MONOSPACE)
-                        .width(Length::Fill),
-                )
-                .padding(Padding::from([3.0, 8.0]))
-                .width(Length::Fill),
-            )
-            .on_press(Msg::ClipboardUse(index))
-            .on_right_press(Msg::PopupOpen(vec![
-                PopupItem::Item("Incolla".to_string(), Msg::ClipboardUse(index)),
-                PopupItem::Sep,
-                PopupItem::Item(
-                    "Copia negli appunti".to_string(),
-                    Msg::CopyText(entry.clone()),
-                ),
-                PopupItem::Item(
-                    "Rimuovi dalla cronologia".to_string(),
-                    Msg::ClipboardRemove(index),
-                ),
-                PopupItem::Item("Pulisci cronologia".to_string(), Msg::ClipboardClearHistory),
-            ])),
-        );
-    }
-    if empty {
-        list = list.push(
-            container(text("La cronologia si riempie con Copia/Taglia").size(11))
-                .padding(Padding::from([6.0, 8.0])),
-        );
-    }
-    scrollable(list).height(Length::Fill).into()
-}
-
 fn bottom_panel(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let header = row![
@@ -17150,7 +17211,7 @@ fn bottom_panel(state: &State) -> Element<'_, Msg> {
     ]
     .spacing(1);
     let body: Element<'_, Msg> = match state.panels.bottom_tab {
-        3 => clipboard_view(state),
+        3 => clip_history::view(state),
         4 => spreadsheet_view(state),
         _ => build_panel::view(state),
     };
@@ -20670,6 +20731,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
         }
         Action::ClipboardHistory => {
+            clip_history::ensure_loaded(state);
             state.panels.bottom_open = true;
             state.panels.bottom_tab = 3;
             // Semina anche da ciò che è stato copiato fuori dall'app

@@ -107,6 +107,50 @@ fn random_bytes(length: usize) -> Vec<u8> {
     buf
 }
 
+/// A fresh random 256-bit key, base64-encoded, for [`seal`]/[`open`].
+pub fn random_key() -> String {
+    BASE64.encode(random_bytes(32))
+}
+
+/// Encrypt with a stored random key (no KDF: for local files whose key
+/// lives in the 0600 secrets file). `OXK1:` + base64(nonce || ciphertext),
+/// ChaCha20-Poly1305.
+pub fn seal(key: &str, plaintext: &str) -> Result<String, CryptoError> {
+    let key = BASE64
+        .decode(key.trim())
+        .map_err(|_| CryptoError::InvalidEncoding)?;
+    let nonce = random_bytes(NONCE_LEN);
+    let ciphertext = aead_encrypt(Algorithm::ChaCha20, &key, &nonce, plaintext.as_bytes())?;
+    let mut blob = nonce;
+    blob.extend_from_slice(&ciphertext);
+    Ok(format!("OXK1:{}", BASE64.encode(blob)))
+}
+
+/// Inverse of [`seal`].
+pub fn open(key: &str, envelope: &str) -> Result<String, CryptoError> {
+    let key = BASE64
+        .decode(key.trim())
+        .map_err(|_| CryptoError::InvalidEncoding)?;
+    let encoded = envelope
+        .trim()
+        .strip_prefix("OXK1:")
+        .ok_or(CryptoError::NotAnEnvelope)?;
+    let blob = BASE64
+        .decode(encoded)
+        .map_err(|_| CryptoError::InvalidEncoding)?;
+    if blob.len() < NONCE_LEN + TAG_LEN {
+        return Err(CryptoError::InvalidEnvelope);
+    }
+    let (nonce, ciphertext) = blob.split_at(NONCE_LEN);
+    utf8(aead_decrypt(
+        Algorithm::ChaCha20,
+        &key,
+        nonce,
+        ciphertext,
+        Algorithm::ChaCha20.aad(),
+    )?)
+}
+
 /// `NPQ1:<algorithm>:` + base64(salt || nonce || ciphertext).
 pub fn encode_envelope(
     algorithm: Algorithm,
@@ -471,5 +515,20 @@ mod tests {
             hex,
             "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
         );
+    }
+
+    #[test]
+    fn seal_round_trips_with_a_random_key_and_rejects_others() {
+        let key = random_key();
+        let sealed = seal(&key, "appunti «riservati»").unwrap();
+        assert!(sealed.starts_with("OXK1:"));
+        assert!(!sealed.contains("riservati"));
+        assert_eq!(open(&key, &sealed).unwrap(), "appunti «riservati»");
+        assert_ne!(seal(&key, "x").unwrap(), seal(&key, "x").unwrap());
+        assert_eq!(
+            open(&random_key(), &sealed),
+            Err(CryptoError::AuthenticationFailed)
+        );
+        assert_eq!(open(&key, "nulla"), Err(CryptoError::NotAnEnvelope));
     }
 }

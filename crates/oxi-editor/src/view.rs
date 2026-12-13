@@ -710,6 +710,9 @@ struct State {
     last_click: Option<(Instant, Point)>,
     /// Ultima cella sorvolata: evita un messaggio per ogni pixel.
     hover_cell: Option<(u64, u64)>,
+    /// Clic dentro la selezione: punto di partenza di un possibile
+    /// trascinamento del testo, e se il mouse si è già mosso.
+    text_drag: Option<(Point, bool)>,
 }
 
 impl Default for State {
@@ -725,6 +728,7 @@ impl Default for State {
             window_focused: true,
             last_click: None,
             hover_cell: None,
+            text_drag: None,
         }
     }
 }
@@ -1145,6 +1149,14 @@ impl canvas::Program<Message> for Program<'_> {
                 let now = Instant::now();
                 let double_click = is_double_click(state.last_click, now, position);
                 state.last_click = Some((now, position));
+                // Clic dentro la selezione: forse un trascinamento del
+                // testo; si decide al rilascio (fermo = cursore nel punto).
+                if !double_click && !state.modifiers.shift() && editor.is_in_selection(line, column)
+                {
+                    state.dragging = false;
+                    state.text_drag = Some((position, false));
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
                 if double_click {
                     return Some(
                         canvas::Action::publish(Message::SelectWord { line, column }).and_capture(),
@@ -1159,6 +1171,12 @@ impl canvas::Program<Message> for Program<'_> {
                     .and_capture(),
                 )
             }
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) => {
+                let position = cursor.position_in(bounds)?;
+                state.focused = true;
+                let (line, column) = editor.cell_at(position.x, position.y);
+                Some(canvas::Action::publish(Message::MiddleClick { line, column }).and_capture())
+            }
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
                 let position = cursor.position_in(bounds)?;
                 Some(
@@ -1170,9 +1188,38 @@ impl canvas::Program<Message> for Program<'_> {
                 )
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                let was_dragging = state.dragging;
                 state.dragging = false;
                 state.scroll_drag = None;
-                None
+                if let Some((start, moved)) = state.text_drag.take() {
+                    let point = cursor.position_in(bounds).unwrap_or(start);
+                    let (line, column) = editor.cell_at(point.x, point.y);
+                    return Some(canvas::Action::publish(if moved {
+                        Message::DropText {
+                            line,
+                            column,
+                            copy: state.modifiers.control(),
+                        }
+                    } else {
+                        Message::Click {
+                            line,
+                            column,
+                            extend: false,
+                        }
+                    }));
+                }
+                was_dragging.then(|| canvas::Action::publish(Message::MouseUp))
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { position })
+                if state.text_drag.is_some() =>
+            {
+                if let Some((start, moved)) = state.text_drag.as_mut() {
+                    let local = Point::new(position.x - bounds.x, position.y - bounds.y);
+                    if !*moved && local.distance(*start) > 4.0 {
+                        *moved = true;
+                    }
+                }
+                Some(canvas::Action::request_redraw())
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { position })
                 if state.scroll_drag.is_some() =>
@@ -1735,7 +1782,9 @@ impl canvas::Program<Message> for Program<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if cursor.is_over(bounds) {
+        if _state.text_drag.is_some_and(|(_, moved)| moved) {
+            mouse::Interaction::Grabbing
+        } else if cursor.is_over(bounds) {
             mouse::Interaction::Text
         } else {
             mouse::Interaction::default()

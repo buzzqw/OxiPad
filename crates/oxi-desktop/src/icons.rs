@@ -648,6 +648,7 @@ pub(crate) fn for_action(action: &Action) -> Option<&'static str> {
         A::LeftPanel(1) => "list-tree",
         A::LeftPanel(2) => "puzzle",
         A::LeftPanel(5) => "list-checks",
+        A::LeftPanel(8) => "file-code",
         A::CharacterPanel => "type",
         A::Preview => "eye",
         A::ZoomIn => "zoom-in",

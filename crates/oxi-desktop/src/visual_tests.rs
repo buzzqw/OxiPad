@@ -342,10 +342,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "P-05: upstream è una voce che apre il dock",
     ),
     (
-        "plugin › visualizzatore hex",
-        "P-09: upstream è una voce che apre il dock",
-    ),
-    (
         "plugin › rest client",
         "P-12: upstream è una voce che apre il dock",
     ),

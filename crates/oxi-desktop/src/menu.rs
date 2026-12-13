@@ -1017,7 +1017,7 @@ pub struct Context {
     pub global_refs: bool,
     pub dark: bool,
     /// Dock aperti (un bit per voce di [`LEFT_TABS`]).
-    pub docks: u8,
+    pub docks: u16,
     pub bottom_open: bool,
     pub bottom_tab: usize,
     pub right_open: bool,
@@ -1957,7 +1957,7 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
     b.build()
 }
 
-pub(crate) const LEFT_TABS: [&str; 8] = [
+pub(crate) const LEFT_TABS: [&str; 9] = [
     "File",
     "Struttura",
     "Plugin",
@@ -1966,6 +1966,7 @@ pub(crate) const LEFT_TABS: [&str; 8] = [
     "Include",
     "Git",
     "Struttura JSON/XML",
+    "Visualizzatore Hex",
 ];
 /// Scheda inferiore: `(indice, nome)`. L'indice 2 resta libero (era Anteprima,
 /// ora nel pannello a destra) per non rinumerare le schede salvate.
@@ -3427,6 +3428,21 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
                 items.push(action_item("Impostazioni...", Action::LtSettings));
             }
             "Foglio di calcolo" => items.push(action_item("Apri foglio…", Action::SpreadsheetOpen)),
+            // Upstream: una voce sola che mostra/nasconde il dock.
+            "Visualizzatore Hex" => {
+                entries.push((
+                    plugin.name.clone(),
+                    Entry::Item {
+                        label: plugin.name.clone(),
+                        action: Action::LeftPanel(8),
+                        shortcut: "Ctrl+Alt+H".into(),
+                        check: Some(ctx.docks & (1 << 8) != 0),
+                        enabled: true,
+                        radio: false,
+                    },
+                ));
+                continue;
+            }
             _ => {}
         }
         let upstream_items = items.len();

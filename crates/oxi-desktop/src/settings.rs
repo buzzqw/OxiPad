@@ -1782,6 +1782,13 @@ impl AppSettings {
         changed
     }
 
+    /// Anteprima della formula al cursore (`editor/inline_math_preview`).
+    pub fn inline_math_preview(&self) -> bool {
+        self.file
+            .get_bool("editor/inline_math_preview")
+            .unwrap_or(true)
+    }
+
     /// «Evidenziazione automatica parola» (`editor/smart_highlight_enabled`).
     pub fn smart_highlight(&self) -> bool {
         self.file
