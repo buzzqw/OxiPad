@@ -5204,6 +5204,207 @@ fn completion_suggestions_on_a_large_document() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+#[test]
+#[ignore]
+fn probe_completion_cost_on_obss() {
+    isolate_network();
+    let env = Env::new("compl-sonda");
+    let (mut state, _rt) = fresh(&env, 993, Doc::Tex);
+    let body = fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/OBSSv2.tex"),
+    )
+    .unwrap();
+    set_text(&mut state, &body);
+    let at = body.len() / 2;
+    let at = body[at..].find('\n').map_or(at, |n| at + n + 1);
+    for typed in [
+        "\\te",
+        "\\tbf",
+        "\\em",
+        "\\it",
+        "\\hy",
+        "\\hyperlink{Adep",
+        "\\hyperlink{indiv",
+        "\\in",
+        "\\index{Mov",
+        "\\no",
+        "\\sm",
+        "\\me",
+        "\\re",
+        "\\la",
+        "\\label{",
+        "\\mo",
+        "\\inc",
+        "\\og",
+        "\\mostro{Dra",
+        "\\st",
+        "\\stepcounter{",
+        "\\textbf{Li",
+        "\\textbf{",
+        "\\emph{Co",
+        "\\su",
+        "\\subs",
+        "\\pageref{Aiu",
+        "\\begin{",
+        "\\begin{de",
+        "\\begin{mi",
+        "\\end{",
+        "\\textcolor{O",
+        "\\sec",
+        "Incan",
+        "$\\al",
+        "$x \\pm",
+        "\\usepackage{ge",
+    ] {
+        let mut text = body.clone();
+        text.insert_str(at, typed);
+        set_text(&mut state, &text);
+        select(&mut state, at + typed.len(), at + typed.len());
+        state.refresh_local_completion(true);
+        let start = Instant::now();
+        for _ in 0..20 {
+            state.refresh_local_completion(true);
+        }
+        let each = start.elapsed() / 20;
+        let labels: Vec<String> = state
+            .completion_items
+            .iter()
+            .take(6)
+            .map(|c| {
+                if c.detail.is_empty() {
+                    c.label.clone()
+                } else {
+                    format!(
+                        "{} ({})",
+                        c.label,
+                        c.detail.chars().take(14).collect::<String>()
+                    )
+                }
+            })
+            .collect();
+        eprintln!(
+            "{typed:<16} {each:>10.2?}  {} voci  {labels:?}",
+            state.completion_items.len()
+        );
+    }
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Sequenze reali di OBSSv2: dopo ciò che precede il cursore, la prima
+/// proposta deve essere quella che il documento usa in quel punto.
+#[test]
+fn completion_follows_obss_sequences_and_prefers_standard_commands() {
+    isolate_network();
+    let env = Env::new("compl-sequenze");
+    let (mut state, _rt) = fresh(&env, 994, Doc::Tex);
+    let body = fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/OBSSv2.tex"),
+    )
+    .unwrap();
+    // Dopo un capoverso a metà documento.
+    let at = body.len() / 2;
+    let at = body[at..].find("\n\n").map_or(at, |n| at + n + 2);
+    let cases: &[(&str, &str)] = &[
+        ("\\incantesimo{Prova}\n\\no", "\\noindent"),
+        ("\\incantesimo{Prova}\n\\noindent\\begin{", "tabularx"),
+        (
+            "\\incantesimo{Prova}\n\\noindent\\begin{tabularx}{\\linewidth}{p{1.9cm}X}\n\t\\rowcolor{gray!20}\\textbf{",
+            "Lista",
+        ),
+        (
+            "\\incantesimo{Prova}\n\\noindent\\begin{tabularx}{\\linewidth}{p{1.9cm}X}\n\t\\rowcolor{gray!20}\\textbf{Lista}: & Terra \\\\\n\t\\textbf{",
+            "Livello",
+        ),
+        (
+            "\\textbf{Livello}: & 6 \\\\\n\t\\rowcolor{gray!20}\\textbf{",
+            "Lancio",
+        ),
+        ("\\textbf{Livello}: & 6 \\\\\n\t\\ro", "\\rowcolor{}"),
+        (
+            "\\textbf{Durata}: & Permanente \\\\\n\\end{tabularx}\\sm",
+            "\\smallskip",
+        ),
+        ("\\begin{description}[noitemsep]\n\\it", "\\item"),
+        (
+            "\\item[\\textbf{Taglia/Tipo}] Enorme drago\n\\item[\\textbf{",
+            "Caratt.",
+        ),
+        // Comandi LaTeX standard: prima delle macro del documento.
+        ("Testo.\n\n\\sec", "\\section{}"),
+        ("Testo.\n\n\\subsec", "\\subsection{}"),
+        ("Testo.\n\n\\beg", "tabularx"),
+        ("Testo.\n\n\\inclu", "\\includegraphics{}"),
+        ("Testo \\te", "\\textbf{}"),
+        ("Testo \\em", "\\emph{}"),
+        ("Testo \\fo", "\\footnote{}"),
+        (
+            "\\begin{figure}\n\\centering\n\\includegraphics{x}\n\\ca",
+            "\\caption{}",
+        ),
+        ("Testo.\n\n\\ta", "\\tableofcontents"),
+        ("Testo.\n\n\\cle", "\\clearpage"),
+        ("Testo \\ur", "\\url{}"),
+        ("\\caption{Mappa}\n\\la", "\\label{}"),
+        ("$\\fr", "\\frac{}{}"),
+        ("Vedi pagina \\pa", "\\pageref{}"),
+        ("Testo.\n\n\\ne", "\\newpage"),
+    ];
+    let mut failures = Vec::new();
+    for (typed, expected) in cases {
+        let mut text = body.clone();
+        text.insert_str(at, typed);
+        set_text(&mut state, &text);
+        select(&mut state, at + typed.len(), at + typed.len());
+        // Indice in sottofondo: attende la versione aggiornata.
+        state.refresh_local_completion(true);
+        std::thread::sleep(Duration::from_millis(50));
+        let mut took = Duration::MAX;
+        for _ in 0..5 {
+            let start = Instant::now();
+            state.refresh_local_completion(true);
+            took = took.min(start.elapsed());
+        }
+        let labels: Vec<String> = state
+            .completion_items
+            .iter()
+            .take(4)
+            .map(|c| c.label.clone())
+            .collect();
+        let tail: String = typed
+            .chars()
+            .rev()
+            .take(28)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        eprintln!("{:>32} {took:>9.2?} {labels:?}", tail.replace('\n', "⏎"));
+        if labels.first().map(String::as_str) != Some(*expected) {
+            failures.push(format!("{tail}: atteso {expected}, primo {labels:?}"));
+        }
+    }
+    // `\\beg` + ambiente: il token parziale diventa `\\begin{…}` intero.
+    let mut text = body.clone();
+    text.insert_str(at, "\\beg");
+    set_text(&mut state, &text);
+    select(&mut state, at + 4, at + 4);
+    state.refresh_local_completion(true);
+    let index = state
+        .completion_items
+        .iter()
+        .position(|c| c.label == "itemize")
+        .expect("itemize proposto");
+    state.accept_completion(index);
+    let after = state.active_editor().unwrap().text().to_string();
+    assert!(
+        after[at..].starts_with("\\begin{itemize}\n\n\\end{itemize}"),
+        "{:?}",
+        &after[at..at + 40]
+    );
+    let _ = fs::remove_dir_all(&env.root);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// Anteprima Markdown a parti: ogni ▶ avanza di una parte, ◀ torna
 /// indietro, e la parte resta scelta finché non si scrive. Prima solo il
 /// primo ▶ funzionava (verificato a vista su OBSSv2.md).

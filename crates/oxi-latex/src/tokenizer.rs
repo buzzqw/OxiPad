@@ -22,6 +22,14 @@ const SECTION_COMMANDS: &[&str] = &[
 ];
 const PACKAGE_COMMANDS: &[&str] = &["usepackage", "RequirePackage", "documentclass"];
 const COMMAND_DEFINITION_COMMANDS: &[&str] = &["newcommand", "renewcommand", "providecommand"];
+/// xparse / LaTeX 2020+ document commands: `\NewDocumentCommand{\x}{spec}{body}`.
+const DOCUMENT_COMMAND_DEFINITIONS: &[&str] = &[
+    "NewDocumentCommand",
+    "RenewDocumentCommand",
+    "ProvideDocumentCommand",
+    "DeclareDocumentCommand",
+    "NewExpandableDocumentCommand",
+];
 const OPERATOR_DEFINITION_COMMANDS: &[&str] = &["DeclareMathOperator", "def", "let"];
 const ENVIRONMENT_DEFINITION_COMMANDS: &[&str] = &["newenvironment", "renewenvironment"];
 const BIBLIOGRAPHY_COMMANDS: &[&str] = &["bibliography", "addbibresource"];
@@ -48,6 +56,8 @@ pub struct CustomCommandSpan {
     pub offset: usize,
     pub arguments: Option<usize>,
     pub has_default: bool,
+    /// Byte span of the replacement text (`{...}` content), when found.
+    pub body: Option<(usize, usize)>,
 }
 
 /// A custom environment definition.
@@ -200,11 +210,63 @@ fn custom_command(
             }
         }
     }
+    // Replacement text: skip a default `[...]` (or `\def` parameter
+    // text) up to the first brace group.
+    let mut body_at = skip_space(text, cursor);
+    if has_default && let Some((_, end)) = read_bracket_bytes(text, body_at) {
+        body_at = skip_space(text, end + 1);
+    }
+    let body = text[body_at..]
+        .find(['{', '\n'])
+        .filter(|offset| *offset < 64)
+        .map(|offset| body_at + offset)
+        .filter(|at| text.as_bytes()[*at] == b'{')
+        .and_then(|at| group_span_bytes(text, at, b'{'));
     Some(CustomCommandSpan {
         name: command,
         offset: command_start,
         arguments,
         has_default,
+        body,
+    })
+}
+
+/// `\NewDocumentCommand{\x}{spec}{body}`: arguments from the xparse spec
+/// (`m` mandatory, `o`/`O{..}` optional, `s` star, …).
+fn document_command(
+    text: &str,
+    command_start: usize,
+    command_end: usize,
+) -> Option<CustomCommandSpan> {
+    let (command, cursor) = read_command_name(text, command_end)?;
+    let spec_at = skip_space(text, cursor);
+    if text.as_bytes().get(spec_at) != Some(&b'{') {
+        return None;
+    }
+    let (spec_start, spec_end) = group_span_bytes(text, spec_at, b'{')?;
+    let spec = &text[spec_start..spec_end];
+    let mut mandatory = 0usize;
+    let mut optional = 0usize;
+    let mut depth = 0usize;
+    for ch in spec.chars() {
+        match ch {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            'm' | 'r' | 'R' | 'v' | 'b' if depth == 0 => mandatory += 1,
+            'o' | 'O' | 'd' | 'D' if depth == 0 => optional += 1,
+            _ => {}
+        }
+    }
+    let body_at = skip_space(text, spec_end + 1);
+    let body = (text.as_bytes().get(body_at) == Some(&b'{'))
+        .then(|| group_span_bytes(text, body_at, b'{'))
+        .flatten();
+    Some(CustomCommandSpan {
+        name: command,
+        offset: command_start,
+        arguments: (mandatory + optional > 0).then_some(mandatory + usize::from(optional > 0)),
+        has_default: optional > 0,
+        body,
     })
 }
 
@@ -266,6 +328,10 @@ pub fn scan_document(code: &str) -> DocumentSpans {
             || OPERATOR_DEFINITION_COMMANDS.contains(&name)
         {
             if let Some(definition) = custom_command(code, backslash, after) {
+                spans.custom_commands.push(definition);
+            }
+        } else if DOCUMENT_COMMAND_DEFINITIONS.contains(&name) {
+            if let Some(definition) = document_command(code, backslash, after) {
                 spans.custom_commands.push(definition);
             }
         } else if ENVIRONMENT_DEFINITION_COMMANDS.contains(&name) {

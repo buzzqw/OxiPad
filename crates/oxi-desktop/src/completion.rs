@@ -37,10 +37,10 @@ pub struct Candidate {
 
 impl Candidate {
     fn new(label: String, insert: String, detail: String, kind: &'static str) -> Self {
-        let caret_at = if insert.starts_with('\\') {
-            caret_inside_pairs(&insert)
+        let (caret_at, tabstops) = if insert.starts_with('\\') {
+            (caret_inside_pairs(&insert), argument_stops(&insert))
         } else {
-            None
+            (None, Vec::new())
         };
         Self {
             label,
@@ -48,7 +48,7 @@ impl Candidate {
             detail,
             caret_at,
             select_len: 0,
-            tabstops: Vec::new(),
+            tabstops,
             kind,
         }
     }
@@ -120,8 +120,14 @@ fn word_tokens(text: &str) -> impl Iterator<Item = &str> {
             }
             let mut end = start + first.len_utf8();
             let mut count = 1usize;
+            // Il nome di un comando TeX è fatto di sole lettere (e `@`):
+            // `\\pm2` è `\\pm` seguito da 2, non un comando `\\pm2`.
+            let command = first == '\\';
             while let Some(&(index, ch)) = chars.peek() {
                 if ch == '\\' || !word_char(ch) {
+                    break;
+                }
+                if command && !(ch.is_alphabetic() || ch == '@') {
                     break;
                 }
                 end = index + ch.len_utf8();
@@ -135,6 +141,19 @@ fn word_tokens(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// Vero se nel testo resta una `{` non chiusa.
+fn has_open_brace(text: &str) -> bool {
+    let mut depth = 0i32;
+    for ch in text.chars() {
+        match ch {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    depth > 0
+}
+
 /// Rileva il contesto di completamento dalla riga prima del cursore
 /// (equivalente di `_show_context_completion` + `_completion_prefix`
 /// upstream). `rest_of_line` serve solo per `\usepackage[opts]{pkg}`.
@@ -142,10 +161,12 @@ fn word_tokens(text: &str) -> impl Iterator<Item = &str> {
 pub fn detect_context(line_before_caret: &str) -> Option<DetectedContext> {
     let line = line_before_caret;
     // 1) Opzioni in una `[` ancora aperta dopo `\comando` o `\begin{env}`.
+    // Un comando con graffa aperta dentro la `[` (`\\item[\\textbf{`) è
+    // un argomento, non un'opzione: lo gestisce il punto 4.
     if let Some(start) = rfind(line, "[")
         && line
             .get(start + 1..)
-            .is_some_and(|rest| !rest.contains(']'))
+            .is_some_and(|rest| !rest.contains(']') && !has_open_brace(rest))
     {
         let before = &line[..start];
         let command = command_before_bracket(before);
@@ -230,10 +251,12 @@ pub fn detect_context(line_before_caret: &str) -> Option<DetectedContext> {
     if let Some(name) = word.strip_prefix('\\') {
         let is_end = "end".starts_with(name) && !name.is_empty();
         if name.len() >= 2 && ("begin".starts_with(name) || "end".starts_with(name)) {
+            // Si sostituisce il token parziale (`\\beg`): l'accettazione
+            // inserisce `\\begin{env}` intero.
             return Some(DetectedContext {
                 detected: Detected::Environment { is_end },
                 prefix: String::new(),
-                replace_start_in_line: line.len(),
+                replace_start_in_line: start,
             });
         }
     }
@@ -312,6 +335,25 @@ pub fn caret_inside_pairs(insert: &str) -> Option<usize> {
         }
     }
     best.map(|(_, at)| at)
+}
+
+/// Tabstop per un comando con più argomenti: dentro ogni coppia vuota
+/// `{}`/`[]`, in ordine, più la fine dell'inserimento, così Tab passa
+/// all'argomento successivo e infine esce dal comando. Con un solo
+/// argomento nessun tabstop (Tab resta il tasto normale).
+fn argument_stops(insert: &str) -> Vec<(usize, usize)> {
+    let stops: Vec<(usize, usize)> = insert
+        .match_indices("{}")
+        .chain(insert.match_indices("[]"))
+        .map(|(at, _)| (at + 1, 0))
+        .collect();
+    if stops.len() < 2 {
+        return Vec::new();
+    }
+    let mut stops = stops;
+    stops.sort_unstable();
+    stops.push((insert.len(), 0));
+    stops
 }
 
 /// Estrae le parole del documento (`[\w\\]{2,}` upstream, deduplicate
@@ -746,6 +788,38 @@ pub struct Inputs<'a> {
     pub env_usage: &'a std::collections::HashMap<String, i64>,
     /// Variabili snippet (`FILENAME`, `TM_FILENAME`, `DATE`, …) dal glue.
     pub snippet_vars: &'a std::collections::HashMap<&'a str, String>,
+    /// Contesto LaTeX al cursore (formula, tipo di riferimento atteso…).
+    pub latex: &'a LatexContext,
+}
+
+/// Contesto LaTeX al cursore calcolato dal glue (vedi
+/// `docs/completion.md`). Il default non cambia nulla nell'ordinamento.
+#[derive(Debug, Clone, Default)]
+pub struct LatexContext {
+    /// Il cursore è in una formula.
+    pub in_math: bool,
+    /// Tipo di etichetta atteso da `\ref{` (`fig`, `tab`, `eq`, …).
+    pub ref_kind: Option<&'static str>,
+    /// Proposte per `\label{` (`sec:titolo`, `fig:didascalia`).
+    pub label_proposals: Vec<String>,
+    /// Riga del cursore e righe delle etichette del file corrente, per
+    /// proporre prima le etichette vicine.
+    pub caret_line: usize,
+    pub label_lines: HashMap<String, usize>,
+    /// Argomenti già usati con il comando corrente, dal più frequente
+    /// (`\\textbf{` → `Livello` ×365), e quali seguono quali.
+    pub arguments: Arc<crate::completion_match::ArgumentModel>,
+    /// Passi prima del comando corrente: l'ultimo argomento dello stesso
+    /// comando (`arg:Livello`) e il comando subito prima
+    /// (`cmd:\\incantesimo`).
+    pub argument_steps: (Option<String>, Option<String>),
+    /// Comando completo più vicino prima del cursore (`\\item`,
+    /// `\\begin{description}`): il successivo più probabile sale.
+    pub previous_command: Option<String>,
+    /// Il cursore è prima di `\\begin{document}` (o non ce n'è).
+    pub in_preamble: bool,
+    /// Per `\\end{`: l'ambiente aperto più interno, sempre primo.
+    pub innermost_environment: Option<String>,
 }
 
 /// Segnali di scoring aggiuntivi, retro-compatibili: [`candidates`]
@@ -933,8 +1007,17 @@ const DOCUMENT_CLASSES: &[&str] = &[
     "extreport",
 ];
 
+/// Il candidato corrisponde al prefisso: per prefisso, per inizio di
+/// segmento (`cap` → `sec:capitolo`), o per sottosequenza per comandi ed
+/// etichette composte (`\\tbf` → `\\textbf`). Le parole semplici del
+/// testo restano a prefisso e segmento: la sottosequenza lì è rumore.
 fn starts_with_ci(label: &str, prefix_key: &str) -> bool {
-    label.to_lowercase().starts_with(prefix_key)
+    match_candidate(label, prefix_key).is_some()
+}
+
+fn match_candidate(label: &str, prefix_key: &str) -> Option<crate::completion_match::Match> {
+    let fuzzy = prefix_key.starts_with('\\') || label.contains([':', '-', '_', '.', '/']);
+    crate::completion_match::match_label(prefix_key, label, fuzzy)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1110,11 +1193,17 @@ pub fn candidates_with_scoring(
         }
     }
 
+    // La voce «identica» lo è solo con le stesse maiuscole: `\\Re` non è
+    // `\\re` già scritto, va ordinata come le altre.
+    if let Some(other_case) = exact.take_if(|candidate| candidate.label != *prefix) {
+        out.push(other_case);
+    }
     // Ranking PRIMA dei cap (upstream `_sort_by_usage`, esteso con
     // docfreq/`?N`): prima il limite scattava in `push_candidate`
     // e a prefisso vuoto, tagliando fuori i candidati più usati
     // provenienti dalle sorgenti tardive (CWL dopo API/pacchetti).
-    rank_candidates(&mut out, &detected.detected, inputs, scoring);
+    rank_candidates(&mut out, &detected.detected, inputs, scoring, &prefix_key);
+    merge_command_variants(&mut out);
     out.truncate(if prefix.is_empty() {
         20
     } else {
@@ -1128,9 +1217,60 @@ pub fn candidates_with_scoring(
         && prefix.starts_with('\\')
         && !out.is_empty()
     {
-        out.insert(0, exact_cand);
+        // `\\sec` (secante) fuori formula: chi scrive `\\sec` vuole
+        // `\\section`, la voce identica va in coda.
+        if crate::completion_match::is_math_command(&exact_cand.label) && !inputs.latex.in_math {
+            out.push(exact_cand);
+        } else {
+            out.insert(0, exact_cand);
+        }
     }
     out
+}
+
+/// Una voce per comando: `\\textbf` e `\\textbf{}` diventano una sola,
+/// nella posizione migliore e con la forma che inserisce gli argomenti.
+fn merge_command_variants(out: &mut Vec<Candidate>) {
+    let mut first: HashMap<String, usize> = HashMap::new();
+    let mut keep: Vec<Candidate> = Vec::with_capacity(out.len());
+    for cand in out.drain(..) {
+        if !cand.label.starts_with('\\') || cand.kind == "snippet" {
+            keep.push(cand);
+            continue;
+        }
+        let name = usage_command(&cand.label).to_lowercase();
+        match first.get(&name) {
+            Some(&at) => {
+                let kept = &mut keep[at];
+                // Forma preferita: più argomenti obbligatori, poi meno
+                // opzionali (`\\caption{}` più di `\\caption[]{}`).
+                let shape = |text: &str| {
+                    (
+                        text.matches("{}").count(),
+                        std::cmp::Reverse(text.matches("[]").count()),
+                    )
+                };
+                if kept.kind != "snippet" && shape(&cand.insert) > shape(&kept.insert) {
+                    let detail = std::mem::take(&mut kept.detail);
+                    *kept = Candidate {
+                        detail: if cand.detail.is_empty() {
+                            detail
+                        } else {
+                            cand.detail.clone()
+                        },
+                        ..cand
+                    };
+                } else if kept.detail.is_empty() {
+                    kept.detail = cand.detail;
+                }
+            }
+            None => {
+                first.insert(name, keep.len());
+                keep.push(cand);
+            }
+        }
+    }
+    *out = keep;
 }
 
 /// Riduce un'etichetta al nome comando per i conteggi uso upstream.
@@ -1219,18 +1359,23 @@ fn docfreq_lookup<'a>(
     value: &str,
     label: &str,
 ) -> u32 {
-    scoring
+    let exact = scoring
         .docfreq
         .get(value)
         .or_else(|| scoring.docfreq.get(label))
-        .copied()
-        .unwrap_or_else(|| {
-            lowered
-                .get(&value.to_lowercase())
-                .or_else(|| lowered.get(&label.to_lowercase()))
-                .copied()
-                .unwrap_or(0)
-        })
+        .copied();
+    // I comandi TeX distinguono le maiuscole: `\\foreach` non conta per
+    // `\\ForEach`.
+    if value.starts_with('\\') {
+        return exact.unwrap_or(0);
+    }
+    exact.unwrap_or_else(|| {
+        lowered
+            .get(&value.to_lowercase())
+            .or_else(|| lowered.get(&label.to_lowercase()))
+            .copied()
+            .unwrap_or(0)
+    })
 }
 
 /// Ordina stabilmente per score composito decrescente (upstream
@@ -1243,6 +1388,7 @@ fn rank_candidates(
     detected: &Detected,
     inputs: &Inputs<'_>,
     scoring: &Scoring,
+    prefix_key: &str,
 ) {
     let is_environment = matches!(detected, Detected::Environment { .. });
     let category = if is_environment {
@@ -1263,6 +1409,8 @@ fn rank_candidates(
             &computed
         };
     out.sort_by_cached_key(|cand| {
+        let (tier, match_score) = match_candidate(&cand.label, prefix_key)
+            .map_or((3, 0), |found| (found.tier, found.score));
         let (accept, value): (i64, String) = if is_environment {
             (
                 inputs
@@ -1296,8 +1444,108 @@ fn rank_candidates(
         let priority_bonus = priorities.get(&value.to_lowercase()).map_or(0, |priority| {
             i64::from(10_u32.saturating_sub((*priority).min(10))) * 5
         });
-        std::cmp::Reverse(accept * 10_000 + docfreq_term + priority_bonus)
+        let tier_score = if tier == 0 { 0 } else { i64::from(match_score) };
+        // Argomenti e ambienti si ordinano per uso con quel comando, non
+        // per frequenza della parola nel testo.
+        let docfreq_term = if matches!(cand.kind, "argument" | "environment") {
+            0
+        } else {
+            docfreq_term
+        };
+        let context = context_bonus(cand, inputs);
+        (
+            tier,
+            std::cmp::Reverse(
+                accept * 10_000 + docfreq_term + priority_bonus + context + tier_score,
+            ),
+        )
     });
+}
+
+/// Bonus di contesto (vedi `docs/completion.md`): comandi matematici in
+/// formula sopra, fuori sotto; etichette del tipo atteso e vicine al
+/// cursore prima.
+fn context_bonus(cand: &Candidate, inputs: &Inputs<'_>) -> i64 {
+    use crate::completion_match::{is_math_command, label_kind};
+    let context = inputs.latex;
+    let mut bonus = 0i64;
+    if cand.label.starts_with('\\') && is_math_command(&cand.label) {
+        // In formula prima di tutto; fuori solo uno spareggio (`\\bar`,
+        // `\\sec` hanno anche usi legittimi altrove).
+        bonus += if context.in_math { 3_000 } else { -200 };
+    }
+    // Quanto spesso, nel documento, `next` segue il passo precedente:
+    // probabilità (fino a 8000, quasi un'accettazione) più un termine
+    // logaritmico sul numero di volte.
+    let succession = |followers: Option<&HashMap<String, u32>>, next: &str| -> i64 {
+        let Some(followers) = followers else { return 0 };
+        let Some(count) = followers.get(next) else {
+            return 0;
+        };
+        let total: u32 = followers.values().sum();
+        (8_000.0 * f64::from(*count) / f64::from(total.max(1))
+            + 300.0 * (1.0 + f64::from(*count)).ln()) as i64
+    };
+    let value_count = |value: &str| {
+        context
+            .arguments
+            .values
+            .iter()
+            .find(|(known, _)| known == value)
+            .map_or(0, |(_, count)| *count)
+    };
+    let same_followers = context
+        .argument_steps
+        .0
+        .as_ref()
+        .and_then(|step| context.arguments.next.get(step));
+    let previous_followers = context
+        .argument_steps
+        .1
+        .as_ref()
+        .and_then(|step| context.arguments.next.get(step));
+    let steps =
+        |value: &str| succession(same_followers, value) + succession(previous_followers, value) / 2;
+    let command_followers = context
+        .previous_command
+        .as_ref()
+        .and_then(|previous| inputs.latex_index?.command_bigrams.get(previous));
+    if cand.kind == "environment" {
+        if context.innermost_environment.as_deref() == Some(cand.label.as_str()) {
+            bonus += 50_000;
+        }
+        bonus += ((1.0 + f64::from(value_count(&cand.label))).ln() * 300.0) as i64;
+        bonus += steps(&cand.label);
+        bonus += succession(command_followers, &format!("\\begin{{{}}}", cand.label));
+    } else if cand.kind == "argument" {
+        bonus += 2_000 + ((1.0 + f64::from(value_count(&cand.label))).ln() * 300.0) as i64;
+        bonus += steps(&cand.label);
+    } else if cand.label.starts_with('\\') {
+        bonus += succession(command_followers, usage_command(&cand.label));
+        // I comandi LaTeX standard (nucleo e pacchetti, dai dizionari e
+        // dai CWL) vengono prima delle macro del documento a parità di
+        // contesto: valgono più della frequenza nel testo (≤ ~1000).
+        if matches!(cand.kind, "api" | "cwl" | "package-command" | "snippet") {
+            bonus += 1_500;
+        }
+        let name = usage_command(&cand.label);
+        bonus += crate::completion_match::common_command_prior(name);
+        if crate::completion_match::is_preamble_command(name) {
+            bonus += if context.in_preamble { 1_500 } else { -2_500 };
+        }
+    }
+    if cand.kind == "label" {
+        if let Some(wanted) = context.ref_kind
+            && label_kind(&cand.label, &cand.detail) == Some(wanted)
+        {
+            bonus += 3_000;
+        }
+        if let Some(line) = context.label_lines.get(&cand.label) {
+            let distance = line.abs_diff(context.caret_line) as i64;
+            bonus += 1_000 * 40 / (40 + distance);
+        }
+    }
+    bonus
 }
 
 fn available_environments(inputs: &Inputs<'_>) -> Vec<String> {
@@ -1429,7 +1677,13 @@ fn brace_candidates(
                     .enumerate()
                     .filter_map(|(i, key)| {
                         let score = fuzzy_score(prefix, key);
-                        (score > 0).then_some((-score, i, key.clone()))
+                        if score > 0 {
+                            return Some((-score, i, key.clone()));
+                        }
+                        // Autore, anno o titolo (almeno 3 caratteri).
+                        let detail = index.bibtex_details.get(key)?;
+                        (prefix.chars().count() >= 3 && detail.to_lowercase().contains(&prefix_key))
+                            .then_some((0, i, key.clone()))
                     })
                     .collect();
                 scored.sort();
@@ -1446,6 +1700,44 @@ fn brace_candidates(
                         None,
                         0,
                     );
+                }
+            }
+        }
+        "label" => {
+            for proposal in &inputs.latex.label_proposals {
+                if starts_with_ci(proposal, &prefix_key) || prefix.is_empty() {
+                    push_candidate(
+                        out,
+                        seen,
+                        exact,
+                        &prefix_key,
+                        proposal.clone(),
+                        proposal.clone(),
+                        "nuova etichetta".to_string(),
+                        "label-proposal",
+                        None,
+                        0,
+                    );
+                }
+            }
+        }
+        "index" => {
+            if let Some(index) = index {
+                for key in &index.index_entries {
+                    if starts_with_ci(key, &prefix_key) {
+                        push_candidate(
+                            out,
+                            seen,
+                            exact,
+                            &prefix_key,
+                            key.clone(),
+                            key.clone(),
+                            String::new(),
+                            "index-entry",
+                            None,
+                            0,
+                        );
+                    }
                 }
             }
         }
@@ -1561,9 +1853,33 @@ fn brace_candidates(
             }
         }
         _ => {
-            // Argomento generico: nessun contesto dedicato upstream; i
-            // candidati parola possono comunque aiutare nel testo.
-            word_candidates(prefix, inputs, scoring, out, seen, exact);
+            // Argomento generico: prima gli argomenti già usati con lo
+            // stesso comando (dal più frequente), poi le parole.
+            for (value, count) in &inputs.latex.arguments.values {
+                // L'argomento che si sta scrivendo conta già una volta.
+                if *count <= 1 && value == prefix {
+                    continue;
+                }
+                if starts_with_ci(value, &prefix_key) {
+                    push_candidate(
+                        out,
+                        seen,
+                        exact,
+                        &prefix_key,
+                        value.clone(),
+                        value.clone(),
+                        format!("{count}×"),
+                        "argument",
+                        None,
+                        0,
+                    );
+                }
+            }
+            // Ad argomento vuoto le parole del testo sono solo rumore (e
+            // migliaia): bastano gli argomenti già usati.
+            if !prefix.is_empty() || inputs.latex.arguments.values.is_empty() {
+                word_candidates(prefix, inputs, scoring, out, seen, exact);
+            }
         }
     }
 }
@@ -1712,17 +2028,43 @@ fn word_candidates(
         }
     }
     // Parole del documento, poi di tutti i tab (se abilitato dal glue).
+    // La parola che si sta scrivendo è già nel documento una volta: non
+    // va proposta a sé stessa.
+    let typed_once = scoring.docfreq.get(prefix).is_none_or(|count| *count <= 1);
+    // Decine di migliaia di parole: per la prosa basta il prefisso, che si
+    // scarta quasi sempre al primo carattere; i segmenti e le
+    // sottosequenze servono ai comandi.
+    let command_query = prefix_key.starts_with('\\');
     for word in inputs.words.iter().chain(inputs.all_words.iter()) {
-        if starts_with_ci(word, &prefix_key) {
+        if typed_once && word == prefix {
+            continue;
+        }
+        let matched = if command_query {
+            word.starts_with('\\') && starts_with_ci(word, &prefix_key)
+        } else {
+            crate::completion_match::starts_with_lower(word, &prefix_key)
+        };
+        if matched {
+            // Un comando usato nel documento ma di un pacchetto non
+            // dichiarato (es. `\\hyperlink` caricato da `bookmark`): se un
+            // CWL lo conosce, si inseriscono anche i suoi argomenti.
+            let known = word
+                .starts_with('\\')
+                .then(|| inputs.cwl.and_then(|model| model.command(word)))
+                .flatten();
+            let (label, detail, kind) = match known {
+                Some(command) => (command.completion(), command.description.clone(), "cwl"),
+                None => (word.clone(), String::new(), "word"),
+            };
             push_candidate(
                 out,
                 seen,
                 exact,
                 &prefix_key,
-                word.clone(),
-                word.clone(),
-                String::new(),
-                "word",
+                label.clone(),
+                label,
+                detail,
+                kind,
                 None,
                 0,
             );
@@ -1795,6 +2137,7 @@ mod tests {
             usage: Box::leak(Box::new(std::collections::HashMap::new())),
             env_usage: Box::leak(Box::new(std::collections::HashMap::new())),
             snippet_vars: Box::leak(Box::new(std::collections::HashMap::new())),
+            latex: Box::leak(Box::new(LatexContext::default())),
         }
     }
 
@@ -2081,17 +2424,50 @@ mod tests {
     }
 
     #[test]
+    fn environments_follow_document_use_and_the_open_one_closes_first() {
+        let words: Vec<String> = Vec::new();
+        let mut inp = inputs(&words, None, None, &[]);
+        let context = LatexContext {
+            arguments: Arc::new(crate::completion_match::ArgumentModel {
+                values: vec![
+                    ("description".to_string(), 839),
+                    ("tabularx".to_string(), 146),
+                ],
+                ..Default::default()
+            }),
+            ..LatexContext::default()
+        };
+        inp.latex = Box::leak(Box::new(context.clone()));
+        let detected = detect_context("\\begin{").unwrap();
+        let out = candidates(&detected, &inp, 0, true);
+        assert_eq!(
+            out.first().map(|c| c.label.as_str()),
+            Some("description"),
+            "{detected:?} {out:?}"
+        );
+        let open = vec!["itemize".to_string()];
+        inp.open_environments = Box::leak(Box::new(open));
+        inp.latex = Box::leak(Box::new(LatexContext {
+            innermost_environment: Some("itemize".to_string()),
+            ..context
+        }));
+        let detected = detect_context("\\end{").unwrap();
+        let out = candidates(&detected, &inp, 0, true);
+        assert_eq!(out.first().map(|c| c.label.as_str()), Some("itemize"));
+    }
+
+    #[test]
     fn api_priority_breaks_ties_and_api_dict_toggle_gates_terms() {
-        static TERMS: &[&str] = &["\\foo?2\ndoc foo", "\\bar?1\ndoc bar"];
+        static TERMS: &[&str] = &["\\foo?2\ndoc foo", "\\qux?1\ndoc qux"];
         let words: Vec<String> = Vec::new();
         let detected = detect_context("\\").unwrap();
         let mut inp = inputs(&words, None, None, &[]);
         inp.api_terms = TERMS;
-        // ?1 (\\bar) batte ?2 (\\foo) a parità di uso/docfreq.
+        // ?1 (\\qux) batte ?2 (\\foo) a parità di uso/docfreq.
         let out = candidates(&detected, &inp, 0, false);
         assert_eq!(
             out.first().map(|c| c.label.as_str()),
-            Some("\\bar"),
+            Some("\\qux"),
             "{out:?}"
         );
         // Toggle api_dict spento (via Scoring): nessun termine API.

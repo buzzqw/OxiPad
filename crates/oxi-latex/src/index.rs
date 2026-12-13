@@ -180,6 +180,123 @@ pub struct LatexIndex {
     pub undefined: Vec<AnnotationItem>,
     pub labels: BTreeSet<String>,
     pub label_contexts: Vec<(String, String)>,
+    /// `\index{…}` entries already used (direct or through a macro).
+    pub index_entries: BTreeSet<String>,
+    /// Which command follows which in the document: `previous → next →
+    /// count`, with `\begin{env}`/`\end{env}` as their own tokens.
+    pub command_bigrams: HashMap<String, HashMap<String, u32>>,
+}
+
+/// Command tokens of `code` in order, as `(start, end, token)`: the name
+/// with its backslash, `\begin{env}`/`\end{env}` whole.
+pub fn command_tokens(code: &str) -> impl Iterator<Item = (usize, usize, &str)> {
+    let bytes = code.as_bytes();
+    let mut at = 0usize;
+    std::iter::from_fn(move || {
+        loop {
+            let start = at + bytes.get(at..)?.iter().position(|b| *b == b'\\')?;
+            let mut end = start + 1;
+            while end < bytes.len() && (bytes[end].is_ascii_alphabetic() || bytes[end] == b'@') {
+                end += 1;
+            }
+            at = end.max(start + 2).min(bytes.len());
+            if end == start + 1 {
+                continue;
+            }
+            let name = &code[start..end];
+            if (name == "\\begin" || name == "\\end") && bytes.get(end) == Some(&b'{') {
+                let window_end = (end + 60).min(code.len());
+                if let Some(close) = bytes[end..window_end].iter().position(|b| *b == b'}') {
+                    let full = end + close + 1;
+                    at = full;
+                    return Some((start, full, &code[start..full]));
+                }
+            }
+            return Some((start, end, name));
+        }
+    })
+}
+
+/// Successions of commands closer than `MAX_GAP` bytes.
+fn command_bigrams(code: &str, bigrams: &mut HashMap<String, HashMap<String, u32>>) {
+    const MAX_GAP: usize = 400;
+    let mut previous: Option<(usize, &str)> = None;
+    for (start, end, token) in command_tokens(code) {
+        if let Some((previous_end, previous_token)) = previous
+            && start.saturating_sub(previous_end) <= MAX_GAP
+        {
+            *bigrams
+                .entry(previous_token.to_string())
+                .or_default()
+                .entry(token.to_string())
+                .or_insert(0) += 1;
+        }
+        previous = Some((end, token));
+    }
+}
+
+/// What a user macro does with its first argument, read from its body:
+/// `\hypertarget{#1}`, `\label{#1}`, `\index[…]{#1}`.
+#[derive(Debug, Clone, Default)]
+struct MacroEffects {
+    target: bool,
+    label: bool,
+    index: bool,
+}
+
+fn macro_effects(body: &str) -> MacroEffects {
+    let uses = |command: &str| {
+        body.match_indices(command).any(|(at, _)| {
+            let rest = &body[at + command.len()..];
+            let rest = match rest.strip_prefix('[') {
+                Some(inner) => inner.find(']').map_or(rest, |close| &inner[close + 1..]),
+                None => rest,
+            };
+            rest.trim_start().starts_with("{#1}")
+        })
+    };
+    MacroEffects {
+        target: uses("\\hypertarget"),
+        label: uses("\\label"),
+        index: uses("\\index"),
+    }
+}
+
+/// First mandatory argument of every `\name{…}` / `\name[…]{…}` in `code`,
+/// as `(command byte start, content byte start, content byte end)`. Arguments with nested
+/// braces, `#` or line breaks are skipped.
+fn first_arguments(code: &str, name: &str) -> Vec<(usize, usize, usize)> {
+    let mut out = Vec::new();
+    let bytes = code.as_bytes();
+    for (at, _) in code.match_indices(name) {
+        let mut cursor = at + name.len();
+        if bytes
+            .get(cursor)
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'@')
+        {
+            continue;
+        }
+        if bytes.get(cursor) == Some(&b'*') {
+            cursor += 1;
+        }
+        if bytes.get(cursor) == Some(&b'[') {
+            match code[cursor..].find(']') {
+                Some(close) if close < 200 => cursor += close + 1,
+                _ => continue,
+            }
+        }
+        if bytes.get(cursor) != Some(&b'{') {
+            continue;
+        }
+        let start = cursor + 1;
+        let Some(len) = code[start..].find(['}', '{', '#', '\n']) else {
+            continue;
+        };
+        if bytes[start + len] == b'}' && len > 0 && len <= 120 {
+            out.push((at, start, start + len));
+        }
+    }
+    out
 }
 
 impl LatexIndex {
@@ -190,6 +307,7 @@ impl LatexIndex {
             ..LatexIndex::default()
         };
         let mut completions: BTreeSet<String> = BTreeSet::new();
+        let mut makers: Vec<(String, MacroEffects)> = Vec::new();
 
         for source in &index.sources {
             let annotations = scan_annotations(&source.code, true, true);
@@ -271,6 +389,14 @@ impl LatexIndex {
             }
 
             for definition in spans.custom_commands {
+                if let Some((start, end)) = definition.body
+                    && let Some(body) = source.code.get(start..end)
+                {
+                    let effects = macro_effects(body);
+                    if effects.target || effects.label || effects.index {
+                        makers.push((definition.name.clone(), effects));
+                    }
+                }
                 let line = source.line_for_offset(definition.offset);
                 index.custom_declarations.push(CustomDeclaration {
                     name: definition.name.clone(),
@@ -318,6 +444,66 @@ impl LatexIndex {
                 }
             }
         }
+
+        // Targets, labels and index entries created by user macros
+        // (`\NewDocumentCommand{\mostro}{m}{\hypertarget{#1}{}\label{#1}…}`),
+        // and the direct `\index{…}` entries.
+        makers.push((
+            "\\index".to_string(),
+            MacroEffects {
+                index: true,
+                ..MacroEffects::default()
+            },
+        ));
+        let mut macro_labels: Vec<AnnotationItem> = Vec::new();
+        for source in &index.sources {
+            for (name, effects) in &makers {
+                // Offsets come from the masked `code` (comments blanked
+                // one space per character): keys and character offsets are
+                // read from it too, never mixed with `text` byte offsets.
+                let code = &source.code;
+                let mut counted_byte = 0usize;
+                let mut counted_chars = 0usize;
+                let mut char_at = |byte: usize| {
+                    counted_chars += code[counted_byte..byte].chars().count();
+                    counted_byte = byte;
+                    counted_chars
+                };
+                for (command_at, start, end) in first_arguments(code, name) {
+                    let key = code[start..end].trim();
+                    if key.is_empty() {
+                        continue;
+                    }
+                    if effects.target {
+                        index.hypertargets.insert(key.to_string());
+                    }
+                    if effects.index {
+                        index.index_entries.insert(key.to_string());
+                    }
+                    if effects.label {
+                        let command_start = char_at(command_at);
+                        let key_start = char_at(start);
+                        let key_end = char_at(end);
+                        macro_labels.push(AnnotationItem {
+                            kind: "label".to_string(),
+                            key: key.to_string(),
+                            start: key_start,
+                            end: key_end,
+                            command_start,
+                            line: source.line_for_offset(command_start),
+                            file: source.path.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        index.definitions.extend(macro_labels);
+        for source in &index.sources {
+            command_bigrams(&source.code, &mut index.command_bigrams);
+        }
+        // Placeholders from macro bodies are not real keys.
+        index.hypertargets.retain(|key| !key.contains('#'));
+        index.definitions.retain(|item| !item.key.contains('#'));
 
         index.custom_commands = completions.iter().cloned().collect();
         index.custom_command_completions = index.custom_commands.clone();
@@ -507,6 +693,54 @@ mod tests {
 
     fn source(text: &str) -> IndexedSource {
         IndexedSource::new(None, text)
+    }
+
+    #[test]
+    fn macros_that_create_targets_labels_and_index_entries() {
+        // Come OBSSv2: macro xparse che creano ancora, etichetta e voce
+        // d'indice dal primo argomento.
+        let text = "\\NewDocumentCommand{\\mostro}{m}{\n\\index[Mostri]{#1}\n\\hypertarget{#1}{}\\label{#1}\n}\n\\newcommand{\\feat}[1]{\\hypertarget{#1}{}}\n\\mostro{Drago Rosso}\n\\feat{Allerta}\n\\index{Movimento}\nVedi \\hyperlink{Drago Rosso}{qui} e p.~\\pageref{Drago Rosso}.\n";
+        let index = LatexIndex::build(vec![source(text)], None);
+        assert!(
+            index.custom_commands.iter().any(|c| c == "\\mostro{}?1"),
+            "{:?}",
+            index.custom_commands
+        );
+        assert_eq!(
+            index.hypertargets.iter().collect::<Vec<_>>(),
+            ["Allerta", "Drago Rosso"]
+        );
+        assert_eq!(
+            index.index_entries.iter().collect::<Vec<_>>(),
+            ["Drago Rosso", "Movimento"]
+        );
+        assert!(index.labels.contains("Drago Rosso"));
+        assert!(!index.labels.iter().any(|key| key.contains('#')));
+        assert!(index.undefined.is_empty(), "{:?}", index.undefined);
+        let label = index
+            .definitions
+            .iter()
+            .find(|d| d.key == "Drago Rosso")
+            .unwrap();
+        assert_eq!(label.line, 5);
+    }
+
+    #[test]
+    fn command_bigrams_follow_the_document() {
+        let text =
+            "\\begin{description}\n\\item \\textbf{A} x\n\\item \\textbf{B}\n\\end{description}\n";
+        let index = LatexIndex::build(vec![source(text)], None);
+        let after = |token: &str| {
+            index
+                .command_bigrams
+                .get(token)
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert_eq!(after("\\begin{description}").get("\\item"), Some(&1));
+        assert_eq!(after("\\item").get("\\textbf"), Some(&2));
+        assert_eq!(after("\\textbf").get("\\item"), Some(&1));
+        assert_eq!(after("\\textbf").get("\\end{description}"), Some(&1));
     }
 
     #[test]

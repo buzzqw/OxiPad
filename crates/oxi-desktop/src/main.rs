@@ -51,6 +51,7 @@ mod bar_dialogs;
 mod column_dialog;
 mod completion;
 mod completion_data;
+mod completion_match;
 mod context_menu;
 mod css_colors;
 mod customize_toolbar;
@@ -2237,6 +2238,13 @@ type BuildProfileCache = Option<(TabId, u64, u128, String, bool, bool, bool)>;
 
 /// Cache quickfix diagnostiche: (file, riga, codice, sorgente, mtime) → applicabile.
 type QuickfixCache = RefCell<std::collections::HashMap<(PathBuf, u64, String, String, u128), bool>>;
+type ArgumentHistoryCache = (
+    TabId,
+    String,
+    u64,
+    Instant,
+    Arc<completion_match::ArgumentModel>,
+);
 
 struct State {
     /// Indice del menu aperto nella barra.
@@ -2526,6 +2534,12 @@ struct State {
     /// il file da disco e ne toglie i commenti (3 MB su OBSS) e si faceva
     /// due volte a ogni tasto.
     project_root_cache: Option<(PathBuf, Option<SystemTime>, u64, PathBuf)>,
+    /// Argomenti già usati con un comando: (scheda, comando, revisione,
+    /// istante, valori). Ricalcolati al più ogni 1,5 s mentre si scrive.
+    argument_history_cache: Option<ArgumentHistoryCache>,
+    /// Posizione di `\\begin{document}` per scheda: si riverifica in tempo
+    /// costante a ogni tasto e si ricerca solo se il testo l'ha spostata.
+    document_begin_cache: Option<(TabId, Option<usize>, Instant)>,
     /// Cache indice LaTeX per il completamento (tab, revisione, build).
     completion_latex_cache: Option<(TabId, u64, Instant, Arc<LatexIndex>)>,
     /// Ricostruzione dell'indice LaTeX in sottofondo (scheda, revisione).
@@ -3552,6 +3566,8 @@ impl State {
             cwl_model: None,
             cwl_model_root: None,
             project_root_cache: None,
+            argument_history_cache: None,
+            document_begin_cache: None,
             completion_latex_cache: None,
             latex_index_job: None,
             completion_word_index: HashMap::new(),
@@ -5330,6 +5346,40 @@ impl State {
 
     /// Ricalcola il popup locale dal contesto corrente. `force` è il
     /// Ctrl+Spazio esplicito (soglia azzerata, suppression ignorata).
+    /// Argomenti già usati con `\\command{` nel documento (vedi
+    /// [`completion_match::argument_history`]), con cache.
+    fn argument_history(
+        &mut self,
+        tab: TabId,
+        command: &str,
+    ) -> Arc<completion_match::ArgumentModel> {
+        let Some(editor) = self.documents.get(&tab) else {
+            return Arc::default();
+        };
+        let revision = editor.revision();
+        if let Some((cached_tab, cached_command, cached_revision, at, values)) =
+            &self.argument_history_cache
+            && *cached_tab == tab
+            && cached_command == command
+            && (*cached_revision == revision || at.elapsed() < Duration::from_millis(1_500))
+        {
+            return values.clone();
+        }
+        let values = Arc::new(completion_match::argument_model(
+            editor.text(),
+            command,
+            300,
+        ));
+        self.argument_history_cache = Some((
+            tab,
+            command.to_string(),
+            revision,
+            Instant::now(),
+            values.clone(),
+        ));
+        values
+    }
+
     fn refresh_local_completion(&mut self, force: bool) {
         if !self.settings.autocomplete_enabled() {
             self.close_local_completion(false);
@@ -5375,7 +5425,43 @@ impl State {
         } else {
             None
         };
-        let (blocked, detected, file_candidates, option_candidates, open_environments, line_start) = {
+        // Inizio del corpo del documento, per sapere se il cursore è nel
+        // preambolo (vedi `document_begin_cache`).
+        let document_begin = if is_latex {
+            const MARK: &str = "\\begin{document}";
+            let text = self.documents.get(&tab).map_or("", |editor| editor.text());
+            match self.document_begin_cache {
+                // Ancora lì: verifica in tempo costante.
+                Some((cached_tab, Some(at), _))
+                    if cached_tab == tab && text.get(at..at + MARK.len()) == Some(MARK) =>
+                {
+                    Some(at)
+                }
+                // Nessun `\\begin{document}` (capitolo incluso): si riprova
+                // al più ogni 2 s.
+                Some((cached_tab, None, checked))
+                    if cached_tab == tab && checked.elapsed() < Duration::from_secs(2) =>
+                {
+                    None
+                }
+                _ => {
+                    let found = text.find(MARK);
+                    self.document_begin_cache = Some((tab, found, Instant::now()));
+                    found
+                }
+            }
+        } else {
+            None
+        };
+        let (
+            blocked,
+            detected,
+            file_candidates,
+            option_candidates,
+            open_environments,
+            line_start,
+            mut latex_context,
+        ) = {
             let Some(editor) = self.documents.get(&tab) else {
                 self.close_local_completion(false);
                 return;
@@ -5405,6 +5491,54 @@ impl State {
             } else {
                 Vec::new()
             };
+            let mut latex_context = completion::LatexContext::default();
+            if is_latex && let Some(found) = &detected {
+                // Inizio del comando che si sta scrivendo (o di cui si
+                // scrive l'argomento): ciò che viene prima decide.
+                let replace_at = line_start + found.replace_start_in_line;
+                let head = &text[line_start..replace_at];
+                let command = match &found.detected {
+                    completion::Detected::Brace { command } => Some(command.as_str()),
+                    completion::Detected::Environment { is_end: false } => Some("begin"),
+                    completion::Detected::Environment { is_end: true } => Some("end"),
+                    _ => None,
+                };
+                let command_start = command
+                    .and_then(|command| head.rfind(&format!("\\{command}")))
+                    .map_or(replace_at, |at| line_start + at);
+                latex_context.previous_command =
+                    completion_match::command_before(text, command_start);
+                if let Some(command) = command {
+                    latex_context.argument_steps =
+                        completion_match::steps_before(text, command_start, command);
+                }
+            }
+            if is_latex {
+                // Senza `\\begin{document}` (capitolo incluso) è corpo.
+                latex_context.in_preamble = document_begin.is_some_and(|at| caret <= at);
+                latex_context.in_math = completion_match::math_mode_at(text, caret);
+                if let Some(completion::DetectedContext {
+                    detected: completion::Detected::Brace { command },
+                    replace_start_in_line,
+                    ..
+                }) = &detected
+                {
+                    let line = &text[line_start..caret];
+                    if command == "label" {
+                        latex_context.label_proposals = completion_match::label_proposals(
+                            &text[..caret],
+                            open_environments.first().map(String::as_str),
+                        );
+                    } else {
+                        let head = &line[..*replace_start_in_line];
+                        let before_command = head
+                            .rfind(&format!("\\{command}"))
+                            .map_or(head, |at| &head[..at]);
+                        latex_context.ref_kind =
+                            completion_match::wanted_label_kind(command, before_command);
+                    }
+                }
+            }
             (
                 blocked,
                 detected,
@@ -5412,8 +5546,55 @@ impl State {
                 option_candidates,
                 open_environments,
                 line_start,
+                latex_context,
             )
         };
+        if let Some(completion::Detected::Brace { command }) =
+            detected.as_ref().map(|detected| &detected.detected)
+            && is_latex
+            && completion::usage_category(&completion::Detected::Brace {
+                command: command.clone(),
+            }) == Some("cmd")
+            && !matches!(command.as_str(), "label" | "index" | "begin" | "end")
+        {
+            latex_context.arguments = self.argument_history(tab, command);
+        }
+        // `\\begin{`/`\\end{`: ambienti per numero di usi nel documento, e
+        // per `\\end{` l'ambiente aperto più interno per primo.
+        let environment_end = match detected.as_ref().map(|detected| &detected.detected) {
+            Some(completion::Detected::Environment { is_end }) => Some(*is_end),
+            Some(completion::Detected::Brace { command }) if command == "begin" => Some(false),
+            Some(completion::Detected::Brace { command }) if command == "end" => Some(true),
+            _ => None,
+        };
+        if is_latex && let Some(is_end) = environment_end {
+            latex_context.arguments = self.argument_history(tab, "begin");
+            if is_end {
+                latex_context.innermost_environment = open_environments.first().cloned();
+            }
+        }
+        if let Some(completion::Detected::Brace { command }) =
+            detected.as_ref().map(|detected| &detected.detected)
+            && completion::usage_category(&completion::Detected::Brace {
+                command: command.clone(),
+            }) == Some("label")
+            && let Some(index) = latex_index.as_deref()
+        {
+            // Righe delle etichette del file corrente: le vicine prima.
+            latex_context.caret_line = self
+                .documents
+                .get(&tab)
+                .map_or(0, |editor| editor.cursor_position().0 as usize);
+            for item in &index.definitions {
+                if item.kind == "label"
+                    && (item.file.is_none() || item.file.as_deref() == doc_path.as_deref())
+                {
+                    latex_context
+                        .label_lines
+                        .insert(item.key.clone(), item.line);
+                }
+            }
+        }
         if blocked {
             self.close_local_completion(false);
             return;
@@ -5507,6 +5688,7 @@ impl State {
             usage: &usage_map,
             env_usage: &env_usage_map,
             snippet_vars: &snippet_vars,
+            latex: &latex_context,
         };
         let (docfreq, docfreq_lower) = self
             .completion_word_index(tab)
@@ -5546,10 +5728,27 @@ impl State {
                 Some(completion::Detected::Environment { is_end: false })
             ) && candidate.kind == "environment";
             let mut replace_end_extra = 0usize;
+            // `\\beg`/`\\en` ancora senza graffa: si riscrive il token intero.
+            let partial_environment = matches!(
+                self.completion_detected,
+                Some(completion::Detected::Environment { .. })
+            ) && candidate.kind == "environment"
+                && self.documents.get(&tab).is_some_and(|editor| {
+                    let caret = (editor.selection().head.0 as usize).min(editor.text().len());
+                    editor
+                        .text()
+                        .get(start.min(caret)..caret)
+                        .is_some_and(|typed| typed.starts_with('\\'))
+                });
+            if partial_environment && !env_begin {
+                candidate.insert = format!("\\end{{{}}}", candidate.label);
+                candidate.caret_at = None;
+            }
             if env_begin {
                 let name = candidate.label.clone();
-                candidate.insert = format!("{name}}}\n\n\\end{{{name}}}");
-                candidate.caret_at = Some(name.len() + 1);
+                let head = if partial_environment { "\\begin{" } else { "" };
+                candidate.insert = format!("{head}{name}}}\n\n\\end{{{name}}}");
+                candidate.caret_at = Some(head.len() + name.len() + 1);
                 candidate.select_len = 0;
                 let caret_now = self.documents.get(&tab).map_or(0, |editor| {
                     (editor.selection().head.0 as usize).min(editor.text().len())
