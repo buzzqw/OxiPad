@@ -155,6 +155,79 @@ fn read_response(response: ureq::Response) -> Result<HttpResponse, HttpError> {
     })
 }
 
+/// GET con intestazioni (elenchi modelli dei provider AI).
+pub fn get_with_headers(
+    url: &str,
+    headers: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<HttpResponse, HttpError> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(HttpError::Url(
+            "sono ammessi solo http:// e https://".into(),
+        ));
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout(timeout)
+        .user_agent(concat!("OxiPad/", env!("CARGO_PKG_VERSION")))
+        .build();
+    let mut request = agent.get(url);
+    for (name, value) in headers {
+        request = request.set(name, value);
+    }
+    let response = request.call().map_err(|error| match error {
+        ureq::Error::Status(status, response) => {
+            let body = response.into_string().unwrap_or_default();
+            HttpError::Status(status, body.chars().take(500).collect())
+        }
+        ureq::Error::Transport(error) => HttpError::Network(error.to_string()),
+    })?;
+    read_response(response)
+}
+
+/// POST JSON con risposta in streaming (SSE o JSON per riga): ogni riga
+/// arriva a `on_line` appena letta; `on_line` restituisce `false` per
+/// interrompere (pulsante «Ferma»). Nessun limite di durata complessiva:
+/// solo connessione (`connect`) e attesa tra due blocchi (`idle`).
+pub fn post_json_lines(
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+    connect: Duration,
+    idle: Duration,
+    mut on_line: impl FnMut(&str) -> bool,
+) -> Result<(), HttpError> {
+    use std::io::BufRead;
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(HttpError::Url(
+            "sono ammessi solo http:// e https://".into(),
+        ));
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(connect)
+        .timeout_read(idle)
+        .user_agent(concat!("OxiPad/", env!("CARGO_PKG_VERSION")))
+        .build();
+    let mut request = agent.post(url).set("Content-Type", "application/json");
+    for (name, value) in headers {
+        request = request.set(name, value);
+    }
+    let response = request.send_string(body).map_err(|error| match error {
+        ureq::Error::Status(status, response) => {
+            let body = response.into_string().unwrap_or_default();
+            HttpError::Status(status, body.chars().take(800).collect())
+        }
+        ureq::Error::Transport(error) => HttpError::Network(error.to_string()),
+    })?;
+    let reader = std::io::BufReader::new(response.into_reader());
+    for line in reader.lines() {
+        let line = line.map_err(|error| HttpError::Network(error.to_string()))?;
+        if !on_line(&line) {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// Percent-encoding per i parametri di query.
 pub fn encode_query(value: &str) -> String {
     let mut out = String::with_capacity(value.len());

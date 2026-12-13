@@ -47,6 +47,7 @@ use oxi_synctex::{PdfToTex, SyncTex, TexToPdf};
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
 use settings::AppSettings;
 
+mod ai_panel;
 mod bar_dialogs;
 mod build_panel;
 mod clip_history;
@@ -919,7 +920,6 @@ enum Msg {
     StartResizeFind,
     ToggleBottomPanel,
     ToggleRightPanel,
-    LeftTab(usize),
     BottomTab(usize),
     FileBrowserUp,
     FileBrowserSelect(PathBuf),
@@ -1066,6 +1066,7 @@ enum Msg {
     Clip(clip_history::Edit),
     PluginManager(plugin_manager::Edit),
     WebSearch(web_search::Edit),
+    Ai(ai_panel::Edit),
     Compare(compare_view::Edit),
     WindowFocused,
     History(local_history::Edit),
@@ -2171,6 +2172,8 @@ struct State {
     plugin_manager: Option<plugin_manager::PluginManagerUi>,
     web_search: web_search::WebSearch,
     web_search_settings: Option<web_search::SettingsUi>,
+    ai: ai_panel::Ai,
+    ai_settings: Option<ai_panel::SettingsUi>,
     project: project::Project,
     file_browser_selected: Option<PathBuf>,
     file_browser_descending: bool,
@@ -3282,6 +3285,8 @@ impl State {
             plugin_manager: None,
             web_search: web_search::WebSearch::default(),
             web_search_settings: None,
+            ai: ai_panel::Ai::default(),
+            ai_settings: None,
             json_view: Default::default(),
             project: saved_project,
             file_browser_selected: None,
@@ -4356,6 +4361,7 @@ impl State {
             || self.confirm_close.is_some()
             || self.plugin_manager.is_some()
             || self.web_search_settings.is_some()
+            || self.ai_settings.is_some()
     }
 
     /// La struttura è a video: scheda laterale, o anteprima di un `.tex`
@@ -7011,6 +7017,7 @@ fn main() -> iced::Result {
                 }),
                 iced::window::resize_events().map(|(_id, size)| Msg::WindowResized(size)),
                 iced::time::every(tick).map(|_| Msg::Tick),
+                ai_panel::subscription(state),
                 if state.panels.bottom_open
                     && state.panels.bottom_tab == 3
                     && plugin_manager::is_enabled(state, plugin_manager::CLIPBOARD_ID)
@@ -8916,6 +8923,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_opt!(number_converter);
                     close_opt!(plugin_manager);
                     close_opt!(web_search_settings);
+                    close_opt!(ai_settings);
                     close_opt!(lorem);
                     close_opt!(text_converter);
                     close_opt!(column_stats);
@@ -10291,7 +10299,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 return request_pdf_preview(state);
             }
         }
-        Msg::LeftTab(index) => return open_dock(state, index),
         Msg::CloseDock(index) => {
             state.panels.set_dock(index, false);
             state.popup_menu = None;
@@ -10486,6 +10493,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Clip(edit) => return clip_history::update(state, edit),
         Msg::PluginManager(edit) => return plugin_manager::update(state, edit),
         Msg::WebSearch(edit) => return web_search::update(state, edit),
+        Msg::Ai(edit) => return ai_panel::update(state, edit),
         Msg::Compare(edit) => return compare_view::update(state, edit),
         // Ciò che è stato copiato in altre applicazioni mentre si era via.
         Msg::WindowFocused => return iced::clipboard::read().map(Msg::ClipboardSeed),
@@ -15342,6 +15350,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.regex_tester.is_some() {
         root = root.push(regex_tester_overlay(state));
     }
+    if state.ai_settings.is_some() {
+        root = root.push(ai_panel::settings_overlay(state));
+    }
     if state.web_search_settings.is_some() {
         root = root.push(web_search::settings_overlay(state));
     }
@@ -15528,6 +15539,15 @@ fn open_dock(state: &mut State, dock: usize) -> Task<Msg> {
             *width = (*width).max(wanted);
             hex_view::load_current(state);
         }
+        10 => {
+            let wanted = ai_panel::DOCK_WIDTH.min((state.window_size.0 * 0.4) as u16);
+            let width = if state.panels.dock_on_right(10) {
+                &mut state.panels.docks_right_width
+            } else {
+                &mut state.panels.left_width
+            };
+            *width = (*width).max(wanted);
+        }
         9 => {
             let wanted = web_search::DOCK_WIDTH.min((state.window_size.0 * 0.4) as u16);
             let width = if state.panels.dock_on_right(9) {
@@ -15593,6 +15613,7 @@ fn dock_column(state: &State, right: bool, width: Length) -> Element<'_, Msg> {
             7 => json_xml::view(state),
             8 => hex_view::view(state),
             9 => web_search::view(state),
+            10 => ai_panel::view(state),
             6 => git_panel::view(state),
             _ => file_browser::view(state),
         };
@@ -20074,6 +20095,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             return web_search::search_wikipedia(state, &query);
         }
         Action::CompareMerge => return compare_view::open(state, None),
+        Action::AiAssistant => return ai_panel::toggle(state),
         Action::WebSearchSettings => {
             return web_search::update(state, web_search::Edit::SettingsOpen);
         }

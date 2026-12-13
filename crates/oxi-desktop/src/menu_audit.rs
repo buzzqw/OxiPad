@@ -2025,6 +2025,11 @@ fn check(
             ensure!(state.plugin_manager.is_some(), "Gestione plugin non aperta");
             state.plugin_manager = None;
         }
+        Action::AiAssistant => {
+            ensure!(state.panels.dock_open(10), "dock AI Assistant non aperto");
+            let _ = run_action(state, Action::AiAssistant);
+            ensure!(!state.panels.dock_open(10), "dock AI Assistant non chiuso");
+        }
         Action::CompareMerge => {
             let compare = state
                 .compare

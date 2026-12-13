@@ -64,33 +64,9 @@ pub(crate) enum Cmd {
 pub(crate) enum AiAsk {
     File,
     Selection,
-    /// Indice in [`AI_ACTIONS`].
+    /// Indice in [`crate::ai_panel::ACTIONS`].
     Do(usize),
 }
-
-/// Le prime cinque azioni AI di NotePadPQ: etichetta e richiesta.
-pub(crate) const AI_ACTIONS: [(&str, &str); 5] = [
-    (
-        "Spiega",
-        "Spiega questo codice in modo chiaro e conciso, riga per riga se necessario.",
-    ),
-    (
-        "Refactoring",
-        "Refactorizza questo codice migliorando leggibilità, struttura e manutenibilità senza cambiare il comportamento esterno.",
-    ),
-    (
-        "Docstring",
-        "Scrivi una docstring completa e professionale per questa funzione/classe, con parametri, return e esempi.",
-    ),
-    (
-        "Correggi bug",
-        "Analizza questo codice, identifica i bug e proponi la versione corretta con spiegazione.",
-    ),
-    (
-        "Ottimizza",
-        "Ottimizza questo codice per performance e memoria, spiegando le modifiche.",
-    ),
-];
 
 const DICTIONARIES: [(&str, &str); 6] = [
     ("it", "Italiano"),
@@ -304,7 +280,7 @@ pub(crate) fn items(info: &Info) -> Vec<Entry> {
         Entry::Sep,
     ];
     ai.extend(
-        AI_ACTIONS
+        crate::ai_panel::ACTIONS[..5]
             .iter()
             .enumerate()
             .map(|(i, (label, _))| item(*label, Cmd::Ai(AiAsk::Do(i)))),
@@ -406,67 +382,12 @@ pub(crate) fn tab_items(tab: TabId, has_path: bool) -> Vec<Entry> {
     ]
 }
 
-/// Testo passato all'AI: la richiesta seguita dal codice recintato.
-fn fenced(state: &State, selection_only: bool, limit: usize) -> Option<String> {
-    let editor = state.active_editor()?;
-    let selected = editor.selected_text();
-    let code = if selection_only && !selected.trim().is_empty() {
-        selected
-    } else {
-        editor.text()
-    };
-    if code.trim().is_empty() {
-        return None;
-    }
-    let language = crate::active_path(state)
-        .and_then(|path| path.extension().map(|e| e.to_string_lossy().into_owned()))
-        .unwrap_or_default();
-    let code: String = code.chars().take(limit).collect();
-    Some(format!("```{language}\n{code}\n```"))
-}
-
-/// Esegue un comando plugin senza toccare la selezione del documento.
-fn send(state: &mut State, plugin: &str, command: &str, text: String, params: serde_json::Value) {
-    match state.apply_plugin_command(plugin, command, text, Some(params)) {
-        Ok((message, body)) => {
-            state.plugin_output = body.unwrap_or_else(|| message.clone());
-            state.status = message;
-        }
-        Err(error) => {
-            state.plugin_output.clone_from(&error);
-            state.status = error;
-        }
-    }
-}
-
 fn ai(state: &mut State, ask: AiAsk) -> Task<Msg> {
-    let (plugin, panel) = ("oxipad.ai".to_string(), "ai".to_string());
-    let body = match ask {
-        AiAsk::File => fenced(state, false, 10_000).map(|code| {
-            let name = crate::active_path(state)
-                .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
-                .unwrap_or_else(|| "file".to_string());
-            format!("File: {name}\n\n{code}\n\n")
-        }),
-        AiAsk::Selection => fenced(state, true, 8_000).map(|code| format!("{code}\n\n")),
-        AiAsk::Do(i) => fenced(state, true, 8_000)
-            .and_then(|code| AI_ACTIONS.get(i).map(|(_, ask)| format!("{ask}\n\n{code}"))),
-    };
-    let Some(prompt) = body else {
-        state.status = "Niente da chiedere: il documento è vuoto".to_string();
-        return Task::none();
-    };
-    state.plugin_panel_inputs.insert(
-        (plugin.clone(), panel, "prompt".to_string()),
-        prompt.clone(),
-    );
-    if matches!(ask, AiAsk::Do(_)) {
-        let params = serde_json::json!({"inputs": {"prompt": prompt}, "checks": {}});
-        send(state, &plugin, "chat", prompt, params);
-        return Task::none();
+    match ask {
+        AiAsk::File => crate::ai_panel::ask_about_file(state),
+        AiAsk::Selection => crate::ai_panel::ask_about_selection(state),
+        AiAsk::Do(i) => crate::ai_panel::quick_action(state, i),
     }
-    // La richiesta resta da completare nel pannello.
-    crate::update(state, Msg::LeftTab(2))
 }
 
 fn search(state: &mut State, url: &str, query: &str) -> Task<Msg> {

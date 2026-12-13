@@ -30,6 +30,8 @@ pub enum Origin {
     Tab(TabId),
     File(PathBuf),
     Clipboard,
+    /// Testo dato (risposta AI per «↔ Diff»).
+    Text,
 }
 
 #[derive(Debug, Clone)]
@@ -662,7 +664,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                     Origin::File(path) => fs::read(path)
                         .ok()
                         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
-                    Origin::Clipboard => None,
+                    Origin::Clipboard | Origin::Text => None,
                 };
                 if let Some(text) = fresh {
                     ui.sources[index].text = text;

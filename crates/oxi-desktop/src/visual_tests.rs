@@ -334,10 +334,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "non applicabile: lexer nativo",
     ),
     (
-        "plugin › ai assistant",
-        "P-01: upstream è una voce che apre il pannello",
-    ),
-    (
         "plugin › rest client",
         "P-12: upstream è una voce che apre il dock",
     ),

@@ -255,6 +255,18 @@ pub const KEYS: &[KeySpec] = &[
     // Plugin disabilitati dalla Gestione plugin (id).
     KeySpec { key: "plugin/disabled", kind: Kind::StringList, default: Default::EmptyList },
     s("ai/endpoint", ""),
+    // AI Assistant (P-01): provider, modello, system prompt, max token;
+    // chiavi e URL locali solo nel file segreti.
+    s("ai/provider", ""),
+    s("ai/assistant_model", ""),
+    s("ai/system_prompt", ""),
+    s("ai/max_tokens", ""),
+    s("ai/anthropic_key", ""),
+    s("ai/openai_key", ""),
+    s("ai/gemini_key", ""),
+    s("ai/deepseek_key", ""),
+    s("ai/ollama_key", ""),
+    s("ai/llamacpp_key", ""),
     s("ai/model", ""),
     // plugin
     s("plugin/database_path", ""),

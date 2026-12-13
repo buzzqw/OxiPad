@@ -2068,6 +2068,15 @@ impl AppSettings {
         self.set_font_size(11)
     }
 
+    /// Stringa qualsiasi (chiavi del pannello AI).
+    pub fn get_string(&self, key: &str) -> String {
+        self.file.get_str(key).unwrap_or_default()
+    }
+
+    pub fn set_string(&mut self, key: &str, value: &str) -> bool {
+        self.set(key, SettingValue::String(value.to_string()))
+    }
+
     fn set(&mut self, key: &str, value: SettingValue) -> bool {
         // Scrittura diretta delle chiavi usage: la cache resta la
         // sorgente autorevole (il valore passato la sostituisce e

@@ -85,7 +85,7 @@ pub struct Panels {
 
 /// Struttura e include a destra, come in NotePadPQ.
 fn docks_right() -> u16 {
-    1 << 1 | 1 << 5 | 1 << 7
+    1 << 1 | 1 << 5 | 1 << 7 | 1 << 10
 }
 fn find_height() -> u16 {
     360
@@ -105,7 +105,7 @@ fn split_ratio() -> u16 {
 }
 
 /// Numero dei dock.
-pub const DOCKS: usize = 10;
+pub const DOCKS: usize = 11;
 
 impl Panels {
     #[must_use]

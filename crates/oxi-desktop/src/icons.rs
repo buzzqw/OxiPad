@@ -650,6 +650,7 @@ pub(crate) fn for_action(action: &Action) -> Option<&'static str> {
         A::LeftPanel(5) => "list-checks",
         A::LeftPanel(8) => "file-code",
         A::CompareMerge => "git-compare",
+        A::AiAssistant => "sparkles",
         A::CharacterPanel => "type",
         A::Preview => "eye",
         A::ZoomIn => "zoom-in",
