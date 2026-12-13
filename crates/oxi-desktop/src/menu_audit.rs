@@ -5290,6 +5290,141 @@ fn probe_completion_cost_on_obss() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// Pannello Git come NotePadPQ: il commit include solo i file scelti
+/// (preselezionati quelli modificati, non i nuovi), poi log, diff colorato,
+/// «Annulla modifiche» con conferma e token nel file segreti.
+#[test]
+fn git_panel_commits_chosen_files_and_shows_log_diff_discard() {
+    use crate::git_panel::{Edit, Tab};
+    isolate_network();
+    let env = Env::new("git-pannello");
+    let (mut state, mut rt) = fresh(&env, 995, Doc::Tex);
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(env.docs())
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    git(&["config", "user.name", "audit"]);
+    git(&["config", "user.email", "audit@localhost"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "base"]);
+    fs::write(
+        env.file("doc.tex"),
+        "\\documentclass{article}\n% cambiato\n",
+    )
+    .unwrap();
+    fs::write(env.file("note.md"), "# Titolo cambiato\n").unwrap();
+    fs::write(env.file("nuovo.txt"), "nuovo\n").unwrap();
+    let task = update(&mut state, Msg::GitRefresh);
+    drive(&mut state, task, &mut rt);
+    assert!(state.git_tab_snapshot.is_some(), "repository trovato");
+
+    // Commit: modificati preselezionati, il nuovo no.
+    let task = update(&mut state, Msg::Git(Edit::Commit));
+    drive(&mut state, task, &mut rt);
+    let dialog = state.git_commit.as_ref().expect("dialogo di commit");
+    let chosen = |name: &str| {
+        dialog
+            .files
+            .iter()
+            .find(|(path, _)| path == name)
+            .map(|(_, on)| *on)
+    };
+    assert_eq!(chosen("doc.tex"), Some(true));
+    assert_eq!(chosen("note.md"), Some(true));
+    assert_eq!(chosen("nuovo.txt"), Some(false));
+    let note = dialog
+        .files
+        .iter()
+        .position(|(path, _)| path == "note.md")
+        .unwrap();
+    let nuovo = dialog
+        .files
+        .iter()
+        .position(|(path, _)| path == "nuovo.txt")
+        .unwrap();
+    let _ = update(&mut state, Msg::Git(Edit::CommitToggle(note)));
+    let _ = update(&mut state, Msg::Git(Edit::CommitToggle(nuovo)));
+    // Senza messaggio niente commit.
+    let task = update(&mut state, Msg::Git(Edit::CommitConfirm));
+    drive(&mut state, task, &mut rt);
+    assert!(state.git_commit.is_some(), "messaggio obbligatorio");
+    let _ = update(
+        &mut state,
+        Msg::Git(Edit::CommitMessage(
+            iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Paste(
+                std::sync::Arc::new("solo tex e nuovo".to_string()),
+            )),
+        )),
+    );
+    let task = update(&mut state, Msg::Git(Edit::CommitConfirm));
+    drive(&mut state, task, &mut rt);
+    assert!(state.git_commit.is_none());
+    let files = git(&["show", "--name-only", "--pretty=%s", "HEAD"]);
+    assert!(files.starts_with("solo tex e nuovo"), "{files}");
+    assert!(
+        files.contains("doc.tex") && files.contains("nuovo.txt"),
+        "{files}"
+    );
+    assert!(!files.contains("note.md"), "note.md non scelto: {files}");
+
+    // Log e diff colorato del file rimasto.
+    let task = update(&mut state, Msg::Git(Edit::Tab(Tab::Log)));
+    drive(&mut state, task, &mut rt);
+    assert_eq!(
+        state.git_panel.log.first().map(|e| e.message.as_str()),
+        Some("solo tex e nuovo")
+    );
+    let task = update(
+        &mut state,
+        Msg::Git(Edit::ShowDiff(Some("note.md".to_string()))),
+    );
+    drive(&mut state, task, &mut rt);
+    let (scope, diff) = state.git_panel.diff.clone().expect("diff");
+    assert!(scope.starts_with("note.md"), "{scope}");
+    assert!(diff.contains("+# Titolo cambiato"), "{diff}");
+
+    // Annulla modifiche: chiede conferma, poi ripristina.
+    let _ = update(&mut state, Msg::Git(Edit::Discard("note.md".to_string())));
+    assert!(state.git_discard.is_some());
+    let task = update(&mut state, Msg::Git(Edit::DiscardConfirm));
+    drive(&mut state, task, &mut rt);
+    let restored = fs::read_to_string(env.file("note.md")).unwrap();
+    assert!(!restored.contains("cambiato"), "{restored}");
+
+    // Token nel file segreti, non nelle impostazioni.
+    let _ = update(&mut state, Msg::Git(Edit::Credentials));
+    let _ = update(
+        &mut state,
+        Msg::Git(Edit::CredentialsField(2, "ghp_prova".to_string())),
+    );
+    let task = update(&mut state, Msg::Git(Edit::CredentialsSave));
+    drive(&mut state, task, &mut rt);
+    assert_eq!(state.settings.secret("git/github_token"), "ghp_prova");
+    let settings_file = env.root.join("cfg-995").join("settings.toml");
+    let settings_text = fs::read_to_string(&settings_file).unwrap_or_default();
+    assert!(!settings_text.contains("ghp_prova"));
+    // Registro operazioni con l'esito del commit.
+    assert!(
+        state
+            .git_panel
+            .ops
+            .iter()
+            .any(|(ok, line)| *ok == Some(true) && line.starts_with("Commit di 2 file")),
+        "{:?}",
+        state.git_panel.ops
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// Sequenze reali di OBSSv2: dopo ciò che precede il cursore, la prima
 /// proposta deve essere quella che il documento usa in quel punto.
 #[test]

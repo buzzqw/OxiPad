@@ -49,7 +49,9 @@
       that has them (`crates/oxi-build/tests/live_tools.rs` and strict tool
       tests; found makeindex never writing the index — fixed).
 - [ ] Legacy crypto readers: AES-CBC/128-CBC, 3DES-CBC, DES-CBC.
-- [ ] PDF viewer as a tab instead of a modal; Git commit file selection.
+- [x] Git panel parity: Status/Log/Diff/Branch/Config, per-file commit.
+- [ ] PDF viewer as a tab instead of a modal.
+- [ ] SVN panel (upstream `svn_plugin.py`).
 - [ ] Plugin depth: AI, DB connections, FTP/SFTP/SMB, Hex, Compare,
       Spreadsheet features, REST, Web Search settings.
 - [ ] A-03 modal stack and A-05 command registry; full UI i18n (T-01).

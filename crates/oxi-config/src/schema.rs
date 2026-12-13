@@ -99,6 +99,7 @@ pub const SECTIONS: &[&str] = &[
     "include_list",
     "plugin",
     "project",
+    "git",
 ];
 
 /// Chiavi note dello schema 1 (da `_DEFAULTS` di `config/settings.py`).
@@ -241,6 +242,9 @@ pub const KEYS: &[KeySpec] = &[
     s("spellcheck/user_words", ""),
     s("spellcheck/language", "it"),
     s("ai/api_key", ""),
+    // Token Git (solo nel file segreti, come la chiave AI).
+    s("git/github_token", ""),
+    s("git/gitlab_token", ""),
     s("ai/endpoint", ""),
     s("ai/model", ""),
     // plugin

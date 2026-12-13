@@ -60,6 +60,7 @@ mod export_as;
 mod file_browser;
 mod find_dock;
 mod function_presets;
+mod git_panel;
 mod gitview;
 mod i18n;
 mod icons;
@@ -1063,12 +1064,11 @@ enum Msg {
     History(local_history::Edit),
     GitRefresh,
     GitSnapshotDone(Option<(PathBuf, Vec<gitview::RepoEntry>, Option<String>)>),
-    GitStage(PathBuf, bool),
     GitOpDone(Result<(), String>),
     GitBranchMenu,
     GitBranchesDone(Vec<String>),
     GitActionsMenu,
-    GitCommitPrompt,
+    Git(git_panel::Edit),
     GitStageAll,
     GitPush,
     GitPull,
@@ -1421,8 +1421,6 @@ enum PromptKind {
     PasteImageName,
     /// Nuova branca Git dal menu della scheda Git.
     GitNewBranch,
-    /// Messaggio del commit Git.
-    GitCommit,
 }
 
 impl PromptKind {
@@ -2513,6 +2511,11 @@ struct State {
     settings_mtime: Option<std::time::SystemTime>,
     /// Istantanea della scheda Git: `(root, voci, branca corrente)`.
     git_tab_snapshot: Option<(PathBuf, Vec<gitview::RepoEntry>, Option<String>)>,
+    /// Pannello Git (schede, log, diff, registro operazioni) e dialoghi.
+    git_panel: git_panel::Panel,
+    git_commit: Option<git_panel::CommitDialog>,
+    git_credentials: Option<git_panel::Credentials>,
+    git_discard: Option<String>,
     /// Zoom del pannello laterale/inferiore a tutto campo.
     panel_zoom: bool,
     /// Toast corrente: `(testo, mostrato il, azione)`.
@@ -3553,6 +3556,10 @@ impl State {
             goto_lsp_generation: 0,
             settings_mtime: None,
             git_tab_snapshot: None,
+            git_panel: git_panel::Panel::default(),
+            git_commit: None,
+            git_credentials: None,
+            git_discard: None,
             panel_zoom: false,
             toast: None,
             welcome: false,
@@ -4513,6 +4520,9 @@ impl State {
             || self.keybinding.is_some()
             || self.profiles_ui.is_some()
             || self.table_dialog.is_some()
+            || self.git_commit.is_some()
+            || self.git_credentials.is_some()
+            || self.git_discard.is_some()
             || self.pending_plugin.is_some()
             || self.pending_odt_save.is_some()
             || self.pending_spreadsheet_save.is_some()
@@ -7935,22 +7945,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         }
                     }
                 }
-                PromptKind::GitCommit => {
-                    let message = prompt.value.trim().to_string();
-                    let Some((root, _, _)) = state.git_tab_snapshot.clone() else {
-                        state.status = "Nessun repository Git".to_string();
-                        return Task::none();
-                    };
-                    if message.is_empty() {
-                        state.status = "Commit annullato: messaggio vuoto".to_string();
-                        return Task::none();
-                    }
-                    state.status = "Commit in corso…".to_string();
-                    return Task::perform(
-                        async move { gitview::commit(&root, &message) },
-                        Msg::GitCommandDone,
-                    );
-                }
                 PromptKind::GitNewBranch => {
                     let name = prompt.value.trim().to_string();
                     let Some((root, _, _)) = state.git_tab_snapshot.clone() else {
@@ -10582,7 +10576,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::JsonXml(edit) => return json_xml::update(state, edit),
         Msg::History(edit) => return local_history::update(state, edit),
         Msg::GitRefresh => {
-            let dir = state.file_browser_root.clone();
+            let dir = git_panel::search_dir(state);
             return Task::perform(
                 async move {
                     let root = gitview::repo_root(&dir)?;
@@ -10595,15 +10589,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::GitSnapshotDone(snapshot) => {
             state.git_tab_snapshot = snapshot;
-        }
-        Msg::GitStage(relative, stage) => {
-            let Some((root, _, _)) = state.git_tab_snapshot.clone() else {
-                return Task::none();
-            };
-            return Task::perform(
-                async move { gitview::stage_path(&root, &relative, stage) },
-                Msg::GitOpDone,
-            );
+            return git_panel::refresh_tab(state);
         }
         Msg::BuildTab(index) => {
             state.build_tab = index.min(3);
@@ -10637,7 +10623,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state,
                 vec![
                     PopupItem::Item("Prepara tutte le modifiche".to_string(), Msg::GitStageAll),
-                    PopupItem::Item("Commit…".to_string(), Msg::GitCommitPrompt),
+                    PopupItem::Item("Commit…".to_string(), Msg::Git(git_panel::Edit::Commit)),
                     PopupItem::Sep,
                     PopupItem::Item("Push".to_string(), Msg::GitPush),
                     PopupItem::Item("Pull".to_string(), Msg::GitPull),
@@ -10648,17 +10634,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 ],
             );
         }
-        Msg::GitCommitPrompt => {
-            state.popup_menu = None;
-            state.prompt = Some(Prompt {
-                title: "Commit Git".to_string(),
-                hint: "Messaggio del commit".to_string(),
-                value: String::new(),
-                kind: PromptKind::GitCommit,
-            });
-            state.set_editor_keyboard(false);
-            return operation::focus(PROMPT_INPUT);
-        }
+        Msg::Git(edit) => return git_panel::update(state, edit),
         Msg::GitStageAll => return run_git_menu_command(state, gitview::stage_all),
         Msg::GitPush => return run_git_menu_command(state, gitview::push),
         Msg::GitPull => return run_git_menu_command(state, gitview::pull),
@@ -10668,10 +10644,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::GitCommandDone(result) => {
             match result {
                 Ok(output) => {
-                    let last = output.lines().last().unwrap_or("completato");
-                    state.status = format!("Git: {last}");
+                    let last = output.lines().last().unwrap_or("completato").to_string();
+                    git_panel::log_line(state, Some(true), last);
                 }
-                Err(error) => state.status = format!("Git: {error}"),
+                Err(error) => git_panel::log_line(state, Some(false), error),
             }
             return update(state, Msg::GitRefresh);
         }
@@ -10729,11 +10705,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::GitOpDone(result) => match result {
             Ok(()) => {
-                state.status = "Operazione Git completata".to_string();
+                git_panel::log_line(state, Some(true), "Operazione completata");
                 show_toast(state, "Git: operazione completata".to_string(), None);
                 return update(state, Msg::GitRefresh);
             }
-            Err(error) => state.status = format!("Git: {error}"),
+            Err(error) => git_panel::log_line(state, Some(false), error),
         },
         Msg::TableDialogClose => {
             state.table_dialog = None;
@@ -15410,6 +15386,15 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.table_dialog.is_some() {
         root = root.push(table_editor_overlay(state));
     }
+    if state.git_commit.is_some() {
+        root = root.push(git_panel::commit_overlay(state));
+    }
+    if state.git_credentials.is_some() {
+        root = root.push(git_panel::credentials_overlay(state));
+    }
+    if state.git_discard.is_some() {
+        root = root.push(git_panel::discard_overlay(state));
+    }
     if state.toolbar_dialog.is_some() {
         root = root.push(customize_toolbar::overlay(state));
     }
@@ -15578,7 +15563,7 @@ fn dock_column(state: &State, right: bool, width: Length) -> Element<'_, Msg> {
             4 => project::view(state),
             5 => include_list::view(state),
             7 => json_xml::view(state),
-            6 => git_view(state),
+            6 => git_panel::view(state),
             _ => file_browser::view(state),
         };
         column = column.push(
@@ -15630,115 +15615,6 @@ fn run_git_menu_command(
     };
     state.status = "Operazione Git in corso…".to_string();
     Task::perform(async move { operation(&root) }, Msg::GitCommandDone)
-}
-
-/// Scheda Git: stato del repository in sezioni (staged / da preparare /
-/// non tracciati) con stage/unstage per file e menu della branca.
-fn git_view(state: &State) -> Element<'_, Msg> {
-    let c = chrome(state);
-    let Some((root, entries, branch)) = &state.git_tab_snapshot else {
-        return container(
-            text("Nessun repository Git per questa cartella (⟳ per riprovare)")
-                .size(11)
-                .color(c.text_dim),
-        )
-        .padding(Padding::from([6.0, 8.0]))
-        .height(Length::Fill)
-        .into();
-    };
-    let root = root.clone();
-    let branch_label = branch.clone().unwrap_or_else(|| "HEAD".to_string());
-    let header = container(
-        row![
-            dynamic_button(c, &format!("⑂ {branch_label} ▾"), Msg::GitBranchMenu),
-            Space::new().width(Length::Fill),
-            dynamic_button(c, "Azioni ▾", Msg::GitActionsMenu),
-            panel_tab("⟳", false, Msg::GitRefresh, c),
-        ]
-        .spacing(4)
-        .padding(Padding::from([4.0, 6.0])),
-    )
-    .width(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(Background::Color(c.panel_alt)),
-        ..Default::default()
-    });
-    let mut list = column![].spacing(0);
-    let sections: [(&str, Vec<&gitview::RepoEntry>); 3] = [
-        (
-            "Preparati (staged)",
-            entries
-                .iter()
-                .filter(|e| !e.is_untracked() && e.staged != ' ')
-                .collect(),
-        ),
-        (
-            "Modifiche (worktree)",
-            entries
-                .iter()
-                .filter(|e| !e.is_untracked() && e.unstaged != ' ')
-                .collect(),
-        ),
-        (
-            "Non tracciati",
-            entries.iter().filter(|e| e.is_untracked()).collect(),
-        ),
-    ];
-    for (title, group) in &sections {
-        list = list.push(
-            container(text(*title).size(11).color(c.text_dim)).padding(Padding::from([6.0, 8.0])),
-        );
-        if group.is_empty() {
-            list = list.push(
-                container(text("—").size(11).color(c.text_dim)).padding(Padding::from([2.0, 20.0])),
-            );
-            continue;
-        }
-        let staged_section = *title == "Preparati (staged)";
-        for entry in group {
-            let relative = PathBuf::from(&entry.path);
-            let full = root.join(&relative);
-            let check = if staged_section { "☑" } else { "☐" };
-            let codes = format!("{}{}", entry.staged, entry.unstaged);
-            list = list.push(
-                row![
-                    dynamic_button(c, check, Msg::GitStage(relative.clone(), !staged_section),),
-                    mouse_area(
-                        container(
-                            text(format!("{}  {}", codes, entry.path))
-                                .size(11)
-                                .font(Font::MONOSPACE)
-                                .width(Length::Fill),
-                        )
-                        .padding(Padding::from([3.0, 4.0]))
-                        .width(Length::Fill),
-                    )
-                    .on_press(Msg::ProjectOpen(full.clone()))
-                    .on_right_press(Msg::PopupOpen(vec![
-                        PopupItem::Item("Apri".to_string(), Msg::ProjectOpen(full.clone()),),
-                        PopupItem::Item(
-                            if staged_section {
-                                "Rimuovi dalla preparazione".to_string()
-                            } else {
-                                "Prepara (stage)".to_string()
-                            },
-                            Msg::GitStage(relative.clone(), !staged_section),
-                        ),
-                        PopupItem::Item(
-                            "Copia percorso".to_string(),
-                            Msg::CopyText(full.display().to_string()),
-                        ),
-                    ])),
-                ]
-                .spacing(4)
-                .align_y(iced::Alignment::Center)
-                .padding(Padding::from([0.0, 4.0])),
-            );
-        }
-    }
-    column![header, scrollable(list).height(Length::Fill)]
-        .height(Length::Fill)
-        .into()
 }
 
 fn math_preview_action(state: &mut State) -> Task<Msg> {

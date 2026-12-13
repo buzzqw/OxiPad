@@ -96,8 +96,9 @@ machine with TeX Live before releasing.
   Rust yet (modern and legacy GCM/ChaCha, XOR and Caesar are).
 - Large Markdown documents (>600 blocks) use the virtualized source preview
   instead of a rendered preview; this is the main remaining rendering gap.
-- PDF viewer opens in a modal, not as a tab; Git commit has no per-file
-  selection; i18n covers menus/tooltips, not every dialog.
+- PDF viewer opens in a modal, not as a tab; i18n covers menus/tooltips,
+  not every dialog. The Git panel matches NotePadPQ (tabs, per-file commit,
+  discard, tokens); SVN is not ported yet.
 
 
 - Terminal builds keep piped stdout (`/dev/null` stdin); the

@@ -1,0 +1,1083 @@
+//! Pannello Git come `plugins/git_plugin.py` di NotePadPQ 2.3: intestazione
+//! (repository, branch, scelta cartella, aggiorna), azioni Pull/Commit/
+//! Push/Stash, schede Status/Log/Diff/Branch/Config e registro delle
+//! operazioni. Il commit apre un dialogo con il messaggio e i file da
+//! includere (preselezionati: in stage, oppure diversi dal remoto).
+//!
+//! Le operazioni girano fuori dal thread dell'interfaccia (`Task::perform`).
+
+use std::path::{Path, PathBuf};
+
+use iced::widget::{column, row, text_editor};
+
+use super::*;
+
+/// Campo del messaggio di commit (riceve il focus all'apertura).
+const COMMIT_MESSAGE: &str = "git-commit-message";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Status,
+    Log,
+    Diff,
+    Branch,
+    Config,
+}
+
+const TABS: [(Tab, &str); 5] = [
+    (Tab::Status, "Status"),
+    (Tab::Log, "Log"),
+    (Tab::Diff, "Diff"),
+    (Tab::Branch, "Branch"),
+    (Tab::Config, "Config"),
+];
+
+/// Stato del pannello (oltre a `State::git_tab_snapshot`).
+#[derive(Debug, Default)]
+pub struct Panel {
+    pub tab: Tab,
+    /// Cartella scelta con 📂 (altrimenti quella del file attivo).
+    pub root_override: Option<PathBuf>,
+    pub selected: Option<String>,
+    pub log: Vec<gitview::LogEntry>,
+    pub diff_staged: bool,
+    /// (ambito, testo) dell'ultimo diff.
+    pub diff: Option<(String, String)>,
+    pub branches: Vec<String>,
+    pub identity: (String, String),
+    pub local_config: String,
+    /// Registro operazioni: (esito, riga); `None` = in corso.
+    pub ops: Vec<(Option<bool>, String)>,
+}
+
+/// Dialogo di commit: messaggio e file da includere.
+pub struct CommitDialog {
+    pub branch: String,
+    pub message: text_editor::Content,
+    pub files: Vec<(String, bool)>,
+}
+
+/// Dialogo «Configura utente e token»: identità Git e token GitHub/GitLab
+/// (salvati nel file segreti, mai in `settings.toml`).
+#[derive(Debug, Default, Clone)]
+pub struct Credentials {
+    pub name: String,
+    pub email: String,
+    pub github: String,
+    pub gitlab: String,
+    pub reveal: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum Edit {
+    Tab(Tab),
+    ChooseRepo,
+    RepoChosen(Option<PathBuf>),
+    OpenRepoFolder,
+    Pull,
+    Push,
+    Stash,
+    StageAll,
+    UnstageAll,
+    Stage(String, bool),
+    Done(String, Result<String, String>),
+    Select(String),
+    OpenFile(String),
+    LogLoaded(Result<Vec<gitview::LogEntry>, String>),
+    ShowCommit(String),
+    ShowDiff(Option<String>),
+    DiffStaged(bool),
+    DiffLoaded(String, Result<String, String>),
+    BranchesLoaded(Vec<String>),
+    ConfigLoaded(String, String, String),
+    Commit,
+    CommitOpen(Vec<String>),
+    CommitMessage(text_editor::Action),
+    CommitToggle(usize),
+    CommitConfirm,
+    CommitCancel,
+    Discard(String),
+    DiscardConfirm,
+    DiscardCancel,
+    OpenRemote(String),
+    Credentials,
+    CredentialsField(u8, String),
+    CredentialsReveal,
+    CredentialsSave,
+    CredentialsCancel,
+}
+
+fn root(state: &State) -> Option<PathBuf> {
+    state
+        .git_tab_snapshot
+        .as_ref()
+        .map(|(root, _, _)| root.clone())
+}
+
+/// Cartella da cui cercare il repository: scelta con 📂, poi quella del
+/// file attivo, poi la radice del pannello File.
+pub fn search_dir(state: &State) -> PathBuf {
+    state
+        .git_panel
+        .root_override
+        .clone()
+        .or_else(|| active_path(state).and_then(|path| path.parent().map(Path::to_path_buf)))
+        .unwrap_or_else(|| state.file_browser_root.clone())
+}
+
+/// Riga del registro operazioni (come `_log` upstream), più la barra di
+/// stato.
+pub fn log_line(state: &mut State, ok: Option<bool>, line: impl Into<String>) {
+    let line = line.into();
+    state.status = format!("Git: {}", line.lines().last().unwrap_or(""));
+    state.git_panel.ops.push((ok, line));
+    let excess = state.git_panel.ops.len().saturating_sub(100);
+    state.git_panel.ops.drain(..excess);
+}
+
+/// Dati della scheda corrente (log, branch, config) dopo un aggiornamento.
+pub fn refresh_tab(state: &State) -> Task<Msg> {
+    let Some(root) = root(state) else {
+        return Task::none();
+    };
+    match state.git_panel.tab {
+        Tab::Log => Task::perform(async move { gitview::log(&root, 60) }, |result| {
+            Msg::Git(Edit::LogLoaded(result))
+        }),
+        Tab::Branch => Task::perform(async move { gitview::local_branches(&root) }, |list| {
+            Msg::Git(Edit::BranchesLoaded(list))
+        }),
+        Tab::Config => Task::perform(
+            async move {
+                (
+                    gitview::config_get(&root, "user.name"),
+                    gitview::config_get(&root, "user.email"),
+                    gitview::local_config(&root),
+                )
+            },
+            |(name, email, config)| Msg::Git(Edit::ConfigLoaded(name, email, config)),
+        ),
+        Tab::Diff => {
+            let path = state.git_panel.selected.clone();
+            diff_task(root, path, state.git_panel.diff_staged)
+        }
+        Tab::Status => Task::none(),
+    }
+}
+
+fn diff_task(root: PathBuf, path: Option<String>, staged: bool) -> Task<Msg> {
+    let scope = format!(
+        "{}  ({})",
+        path.clone()
+            .unwrap_or_else(|| "intero repository".to_string()),
+        if staged { "staged" } else { "worktree" }
+    );
+    Task::perform(
+        async move { gitview::diff(&root, path.as_deref(), staged) },
+        move |result| Msg::Git(Edit::DiffLoaded(scope.clone(), result)),
+    )
+}
+
+fn run(
+    state: &mut State,
+    what: &str,
+    operation: impl FnOnce(&Path) -> Result<String, String> + Send + 'static,
+) -> Task<Msg> {
+    let Some(root) = root(state) else {
+        state.status = "Nessun repository Git per questa cartella".to_string();
+        return Task::none();
+    };
+    log_line(state, None, format!("{what} in corso…"));
+    let what = what.to_string();
+    Task::perform(async move { operation(&root) }, move |result| {
+        Msg::Git(Edit::Done(what.clone(), result))
+    })
+}
+
+pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
+    match edit {
+        Edit::Tab(tab) => {
+            state.git_panel.tab = tab;
+            return refresh_tab(state);
+        }
+        Edit::ChooseRepo => {
+            let start = search_dir(state);
+            return Task::perform(
+                async move {
+                    rfd::AsyncFileDialog::new()
+                        .set_title("Apri una cartella/repository Git…")
+                        .set_directory(start)
+                        .pick_folder()
+                        .await
+                        .map(|folder| folder.path().to_path_buf())
+                },
+                |folder| Msg::Git(Edit::RepoChosen(folder)),
+            );
+        }
+        Edit::RepoChosen(folder) => {
+            if let Some(folder) = folder {
+                if gitview::repo_root(&folder).is_none() {
+                    log_line(
+                        state,
+                        Some(false),
+                        format!("Nessun repository Git in {}", folder.display()),
+                    );
+                    return Task::none();
+                }
+                log_line(
+                    state,
+                    Some(true),
+                    format!("Repository aperto: {}", folder.display()),
+                );
+                state.git_panel.root_override = Some(folder);
+                return update_main(state, Msg::GitRefresh);
+            }
+        }
+        Edit::OpenRepoFolder => {
+            if let Some(root) = root(state) {
+                state.status = open_url(&root.display().to_string());
+            }
+        }
+        Edit::Pull => return run(state, "Pull", gitview::pull),
+        Edit::Push => {
+            let branch = state
+                .git_tab_snapshot
+                .as_ref()
+                .and_then(|(_, _, branch)| branch.clone())
+                .unwrap_or_else(|| "HEAD".to_string());
+            return run(state, &format!("Push ({branch})"), gitview::push);
+        }
+        Edit::Stash => return run(state, "Stash", gitview::stash),
+        Edit::StageAll => return run(state, "Stage di tutte le modifiche", gitview::stage_all),
+        Edit::UnstageAll => return run(state, "Svuotamento dello stage", gitview::unstage_all),
+        Edit::Stage(path, stage) => {
+            let what = if stage {
+                format!("Aggiunto allo stage: {path}")
+            } else {
+                format!("Rimosso dallo stage: {path}")
+            };
+            let Some(root) = root(state) else {
+                return Task::none();
+            };
+            return Task::perform(
+                async move {
+                    gitview::stage_path(&root, Path::new(&path), stage).map(|()| String::new())
+                },
+                move |result| Msg::Git(Edit::Done(what.clone(), result)),
+            );
+        }
+        Edit::Done(what, result) => {
+            match result {
+                Ok(output) => {
+                    let detail = output.trim();
+                    if detail.is_empty() {
+                        log_line(state, Some(true), what);
+                    } else {
+                        log_line(state, Some(true), format!("{what}\n{detail}"));
+                    }
+                }
+                Err(error) => log_line(state, Some(false), format!("{what}: {error}")),
+            }
+            return Task::batch([update_main(state, Msg::GitRefresh), refresh_tab(state)]);
+        }
+        Edit::Select(path) => state.git_panel.selected = Some(path),
+        Edit::OpenFile(path) => {
+            if let Some(root) = root(state) {
+                return update_main(state, Msg::ProjectOpen(root.join(path)));
+            }
+        }
+        Edit::LogLoaded(result) => match result {
+            Ok(entries) => state.git_panel.log = entries,
+            Err(error) => log_line(state, Some(false), format!("Log: {error}")),
+        },
+        Edit::ShowCommit(hash) => {
+            let Some(root) = root(state) else {
+                return Task::none();
+            };
+            return Task::perform(async move { gitview::show(&root, &hash) }, |result| {
+                Msg::Git(Edit::DiffLoaded("commit".to_string(), result))
+            });
+        }
+        Edit::ShowDiff(path) => {
+            if path.is_some() {
+                state.git_panel.selected = path;
+            }
+            state.git_panel.tab = Tab::Diff;
+            return refresh_tab(state);
+        }
+        Edit::DiffStaged(staged) => {
+            state.git_panel.diff_staged = staged;
+            return refresh_tab(state);
+        }
+        Edit::DiffLoaded(scope, result) => match result {
+            Ok(diff) if scope == "commit" => {
+                // Come upstream: il dettaglio del commit va nel registro.
+                let short: String = diff.chars().take(2_000).collect();
+                log_line(state, Some(true), short);
+            }
+            Ok(diff) => {
+                let diff = if diff.trim().is_empty() {
+                    "(nessuna differenza)".to_string()
+                } else {
+                    diff
+                };
+                state.git_panel.diff = Some((scope, diff));
+            }
+            Err(error) => log_line(state, Some(false), format!("Diff: {error}")),
+        },
+        Edit::BranchesLoaded(list) => state.git_panel.branches = list,
+        Edit::ConfigLoaded(name, email, config) => {
+            state.git_panel.identity = (name, email);
+            state.git_panel.local_config = config;
+        }
+        Edit::Commit => {
+            let Some((root, entries, branch)) = state.git_tab_snapshot.clone() else {
+                state.status = "Nessun repository Git per questa cartella".to_string();
+                return Task::none();
+            };
+            if entries.is_empty() {
+                log_line(state, Some(false), "Nessuna modifica da committare.");
+                return Task::none();
+            }
+            let staged: Vec<String> = entries
+                .iter()
+                .filter(|entry| is_staged(entry))
+                .map(|entry| entry.path.clone())
+                .collect();
+            if !staged.is_empty() {
+                // Le scelte esplicite dell'utente hanno la precedenza.
+                return update(state, Edit::CommitOpen(staged));
+            }
+            let _ = branch;
+            return Task::perform(
+                async move { gitview::changed_files_vs_remote(&root) },
+                |files| Msg::Git(Edit::CommitOpen(files)),
+            );
+        }
+        Edit::CommitOpen(preselected) => {
+            let Some((_, entries, branch)) = &state.git_tab_snapshot else {
+                return Task::none();
+            };
+            state.git_commit = Some(CommitDialog {
+                branch: branch.clone().unwrap_or_default(),
+                message: text_editor::Content::new(),
+                files: entries
+                    .iter()
+                    .map(|entry| (entry.path.clone(), preselected.contains(&entry.path)))
+                    .collect(),
+            });
+            state.set_editor_keyboard(false);
+            return operation::focus(iced::widget::Id::new(COMMIT_MESSAGE));
+        }
+        Edit::CommitMessage(action) => {
+            if let Some(dialog) = &mut state.git_commit {
+                dialog.message.perform(action);
+            }
+        }
+        Edit::CommitToggle(index) => {
+            if let Some(dialog) = &mut state.git_commit
+                && let Some(file) = dialog.files.get_mut(index)
+            {
+                file.1 = !file.1;
+            }
+        }
+        Edit::CommitCancel => {
+            state.git_commit = None;
+            state.set_editor_keyboard(true);
+        }
+        Edit::CommitConfirm => {
+            let Some(dialog) = &state.git_commit else {
+                return Task::none();
+            };
+            let message = dialog.message.text().trim().to_string();
+            let files: Vec<String> = dialog
+                .files
+                .iter()
+                .filter(|(_, chosen)| *chosen)
+                .map(|(path, _)| path.clone())
+                .collect();
+            if message.is_empty() || files.is_empty() {
+                return Task::none();
+            }
+            state.git_commit = None;
+            state.set_editor_keyboard(true);
+            let count = files.len();
+            return run(state, &format!("Commit di {count} file"), move |root| {
+                gitview::commit_files(root, &message, &files)
+            });
+        }
+        Edit::Discard(path) => {
+            state.git_discard = Some(path);
+            state.set_editor_keyboard(false);
+        }
+        Edit::DiscardCancel => {
+            state.git_discard = None;
+            state.set_editor_keyboard(true);
+        }
+        Edit::DiscardConfirm => {
+            let Some(path) = state.git_discard.take() else {
+                return Task::none();
+            };
+            state.set_editor_keyboard(true);
+            return run(
+                state,
+                &format!("Modifiche annullate: {path}"),
+                move |root| gitview::discard_file(root, &path),
+            );
+        }
+        Edit::OpenRemote(path) => {
+            let Some(root) = root(state) else {
+                return Task::none();
+            };
+            let branch = state
+                .git_tab_snapshot
+                .as_ref()
+                .and_then(|(_, _, branch)| branch.clone())
+                .unwrap_or_default();
+            match gitview::origin_url(&root) {
+                Some(remote) => match gitview::web_url(&remote, &branch, &path) {
+                    Some(url) => state.status = open_url(&url),
+                    None => log_line(state, Some(false), format!("Remote: {remote}")),
+                },
+                None => log_line(state, Some(false), "Nessun remote «origin»"),
+            }
+        }
+        Edit::Credentials => {
+            state.git_credentials = Some(Credentials {
+                name: state.git_panel.identity.0.clone(),
+                email: state.git_panel.identity.1.clone(),
+                github: state.settings.secret("git/github_token"),
+                gitlab: state.settings.secret("git/gitlab_token"),
+                reveal: false,
+            });
+            state.set_editor_keyboard(false);
+        }
+        Edit::CredentialsField(field, value) => {
+            if let Some(credentials) = &mut state.git_credentials {
+                match field {
+                    0 => credentials.name = value,
+                    1 => credentials.email = value,
+                    2 => credentials.github = value,
+                    _ => credentials.gitlab = value,
+                }
+            }
+        }
+        Edit::CredentialsReveal => {
+            if let Some(credentials) = &mut state.git_credentials {
+                credentials.reveal = !credentials.reveal;
+            }
+        }
+        Edit::CredentialsCancel => {
+            state.git_credentials = None;
+            state.set_editor_keyboard(true);
+        }
+        Edit::CredentialsSave => {
+            let Some(credentials) = state.git_credentials.take() else {
+                return Task::none();
+            };
+            state.set_editor_keyboard(true);
+            // Token vuoto = lascia quello salvato (come upstream).
+            for (key, value) in [
+                ("git/github_token", &credentials.github),
+                ("git/gitlab_token", &credentials.gitlab),
+            ] {
+                if !value.trim().is_empty() {
+                    state.settings.set_secret(key, value);
+                }
+            }
+            let Some(root) = root(state) else {
+                return Task::none();
+            };
+            let (name, email) = (credentials.name, credentials.email);
+            return Task::perform(
+                async move {
+                    if !name.trim().is_empty() {
+                        gitview::config_set(&root, "user.name", name.trim())?;
+                    }
+                    if !email.trim().is_empty() {
+                        gitview::config_set(&root, "user.email", email.trim())?;
+                    }
+                    Ok(String::new())
+                },
+                |result| Msg::Git(Edit::Done("Configurazione salvata".to_string(), result)),
+            );
+        }
+    }
+    Task::none()
+}
+
+fn update_main(state: &mut State, msg: Msg) -> Task<Msg> {
+    super::update(state, msg)
+}
+
+/// In stage: indice diverso da ` `, `?`, `!` (come upstream).
+fn is_staged(entry: &gitview::RepoEntry) -> bool {
+    !matches!(entry.staged, ' ' | '?' | '!')
+}
+
+/// Icona, colore e stato di una voce (tabella `_ICONS` upstream).
+fn describe(entry: &gitview::RepoEntry) -> (&'static str, Color, String) {
+    let code = if matches!(entry.staged, ' ' | '?') {
+        entry.unstaged
+    } else {
+        entry.staged
+    };
+    let (icon, color, label) = match code {
+        'A' => ("＋", Color::from_rgb8(0x56, 0xbd, 0x5b), "aggiunto"),
+        'D' => ("－", Color::from_rgb8(0xe0, 0x6c, 0x75), "eliminato"),
+        '?' => ("?", Color::from_rgb8(0x88, 0x88, 0x88), "non tracciato"),
+        'R' => ("➜", Color::from_rgb8(0x61, 0xaf, 0xef), "rinominato"),
+        'U' => ("!", Color::from_rgb8(0xe0, 0x6c, 0x75), "conflitto"),
+        _ => ("✎", Color::from_rgb8(0xf0, 0xb4, 0x29), "modificato"),
+    };
+    let label = if !matches!(entry.staged, ' ' | '?') && !matches!(entry.unstaged, ' ' | '?') {
+        format!("staged + {label}")
+    } else {
+        label.to_string()
+    };
+    (icon, color, label)
+}
+
+/// Colore di una riga di diff (`_colorize_diff` upstream).
+fn diff_color(line: &str, c: Chrome) -> Color {
+    if line.starts_with('+') && !line.starts_with("+++") {
+        Color::from_rgb8(0x56, 0xbd, 0x5b)
+    } else if line.starts_with('-') && !line.starts_with("---") {
+        Color::from_rgb8(0xe0, 0x6c, 0x75)
+    } else if line.starts_with("@@") {
+        Color::from_rgb8(0x61, 0xaf, 0xef)
+    } else {
+        c.text
+    }
+}
+
+fn small(label: String, c: Chrome) -> iced::widget::Text<'static> {
+    text(label).size(11).color(c.text)
+}
+
+pub fn view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let panel = &state.git_panel;
+    let (repo_label, branch_label) = match &state.git_tab_snapshot {
+        Some((root, _, branch)) => (
+            root.file_name().map_or_else(
+                || root.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            ),
+            branch.clone().unwrap_or_else(|| "HEAD".to_string()),
+        ),
+        None => ("Nessun repository".to_string(), String::new()),
+    };
+    let header = row![
+        text(repo_label).size(11).color(c.text).width(Length::Fill),
+        // Clic sulla branch: cambio rapido (menu delle branch).
+        mouse_area(
+            text(branch_label)
+                .size(11)
+                .color(Color::from_rgb8(0x7e, 0xc8, 0xe3))
+        )
+        .on_press(Msg::GitBranchMenu),
+        dynamic_button(c, "Repo…", Msg::Git(Edit::ChooseRepo)),
+        dynamic_button(c, "↻", Msg::GitRefresh),
+    ]
+    .spacing(4)
+    .align_y(iced::Alignment::Center)
+    .padding(Padding::from([4.0, 6.0]));
+    let Some((_, entries, _)) = &state.git_tab_snapshot else {
+        return column![
+            header,
+            container(
+                text("Apri un file in un repository Git oppure scegli una cartella (Repo…).")
+                    .size(11)
+                    .color(c.text_dim)
+            )
+            .padding(Padding::from([6.0, 8.0])),
+        ]
+        .height(Length::Fill)
+        .into();
+    };
+    let actions = row![
+        dynamic_button(c, "↓ Pull", Msg::Git(Edit::Pull)),
+        dynamic_button(c, "✓ Commit", Msg::Git(Edit::Commit)),
+        dynamic_button(c, "↑ Push", Msg::Git(Edit::Push)),
+        dynamic_button(c, "≡ Stash", Msg::Git(Edit::Stash)),
+        dynamic_button(c, "⋯", Msg::GitActionsMenu),
+    ]
+    .spacing(4)
+    .padding(Padding::from([0.0, 6.0]))
+    .wrap()
+    .vertical_spacing(4.0);
+    let body: Element<'_, Msg> = match panel.tab {
+        Tab::Status => status_view(state, entries, c),
+        Tab::Log => log_view(panel, c),
+        Tab::Diff => diff_view(panel, c),
+        Tab::Branch => branch_view(state, c),
+        Tab::Config => config_view(panel, c),
+    };
+    let tabs = row(TABS
+        .iter()
+        .map(|(tab, label)| panel_tab(label, panel.tab == *tab, Msg::Git(Edit::Tab(*tab)), c)))
+    .spacing(2)
+    .padding(Padding::from([2.0, 6.0]))
+    .wrap();
+    let ops = scrollable(
+        column(panel.ops.iter().rev().take(20).map(|(ok, line)| {
+            let color = match ok {
+                Some(true) => Color::from_rgb8(0x56, 0xbd, 0x5b),
+                Some(false) => Color::from_rgb8(0xe0, 0x6c, 0x75),
+                None => c.text_dim,
+            };
+            text(line.clone())
+                .size(10)
+                .font(Font::MONOSPACE)
+                .color(color)
+                .into()
+        }))
+        .spacing(1),
+    )
+    .height(Length::Fixed(80.0));
+    column![
+        header,
+        actions,
+        container(body).height(Length::Fill),
+        tabs,
+        container(ops)
+            .padding(Padding::from([2.0, 6.0]))
+            .width(Length::Fill),
+    ]
+    .spacing(4)
+    .height(Length::Fill)
+    .into()
+}
+
+fn status_view<'a>(
+    state: &'a State,
+    entries: &'a [gitview::RepoEntry],
+    c: Chrome,
+) -> Element<'a, Msg> {
+    let buttons = row![
+        dynamic_button(c, "Stage all", Msg::Git(Edit::StageAll)),
+        dynamic_button(c, "Unstage all", Msg::Git(Edit::UnstageAll)),
+    ]
+    .spacing(4)
+    .padding(Padding::from([0.0, 6.0]));
+    let mut list = column![].spacing(0);
+    if entries.is_empty() {
+        list = list.push(
+            container(text("Nessuna modifica").size(11).color(c.text_dim))
+                .padding(Padding::from([4.0, 8.0])),
+        );
+    }
+    let selected = state.git_panel.selected.as_deref();
+    for entry in entries {
+        let staged = is_staged(entry);
+        let (icon, color, label) = describe(entry);
+        let path = entry.path.clone();
+        let line = row![
+            dynamic_button(
+                c,
+                if staged { "☑" } else { "☐" },
+                Msg::Git(Edit::Stage(path.clone(), !staged)),
+            ),
+            text(icon).size(11).color(color).width(Length::Fixed(14.0)),
+            text(entry.path.clone())
+                .size(11)
+                .font(Font::MONOSPACE)
+                .color(c.text)
+                .width(Length::Fill),
+            text(label).size(10).color(c.text_dim),
+        ]
+        .spacing(4)
+        .align_y(iced::Alignment::Center)
+        .padding(Padding::from([0.0, 6.0]));
+        let highlight = selected == Some(entry.path.as_str());
+        list = list.push(
+            mouse_area(
+                container(line)
+                    .width(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: highlight.then_some(Background::Color(c.tab_active)),
+                        ..Default::default()
+                    }),
+            )
+            .on_press(Msg::Git(Edit::Select(path.clone())))
+            .on_double_click(Msg::Git(Edit::OpenFile(path.clone())))
+            .on_right_press(Msg::PopupOpen(vec![
+                PopupItem::Item(
+                    "Aggiungi allo stage".to_string(),
+                    Msg::Git(Edit::Stage(path.clone(), true)),
+                ),
+                PopupItem::Item(
+                    "Rimuovi dallo stage".to_string(),
+                    Msg::Git(Edit::Stage(path.clone(), false)),
+                ),
+                PopupItem::Sep,
+                PopupItem::Item(
+                    "Mostra diff".to_string(),
+                    Msg::Git(Edit::ShowDiff(Some(path.clone()))),
+                ),
+                PopupItem::Item(
+                    "Apri nell'editor".to_string(),
+                    Msg::Git(Edit::OpenFile(path.clone())),
+                ),
+                PopupItem::Item(
+                    "Apri su GitHub/GitLab".to_string(),
+                    Msg::Git(Edit::OpenRemote(path.clone())),
+                ),
+                PopupItem::Sep,
+                PopupItem::Item(
+                    "Annulla modifiche…".to_string(),
+                    Msg::Git(Edit::Discard(path.clone())),
+                ),
+            ])),
+        );
+    }
+    let staged_count = entries.iter().filter(|entry| is_staged(entry)).count();
+    column![
+        buttons,
+        scrollable(list).height(Length::Fill),
+        container(small(
+            format!(
+                "{} file modificati · {staged_count} in stage",
+                entries.len()
+            ),
+            c
+        ))
+        .padding(Padding::from([0.0, 8.0])),
+    ]
+    .spacing(4)
+    .into()
+}
+
+fn log_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
+    // Due righe per commit: il pannello laterale è stretto per quattro
+    // colonne (Hash, Data, Autore, Messaggio come upstream).
+    let rows = column(panel.log.iter().map(|entry| {
+        mouse_area(
+            column![
+                row![
+                    text(entry.short.clone())
+                        .size(11)
+                        .font(Font::MONOSPACE)
+                        .color(Color::from_rgb8(0xf0, 0xb4, 0x29)),
+                    text(entry.date.clone()).size(10).color(c.text_dim),
+                    text(entry.author.clone()).size(10).color(c.text_dim),
+                ]
+                .spacing(8),
+                text(entry.message.clone()).size(11).color(c.text),
+            ]
+            .spacing(1)
+            .padding(Padding::from([3.0, 8.0])),
+        )
+        .on_press(Msg::Git(Edit::ShowCommit(entry.hash.clone())))
+        .into()
+    }));
+    scrollable(rows).height(Length::Fill).into()
+}
+
+fn diff_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
+    let top = row![
+        dynamic_button(
+            c,
+            if panel.diff_staged {
+                "☑ Staged"
+            } else {
+                "☐ Staged"
+            },
+            Msg::Git(Edit::DiffStaged(!panel.diff_staged)),
+        ),
+        dynamic_button(c, "Aggiorna diff", Msg::Git(Edit::ShowDiff(None))),
+    ]
+    .spacing(4)
+    .padding(Padding::from([0.0, 6.0]));
+    let (scope, diff) = panel
+        .diff
+        .as_ref()
+        .map_or(("", ""), |(scope, diff)| (scope.as_str(), diff.as_str()));
+    let lines = column(diff.lines().take(5_000).map(|line| {
+        text(line.to_string())
+            .size(11)
+            .font(Font::MONOSPACE)
+            .color(diff_color(line, c))
+            .into()
+    }));
+    column![
+        top,
+        container(small(scope.to_string(), c)).padding(Padding::from([0.0, 8.0])),
+        scrollable(container(lines).padding(Padding::from([0.0, 8.0]))).height(Length::Fill),
+    ]
+    .spacing(4)
+    .into()
+}
+
+fn branch_view(state: &State, c: Chrome) -> Element<'_, Msg> {
+    let current = state
+        .git_tab_snapshot
+        .as_ref()
+        .and_then(|(_, _, branch)| branch.clone())
+        .unwrap_or_default();
+    let list = column(state.git_panel.branches.iter().map(|name| {
+        let is_current = *name == current;
+        mouse_area(
+            container(
+                text(format!("{}{name}", if is_current { "★ " } else { "  " }))
+                    .size(11)
+                    .color(if is_current {
+                        Color::from_rgb8(0x7e, 0xc8, 0xe3)
+                    } else {
+                        c.text
+                    }),
+            )
+            .padding(Padding::from([2.0, 8.0]))
+            .width(Length::Fill),
+        )
+        .on_double_click(Msg::GitCheckout(name.clone()))
+        .on_right_press(Msg::PopupOpen(vec![PopupItem::Item(
+            "Checkout".to_string(),
+            Msg::GitCheckout(name.clone()),
+        )]))
+        .into()
+    }));
+    column![
+        scrollable(list).height(Length::Fill),
+        row![dynamic_button(c, "Nuova branch", Msg::GitNewBranchPrompt)]
+            .padding(Padding::from([0.0, 6.0])),
+        container(small("Doppio clic = checkout".to_string(), c))
+            .padding(Padding::from([0.0, 8.0])),
+    ]
+    .spacing(4)
+    .into()
+}
+
+fn config_view(panel: &Panel, c: Chrome) -> Element<'_, Msg> {
+    let (name, email) = &panel.identity;
+    let dash = |value: &str| {
+        if value.is_empty() {
+            "—".to_string()
+        } else {
+            value.to_string()
+        }
+    };
+    column![
+        small(format!("Nome: {}", dash(name)), c),
+        small(format!("Email: {}", dash(email)), c),
+        dynamic_button(c, "Configura utente e token…", Msg::Git(Edit::Credentials)),
+        dynamic_button(
+            c,
+            "Apri cartella repository",
+            Msg::Git(Edit::OpenRepoFolder)
+        ),
+        small("Configurazione locale:".to_string(), c),
+        scrollable(
+            text(panel.local_config.clone())
+                .size(10)
+                .font(Font::MONOSPACE)
+                .color(c.text_dim)
+        )
+        .height(Length::Fill),
+    ]
+    .spacing(6)
+    .padding(Padding::from([4.0, 8.0]))
+    .into()
+}
+
+/// Dialogo di commit (`_CommitDialog` upstream).
+pub fn commit_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(dialog) = &state.git_commit else {
+        return Space::new().into();
+    };
+    let chosen = dialog.files.iter().filter(|(_, on)| *on).count();
+    let ready = chosen > 0 && !dialog.message.text().trim().is_empty();
+    let files = column(dialog.files.iter().enumerate().map(|(index, (path, on))| {
+        dynamic_button(
+            c,
+            &format!("{} {path}", if *on { "☑" } else { "☐" }),
+            Msg::Git(Edit::CommitToggle(index)),
+        )
+    }))
+    .spacing(2);
+    let confirm: Element<'_, Msg> = if ready {
+        settings_button(c, "Commit", Msg::Git(Edit::CommitConfirm))
+    } else {
+        text("Commit").size(13).color(c.text_dim).into()
+    };
+    let panel = container(
+        column![
+            text("Commit").size(20).color(c.text),
+            text(format!(
+                "Branch: {} — {} file modificati",
+                if dialog.branch.is_empty() {
+                    "?"
+                } else {
+                    &dialog.branch
+                },
+                dialog.files.len()
+            ))
+            .size(13)
+            .color(c.text),
+            text(
+                "Preselezionati i file in stage o modificati rispetto al remote; \
+                 i file non tracciati restano deselezionati."
+            )
+            .size(11)
+            .color(c.text_dim),
+            text("Messaggio di commit:").size(12).color(c.text_dim),
+            text_editor(&dialog.message)
+                .id(iced::widget::Id::new(COMMIT_MESSAGE))
+                .placeholder("Descrivi la modifica (obbligatorio)…")
+                .on_action(|action| Msg::Git(Edit::CommitMessage(action)))
+                .height(Length::Fixed(90.0))
+                .padding(Padding::from([6.0, 8.0])),
+            text("File da includere:").size(12).color(c.text_dim),
+            scrollable(files).height(Length::Fixed(200.0)),
+            row![
+                Space::new().width(Length::Fill),
+                confirm,
+                settings_button(c, "Annulla", Msg::Git(Edit::CommitCancel)),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(8),
+    )
+    .width(Length::Fixed(560.0))
+    .padding(Padding::from(20))
+    .style(move |_| overlay_style(c, dark));
+    centered(panel, Msg::Git(Edit::CommitCancel))
+}
+
+/// Conferma «Annulla modifiche» (non recuperabile).
+pub fn discard_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(path) = &state.git_discard else {
+        return Space::new().into();
+    };
+    let panel = container(
+        column![
+            text("Git").size(18).color(c.text),
+            text(format!(
+                "Annullare le modifiche a «{path}»?\nL'operazione non è recuperabile."
+            ))
+            .size(13)
+            .color(c.text),
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "Sì", Msg::Git(Edit::DiscardConfirm)),
+                settings_button(c, "No", Msg::Git(Edit::DiscardCancel)),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(440.0))
+    .padding(Padding::from(20))
+    .style(move |_| overlay_style(c, dark));
+    centered(panel, Msg::Git(Edit::DiscardCancel))
+}
+
+/// Dialogo «Configura utente e token» (`_CredentialsDialog` upstream).
+pub fn credentials_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(credentials) = &state.git_credentials else {
+        return Space::new().into();
+    };
+    let field = |label: &'static str, value: &str, index: u8, secret: bool| {
+        row![
+            text(label)
+                .size(12)
+                .color(c.text)
+                .width(Length::Fixed(120.0)),
+            text_input("", value)
+                .secure(secret && !credentials.reveal)
+                .style(qt_line_edit_style(c))
+                .on_input(move |value| Msg::Git(Edit::CredentialsField(index, value)))
+                .padding(Padding::from([5.0, 8.0])),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center)
+    };
+    let panel = container(
+        column![
+            text("Credenziali Git").size(20).color(c.text),
+            text("Identità").size(12).color(c.text_dim),
+            field("Nome", &credentials.name, 0, false),
+            field("Email", &credentials.email, 1, false),
+            text("GitHub Personal Access Token")
+                .size(12)
+                .color(c.text_dim),
+            field("Token", &credentials.github, 2, true),
+            text("GitLab Personal Access Token")
+                .size(12)
+                .color(c.text_dim),
+            field("Token", &credentials.gitlab, 3, true),
+            text("I token restano nel file segreti (permessi 0600), mai nelle impostazioni.")
+                .size(11)
+                .color(c.text_dim),
+            row![
+                dynamic_button(
+                    c,
+                    if credentials.reveal {
+                        "☑ Mostra token"
+                    } else {
+                        "☐ Mostra token"
+                    },
+                    Msg::Git(Edit::CredentialsReveal),
+                ),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Salva", Msg::Git(Edit::CredentialsSave)),
+                settings_button(c, "Annulla", Msg::Git(Edit::CredentialsCancel)),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(8),
+    )
+    .width(Length::Fixed(520.0))
+    .padding(Padding::from(20))
+    .style(move |_| overlay_style(c, dark));
+    centered(panel, Msg::Git(Edit::CredentialsCancel))
+}
+
+fn centered<'a>(panel: iced::widget::Container<'a, Msg>, outside: Msg) -> Element<'a, Msg> {
+    mouse_area(
+        container(mouse_area(panel).on_press(Msg::PanelPress))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(outside)
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn web_url_follows_upstream_rules() {
+        assert_eq!(
+            gitview::web_url("git@github.com:buzzqw/OxiPad.git", "master", "docs/a.md").as_deref(),
+            Some("https://github.com/buzzqw/OxiPad/blob/master/docs/a.md")
+        );
+        assert_eq!(
+            gitview::web_url("https://gitlab.com/x/y.git", "dev", "f").as_deref(),
+            Some("https://gitlab.com/x/y/blob/dev/f")
+        );
+        assert_eq!(gitview::web_url("/srv/repo.git", "m", "f"), None);
+    }
+
+    #[test]
+    fn log_lines_parse() {
+        let out = "abc123\u{1f}abc\u{1f}2026-12-13 10:00\u{1f}Ada\u{1f}Primo commit\n";
+        let log = gitview::parse_log(out);
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].short, "abc");
+        assert_eq!(log[0].message, "Primo commit");
+    }
+}

@@ -464,12 +464,10 @@ pub fn stage_all(root: &Path) -> Result<String, String> {
     git_ok(root, &["add", "-A"])
 }
 
-/// Commit con messaggio (`git commit -m`).
-pub fn commit(root: &Path, message: &str) -> Result<String, String> {
-    let message = message.trim();
-    if message.is_empty() {
-        return Err("Messaggio di commit vuoto".to_string());
-    }
+/// Commit di tutto ciò che è in stage (solo test: il pannello usa
+/// [`commit_files`]).
+#[cfg(test)]
+fn commit(root: &Path, message: &str) -> Result<String, String> {
     git_ok(root, &["commit", "-m", message])
 }
 
@@ -520,6 +518,159 @@ pub fn create_branch(root: &Path, name: &str) -> Result<(), String> {
     }
     git_ok(root, &["checkout", "-b", name])?;
     Ok(())
+}
+
+/// Voce del log (`git log`), come la tabella Hash/Data/Autore/Messaggio
+/// di NotePadPQ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogEntry {
+    pub hash: String,
+    pub short: String,
+    pub date: String,
+    pub author: String,
+    pub message: String,
+}
+
+/// Ultimi `count` commit.
+pub fn log(root: &Path, count: usize) -> Result<Vec<LogEntry>, String> {
+    let count = format!("-{count}");
+    let output = git_ok(
+        root,
+        &[
+            "log",
+            &count,
+            "--date=format:%Y-%m-%d %H:%M",
+            "--pretty=format:%H%x1f%h%x1f%ad%x1f%an%x1f%s",
+        ],
+    )?;
+    Ok(parse_log(&output))
+}
+
+pub fn parse_log(output: &str) -> Vec<LogEntry> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\u{1f}');
+            Some(LogEntry {
+                hash: parts.next()?.to_string(),
+                short: parts.next()?.to_string(),
+                date: parts.next()?.to_string(),
+                author: parts.next()?.to_string(),
+                message: parts.next().unwrap_or("").to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Dettaglio di un commit (`git show --stat`).
+pub fn show(root: &Path, hash: &str) -> Result<String, String> {
+    git_ok(root, &["show", "--stat", "--format=fuller", hash])
+}
+
+/// Diff di un file o del repository, del worktree o dello stage.
+pub fn diff(root: &Path, path: Option<&str>, staged: bool) -> Result<String, String> {
+    let mut args = vec!["diff"];
+    if staged {
+        args.push("--cached");
+    }
+    if let Some(path) = path {
+        args.push("--");
+        args.push(path);
+    }
+    git_ok(root, &args)
+}
+
+/// File diversi dal remoto (`@{upstream}`, ref locale: niente rete) o, senza
+/// upstream, da HEAD. I non tracciati non ci sono.
+pub fn changed_files_vs_remote(root: &Path) -> Vec<String> {
+    git_ok(root, &["diff", "--name-only", "@{upstream}"])
+        .or_else(|_| git_ok(root, &["diff", "--name-only", "HEAD"]))
+        .map(|out| {
+            out.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Svuota lo stage (`git reset -q`).
+pub fn unstage_all(root: &Path) -> Result<String, String> {
+    git_ok(root, &["reset", "-q"])
+}
+
+/// Annulla le modifiche di un file tracciato (`git checkout -- file`).
+pub fn discard_file(root: &Path, path: &str) -> Result<String, String> {
+    git_ok(root, &["checkout", "--", path])
+}
+
+/// Commit dei soli file scelti: i non tracciati scelti vanno prima
+/// aggiunti, poi `git commit -m msg -- file…` (pathspec: gli altri file in
+/// stage restano fuori, come in NotePadPQ).
+pub fn commit_files(root: &Path, message: &str, files: &[String]) -> Result<String, String> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err("Messaggio di commit vuoto".to_string());
+    }
+    if files.is_empty() {
+        return Err("Seleziona almeno un file da includere nel commit.".to_string());
+    }
+    let untracked: Vec<String> = repo_entries(root)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.is_untracked() && files.contains(&entry.path))
+        .map(|entry| entry.path)
+        .collect();
+    if !untracked.is_empty() {
+        let mut args = vec!["add", "--"];
+        args.extend(untracked.iter().map(String::as_str));
+        git_ok(root, &args)?;
+    }
+    let mut args = vec!["commit", "-m", message, "--"];
+    args.extend(files.iter().map(String::as_str));
+    git_ok(root, &args)
+}
+
+/// Valore di configurazione del repository (`git config key`).
+pub fn config_get(root: &Path, key: &str) -> String {
+    git_ok(root, &["config", key])
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Imposta un valore di configurazione locale (`git config key value`).
+pub fn config_set(root: &Path, key: &str, value: &str) -> Result<String, String> {
+    git_ok(root, &["config", key, value])
+}
+
+/// Configurazione locale (`git config --local --list`).
+pub fn local_config(root: &Path) -> String {
+    git_ok(root, &["config", "--local", "--list"]).unwrap_or_default()
+}
+
+/// URL del remoto `origin`.
+pub fn origin_url(root: &Path) -> Option<String> {
+    git_ok(root, &["remote", "get-url", "origin"])
+        .ok()
+        .map(|url| url.trim().to_string())
+        .filter(|url| !url.is_empty())
+}
+
+/// Pagina web del file sul remoto GitHub/GitLab (come NotePadPQ: SSH
+/// `git@host:path` diventa `https://host/path`, poi `/blob/<branch>/<file>`).
+pub fn web_url(remote: &str, branch: &str, file: &str) -> Option<String> {
+    let remote = remote.trim();
+    let base = if let Some(rest) = remote.strip_prefix("git@") {
+        let (host, path) = rest.split_once(':')?;
+        format!("https://{host}/{path}")
+    } else if remote.starts_with("https://") {
+        remote.to_string()
+    } else {
+        return None;
+    };
+    let base = base.strip_suffix(".git").unwrap_or(&base);
+    Some(format!("{base}/blob/{branch}/{file}"))
 }
 
 fn run_git(directory: &Path, args: &[&str], path: &Path) -> Option<String> {
@@ -868,7 +1019,7 @@ mod action_tests {
         git_ok(&dir, &["config", "user.name", "OxiPad Test"]).unwrap();
         std::fs::write(dir.join("nota.txt"), "ciao\n").unwrap();
         stage_all(&dir).unwrap();
-        let output = commit(&dir, "primo commit").unwrap();
+        let output = commit_files(&dir, "primo commit", &["nota.txt".to_string()]).unwrap();
         assert!(output.contains("primo commit"), "{output}");
         let log = git_ok(&dir, &["log", "-1", "--pretty=%s"]).unwrap();
         assert_eq!(log.trim(), "primo commit");

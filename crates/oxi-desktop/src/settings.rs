@@ -1119,6 +1119,43 @@ impl AppSettings {
         true
     }
 
+    /// Segreto qualsiasi dal file segreti (`git/github_token`, …).
+    pub fn secret(&self, key: &str) -> String {
+        let Some(path) = self.secrets_path() else {
+            return String::new();
+        };
+        SettingsFile::load_or_default(&path)
+            .ok()
+            .and_then(|file| file.get_str(key))
+            .unwrap_or_default()
+    }
+
+    /// Salva un segreto nel file segreti (0600 su Unix), come la chiave AI.
+    pub fn set_secret(&self, key: &str, value: &str) -> bool {
+        let Some(path) = self.secrets_path() else {
+            return false;
+        };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let Ok(mut file) = SettingsFile::load_or_default(&path) else {
+            return false;
+        };
+        if file
+            .set(key, SettingValue::String(value.trim().to_string()))
+            .is_err()
+            || file.save(&path).is_err()
+        {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+        true
+    }
+
     fn secrets_path(&self) -> Option<PathBuf> {
         self.path.parent().map(|dir| dir.join("secrets.toml"))
     }
