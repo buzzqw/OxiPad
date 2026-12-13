@@ -168,8 +168,48 @@ fn paint_editor_overlays(
     }
 }
 
+/// Monospace preferiti su Linux, nell'ordine di NotePadPQ
+/// (`core/platform.py::_MONOSPACE_PREFERENCES`).
+const MONOSPACE_PREFERENCES: [&str; 6] = [
+    "JetBrains Mono",
+    "Fira Code",
+    "Hack",
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "Courier New",
+];
+
+/// Primo monospace preferito installato, cercato una volta sola nel
+/// database dei font già caricato da iced (nessun I/O in più).
+///
+/// Serve una famiglia concreta: con la generica `Monospace` cosmic-text
+/// non trova le varianti corsive (DejaVu ha solo «Oblique») e i token
+/// in corsivo del tema (commenti) uscivano dritti.
+fn preferred_monospace() -> Option<&'static str> {
+    static PREFERRED: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    *PREFERRED.get_or_init(|| {
+        let mut system = iced::advanced::graphics::text::font_system().write().ok()?;
+        let installed: std::collections::HashSet<String> = system
+            .raw()
+            .db()
+            .faces()
+            .flat_map(|face| face.families.iter().map(|(name, _)| name.to_lowercase()))
+            .collect();
+        pick_monospace(&installed)
+    })
+}
+
+fn pick_monospace(installed: &std::collections::HashSet<String>) -> Option<&'static str> {
+    MONOSPACE_PREFERENCES
+        .into_iter()
+        .find(|name| installed.contains(&name.to_lowercase()))
+}
+
 fn font_for_family(family: Option<&str>) -> Font {
-    let Some(name) = family.filter(|name| !name.trim().is_empty()) else {
+    let Some(name) = family
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| preferred_monospace())
+    else {
         return Font::MONOSPACE;
     };
     static CACHE: std::sync::OnceLock<
@@ -2050,6 +2090,27 @@ mod tests {
         assert_eq!(palette.background(HighlightClass::Comment), None);
         assert!(!palette.bold(HighlightClass::Comment));
         assert!(!palette.italic(HighlightClass::Comment));
+    }
+
+    #[test]
+    fn default_font_is_the_first_installed_upstream_monospace() {
+        let installed = |names: &[&str]| -> std::collections::HashSet<String> {
+            names.iter().map(|name| name.to_lowercase()).collect()
+        };
+        assert_eq!(
+            pick_monospace(&installed(&["liberation mono", "dejavu sans mono"])),
+            Some("DejaVu Sans Mono")
+        );
+        assert_eq!(
+            pick_monospace(&installed(&["Hack", "JetBrains Mono"])),
+            Some("JetBrains Mono")
+        );
+        assert_eq!(pick_monospace(&installed(&["Noto Sans"])), None);
+        // Senza preferenza e senza monospace noti resta il generico.
+        assert!(matches!(
+            font_for_family(Some("Iosevka")).family,
+            iced::font::Family::Name("Iosevka")
+        ));
     }
 
     #[cfg(feature = "highlight")]

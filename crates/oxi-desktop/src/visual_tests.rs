@@ -74,6 +74,10 @@ fn shortcuts_are_blocked_while_a_dialog_is_open() {
 }
 
 fn ctrl(c: char) -> keyboard::Event {
+    chord(c, keyboard::Modifiers::CTRL)
+}
+
+fn chord(c: char, modifiers: keyboard::Modifiers) -> keyboard::Event {
     let key = keyboard::Key::Character(c.to_string().into());
     keyboard::Event::KeyPressed {
         key: key.clone(),
@@ -82,10 +86,66 @@ fn ctrl(c: char) -> keyboard::Event {
             keyboard::key::NativeCode::Unidentified,
         ),
         location: keyboard::Location::Standard,
-        modifiers: keyboard::Modifiers::CTRL,
+        modifiers,
         text: None,
         repeat: false,
     }
+}
+
+/// Ctrl+0 è doppia in NotePadPQ (zoom e marchi): con marchi presenti li
+/// toglie, altrimenti riporta lo zoom predefinito.
+#[test]
+fn ctrl_zero_clears_marks_or_resets_zoom() {
+    isolate_network();
+    let env = Env::new("vista-ctrl0");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    let default_size = state.settings.font_size();
+    state.settings.set_font_size(default_size + 3);
+    crate::menu_audit::select(&mut state, 55, 58);
+    let _ = run_action(&mut state, Action::MarkWithColor(1));
+    assert!(!state.active_editor().unwrap().marks().is_empty());
+    let _ = update(&mut state, Msg::Key(ctrl('0')));
+    assert!(
+        state.active_editor().unwrap().marks().is_empty(),
+        "marchi rimasti"
+    );
+    assert_eq!(state.settings.font_size(), default_size + 3, "zoom toccato");
+    let _ = update(&mut state, Msg::Key(ctrl('0')));
+    assert_eq!(
+        state.settings.font_size(),
+        default_size,
+        "zoom non azzerato"
+    );
+}
+
+/// Ctrl+Alt+R in un documento LaTeX inserisce il riferimento all'etichetta
+/// successiva (upstream la scorciatoia è ambigua e non fa nulla); altrove
+/// resta «Ruota split view».
+#[test]
+fn ctrl_alt_r_inserts_the_next_reference_in_latex() {
+    isolate_network();
+    let env = Env::new("vista-ctrlaltr");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    crate::menu_audit::select(&mut state, 0, 0);
+    let _ = update(
+        &mut state,
+        Msg::Key(chord(
+            'r',
+            keyboard::Modifiers::CTRL | keyboard::Modifiers::ALT,
+        )),
+    );
+    let text = state.active_editor().unwrap().text().to_string();
+    assert!(text.starts_with("\\ref{sec:uno}"), "{text}");
+    let (mut state, _) = fresh(&env, 2, Doc::Md);
+    let before = state.active_editor().unwrap().text().to_string();
+    let _ = update(
+        &mut state,
+        Msg::Key(chord(
+            'r',
+            keyboard::Modifiers::CTRL | keyboard::Modifiers::ALT,
+        )),
+    );
+    assert_eq!(state.active_editor().unwrap().text(), before);
 }
 
 /// Un `.tex` senza PDF non deve mostrare un segnaposto nell'anteprima.
@@ -193,6 +253,204 @@ fn menu_icons_match_notepadpq() {
     assert!(
         wrong.is_empty(),
         "{} voci senza l'icona di NotePadPQ:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// Scorciatoia confrontabile: modificatori in ordine fisso, minuscole.
+fn norm_shortcut(shortcut: &str) -> String {
+    let mut mods = Vec::new();
+    let mut key = String::new();
+    for part in shortcut.split('+').map(str::trim).filter(|p| !p.is_empty()) {
+        match part.to_lowercase().as_str() {
+            "ctrl" | "control" => mods.push(0),
+            "alt" => mods.push(1),
+            "shift" => mods.push(2),
+            "meta" | "super" => mods.push(3),
+            other => key = other.to_string(),
+        }
+    }
+    mods.sort_unstable();
+    let names = ["ctrl", "alt", "shift", "meta"];
+    let mut out: Vec<String> = mods.iter().map(|m| names[*m].to_string()).collect();
+    if !key.is_empty() {
+        out.push(key);
+    }
+    out.join("+")
+}
+
+type Containers = std::collections::BTreeMap<String, Vec<(String, String)>>;
+
+/// Contenitore (menu o sottomenu, per percorso) → voci in ordine con la
+/// scorciatoia normalizzata.
+fn oxi_containers(state: &State) -> Containers {
+    fn walk(path: &str, items: &[Entry], out: &mut Containers) {
+        for entry in items {
+            let (label, shortcut) = match entry {
+                Entry::Item {
+                    label, shortcut, ..
+                } => (label, norm_shortcut(shortcut)),
+                Entry::Sub { label, .. } => (label, String::new()),
+                _ => continue,
+            };
+            out.entry(path.to_string())
+                .or_default()
+                .push((norm(label), shortcut));
+            walk(&format!("{path} › {}", norm(label)), entry.children(), out);
+        }
+    }
+    let mut out = Containers::new();
+    for menu in state.menus().iter() {
+        walk(&norm(&menu.title), &menu.items, &mut out);
+    }
+    out
+}
+
+fn npq_containers() -> Containers {
+    let mut out = Containers::new();
+    for row in NPQ_MENU.lines().filter(|line| !line.starts_with('#')) {
+        let cells: Vec<&str> = row.split('\t').collect();
+        let parts: Vec<String> = cells[0].split(" › ").map(norm).collect();
+        let (label, parent) = parts.split_last().unwrap();
+        let shortcut = cells.get(3).map_or_else(String::new, |s| norm_shortcut(s));
+        out.entry(parent.join(" › "))
+            .or_default()
+            .push((label.replace("notepadpq", "oxipad"), shortcut));
+    }
+    out
+}
+
+/// Voci di upstream non ancora pari, ognuna con il suo punto aperto in
+/// `claude-oxipad.md`. L'elenco può solo accorciarsi: una voce sistemata
+/// ma ancora qui fa fallire il test.
+const KNOWN_GAPS: &[(&str, &str)] = &[
+    (
+        "latex › bibliografia › editor bibtex",
+        "P-17 editor tabellare BibTeX",
+    ),
+    (
+        "latex › strumenti progetto › ✓ acceleratore c++ latex attivo",
+        "non applicabile: lexer nativo",
+    ),
+    (
+        "plugin › ai assistant",
+        "P-01: upstream è una voce che apre il pannello",
+    ),
+    (
+        "plugin › confronta e unisci",
+        "P-05: upstream è una voce che apre il dock",
+    ),
+    (
+        "plugin › visualizzatore hex",
+        "P-09: upstream è una voce che apre il dock",
+    ),
+    (
+        "plugin › rest client",
+        "P-12: upstream è una voce che apre il dock",
+    ),
+    (
+        "plugin › cerca pq",
+        "P-14: upstream è una voce che apre il dock",
+    ),
+    ("plugin › database › nuova connessione", "P-06"),
+    ("plugin › database › connessioni salvate", "P-06"),
+    ("plugin › database › gestione driver", "P-06"),
+    ("plugin › ricerca web › web search", "P-16"),
+    ("plugin › ricerca web › impostazioni ricerca web", "P-16"),
+    (
+        "visualizza › lista degli include",
+        "DEC-4: Ctrl+Shift+I resta «Aumenta indentazione»",
+    ),
+];
+
+/// Contenitori il cui contenuto è dinamico (elenchi di file/finestre).
+const DYNAMIC: &[&str] = &["file › file recenti", "finestre"];
+
+/// Scorciatoie diverse da upstream per scelta registrata (DEC-4 e
+/// `claude-oxipad.md`): `percorso → scorciatoia di OxiPad`.
+const SHORTCUT_DEVIATIONS: &[(&str, &str)] = &[];
+
+/// Ogni menu e sottomenu ha le voci di NotePadPQ nello stesso ordine e
+/// con le stesse scorciatoie; le voci in più di OxiPad stanno in coda.
+#[test]
+fn menubar_order_and_shortcuts_match_the_live_reference() {
+    isolate_network();
+    let env = Env::new("vista-ordine");
+    let (state, _) = fresh(&env, 1, Doc::Tex);
+    let have = oxi_containers(&state);
+    let want = npq_containers();
+    let mut wrong = Vec::new();
+    for (path, upstream) in &want {
+        if DYNAMIC.iter().any(|d| path == d) {
+            continue;
+        }
+        let skipped = |label: &str| {
+            let full = if path.is_empty() {
+                label.to_string()
+            } else {
+                format!("{path} › {label}")
+            };
+            NOT_YET.iter().any(|p| full.starts_with(&norm(p)))
+        };
+        let Some(ours) = have.get(path) else {
+            if !upstream.iter().all(|(l, _)| skipped(l)) {
+                wrong.push(format!("{path}: contenitore assente"));
+            }
+            continue;
+        };
+        let our_labels: Vec<&str> = ours.iter().map(|(l, _)| l.as_str()).collect();
+        let mut last = 0usize;
+        for (label, shortcut) in upstream {
+            if skipped(label) {
+                continue;
+            }
+            match our_labels.iter().position(|l| l == label) {
+                None => wrong.push(format!("{path} › {label}: voce assente")),
+                Some(at) => {
+                    if at < last {
+                        wrong.push(format!("{path} › {label}: fuori ordine"));
+                    }
+                    last = last.max(at);
+                    let full = format!("{path} › {label}");
+                    let ours = &ours[at].1;
+                    let allowed = SHORTCUT_DEVIATIONS
+                        .iter()
+                        .any(|(p, s)| norm(p) == full && norm_shortcut(s) == *ours);
+                    if ours != shortcut && !allowed {
+                        wrong.push(format!(
+                            "{full}: scorciatoia «{ours}», upstream «{shortcut}»"
+                        ));
+                    }
+                }
+            }
+        }
+        // Le aggiunte di OxiPad solo in coda.
+        let known: std::collections::HashSet<&str> =
+            upstream.iter().map(|(l, _)| l.as_str()).collect();
+        if let Some(first_extra) = our_labels.iter().position(|l| !known.contains(l))
+            && our_labels[first_extra..].iter().any(|l| known.contains(l))
+        {
+            wrong.push(format!(
+                "{path}: voce in più «{}» prima di voci di upstream",
+                our_labels[first_extra]
+            ));
+        }
+    }
+    let mut stale = Vec::new();
+    for (gap, reason) in KNOWN_GAPS {
+        let before = wrong.len();
+        wrong.retain(|line| !line.starts_with(&format!("{gap}:")));
+        if wrong.len() == before {
+            stale.push(format!(
+                "{gap} ({reason}): ora è pari, toglila da KNOWN_GAPS"
+            ));
+        }
+    }
+    wrong.extend(stale);
+    assert!(
+        wrong.is_empty(),
+        "{} scostamenti:\n{}",
         wrong.len(),
         wrong.join("\n")
     );
@@ -787,7 +1045,7 @@ fn split_drop_zones_start_below_the_tab_strip() {
     isolate_network();
     let env = Env::new("vista-drop");
     let (state, _) = fresh(&env, 1, Doc::Tex);
-    let above_tabs = 26.0 + 1.0 + toolbars::TOOLBAR_H + 1.0 + 34.0;
+    let above_tabs = MENU_TOP + 1.0 + toolbars::TOOLBAR_H + 1.0 + 34.0;
     assert!(toolbars::editor_top(&state) >= above_tabs);
     if toolbars::lang_toolbar_view(&state).is_some() {
         assert!(
@@ -1242,4 +1500,38 @@ fn local_history_lists_and_restores_saved_versions() {
         std::fs::read_to_string(env.file("note.md")).unwrap(),
         "prima\n"
     );
+}
+
+/// Alla misura predefinita (1200×750) ogni scheda delle Preferenze mostra
+/// i pulsanti in fondo con il loro testo: con il corpo a `Shrink` la
+/// scheda Editor schiacciava a zero OK/Annulla/Applica.
+#[test]
+fn preferences_buttons_are_visible_on_every_tab_at_the_default_size() {
+    isolate_network();
+    let env = Env::new("vista-preferenze");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    let size = iced::Size::new(1200.0, 750.0);
+    let _ = update(&mut state, Msg::WindowResized(size));
+    let _ = update(&mut state, Msg::Activate(Action::Preferences));
+    for tab in 0..=8 {
+        let _ = update(&mut state, Msg::SettingsTab(tab));
+        let mut sim = Simulator::with_size(iced::Settings::default(), size, view(&state));
+        for label in [
+            "OK",
+            "Annulla",
+            "Applica",
+            "Autocompletamento",
+            "Compilazione",
+        ] {
+            let bounds = sim
+                .find(label)
+                .ok()
+                .and_then(|text| text.visible_bounds())
+                .unwrap_or_else(|| panic!("scheda {tab}: «{label}» non visibile"));
+            assert!(
+                bounds.height >= 12.0 && bounds.y + bounds.height <= size.height,
+                "scheda {tab}: «{label}» schiacciato o fuori: {bounds:?}"
+            );
+        }
+    }
 }

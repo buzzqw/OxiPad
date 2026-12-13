@@ -32,8 +32,8 @@ pub(crate) fn text_width(text: &str, size: f32) -> f32 {
         .sum()
 }
 
-const LABEL_SIZE: f32 = 13.0;
-const SHORTCUT_SIZE: f32 = 13.0;
+const LABEL_SIZE: f32 = 12.0;
+const SHORTCUT_SIZE: f32 = 12.0;
 const BAR_PAD_X: f32 = 8.0;
 const BAR_LEFT: f32 = 2.0;
 /// Colonna di sinistra (casella di spunta o icona), sempre presente.
@@ -469,6 +469,26 @@ fn menu_column<'a>(
         .into()
 }
 
+/// Icona di una voce con spunta: con la spunta attiva sta in un riquadro
+/// incassato, come il pulsante «premuto» di Qt.
+fn checked_icon<'a>(icon: Element<'a, Msg>, checked: bool, p: Palette) -> Element<'a, Msg> {
+    container(icon)
+        .width(Length::Fixed(GLYPH + 4.0))
+        .height(Length::Fixed(GLYPH + 4.0))
+        .center_x(Length::Fixed(GLYPH + 4.0))
+        .center_y(Length::Fixed(GLYPH + 4.0))
+        .style(move |_| container::Style {
+            background: checked.then_some(Background::Color(p.check_box)),
+            border: Border {
+                color: if checked { p.dim } else { Color::TRANSPARENT },
+                width: 1.0,
+                radius: 3.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
 /// Casella di spunta (o pallino radio) in stile Fusion, nella colonna di
 /// sinistra.
 fn check_box<'a>(checked: bool, radio: bool, p: Palette, enabled: bool) -> Element<'a, Msg> {
@@ -549,10 +569,12 @@ fn menu_row<'a>(
             },
         ),
     });
-    let glyph: Element<'a, Msg> = if let Some(checked) = check {
-        check_box(checked, radio, p, enabled)
-    } else {
-        icon.unwrap_or_else(|| Space::new().width(Length::Fixed(GLYPH)).into())
+    // Come Qt Fusion in NotePadPQ: una voce con spunta che ha un'icona
+    // mostra l'icona, incorniciata quando è attiva; senza icona la casella.
+    let glyph: Element<'a, Msg> = match (check, icon) {
+        (Some(checked), Some(icon)) if !radio => checked_icon(icon, checked, p),
+        (Some(checked), _) => check_box(checked, radio, p, enabled),
+        (None, icon) => icon.unwrap_or_else(|| Space::new().width(Length::Fixed(GLYPH)).into()),
     };
     let mut cells = row![
         container(glyph)
@@ -854,13 +876,14 @@ mod tests {
     #[test]
     fn keyboard_navigation_scrolls_tall_menus() {
         let items = vec![item(); 40];
-        // 40 righe da 25 px, finestra di 500 px.
+        // 40 righe da ITEM_H px, finestra di 500 px.
+        let h = crate::ITEM_H;
         assert_eq!(scroll_target(&items, 2, 500.0, 0.0), 0.0);
-        assert_eq!(scroll_target(&items, 25, 500.0, 0.0), 150.0);
+        assert_eq!(scroll_target(&items, 25, 500.0, 0.0), 26.0 * h - 500.0);
         // Tornando in alto la tendina risale.
-        assert_eq!(scroll_target(&items, 5, 500.0, 400.0), 125.0);
+        assert_eq!(scroll_target(&items, 5, 500.0, 400.0), 5.0 * h);
         // Oltre il fondo non si scende.
-        assert_eq!(scroll_target(&items, 39, 500.0, 0.0), 500.0);
+        assert_eq!(scroll_target(&items, 39, 500.0, 0.0), 40.0 * h - 500.0);
         assert_eq!(scroll_target(&items, 99, 500.0, 125.0), 125.0);
     }
 }

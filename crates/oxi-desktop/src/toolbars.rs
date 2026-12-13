@@ -17,6 +17,8 @@ pub(crate) const TOOLBAR_H: f32 = 34.0;
 pub(crate) const LANG_TOOLBAR_H: f32 = 30.0;
 const PAD_X: f32 = 7.0;
 const SEP_W: f32 = 9.0;
+/// Icone della barra principale: 20 px come i QToolButton di upstream.
+const MAIN_ICON: f32 = 20.0;
 
 /// Pulsante configurabile della barra principale.
 pub(crate) struct ToolItem {
@@ -497,7 +499,54 @@ fn hover_border() -> Color {
     Color::from_rgb8(0x30, 0x8c, 0xc6)
 }
 
-/// Pulsante piatto: bordo e fondo appaiono solo al passaggio del mouse.
+/// Pulsante della barra principale: piatto come i QToolButton di
+/// NotePadPQ, bordo e fondo solo al passaggio del mouse.
+#[allow(clippy::too_many_arguments)]
+fn main_tool<'a>(
+    content: Element<'a, Msg>,
+    id: u16,
+    hovered: bool,
+    dark: bool,
+    on_press: Msg,
+    tip: &str,
+    c: Chrome,
+) -> Element<'a, Msg> {
+    let face = container(content)
+        .width(Length::Fixed(TOOLBAR_H - 6.0))
+        .height(Length::Fixed(TOOLBAR_H - 6.0))
+        .center_x(Length::Fixed(TOOLBAR_H - 6.0))
+        .center_y(Length::Fixed(TOOLBAR_H - 6.0))
+        .style(move |_| container::Style {
+            background: hovered.then(|| Background::Color(hover_fill(dark))),
+            border: Border {
+                color: if hovered {
+                    hover_border()
+                } else {
+                    Color::TRANSPARENT
+                },
+                width: 1.0,
+                radius: 3.0.into(),
+            },
+            ..Default::default()
+        });
+    let area = mouse_area(face)
+        .on_press(on_press)
+        .on_enter(Msg::ToolHover(id))
+        .on_exit(Msg::ToolLeave(id));
+    if tip.is_empty() {
+        return area.into();
+    }
+    tooltip(
+        area,
+        crate::menu_view::tooltip_box(tip, c.panel_alt, c.border, c.text),
+        tooltip::Position::Bottom,
+    )
+    .delay(std::time::Duration::from_millis(500))
+    .gap(4)
+    .into()
+}
+
+/// Pulsante della barra del linguaggio: incorniciato come upstream.
 #[allow(clippy::too_many_arguments)]
 fn flat<'a>(
     content: Element<'a, Msg>,
@@ -620,14 +669,13 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
         shown_any = true;
         last_was_separator = false;
         let content: Element<'_, Msg> = icons::for_action(&item.action)
-            .and_then(|name| icons::view(name, 18.0, c.text))
+            .and_then(|name| icons::view(name, MAIN_ICON, c.text))
             .unwrap_or_else(|| text(item.label.clone()).size(12).color(c.text).into());
-        bar = bar.push(flat(
+        bar = bar.push(main_tool(
             content,
             id,
             state.tool_hover == Some(id),
             dark,
-            TOOLBAR_H,
             Msg::Activate(item.action.clone()),
             &item.tip,
             c,

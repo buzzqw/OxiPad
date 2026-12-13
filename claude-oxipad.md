@@ -4,7 +4,7 @@ Data: 2026-12-12 · analisi su OxiPad `5c4e836` · NotePadPQ **2.3.2** (`/home/a
 
 Obiettivo: OxiPad deve sostituire NotePadPQ **funzione per funzione e a vista**, senza perdere le prestazioni e le garanzie di Rust.
 
-> **Obiettivo vincolante (ADR-0015, 2026-12-12):** non basta la parità. OxiPad deve essere **almeno equivalente e idempotente** nelle funzioni, **almeno equivalente** nella grafica e **migliore** in CPU/RAM e latenza; ogni punto chiuso richiede test di comportamento, verifica visiva quando conta e, sul percorso caldo, numeri prima/dopo. Il LaTeX è la priorità quando una scelta è ambigua.
+> **Obiettivo vincolante (ADR-0015, 2026-12-12, ribadito il 2026-12-13):** non basta la parità: OxiPad deve diventare almeno un valido sostituto di NotePadPQ e degli editor affermati, ed essere **migliore** per efficienza, funzioni e grafica, con particolare attenzione a LaTeX e a CPU/RAM. OxiPad deve essere **almeno equivalente e idempotente** nelle funzioni, **almeno equivalente** nella grafica e **migliore** in CPU/RAM e latenza; ogni punto chiuso richiede test di comportamento, verifica visiva quando conta e, sul percorso caldo, numeri prima/dopo. Il LaTeX è la priorità quando una scelta è ambigua.
 
 ## Avanzamento
 
@@ -77,6 +77,18 @@ Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il res
 | 2026-12-12 | G-06 immagini nel PDF Markdown | ✅ | Le immagini da sole in un paragrafo diventano un blocco `Image` nell'AST (quelle in linea restano testo con l'alt) e il PDF le incorpora da PNG/JPEG risolvendo il percorso relativo al documento, scalate alla larghezza utile; documento senza immagine valida → testo alternativo. Difetto latente corretto: l'indice di link/immagini contava caratteri invece di run, quindi alt e URL si attaccavano al testo sbagliato quando i run erano fusi. Verifica esterna con `pdfimages` in `tools/export_validate.sh`. Test `standalone_images_become_blocks_inline_ones_stay_text`, `embeds_images_resolved_from_the_base_directory`, `markdown_pdf_embeds_images_from_the_document_directory` |
 | 2026-12-12 | Idempotenza di export e formattazione | ✅ | Scrivere due volte lo stesso Markdown produce DOCX/ODT **byte per byte identici**; formattare due volte lo stesso Rust non cambia più il testo. Test `docx_and_odt_writes_are_deterministic`, `formatter_formats_a_rust_document_with_the_external_tool` (seconda passata) |
 | 2026-12-12 | Scrollbar senza costo sul percorso di digitazione | ✅ | La larghezza massima del documento (per il cursore della barra orizzontale) era ricalcolata scandendo tutto il file a ogni revisione, quindi a ogni tasto. Ora è calcolata al caricamento e cresce in modo incrementale col solo testo inserito: nessuna scansione O(file) per tasto o per disegno. Il massimo può restare più largo dopo aver cancellato la riga più lunga, finché il documento non viene ricaricato (innocuo). Test `scrollbars_clamp_to_the_document_and_track_the_longest_line` |
+| 2026-12-13 | **Riverifica dei punti chiusi** (confronto affiancato sotto Xvfb con NotePadPQ 2.3.2 dai sorgenti, stessi file) | 🟡 | La riverifica ha trovato difetti dentro punti dati per chiusi; elencati qui sotto, ognuno con il suo test. Le immagini prima/dopo sono nel registro di sessione |
+| 2026-12-13 | G-02 riaperto e chiuso: **il test dei menu controllava solo le icone** | ✅ | `menu_icons_match_notepadpq` saltava le voci senza icona e non guardava ordine né scorciatoie, mentre il documento diceva il contrario. Nuovo `menubar_order_and_shortcuts_match_the_live_reference`: ogni menu e sottomenu ha le voci di upstream nello stesso ordine, con le stesse scorciatoie, e le aggiunte di OxiPad solo in coda. Ha trovato **44 scostamenti**, corretti: «Stampa…» e «Anteprima di stampa» invertite; «Evidenziazione automatica parola» nel posto sbagliato; «Modifica tabelle» prima dei riferimenti; «Typst» in mezzo ai tipi di file; menu Plugin in ordine diverso con voci in più davanti; etichette diverse («Declassa» → «Abbassa sezione», «decrescente» → «discendente», «Inserisci colonna a sinistra/destra», «🖊  Multi-cursore»); scorciatoie mancanti Ctrl+0 e Ctrl+Alt+R. Le 13 lacune rimaste (voci dei plugin della fase P, Editor BibTeX P-17, acceleratore C++ non applicabile, Ctrl+Shift+I per DEC-4) sono in `KNOWN_GAPS`, che può solo accorciarsi |
+| 2026-12-13 | Scorciatoie doppie di upstream (DEC-4) decise dal contesto | ✅ | In NotePadPQ Ctrl+0 e Ctrl+Alt+R sono su più voci: Qt le rende ambigue e non fanno nulla. In OxiPad Ctrl+0 toglie i marchi se ce ne sono, altrimenti fa lo zoom predefinito; Ctrl+Alt+R in un `.tex` inserisce il riferimento all'etichetta successiva, altrove ruota la vista divisa. Test `ctrl_zero_clears_marks_or_resets_zoom`, `ctrl_alt_r_inserts_the_next_reference_in_latex` |
+| 2026-12-13 | G-03 riaperto e chiuso: **corsivo dei commenti mai disegnato** | ✅ | Il tema Dark chiede i commenti in corsivo, ma con la famiglia generica `Monospace` cosmic-text non trova la variante (DejaVu ha solo «Oblique») e li disegnava dritti. Ora il carattere predefinito è il primo installato della lista di upstream (JetBrains Mono, Fira Code, Hack, DejaVu Sans Mono, Liberation Mono, Courier New), cercato una volta nel database già caricato da iced. Test `default_font_is_the_first_installed_upstream_monospace`. Corretta anche l'affermazione «interlinea 19 px come upstream»: NotePadPQ usa 17 px col lexer LaTeX e 24 px col Markdown (il titolo H1 ingrandito alza tutte le righe); OxiPad tiene 19 px costanti, scostamento voluto |
+| 2026-12-13 | Colori del Markdown come upstream | ✅ | `**grassetto**` era giallo e dritto, `*corsivo*` viola e dritto, le citazioni tutte verdi. Ora come `config/themes.py` di NotePadPQ: `**` colore «keyword» in grassetto, `*` colore «string» in corsivo in ogni tema, codice «string2», link «string», numeri degli elenchi numerati «number», citazioni colorate solo sul marcatore `>` (il testo citato conserva grassetto, codice e link: prima no). Test `markdown_emphasis_matches_upstream_in_every_theme`, `markdown_quote_colours_only_the_marker_and_keeps_inline_styles`, `markdown_numbered_list_markers_use_the_number_colour` |
+| 2026-12-13 | Menu della grandezza di upstream | ✅ | Righe da 25 px, testo da 13 px e menubar da 26 px: il menu Visualizza non entrava nella finestra predefinita 1200×750 e serviva lo scorrimento. Ora come Qt Fusion a 96 dpi: righe 22 px, testo 12 px, menubar 22 px, separatori 3 px; il menu entra intero come in NotePadPQ. Le voci con spunta che hanno un'icona mostrano l'icona, incorniciata quando attiva, invece di una casella (come upstream). Test `keyboard_navigation_scrolls_tall_menus` aggiornato alle nuove misure |
+| 2026-12-13 | Barra principale piatta | ✅ | I pulsanti erano riquadri incorniciati con icone da 18 px; upstream ha QToolButton piatti con icone da 20 px. Ora bordo e fondo solo al passaggio del mouse, icone 20 px. La barra del linguaggio resta incorniciata, come upstream |
+| 2026-12-13 | G-09 riaperto e chiuso: RAM/CPU dopo 20 s e campi schiacciati | ✅ | RAM e CPU comparivano solo al primo tick, 20 s dopo l'avvio; ora subito, come upstream. I campi vuoti si riducevano a «\| \|»: ora conservano la larghezza come le QLabel di Qt, con 10 px di margine per campo. Misura a vista sullo stesso file: **RAM 25 MB contro 194 MB** di NotePadPQ |
+| 2026-12-13 | «LaTeX › Inserisci immagine…» con il dialogo completo | ✅ | La voce di menu inseriva una figura fissa senza chiedere larghezza, didascalia ed etichetta e senza `\usepackage{graphicx}`; upstream apre lo stesso dialogo della barra LaTeX (`_open_image_dialog`). Ora anche OxiPad, e il vecchio percorso è stato tolto. Collaudo `every_menu_item_works` |
+| 2026-12-13 | D-02 riaperto e chiuso: **Preferenze senza pulsanti alla misura predefinita** | ✅ | A 1200×750 il corpo della scheda Editor, a `Shrink`, schiacciava a zero la riga in fondo: OK, Annulla e Applica erano pillole vuote; le linguette di larghezza uguale facevano debordare «Completamento». Ora il dialogo ha altezza costante come il QDialog di upstream, scorre solo il corpo, le linguette sono larghe quanto il testo e hanno i nomi di upstream («Autocompletamento», «Compilazione»), con «AI» (aggiunta OxiPad) in coda. Test `preferences_buttons_are_visible_on_every_tab_at_the_default_size` su tutte le 9 schede |
+| 2026-12-13 | Ricerca tollerante agli accenti: forme equivalenti non trovate | ✅ | Un test di proprietà ha trovato due casi in cui il testo cercato non trovava sé stesso, ereditati da `core/text_search.py`: «ê+◌̀» (forma parzialmente composta di «ề») e gli ideogrammi di compatibilità che NFC sostituisce (U+2F800 → U+4E3D). Ora la ricerca accetta anche le composizioni intermedie e il testo così come è stato digitato. Test `partially_composed_accents_are_found`; il seme di regressione di proptest è nel repository |
+| 2026-12-13 | Prestazioni: lavoro per fotogramma | ✅ | (1) La barra principale ricostruiva e ritraduceva a ogni ridisegno tutto il catalogo comandi (~0,2 ms): ora una volta per ciclo di update; `view()` misurato **1,11 → 0,78 ms** (−30%). (2) La barra di stato copiava la selezione a ogni fotogramma (Ctrl+A su 3 MB = 3 MB copiati per ridisegno) e, con un obiettivo di scrittura, contava le parole di tutto il file: ora i conteggi si rifanno solo quando cambiano revisione o selezione. (3) I diagnostici facevano due `canonicalize` (chiamate di sistema) per ogni riferimento e citazione del progetto: ora uno per file distinto. (4) «Strumenti LaTeX esterni» lanciava 4 processi `--version` nel thread della UI (latexindent è Perl) e «Verifica toolchain» una dozzina: ora ricerca nel `PATH` e rapporto in un thread a parte |
 
 **Sessione 2026-12-12 (pomeriggio/sera):** chiusi in questo giro F-09 senza pandoc, G-06 PDF Markdown impaginato, D-12 caselle numeriche, P-02 formatter, P-03 cifra/decifra, E-07 tooltip LaTeX, E-08 aiuto contestuale F1, scrollbar dell'editor, barra di stato/orologio, P-08 commit/push/pull/stash, F-05 schede Build, P-11 visualizzatore PDF, nomi/icone del menu Plugin, LanguageTool e «Apri foglio…». Confronto visivo reale in §5.
 
@@ -89,6 +101,8 @@ Scostamenti voluti nelle barre: la «Linea orizzontale» non cancella il testo d
 Scelte prese strada facendo (dimmi se non ti vanno): le scorciatoie personalizzate salvate sono indicizzate per etichetta, quindi quelle assegnate alle voci rinominate vanno rifatte; «Aiuto contestuale» ora risulta mancante (prima era fatta coincidere con l'hover LSP); «Lista degli include» resta senza scorciatoia perché Ctrl+Shift+I è «Aumenta indentazione» (DEC-4).
 
 ## 0. Verdetto
+
+> Questa sezione e le §1–§3 fotografano l'analisi iniziale del 2026-12-12 mattina e non vengono riscritte: lo stato corrente è nel registro «Avanzamento» qui sopra e nell'appendice, aggiornata voce per voce. Riverifica del 2026-12-13: menu (ordine, etichette, scorciatoie) ora confrontati per intero col riferimento vivo da `menubar_order_and_shortcuts_match_the_live_reference`.
 
 **La parità non c'è, e la distanza è grande.** Lo scheletro è buono: quasi tutte le voci di menu esistono, i kernel di testo sono solidi, i 182 test di `oxi-desktop` passano. Ma:
 
@@ -164,7 +178,7 @@ Legenda: **Confermato** = l'ho visto funzionare o il codice non lascia dubbi · 
 | X-4 ✅ | `.tex` senza PDF: l'anteprima mostra il sorgente e «renderer in arrivo» | `main.rs` ~17204 | Albero struttura LaTeX come upstream (F-01) |
 | X-5 ✅ | Il plugin Git dice che «add/commit/push sono nel pannello Git»: commit e push non esistono | `oxi-plugin/src/builtin.rs` | Correggere il testo subito, poi P-08 |
 | X-6 | Markdown oltre 600 righe: niente anteprima renderizzata | `markdown_source_editor` | Resa virtualizzata a blocchi (F-01) |
-| X-7 | Export DOCX/ODT perde tutta la struttura | `main.rs` ~13097–13195 | F-09 |
+| X-7 ✅ | Export DOCX/ODT perde tutta la struttura | `main.rs` ~13097–13195 | F-09: pandoc o ripiego Rust da `pulldown-cmark`, verificato con LibreOffice |
 | X-8 ✅ | La vista divisa si apriva da sola: le zone di drop coprivano la barra delle schede, quindi ogni trascinamento di tab finiva nel bordo superiore | `tab_edge_overlay`, `main.rs` | Zona di drop sotto le schede (`toolbars::editor_top`) e soglia di trascinamento; test `clicking_a_tab_does_not_open_the_split_view`, `split_drop_zones_start_below_the_tab_strip` |
 | X-9 ✅ | I prompt dei menu erano riquadri anonimi: bordo da 1 px, nessuna intestazione, centratura sull'area sbagliata | `overlay_style`, `prompt_overlay`, `chooser_overlay` | `modal_layer`: sfondo attenuato, bordo 2 px, titolo con ×, centratura sulla finestra; test `prompt_dialog_is_centered_in_the_window` |
 | X-10 ✅ | Due esportazioni nello stesso processo si cancellavano il file temporaneo di pandoc (test ODT instabile) | `oxi-build/src/export.rs` | Nome unico per chiamata |
@@ -457,7 +471,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Stampa... | Ctrl+P | OK | sì | D-08 |
 | Anteprima di stampa |  | OK | sì | D-09 |
 | Genera PDF |  | OK | sì | testo semplice come upstream |
-| Esporta come… |  | PARZ | — | Come upstream con pandoc; aperto il ripiego senza pandoc: F-09 |
+| Esporta come… |  | ✅ | — | pandoc o ripiego Rust per il Markdown: F-09 |
 | Chiudi | Ctrl+W | NV | sì |  |
 | Chiudi gli altri |  | NV | sì |  |
 | Chiudi tutto | Ctrl+Shift+W | NV | sì |  |
@@ -491,7 +505,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Grassetto | Ctrl+B | NV | sì | tooltip che la copriva corretto (X-1) |
 | Corsivo | Ctrl+I | NV | sì |  |
 | Barrato | Ctrl+Shift+X | NV | sì |  |
-| Avvolgi in Ambiente... | Alt+E | PARZ | sì | campo di testo semplice: D-12 |
+| Avvolgi in Ambiente... | Alt+E | NV | sì | upstream usa anch'esso un campo di testo (`QInputDialog`): D-12 |
 | Commenta/Decommenta riga | Ctrl+E | NV | sì |  |
 | Commenta riga(e) |  | NV | sì |  |
 | Decommenta riga(e) |  | NV | sì |  |
@@ -542,12 +556,12 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Elenco dei comandi... | Ctrl+Shift+P | NV | sì | tooltip che la copriva corretto (X-1) |
 | Vai a... (file, riga, simbolo) | Ctrl+Shift+G | NV | sì |  |
 | Ricerca rapida... | Ctrl+F | NV | — | ora è nel menu Cerca con Ctrl+F (porta il cursore nella barra rapida) |
-| Cerca... | Ctrl+Shift+F | PARZ | sì | riquadro flottante invece del dock a 4 schede con tabella risultati: D-01 |
+| Cerca... | Ctrl+Shift+F | PARZ | sì | dock a 4 schede con elenco delle occorrenze (D-01); mancano cronologia dei campi e trasparenza |
 | Cerca successivo | F3 | NV | sì |  |
 | Cerca precedente | Shift+F3 | NV | sì |  |
 | Sostituisci... | Ctrl+H | PARZ | sì | come sopra: D-01 |
-| Cerca e Sostituisci nella directory... | Ctrl+Alt+F | PARZ | sì | colonna laterale stretta invece della scheda del dock: D-01 |
-| Cerca e Sostituisci nei documenti aperti | Ctrl+Shift+H | PARZ | — | prompt testuale invece della scheda con sostituzione: D-01 |
+| Cerca e Sostituisci nella directory... | Ctrl+Alt+F | PARZ | sì | scheda del dock (D-01); come sopra |
+| Cerca e Sostituisci nei documenti aperti | Ctrl+Shift+H | PARZ | — | scheda del dock con sostituzione (D-01); come sopra |
 | Vai alla riga... | Ctrl+G | NV | sì |  |
 | Vai alla corrispondenza (parentesi/ambiente) | Ctrl+] | NV | sì |  |
 | Aggiungi/Rimuovi bookmark | Ctrl+F2 | NV | sì |  |
@@ -560,30 +574,30 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Evidenzia in Blu (Ctrl+3) | Ctrl+3 | NV | sì |  |
 | Evidenzia in Arancione (Ctrl+4) | Ctrl+4 | NV | sì |  |
 | Evidenzia in Viola (Ctrl+5) | Ctrl+5 | NV | sì |  |
-| Rimuovi tutti i mark | Ctrl+0 | PARZ | sì | manca la scorciatoia Ctrl+0 (in OxiPad è lo zoom predefinito) |
+| Rimuovi tutti i mark | Ctrl+0 | ✅ | sì | Ctrl+0 toglie i marchi se ce ne sono, altrimenti zoom predefinito (upstream la scorciatoia doppia non fa nulla) |
 
 ### Menu Visualizza — 38 voci (BUG 1, MANCA 1, NV 27, PARZ 9)
 
 | Voce | Scorciatoia | Stato | Icona | Nota |
 |---|---|---|---|---|
 | Barra degli strumenti |  | NV | sì | tooltip che la copriva corretto (X-1) |
-| Personalizza barra degli strumenti… |  | PARZ | sì | lista unica invece di Disponibili/Correnti; catalogo ridotto (statico): D-11 |
+| Personalizza barra degli strumenti… |  | ✅ | sì | due elenchi, catalogo completo: D-11 |
 | Barra di ricerca rapida |  | NV | — |  |
-| Toolbar linguaggio (LaTeX/Markdown) | Ctrl+Shift+L | BUG | sì | voce e icona allineate; la barra resta da completare: G-05/G-06 |
-| Barra di stato |  | PARZ | sì | la barra c'è, il contenuto differisce: G-09 |
+| Toolbar linguaggio (LaTeX/Markdown) | Ctrl+Shift+L | ✅ | sì | barre confrontate a vista e col riferimento vivo: G-05/G-06 |
+| Barra di stato |  | ✅ | sì | campi, ordine e RAM/CPU da subito: G-09 |
 | Numeri di riga |  | NV | sì |  |
 | Margine piega |  | NV | sì |  |
 | Mostra spazi e tab |  | NV | sì |  |
 | Mostra fine riga |  | NV | sì |  |
 | Minimappa |  | NV | sì |  |
 | Minimap: anteprima hover |  | NV | sì |  |
-| Pannello compilazione e terminale | Ctrl+` | PARZ | sì | mancano schede Errori/Diagnostica/Task, riga comando, Override: F-05 |
+| Pannello compilazione e terminale | Ctrl+` | PARZ | sì | schede Log/Errori/Diagnostica/Task ci sono; mancano comando personalizzato, stdin, Override: F-05 |
 | Terminale | Ctrl+Shift+` | PARZ | sì | non è un emulatore di terminale (niente colori/cursore/TUI): F-04 |
 | File Browser | Ctrl+Shift+E | OK | sì | F-07 |
 | Gestione progetti |  | OK | sì | F-08 |
 | Pannello caratteri |  | NV | sì |  |
 | Riferimenti LaTeX globali |  | NV | — |  |
-| Mostra/Nascondi anteprima | F12 | PARZ | sì | PDF e Markdown ok; per un .tex senza PDF mostra il sorgente e «renderer in arrivo»: F-01 |
+| Mostra/Nascondi anteprima | F12 | PARZ | sì | PDF e Markdown ok; .tex senza PDF mostra la struttura (X-4); Markdown oltre 600 righe solo sorgente: X-6 |
 | Ingrandisci | Ctrl+= | NV | sì |  |
 | Rimpicciolisci | Ctrl+- | NV | sì |  |
 | Zoom predefinito | Ctrl+0 | NV | sì |  |
@@ -696,7 +710,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Mostra backlink Markdown |  | NV | sì |  |
 | Conteggio parole |  | NV | sì |  |
 | Frequenza parole... |  | NV | sì |  |
-| Obiettivo di scrittura... |  | PARZ | sì | campo di testo semplice: D-12 |
+| Obiettivo di scrittura... |  | NV | sì | casella numerica come il `getInt` di upstream: D-12 |
 
 ### Menu Strumenti — 24 voci (MANCA 0, NV 16, PARZ 3, ✅ 5)
 
@@ -716,9 +730,9 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | Statistiche colonna… | Ctrl+Alt+S | NV | sì |  |
 | Genera testo segnaposto (Lorem Ipsum)… |  | NV | sì |  |
 | Converti testo… |  | NV | sì |  |
-| Editor scorciatoie... |  | PARZ | sì | dialogo presente; non si chiude se sopra ne è rimasto un altro (X2) |
+| Editor scorciatoie... |  | NV | sì | la chiusura con dialoghi impilati è corretta (X-2) |
 | Ricarica configurazione |  | NV | — |  |
-| Preferenze... | Ctrl+Alt+P | PARZ | sì | schede e controlli diversi: D-02 |
+| Preferenze... | Ctrl+Alt+P | PARZ | sì | stesse schede e pulsanti (2026-12-13); i controlli interni differiscono ancora in parte: D-02 |
 | Apri terminale qui |  | NV | sì |  |
 | Format Document | Ctrl+Alt+Shift+D | ✅ | sì | plugin formatter, intero documento: P-02 |
 | Format Selection | Ctrl+Alt+Shift+S | ✅ | sì | plugin formatter, solo selezione: P-02 |
@@ -769,7 +783,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | ↳ Connessioni salvate… |  | MANCA | — | vedi voce superiore |
 | ↳ Gestione driver… |  | MANCA | — | vedi voce superiore |
 | Navigatore FTP/SFTP/SMB |  | PARZ | **NO** | solo FTP elenca/scarica; niente SFTP/SMB: P-07 |
-| Git |  | PARZ | sì | sola lettura + stage/branch; niente commit/push/pull: P-08 |
+| Git |  | PARZ | sì | prepara tutto, commit, push, pull, fetch, stash dal pannello; mancano scelta dei file, log, diff, SVN: P-08 |
 | Visualizzatore Hex | Ctrl+Alt+H | PARZ | **NO** | dump testuale della selezione: P-09 |
 | LanguageTool locale |  | ✅ | — | controllo con output, attiva/disattiva e impostazioni: P-10 |
 | ↳ Attiva controllo LanguageTool |  | ✅ | — | impostazione persistente |
@@ -802,7 +816,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | \date{} |  | NV | — |  |
 | \maketitle |  | NV | — |  |
 | \tableofcontents |  | NV | — |  |
-| Inserisci immagine… |  | PARZ | — | solo scelta file + figure fissa: mancano larghezza, didascalia, etichetta e `\usepackage{graphicx}`: D-12 |
+| Inserisci immagine… |  | ✅ | — | stesso dialogo della barra LaTeX, con `\usepackage{graphicx}`, come upstream (2026-12-13) |
 | Tabella rapida… |  | NV | — | menu LaTeX e barra aprono lo stesso dialogo completo, come upstream |
 | Avvolgi selezione |  | NV | — |  |
 | ↳ itemize |  | NV | — |  |
@@ -935,7 +949,7 @@ Ordine, etichette e scorciatoie sono quelli dell'albero vivo di NotePadPQ. «↳
 | ↳ \input{} |  | NV | — |  |
 | ↳ \include{} |  | NV | — |  |
 | ↳ \includeonly{} |  | NV | — |  |
-| ↳ Inserisci immagine… |  | PARZ | — | solo scelta file + figure fissa: D-12 |
+| ↳ Inserisci immagine… |  | ✅ | — | stesso dialogo della barra LaTeX (2026-12-13) |
 | ↳ \bibliography{} |  | NV | — |  |
 | ↳ \bibliographystyle{} |  | NV | — |  |
 | Commenti di revisione (changes) |  | NV | — |  |

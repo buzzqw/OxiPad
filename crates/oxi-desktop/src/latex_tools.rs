@@ -50,8 +50,8 @@ impl TableOp {
             Self::Dialog => "Modifica tabella (dialog)…",
             Self::RowAbove => "Inserisci riga sopra",
             Self::RowBelow => "Inserisci riga sotto",
-            Self::ColumnLeft => "Inserisci colonna sinistra",
-            Self::ColumnRight => "Inserisci colonna destra",
+            Self::ColumnLeft => "Inserisci colonna a sinistra",
+            Self::ColumnRight => "Inserisci colonna a destra",
             Self::DeleteRow => "Elimina riga",
             Self::DeleteColumn => "Elimina colonna",
         }
@@ -1910,9 +1910,10 @@ pub fn run_external_tool(tool: &str, text: &str) -> Result<ToolRun, String> {
 /// True se almeno uno strumento esterno è installato.
 #[must_use]
 pub fn any_external_tool() -> bool {
+    // Ricerca nel PATH, senza avviare processi nel thread della UI.
     EXTERNAL_TOOLS
         .iter()
-        .any(|(tool, _)| Command::new(tool).arg("--version").output().is_ok())
+        .any(|(tool, _)| resolve_in_path(tool).is_some())
 }
 
 #[cfg(test)]

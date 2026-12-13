@@ -99,13 +99,14 @@ use profiles_panel::{ProfileDraft, ProfileField};
 use toolbars::{lang_toolbar_view, toolbar_view};
 
 const TITLE: &str = "OxiPad";
-// Misure della menubar in stile Qt Fusion (NotePadPQ).
-const MENU_TOP: f32 = 26.0;
+// Misure della menubar in stile Qt Fusion (NotePadPQ 2.3.2 a 96 dpi:
+// barra ~22 px, righe da 22 px, testo 9 pt = 12 px).
+const MENU_TOP: f32 = 22.0;
 
 /// Larghezza dei prompt dei menu (dialogo a un campo).
 const PROMPT_W: f32 = 460.0;
-const ITEM_H: f32 = 25.0;
-const SEP_H: f32 = 7.0;
+const ITEM_H: f32 = 22.0;
+const SEP_H: f32 = 3.0;
 const NOTE_H: f32 = 21.0;
 const MENU_PAD: f32 = 3.0;
 const GOTO_INPUT: &str = "oxi-goto-input";
@@ -596,6 +597,8 @@ const EXPORT_FORMATS: &[ExportFormat] = &[
 
 #[derive(Debug, Clone)]
 enum Msg {
+    /// Rapporto di «Verifica toolchain», calcolato fuori dalla UI.
+    ToolchainReady(String),
     ToggleTop(usize),
     HoverTop(usize),
     OpenSub(Vec<usize>),
@@ -620,7 +623,6 @@ enum Msg {
     FileDropped(PathBuf),
     /// Ogni 2 s: orologio e consumo di risorse.
     Tick,
-    ImagePicked(Option<(PathBuf, Option<PathBuf>)>),
     BibImportPicked(Option<PathBuf>),
     GotoInput(String),
     GotoSubmit,
@@ -2327,6 +2329,8 @@ struct State {
     /// Cache dei menu per ciclo di update (vedi `menus()`).
     menus_generation: u64,
     menus_cache: RefCell<Option<(u64, Arc<Vec<menu::Menu>>)>>,
+    commands_cache: RefCell<Option<(u64, Arc<Vec<menu::Menu>>)>>,
+    status_counts: RefCell<Option<StatusCounts>>,
     /// Cache radice→PDF per tab: evita resolve_project_root (letture FS)
     /// a ogni frame; chiave (documento, mtime su disco).
     pdf_root_cache: RefCell<Option<(PathBuf, u128, Option<PathBuf>)>>,
@@ -3240,6 +3244,7 @@ impl State {
         }
         let formatter_settings = load_formatter_settings();
         let saved_project = project::Project::from_list(settings.project_files_persisted());
+        let initial_usage = usage::sample(None);
         let mut state = Self {
             open_top: None,
             open_path: Vec::new(),
@@ -3251,8 +3256,10 @@ impl State {
             tool_hover: None,
             popup: None,
             clock: usage::clock_text(chrono::Local::now()),
-            usage: None,
-            cpu_sample: None,
+            // RAM e CPU visibili da subito, come upstream (prima comparivano
+            // solo al primo tick, 20 s dopo l'avvio).
+            usage: initial_usage.0,
+            cpu_sample: initial_usage.1,
             goto_open: false,
             goto_query: String::new(),
             goto_anything_open: false,
@@ -3375,6 +3382,8 @@ impl State {
             build_log_follow: true,
             menus_generation: 0,
             menus_cache: RefCell::new(None),
+            commands_cache: RefCell::new(None),
+            status_counts: RefCell::new(None),
             pdf_root_cache: RefCell::new(None),
             build_profile_cache: RefCell::new(None),
             quickfix_cache: RefCell::new(std::collections::HashMap::new()),
@@ -4722,13 +4731,22 @@ impl State {
         let Some(active_path) = active_path(self) else {
             return;
         };
-        let same_file = |file: &Option<PathBuf>| match file {
-            Some(path) => path
-                .canonicalize()
-                .ok()
-                .zip(active_path.canonicalize().ok())
-                .is_some_and(|(a, b)| a == b),
-            None => false,
+        // Un `canonicalize` per file distinto e uno per il documento attivo:
+        // prima erano due chiamate di sistema per ogni riferimento/citazione
+        // del progetto a ogni aggiornamento.
+        let active_canonical = active_path.canonicalize().ok();
+        let canonical: std::cell::RefCell<HashMap<PathBuf, Option<PathBuf>>> =
+            std::cell::RefCell::new(HashMap::new());
+        let same_file = |file: &Option<PathBuf>| match (file, &active_canonical) {
+            (Some(path), Some(active)) => {
+                canonical
+                    .borrow_mut()
+                    .entry(path.clone())
+                    .or_insert_with(|| path.canonicalize().ok())
+                    .as_ref()
+                    == Some(active)
+            }
+            _ => false,
         };
         let mut diags: Vec<oxi_editor::Diagnostic> = Vec::new();
         let spell_enabled = self.settings.spell_check();
@@ -5998,12 +6016,23 @@ impl State {
 
     /// Menu e comandi nascosti, tradotti: per palette, scorciatoie e
     /// catalogo della barra degli strumenti.
-    fn commands(&self) -> Vec<menu::Menu> {
+    fn commands(&self) -> Arc<Vec<menu::Menu>> {
+        // Come `menus()`: una ricostruzione per ciclo di update. Prima la
+        // barra principale lo ricostruiva a ogni ridisegno (~0,2 ms, un
+        // quinto di `view`) e il dispatcher a ogni scorciatoia.
+        let generation = self.menus_generation;
+        if let Some((cached_generation, menus)) = self.commands_cache.borrow().as_ref()
+            && *cached_generation == generation
+        {
+            return menus.clone();
+        }
         let mut menus = menu::commands(&self.menu_context());
         let lang = i18n::effective_language(&self.settings);
         if lang != "it" {
             i18n::translate_menus(&mut menus, &lang);
         }
+        let menus = Arc::new(menus);
+        *self.commands_cache.borrow_mut() = Some((generation, Arc::clone(&menus)));
         menus
     }
 
@@ -7065,30 +7094,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.set_editor_keyboard(false);
             }
         }
-        Msg::ImagePicked(picked) => {
-            // Percorso relativo alla cartella del documento, come NotePadPQ.
-            if let Some((image, base)) = picked {
-                let shown = base
-                    .as_deref()
-                    .and_then(|base| image.strip_prefix(base).ok())
-                    .unwrap_or(&image)
-                    .to_string_lossy()
-                    .into_owned();
-                let figure = format!(
-                    "\\begin{{figure}}[htbp]\n    \\centering\n    \\includegraphics[width=0.8\\linewidth]{{{shown}}}\n    \\caption{{}}\n    \\label{{fig:}}\n\\end{{figure}}"
-                );
-                state.edit_with(|_, sel| {
-                    let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
-                    let end = a + figure.len();
-                    Some(textops::Edit {
-                        start: a,
-                        end: b,
-                        text: figure.clone(),
-                        selection: (end, end),
-                    })
-                });
-            }
-        }
         Msg::BibImportPicked(picked) => {
             if let Some(path) = picked {
                 import_bibtex(state, &path);
@@ -7111,6 +7116,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::WelcomeRecent(path) => {
             state.welcome = false;
             return update(state, Msg::Activate(Action::OpenRecent(path)));
+        }
+        Msg::ToolchainReady(report) => {
+            state.info = Some(("Verifica toolchain".to_string(), report));
+            state.status = "Toolchain LaTeX verificata".to_string();
         }
         Msg::WelcomeClose => {
             state.welcome = false;
@@ -7999,11 +8008,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                         return Task::none();
                     };
                     let tool = (*tool).to_string();
-                    let available = std::process::Command::new(&tool)
-                        .arg("--version")
-                        .output()
-                        .is_ok();
-                    if available {
+                    if latex_tools::resolve_in_path(&tool).is_some() {
                         run_external_tool_action(state, &tool);
                     } else {
                         state.status = format!("{tool} non installato");
@@ -20132,7 +20137,10 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::LocalHistory => return local_history::update(state, local_history::Edit::Open),
         Action::InsertImage => {
-            return Task::perform(image_dialog(active_path(state)), Msg::ImagePicked);
+            // Come upstream (`_open_image_dialog`): lo stesso dialogo della
+            // barra LaTeX, con larghezza, didascalia, etichetta e
+            // `\usepackage{graphicx}`; prima una figura fissa.
+            return bar_dialogs::run(state, langbar::BarCmd::AskLatexImage);
         }
         Action::BibFormat | Action::BibSort(_) => {
             let mut changed = true;
@@ -20273,11 +20281,17 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.set_editor_keyboard(false);
         }
         Action::Toolchain => {
-            state.info = Some((
-                "Verifica toolchain".to_string(),
-                latex_tools::toolchain_report(),
-            ));
-            state.status = "Toolchain LaTeX verificata".to_string();
+            // Una dozzina di `--version` (latexindent è Perl): fuori dal
+            // thread della UI, che resta reattiva mentre si interroga.
+            state.status = "Verifica toolchain LaTeX…".to_string();
+            return Task::perform(
+                async {
+                    tokio::task::spawn_blocking(latex_tools::toolchain_report)
+                        .await
+                        .unwrap_or_default()
+                },
+                Msg::ToolchainReady,
+            );
         }
         Action::ExternalTools => {
             if !latex_tools::any_external_tool() {
@@ -20293,10 +20307,9 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             let items = latex_tools::EXTERNAL_TOOLS
                 .iter()
                 .map(|(tool, description)| {
-                    let available = std::process::Command::new(tool)
-                        .arg("--version")
-                        .output()
-                        .is_ok();
+                    // Ricerca nel PATH: nessun processo nel thread della UI
+                    // (latexindent --version da solo è un avvio di Perl).
+                    let available = latex_tools::resolve_in_path(tool).is_some();
                     let state = if available { "installato" } else { "mancante" };
                     format!("{description}  [{state}]")
                 })
@@ -21596,27 +21609,6 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         }
     }
     Task::none()
-}
-
-async fn image_dialog(document: Option<PathBuf>) -> Option<(PathBuf, Option<PathBuf>)> {
-    let base = document.and_then(|path| path.parent().map(Path::to_path_buf));
-    #[cfg(test)]
-    return menu_audit::dialog_open()
-        .into_iter()
-        .next()
-        .map(|image| (image, base));
-    #[cfg(not(test))]
-    {
-        let mut dialog = rfd::AsyncFileDialog::new()
-            .add_filter("Immagini", &["png", "jpg", "jpeg", "pdf", "eps", "svg"]);
-        if let Some(base) = &base {
-            dialog = dialog.set_directory(base);
-        }
-        dialog
-            .pick_file()
-            .await
-            .map(|handle| (handle.path().to_path_buf(), base))
-    }
 }
 
 async fn open_dialog() -> Vec<PathBuf> {
@@ -25151,30 +25143,30 @@ fn theme_editor_overlay(state: &State) -> Element<'_, Msg> {
 fn settings_overlay(state: &State) -> Element<'_, Msg> {
     let settings = &state.settings;
     let c = chrome(state);
+    // Nomi e ordine di `ui/settings_dialog.py`; «AI» è un'aggiunta di
+    // OxiPad e va in coda (l'indice resta quello del `match` sotto).
     let tab_names = [
-        "Editor",
-        "Aspetto",
-        "File",
-        "Completamento",
-        "Anteprima",
-        "Build",
-        "Function List",
-        "AI",
-        "Lingua",
+        (0, "Editor"),
+        (1, "Aspetto"),
+        (2, "File"),
+        (3, "Autocompletamento"),
+        (4, "Anteprima"),
+        (5, "Compilazione"),
+        (6, "Function List"),
+        (8, "Lingua"),
+        (7, "AI"),
     ];
-    // Linguette di lunghezza uguale: FillPortion(1) ciascuna riempie
-    // la larghezza del pannello (niente più "Function List" su due
-    // righe e "Lingua" tagliata fuori).
-    let mut tab_row = row![].spacing(4);
-    for (index, name) in tab_names.iter().enumerate() {
+    // Linguette larghe quanto il testo, come QTabBar: con larghezze
+    // uguali «Completamento» debordava sulla linguetta accanto.
+    let mut tab_row = row![].spacing(2);
+    for (index, name) in tab_names {
         let active = state.settings_tab == index;
         let bg = if active { c.panel } else { c.tab_idle };
         tab_row = tab_row.push(
             mouse_area(
-                container(text(*name).size(11).color(c.text))
-                    .width(Length::FillPortion(1))
+                container(text(name).size(12).color(c.text))
                     .align_x(iced::Alignment::Center)
-                    .padding(Padding::from([6.0, 4.0]))
+                    .padding(Padding::from([5.0, 10.0]))
                     .style(move |_| container::Style {
                         background: Some(Background::Color(bg)),
                         border: Border {
@@ -25816,7 +25808,10 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
             .align_y(iced::Alignment::Center),
             settings_divider(c),
             tab_row,
-            scrollable(body).height(Length::Shrink),
+            // Il corpo scorre e il resto ha altezza fissa: con `Shrink`
+            // un corpo più alto della finestra schiacciava a zero la riga
+            // dei pulsanti (OK/Annulla/Applica senza testo a 1200×750).
+            scrollable(body).height(Length::Fill),
             settings_divider(c),
             text(format!("File: {}", settings.path().display()))
                 .size(11)
@@ -25832,10 +25827,13 @@ fn settings_overlay(state: &State) -> Element<'_, Msg> {
             .align_y(iced::Alignment::Center),
         ]
         .spacing(12)
-        .height(Length::Shrink),
+        .height(Length::Fill),
     )
     .width(Length::Fixed(800.0))
-    .height(Length::Shrink)
+    // Altezza costante fra le schede, come il QDialog di upstream.
+    .height(Length::Fixed(
+        (state.window_size.1 - 24.0).clamp(320.0, 720.0),
+    ))
     .padding(Padding::from(24))
     .style(move |_| container::Style {
         background: Some(Background::Color(c.panel)),
@@ -27170,10 +27168,15 @@ fn dispatch_shortcut(
         return Some(run_action(state, Action::Bar(langbar::BarCmd::AskLink)));
     }
     let menus = state.commands();
-    let prefer_crypto = state
-        .active_editor()
-        .is_some_and(|editor| !editor.selected_text().is_empty());
-    let action = menu::action_for_context(&menus, &pressed, prefer_crypto)?;
+    let context = menu::KeyContext {
+        selection: state
+            .active_editor()
+            .is_some_and(|editor| !editor.selected_text().is_empty()),
+        latex: state
+            .active_editor()
+            .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Latex),
+    };
+    let action = menu::action_for_context(&menus, &pressed, context)?;
     if action.editor_native() || (action.needs_editor_focus() && !state.editor_keyboard) {
         return None;
     }
@@ -27849,6 +27852,14 @@ fn editor_view(state: &State) -> Element<'_, Msg> {
     base
 }
 
+/// Conteggi della barra di stato per una chiave
+/// `(scheda, revisione, ancora, testa, cursori)`.
+struct StatusCounts {
+    key: (TabId, u64, u64, u64, u64),
+    selection: Option<(usize, usize, usize)>,
+    words: Option<usize>,
+}
+
 fn status_info(state: &State) -> statusbar::Info {
     let tab = state.active();
     let editor = tab.and_then(|tab| state.documents.get(&tab));
@@ -27866,17 +27877,45 @@ fn status_info(state: &State) -> statusbar::Info {
         "Plain" => "Text",
         label => label,
     });
-    let selection = editor.and_then(|e| {
-        let text = e.copy_text();
-        (!text.is_empty()).then(|| {
-            let lines = text.matches('\n').count() + 1;
-            (text.chars().count(), lines, text.len())
-        })
-    });
+    // Conteggi della selezione e delle parole: si rifanno solo quando
+    // cambiano documento, revisione o selezione. Prima ogni ridisegno
+    // copiava la selezione (Ctrl+A su 3 MB = 3 MB per fotogramma) e, con
+    // un obiettivo di scrittura, contava le parole dell'intero file.
+    let (selection, words) = match (tab, editor) {
+        (Some(tab), Some(e)) => {
+            let sel = e.selection();
+            // Impronta dei cursori in più (multicursore): basta a capire se
+            // la selezione composta è cambiata, senza allocare.
+            let extra = e.extra_selections().iter().fold(0u64, |acc, s| {
+                acc.wrapping_mul(1_000_003) ^ s.anchor.0 ^ s.head.0.rotate_left(32)
+            });
+            let key = (tab, e.revision(), sel.anchor.0, sel.head.0, extra);
+            let mut cache = state.status_counts.borrow_mut();
+            let stale = cache.as_ref().is_none_or(|cached| cached.key != key);
+            if stale {
+                let text = e.copy_text();
+                let selection = (!text.is_empty()).then(|| {
+                    let lines = text.matches('\n').count() + 1;
+                    (text.chars().count(), lines, text.len())
+                });
+                *cache = Some(StatusCounts {
+                    key,
+                    selection,
+                    words: None,
+                });
+            }
+            let cached = cache.as_mut().expect("appena riempita");
+            if state.writing_goal > 0 && cached.words.is_none() {
+                cached.words = Some(e.text().split_whitespace().count());
+            }
+            (cached.selection, cached.words)
+        }
+        _ => (None, None),
+    };
     let word_goal = (state.writing_goal > 0)
-        .then_some(editor)
+        .then_some(words)
         .flatten()
-        .map(|e| (e.text().split_whitespace().count(), state.writing_goal));
+        .map(|words| (words, state.writing_goal));
     // Zoom: scarto dalla dimensione predefinita del carattere.
     let size = match &state.split {
         Some(split) => split.zoom[split.active_panel],
@@ -27897,6 +27936,9 @@ fn status_info(state: &State) -> statusbar::Info {
     }
 }
 
+/// Larghezza di un campo vuoto della barra di stato (QLabel vuota di Qt).
+const STATUS_EMPTY_W: f32 = 18.0;
+
 /// Durata dei messaggi a sinistra, come nella 2.x.
 const STATUS_TIMEOUT: Duration = Duration::from_secs(4);
 
@@ -27908,7 +27950,7 @@ fn status_view(state: &State) -> Element<'_, Msg> {
         ""
     };
     let mut bar = row![text(message).size(12)]
-        .spacing(6)
+        .spacing(10)
         .align_y(iced::alignment::Vertical::Center)
         .padding(Padding::from([4.0, 12.0]));
     if state.settings.git_blame_inline()
@@ -27942,6 +27984,12 @@ fn status_view(state: &State) -> Element<'_, Msg> {
     for (index, field) in statusbar::fields(&info).into_iter().enumerate() {
         if index > 0 {
             bar = bar.push(separator());
+        }
+        // Come le QLabel di upstream: un campo vuoto conserva la sua
+        // larghezza invece di ridursi a «| |».
+        if field.is_empty() {
+            bar = bar.push(Space::new().width(Length::Fixed(STATUS_EMPTY_W)));
+            continue;
         }
         let mut label = text(field).size(12);
         if index == statusbar::GOAL_FIELD

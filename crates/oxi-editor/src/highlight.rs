@@ -114,13 +114,16 @@ impl HighlightClass {
             Self::Escape => "string_raw",
             Self::Error => "unclosed_string",
             Self::CommentLine => "comment",
+            // Markdown come `config/themes.py` di NotePadPQ per
+            // QsciLexerMarkdown: ** keyword, * string, ` string2,
+            // > string2, link string, elenchi operator.
             Self::Heading => "keyword",
-            Self::Bold => "function",
-            Self::Italic => "decorator",
-            Self::Code => "string",
-            Self::Link => "namespace",
+            Self::Bold => "keyword",
+            Self::Italic => "string",
+            Self::Code => "string2",
+            Self::Link => "string",
             Self::List => "operator",
-            Self::Quote => "comment",
+            Self::Quote => "string2",
             Self::Bracket1 => "bracket1",
             Self::Bracket2 => "bracket2",
             Self::Bracket3 => "bracket3",
@@ -613,16 +616,25 @@ fn markdown_line_text(
             return (compress_spans(&classes), false);
         }
     }
-    // Citazioni.
-    if trimmed.starts_with('>') {
-        classes.fill(HighlightClass::Quote);
-        return (compress_spans(&classes), false);
-    }
-    // Liste.
+    // Liste e citazioni.
     let indent = line_text.len() - trimmed.len();
+    // Citazioni: solo i marcatori `>` come il lexer Markdown di upstream;
+    // il testo citato conserva grassetto, codice e link.
+    let quote_end = indent
+        + trimmed
+            .bytes()
+            .take_while(|byte| matches!(byte, b'>' | b' '))
+            .count();
+    let quote = trimmed.starts_with('>');
+    if quote {
+        classes[indent..quote_end].fill(HighlightClass::Quote);
+    }
     let mut marker_end = indent;
     let mut list = false;
-    if matches!(bytes.get(marker_end), Some(b'-' | b'*' | b'+')) {
+    let mut ordered = false;
+    if quote {
+        // Niente elenchi dentro la citazione: il `-` dopo `>` resta testo.
+    } else if matches!(bytes.get(marker_end), Some(b'-' | b'*' | b'+')) {
         marker_end += 1;
         list = true;
     } else {
@@ -636,13 +648,19 @@ fn markdown_line_text(
         {
             marker_end = indent + digits + 1;
             list = true;
+            ordered = true;
         }
     }
     if list {
         if matches!(bytes.get(marker_end), Some(b' ')) {
             marker_end += 1;
         }
-        classes[indent..marker_end].fill(HighlightClass::List);
+        // Upstream: elenco puntato «operator», numerato «number».
+        classes[indent..marker_end].fill(if ordered {
+            HighlightClass::Number
+        } else {
+            HighlightClass::List
+        });
     }
 
     // Setext heading (`===` / `---`) e tabelle.
@@ -1341,6 +1359,36 @@ mod tests {
             actual
                 .iter()
                 .any(|line| line.contains(&HighlightClass::CommentLine))
+        );
+    }
+
+    #[test]
+    fn markdown_quote_colours_only_the_marker_and_keeps_inline_styles() {
+        let mut editor = Editor::from_text("> citazione con **forte** e `x`\n");
+        editor.set_highlight_mode(HighlightMode::Markdown);
+        let spans = &editor.highlight_lines(0, 0)[0];
+        let classes = expand(editor.line_text(0), spans);
+        assert_eq!(
+            &classes[..2],
+            &[HighlightClass::Quote, HighlightClass::Quote]
+        );
+        assert_eq!(classes[2], HighlightClass::Default);
+        assert!(classes.contains(&HighlightClass::Bold));
+        assert!(classes.contains(&HighlightClass::Code));
+    }
+
+    #[test]
+    fn markdown_numbered_list_markers_use_the_number_colour() {
+        let mut editor = Editor::from_text("1. uno\n- due\n");
+        editor.set_highlight_mode(HighlightMode::Markdown);
+        let lines = editor.highlight_lines(0, 1);
+        assert_eq!(
+            expand(editor.line_text(0), &lines[0])[0],
+            HighlightClass::Number
+        );
+        assert_eq!(
+            expand(editor.line_text(1), &lines[1])[0],
+            HighlightClass::List
         );
     }
 

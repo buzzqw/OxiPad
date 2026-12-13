@@ -133,8 +133,19 @@ pub fn literal_search_source(query: &str) -> String {
         }
         let decomposed = nfd(c);
         if decomposed != c.to_string() {
-            // Composed accent (à) or decomposed (a + combining mark).
-            let mut variants = [c.to_string(), decomposed];
+            // Composed accent (à), decomposed (a + combining mark) and,
+            // beyond upstream, the partially composed forms of the same
+            // text (ê + ◌̀ for ề), which upstream did not find.
+            let mut variants = vec![c.to_string()];
+            let marks: Vec<char> = decomposed.chars().collect();
+            for split in (1..marks.len()).rev() {
+                let head: String = marks[..split].iter().collect::<String>().nfc().collect();
+                if head.chars().count() == 1 {
+                    let tail: String = marks[split..].iter().collect();
+                    variants.push(head + &tail);
+                }
+            }
+            variants.dedup();
             // Stable sort by codepoint length, descending (like Python).
             variants.sort_by_key(|v| std::cmp::Reverse(v.chars().count()));
             let alternatives: Vec<String> = variants.iter().map(|v| re_escape(v)).collect();
@@ -143,12 +154,52 @@ pub fn literal_search_source(query: &str) -> String {
             pieces.push(re_escape_char(c));
         }
     }
-    pieces.concat()
+    let source = pieces.concat();
+    // NFC can replace a character for good (compatibility ideographs such
+    // as U+2F800 become U+4E3D): the query as typed must still be found.
+    // Also when the marks were typed out of canonical order (a + ◌̂ + ◌̣):
+    // the variants above only cover the canonical order.
+    let singleton = query
+        .chars()
+        .any(|c| c.to_string().nfc().ne(std::iter::once(c)));
+    let unordered = query
+        .chars()
+        .flat_map(|c| nfd(c).chars().collect::<Vec<_>>())
+        .ne(query.nfd());
+    if singleton || unordered {
+        return format!("(?:{source}|{})", re_escape(query));
+    }
+    source
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partially_composed_accents_are_found() {
+        // ề = ê + ◌̀ = e + ◌̂ + ◌̀: tre scritture dello stesso testo.
+        let source = literal_search_source("ề");
+        let regex = crate::python_compat::CompiledRegex::new(
+            &source,
+            crate::python_compat::Flags::default(),
+        )
+        .unwrap();
+        for text in ["ề", "ê\u{300}", "e\u{302}\u{300}"] {
+            assert_eq!(regex.is_match(text), Ok(true), "{text:?}");
+        }
+        // Forme che NFC cambia per sempre o riordina: il testo digitato
+        // resta trovabile.
+        for typed in ["\u{2F800}", "a\u{302}\u{323}"] {
+            let source = literal_search_source(typed);
+            let regex = crate::python_compat::CompiledRegex::new(
+                &source,
+                crate::python_compat::Flags::default(),
+            )
+            .unwrap();
+            assert_eq!(regex.is_match(typed), Ok(true), "{typed:?}");
+        }
+    }
 
     #[test]
     fn folds_typographic_variants() {

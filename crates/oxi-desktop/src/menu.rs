@@ -1570,8 +1570,8 @@ fn file_menu(ctx: &Context) -> Vec<Entry> {
         .when(doc, "Proprietà", Action::FileProperties, "Ctrl+Shift+V")
         .when(doc, "Impostazioni pagina", Action::PageSetup, "")
         .sep()
-        .when(doc, "Anteprima di stampa", Action::PrintPreview, "")
         .when(doc, "Stampa...", Action::Print, "Ctrl+P")
+        .when(doc, "Anteprima di stampa", Action::PrintPreview, "")
         .when(doc, "Genera PDF", Action::GeneratePdf, "")
         .when(doc, "Esporta come…", Action::ExportAs, "")
         .sep()
@@ -1646,7 +1646,8 @@ fn edit_menu(ctx: &Context) -> Vec<Entry> {
         .when(ctx.has_path, "Copia percorso file", Action::CopyPath, "")
         .when(ctx.has_path, "Copia nome file", Action::CopyName, "")
         .sep()
-        .sub("Multi-cursore", multicursor.build())
+        // Upstream antepone l'emoji alla traduzione (`ui/main_window.py`).
+        .sub("🖊  Multi-cursore", multicursor.build())
         // Extra di OxiPad.
         .sep()
         .when(
@@ -1910,6 +1911,12 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
     )
     .when(doc, "Rimuovi tutti i bookmark", Action::ClearBookmarks, "")
     .sep()
+    .check(
+        "Evidenziazione automatica parola",
+        Action::ToggleSmartHighlight,
+        "",
+        ctx.smart_highlight,
+    )
     .when(
         doc,
         "Evidenzia in Rosso (Ctrl+1)",
@@ -1940,17 +1947,10 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
         Action::MarkWithColor(5),
         "Ctrl+5",
     )
-    // Ctrl+0 resta Zoom predefinito nel menu (collisione già in
-    // NotePadPQ): la pulizia marchi da tastiera passa dal dispatcher
-    // solo con l'editor focalizzato e marchi presenti.
-    .when(doc, "Rimuovi tutti i mark", Action::ClearMarks, "")
-    .sep()
-    .check(
-        "Evidenziazione automatica parola",
-        Action::ToggleSmartHighlight,
-        "",
-        ctx.smart_highlight,
-    )
+    // Ctrl+0 è anche «Zoom predefinito» (doppia già in NotePadPQ, dove
+    // Qt la rende ambigua e non fa nulla): il dispatcher pulisce i marchi
+    // quando ce ne sono e l'editor ha il fuoco, altrimenti fa lo zoom.
+    .when(doc, "Rimuovi tutti i mark", Action::ClearMarks, "Ctrl+0")
     // Extra di OxiPad.
     .sep()
     .item("Sostituisci nei file…", Action::ReplaceInFiles, "");
@@ -2322,13 +2322,56 @@ pub fn comment_prefix(mode: HighlightMode) -> Option<&'static str> {
     }
 }
 
+/// «Documento › Imposta tipo di file» di NotePadPQ 2.3.2, nell'ordine.
+const UPSTREAM_FILE_TYPES: &[&str] = &[
+    "Bash/Shell",
+    "C#",
+    "C/C++",
+    "CMake",
+    "CSS",
+    "Dart",
+    "Diff",
+    "Elixir",
+    "Go",
+    "HTML",
+    "Haskell",
+    "INI/Config",
+    "JSON",
+    "Java",
+    "JavaScript",
+    "Julia",
+    "Kotlin",
+    "LaTeX",
+    "Lua",
+    "Makefile",
+    "Markdown",
+    "PHP",
+    "Python",
+    "R",
+    "Ruby",
+    "Rust",
+    "SQL",
+    "Scala",
+    "Swift",
+    "TOML",
+    "Testo normale",
+    "TypeScript",
+    "XML",
+    "YAML",
+    "reStructuredText",
+];
+
 fn document_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
     let mut languages_menu = Builder::new();
     languages_menu.when(doc, "Auto", Action::SetLanguageAuto, "");
-    // In ordine di nome, come «Imposta tipo di file» di NotePadPQ.
+    // In ordine di nome, come «Imposta tipo di file» di NotePadPQ; i
+    // linguaggi solo di OxiPad (Typst…) seguono, sempre in ordine.
     let mut modes = languages().to_vec();
-    modes.sort_by_key(|&mode| language_label(mode));
+    modes.sort_by_key(|&mode| {
+        let label = language_label(mode);
+        (!UPSTREAM_FILE_TYPES.contains(&label), label)
+    });
     for mode in modes {
         languages_menu.radio(
             language_label(mode),
@@ -2738,7 +2781,7 @@ fn latex_menu(ctx: &Context) -> Vec<Entry> {
                 cmd("\\subsubsection*{}", "\\subsubsection*{"),
                 Entry::Sep,
                 item("Promuovi sezione", Action::PromoteSection, ""),
-                item("Declassa sezione", Action::DemoteSection, ""),
+                item("Abbassa sezione", Action::DemoteSection, ""),
             ],
         ),
         sub(
@@ -3007,12 +3050,26 @@ fn latex_menu(ctx: &Context) -> Vec<Entry> {
                 item("Formatta file .bib", Action::BibFormat, ""),
                 item("Ordina per chiave", Action::BibSort("key"), ""),
                 item(
-                    "Ordina per anno (decrescente)",
+                    "Ordina per anno (discendente)",
                     Action::BibSort("year-desc"),
                     "",
                 ),
                 item("Controlla chiavi duplicate", Action::BibDuplicates, ""),
             ],
+        ),
+        Entry::Sep,
+        // Ctrl+Alt+R è anche «Ruota split view» e «REST Client» in
+        // NotePadPQ (ambigua, quindi inerte): qui in un documento LaTeX
+        // vince il riferimento, altrimenti la rotazione della vista.
+        item(
+            "Inserisci riferimento all'etichetta successiva",
+            Action::RefLabel(true),
+            "Ctrl+Alt+R",
+        ),
+        item(
+            "Inserisci riferimento all'etichetta precedente",
+            Action::RefLabel(false),
+            "",
         ),
         sub(
             "Modifica tabelle",
@@ -3020,12 +3077,12 @@ fn latex_menu(ctx: &Context) -> Vec<Entry> {
                 item("Inserisci riga sopra", Action::Table(TableOp::RowAbove), ""),
                 item("Inserisci riga sotto", Action::Table(TableOp::RowBelow), ""),
                 item(
-                    "Inserisci colonna sinistra",
+                    "Inserisci colonna a sinistra",
                     Action::Table(TableOp::ColumnLeft),
                     "",
                 ),
                 item(
-                    "Inserisci colonna destra",
+                    "Inserisci colonna a destra",
                     Action::Table(TableOp::ColumnRight),
                     "",
                 ),
@@ -3038,17 +3095,6 @@ fn latex_menu(ctx: &Context) -> Vec<Entry> {
                     "",
                 ),
             ],
-        ),
-        Entry::Sep,
-        item(
-            "Inserisci riferimento all'etichetta successiva",
-            Action::RefLabel(true),
-            "",
-        ),
-        item(
-            "Inserisci riferimento all'etichetta precedente",
-            Action::RefLabel(false),
-            "",
         ),
         Entry::Sep,
         sub(
@@ -3326,65 +3372,117 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
     b.build()
 }
 
+/// Ordine del menu Plugin di NotePadPQ 2.3.2 (riferimento vivo).
+const UPSTREAM_PLUGIN_ORDER: &[&str] = &[
+    "AI Assistant",
+    "Cronologia appunti",
+    "Confronta e unisci…",
+    "Database",
+    "Navigatore FTP/SFTP/SMB",
+    "Git",
+    "Visualizzatore Hex",
+    "LanguageTool locale",
+    "Visualizzatore PDF",
+    "REST Client",
+    "Editor Rich Text",
+    "Cerca PQ",
+    "Foglio di calcolo",
+    "Ricerca Web",
+];
+
 fn plugin_menu(ctx: &Context) -> Vec<Entry> {
-    let mut b = Builder::new();
-    b.item("Gestione plugin...", Action::LeftPanel(2), "")
-        .sep()
-        .item("Cronologia appunti", Action::ClipboardHistory, "Ctrl+Alt+V");
+    let command = |id: &str, command: &str, title: &str| Entry::Item {
+        label: title.to_string(),
+        action: Action::Plugin(id.to_string(), command.to_string()),
+        shortcut: "".into(),
+        check: None,
+        enabled: ctx.has_doc,
+        radio: false,
+    };
+    let mut entries: Vec<(String, Entry)> = vec![(
+        "Cronologia appunti".to_string(),
+        Entry::Item {
+            label: "Cronologia appunti".to_string(),
+            action: Action::ClipboardHistory,
+            shortcut: "Ctrl+Alt+V".into(),
+            check: None,
+            enabled: true,
+            radio: false,
+        },
+    )];
     for plugin in &ctx.plugins {
-        let mut items: Vec<Entry> = plugin
-            .commands
-            .iter()
-            .map(|(id, command, title)| Entry::Item {
-                label: title.clone(),
-                action: Action::Plugin(id.clone(), command.clone()),
-                shortcut: "".into(),
-                check: None,
-                enabled: ctx.has_doc,
-                radio: false,
-            })
-            .collect();
+        // Prima le voci di upstream, poi i comandi in più del plugin.
+        let mut items: Vec<Entry> = Vec::new();
+        match plugin.name.as_str() {
+            "LanguageTool locale" => {
+                items.push(action_item(
+                    "Attiva controllo LanguageTool",
+                    Action::LtToggle,
+                ));
+                items.push(command(
+                    "oxipad.languagetool",
+                    "check",
+                    "Controlla documento corrente",
+                ));
+                items.push(action_item("Impostazioni...", Action::LtSettings));
+            }
+            "Foglio di calcolo" => items.push(action_item("Apri foglio…", Action::SpreadsheetOpen)),
+            _ => {}
+        }
+        let upstream_items = items.len();
+        items.extend(
+            plugin
+                .commands
+                .iter()
+                .filter(|(id, cmd, _)| !(id == "oxipad.languagetool" && cmd == "check"))
+                .map(|(id, cmd, title)| command(id, cmd, title)),
+        );
+        if upstream_items > 0 && items.len() > upstream_items {
+            items.insert(upstream_items, Entry::Sep);
+        }
         // Il pannello Git si apre da qui: in Visualizza upstream non c'è.
         if plugin.name == "Git" {
             items.push(action_item("Pannello Git", Action::LeftPanel(6)));
         }
-        if plugin.name == "LanguageTool locale" {
-            items.push(action_item(
-                "Attiva controllo LanguageTool",
-                Action::LtToggle,
-            ));
-            items.push(Entry::Item {
-                label: "Controlla documento corrente".to_string(),
-                action: Action::Plugin("oxipad.languagetool".to_string(), "check".to_string()),
-                shortcut: "".into(),
-                check: None,
-                enabled: ctx.has_doc,
-                radio: false,
-            });
-            items.push(action_item("Impostazioni...", Action::LtSettings));
-        }
-        if plugin.name == "Foglio di calcolo" {
-            items.push(action_item("Apri foglio…", Action::SpreadsheetOpen));
-        }
-        b.sub(&plugin.name, items);
+        entries.push((
+            plugin.name.clone(),
+            Entry::Sub {
+                label: plugin.name.clone(),
+                items,
+            },
+        ));
     }
     // Visualizzatore PDF: upstream lo fornisce come plugin; qui usa il
     // motore dell'anteprima e non richiede dipendenze Python.
-    b.sub(
-        "Visualizzatore PDF",
-        vec![Entry::Item {
-            label: "Apri PDF…".to_string(),
-            action: Action::PdfViewerOpen,
-            shortcut: "".into(),
-            check: None,
-            enabled: true,
-            radio: false,
-        }],
-    );
+    entries.push((
+        "Visualizzatore PDF".to_string(),
+        Entry::Sub {
+            label: "Visualizzatore PDF".to_string(),
+            items: vec![Entry::Item {
+                label: "Apri PDF…".to_string(),
+                action: Action::PdfViewerOpen,
+                shortcut: "".into(),
+                check: None,
+                enabled: true,
+                radio: false,
+            }],
+        },
+    ));
+    // Ordine di upstream; i plugin sconosciuti (di terzi) in coda, stabili.
+    entries.sort_by_key(|(name, _)| {
+        UPSTREAM_PLUGIN_ORDER
+            .iter()
+            .position(|known| known == name)
+            .unwrap_or(UPSTREAM_PLUGIN_ORDER.len())
+    });
+    let mut b = Builder::new();
+    b.item("Gestione plugin...", Action::LeftPanel(2), "").sep();
+    let mut items = b.build();
+    items.extend(entries.into_iter().map(|(_, entry)| entry));
     if ctx.plugins.is_empty() {
-        b.note("Nessun plugin");
+        items.push(Entry::Note("Nessun plugin".to_string()));
     }
-    b.build()
+    items
 }
 
 fn window_menu(ctx: &Context) -> Vec<Entry> {
@@ -3563,6 +3661,7 @@ pub fn action_for(menus: &[Menu], pressed: &Chord) -> Option<Action> {
                 enabled,
                 ..
             } if *enabled
+                && !contextual_duplicate(action, shortcut)
                 && Chord::parse(shortcut.as_ref()).is_some_and(|chord| chord.matches(pressed)) =>
             {
                 Some(action.clone())
@@ -3571,32 +3670,59 @@ pub fn action_for(menus: &[Menu], pressed: &Chord) -> Option<Action> {
         })
 }
 
+/// Scorciatoie doppie di upstream che solo il contesto attiva (le
+/// scorciatoie personalizzate dell'utente restano normali).
+fn contextual_duplicate(action: &Action, shortcut: &str) -> bool {
+    matches!(
+        (action, shortcut),
+        (Action::ClearMarks, "Ctrl+0") | (Action::RefLabel(_), "Ctrl+Alt+R")
+    )
+}
+
+/// Contesto che decide le scorciatoie doppie di NotePadPQ (DEC-4).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct KeyContext {
+    /// Selezione attiva: Ctrl+Shift+E/W cifrano/decifrano.
+    pub selection: bool,
+    /// Documento LaTeX: Ctrl+Alt+R inserisce il riferimento successivo.
+    pub latex: bool,
+}
+
 /// Come [`action_for`]; con `prefer_crypto` le scorciatoie doppie di
 /// NotePadPQ (Ctrl+Shift+E/W) vanno a cifra/decifra invece che al file
 /// browser o a «Chiudi tutto». La scelta dipende dal contesto: una
 /// selezione attiva è la condizione in cui upstream cifra davvero.
 #[must_use]
-pub fn action_for_context(menus: &[Menu], pressed: &Chord, prefer_crypto: bool) -> Option<Action> {
-    if prefer_crypto {
-        let crypto = leaves(menus)
+pub fn action_for_context(menus: &[Menu], pressed: &Chord, context: KeyContext) -> Option<Action> {
+    let preferred = |wanted: fn(&Action) -> bool| {
+        leaves(menus)
             .into_iter()
             .find_map(|(_, entry)| match entry {
                 Entry::Item {
-                    action: action @ (Action::EncryptText | Action::DecryptText),
+                    action,
                     shortcut,
                     enabled,
                     ..
                 } if *enabled
+                    && wanted(action)
                     && Chord::parse(shortcut.as_ref())
                         .is_some_and(|chord| chord.matches(pressed)) =>
                 {
                     Some(action.clone())
                 }
                 _ => None,
-            });
-        if crypto.is_some() {
-            return crypto;
-        }
+            })
+    };
+    if context.selection
+        && let Some(action) =
+            preferred(|action| matches!(action, Action::EncryptText | Action::DecryptText))
+    {
+        return Some(action);
+    }
+    if context.latex
+        && let Some(action) = preferred(|action| matches!(action, Action::RefLabel(_)))
+    {
+        return Some(action);
     }
     action_for(menus, pressed)
 }
@@ -3737,6 +3863,10 @@ mod tests {
                         | ("Ctrl+Shift+E", Action::LeftPanel(0), Action::EncryptText)
                         | ("Ctrl+Shift+W", Action::DecryptText, Action::CloseAll)
                         | ("Ctrl+Shift+W", Action::CloseAll, Action::DecryptText)
+                        | ("Ctrl+0", Action::ClearMarks, Action::ZoomReset)
+                        | ("Ctrl+0", Action::ZoomReset, Action::ClearMarks)
+                        | ("Ctrl+Alt+R", Action::RefLabel(true), Action::RotateSplit)
+                        | ("Ctrl+Alt+R", Action::RotateSplit, Action::RefLabel(true))
                 );
                 assert!(
                     upstream_duplicate || other_action == action,

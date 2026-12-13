@@ -527,6 +527,7 @@ pub(crate) fn for_submenu(items: &[Entry]) -> Option<&'static str> {
     Some(match first {
         Action::EncryptText | Action::DecryptText => "lock",
         Action::PdfViewerOpen => "file-text",
+        Action::SpreadsheetOpen => "table",
         Action::SplitSideBySide => "columns-2",
         Action::SetIndentTabs(_) => "sliders",
         Action::Plugin(id, _) => match id.strip_prefix("oxipad.")? {

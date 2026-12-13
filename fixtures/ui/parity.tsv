@@ -40,12 +40,12 @@ Edit › Delete	ok	Modifica › Elimina
 Edit › Select All	ok	Modifica › Seleziona tutto
 Edit › Copy File Path	ok	Modifica › Copia percorso file
 Edit › Copy File Name	ok	Modifica › Copia nome file
-Edit › 🖊  Multi-cursor › Select Next Occurrence	ok	Modifica › Multi-cursore › Seleziona prossima occorrenza
-Edit › 🖊  Multi-cursor › Select All Occurrences	ok	Modifica › Multi-cursore › Seleziona tutte le occorrenze
-Edit › 🖊  Multi-cursor › Add Cursor Above	ok	Modifica › Multi-cursore › Aggiungi cursore sopra
-Edit › 🖊  Multi-cursor › Add Cursor Below	ok	Modifica › Multi-cursore › Aggiungi cursore sotto
-Edit › 🖊  Multi-cursor › Insert Incremental Numbers	ok	Modifica › Multi-cursore › Inserisci numeri incrementali
-Edit › 🖊  Multi-cursor › Remove Extra Cursors	ok	Modifica › Multi-cursore › Rimuovi cursori extra
+Edit › 🖊  Multi-cursor › Select Next Occurrence	ok	Modifica › 🖊  Multi-cursore › Seleziona prossima occorrenza
+Edit › 🖊  Multi-cursor › Select All Occurrences	ok	Modifica › 🖊  Multi-cursore › Seleziona tutte le occorrenze
+Edit › 🖊  Multi-cursor › Add Cursor Above	ok	Modifica › 🖊  Multi-cursore › Aggiungi cursore sopra
+Edit › 🖊  Multi-cursor › Add Cursor Below	ok	Modifica › 🖊  Multi-cursore › Aggiungi cursore sotto
+Edit › 🖊  Multi-cursor › Insert Incremental Numbers	ok	Modifica › 🖊  Multi-cursore › Inserisci numeri incrementali
+Edit › 🖊  Multi-cursor › Remove Extra Cursors	ok	Modifica › 🖊  Multi-cursore › Rimuovi cursori extra
 Text › Bold	ok	Testo › Grassetto
 Text › Italic	ok	Testo › Corsivo
 Text › Strikethrough	ok	Testo › Barrato
@@ -295,7 +295,7 @@ LaTeX › Sectioning › \section*{}	ok	LaTeX › Sezionamento › \section*{}
 LaTeX › Sectioning › \subsection*{}	ok	LaTeX › Sezionamento › \subsection*{}
 LaTeX › Sectioning › \subsubsection*{}	ok	LaTeX › Sezionamento › \subsubsection*{}
 LaTeX › Sectioning › Promote section	ok	LaTeX › Sezionamento › Promuovi sezione
-LaTeX › Sectioning › Demote section	ok	LaTeX › Sezionamento › Declassa sezione
+LaTeX › Sectioning › Demote section	ok	LaTeX › Sezionamento › Abbassa sezione
 LaTeX › Environments › \begin{abstract}	ok	LaTeX › Ambienti › \begin{abstract}
 LaTeX › Environments › \begin{center}	ok	LaTeX › Ambienti › \begin{center}
 LaTeX › Environments › \begin{flushleft}	ok	LaTeX › Ambienti › \begin{flushleft}
@@ -421,14 +421,14 @@ LaTeX › Bibliography › BibTeX Wizard...	ok	LaTeX › Bibliografia › BibTeX
 LaTeX › Bibliography › Importa file BibTeX...	ok	LaTeX › Bibliografia › Importa file BibTeX…
 LaTeX › Bibliography › Format .bib file	ok	LaTeX › Bibliografia › Formatta file .bib
 LaTeX › Bibliography › Sort by key	ok	LaTeX › Bibliografia › Ordina per chiave
-LaTeX › Bibliography › Sort by year (descending)	ok	LaTeX › Bibliografia › Ordina per anno (decrescente)
+LaTeX › Bibliography › Sort by year (descending)	ok	LaTeX › Bibliografia › Ordina per anno (discendente)
 LaTeX › Bibliography › Check duplicate keys	ok	LaTeX › Bibliografia › Controlla chiavi duplicate
 LaTeX › Insert Reference to Next Label	ok	LaTeX › Inserisci riferimento all'etichetta successiva
 LaTeX › Insert Reference to Previous Label	ok	LaTeX › Inserisci riferimento all'etichetta precedente
 LaTeX › Edit Tables › Insert row above	ok	LaTeX › Modifica tabelle › Inserisci riga sopra
 LaTeX › Edit Tables › Insert row below	ok	LaTeX › Modifica tabelle › Inserisci riga sotto
-LaTeX › Edit Tables › Insert column left	ok	LaTeX › Modifica tabelle › Inserisci colonna sinistra
-LaTeX › Edit Tables › Insert column right	ok	LaTeX › Modifica tabelle › Inserisci colonna destra
+LaTeX › Edit Tables › Insert column left	ok	LaTeX › Modifica tabelle › Inserisci colonna a sinistra
+LaTeX › Edit Tables › Insert column right	ok	LaTeX › Modifica tabelle › Inserisci colonna a destra
 LaTeX › Edit Tables › Delete row	ok	LaTeX › Modifica tabelle › Elimina riga
 LaTeX › Edit Tables › Delete column	ok	LaTeX › Modifica tabelle › Elimina colonna
 LaTeX › Add Magic Comments… › % !TEX root =	ok	LaTeX › Aggiungi commenti magici… › % !TEX root =
@@ -459,7 +459,7 @@ LaTeX › Strumenti progetto › Indici e glossari › Esegui makeindex	ok	LaTeX
 LaTeX › Strumenti progetto › Indici e glossari › Esegui makeglossaries	ok	LaTeX › Strumenti progetto › Indici e glossari › Esegui makeglossaries
 LaTeX › Strumenti progetto › Indici e glossari › Esegui nomencl	ok	LaTeX › Strumenti progetto › Indici e glossari › Esegui nomencl
 LaTeX › Strumenti progetto › ○ Fallback Python LaTeX attivo	non-applicabile	indicatore del fallback Python, che in OxiPad non esiste
-Help › Context Help	manca	
+Help › Context Help	ok	Aiuto › Aiuto contestuale
 Help › Manual	ok	Aiuto › Manuale
 Help › About NotePadPQ...	ok	Aiuto › Informazioni su OxiPad...
 Help › About Qt...	non-applicabile	specifico di Qt, OxiPad non usa Qt

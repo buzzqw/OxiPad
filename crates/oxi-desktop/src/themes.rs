@@ -415,6 +415,12 @@ pub fn apply_to_palette(def: &ThemeDef, base: &Palette) -> Palette {
                 syntax.set_style(class, bold, italic);
             }
         }
+        // Enfasi Markdown come upstream (`config/themes.py`): ** e i
+        // titoli sono sempre in grassetto, * sempre in corsivo, qualunque
+        // sia il tema; il colore resta quello della chiave del tema.
+        syntax.set_style(HighlightClass::Bold, true, false);
+        syntax.set_style(HighlightClass::Heading, true, false);
+        syntax.set_style(HighlightClass::Italic, false, true);
         palette.syntax = syntax;
     }
     palette
@@ -544,5 +550,35 @@ mod tests {
         assert_eq!(syntax.background(HighlightClass::Function), None);
         assert!(!syntax.bold(HighlightClass::Function));
         assert!(!syntax.italic(HighlightClass::Function));
+    }
+
+    #[test]
+    fn markdown_emphasis_matches_upstream_in_every_theme() {
+        use oxi_editor::HighlightClass;
+        for name in theme_names() {
+            let def = theme_named(&name).unwrap();
+            let palette = apply_to_palette(&def, &Palette::default());
+            let syntax = &palette.syntax;
+            assert!(syntax.bold(HighlightClass::Bold), "{name}");
+            assert!(syntax.italic(HighlightClass::Italic), "{name}");
+            assert!(syntax.bold(HighlightClass::Heading), "{name}");
+            // ** ha il colore della chiave «keyword», * quello di «string»
+            // (se il tema le definisce: i temi utente creati da altri test
+            // in parallelo possono averne solo alcune).
+            if def.tokens.contains_key("keyword") {
+                assert_eq!(
+                    syntax.color(HighlightClass::Bold),
+                    syntax.color(HighlightClass::Keyword),
+                    "{name}"
+                );
+            }
+            if def.tokens.contains_key("string") {
+                assert_eq!(
+                    syntax.color(HighlightClass::Italic),
+                    syntax.color(HighlightClass::String),
+                    "{name}"
+                );
+            }
+        }
     }
 }

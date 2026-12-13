@@ -186,18 +186,29 @@ pub fn translate_key(lang: &str, key: &str) -> String {
         .unwrap_or_else(|| key.to_string())
 }
 
+/// Traduce un'etichetta; un prefisso decorativo (emoji come «🖊  » o
+/// «⚡ » di upstream) resta e si traduce il resto.
+fn translate_label(label: &mut String, map: &HashMap<String, String>) {
+    if let Some(translated) = map.get(label.as_str()) {
+        label.clone_from(translated);
+        return;
+    }
+    let rest = label.trim_start_matches(|c: char| !c.is_ascii() && !c.is_alphanumeric());
+    let body = rest.trim_start();
+    if body.len() < label.len()
+        && let Some(translated) = map.get(body)
+    {
+        let prefix = &label[..label.len() - body.len()];
+        *label = format!("{prefix}{translated}");
+    }
+}
+
 fn translate_entries(items: &mut [Entry], map: &HashMap<String, String>) {
     for entry in items {
         match entry {
-            Entry::Item { label, .. } => {
-                if let Some(translated) = map.get(label.as_str()) {
-                    *label = translated.clone();
-                }
-            }
+            Entry::Item { label, .. } => translate_label(label, map),
             Entry::Sub { label, items } => {
-                if let Some(translated) = map.get(label.as_str()) {
-                    *label = translated.clone();
-                }
+                translate_label(label, map);
                 translate_entries(items, map);
             }
             Entry::Note(text) => {
@@ -246,4 +257,26 @@ pub fn tooltip_for_submenu(lang: &str, label: &str) -> Option<String> {
 pub fn tooltip_for_title(lang: &str, title: &str) -> Option<String> {
     let key = crate::menu::menu_tooltip_key(title)?;
     Some(translate_key(lang, key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decorative_prefix_is_kept_and_the_rest_translated() {
+        let map: HashMap<String, String> =
+            [("Multi-cursore".to_string(), "Multi-cursor".to_string())].into();
+        let mut label = "🖊  Multi-cursore".to_string();
+        translate_label(&mut label, &map);
+        assert_eq!(label, "🖊  Multi-cursor");
+        // LaTeX e simboli ASCII non sono prefissi decorativi.
+        let mut latex = "\\section{}".to_string();
+        translate_label(&mut latex, &map);
+        assert_eq!(latex, "\\section{}");
+        let english = label_map("en").expect("tabella inglese");
+        let mut menu = "🖊  Multi-cursore".to_string();
+        translate_label(&mut menu, &english);
+        assert_eq!(menu, "🖊  Multi-cursor");
+    }
 }

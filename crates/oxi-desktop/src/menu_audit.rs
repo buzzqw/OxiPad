@@ -815,7 +815,6 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
         }
         Action::RefLabel(_) => select(state, 0, 0),
         Action::InsertImage => {
-            OPEN_REPLY.with(|r| *r.borrow_mut() = vec![env.file("figura.png")]);
             let len = text(state).len();
             select(state, len, len);
         }
@@ -2103,11 +2102,15 @@ fn check(
         Action::PromoteSection => ensure!(now.contains("\\chapter{Uno}"), "ottenuto {now:?}"),
         Action::DemoteSection => ensure!(now.contains("\\subsection{Uno}"), "ottenuto {now:?}"),
         Action::RefLabel(_) => ensure!(now.starts_with("\\ref{sec:uno}"), "ottenuto {now:?}"),
+        // Come upstream apre il dialogo completo della barra LaTeX (il
+        // contenuto inserito è verificato da `latex_bar_dialogs_*`).
         Action::InsertImage => {
             ensure!(
-                now.contains("\\includegraphics[width=0.8\\linewidth]{figura.png}"),
-                "figura: {:?}",
-                &now[before.text.len()..]
+                matches!(
+                    state.bar_dialog,
+                    Some(crate::bar_dialogs::BarDialog::LatexImage(_))
+                ),
+                "dialogo immagine non aperto"
             );
         }
         Action::BibFormat => {
@@ -4205,9 +4208,17 @@ fn every_shortcut_reaches_its_item() {
             }
             // Una voce disabilitata non deve rispondere alla scorciatoia.
             let enabled = matches!(entry, Entry::Item { enabled: true, .. });
-            let prefer_crypto = matches!(action, Action::EncryptText | Action::DecryptText);
+            // Ctrl+0 su «Rimuovi tutti i mark» passa dal dispatcher (marchi
+            // presenti): verificato da `ctrl_zero_clears_marks_or_resets_zoom`.
+            if matches!(action, Action::ClearMarks) {
+                continue;
+            }
+            let context = menu::KeyContext {
+                selection: matches!(action, Action::EncryptText | Action::DecryptText),
+                latex: matches!(action, Action::RefLabel(_)),
+            };
             let found = pressed_chord(&key, modifiers)
-                .and_then(|p| menu::action_for_context(&menus, &p, prefer_crypto));
+                .and_then(|p| menu::action_for_context(&menus, &p, context));
             let expected = enabled.then_some(action);
             if found.as_ref() != expected {
                 failures.push(format!(
