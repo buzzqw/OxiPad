@@ -49,6 +49,7 @@ use settings::AppSettings;
 
 mod ai_panel;
 mod bar_dialogs;
+mod bib_editor;
 mod build_panel;
 mod clip_history;
 mod column_dialog;
@@ -1077,6 +1078,7 @@ enum Msg {
     DbConn(db_tab::ConnEdit),
     Rest(rest_panel::Edit),
     Pq(pq_panel::Edit),
+    BibEditor(bib_editor::Edit),
     Sheet(TabId, sheet_tab::Edit),
     SheetPicked(Option<PathBuf>),
     CsvOpen(u8),
@@ -1474,6 +1476,8 @@ struct Chooser {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChooserKind {
     Sessions,
+    /// Editor BibTeX: quale `.bib` della cartella.
+    BibEditorFile,
     SessionsDelete,
     Citation,
     BibWizard,
@@ -2106,6 +2110,7 @@ struct State {
     citation_keys: Vec<latex_tools::CitationEntry>,
     /// Voce BibTeX in costruzione (campi richiesti uno alla volta).
     bib_wizard: Option<latex_tools::BibWizardDraft>,
+    bib_editor: Option<bib_editor::BibEditor>,
     /// Macro: registrazione in corso e passi (ultima registrazione caricata).
     macro_recording: bool,
     macro_steps: Vec<MacroStep>,
@@ -3257,6 +3262,7 @@ impl State {
             chooser: None,
             citation_keys: Vec::new(),
             bib_wizard: None,
+            bib_editor: None,
             macro_recording: false,
             macro_steps: Vec::new(),
             follow_mtimes: HashMap::new(),
@@ -4409,6 +4415,7 @@ impl State {
             || self.ftp_profile.is_some()
             || self.db_dialog.is_some()
             || self.rest.dialog.is_some()
+            || self.bib_editor.is_some()
             || self.csv_ask.is_some()
     }
 
@@ -8060,6 +8067,11 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     };
                     return project::confirm(state, next, index == 0);
                 }
+                ChooserKind::BibEditorFile => {
+                    if let Some(path) = chooser.data.get(index) {
+                        return bib_editor::open(state, PathBuf::from(path));
+                    }
+                }
                 ChooserKind::DeleteFile => {
                     state.set_editor_keyboard(true);
                     if let Some(path) = chooser.data.first() {
@@ -9027,6 +9039,15 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     close_opt!(db_dialog);
                     if state.rest.dialog.is_some() {
                         let _ = rest_panel::update(state, rest_panel::Edit::Close);
+                        closed = true;
+                    }
+                    if let Some(bib) = &state.bib_editor {
+                        let answer = if bib.confirm_close {
+                            bib_editor::Edit::CloseAnswer(2)
+                        } else {
+                            bib_editor::Edit::Close
+                        };
+                        let _ = bib_editor::update(state, answer);
                         closed = true;
                     }
                     close_opt!(csv_ask);
@@ -10615,6 +10636,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::DbConn(edit) => return db_tab::dialog_update(state, edit),
         Msg::Rest(edit) => return rest_panel::update(state, edit),
         Msg::Pq(edit) => return pq_panel::update(state, edit),
+        Msg::BibEditor(edit) => return bib_editor::update(state, edit),
         Msg::Sheet(tab, edit) => return sheet_tab::update(state, tab, edit),
         Msg::CsvOpen(choice) => return sheet_tab::csv_answer(state, choice),
         Msg::CsvRemember(on) => {
@@ -15494,6 +15516,9 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.rest.dialog.is_some() {
         root = root.push(rest_panel::dialog_overlay(state));
     }
+    if state.bib_editor.is_some() {
+        root = root.push(bib_editor::overlay(state));
+    }
     if state.db_dialog.is_some() {
         root = root.push(db_tab::dialog_overlay(state));
     }
@@ -20307,6 +20332,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::FtpBrowser => return ftp_panel::toggle(state),
         Action::RestClient => return rest_panel::toggle(state),
         Action::CercaPq => return pq_panel::toggle(state),
+        Action::BibEditor => return bib_editor::start(state),
         Action::DbNewConnection => return db_tab::dialog_update(state, db_tab::ConnEdit::New),
         Action::DbSavedConnections => {
             return db_tab::dialog_update(state, db_tab::ConnEdit::Saved);

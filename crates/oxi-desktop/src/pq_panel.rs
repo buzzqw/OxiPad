@@ -739,7 +739,8 @@ fn step(state: &mut State, forward: bool) -> Task<Msg> {
     let y = index as f32 * ROW_H;
     let pq = &mut state.pq;
     if y < pq.scroll || y + ROW_H > pq.scroll + pq.view_h {
-        let target = (y - pq.view_h / 2.0).max(0.0);
+        let max = (pq.rows.len() as f32 * ROW_H - pq.view_h).max(0.0);
+        let target = (y - pq.view_h / 2.0).clamp(0.0, max);
         pq.scroll = target;
         return operation::scroll_to(
             LIST_ID,

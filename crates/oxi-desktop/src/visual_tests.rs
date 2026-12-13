@@ -326,10 +326,6 @@ fn npq_containers() -> Containers {
 /// ma ancora qui fa fallire il test.
 const KNOWN_GAPS: &[(&str, &str)] = &[
     (
-        "latex › bibliografia › editor bibtex",
-        "P-17 editor tabellare BibTeX",
-    ),
-    (
         "latex › strumenti progetto › ✓ acceleratore c++ latex attivo",
         "non applicabile: lexer nativo",
     ),

@@ -838,6 +838,11 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             let len = text(state).len();
             select(state, len, len);
         }
+        Action::BibEditor => {
+            let path = env.file("editor.bib");
+            let _ = fs::write(&path, IMPORTED_BIB);
+            OPEN_REPLY.with(|reply| *reply.borrow_mut() = vec![path]);
+        }
         Action::BibImport => {
             let path = env.file("imported.bib");
             let _ = fs::write(&path, IMPORTED_BIB);
@@ -2254,6 +2259,26 @@ fn check(
                 undo_once(state) == before.text,
                 "non annullabile in un passo"
             );
+        }
+        Action::BibEditor => {
+            // Più .bib nella cartella del documento: si sceglie «editor.bib».
+            if let Some(chooser) = &state.chooser {
+                let index = chooser.data.iter().position(|p| p.ends_with("editor.bib"));
+                ensure!(
+                    index.is_some(),
+                    "scelta senza editor.bib: {:?}",
+                    chooser.items
+                );
+                let _ = crate::update(state, Msg::ChooserPick(index.unwrap_or(0)));
+            }
+            let rows = state.bib_editor.as_ref().map(|e| e.rows.len());
+            ensure!(
+                rows.is_some_and(|n| n > 0),
+                "editor BibTeX non aperto: {rows:?}"
+            );
+            ensure!(now == before.text, "il documento è cambiato");
+            let _ = crate::bib_editor::update(state, crate::bib_editor::Edit::Close);
+            ensure!(state.bib_editor.is_none(), "editor BibTeX non chiuso");
         }
         Action::BibImport => {
             // Come NotePadPQ: il .bib si apre in un nuovo tab, il

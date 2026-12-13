@@ -6,6 +6,7 @@
 //! are ASCII, but values may contain any Unicode text.
 
 pub mod format;
+pub mod table;
 
 /// Metadata kept for each entry (the fields used by the citation popup).
 #[derive(Debug, Clone, PartialEq, Eq)]

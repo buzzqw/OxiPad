@@ -125,6 +125,8 @@ pub enum Action {
     BibWizard,
     /// «Importa file BibTeX…»: inserisce/aggiunge un file `.bib`.
     BibImport,
+    /// «Editor BibTeX…»: tabella delle voci di un `.bib`.
+    BibEditor,
     /// «Modifica tabelle»: inserisce/elimina righe e colonne.
     Table(TableOp),
     // Strumenti progetto LaTeX
@@ -3072,6 +3074,7 @@ fn latex_menu(ctx: &Context) -> Vec<Entry> {
                 Entry::Sep,
                 item("BibTeX Wizard…", Action::BibWizard, ""),
                 item("Importa file BibTeX…", Action::BibImport, ""),
+                item("Editor BibTeX…", Action::BibEditor, ""),
                 Entry::Sep,
                 item("Formatta file .bib", Action::BibFormat, ""),
                 item("Ordina per chiave", Action::BibSort("key"), ""),
