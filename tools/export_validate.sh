@@ -40,6 +40,13 @@ if command -v pdftotext >/dev/null; then
       exit 1
     }
   done
+  if command -v pdfimages >/dev/null; then
+    pdfimages -list "$dir/prova.pdf" | grep -q "image" || {
+      echo "IMMAGINE non incorporata nel PDF" >&2
+      exit 1
+    }
+    echo "pdfimages: immagine incorporata nel PDF"
+  fi
   echo "pdftotext: PDF impaginato con titoli, elenchi, tabella e coda"
 else
   echo "pdftotext assente: salto la verifica PDF" >&2

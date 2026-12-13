@@ -12,7 +12,7 @@ publish = false
 hayro = "0.10"
 # Scrittura PDF professionale (testo con shaping Unicode via rustybuzz);
 # niente feature raster/svg: servono solo Document/Surface/testo.
-krilla = { version = "0.8", default-features = false, features = ["pdf", "simple-text"] }
+krilla = { version = "0.8", default-features = false, features = ["pdf", "simple-text", "raster-images"] }
 fontdb = "0.16"
 # Solo decodifica/codifica PNG per il ritaglio margini (crop).
 image = { version = "0.25", default-features = false, features = ["png"] }

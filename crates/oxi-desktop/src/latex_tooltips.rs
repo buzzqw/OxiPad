@@ -91,6 +91,19 @@ mod tests {
     }
 
     #[test]
+    fn fixture_has_every_upstream_command() {
+        assert_eq!(docs().len(), 339, "comandi nella fixture");
+        for (command, entry) in docs() {
+            assert!(!command.is_empty());
+            assert!(!entry.signature.is_empty(), "{command}: firma vuota");
+            assert!(
+                !entry.description.is_empty(),
+                "{command}: descrizione vuota"
+            );
+        }
+    }
+
+    #[test]
     fn table_has_upstream_documentation() {
         let entry = lookup("documentclass").expect("documentclass documentato");
         assert!(entry.signature.contains("documentclass"));

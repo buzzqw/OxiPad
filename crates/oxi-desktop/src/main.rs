@@ -13504,9 +13504,10 @@ fn start_export(state: &mut State, format: ExportFormat, path: PathBuf) -> Task<
                 .map(|stem| stem.to_string_lossy().into_owned())
         })
         .unwrap_or_else(|| "documento".to_string());
+    let base = active_path(state).and_then(|path| path.parent().map(Path::to_path_buf));
     let bytes: Result<Vec<u8>, String> = match format {
         ExportFormat::Pdf => Ok(if markdown_document {
-            markdown_pdf_for(&state.settings, &text)
+            markdown_pdf_for(&state.settings, &text, base.as_deref())
         } else {
             page_pdf_for(&state.settings, &text)
         }),
@@ -18197,12 +18198,12 @@ fn apply_update(path: &Path) -> Result<String, String> {
 /// gli stessi formato e margini di «Imposta pagina». È il percorso di
 /// «Esporta come PDF» della barra Markdown, dove NotePadPQ stampa
 /// l'HTML reso e non il sorgente.
-fn markdown_pdf_for(settings: &AppSettings, text: &str) -> Vec<u8> {
+fn markdown_pdf_for(settings: &AppSettings, text: &str, base: Option<&Path>) -> Vec<u8> {
     let blocks = oxi_build::markdown_doc::parse(text);
     let rich = rich_blocks(&blocks);
     let (paper, _) = settings.page_setup();
     let margins_pt = settings.page_margins_mm().map(|mm| mm * 72.0 / 25.4);
-    oxi_pdf::rich_pdf(&rich, &paper, margins_pt, settings.page_landscape())
+    oxi_pdf::rich_pdf_with_base(&rich, &paper, margins_pt, settings.page_landscape(), base)
 }
 
 fn rich_blocks(blocks: &[oxi_build::markdown_doc::Block]) -> Vec<oxi_pdf::RichBlock> {
@@ -18232,6 +18233,10 @@ fn rich_blocks(blocks: &[oxi_build::markdown_doc::Block]) -> Vec<oxi_pdf::RichBl
                     .iter()
                     .map(|row| row.iter().map(|cell| rich_runs(cell)).collect())
                     .collect(),
+            },
+            Block::Image { url, alt } => oxi_pdf::RichBlock::Image {
+                path: url.clone(),
+                alt: alt.clone(),
             },
             Block::Rule => oxi_pdf::RichBlock::Rule,
         })
@@ -28113,6 +28118,23 @@ mod tests {
     }
 
     #[test]
+    fn numeric_prompts_filter_digits_and_step() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("numeric-prompt");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        let _ = update(&mut state, Msg::Activate(Action::RemoveEveryNthDialog));
+        assert!(state.prompt.is_some());
+        let _ = update(&mut state, Msg::PromptInput("1a2x".to_string()));
+        assert_eq!(state.prompt.as_ref().unwrap().value, "12");
+        let _ = update(&mut state, Msg::PromptStep(1));
+        assert_eq!(state.prompt.as_ref().unwrap().value, "13");
+        let _ = update(&mut state, Msg::PromptStep(-1));
+        assert_eq!(state.prompt.as_ref().unwrap().value, "12");
+        let _ = update(&mut state, Msg::PromptClose);
+        assert!(state.prompt.is_none());
+    }
+
+    #[test]
     fn formatter_formats_a_rust_document_with_the_external_tool() {
         if std::process::Command::new("rustfmt")
             .arg("--version")
@@ -28132,6 +28154,13 @@ mod tests {
         assert!(formatted.contains("fn main() {"), "{formatted}");
         assert!(!formatted.contains("fn  main"), "{formatted}");
         assert!(state.status.contains("applicato"), "{}", state.status);
+        // Idempotenza: una seconda formattazione non cambia più nulla.
+        let _ = update(&mut state, Msg::Activate(Action::FormatExternal));
+        assert_eq!(
+            text(&state),
+            formatted,
+            "la seconda passata ha cambiato il testo"
+        );
     }
 
     #[test]
@@ -28288,6 +28317,34 @@ mod tests {
         assert!(oxi_pdf::looks_like_pdf(&bytes), "PDF non valido");
         let document = oxi_pdf::PdfDocument::open(bytes).unwrap();
         assert!(document.page_count() >= 1);
+    }
+
+    #[test]
+    fn markdown_pdf_embeds_images_from_the_document_directory() {
+        let directory =
+            std::env::temp_dir().join(format!("oxipad-md-image-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        ::image::RgbaImage::from_pixel(4, 4, ::image::Rgba([20, 120, 220, 255]))
+            .save(directory.join("fig.png"))
+            .unwrap();
+        let blocks = oxi_build::markdown_doc::parse("![figura](fig.png)\n");
+        let rich = rich_blocks(&blocks);
+        assert!(matches!(
+            &rich[0],
+            oxi_pdf::RichBlock::Image { path, alt }
+                if path == "fig.png" && alt == "figura"
+        ));
+        let bytes = oxi_pdf::rich_pdf_with_base(
+            &rich,
+            "A4",
+            [40.0, 40.0, 40.0, 40.0],
+            false,
+            Some(&directory),
+        );
+        assert!(oxi_pdf::looks_like_pdf(&bytes));
+        assert!(bytes.windows(6).any(|window| window == b"/Image"));
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

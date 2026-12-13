@@ -406,6 +406,62 @@ mod tests {
         assert_eq!(caesar_decrypt("Città", 3), "Zfqqu");
     }
 
+    fn hex(value: &str) -> Vec<u8> {
+        value
+            .as_bytes()
+            .chunks(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn matches_notepadpq_vectors_from_python_cryptography() {
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/ui/npq_crypto_vectors.json"))
+                .unwrap();
+        let password = vectors["password"].as_str().unwrap();
+        let plaintext = vectors["plaintext"].as_str().unwrap();
+        let salt = hex(vectors["salt_hex"].as_str().unwrap());
+        let nonce = hex(vectors["nonce_hex"].as_str().unwrap());
+        // Busta moderna: stesso salt/nonce → stesso testo, byte per byte.
+        assert_eq!(
+            encrypt_with(Algorithm::AesGcm, plaintext, password, &salt, &nonce),
+            vectors["aes_gcm"].as_str().unwrap()
+        );
+        assert_eq!(
+            encrypt_with(Algorithm::ChaCha20, plaintext, password, &salt, &nonce),
+            vectors["chacha20"].as_str().unwrap()
+        );
+        for (algorithm, field) in [
+            (Algorithm::AesGcm, "aes_gcm"),
+            (Algorithm::ChaCha20, "chacha20"),
+        ] {
+            assert_eq!(
+                decrypt(algorithm, vectors[field].as_str().unwrap(), password).unwrap(),
+                plaintext
+            );
+        }
+        // Formati legacy pre-NPQ1 (100 000 iterazioni, nessun AAD).
+        assert_eq!(
+            legacy_decrypt(
+                Algorithm::AesGcm,
+                vectors["legacy_aes_gcm"].as_str().unwrap(),
+                password
+            )
+            .unwrap(),
+            plaintext
+        );
+        assert_eq!(
+            legacy_decrypt(
+                Algorithm::ChaCha20,
+                vectors["legacy_chacha20"].as_str().unwrap(),
+                password
+            )
+            .unwrap(),
+            plaintext
+        );
+    }
+
     #[test]
     fn derive_key_matches_known_vector() {
         // PBKDF2-HMAC-SHA256("password", "salt", 1, 32)

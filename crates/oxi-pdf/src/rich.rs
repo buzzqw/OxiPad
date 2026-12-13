@@ -5,8 +5,10 @@
 //! paragrafi, elenchi, tabelle, codice) vengono disposti direttamente con
 //! krilla. Niente raster: il testo resta selezionabile e vettoriale.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use krilla::image::Image;
 use krilla::text::Font;
 use ttf_parser::Face;
 
@@ -37,6 +39,10 @@ pub enum RichBlock {
     Table {
         header: Vec<Vec<RichRun>>,
         rows: Vec<Vec<Vec<RichRun>>>,
+    },
+    Image {
+        path: String,
+        alt: String,
     },
     Rule,
 }
@@ -310,6 +316,14 @@ enum Primitive {
         height: f32,
         grey: bool,
     },
+    Image {
+        page: usize,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        image: Image,
+    },
 }
 
 struct Layout<'a> {
@@ -320,6 +334,7 @@ struct Layout<'a> {
     width: f32,
     page: usize,
     y: f32,
+    base: Option<PathBuf>,
     primitives: Vec<Primitive>,
 }
 
@@ -333,6 +348,7 @@ impl<'a> Layout<'a> {
             width,
             page: 0,
             y: top,
+            base: None,
             primitives: Vec::new(),
         }
     }
@@ -596,6 +612,71 @@ impl<'a> Layout<'a> {
         }
     }
 
+    fn image(&mut self, path: &str, alt: &str, indent: f32) {
+        let resolved = Path::new(path)
+            .is_absolute()
+            .then(|| PathBuf::from(path))
+            .or_else(|| self.base.as_ref().map(|base| base.join(path)));
+        let Some(resolved) = resolved.filter(|path| path.is_file()) else {
+            self.alt_paragraph(alt);
+            return;
+        };
+        let Ok(data) = std::fs::read(&resolved) else {
+            self.alt_paragraph(alt);
+            return;
+        };
+        let extension = resolved
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let image = match extension.as_str() {
+            "png" => Image::from_png(data.into(), true),
+            "jpg" | "jpeg" => Image::from_jpeg(data.into(), true),
+            _ => Err("formato immagine non supportato".to_string()),
+        };
+        let Ok(image) = image else {
+            self.alt_paragraph(alt);
+            return;
+        };
+        let (pixels_w, pixels_h) = image.size();
+        if pixels_w == 0 || pixels_h == 0 {
+            self.alt_paragraph(alt);
+            return;
+        }
+        let max_width = (self.width - indent).max(40.0);
+        let max_height = (self.bottom - self.top) * 0.8;
+        let scale = (max_width / pixels_w as f32)
+            .min(max_height / pixels_h as f32)
+            .min(2.0);
+        let width = pixels_w as f32 * scale;
+        let height = pixels_h as f32 * scale;
+        self.y += 6.0;
+        self.ensure(height + 8.0);
+        self.primitives.push(Primitive::Image {
+            page: self.page,
+            x: self.left + indent,
+            y: self.y,
+            width,
+            height,
+            image,
+        });
+        self.y += height + 8.0;
+    }
+
+    fn alt_paragraph(&mut self, alt: &str) {
+        let label = if alt.trim().is_empty() {
+            "[immagine]"
+        } else {
+            alt
+        };
+        let run = RichRun {
+            text: format!("[immagine: {label}]"),
+            ..RichRun::default()
+        };
+        self.lines(&tokens(&[run]), 11.0, 16.0, self.left, self.width);
+    }
+
     fn block(&mut self, block: &RichBlock, indent: f32) {
         let x = self.left + indent;
         let max_width = (self.width - indent).max(40.0);
@@ -631,6 +712,7 @@ impl<'a> Layout<'a> {
                 items,
             } => self.list(items, *ordered, *start, indent),
             RichBlock::Table { header, rows } => self.table(header, rows),
+            RichBlock::Image { path, alt } => self.image(path, alt, indent),
             RichBlock::Rule => self.rule(),
         }
     }
@@ -644,6 +726,19 @@ pub fn rich_pdf(
     paper: &str,
     margins_pt: [f32; 4],
     landscape: bool,
+) -> Vec<u8> {
+    rich_pdf_with_base(blocks, paper, margins_pt, landscape, None)
+}
+
+/// Come [`rich_pdf`], con una cartella base per risolvere i percorsi
+/// relativi delle immagini Markdown.
+#[must_use]
+pub fn rich_pdf_with_base(
+    blocks: &[RichBlock],
+    paper: &str,
+    margins_pt: [f32; 4],
+    landscape: bool,
+    base: Option<&Path>,
 ) -> Vec<u8> {
     let (page_width, page_height) = super::paper_size_pt_oriented(paper, landscape);
     let [top, bottom, left, right] = margins_pt.map(|margin| margin.clamp(0.0, 400.0));
@@ -744,6 +839,7 @@ pub fn rich_pdf(
         page_height - bottom,
         page_width - left - right,
     );
+    layout.base = base.map(Path::to_path_buf);
     layout.y += 4.0;
     for block in blocks {
         layout.block(block, 0.0);
@@ -753,7 +849,9 @@ pub fn rich_pdf(
         .primitives
         .iter()
         .map(|primitive| match primitive {
-            Primitive::Text { page, .. } | Primitive::Rect { page, .. } => *page,
+            Primitive::Text { page, .. }
+            | Primitive::Rect { page, .. }
+            | Primitive::Image { page, .. } => *page,
         })
         .max()
         .unwrap_or(0)
@@ -788,6 +886,23 @@ pub fn rich_pdf(
                 if let Some(path) = path.finish() {
                     surface.draw_path(&path);
                 }
+            }
+        }
+        for primitive in &layout.primitives {
+            if let Primitive::Image {
+                page,
+                x,
+                y,
+                width,
+                height,
+                image,
+            } = primitive
+                && *page == page_index
+                && let Some(size) = krilla::geom::Size::from_wh(*width, *height)
+            {
+                surface.push_transform(&krilla::geom::Transform::from_translate(*x, *y));
+                surface.draw_image(image.clone(), size);
+                surface.pop();
             }
         }
         surface.set_fill(Some(krilla::paint::Fill {
@@ -876,6 +991,28 @@ mod tests {
         assert!(super::super::looks_like_pdf(&bytes), "PDF non valido");
         let document = super::super::PdfDocument::open(bytes).unwrap();
         assert!(document.page_count() >= 1);
+    }
+
+    #[test]
+    fn embeds_images_resolved_from_the_base_directory() {
+        let dir = std::env::temp_dir().join(format!("oxipad-rich-image-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let picture = image::RgbaImage::from_pixel(4, 4, image::Rgba([230, 30, 30, 255]));
+        picture.save(dir.join("fig.png")).unwrap();
+        let blocks = vec![RichBlock::Image {
+            path: "fig.png".to_string(),
+            alt: "figura".to_string(),
+        }];
+        let bytes = rich_pdf_with_base(&blocks, "A4", [40.0, 40.0, 40.0, 40.0], false, Some(&dir));
+        assert!(super::super::looks_like_pdf(&bytes));
+        assert!(
+            bytes.windows(6).any(|window| window == b"/Image"),
+            "oggetto immagine assente nel PDF"
+        );
+        let document = super::super::PdfDocument::open(bytes).unwrap();
+        assert!(document.page_count() >= 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

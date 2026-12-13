@@ -2,7 +2,7 @@
 //!
 //! Uso: cargo run -p oxi-pdf --example rich_sample -- /tmp/prova.pdf
 
-use oxi_pdf::{RichBlock, RichRun, rich_pdf};
+use oxi_pdf::{RichBlock, RichRun, rich_pdf_with_base};
 use std::path::PathBuf;
 
 fn run(text: &str, bold: bool) -> RichRun {
@@ -18,6 +18,10 @@ fn main() -> Result<(), String> {
         .nth(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("oxipad-rich.pdf"));
+    let picture = image::RgbaImage::from_pixel(8, 8, image::Rgba([230, 30, 30, 255]));
+    picture
+        .save(path.with_file_name("fig.png"))
+        .map_err(|error| error.to_string())?;
     let blocks = vec![
         RichBlock::Heading {
             level: 1,
@@ -39,12 +43,22 @@ fn main() -> Result<(), String> {
                 vec![run("valore 2", false)],
             ]],
         },
+        RichBlock::Image {
+            path: "fig.png".to_string(),
+            alt: "figura di prova".to_string(),
+        },
         RichBlock::Code("fn main() { println!(\"ciao\"); }".to_string()),
         RichBlock::Paragraph(vec![run("Parola finale unica XYZ", false)]),
     ];
     std::fs::write(
         &path,
-        rich_pdf(&blocks, "A4", [40.0, 40.0, 40.0, 40.0], false),
+        rich_pdf_with_base(
+            &blocks,
+            "A4",
+            [40.0, 40.0, 40.0, 40.0],
+            false,
+            path.parent(),
+        ),
     )
     .map_err(|error| error.to_string())?;
     println!("scritto {}", path.display());

@@ -51,6 +51,10 @@ pub enum Block {
         header: Vec<Vec<Run>>,
         rows: Vec<Vec<Vec<Run>>>,
     },
+    Image {
+        url: String,
+        alt: String,
+    },
     Rule,
 }
 
@@ -88,7 +92,10 @@ fn push_run(runs: &mut Vec<Run>, run: Run) {
 
 enum Container {
     Doc(Vec<Block>),
-    Paragraph(Vec<Run>),
+    Paragraph {
+        runs: Vec<Run>,
+        image: Option<(String, String)>,
+    },
     Heading {
         level: u8,
         runs: Vec<Run>,
@@ -126,7 +133,7 @@ fn push_block(stack: &mut [Container], block: Block) {
 
 fn inline_runs(container: &mut Container) -> Option<&mut Vec<Run>> {
     match container {
-        Container::Paragraph(runs) | Container::Cell(runs) => Some(runs),
+        Container::Paragraph { runs, .. } | Container::Cell(runs) => Some(runs),
         Container::Heading { runs, .. } => Some(runs),
         _ => None,
     }
@@ -155,6 +162,42 @@ fn push_text(stack: &mut [Container], style: &Style, text: &str) {
 
 fn option_len(runs: &[Run]) -> usize {
     runs.iter().map(|run| run.text.chars().count()).sum()
+}
+
+/// Rimuove da `runs` il testo dalla posizione (in caratteri) in poi e lo
+/// restituisce. I run sono fusi per stile: la posizione va spezzata anche
+/// dentro un run, non solo tra run.
+fn take_tail(runs: &mut Vec<Run>, chars: usize) -> String {
+    let mut remaining = chars;
+    let mut index = 0;
+    while index < runs.len() {
+        let length = runs[index].text.chars().count();
+        if remaining <= length {
+            break;
+        }
+        remaining -= length;
+        index += 1;
+    }
+    if index >= runs.len() {
+        return String::new();
+    }
+    let first = &runs[index].text;
+    let byte = first
+        .char_indices()
+        .nth(remaining)
+        .map_or(first.len(), |(at, _)| at);
+    let mut tail = String::new();
+    tail.push_str(&first[byte..]);
+    for run in &runs[index + 1..] {
+        tail.push_str(&run.text);
+    }
+    runs[index].text.truncate(byte);
+    if runs[index].text.is_empty() {
+        runs.remove(index);
+    } else {
+        runs.truncate(index + 1);
+    }
+    tail
 }
 
 fn runs_text(runs: &[Run]) -> String {
@@ -192,7 +235,10 @@ pub fn parse(markdown: &str) -> Vec<Block> {
     for event in Parser::new_ext(markdown, parser_options()) {
         match event {
             Event::Start(tag) => match tag {
-                Tag::Paragraph => stack.push(Container::Paragraph(Vec::new())),
+                Tag::Paragraph => stack.push(Container::Paragraph {
+                    runs: Vec::new(),
+                    image: None,
+                }),
                 Tag::Heading { level, .. } => stack.push(Container::Heading {
                     level: heading_level(level),
                     runs: Vec::new(),
@@ -252,10 +298,12 @@ pub fn parse(markdown: &str) -> Vec<Block> {
             },
             Event::End(tag) => match tag {
                 TagEnd::Paragraph => {
-                    if let Some(Container::Paragraph(runs)) = stack.pop()
-                        && !runs_text(&runs).trim().is_empty()
-                    {
-                        push_block(&mut stack, Block::Paragraph(runs));
+                    if let Some(Container::Paragraph { runs, image }) = stack.pop() {
+                        if let Some((url, alt)) = image {
+                            push_block(&mut stack, Block::Image { url, alt });
+                        } else if !runs_text(&runs).trim().is_empty() {
+                            push_block(&mut stack, Block::Paragraph(runs));
+                        }
                     }
                 }
                 TagEnd::Heading(_) => {
@@ -400,7 +448,7 @@ pub fn parse(markdown: &str) -> Vec<Block> {
 fn current_inline_len(stack: &[Container]) -> usize {
     for container in stack.iter().rev() {
         if let Some(runs) = match container {
-            Container::Paragraph(runs) | Container::Cell(runs) => Some(runs),
+            Container::Paragraph { runs, .. } | Container::Cell(runs) => Some(runs),
             Container::Heading { runs, .. } => Some(runs),
             _ => None,
         } {
@@ -432,14 +480,14 @@ fn append_link(stack: &mut [Container], style: &Style, url: &str, start: usize) 
     }
     for container in stack.iter_mut().rev() {
         if let Some(runs) = inline_runs(container) {
-            let shown = runs.get(start..).map(runs_text).unwrap_or_default();
+            let shown = take_tail(runs, start);
             if shown.trim() != url {
                 push_run(runs, style.run(format!(" ({url})")));
             }
             return;
         }
         if let Container::Item { pending, .. } = container {
-            let shown = pending.get(start..).map(runs_text).unwrap_or_default();
+            let shown = take_tail(pending, start);
             if shown.trim() != url {
                 push_run(pending, style.run(format!(" ({url})")));
             }
@@ -449,29 +497,43 @@ fn append_link(stack: &mut [Container], style: &Style, url: &str, start: usize) 
 }
 
 fn append_image(stack: &mut [Container], url: &str, start: usize) {
-    let mut alt = String::new();
     for container in stack.iter_mut().rev() {
-        let Some(runs) = (match container {
-            Container::Paragraph(runs) | Container::Cell(runs) => Some(runs),
-            Container::Heading { runs, .. } => Some(runs),
-            Container::Item { pending, .. } => Some(pending),
-            _ => None,
-        }) else {
-            continue;
-        };
-        if let Some(tail) = runs.get(start..) {
-            alt = runs_text(tail).trim().to_string();
+        match container {
+            Container::Paragraph { runs, image } => {
+                let alt = take_tail(runs, start).trim().to_string();
+                let prefix_empty = runs_text(runs).trim().is_empty();
+                if prefix_empty {
+                    // Immagine da sola nel paragrafo: diventa un blocco,
+                    // così il PDF può incorporarla invece dell'URL.
+                    *image = Some((url.to_string(), alt));
+                } else {
+                    let label = if alt.is_empty() { url } else { &alt };
+                    push_run(
+                        runs,
+                        Run {
+                            text: format!("[immagine: {label}]"),
+                            ..Run::default()
+                        },
+                    );
+                }
+                return;
+            }
+            Container::Cell(runs)
+            | Container::Heading { runs, .. }
+            | Container::Item { pending: runs, .. } => {
+                let alt = take_tail(runs, start).trim().to_string();
+                let label = if alt.is_empty() { url } else { &alt };
+                push_run(
+                    runs,
+                    Run {
+                        text: format!("[immagine: {label}]"),
+                        ..Run::default()
+                    },
+                );
+                return;
+            }
+            _ => {}
         }
-        runs.truncate(start);
-        let label = if alt.is_empty() { url } else { &alt };
-        push_run(
-            runs,
-            Run {
-                text: format!("[immagine: {label}]"),
-                ..Run::default()
-            },
-        );
-        return;
     }
 }
 
@@ -692,6 +754,16 @@ impl DocxWriter {
                 items,
             } => self.list(*ordered, *start, items, level),
             Block::Table { header, rows } => self.table(header, rows),
+            Block::Image { url, alt } => {
+                let label = if alt.is_empty() { url } else { alt };
+                self.paragraph(
+                    None,
+                    &[Run {
+                        text: format!("[immagine: {label}]"),
+                        ..Run::default()
+                    }],
+                );
+            }
             Block::Rule => self.paragraph(Some("Rule"), &[]),
         }
     }
@@ -1000,6 +1072,14 @@ fn odt_blocks(blocks: &[Block], out: &mut String) {
                 }
                 out.push_str("</table:table>");
             }
+            Block::Image { url, alt } => {
+                let label = if alt.is_empty() { url } else { alt };
+                let runs = vec![Run {
+                    text: format!("[immagine: {label}]"),
+                    ..Run::default()
+                }];
+                out.push_str(&odt_paragraph(None, &runs));
+            }
             Block::Rule => out.push_str("<text:p text:style-name=\"Rule\"/>"),
         }
     }
@@ -1244,6 +1324,15 @@ fn tex_blocks(blocks: &[Block], out: &mut String, indent: usize) {
                 }
                 out.push_str(&format!("{pad}  \\hline\n{pad}\\end{{tabular}}\n\n"));
             }
+            Block::Image { url, alt } => {
+                out.push_str(&format!(
+                    "{pad}\\begin{{figure}}[htbp]\n{pad}  \\centering\n\
+                     {pad}  \\includegraphics[width=0.8\\linewidth]{{{}}}\n\
+                     {pad}  \\caption{{{}}}\n{pad}\\end{{figure}}\n\n",
+                    tex_escape(url),
+                    tex_escape(alt)
+                ));
+            }
             Block::Rule => out.push_str(&format!("{pad}\\hrule\n\n")),
         }
     }
@@ -1372,6 +1461,45 @@ mod tests {
             parts.push((name, text));
         }
         parts
+    }
+
+    #[test]
+    fn standalone_images_become_blocks_inline_ones_stay_text() {
+        let blocks = parse("![Figura](img/fig.png)\n\ntesto con ![icona](i.png) in linea\n");
+        assert!(matches!(
+            &blocks[0],
+            Block::Image { url, alt } if url == "img/fig.png" && alt == "Figura"
+        ));
+        let Block::Paragraph(runs) = &blocks[1] else {
+            panic!("paragrafo atteso: {blocks:?}");
+        };
+        assert!(
+            runs_text(runs).contains("[immagine: icona]"),
+            "testo: {:?}",
+            runs_text(runs)
+        );
+    }
+
+    #[test]
+    fn docx_and_odt_writes_are_deterministic() {
+        let first = temp("deterministic-a", "prova.docx");
+        let second = temp("deterministic-b", "prova.docx");
+        let markdown =
+            "# Titolo\n\nTesto **forte**.\n\n- uno\n- due\n\n| A | B |\n|---|---|\n| 1 | 2 |\n";
+        write_docx(markdown, &first).unwrap();
+        write_docx(markdown, &second).unwrap();
+        assert_eq!(
+            std::fs::read(&first).unwrap(),
+            std::fs::read(&second).unwrap()
+        );
+        let first = temp("deterministic-odt-a", "prova.odt");
+        let second = temp("deterministic-odt-b", "prova.odt");
+        write_odt(markdown, &first).unwrap();
+        write_odt(markdown, &second).unwrap();
+        assert_eq!(
+            std::fs::read(&first).unwrap(),
+            std::fs::read(&second).unwrap()
+        );
     }
 
     #[test]

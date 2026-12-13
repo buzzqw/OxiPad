@@ -6,7 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod rich;
-pub use rich::{RichBlock, RichRun, rich_pdf};
+pub use rich::{RichBlock, RichRun, rich_pdf, rich_pdf_with_base};
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
