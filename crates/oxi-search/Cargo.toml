@@ -10,5 +10,7 @@ authors.workspace = true
 [dependencies]
 grep-searcher = "0.1"
 ignore = "0.4"
+globset = "0.4"
+regex = "1"
 oxi-encoding = { path = "../oxi-encoding" }
 oxi-regex = { path = "../oxi-regex" }

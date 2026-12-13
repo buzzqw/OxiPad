@@ -89,6 +89,7 @@ mod outline;
 mod paths;
 mod pdf_tab;
 mod plugin_manager;
+mod pq_panel;
 mod print;
 mod profiles_panel;
 mod project;
@@ -1075,6 +1076,7 @@ enum Msg {
     Db(TabId, db_tab::Edit),
     DbConn(db_tab::ConnEdit),
     Rest(rest_panel::Edit),
+    Pq(pq_panel::Edit),
     Sheet(TabId, sheet_tab::Edit),
     SheetPicked(Option<PathBuf>),
     CsvOpen(u8),
@@ -2191,6 +2193,7 @@ struct State {
     db_tabs: HashMap<TabId, db_tab::DbTab>,
     db_dialog: Option<db_tab::Dialog>,
     rest: rest_panel::Rest,
+    pq: pq_panel::Pq,
     /// Schede aperte dal Navigatore FTP: Ctrl+S le ricarica sul server.
     remote_tabs: HashMap<TabId, ftp_panel::RemoteFile>,
     /// Schede aperte come foglio di calcolo (P-15).
@@ -3321,6 +3324,7 @@ impl State {
             db_tabs: HashMap::new(),
             db_dialog: None,
             rest: rest_panel::Rest::default(),
+            pq: pq_panel::Pq::default(),
             remote_tabs: HashMap::new(),
             sheet_tabs: HashMap::new(),
             sheet_requests: HashSet::new(),
@@ -7162,6 +7166,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         state.find_index = state.find_index.min(matches.len().saturating_sub(1));
         state.find_matches = matches;
     }
+    if typed && state.pq.loaded {
+        pq_panel::document_changed(state);
+    }
     if editor_msg {
         env_sync::follow(state);
         if state.panels.right_open {
@@ -8786,6 +8793,14 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     && state.popup.is_none()
                     && !state.dialog_open()
                     && let Some(task) = db_tab::key(state, &key, modifiers)
+                {
+                    return task;
+                }
+                if !state.terminal_focused
+                    && state.open_top.is_none()
+                    && state.popup.is_none()
+                    && !state.dialog_open()
+                    && let Some(task) = pq_panel::key(state, &key, modifiers)
                 {
                     return task;
                 }
@@ -10414,7 +10429,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.panels.bottom_tab = if index == 2 {
                 0
             } else {
-                index.min(rest_panel::TAB)
+                index.min(pq_panel::TAB)
             };
             state.panels.bottom_open = true;
             resize_terminal_pty(state);
@@ -10425,6 +10440,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             if state.panels.bottom_tab == rest_panel::TAB {
                 return update(state, Msg::Rest(rest_panel::Edit::Open));
+            }
+            if state.panels.bottom_tab == pq_panel::TAB {
+                return update(state, Msg::Pq(pq_panel::Edit::Open));
             }
         }
         Msg::FileBrowserUp => {
@@ -10596,6 +10614,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Db(tab, edit) => return db_tab::update(state, tab, edit),
         Msg::DbConn(edit) => return db_tab::dialog_update(state, edit),
         Msg::Rest(edit) => return rest_panel::update(state, edit),
+        Msg::Pq(edit) => return pq_panel::update(state, edit),
         Msg::Sheet(tab, edit) => return sheet_tab::update(state, tab, edit),
         Msg::CsvOpen(choice) => return sheet_tab::csv_answer(state, choice),
         Msg::CsvRemember(on) => {
@@ -12515,6 +12534,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::PointerRelease => {
             state.tab_reorder = None;
             rest_panel::pointer_release(state);
+            pq_panel::pointer_release(state);
             if let Some(dialog) = &mut state.toolbar_dialog {
                 dialog.dragging = false;
             }
@@ -17169,6 +17189,16 @@ fn bottom_panel(state: &State) -> Element<'_, Msg> {
     } else {
         header
     };
+    let header = if state.pq.loaded || state.panels.bottom_tab == pq_panel::TAB {
+        header.push(panel_tab(
+            "PQ",
+            state.panels.bottom_tab == pq_panel::TAB,
+            Msg::BottomTab(pq_panel::TAB),
+            c,
+        ))
+    } else {
+        header
+    };
     let header = row![
         header,
         Space::new().width(Length::Fill),
@@ -17179,6 +17209,7 @@ fn bottom_panel(state: &State) -> Element<'_, Msg> {
         3 => clip_history::view(state),
         4 => spreadsheet_view(state),
         rest_panel::TAB => rest_panel::view(state),
+        pq_panel::TAB => pq_panel::view(state),
         _ => build_panel::view(state),
     };
     container(column![header, body].height(Length::Fill))
@@ -20275,6 +20306,7 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::AiAssistant => return ai_panel::toggle(state),
         Action::FtpBrowser => return ftp_panel::toggle(state),
         Action::RestClient => return rest_panel::toggle(state),
+        Action::CercaPq => return pq_panel::toggle(state),
         Action::DbNewConnection => return db_tab::dialog_update(state, db_tab::ConnEdit::New),
         Action::DbSavedConnections => {
             return db_tab::dialog_update(state, db_tab::ConnEdit::Saved);

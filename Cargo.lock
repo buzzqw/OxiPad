@@ -5002,10 +5002,12 @@ dependencies = [
 name = "oxi-search"
 version = "0.1.0"
 dependencies = [
+ "globset",
  "grep-searcher",
  "ignore",
  "oxi-encoding",
  "oxi-regex",
+ "regex",
 ]
 
 [[package]]

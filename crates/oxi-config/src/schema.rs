@@ -104,6 +104,7 @@ pub const SECTIONS: &[&str] = &[
     "ftp",
     "spreadsheet",
     "db",
+    "pq",
 ];
 
 /// Chiavi note dello schema 1 (da `_DEFAULTS` di `config/settings.py`).
@@ -285,6 +286,8 @@ pub const KEYS: &[KeySpec] = &[
     // segreti: quelli stanno nel segreto `rest/secrets`).
     s("rest/data", ""),
     s("rest/secrets", ""),
+    // Cerca PQ: cronologia e opzioni (JSON).
+    s("pq/state", ""),
     s("ai/model", ""),
     // plugin
     s("plugin/database_path", ""),

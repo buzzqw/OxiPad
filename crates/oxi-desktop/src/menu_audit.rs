@@ -2046,6 +2046,14 @@ fn check(
             ensure!(state.plugin_manager.is_some(), "Gestione plugin non aperta");
             state.plugin_manager = None;
         }
+        Action::CercaPq => {
+            ensure!(
+                state.panels.bottom_open && state.panels.bottom_tab == crate::pq_panel::TAB,
+                "scheda Cerca PQ non aperta"
+            );
+            let _ = run_action(state, Action::CercaPq);
+            ensure!(!state.panels.bottom_open, "scheda Cerca PQ non chiusa");
+        }
         Action::RestClient => {
             ensure!(
                 state.panels.bottom_open && state.panels.bottom_tab == crate::rest_panel::TAB,
@@ -4305,7 +4313,7 @@ fn every_shortcut_reaches_its_item() {
             // Ctrl+Alt+R è anche «REST Client» upstream (tripla, inerte in
             // NotePadPQ): qui resta a riferimento/rotazione (DEC-4); la voce
             // si apre dal menu.
-            if matches!(action, Action::RestClient) {
+            if matches!(action, Action::RestClient | Action::CercaPq) {
                 continue;
             }
             let context = menu::KeyContext {

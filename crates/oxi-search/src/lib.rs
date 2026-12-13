@@ -11,6 +11,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod pq;
+
 use oxi_regex::python_compat::{CompiledRegex, Engine, Flags, RegexError};
 
 /// Same cap as `_MAX_FIND_ENTRIES_PER_FILE` in `ui/find_replace.py`; every

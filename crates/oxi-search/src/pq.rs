@@ -1,0 +1,691 @@
+//! Motore di «Cerca PQ» (`plugins/search_results_plugin.py` di NotePadPQ):
+//! ricerca nel testo in tre modalità (testo «smart» con AND/NOT, regex,
+//! LIKE SQL), filtro dei risultati (grep AND/NOT, regex, LIKE), ricerca
+//! nei file con glob e sostituzione su disco con scrittura atomica.
+//!
+//! Le regex hanno la semantica di Python (`oxi_regex::python_compat`),
+//! come upstream; gli offset sono in **byte** dentro la riga.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use oxi_regex::python_compat::{self, CompiledRegex, Flags};
+use oxi_regex::text_search::literal_search_source;
+
+/// Come `_FILE_SEARCH_RESULT_LIMIT`.
+pub const RESULT_LIMIT: usize = 10_000;
+/// Come `_FILE_SEARCH_BATCH_SIZE`.
+pub const BATCH_SIZE: usize = 100;
+/// Come `_FILE_REPLACE_MAX_BYTES`.
+pub const REPLACE_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Text,
+    Regex,
+    Like,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 3] = [Mode::Text, Mode::Regex, Mode::Like];
+}
+
+impl std::fmt::Display for Mode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Mode::Text => "Testo (smart)",
+            Mode::Regex => "Regex",
+            Mode::Like => "LIKE (SQL)",
+        })
+    }
+}
+
+/// `_like_to_regex`: `%` → `.*`, `_` → `.`, il resto letterale.
+pub fn like_source(pattern: &str) -> String {
+    let mut out = String::new();
+    for ch in pattern.chars() {
+        match ch {
+            '%' => out.push_str(".*"),
+            '_' => out.push('.'),
+            c => out.push_str(&literal_search_source(&c.to_string())),
+        }
+    }
+    out
+}
+
+fn compile(source: &str, flags: Flags) -> Result<CompiledRegex, String> {
+    CompiledRegex::new(source, flags).map_err(|e| e.to_string())
+}
+
+/// Errore della regex, o `None` se valida (indicatore in tempo reale).
+pub fn regex_error(pattern: &str) -> Option<String> {
+    compile(pattern, Flags::default()).err()
+}
+
+/// Ricerca compilata.
+pub struct Matcher {
+    must: Vec<CompiledRegex>,
+    not: Vec<CompiledRegex>,
+    smart: bool,
+    /// Pattern per evidenziare e sostituire (`_compile_query_pattern`).
+    replace_source: String,
+    replace: CompiledRegex,
+    flags: Flags,
+}
+
+impl std::fmt::Debug for Matcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Matcher")
+            .field("replace", &self.replace_source)
+            .field("smart", &self.smart)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Matcher {
+    pub fn new(query: &str, mode: Mode, case: bool, word: bool) -> Result<Self, String> {
+        if query.is_empty() {
+            return Err("ricerca vuota".into());
+        }
+        let flags = Flags {
+            case_insensitive: !case,
+            dot_all: mode == Mode::Like,
+            ..Flags::default()
+        };
+        let bounded = |source: String| {
+            if word {
+                format!(r"\b(?:{source})\b")
+            } else {
+                source
+            }
+        };
+        let (must, not, smart, replace_source) = match mode {
+            Mode::Regex => (
+                vec![query.to_string()],
+                Vec::new(),
+                false,
+                query.to_string(),
+            ),
+            Mode::Like => {
+                let source = like_source(query);
+                (vec![source.clone()], Vec::new(), false, source)
+            }
+            Mode::Text => {
+                let mut must = Vec::new();
+                let mut not = Vec::new();
+                for token in query.split_whitespace() {
+                    let negated = token.starts_with(['-', '!']);
+                    let word = if negated { &token[1..] } else { token };
+                    if word.is_empty() {
+                        continue;
+                    }
+                    let source = bounded(literal_search_source(word));
+                    if negated {
+                        not.push(source);
+                    } else {
+                        must.push(source);
+                    }
+                }
+                if must.is_empty() && not.is_empty() {
+                    // Solo spazi: si cerca il testo così com'è.
+                    must.push(literal_search_source(query));
+                }
+                let first = query
+                    .split_whitespace()
+                    .find(|t| !t.starts_with(['-', '!']))
+                    .unwrap_or(query);
+                (must, not, true, bounded(literal_search_source(first)))
+            }
+        };
+        let compile_all = |list: &[String]| -> Result<Vec<CompiledRegex>, String> {
+            list.iter().map(|s| compile(s, flags)).collect()
+        };
+        Ok(Self {
+            must: compile_all(&must)?,
+            not: compile_all(&not)?,
+            smart,
+            replace: compile(&replace_source, flags)?,
+            replace_source,
+            flags,
+        })
+    }
+
+    fn is_match(re: &CompiledRegex, line: &str) -> bool {
+        re.is_match(line).unwrap_or(false)
+    }
+
+    /// Colonne (byte) dei risultati della riga: in modalità testo una sola
+    /// per riga (tutte le parole presenti, nessuna esclusa), altrimenti una
+    /// per occorrenza.
+    pub fn columns(&self, line: &str) -> Vec<usize> {
+        if self.smart {
+            if !self.must.iter().all(|re| Self::is_match(re, line))
+                || self.not.iter().any(|re| Self::is_match(re, line))
+            {
+                return Vec::new();
+            }
+            let col = self
+                .must
+                .first()
+                .and_then(|re| re.find(line).ok().flatten())
+                .map_or(0, |(start, _)| start);
+            return vec![col];
+        }
+        let mut out = Vec::new();
+        let _ = self.must[0].find_iter(line, |start, _| out.push(start));
+        out
+    }
+
+    /// Occorrenza da evidenziare a partire da `col` (o la prima della riga).
+    pub fn span_at(&self, line: &str, col: usize) -> Option<(usize, usize)> {
+        let col = col.min(line.len());
+        let found = if line.is_char_boundary(col) {
+            self.replace.find_at(line, col).ok().flatten()
+        } else {
+            None
+        };
+        found
+            .or_else(|| self.replace.find(line).ok().flatten())
+            .filter(|(start, end)| end > start)
+    }
+
+    /// Tutte le occorrenze non vuote del pattern di sostituzione.
+    pub fn spans(&self, text: &str) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        let _ = self.replace.find_iter(text, |start, end| {
+            if end > start {
+                out.push((start, end));
+            }
+        });
+        out
+    }
+
+    /// `pattern.subn(replacement, text)` con i modelli di Python (`\1`).
+    pub fn replace_all(&self, text: &str, replacement: &str) -> Result<(String, usize), String> {
+        python_compat::sub(&self.replace_source, replacement, text, self.flags)
+            .map(|r| (r.text, r.count))
+            .map_err(|e| e.to_string())
+    }
+
+    /// Sostituisce solo l'occorrenza `start..end` (già trovata nel testo).
+    pub fn replace_one(
+        &self,
+        text: &str,
+        start: usize,
+        end: usize,
+        replacement: &str,
+    ) -> Result<String, String> {
+        let (piece, _) = self.replace_all(&text[start..end], replacement)?;
+        Ok(format!("{}{piece}{}", &text[..start], &text[end..]))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FilterMode {
+    #[default]
+    Grep,
+    Regex,
+    Like,
+}
+
+impl FilterMode {
+    pub const ALL: [FilterMode; 3] = [FilterMode::Grep, FilterMode::Regex, FilterMode::Like];
+}
+
+impl std::fmt::Display for FilterMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            FilterMode::Grep => "Grep (AND/NOT)",
+            FilterMode::Regex => "Regex",
+            FilterMode::Like => "LIKE (SQL)",
+        })
+    }
+}
+
+/// Filtro «Filtra nei risultati» (sempre senza distinzione di maiuscole).
+pub struct Filter {
+    must: Vec<CompiledRegex>,
+    not: Vec<CompiledRegex>,
+}
+
+impl Filter {
+    /// `None` se vuoto o non valido (nessun filtro attivo).
+    pub fn new(text: &str, mode: FilterMode) -> Option<Self> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        let flags = Flags {
+            case_insensitive: true,
+            dot_all: mode == FilterMode::Like,
+            ..Flags::default()
+        };
+        match mode {
+            FilterMode::Regex => Some(Self {
+                must: vec![compile(text, flags).ok()?],
+                not: Vec::new(),
+            }),
+            FilterMode::Like => Some(Self {
+                must: vec![compile(&like_source(text), flags).ok()?],
+                not: Vec::new(),
+            }),
+            FilterMode::Grep => {
+                let mut must = Vec::new();
+                let mut not = Vec::new();
+                for token in text.split_whitespace() {
+                    let negated = token.starts_with(['-', '!']);
+                    let word = token.trim_start_matches(['-', '!']);
+                    if word.is_empty() {
+                        continue;
+                    }
+                    let re = compile(&regex::escape(word), flags).ok()?;
+                    if negated { not.push(re) } else { must.push(re) }
+                }
+                (!must.is_empty() || !not.is_empty()).then_some(Self { must, not })
+            }
+        }
+    }
+
+    pub fn matches(&self, line: &str) -> bool {
+        self.must
+            .iter()
+            .all(|re| re.is_match(line).unwrap_or(false))
+            && !self.not.iter().any(|re| re.is_match(line).unwrap_or(false))
+    }
+
+    /// Porzioni da evidenziare (le parole escluse no).
+    pub fn spans(&self, line: &str) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        for re in &self.must {
+            let _ = re.find_iter(line, |start, end| {
+                if end > start {
+                    out.push((start, end));
+                }
+            });
+        }
+        out.sort_unstable();
+        out
+    }
+}
+
+/// Un risultato: file, riga (da 0), colonna (byte) e testo della riga.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hit {
+    pub file: PathBuf,
+    pub line: usize,
+    pub col: usize,
+    pub text: String,
+}
+
+/// Risultati di un testo già in memoria (documento o selezione).
+pub fn search_lines<'a>(
+    matcher: &Matcher,
+    file: &Path,
+    lines: impl Iterator<Item = (usize, &'a str)>,
+) -> Vec<Hit> {
+    let mut out = Vec::new();
+    for (line, text) in lines {
+        for col in matcher.columns(text) {
+            out.push(Hit {
+                file: file.to_path_buf(),
+                line,
+                col,
+                text: text.to_string(),
+            });
+            if out.len() >= RESULT_LIMIT {
+                return out;
+            }
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FilesOutcome {
+    pub files: usize,
+    pub results: usize,
+    pub limited: bool,
+    pub cancelled: bool,
+    pub error: String,
+}
+
+/// Evento della ricerca nei file.
+#[derive(Debug, Clone)]
+pub enum FilesEvent {
+    Batch(Vec<Hit>),
+    Progress(usize),
+}
+
+fn hidden_below(path: &Path, base: &Path) -> bool {
+    path.strip_prefix(base).is_ok_and(|rel| {
+        rel.components()
+            .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    })
+}
+
+/// Il glob come `Path.glob`/`rglob`: senza `/` si confronta il nome del
+/// file, con `/` il percorso relativo alla base.
+fn glob_matcher(glob: &str) -> Result<(globset::GlobMatcher, bool), String> {
+    let glob = if glob.trim().is_empty() {
+        "*"
+    } else {
+        glob.trim()
+    };
+    let by_path = glob.contains('/');
+    let matcher = globset::GlobBuilder::new(glob)
+        .literal_separator(true)
+        .build()
+        .map_err(|e| e.to_string())?
+        .compile_matcher();
+    Ok((matcher, by_path))
+}
+
+/// Quali file: glob (vuoto = tutti), sottocartelle, file nascosti.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scope {
+    pub glob: String,
+    pub recursive: bool,
+    pub hidden: bool,
+}
+
+/// Cerca nei file della base (o nel file indicato), un thread a parte.
+pub fn search_files(
+    base: &Path,
+    scope: &Scope,
+    matcher: &Matcher,
+    limit: usize,
+    cancel: &AtomicBool,
+    mut on_event: impl FnMut(FilesEvent),
+) -> FilesOutcome {
+    let (glob, recursive, hidden) = (scope.glob.as_str(), scope.recursive, scope.hidden);
+    let mut outcome = FilesOutcome::default();
+    let (globber, by_path) = match glob_matcher(glob) {
+        Ok(g) => g,
+        Err(e) => {
+            outcome.error = e;
+            return outcome;
+        }
+    };
+    let candidates: Box<dyn Iterator<Item = PathBuf>> = if base.is_file() {
+        Box::new(std::iter::once(base.to_path_buf()))
+    } else {
+        let mut walk = ignore::WalkBuilder::new(base);
+        walk.standard_filters(false)
+            .hidden(!hidden)
+            .follow_links(false);
+        if !recursive && !by_path {
+            walk.max_depth(Some(1));
+        }
+        let base = base.to_path_buf();
+        Box::new(
+            walk.build()
+                .filter_map(Result::ok)
+                .filter_map(move |entry| {
+                    let path = entry.into_path();
+                    let rel = path.strip_prefix(&base).ok()?.to_path_buf();
+                    let ok = if by_path {
+                        globber.is_match(&rel)
+                    } else {
+                        path.file_name().is_some_and(|n| globber.is_match(n))
+                    };
+                    ok.then_some(path)
+                }),
+        )
+    };
+    let mut batch = Vec::new();
+    'files: for path in candidates {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        if !path.is_file() || (!hidden && hidden_below(&path, base)) {
+            continue;
+        }
+        outcome.files += 1;
+        let Ok(mut file) = std::fs::File::open(&path) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if file.read_to_end(&mut bytes).is_err() || bytes[..bytes.len().min(8192)].contains(&0) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        for (index, raw) in text.split('\n').enumerate() {
+            if index % 512 == 511 && cancel.load(Ordering::Relaxed) {
+                break 'files;
+            }
+            let line = raw.strip_suffix('\r').unwrap_or(raw);
+            for col in matcher.columns(line) {
+                batch.push(Hit {
+                    file: path.clone(),
+                    line: index,
+                    col,
+                    text: line.to_string(),
+                });
+                outcome.results += 1;
+                if batch.len() >= BATCH_SIZE {
+                    on_event(FilesEvent::Batch(std::mem::take(&mut batch)));
+                }
+                if outcome.results >= limit {
+                    outcome.limited = true;
+                    break 'files;
+                }
+            }
+        }
+        if outcome.files % 25 == 0 {
+            on_event(FilesEvent::Progress(outcome.files));
+        }
+    }
+    if !batch.is_empty() {
+        on_event(FilesEvent::Batch(batch));
+    }
+    outcome.cancelled = cancel.load(Ordering::Relaxed);
+    outcome
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplaceOutcome {
+    pub count: usize,
+    pub changed: Vec<PathBuf>,
+    pub errors: Vec<String>,
+    pub cancelled: bool,
+}
+
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    a.len() == b.len() && a.modified().ok() == b.modified().ok() && {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            a.ino() == b.ino()
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    }
+}
+
+fn replace_file(path: &Path, matcher: &Matcher, replacement: &str) -> Result<usize, String> {
+    let link = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if link.file_type().is_symlink() || !link.is_file() {
+        return Err("non è un file normale".into());
+    }
+    if link.len() > REPLACE_MAX_BYTES {
+        return Err(format!(
+            "oltre il limite di sicurezza ({REPLACE_MAX_BYTES} byte)"
+        ));
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    if bytes[..bytes.len().min(8192)].contains(&0) {
+        return Err("file binario (byte NUL): saltato".into());
+    }
+    let text = String::from_utf8(bytes).map_err(|_| "non è UTF-8: saltato".to_string())?;
+    let (new_text, count) = matcher.replace_all(&text, replacement)?;
+    if count == 0 {
+        return Ok(0);
+    }
+    let changed = || -> Result<(), String> {
+        let now = std::fs::metadata(path).map_err(|e| e.to_string())?;
+        if same_file(&now, &link) {
+            Ok(())
+        } else {
+            Err("il file è cambiato durante la sostituzione".into())
+        }
+    };
+    changed()?;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let temp = dir.join(format!(".{name}.oxipq{}.tmp", std::process::id()));
+    let write = || -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&temp)?;
+        file.write_all(new_text.as_bytes())?;
+        file.sync_all()?;
+        std::fs::set_permissions(&temp, link.permissions())
+    };
+    if let Err(e) = write() {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e.to_string());
+    }
+    if let Err(e) = changed() {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e);
+    }
+    std::fs::rename(&temp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        e.to_string()
+    })?;
+    Ok(count)
+}
+
+/// Sostituisce su disco in ogni file (scrittura atomica, file binari,
+/// non UTF-8, collegamenti e file cambiati nel frattempo saltati).
+pub fn replace_in_files(
+    files: &[PathBuf],
+    matcher: &Matcher,
+    replacement: &str,
+    cancel: &AtomicBool,
+) -> ReplaceOutcome {
+    let mut outcome = ReplaceOutcome::default();
+    for path in files {
+        if cancel.load(Ordering::Relaxed) {
+            outcome.cancelled = true;
+            break;
+        }
+        match replace_file(path, matcher, replacement) {
+            Ok(0) => {}
+            Ok(count) => {
+                outcome.count += count;
+                outcome.changed.push(path.clone());
+            }
+            Err(e) => outcome.errors.push(format!("{}: {e}", path.display())),
+        }
+    }
+    outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_mode_is_and_not_and_regex_like_report_every_match() {
+        let m = Matcher::new("foo -bar", Mode::Text, false, false).unwrap();
+        assert_eq!(m.columns("x FOO y"), vec![2]);
+        assert!(m.columns("foo bar").is_empty());
+        assert!(m.columns("nothing").is_empty());
+        let both = Matcher::new("alfa beta", Mode::Text, false, false).unwrap();
+        assert_eq!(both.columns("beta e alfa"), vec![7]);
+        assert!(both.columns("solo alfa").is_empty());
+        let word = Matcher::new("foo", Mode::Text, true, true).unwrap();
+        assert!(word.columns("foobar").is_empty());
+        assert!(word.columns("a Foo").is_empty(), "maiuscole distinte");
+        assert_eq!(word.columns("a foo"), vec![2]);
+        let re = Matcher::new(r"\d+", Mode::Regex, false, false).unwrap();
+        assert_eq!(re.columns("a1 b22 c333"), vec![1, 4, 8]);
+        let like = Matcher::new("a_c%", Mode::Like, false, false).unwrap();
+        assert_eq!(like.columns("xxABCdef"), vec![2]);
+        assert!(Matcher::new("(", Mode::Regex, false, false).is_err());
+        assert!(regex_error("(").is_some() && regex_error("a+").is_none());
+        // Sostituzione con i gruppi alla Python.
+        let re = Matcher::new(r"(\w+)@(\w+)", Mode::Regex, false, false).unwrap();
+        assert_eq!(
+            re.replace_all("ada@x e bo@y", r"\2:\1").unwrap(),
+            ("x:ada e y:bo".to_string(), 2)
+        );
+        assert_eq!(re.span_at("zz ada@x", 0), Some((3, 8)));
+        assert_eq!(re.replace_one("a@b c@d", 4, 7, r"\1").unwrap(), "a@b c");
+        // Varianti tipografiche come upstream.
+        let dots = Matcher::new("...", Mode::Text, false, false).unwrap();
+        assert_eq!(dots.columns("x…"), vec![1]);
+    }
+
+    #[test]
+    fn filters() {
+        let f = Filter::new("Alfa -beta", FilterMode::Grep).unwrap();
+        assert!(f.matches("ALFA gamma") && !f.matches("alfa BETA") && !f.matches("gamma"));
+        assert_eq!(f.spans("x alfa alfa"), vec![(2, 6), (7, 11)]);
+        assert!(Filter::new("  ", FilterMode::Grep).is_none());
+        assert!(Filter::new("(", FilterMode::Regex).is_none());
+        let like = Filter::new("%.rs", FilterMode::Like).unwrap();
+        assert!(like.matches("MAIN.RS"));
+    }
+
+    #[test]
+    fn files_glob_hidden_binary_limit_and_replace() {
+        let dir = std::env::temp_dir().join(format!("oxi-pq-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::create_dir_all(dir.join(".nascosta")).unwrap();
+        std::fs::write(dir.join("a.txt"), "uno foo\ndue\r\nfoo foo\n").unwrap();
+        std::fs::write(dir.join("sub/b.txt"), "foo\n").unwrap();
+        std::fs::write(dir.join("sub/c.md"), "foo\n").unwrap();
+        std::fs::write(dir.join(".nascosta/d.txt"), "foo\n").unwrap();
+        std::fs::write(dir.join("e.bin"), b"foo\0foo").unwrap();
+        let m = Matcher::new("foo", Mode::Regex, false, false).unwrap();
+        let cancel = AtomicBool::new(false);
+        let run = |glob: &str, recursive: bool, hidden: bool, limit: usize| {
+            let mut hits = Vec::new();
+            let scope = Scope {
+                glob: glob.to_string(),
+                recursive,
+                hidden,
+            };
+            let out = search_files(&dir, &scope, &m, limit, &cancel, |e| {
+                if let FilesEvent::Batch(b) = e {
+                    hits.extend(b);
+                }
+            });
+            (out, hits)
+        };
+        let (out, hits) = run("*.txt", false, false, RESULT_LIMIT);
+        assert_eq!((out.files, out.results), (1, 3));
+        assert_eq!(hits[2].line, 2);
+        assert_eq!(hits[2].col, 4);
+        let (out, _) = run("*.txt", true, false, RESULT_LIMIT);
+        assert_eq!(out.files, 2);
+        let (out, _) = run("*.txt", true, true, RESULT_LIMIT);
+        assert_eq!(out.files, 3, "nascosti inclusi");
+        let (out, _) = run("", true, false, RESULT_LIMIT);
+        assert_eq!(out.results, 5, "il binario si salta");
+        let (out, _) = run("sub/*.md", false, false, RESULT_LIMIT);
+        assert_eq!(out.files, 1);
+        let (out, hits) = run("*", true, false, 2);
+        assert!(out.limited && hits.len() == 2);
+
+        let files = vec![dir.join("a.txt"), dir.join("sub/b.txt"), dir.join("e.bin")];
+        let out = replace_in_files(&files, &m, "bar", &cancel);
+        assert_eq!(out.count, 4);
+        assert_eq!(out.changed.len(), 2);
+        assert_eq!(out.errors.len(), 1, "{:?}", out.errors);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "uno bar\ndue\r\nbar bar\n",
+            "a capo CRLF intatti"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

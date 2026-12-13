@@ -276,6 +276,8 @@ pub enum Action {
     FtpBrowser,
     /// «Plugin › REST Client» (Ctrl+Alt+R): scheda REST del pannello in basso.
     RestClient,
+    /// «Plugin › Cerca PQ» (Ctrl+Alt+F): scheda PQ del pannello in basso.
+    CercaPq,
     /// «Plugin › Confronta e unisci…» (F9).
     CompareMerge,
     /// «Plugin › Ricerca Web › Impostazioni Ricerca Web…».
@@ -3500,6 +3502,21 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
                 continue;
             }
             // Upstream: una voce sola che mostra/nasconde il dock.
+            "Cerca PQ" => {
+                entries.push((
+                    plugin.name.clone(),
+                    Entry::Item {
+                        label: plugin.name.clone(),
+                        action: Action::CercaPq,
+                        shortcut: "Ctrl+Alt+F".into(),
+                        check: None,
+                        enabled: true,
+                        radio: false,
+                    },
+                ));
+                continue;
+            }
+            // Upstream: una voce sola che mostra/nasconde il dock.
             "REST Client" => {
                 entries.push((
                     plugin.name.clone(),
@@ -3809,7 +3826,9 @@ pub fn action_for(menus: &[Menu], pressed: &Chord) -> Option<Action> {
 fn contextual_duplicate(action: &Action, shortcut: &str) -> bool {
     matches!(
         (action, shortcut),
-        (Action::ClearMarks, "Ctrl+0") | (Action::RefLabel(_) | Action::RestClient, "Ctrl+Alt+R")
+        (Action::ClearMarks, "Ctrl+0")
+            | (Action::RefLabel(_) | Action::RestClient, "Ctrl+Alt+R")
+            | (Action::CercaPq, "Ctrl+Alt+F")
     )
 }
 
@@ -4012,6 +4031,8 @@ mod tests {
                             Action::RefLabel(true) | Action::RotateSplit,
                             Action::RestClient
                         )
+                        | ("Ctrl+Alt+F", Action::CercaPq, Action::FindInFiles)
+                        | ("Ctrl+Alt+F", Action::FindInFiles, Action::CercaPq)
                 );
                 assert!(
                     upstream_duplicate || other_action == action,

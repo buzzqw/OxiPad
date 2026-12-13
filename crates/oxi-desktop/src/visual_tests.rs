@@ -334,10 +334,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         "non applicabile: lexer nativo",
     ),
     (
-        "plugin › cerca pq",
-        "P-14: upstream è una voce che apre il dock",
-    ),
-    (
         "visualizza › lista degli include",
         "DEC-4: Ctrl+Shift+I resta «Aumenta indentazione»",
     ),
