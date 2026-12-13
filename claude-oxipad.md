@@ -4,6 +4,8 @@ Data: 2026-12-12 · analisi su OxiPad `5c4e836` · NotePadPQ **2.3.2** (`/home/a
 
 Obiettivo: OxiPad deve sostituire NotePadPQ **funzione per funzione e a vista**, senza perdere le prestazioni e le garanzie di Rust.
 
+> **Obiettivo vincolante (ADR-0015, 2026-12-12):** non basta la parità. OxiPad deve essere **almeno equivalente e idempotente** nelle funzioni, **almeno equivalente** nella grafica e **migliore** in CPU/RAM e latenza; ogni punto chiuso richiede test di comportamento, verifica visiva quando conta e, sul percorso caldo, numeri prima/dopo. Il LaTeX è la priorità quando una scelta è ambigua.
+
 ## Avanzamento
 
 Aggiornato a ogni punto risolto. ✅ risolto con test · 🟡 parziale · il resto è da fare.
