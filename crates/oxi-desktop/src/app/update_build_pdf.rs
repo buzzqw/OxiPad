@@ -305,6 +305,16 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                     // Differito: uno scroll_to immediato verrebbe
                     // applicato sulla vecchia layout (offset clampato
                     // alla vecchia altezza) e non recupererebbe.
+                    if std::env::var_os("OXIPAD_PDF_DEBUG").is_some() {
+                        eprintln!(
+                            "[pdf] rendered anchored={anchored} zoom={zoom} pages={pages} handles={:?}",
+                            state.pdf_previews.get(&tab).map(|preview| preview
+                                .handles
+                                .iter()
+                                .map(|slot| if slot.is_some() { "x" } else { "·" }.to_string())
+                                .collect::<Vec<_>>())
+                        );
+                    }
                     state.pdf_anchor_pending = Some((tab, anchored));
                     let anchor = Task::perform(
                         async move { tokio::time::sleep(Duration::from_millis(60)).await },
@@ -324,6 +334,14 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
             // sbagliata o precedente viene clampato e perso; ogni
             // tentativo riprova sulla geometria corrente finché
             // `PdfVisiblePage` non conferma la pagina (pending cleared).
+            if std::env::var_os("OXIPAD_PDF_DEBUG").is_some() {
+                eprintln!(
+                    "[pdf] scroll-anchor page={page} attempt={attempt} pending={:?} views={:?} zoom={:?}",
+                    state.pdf_anchor_pending,
+                    state.pdf_views.get(&tab).copied(),
+                    state.pdf_previews.get(&tab).map(|preview| preview.zoom),
+                );
+            }
             if state.pdf_anchor_pending != Some((tab, page)) {
                 return Task::none();
             }
@@ -436,6 +454,12 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                 .pdf_previews
                 .get(&tab)
                 .map_or(first, |preview| first.min(preview.pages.saturating_sub(1)));
+            if std::env::var_os("OXIPAD_PDF_DEBUG").is_some() {
+                eprintln!(
+                    "[pdf] visible first={first} current={current} pending={:?}",
+                    state.pdf_anchor_pending
+                );
+            }
             if state.pdf_anchor_pending == Some((tab, first)) {
                 // La pagina ancora è visibile: stop alla catena di scroll.
                 state.pdf_anchor_pending = None;

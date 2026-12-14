@@ -247,10 +247,27 @@ pub(crate) fn request_pdf_preview(state: &mut State) -> Task<Msg> {
                 .filter(|index| !have.contains(index))
                 .collect();
             // Una cache hayro per tutta la finestra (font/immagini
-            // condivisi decodificati una volta sola).
-            let window = doc
-                .render_window(&indices, eff_zoom, crop, crop_enabled)
-                .map_err(|error| error.to_string())?;
+            // condivisi decodificati una volta sola). In alternativa,
+            // su richiesta, Poppler via pdftoppm (stessa interfaccia);
+            // in caso di errore si ripiega su hayro.
+            let use_poppler = std::env::var_os("OXIPAD_PDF_RENDERER")
+                .is_some_and(|value| value == "pdftoppm")
+                && oxi_pdf::pdftoppm_available();
+            let window = if use_poppler {
+                match doc.render_window_pdftoppm(&pdf, &indices, eff_zoom, crop, crop_enabled) {
+                    Ok(window) => window,
+                    Err(error) => {
+                        if std::env::var_os("OXIPAD_PDF_DEBUG").is_some() {
+                            eprintln!("[pdf] pdftoppm fallito ({error}), ripiego su hayro");
+                        }
+                        doc.render_window(&indices, eff_zoom, crop, crop_enabled)
+                            .map_err(|error| error.to_string())?
+                    }
+                }
+            } else {
+                doc.render_window(&indices, eff_zoom, crop, crop_enabled)
+                    .map_err(|error| error.to_string())?
+            };
             let mut rendered = Vec::with_capacity(window.len());
             let mut links_pending = false;
             for (index, page, eff) in window {
@@ -260,6 +277,17 @@ pub(crate) fn request_pdf_preview(state: &mut State) -> Task<Msg> {
                     links_pending = true;
                     Vec::new()
                 });
+                if std::env::var_os("OXIPAD_PDF_DEBUG").is_some() {
+                    let dark = page
+                        .pixels
+                        .chunks_exact(4)
+                        .filter(|px| (px[0] as u32) + (px[1] as u32) + (px[2] as u32) < 300)
+                        .count();
+                    eprintln!(
+                        "[pdf] task page={index} zoom={eff_zoom} size={}x{} dark={dark}",
+                        page.width, page.height
+                    );
+                }
                 let handle = image::Handle::from_rgba(page.width, page.height, page.pixels);
                 rendered.push((index, handle, eff, links));
             }
@@ -819,6 +847,15 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                     }
                 } else {
                     iced::widget::scrollable::Direction::Vertical(scrollbar())
+                };
+                // Con scroll orizzontale la larghezza del contenuto deve
+                // essere quella della pagina (+ padding colonna): coi
+                // soli Fill il layout la stringeva al viewport e la
+                // pagina usciva interamente dal clip (anteprima vuota).
+                let pages: Element<'_, Msg> = if needs_hscroll {
+                    container(pages).width(Length::Fixed(page_w + 16.0)).into()
+                } else {
+                    pages.into()
                 };
                 scrollable(pages)
                     .id(pdf_preview_scroll_id(preview.zoom))

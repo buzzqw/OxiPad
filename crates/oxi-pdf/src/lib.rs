@@ -21,6 +21,23 @@ pub const DEFAULT_SCALE: f32 = 1.5;
 /// Margini di ritaglio in punti PDF (alto, basso, sinistra, destra).
 pub type CropMargins = (f32, f32, f32, f32);
 
+/// Vero se `pdftoppm` (Poppler) è eseguibile nel PATH.
+#[must_use]
+pub fn pdftoppm_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        std::process::Command::new("pdftoppm")
+            .arg("-v")
+            .output()
+            .map(|output| {
+                output.status.success()
+                    || String::from_utf8_lossy(&output.stderr).contains("pdftoppm version")
+                    || String::from_utf8_lossy(&output.stdout).contains("pdftoppm version")
+            })
+            .unwrap_or(false)
+    })
+}
+
 /// Pixel RGBA non premoltiplicati di una pagina, pronti per
 /// `iced::widget::image::Handle::from_rgba`: niente codifica PNG da
 /// rifare a ogni pagina (costava più del rendering stesso).
@@ -359,6 +376,98 @@ impl PdfDocument {
             }
             Ok(out)
         })
+    }
+
+    /// Come [`Self::render_window`] ma rasterizza con Poppler
+    /// (`pdftoppm` di `poppler-utils`) sul file in `path`: stessa
+    /// interfaccia e stesse rifiniture (crop/autocrop in Rust sui PNG).
+    /// Richiede [`pdftoppm_available`]; il chiamante può ripiegare su
+    /// hayro in caso di errore.
+    pub fn render_window_pdftoppm(
+        &self,
+        path: &std::path::Path,
+        indices: &[usize],
+        scale: f32,
+        crop: (f32, f32, f32, f32),
+        autocrop: bool,
+    ) -> Result<Vec<RenderedPage>, PdfError> {
+        if indices.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !pdftoppm_available() {
+            return Err(PdfError::Render("pdftoppm non disponibile".into()));
+        }
+        let first = *indices.iter().min().expect("indici non vuoti");
+        let last = *indices.iter().max().expect("indici non vuoti");
+        let dpi = (72.0 * scale.clamp(0.1, 8.0)).max(1.0);
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("oxipad-pdftoppm-{}-{seq}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| PdfError::Render(e.to_string()))?;
+        let prefix = dir.join("page");
+        let result = (|| -> Result<Vec<RenderedPage>, PdfError> {
+            let output = std::process::Command::new("pdftoppm")
+                .arg("-png")
+                .arg("-r")
+                .arg(format!("{dpi:.2}"))
+                .arg("-f")
+                .arg((first + 1).to_string())
+                .arg("-l")
+                .arg((last + 1).to_string())
+                .arg(path)
+                .arg(&prefix)
+                .output()
+                .map_err(|e| PdfError::Render(e.to_string()))?;
+            if !output.status.success() {
+                return Err(PdfError::Render(format!(
+                    "pdftoppm uscita {:?}: {}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stderr).trim()
+                )));
+            }
+            let mut files: Vec<std::path::PathBuf> = Vec::new();
+            for entry in std::fs::read_dir(&dir).map_err(|e| PdfError::Render(e.to_string()))? {
+                let entry = entry.map_err(|e| PdfError::Render(e.to_string()))?;
+                if entry.path().extension().is_some_and(|ext| ext == "png") {
+                    files.push(entry.path());
+                }
+            }
+            files.sort();
+            if files.len() != last - first + 1 {
+                return Err(PdfError::Render(format!(
+                    "pdftoppm: attese {} pagine, ottenute {}",
+                    last - first + 1,
+                    files.len()
+                )));
+            }
+            let mut out = Vec::new();
+            for index in indices {
+                let file = &files[index - first];
+                let img = image::open(file).map_err(|e| PdfError::Render(e.to_string()))?;
+                let (page_w, page_h) = self.page_dimensions(*index)?;
+                let (img, eff) = if crop != (0.0, 0.0, 0.0, 0.0) {
+                    (Self::crop_image(&img, page_w, page_h, crop)?, crop)
+                } else if autocrop {
+                    Self::autocrop_image(&img, page_w, page_h)
+                } else {
+                    (img, (0.0, 0.0, 0.0, 0.0))
+                };
+                let rgba = img.into_rgba8();
+                out.push((
+                    *index,
+                    RgbaPage {
+                        width: rgba.width(),
+                        height: rgba.height(),
+                        pixels: rgba.into_raw(),
+                    },
+                    eff,
+                ));
+            }
+            Ok(out)
+        })();
+        let _ = std::fs::remove_dir_all(&dir);
+        result
     }
 
     fn render_window_page<'a>(
@@ -888,6 +997,37 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn pdftoppm_backend_renders_the_same_page() {
+        if !pdftoppm_available() {
+            eprintln!("pdftoppm assente: test saltato");
+            return;
+        }
+        let bytes = text_pdf("Pagina di prova Poppler\nseconda riga");
+        let dir = std::env::temp_dir().join(format!("oxipad-pdftoppm-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prova.pdf");
+        std::fs::write(&path, &bytes).unwrap();
+        let doc = PdfDocument::open(bytes).unwrap();
+        let hayro = doc
+            .render_window(&[0], 1.0, (0.0, 0.0, 0.0, 0.0), false)
+            .unwrap();
+        let poppler = doc
+            .render_window_pdftoppm(&path, &[0], 1.0, (0.0, 0.0, 0.0, 0.0), false)
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(poppler.len(), 1);
+        let (index, page, _) = &poppler[0];
+        assert_eq!(*index, 0);
+        assert!((page.width as i64 - hayro[0].1.width as i64).abs() <= 2);
+        let dark = page
+            .pixels
+            .chunks_exact(4)
+            .filter(|px| (px[0] as u32) + (px[1] as u32) + (px[2] as u32) < 300)
+            .count();
+        assert!(dark > 100, "pagina Poppler quasi vuota: {dark} pixel scuri");
+    }
 
     fn minimal_pdf() -> Vec<u8> {
         let objects = [
