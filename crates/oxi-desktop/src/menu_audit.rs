@@ -7221,3 +7221,34 @@ fn opening_a_file_from_the_file_manager_restores_the_previous_session() {
     );
     let _ = fs::remove_dir_all(&env.root);
 }
+
+#[test]
+fn menu_open_refreshes_context_once_hover_and_close_do_not() {
+    isolate_network();
+    let env = Env::new("menu-timing");
+    let (mut state, _rt) = fresh(&env, 1701, Doc::Tex);
+    let _ = state.menus();
+    let generation = state.menus_generation;
+
+    // Apertura: un solo bump (contesto fresco per gli stati abilitati).
+    let _ = update(&mut state, Msg::ToggleTop(2));
+    assert_eq!(state.open_top, Some(2));
+    assert_eq!(
+        state.menus_generation,
+        generation.wrapping_add(1),
+        "l'apertura deve ricalcolare il contesto una volta"
+    );
+    let opened = state.menus();
+
+    // Hover tra voci e chiusura: nessun ricalcolo, stessa Arc di menu.
+    let _ = update(&mut state, Msg::HoverTop(3));
+    assert_eq!(state.menus_generation, generation.wrapping_add(1));
+    assert!(std::sync::Arc::ptr_eq(&opened, &state.menus()));
+    let _ = update(&mut state, Msg::CloseMenus);
+    assert_eq!(state.menus_generation, generation.wrapping_add(1));
+    assert!(
+        state.pdf_pending.is_empty(),
+        "il menu non deve renderizzare PDF"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}

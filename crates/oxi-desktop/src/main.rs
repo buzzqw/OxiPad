@@ -1421,6 +1421,8 @@ struct ProfilesUi {
 
 /// Comandi tradotti con il contesto e la lingua da cui nascono.
 type CommandsCache = (menu::Context, String, Arc<Vec<menu::Menu>>);
+/// Cache menu/comandi per generazione di update: `(generazione, lingua, Arc)`.
+type GenMenusCache = Option<(u64, String, Arc<Vec<menu::Menu>>)>;
 /// Registro legato ai comandi da cui è costruito.
 type RegistryCache = (Arc<Vec<menu::Menu>>, Arc<registry::Registry>);
 
@@ -1815,6 +1817,10 @@ struct State {
     build_log_follow: bool,
     /// Cache dei menu per ciclo di update (vedi `menus()`).
     menus_generation: u64,
+    /// Fast-path per generazione: stessa `Arc` dei menu/comandi senza
+    /// clonare e confrontare l'intero `menu::Context` a ogni chiamata.
+    menus_gen_cache: RefCell<GenMenusCache>,
+    commands_gen_cache: RefCell<GenMenusCache>,
     /// Contesto dei menu, calcolato una volta per ciclo di update: le
     /// letture dei profili di progetto non devono avvenire a ogni frame.
     context_cache: RefCell<Option<(u64, menu::Context)>>,
@@ -2908,6 +2914,12 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             | Msg::WindowResized(_)
             | Msg::Editor(_)
             | Msg::PdfTab(_, pdf_tab::Edit::Pointer(..))
+            // Aprire/chiudere un menu non cambia il contesto (lo fa
+            // l'handler di ToggleTop quando apre): niente ricalcoli FS,
+            // niente refresh include/hex, niente render PDF a ogni click.
+            | Msg::ToggleTop(_)
+            | Msg::CloseMenus
+            | Msg::OpenSub(..)
     );
     if !flood_msg {
         state.menus_generation = state.menus_generation.wrapping_add(1);

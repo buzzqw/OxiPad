@@ -76,6 +76,9 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.close_menus();
                 }
             } else {
+                // Apertura: contesto fresco per gli stati abilitati (un
+                // solo ricalcolo qui, non a ogni hover/switch).
+                state.menus_generation = state.menus_generation.wrapping_add(1);
                 state.open_top = Some(index);
                 state.open_path.clear();
                 state.menu_hover = None;

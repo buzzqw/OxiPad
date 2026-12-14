@@ -624,12 +624,20 @@ impl State {
         // (A-05). Prima una volta per ciclo di update, cioè quasi a ogni
         // ridisegno: in iced ogni messaggio, anche il passaggio del mouse,
         // porta un `view`.
-        let context = self.menu_context_cached();
         let lang = i18n::effective_language(&self.settings);
+        if let Some((generation, cached_lang, menus)) = self.commands_gen_cache.borrow().as_ref()
+            && *generation == self.menus_generation
+            && *cached_lang == lang
+        {
+            return menus.clone();
+        }
+        let context = self.menu_context_cached();
         if let Some((cached_context, cached_lang, menus)) = self.commands_cache.borrow().as_ref()
             && *cached_context == context
             && *cached_lang == lang
         {
+            *self.commands_gen_cache.borrow_mut() =
+                Some((self.menus_generation, lang, Arc::clone(menus)));
             return menus.clone();
         }
         let mut menus = menu::commands(&context);
@@ -637,6 +645,8 @@ impl State {
             i18n::translate_menus(&mut menus, &lang);
         }
         let menus = Arc::new(menus);
+        *self.commands_gen_cache.borrow_mut() =
+            Some((self.menus_generation, lang.clone(), Arc::clone(&menus)));
         *self.commands_cache.borrow_mut() = Some((context, lang, Arc::clone(&menus)));
         menus
     }
@@ -666,12 +676,20 @@ impl State {
         // su un altro menu di primo livello (`ToggleTop`) non tocca il
         // contesto: le ~600 voci restano in cache invece di essere
         // ricostruite e ritradotte a ogni apertura.
-        let context = self.menu_context_cached();
         let lang = i18n::effective_language(&self.settings);
+        if let Some((generation, cached_lang, menus)) = self.menus_gen_cache.borrow().as_ref()
+            && *generation == self.menus_generation
+            && *cached_lang == lang
+        {
+            return menus.clone();
+        }
+        let context = self.menu_context_cached();
         if let Some((cached_context, cached_lang, menus)) = self.menus_cache.borrow().as_ref()
             && *cached_context == context
             && *cached_lang == lang
         {
+            *self.menus_gen_cache.borrow_mut() =
+                Some((self.menus_generation, lang, Arc::clone(menus)));
             return menus.clone();
         }
         let started = oxi_editor::bench::menus_begin();
@@ -681,6 +699,8 @@ impl State {
         }
         oxi_editor::bench::menus_built(started);
         let menus = Arc::new(menus);
+        *self.menus_gen_cache.borrow_mut() =
+            Some((self.menus_generation, lang.clone(), Arc::clone(&menus)));
         *self.menus_cache.borrow_mut() = Some((context, lang, Arc::clone(&menus)));
         menus
     }

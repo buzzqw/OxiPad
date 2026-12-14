@@ -224,6 +224,8 @@ impl State {
             build_output_lines: 0,
             build_log_follow: true,
             menus_generation: 0,
+            menus_gen_cache: RefCell::new(None),
+            commands_gen_cache: RefCell::new(None),
             context_cache: RefCell::new(None),
             menus_cache: RefCell::new(None),
             commands_cache: RefCell::new(None),
