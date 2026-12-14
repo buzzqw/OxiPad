@@ -735,6 +735,8 @@ const EXPORT_FORMATS: &[ExportFormat] = &[
 
 #[derive(Debug, Clone)]
 enum Msg {
+    /// Dialogo `preferences` (A-04 fase 2).
+    Preferences(preferences::Edit),
     /// Dialogo `sort_dialog` (A-04 fase 2).
     Sort(sort_dialog::Edit),
     /// Dialogo `crypto_dialog` (A-04 fase 2).
@@ -873,38 +875,12 @@ enum Msg {
     ReloadConfirm,
     ReloadCancel,
     /// Annulla: chiude e rimette le impostazioni di quando si è aperto.
-    SettingsClose,
-    SettingsOk,
-    SettingsApply,
-    SettingsTilingEdge(i64),
-    SettingsTerminalPick(String),
-    SettingsTab(usize),
-    SettingsFont(i64),
-    SettingsTabWidth(i64),
-    SettingsPreviewDelay(i64),
-    SettingsResetDefaults,
-    SettingsFontFamilyPick(String),
-    SettingsEncodingPick(String),
-    SettingsLineEndingPick(String),
-    SettingsTerminalPrompt,
-    SettingsExternalViewerPrompt,
-    SettingsAutobackupDirPrompt,
-    SettingsCwlPrompt,
-    SettingsRecentMax(i64),
-    SettingsTimeout(i64),
-    SettingsOutputMax(i64),
-    SettingsEdgeColumn(i64),
-    SettingsTypewriterDeadzone(i64),
-    SettingsDeferThreshold(i64),
-    SettingsAutobackupInterval(i64),
-    SettingsAutocompleteThreshold(i64),
     WindowUnfocused,
     ExternalTerminalDone(Result<(), String>),
     RefCheckClose,
     RefCheckGoto(usize),
     DiagnosticFix(usize),
     SettingToggle(SettingKind),
-    SettingsAutocompleteToggle(&'static str),
     QuickSearchInput(String),
     QuickSearchSubmit,
     QuickSearchStep(bool),
@@ -3663,21 +3639,6 @@ fn open_preferences(state: &mut State) {
     }
     state.settings_backup = Some(Box::new((state.settings.clone(), state.panels.left_width)));
     state.settings_open = true;
-}
-
-/// Annulla: le modifiche sono già visibili, quindi si rimette la copia.
-fn cancel_preferences(state: &mut State) {
-    if let Some(backup) = state.settings_backup.take() {
-        let (settings, width) = *backup;
-        state.settings = settings;
-        state.panels.left_width = width;
-        if let Err(error) = state.settings.save() {
-            state.status = format!("Impostazioni non salvate: {error}");
-        }
-        state.apply_settings();
-    }
-    state.settings_open = false;
-    state.set_editor_keyboard(true);
 }
 
 /// Apre il menu contestuale dell'editor spostando il cursore sul

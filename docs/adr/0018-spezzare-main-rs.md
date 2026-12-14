@@ -107,8 +107,14 @@ Lo spostamento è fatto da uno script, che non riscrive niente. Cambia
 solo i percorsi dei messaggi, e una variante passata come funzione
 diventa una chiusura (`|value| Msg::ColorPicker(Edit::Input(value))`).
 Lo stato resta un campo `Option<…>` di `State`, con i campi
-`pub(crate)`: l'incapsulamento vero è il passo successivo. Le
-Preferenze, con 27 varianti, sono la prossima area.
+`pub(crate)`: l'incapsulamento vero è il passo successivo.
+
+**Fase 2, secondo passo: Preferenze.** `utilities/preferences.rs` ha la
+vista del dialogo, `cancel_preferences` e le 26 varianti `Settings*` del
+dialogo, ora `Msg::Preferences(preferences::Edit)`. `SettingsLeftWidth`
+regola la larghezza della barra laterale e resta nella radice. In
+`app/settings_dialog.rs` restano le righe di impostazione, che usano
+anche gli altri dialoghi, e i Profili di compilazione.
 
 Regole per il codice nuovo:
 

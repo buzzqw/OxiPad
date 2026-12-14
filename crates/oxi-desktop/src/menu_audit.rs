@@ -4978,10 +4978,10 @@ fn submenu_structure_matches_notepadpq() {
 #[test]
 fn preferences_controls_match_notepadpq() {
     isolate_network();
-    // ADR 0018: il dialogo vive in app/settings_dialog.rs, e
-    // `settings_overlay` è l'ultima funzione del file.
-    let source = include_str!("app/settings_dialog.rs");
-    let start = source.find("fn settings_overlay").expect("overlay");
+    // ADR 0018, fase 2: la vista del dialogo è `view` in
+    // utilities/preferences.rs, ultima funzione del file.
+    let source = include_str!("utilities/preferences.rs");
+    let start = source.find("fn view(").expect("overlay");
     let overlay = &source[start..];
     let labels = [
         "Dimensione carattere",
@@ -5054,12 +5054,18 @@ fn preferences_controls_match_notepadpq() {
         Msg::SettingToggle(SettingKind::AutocompleteEnabled),
     );
     assert_eq!(state.settings.autocomplete_enabled(), !before);
-    let _ = update(&mut state, Msg::SettingsEdgeColumn(12));
+    let _ = update(
+        &mut state,
+        Msg::Preferences(preferences::Edit::EdgeColumn(12)),
+    );
     assert_eq!(
         state.active_editor().map(|editor| editor.edge_column()),
         Some(12)
     );
-    let _ = update(&mut state, Msg::SettingsRecentMax(5));
+    let _ = update(
+        &mut state,
+        Msg::Preferences(preferences::Edit::RecentMax(5)),
+    );
     assert!(state.settings.recent_max() >= 5);
     // Differimento tab: il secondo documento viene scaricato dalla
     // memoria e ricaricato alla prima attivazione.

@@ -10,7 +10,8 @@ use crate::*;
 pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
     matches!(
         msg,
-        Msg::Ai(..)
+        Msg::Preferences(..)
+            | Msg::Ai(..)
             | Msg::BibEditor(..)
             | Msg::BottomTab(..)
             | Msg::BuildMoreMenu
@@ -83,7 +84,6 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::ResetPanelSize(..)
             | Msg::Rest(..)
             | Msg::SettingToggle(..)
-            | Msg::SettingsAutocompleteToggle(..)
             | Msg::Sheet(..)
             | Msg::SheetPicked(..)
             | Msg::TabDragEdge(..)
@@ -110,11 +110,7 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
 #[allow(clippy::too_many_lines)]
 pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
     match msg {
-        Msg::SettingsAutocompleteToggle(key) => {
-            let current = state.settings.autocomplete_flag(key);
-            state.settings.set_autocomplete(key, !current);
-            state.status = format!("Autocompletamento ({key}): {}", !current);
-        }
+        Msg::Preferences(edit) => return preferences::update(state, edit),
         Msg::SettingToggle(kind) => {
             match kind {
                 SettingKind::Theme => {

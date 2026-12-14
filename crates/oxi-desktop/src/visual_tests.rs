@@ -1137,7 +1137,7 @@ fn preferences_cancel_restores_and_apply_keeps() {
         assert!(visible(&state, label).is_some(), "manca «{label}»");
     }
     let size = state.settings.font_size();
-    let _ = update(&mut state, Msg::SettingsFont(2));
+    let _ = update(&mut state, Msg::Preferences(preferences::Edit::Font(2)));
     ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);
     assert!(!state.settings_open);
     assert_eq!(state.settings.font_size(), size, "Annulla non ripristina");
@@ -1145,14 +1145,14 @@ fn preferences_cancel_restores_and_apply_keeps() {
     assert_eq!(points, size as f32, "l'editor non è tornato indietro");
 
     let _ = run_action(&mut state, Action::Preferences);
-    let _ = update(&mut state, Msg::SettingsFont(2));
-    let _ = update(&mut state, Msg::SettingsApply);
-    let _ = update(&mut state, Msg::SettingsClose);
+    let _ = update(&mut state, Msg::Preferences(preferences::Edit::Font(2)));
+    let _ = update(&mut state, Msg::Preferences(preferences::Edit::Apply));
+    let _ = update(&mut state, Msg::Preferences(preferences::Edit::Close));
     assert_eq!(state.settings.font_size(), size + 2);
 
     let _ = run_action(&mut state, Action::Preferences);
-    let _ = update(&mut state, Msg::SettingsFont(1));
-    let _ = update(&mut state, Msg::SettingsOk);
+    let _ = update(&mut state, Msg::Preferences(preferences::Edit::Font(1)));
+    let _ = update(&mut state, Msg::Preferences(preferences::Edit::Ok));
     assert!(!state.settings_open);
     assert_eq!(state.settings.font_size(), size + 3);
 }
@@ -1565,7 +1565,7 @@ fn preferences_buttons_are_visible_on_every_tab_at_the_default_size() {
     let _ = update(&mut state, Msg::WindowResized(size));
     let _ = update(&mut state, Msg::Activate(Action::Preferences));
     for tab in 0..=8 {
-        let _ = update(&mut state, Msg::SettingsTab(tab));
+        let _ = update(&mut state, Msg::Preferences(preferences::Edit::Tab(tab)));
         let mut sim = Simulator::with_size(iced::Settings::default(), size, view(&state));
         for label in [
             "OK",

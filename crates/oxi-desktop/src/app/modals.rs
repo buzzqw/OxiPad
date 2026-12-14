@@ -412,7 +412,7 @@ impl State {
             Modal::Crypto => crypto_dialog::view(self),
             Modal::Help => help_overlay(self),
             Modal::Info => info_overlay(self),
-            Modal::Settings => settings_overlay(self),
+            Modal::Settings => preferences::view(self),
             Modal::Chooser => chooser_overlay(self),
             Modal::ColorPicker => color_picker::view(self),
             Modal::RegexTester => regex_tester::view(self),
