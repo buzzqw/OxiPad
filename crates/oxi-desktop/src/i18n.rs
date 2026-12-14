@@ -55,14 +55,22 @@ const YAML_UI_DE: &str = include_str!("../../../assets/i18n/ui.de.yaml");
 const YAML_UI_ES: &str = include_str!("../../../assets/i18n/ui.es.yaml");
 const YAML_UI_FR: &str = include_str!("../../../assets/i18n/ui.fr.yaml");
 const YAML_UI_PL: &str = include_str!("../../../assets/i18n/ui.pl.yaml");
+const YAML_UI_RU: &str = include_str!("../../../assets/i18n/ui.ru.yaml");
+const YAML_UI_ZH: &str = include_str!("../../../assets/i18n/ui.zh.yaml");
+const YAML_UI_HI: &str = include_str!("../../../assets/i18n/ui.hi.yaml");
 
 /// Tabelle dell'interfaccia OxiPad (testo italiano → traduzione).
-const UI_TABLES: [(&str, &str); 5] = [
+const UI_TABLES: [(&str, &str); 8] = [
     ("en", YAML_UI_EN),
     ("de", YAML_UI_DE),
     ("es", YAML_UI_ES),
     ("fr", YAML_UI_FR),
     ("pl", YAML_UI_PL),
+    // Tabelle parziali: coprono i testi nuovi; il resto ricade
+    // sull'inglese (vedi `UiLang::build`).
+    ("ru", YAML_UI_RU),
+    ("zh", YAML_UI_ZH),
+    ("hi", YAML_UI_HI),
 ];
 
 /// Tabella dell'interfaccia OxiPad della lingua, se ne ha una propria.
@@ -873,14 +881,18 @@ mod tests {
         let english: UiFile = serde_yaml::from_str(YAML_UI_EN).expect("ui.en.yaml");
         for (lang, yaml) in UI_TABLES {
             let file: UiFile = serde_yaml::from_str(yaml).expect("ui.*.yaml");
-            assert!(file.strings.len() > 1500, "{lang}: {}", file.strings.len());
-            // Stesse chiavi dell'inglese: un testo nuovo va tradotto ovunque.
-            let missing: Vec<&String> = english
-                .strings
-                .keys()
-                .filter(|key| !file.strings.contains_key(*key))
-                .collect();
-            assert!(missing.is_empty(), "{lang}: mancano {missing:?}");
+            // Le tabelle complete (en/de/es/fr/pl) hanno le stesse chiavi
+            // dell'inglese; ru/zh/hi sono parziali per i testi nuovi e
+            // ricadono sull'inglese per il resto.
+            if ["en", "de", "es", "fr", "pl"].contains(&lang) {
+                assert!(file.strings.len() > 1500, "{lang}: {}", file.strings.len());
+                let missing: Vec<&String> = english
+                    .strings
+                    .keys()
+                    .filter(|key| !file.strings.contains_key(*key))
+                    .collect();
+                assert!(missing.is_empty(), "{lang}: mancano {missing:?}");
+            }
             check_placeholders(lang, &file);
         }
     }
@@ -937,5 +949,306 @@ mod tests {
         let mut menu = "🖊  Multi-cursore".to_string();
         translate_label(&mut menu, &english);
         assert_eq!(menu, "🖊  Multi-cursor");
+    }
+
+    /// Le tabelle parziali (ru/zh/hi) non devono avere chiavi orfane:
+    /// ogni voce tradotta deve esistere anche nella tabella inglese
+    /// completa, altrimenti è un testo morto o un refuso.
+    #[test]
+    fn partial_ui_tables_are_subsets_of_english() {
+        let english: UiFile = serde_yaml::from_str(YAML_UI_EN).expect("ui.en.yaml");
+        for (lang, yaml) in UI_TABLES
+            .iter()
+            .filter(|(lang, _)| matches!(*lang, "ru" | "zh" | "hi"))
+        {
+            let file: UiFile = serde_yaml::from_str(yaml).expect("ui.*.yaml");
+            assert!(!file.strings.is_empty(), "{lang}: tabella assente");
+            for (key, value) in &file.strings {
+                assert!(
+                    english.strings.contains_key(key),
+                    "{lang}: chiave orfana {key:?}"
+                );
+                assert!(!value.trim().is_empty(), "{lang}: {key:?} vuoto");
+            }
+        }
+    }
+
+    /// Le stringhe nuove (Function List, filtro Git) sono tradotte in
+    /// tutte le lingue supportate, non solo italiano/inglese.
+    #[test]
+    fn new_ui_strings_translate_in_every_language() {
+        // (lingua, intestazione gruppo, titolo sezione, filtro Git)
+        let cases: &[(&str, &str, &str, &str)] = &[
+            (
+                "en",
+                "— FUNCTION —",
+                "Function List",
+                "No files match the filter",
+            ),
+            (
+                "de",
+                "— FUNKTION —",
+                "Funktionsliste",
+                "Keine Datei entspricht dem Filter",
+            ),
+            (
+                "es",
+                "— FUNCIÓN —",
+                "Lista de funciones",
+                "Ningún archivo coincide con el filtro",
+            ),
+            (
+                "fr",
+                "— FONCTION —",
+                "Liste des fonctions",
+                "Aucun fichier ne correspond au filtre",
+            ),
+            (
+                "pl",
+                "— FUNKCJA —",
+                "Lista funkcji",
+                "Żaden plik nie pasuje do filtra",
+            ),
+            (
+                "ru",
+                "— ФУНКЦИЯ —",
+                "Список функций",
+                "Нет файлов, соответствующих фильтру",
+            ),
+            ("zh", "— 函数 —", "函数列表", "没有与筛选条件匹配的文件"),
+            ("hi", "— फ़ंक्शन —", "फ़ंक्शन सूची", "फ़िल्टर से कोई फ़ाइल मेल नहीं खाती"),
+        ];
+        for (lang, header, title, git) in cases {
+            let table = UiLang::build(lang);
+            let check = |source: &str, expected: &str| {
+                let got = table
+                    .translate(source)
+                    .map_or_else(|| source.to_string(), |found| found.into_owned());
+                assert_eq!(got, *expected, "{lang}: {source:?}");
+            };
+            check("— FUNZIONE —", header);
+            check("Lista delle funzioni", title);
+            check("Nessun file corrisponde al filtro", git);
+        }
+    }
+
+    /// Ogni letterale italiano dei sorgenti (test esclusi) deve avere
+    /// una traduzione inglese: un testo nuovo senza voce in ui.en.yaml
+    /// resterebbe in italiano in tutte le altre lingue. Equivalente
+    /// Rust di `tools/i18n_check.py --strict`, così gira con la suite.
+    #[test]
+    fn no_untranslated_ui_literal_in_sources() {
+        const SKIP_FILES: &[&str] = &[
+            "menu_audit.rs",
+            "visual_tests.rs",
+            "completion_data.rs",
+            "css_colors.rs",
+        ];
+        // Falsi positivi documentati: titoli tooltip già in francese/
+        // spagnolo nella tabella multilingua, classe di caratteri.
+        const ALLOWLIST: &[&str] = &[
+            "Nouveau depuis un modèle",
+            "Posición de la vista previa",
+            "il.,:;'|!ìí",
+        ];
+        const WORDS: &[&str] = &[
+            "di",
+            "il",
+            "la",
+            "le",
+            "lo",
+            "per",
+            "non",
+            "un",
+            "una",
+            "del",
+            "della",
+            "con",
+            "nel",
+            "alla",
+            "dei",
+            "gli",
+            "è",
+            "riga",
+            "righe",
+            "nuovo",
+            "nuova",
+            "salva",
+            "apri",
+            "mostra",
+            "usa",
+            "chiudi",
+            "nessun",
+            "nessuna",
+            "impossibile",
+            "errore",
+            "annulla",
+            "cerca",
+            "sostituisci",
+            "scegli",
+            "inserisci",
+            "seleziona",
+        ];
+        fn italian_looking(text: &str) -> bool {
+            text.to_lowercase()
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .any(|token| WORDS.contains(&token))
+        }
+        fn unescape(raw: &str) -> String {
+            let mut out = String::new();
+            let mut chars = raw.chars();
+            while let Some(c) = chars.next() {
+                if c == '\\'
+                    && let Some(next) = chars.next()
+                {
+                    out.push(match next {
+                        'n' => '\n',
+                        't' => '\t',
+                        other => other,
+                    });
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        }
+        fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    collect(&path, out);
+                } else if path.extension().is_some_and(|ext| ext == "rs")
+                    && !SKIP_FILES
+                        .iter()
+                        .any(|name| path.file_name().is_some_and(|file| file == *name))
+                {
+                    out.push(path);
+                }
+            }
+        }
+
+        let italian: LangFile = serde_yaml::from_str(YAML_IT).expect("it.yaml");
+        let english_menu: LangFile = serde_yaml::from_str(YAML_EN).expect("en.yaml");
+        let ui_en: UiFile = serde_yaml::from_str(YAML_UI_EN).expect("ui.en.yaml");
+        let mut covered: std::collections::HashSet<String> =
+            ui_en.strings.keys().cloned().collect();
+        for (key, value) in &italian.strings {
+            if english_menu.strings.contains_key(key) {
+                covered.insert(value.clone());
+            }
+        }
+
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        collect(&root.join("src"), &mut files);
+        files.sort();
+        let mut missing: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        for path in files {
+            let Ok(source) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let source = match source.find("\n#[cfg(test)]\nmod tests") {
+                Some(at) => &source[..at],
+                None => &source,
+            };
+            for (number, line) in source.lines().enumerate() {
+                let stripped = line.trim();
+                if stripped.starts_with("//")
+                    || stripped.starts_with("#[")
+                    || stripped.starts_with("assert")
+                    || line.contains("starts_with(")
+                    || line.contains("unreachable!")
+                {
+                    continue;
+                }
+                let chars: Vec<char> = line.chars().collect();
+                let mut i = 0;
+                while i < chars.len() {
+                    if chars[i] != '"' {
+                        i += 1;
+                        continue;
+                    }
+                    let mut raw = String::new();
+                    let mut j = i + 1;
+                    let mut closed = false;
+                    while j < chars.len() {
+                        match chars[j] {
+                            '\\' if j + 1 < chars.len() => {
+                                raw.push(chars[j]);
+                                raw.push(chars[j + 1]);
+                                j += 2;
+                            }
+                            '"' => {
+                                closed = true;
+                                break;
+                            }
+                            c => {
+                                raw.push(c);
+                                j += 1;
+                            }
+                        }
+                    }
+                    if !closed {
+                        break;
+                    }
+                    i = j + 1;
+                    let text = unescape(&raw);
+                    if covered.contains(&text) || ALLOWLIST.contains(&text.as_str()) {
+                        continue;
+                    }
+                    if !italian_looking(&text) || text.chars().count() <= 3 {
+                        continue;
+                    }
+                    if !text.is_empty()
+                        && text
+                            .chars()
+                            .all(|c| c.is_uppercase() || c.is_ascii_digit() || c == '-' || c == '_')
+                    {
+                        continue;
+                    }
+                    let escaped_letter = raw
+                        .chars()
+                        .collect::<Vec<_>>()
+                        .windows(2)
+                        .any(|pair| pair[0] == '\\' && pair[1].is_ascii_alphabetic());
+                    if escaped_letter
+                        || raw.starts_with('%')
+                        || raw.starts_with(char::is_whitespace)
+                        || raw.contains("::")
+                        || raw.starts_with("http:")
+                        || raw.starts_with("https:")
+                        || (!raw.is_empty()
+                            && raw.chars().all(|c| {
+                                c.is_ascii_lowercase() || c.is_ascii_digit() || "_./-".contains(c)
+                            }))
+                    {
+                        continue;
+                    }
+                    let shown = path
+                        .strip_prefix(&root)
+                        .unwrap_or(&path)
+                        .display()
+                        .to_string();
+                    missing
+                        .entry(text)
+                        .or_insert_with(|| format!("{shown}:{}", number + 1));
+                }
+            }
+        }
+        let shown: Vec<String> = missing
+            .iter()
+            .take(30)
+            .map(|(text, loc)| format!("{loc}\t{text:?}"))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{} testi UI senza traduzione inglese:\n{}",
+            missing.len(),
+            shown.join("\n")
+        );
     }
 }

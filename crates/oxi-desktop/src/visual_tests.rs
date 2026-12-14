@@ -1333,12 +1333,12 @@ fn function_list_has_filter_sort_and_line_numbers() {
     let (mut state, _) = fresh(&env, 1, Doc::Rs);
     let _ = run_action(&mut state, Action::LeftPanel(1));
     state.refresh_outline();
-    for label in ["A↓", "↻", "— FUNCTION —"] {
+    for label in ["A↓", "↻", "— FUNZIONE —"] {
         assert!(visible(&state, label).is_some(), "manca «{label}»");
     }
     let _ = update(&mut state, Msg::OutlineFilter("zzz".into()));
     assert!(
-        visible(&state, "— FUNCTION —").is_none(),
+        visible(&state, "— FUNZIONE —").is_none(),
         "il filtro non agisce"
     );
 }

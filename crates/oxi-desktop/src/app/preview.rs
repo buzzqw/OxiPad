@@ -938,9 +938,10 @@ pub(crate) fn pdf_page_scroll_task(state: &State, tab: TabId, page: usize) -> Op
     if !preview.continuous {
         return None;
     }
-    let display_w = (preview_panel_width(state) - 16.0).max(120.0);
-    let page_h =
-        (display_w * preview.page_size.1.max(1.0) / preview.page_size.0.max(1.0)).max(80.0);
+    // Stessa geometria della vista (`pdf_page_metrics`): con zoom diversi
+    // da fit-width (es. "adatta alla pagina") l'altezza stimata dalla sola
+    // larghezza pannello mandava lo scroll oltre la finestra renderizzata.
+    let (_, page_h) = pdf_page_metrics(preview, preview_panel_width(state));
     let y = 8.0 + page as f32 * (page_h + 8.0);
     Some(operation::scroll_to(
         PDF_PREVIEW_ID,

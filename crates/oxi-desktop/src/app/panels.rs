@@ -174,7 +174,12 @@ pub(crate) fn outline_view(state: &State) -> Element<'_, Msg> {
                     PopupItem::Item("Aggiorna struttura".to_string(), Msg::OutlineRefresh),
                 ]))
                 .on_enter(Msg::OutlineDragHover(index)),
-                menu_view::tooltip_box(&item.kind, c.panel_alt, c.border, c.text),
+                menu_view::tooltip_box(
+                    &outline::kind_label(&item.kind),
+                    c.panel_alt,
+                    c.border,
+                    c.text,
+                ),
                 iced::widget::tooltip::Position::Bottom,
             )
             .delay(std::time::Duration::from_millis(500)),

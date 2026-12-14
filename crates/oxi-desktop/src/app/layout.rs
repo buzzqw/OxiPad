@@ -387,7 +387,11 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
     // sopra (il selettore di «Scegli lingua…» sopra le Preferenze, un
     // dialogo aperto da un altro sopra di lui).
     for modal in state.open_modals() {
-        root = root.push(state.modal_view(modal));
+        // Il dialogo deve coprire il cursore «testo» dell'editor sotto:
+        // senza interazione esplicita i widget riportano None e la
+        // ricerca scende fino al canvas (freccia «I» su tutto il dialogo).
+        root = root
+            .push(mouse_area(state.modal_view(modal)).interaction(iced::mouse::Interaction::Idle));
     }
     if state.open_top.is_some() || state.popup.is_some() {
         root = root.push(menu_overlay(state));

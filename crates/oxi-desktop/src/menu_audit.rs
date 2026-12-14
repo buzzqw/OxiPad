@@ -5040,7 +5040,7 @@ fn preferences_controls_match_upstream() {
         "Rendering diagrammi Mermaid",
         "Visualizzatore PDF esterno",
         "Parser di progetto per LaTeX",
-        "Function List",
+        "Lista delle funzioni",
         "Scegli lingua",
         "Ripristina predefiniti",
     ];
@@ -7213,6 +7213,65 @@ fn pdf_zoom_reset_rerenders_at_100_percent() {
     assert!(
         preview.handles.first().is_some_and(|slot| slot.is_some()),
         "nessuna pagina renderizzata dopo lo zoom"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn pdf_fit_page_keeps_anchor_and_renders() {
+    isolate_network();
+    let env = Env::new("pdf-fit-page");
+    let (mut state, mut rt) = fresh(&env, 1704, Doc::Tex);
+    // PDF multipagina vero su disco.
+    let run = |text: &str| oxi_pdf::rich::RichRun {
+        text: text.to_string(),
+        ..Default::default()
+    };
+    let blocks: Vec<oxi_pdf::rich::RichBlock> = (0..300)
+        .map(|i| {
+            let text = format!(
+                "Riga {i} {}",
+                "testo di prova per impaginare su più pagine. ".repeat(3)
+            );
+            oxi_pdf::rich::RichBlock::Paragraph(vec![run(&text)])
+        })
+        .collect();
+    let bytes = oxi_pdf::rich::rich_pdf(&blocks, "A4", [42.0; 4], false);
+    let pages = oxi_pdf::PdfDocument::open(bytes.clone())
+        .unwrap()
+        .page_count();
+    assert!(pages >= 3, " attese almeno 3 pagine, ottenute {pages}");
+    fs::write(env.file("doc.pdf"), bytes).unwrap();
+    let tab = state.active().unwrap();
+    state.panels.right_open = true;
+    state.pdf_views.insert(tab, (0, 0.5));
+
+    // Primo render.
+    let task = update(&mut state, Msg::PdfRefresh);
+    drive(&mut state, task, &mut rt);
+    let preview = state.pdf_previews.get(&tab).expect("anteprima assente");
+    assert_eq!(preview.pages, pages);
+    assert!(preview.handles[0].is_some(), "pagina 1 non renderizzata");
+
+    // Ancora a pagina 2 (come dopo uno scroll in continua), poi Adatta.
+    let zoom0 = state.pdf_previews[&tab].zoom;
+    state.pdf_previews.get_mut(&tab).unwrap().page = 1;
+    state.pdf_views.insert(tab, (1, zoom0));
+    let task = update(&mut state, Msg::PdfFitPage);
+    drive(&mut state, task, &mut rt);
+    let preview = state
+        .pdf_previews
+        .get(&tab)
+        .expect("anteprima scomparsa dopo Adatta alla pagina");
+    let anchored = state.pdf_views.get(&tab).copied().unwrap().0;
+    assert!(
+        preview.zoom > 0.1 && preview.zoom < 4.0,
+        "zoom {}",
+        preview.zoom
+    );
+    assert!(
+        preview.handles[anchored].is_some(),
+        "pagina ancora {anchored} non renderizzata (anteprima vuota)"
     );
     let _ = fs::remove_dir_all(&env.root);
 }

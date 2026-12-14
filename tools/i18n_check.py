@@ -24,6 +24,13 @@ ITALIAN = re.compile(
     re.IGNORECASE,
 )
 LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+# Falsi positivi documentati: titoli tooltip già in francese/spagnolo
+# nella tabella multilingua, classe di caratteri, scorciatoia "Del".
+ALLOWLIST = {
+    "Nouveau depuis un modèle",
+    "Posición de la vista previa",
+    "il.,:;'|!ìí",
+}
 
 
 def unescape(text: str) -> str:
@@ -51,10 +58,18 @@ def main() -> int:
             stripped = line.strip()
             if stripped.startswith(("//", "#[", "assert")):
                 continue
+            # Frammenti di confronto e messaggi di panic non sono testo UI.
+            if "starts_with(" in line or "unreachable!" in line:
+                continue
             for match in LITERAL.finditer(line):
                 raw = match.group(1)
                 text = unescape(raw)
-                if text in known or not ITALIAN.search(text):
+                if text in known or text in ALLOWLIST or not ITALIAN.search(text):
+                    continue
+                if len(text) <= 3:
+                    continue
+                # Identificatori in maiuscolo (UTF-16-LE, costanti, chiavi).
+                if re.fullmatch(r"[A-Z0-9_\-]+", text):
                     continue
                 if re.search(r"\\[a-zA-Z]|^%|^\s|::|^https?:|^[a-z0-9_./-]+$", raw):
                     continue

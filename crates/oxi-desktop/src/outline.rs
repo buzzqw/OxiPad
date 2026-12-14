@@ -34,10 +34,60 @@ fn leaf(index: usize, symbol: &Symbol) -> Node {
     }
 }
 
+/// Etichetta italiana del tipo di simbolo (i preset upstream usano
+/// nomi inglesi: `function`, `class`, …). I tipi ignoti restano grezzi.
+#[must_use]
+pub fn kind_label(kind: &str) -> String {
+    let label = match kind {
+        "function" => "funzione",
+        "class" | "class/struct" => "classe",
+        "method" => "metodo",
+        "async def" => "def asincrona",
+        "async function" => "funzione asincrona",
+        "js function" => "funzione",
+        "variable" | "var" => "variabile",
+        "property" => "proprietà",
+        "interface" => "interfaccia",
+        "enum" => "enumerazione",
+        "struct" => "struttura",
+        "impl" => "implementazione",
+        "namespace" => "spazio nomi",
+        "module" => "modulo",
+        "package" => "pacchetto",
+        "object" => "oggetto",
+        "procedure" | "subroutine" => "procedura",
+        "const" => "costante",
+        "const/static" => "costanti",
+        "macro" => "macro",
+        "lambda" => "lambda",
+        "delegate" => "delegato",
+        "extension" => "estensione",
+        "protocol" => "protocollo",
+        "type" => "tipo",
+        "generic" => "generico",
+        "key" => "chiave",
+        "selector" => "selettore",
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => "titolo",
+        "part" | "part*" => "parte",
+        "chapter" | "chapter*" => "capitolo",
+        "section" | "section*" => "sezione",
+        "subsection" | "subsection*" => "sottosezione",
+        "subsubsection" | "subsubsection*" => "sottosottosezione",
+        "environment" => "ambiente",
+        "command" => "comando",
+        "table" => "tabella",
+        "view" => "vista",
+        "trigger" => "trigger",
+        "trait" => "trait",
+        other => other,
+    };
+    label.to_string()
+}
+
 fn header(text: &str, children: Vec<Node>) -> Node {
     Node {
         index: None,
-        text: format!("— {} —", text.to_uppercase()),
+        text: format!("— {} —", kind_label(text).to_uppercase()),
         level: 0,
         children,
     }
@@ -172,11 +222,11 @@ mod tests {
         ];
         assert_eq!(
             shown(&rows(&symbols, true, "", false)),
-            ["— FUNCTION —", "·b", "·a", "— CLASS —", "·C"]
+            ["— FUNZIONE —", "·b", "·a", "— CLASSE —", "·C"]
         );
         assert_eq!(
             shown(&rows(&symbols, true, "", true)),
-            ["— CLASS —", "·C", "— FUNCTION —", "·a", "·b"]
+            ["— CLASSE —", "·C", "— FUNZIONE —", "·a", "·b"]
         );
         assert_eq!(rows(&symbols, true, "a", false)[1].index, Some(2));
     }

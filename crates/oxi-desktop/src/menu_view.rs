@@ -206,15 +206,23 @@ pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
             (None, c.text)
         };
         let width = bar_item_width(&menu.title);
-        let item = container(text(menu.title.clone()).size(LABEL_SIZE).color(color))
-            .width(Length::Fixed(width))
-            .height(Length::Fixed(MENU_TOP))
-            .center_x(Length::Fixed(width))
-            .center_y(Length::Fixed(MENU_TOP))
-            .style(move |_| container::Style {
-                background: background.map(Background::Color),
-                ..Default::default()
-            });
+        let item = container(
+            text(menu.title.clone())
+                .size(LABEL_SIZE)
+                .font(iced::Font {
+                    weight: iced::font::Weight::Medium,
+                    ..Default::default()
+                })
+                .color(color),
+        )
+        .width(Length::Fixed(width))
+        .height(Length::Fixed(MENU_TOP))
+        .center_x(Length::Fixed(width))
+        .center_y(Length::Fixed(MENU_TOP))
+        .style(move |_| container::Style {
+            background: background.map(Background::Color),
+            ..Default::default()
+        });
         let area: Element<'_, Msg> = mouse_area(item)
             .on_press(Msg::ToggleTop(index))
             .on_enter(Msg::HoverTop(index))
@@ -582,6 +590,10 @@ fn menu_row<'a>(
             .center_x(Length::Fixed(GLYPH_COL)),
         text(label)
             .size(LABEL_SIZE)
+            .font(iced::Font {
+                weight: iced::font::Weight::Medium,
+                ..Default::default()
+            })
             .color(fg)
             .wrapping(iced::widget::text::Wrapping::None)
             .width(Length::Fill),

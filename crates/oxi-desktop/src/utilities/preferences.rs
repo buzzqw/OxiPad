@@ -247,7 +247,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
         (3, "Autocompletamento"),
         (4, "Anteprima"),
         (5, "Compilazione"),
-        (6, "Function List"),
+        (6, "Lista delle funzioni"),
         (8, "Lingua"),
         (7, "AI"),
     ];
@@ -760,7 +760,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
         6 => {
             body = body.push(settings_group(
                 c,
-                "Function List",
+                "Lista delle funzioni",
                 column![
                     FUNCTION_LIST_KINDS
                         .iter()
