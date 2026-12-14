@@ -1775,8 +1775,6 @@ Install pandoc with: `sudo pacman -S pandoc` / `sudo apt install pandoc` / `sudo
 
 ## 24. Search PQ
 
-<img width="1920" alt="Search PQ plugin" src="immagini/notepadpq10.png" />
-
 The **Search PQ** plugin (`Ctrl+Alt+F`, or **Plugins → Search PQ**) opens a dedicated dock panel for advanced search and replace in the current document. The panel does not open automatically during a normal search: it must be activated explicitly.
 
 ### Search Modes
