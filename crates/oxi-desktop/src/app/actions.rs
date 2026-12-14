@@ -208,7 +208,11 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             let is_latex = state
                 .active_editor()
                 .is_some_and(|e| e.highlight_mode() == HighlightMode::Latex);
-            if is_latex {
+            // OXIPAD_NO_CLIPBOARD_IMAGE (collaudo): niente lettura della
+            // vera clipboard di sistema, che renderebbe il test dipendente
+            // da ciò che l'utente ha copiato.
+            let no_image_probe = std::env::var_os("OXIPAD_NO_CLIPBOARD_IMAGE").is_some();
+            if is_latex && !no_image_probe {
                 return Task::perform(
                     async {
                         arboard::Clipboard::new()

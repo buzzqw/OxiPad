@@ -157,6 +157,7 @@ pub(crate) fn isolate_network() {
             std::env::set_var("OXIPAD_FTP_URL", "ftp://127.0.0.1:9/");
             // Stampa e browser non devono uscire dalla macchina nei test.
             std::env::set_var("OXIPAD_NO_PRINT", "1");
+            std::env::set_var("OXIPAD_NO_CLIPBOARD_IMAGE", "1");
             std::env::set_var("OXIPAD_NO_OPEN", "1");
             std::env::set_var("OXIPAD_NO_UPDATE_CHECK", "1");
         }

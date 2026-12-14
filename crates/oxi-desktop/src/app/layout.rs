@@ -23,19 +23,11 @@ pub(crate) fn vertical_splitter<'a>(
     tooltip_text: String,
     c: Chrome,
 ) -> Element<'a, Msg> {
-    // Scanalatura sottile stile Qt (area di presa 9 px): semitrasparente
-    // a riposo, così a fianco della scrollbar dell'editor non si legge
-    // come una seconda barra di scorrimento.
-    let groove =
-        container(Space::new().width(Length::Fixed(2.0)).height(Length::Fill)).style(move |_| {
-            container::Style {
-                background: Some(Background::Color(Color {
-                    a: 0.35,
-                    ..c.border
-                })),
-                ..Default::default()
-            }
-        });
+    // Nessuna scanalatura disegnata: il bordo del pannello è già il
+    // separatore visivo; un tratto in più a fianco della scrollbar
+    // dell'editor si leggeva come una seconda barra di scorrimento.
+    // L'area di presa resta 9 px, col cursore di resize al passaggio.
+    let groove = container(Space::new().width(Length::Fixed(2.0)).height(Length::Fill));
     let area: Element<'a, Msg> = mouse_area(
         row![
             Space::new().width(Length::Fixed(3.5)),
@@ -65,16 +57,7 @@ pub(crate) fn horizontal_splitter<'a>(
     tooltip_text: String,
     c: Chrome,
 ) -> Element<'a, Msg> {
-    let groove =
-        container(Space::new().width(Length::Fill).height(Length::Fixed(2.0))).style(move |_| {
-            container::Style {
-                background: Some(Background::Color(Color {
-                    a: 0.35,
-                    ..c.border
-                })),
-                ..Default::default()
-            }
-        });
+    let groove = container(Space::new().width(Length::Fill).height(Length::Fixed(2.0)));
     let area: Element<'a, Msg> = mouse_area(
         column![
             Space::new().height(Length::Fixed(3.5)),

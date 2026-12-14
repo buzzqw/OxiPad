@@ -1147,6 +1147,9 @@ enum Msg {
     TerminalClear,
     TerminalCtrl(char),
     PdfRendered(TabId, PdfRender),
+    /// Riposiziona lo scroll dell'anteprima sulla pagina ancora,
+    /// dopo che il nuovo layout (zoom/resize) è stato costruito.
+    PdfScrollAnchor(TabId, usize),
     /// Link delle pagine appena disegnate, arrivati dopo le pagine.
     PdfLinks(TabId, (u64, u64, u64), Vec<(usize, Vec<oxi_pdf::PdfLink>)>),
     PdfPage(i32),

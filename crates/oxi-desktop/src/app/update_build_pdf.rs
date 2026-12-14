@@ -31,6 +31,7 @@ pub(crate) fn update_build_pdf_handles(msg: &Msg) -> bool {
             | Msg::PdfPageSubmit
             | Msg::PdfRefresh
             | Msg::PdfRendered(..)
+            | Msg::PdfScrollAnchor(..)
             | Msg::PdfToggleContinuous
             | Msg::PdfToggleCrop
             | Msg::PdfToggleLinks
@@ -301,16 +302,32 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                     // dello scrollable punta altrove o negli spacer —
                     // riporta la vista alla pagina ancora, altrimenti
                     // l'anteprima resta vuota finché non si scorre.
-                    let scroll = pdf_page_scroll_task(state, tab, anchored);
-                    let task = match (links_task, scroll) {
-                        (Some(links), Some(scroll)) => Task::batch([links, scroll]),
-                        (Some(links), None) => links,
-                        (None, Some(scroll)) => scroll,
-                        (None, None) => Task::none(),
+                    // Differito: uno scroll_to immediato verrebbe
+                    // applicato sulla vecchia layout (offset clampato
+                    // alla vecchia altezza) e non recupererebbe.
+                    let anchor = Task::perform(
+                        async move { tokio::time::sleep(Duration::from_millis(60)).await },
+                        move |()| Msg::PdfScrollAnchor(tab, anchored),
+                    );
+                    let task = match links_task {
+                        Some(links) => Task::batch([links, anchor]),
+                        None => anchor,
                     };
                     return task;
                 }
                 Err(error) => state.status = format!("Anteprima PDF: {error}"),
+            }
+        }
+        Msg::PdfScrollAnchor(tab, page) => {
+            // Solo se l'ancora è ancora quella (l'utente non ha scrollato
+            // nel frattempo) e la pagina è quella renderizzata.
+            if state
+                .pdf_views
+                .get(&tab)
+                .is_some_and(|(anchor, _)| *anchor == page)
+                && let Some(task) = pdf_page_scroll_task(state, tab, page)
+            {
+                return task;
             }
         }
         Msg::PdfLinks(tab, stamp, links) => {
