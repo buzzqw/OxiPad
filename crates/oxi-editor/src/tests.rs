@@ -2099,7 +2099,9 @@ fn file_mappato_apre_senza_copia_e_si_modifica() {
     let path = dir.join("doc.tex");
     std::fs::write(&path, "alpha\nbeta àé\n\\end{document}\n").unwrap();
 
-    let mut e = Editor::open(&path).expect("apertura mappata");
+    let buffer = oxi_text::TextBuffer::from_path(&path).expect("apertura mappata");
+    let mut e = Editor::with_mapped_snapshot_min(buffer, 1);
+    assert!(e.snapshot_is_mapped());
     assert_eq!(e.text(), "alpha\nbeta àé\n\\end{document}\n");
     assert_eq!(e.line_count(), 4); // newline finale: ultima riga vuota
     assert_eq!(e.line_text(1), "beta àé");
@@ -2107,6 +2109,7 @@ fn file_mappato_apre_senza_copia_e_si_modifica() {
     // Prima modifica: materializzazione post-edit, poi percorso incrementale.
     e.set_selection(Selection::caret(at(0)));
     assert!(e.insert("PRE "));
+    assert!(!e.snapshot_is_mapped());
     assert!(e.text().starts_with("PRE alpha"));
     e.break_undo_group();
     assert!(e.insert("X"));
@@ -2119,4 +2122,35 @@ fn file_mappato_apre_senza_copia_e_si_modifica() {
     assert!(e.text().starts_with("PRE alpha"), "{}", e.text());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Sotto soglia (file normali) l'istantanea è una copia: un processo
+/// esterno che tronca o riscrive il file sul posto non tocca la vista
+/// (niente SIGBUS, niente `&str` con byte cambiati sotto).
+#[test]
+fn file_piccolo_non_usa_snapshot_mappato_e_resiste_al_troncamento() {
+    let dir = std::env::temp_dir().join(format!("oxi-trunc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("doc.tex");
+    let original = "àé riga\n".repeat(2_000); // > 1 pagina, multibyte
+    std::fs::write(&path, &original).unwrap();
+
+    let e = Editor::open(&path).expect("apertura");
+    assert!(!e.snapshot_is_mapped());
+    // Troncamento + riscrittura sul posto (come `>` o `write_text`).
+    std::fs::write(&path, "x").unwrap();
+    assert_eq!(e.text(), original);
+    assert_eq!(e.line_text(1999), "àé riga");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Stima in byte della riga più lunga (sopra soglia): conta anche
+/// l'ultima riga, senza inizio successivo in `line_starts`.
+#[test]
+fn larghezza_massima_conta_ultima_riga_sopra_soglia() {
+    let text = format!("ab\n{}", "x".repeat(500));
+    let buffer = oxi_text::TextBuffer::from_bytes(text.as_bytes()).unwrap();
+    let e = Editor::with_mapped_snapshot_min(buffer, 1);
+    assert!(e.max_columns() >= 500, "{}", e.max_columns());
 }

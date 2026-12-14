@@ -74,8 +74,15 @@ outline scan). Fixes applied, each found by sampling the running
 process (`smaps`) and stack traces (`gdb` as parent):
 
 - **Mapped snapshot**: `Editor` now borrows the mmap (`TextSnapshot`)
-  until the first edit; line-start scan uses `memchr` with
-  `MADV_SEQUENTIAL` + `MADV_DONTNEED` (verified via `strace`).
+  until the first edit, **only for files ≥ 64 MB**
+  (`MAPPED_SNAPSHOT_MIN_BYTES`). Below the threshold the snapshot stays
+  an owned copy: an external in-place truncation/rewrite of an open
+  file must not SIGBUS the renderer or change bytes under a `&str`
+  (test `file_piccolo_non_usa_snapshot_mappato_e_resiste_al_troncamento`).
+  Above it the risk is the accepted mmap-viewer limit documented in
+  `oxi-editor-view`. Line-start scan uses `memchr` with
+  `MADV_SEQUENTIAL` + `MADV_DONTNEED` (verified via `strace`), then
+  the advice returns to `MADV_NORMAL` for the editor's random access.
 - **Lazy wrap cache**: `mark_wrap_all` no longer allocates one `Vec`
   per line (that alone was ~3.2 GB at 134M lines).
 - **No per-frame copies**: `document_text` returns `Cow<str>`;

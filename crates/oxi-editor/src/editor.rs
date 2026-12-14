@@ -604,6 +604,16 @@ enum WrapDirty {
     All,
 }
 
+/// Dimensione minima (byte) per usare la mappa come istantanea.
+///
+/// Sotto soglia l'istantanea resta una copia posseduta, come prima dello
+/// snapshot mappato: se un altro processo tronca o riscrive sul posto il
+/// file aperto, la vista non legge pagine sparite (SIGBUS) né byte
+/// cambiati sotto un `&str` (UTF-8 non più garantito). Sopra soglia il
+/// rischio è il limite noto di ogni viewer mmap (`oxi-editor-view`),
+/// accettato per non copiare GB all'apertura.
+pub const MAPPED_SNAPSHOT_MIN_BYTES: usize = 64 * 1024 * 1024;
+
 /// Istantanea del testo dell'editor.
 ///
 /// Finché il buffer è un singolo pezzo su file mappato e non è stato
@@ -747,6 +757,8 @@ pub struct Editor {
     folded: Vec<(usize, usize)>,
     /// Cache delle regioni piegabili, svuotata a ogni modifica del testo.
     fold_cache: RefCell<Option<Vec<(usize, usize)>>>,
+    /// Soglia dello snapshot mappato ([`MAPPED_SNAPSHOT_MIN_BYTES`]).
+    mapped_snapshot_min: usize,
     #[cfg(feature = "highlight")]
     highlighter: RefCell<Highlighter>,
 }
@@ -767,6 +779,12 @@ impl fmt::Debug for Editor {
 impl Editor {
     /// Editor su un buffer già costruito, cursore all'inizio.
     pub fn new(buffer: TextBuffer) -> Self {
+        Self::with_mapped_snapshot_min(buffer, MAPPED_SNAPSHOT_MIN_BYTES)
+    }
+
+    /// Come [`Self::new`] con soglia dello snapshot mappato esplicita
+    /// (i test la abbassano per esercitare il percorso mappato).
+    pub(crate) fn with_mapped_snapshot_min(buffer: TextBuffer, mapped_snapshot_min: usize) -> Self {
         let mut editor = Self {
             buffer,
             text: TextSnapshot::Owned(String::new()),
@@ -825,6 +843,7 @@ impl Editor {
             paragraph_focus: false,
             folded: Vec::new(),
             fold_cache: RefCell::new(None),
+            mapped_snapshot_min,
             #[cfg(feature = "highlight")]
             highlighter: RefCell::new(Highlighter::new(HighlightMode::Plain)),
         };
@@ -863,6 +882,12 @@ impl Editor {
     /// Testo corrente (istantanea coerente con il buffer).
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Vero se l'istantanea è ancora la mappa del file (nessuna copia).
+    #[cfg(test)]
+    pub(crate) fn snapshot_is_mapped(&self) -> bool {
+        self.text.is_mapped()
     }
 
     /// Posizione del cursore (`selection().head`).
@@ -4400,7 +4425,11 @@ impl Editor {
 
     fn refresh(&mut self) {
         self.refresh_highlighter(None);
-        if let Some(map) = self.buffer.mapped_arc() {
+        let mapped = self
+            .buffer
+            .mapped_arc()
+            .filter(|map| map.len() >= self.mapped_snapshot_min);
+        if let Some(map) = mapped {
             // File mappato non modificato: istantanea senza copia, e gli
             // inizi riga vengono dall'indice (già costruito in scansione
             // del buffer) invece di una seconda lettura completa.
@@ -4427,13 +4456,18 @@ impl Editor {
         }
         self.mark_wrap_all();
         let mut max_columns = 1;
-        if self.text.len() > 64 * 1024 * 1024 {
-            // Oltre i 64 MB: niente scansione carattere per carattere
+        if self.text.len() >= self.mapped_snapshot_min.max(1) {
+            // Oltre la soglia dello snapshot mappato (64 MB): niente scansione carattere per carattere
             // di tutto il file (e niente copie di righe enormi per
             // misurarla). Lunghezza in byte da `line_starts`: per il
             // multibyte sovrastima la larghezza, innocuo per lo scroll.
             for pair in self.line_starts.windows(2) {
                 max_columns = max_columns.max(pair[1] - pair[0]);
+            }
+            // L'ultima riga non ha un inizio successivo: senza questo un
+            // file di una sola riga enorme avrebbe `max_columns` = 1.
+            if let Some(&last) = self.line_starts.last() {
+                max_columns = max_columns.max(self.text.len() - last);
             }
         } else {
             for line in 0..self.line_starts.len() {

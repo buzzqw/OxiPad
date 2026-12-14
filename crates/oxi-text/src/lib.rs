@@ -299,6 +299,10 @@ impl TextBuffer {
         if std::str::from_utf8(map.as_ref()).is_err() {
             return Err(BufferError::InvalidUtf8);
         }
+        // Dopo la validazione l'accesso è casuale (salti di riga, scroll):
+        // il readahead aggressivo di Sequential non serve più.
+        #[cfg(unix)]
+        let _ = map.advise(memmap2::Advice::Normal);
         let len = map.len() as u64;
         Ok(Self {
             original: Original::Mapped(std::sync::Arc::new(map)),
@@ -617,6 +621,8 @@ impl TextBuffer {
                             );
                         }
                     }
+                    // Torna all'accesso casuale dell'editor.
+                    let _ = map.advise(memmap2::Advice::Normal);
                 }
                 position += piece.len;
             }
