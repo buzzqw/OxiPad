@@ -16,3 +16,10 @@ Lucide (https://lucide.dev), licenza ISC.
 Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part
 of Feather (MIT). All other copyright (c) for Lucide are held by Lucide
 Contributors 2022.
+
+---------------------------------------------------------------------------
+Dipendenze con licenza diversa da Apache-2.0/MIT
+---------------------------------------------------------------------------
+smartstring (https://github.com/bodil/smartstring), licenza MPL-2.0,
+dipendenza obbligatoria dell'interprete Rhai usato dagli script delle
+macro. Usata senza modifiche; il sorgente è su https://crates.io/crates/smartstring.

@@ -184,6 +184,10 @@ strings:
   action.pin_recent_file: Pin
   action.play_macro: 运行宏
   action.play_macro_n: Run Macro N Times...
+  action.play_macro_to_end: "运行宏直到文件末尾"
+  action.run_macro_script: "运行 Rhai 脚本..."
+  action.saved_macros: "已保存的宏"
+  action.no_saved_macros: "没有已保存的宏"
   action.plugin_manager: Plugin Manager...
   action.plugin_preferences: Plugin Preferences...
   action.preferences: Preferences...
@@ -1739,6 +1743,9 @@ strings:
   oxipad.tooltip.tools_compare_files: 逐行比较两个文件
   oxipad.tooltip.tools_lorem_ipsum: 生成占位段落
   oxipad.tooltip.tools_macro_load: 加载已保存的宏
+  oxipad.tooltip.tools_macro_play_to_end: "在光标前进时重复运行宏，直到文件末尾"
+  oxipad.tooltip.tools_macro_script: "在文档上运行 Rhai 脚本（文本、行、菜单命令、搜索）"
+  oxipad.tooltip.tools_macro_run: "运行保存在 macros/ 文件夹中的宏或脚本"
   oxipad.tooltip.tools_macro_play: 播放已录制的宏
   oxipad.tooltip.tools_macro_play_n: 播放宏 N 次
   oxipad.tooltip.tools_macro_record: 开始录制宏动作

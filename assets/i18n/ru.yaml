@@ -184,6 +184,10 @@ strings:
   action.pin_recent_file: Pin
   action.play_macro: Выполнить макрос
   action.play_macro_n: Run Macro N Times...
+  action.play_macro_to_end: "Выполнить макрос до конца файла"
+  action.run_macro_script: "Выполнить скрипт Rhai..."
+  action.saved_macros: "Сохранённые макросы"
+  action.no_saved_macros: "Нет сохранённых макросов"
   action.plugin_manager: Plugin Manager...
   action.plugin_preferences: Plugin Preferences...
   action.preferences: Preferences...
@@ -1739,6 +1743,9 @@ strings:
   oxipad.tooltip.tools_compare_files: Сравнить два файла построчно
   oxipad.tooltip.tools_lorem_ipsum: Сгенерировать абзацы-заглушки
   oxipad.tooltip.tools_macro_load: Загрузить сохранённый макрос
+  oxipad.tooltip.tools_macro_play_to_end: "Повторяет макрос, пока курсор движется вперёд, до конца файла"
+  oxipad.tooltip.tools_macro_script: "Выполняет скрипт Rhai над документом (текст, строки, команды меню, поиск)"
+  oxipad.tooltip.tools_macro_run: "Выполняет макрос или скрипт из папки macros/"
   oxipad.tooltip.tools_macro_play: Воспроизвести записанный макрос
   oxipad.tooltip.tools_macro_play_n: Воспроизвести макрос N раз
   oxipad.tooltip.tools_macro_record: Начать запись действий в макрос

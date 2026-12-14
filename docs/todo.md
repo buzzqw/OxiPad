@@ -10,7 +10,11 @@ Decisions taken with the maintainer on 2026-12-14:
 
 - **Macros**: record high-level actions (menu commands, Find/Replace with
   their parameters) instead of raw keys, plus scripting with **Rhai**
-  (pure Rust, sandboxed).
+  (pure Rust, sandboxed). **Done** (point 3). Rhai pulls in `smartstring`,
+  the first MPL-2.0 dependency: accepted as an unmodified binary
+  dependency (file-level copyleft, source on crates.io), noted in NOTICE.
+  Still open: one undo group for a whole macro, cancelling a running
+  script (the UI waits; 10 s / 50 M operations limit).
 - **ru/zh/hi**: complete the UI tables (machine-translated, flagged for
   native review) instead of falling back to English.
 - **Plugin catalog**: a dedicated GitHub repository (`buzzqw/oxipad-plugins`)
@@ -18,7 +22,7 @@ Decisions taken with the maintainer on 2026-12-14:
   `.wasm` plugins from it.
 
 Order: (1) i18n gaps + stronger literal test + ru/zh/hi; (2) typing
-latency on N97 with real GPU + partial redraw; (3) action macros + Rhai;
+latency on N97 with real GPU + partial redraw; (3) ✅ action macros + Rhai;
 (4) shortcut profiles + slimmer LaTeX menu; (5) undo/redo fuzz property;
 (6) piece-based snapshot + single block line index; (7) RAM audit + lazy
 subsystems; (8) periodic backup + crash recovery; (9) user grammars +

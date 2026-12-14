@@ -710,15 +710,74 @@ Output appears in the bottom panel in real time. Errors are clickable; a click b
 
 ### Macros
 
-Record and replay keystroke sequences:
+Macros record **actions**, not raw keystrokes (Tools menu):
 
 | Action | Function |
 |---|---|
-| Start/Stop recording | Records every key pressed in the editor |
-| Play | Executes the macro once |
-| Play N times | Executes the macro N consecutive times |
-| Save to file | Saves the macro as a `.json` file |
-| Load from file | Loads a saved macro |
+| Record Macro / Stop Recording | Records menu commands (from menu, toolbar, palette or shortcut), Find/Replace with all their options, and the keys typed in the editor |
+| Run Macro | Runs the macro once |
+| Run Macro N Times… | Runs the macro N times (1–100) |
+| Save Macro… / Load Macro… | `.json` file in the `macros/` folder of the configuration |
+| Run Macro to End of File | Repeats the macro while the caret moves forward, until it reaches the end of the file; a search that finds nothing ends the run normally |
+| Run Rhai Script… | Runs a `.rhai` script (see below) |
+| Saved Macros › … | Every `.json` macro and `.rhai` script in `macros/`. They are real menu items: they appear in the command palette and can be given a shortcut in the shortcut editor |
+
+A macro file is readable and editable by hand:
+
+```json
+{"name": "close-todos", "actions": [
+  {"command": "Modifica › Seleziona tutto"},
+  {"find": {"op": "replace_all", "query": "TODO", "replace": "DONE"}},
+  {"key": "end", "ctrl": true},
+  {"key": "text:fine"}
+]}
+```
+
+- `command` is the **Italian** menu path (the same key used for custom
+  shortcuts), so a macro works whatever the interface language.
+- `find.op` is `next`, `previous`, `replace` or `replace_all`; the options
+  `regex`, `case`, `whole`, `in_selection` default to false and `wrap` to
+  true.
+- `key` uses the names `text:<chars>`, `enter`, `tab`, `backspace`,
+  `delete`, `left`, `right`, `up`, `down`, `home`, `end`, `pageup`,
+  `pagedown`, `insert`, `escape`, with `shift`/`ctrl` flags.
+- Macros saved by older versions (keys only) load unchanged.
+
+Replay stops at the first step that fails (unknown command, command not
+available, text not found) and the status bar names the step. Copy/Cut
+inside a macro feed a later Paste of the same macro; otherwise Paste uses
+the system clipboard. Undo works step by step: there is no single undo
+group for a whole macro yet.
+
+**Rhai scripts.** [Rhai](https://rhai.rs) is a small scripting language
+embedded in OxiPad; scripts cannot touch files or the network. Functions
+(lines count from 1):
+
+| Function | Effect |
+|---|---|
+| `text()`, `selected_text()` | Whole document / selection |
+| `insert(s)` | Replaces the selection with `s` (one undo step) |
+| `set_text(s)` | Replaces the whole document |
+| `line_count()`, `line(n)`, `current_line()`, `goto_line(n)` | Lines |
+| `select_all()`, `eof()`, `path()` | Selection, end of file, file path |
+| `command("Modifica › Duplica riga")` | Runs a menu command (Italian path) |
+| `key("ctrl+shift+end")` | Sends a key to the editor |
+| `find(q)`, `find_regex(q)` | Selects the next match; returns `true`/`false` |
+| `replace_all(q, r)`, `replace_all_regex(q, r)` | Replaces everywhere; returns the count |
+| `status(s)`, `print(s)` | Message in the status bar |
+
+```rhai
+// Number every line: "1. ", "2. ", ...
+for i in 1..=line_count() {
+    goto_line(i);
+    insert(`${i}. `);
+}
+status(`${line_count()} lines numbered`);
+```
+
+While a script runs the interface waits for it. A script is stopped
+after 10 seconds or 50 million operations (an endless loop stops in
+about 3 seconds on an Intel N97).
 
 ### Other Tools
 

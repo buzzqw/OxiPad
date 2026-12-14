@@ -5,7 +5,14 @@
 use crate::*;
 
 pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {
+    // Macro: si registra l'azione scelta dall'utente, non quelle che
+    // essa a sua volta lancia.
+    if state.macro_depth == 0 {
+        crate::macros::record_action(state, &action);
+    }
+    state.macro_depth += 1;
     let task = run_action_inner(state, action);
+    state.macro_depth -= 1;
     // I gestori scrivono ancora i mirror legacy: riallinea il layout
     // anche quando si entra dalle azioni (test inclusi), non solo da
     // `update`.
@@ -907,14 +914,29 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         Action::ToolsMacroRecord => {
             state.macro_recording = true;
             state.macro_steps.clear();
+            state.macro_unrecorded = 0;
             state.status = "Registrazione macro avviata".to_string();
         }
         Action::ToolsMacroStop => {
             state.macro_recording = false;
             let count = state.macro_steps.len();
-            state.status = format!("Registrazione fermata: {count} passi");
+            state.status = match state.macro_unrecorded {
+                0 => format!("Registrazione fermata: {count} passi"),
+                skipped => format!(
+                    "Registrazione fermata: {count} passi ({skipped} comandi senza voce di menu non registrati)"
+                ),
+            };
         }
-        Action::ToolsMacroPlay => replay_macro(state, 1),
+        Action::ToolsMacroPlay => {
+            let steps = state.macro_steps.clone();
+            return crate::macros::replay(state, &steps, crate::macros::Repeat::Times(1));
+        }
+        Action::ToolsMacroPlayToEnd => {
+            let steps = state.macro_steps.clone();
+            return crate::macros::replay(state, &steps, crate::macros::Repeat::ToEnd);
+        }
+        Action::ToolsMacroScript => return pick_macro_script(),
+        Action::ToolsMacroRun(path) => return crate::macros::run_saved(state, &path),
         Action::ToolsMacroPlayN => {
             state.prompt = Some(Prompt {
                 title: "Esegui macro N volte".to_string(),

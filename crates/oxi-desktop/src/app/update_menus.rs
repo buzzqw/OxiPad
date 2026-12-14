@@ -367,7 +367,12 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                         .parse::<usize>()
                         .unwrap_or(1)
                         .clamp(1, 100);
-                    replay_macro(state, times);
+                    let steps = state.macro_steps.clone();
+                    return crate::macros::replay(
+                        state,
+                        &steps,
+                        crate::macros::Repeat::Times(times),
+                    );
                 }
                 PromptKind::MacroSave => {
                     let name = if prompt.value.trim().is_empty() {

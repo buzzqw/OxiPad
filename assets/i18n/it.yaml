@@ -184,6 +184,10 @@ strings:
   action.pin_recent_file: Fissa
   action.play_macro: Esegui macro
   action.play_macro_n: Esegui macro N volte...
+  action.play_macro_to_end: "Esegui macro fino a fine file"
+  action.run_macro_script: "Esegui script Rhai..."
+  action.saved_macros: "Macro salvate"
+  action.no_saved_macros: "Nessuna macro salvata"
   action.plugin_manager: Gestione plugin...
   action.plugin_preferences: Preferenze plugin...
   action.preferences: Preferenze...
@@ -1732,6 +1736,9 @@ strings:
   oxipad.tooltip.tools_compare_files: Confronta due file riga per riga
   oxipad.tooltip.tools_lorem_ipsum: Genera paragrafi di testo segnaposto
   oxipad.tooltip.tools_macro_load: Carica una macro salvata
+  oxipad.tooltip.tools_macro_play_to_end: "Ripete la macro finché il cursore avanza, fino a fine file"
+  oxipad.tooltip.tools_macro_script: "Esegue uno script Rhai sul documento (testo, righe, comandi di menu, ricerca)"
+  oxipad.tooltip.tools_macro_run: "Esegue la macro o lo script salvato nella cartella macros/"
   oxipad.tooltip.tools_macro_play: Riproduce la macro registrata
   oxipad.tooltip.tools_macro_play_n: Riproduce la macro N volte
   oxipad.tooltip.tools_macro_record: Inizia a registrare le azioni in macro

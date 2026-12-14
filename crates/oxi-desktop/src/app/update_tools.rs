@@ -52,6 +52,7 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::LtOpen
             | Msg::LtSave
             | Msg::MacroPicked(..)
+            | Msg::MacroScriptPicked(..)
             | Msg::OpenPicked(..)
             | Msg::PluginPanelButton(..)
             | Msg::PluginPanelCheck(..)
@@ -131,6 +132,15 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                 Ok(source) => compare_view::open(state, Some(source)),
                 Err(error) => {
                     state.status = error;
+                    Task::none()
+                }
+            };
+        }
+        Msg::MacroScriptPicked(path) => {
+            return match path {
+                Some(path) => crate::macro_script::run_file(state, &path),
+                None => {
+                    state.status = "Script annullato".to_string();
                     Task::none()
                 }
             };

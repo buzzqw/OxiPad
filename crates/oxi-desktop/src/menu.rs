@@ -312,6 +312,12 @@ pub enum Action {
     ToolsMacroPlayN,
     ToolsMacroSave,
     ToolsMacroLoad,
+    /// Riesegue la macro finché il cursore avanza e non è a fine file.
+    ToolsMacroPlayToEnd,
+    /// Esegue uno script Rhai scelto dal disco.
+    ToolsMacroScript,
+    /// Macro (`.json`) o script (`.rhai`) salvato in `macros/`.
+    ToolsMacroRun(PathBuf),
     ToolsSessionManager,
     ToolsCompareFiles,
     ToolsColorPicker,
@@ -557,6 +563,9 @@ impl Action {
             Self::ToolsMacroPlayN => Some("oxipad.tooltip.tools_macro_play_n"),
             Self::ToolsMacroSave => Some("oxipad.tooltip.tools_macro_save"),
             Self::ToolsMacroLoad => Some("oxipad.tooltip.tools_macro_load"),
+            Self::ToolsMacroPlayToEnd => Some("oxipad.tooltip.tools_macro_play_to_end"),
+            Self::ToolsMacroScript => Some("oxipad.tooltip.tools_macro_script"),
+            Self::ToolsMacroRun(..) => Some("oxipad.tooltip.tools_macro_run"),
             Self::ToolsSessionManager => Some("oxipad.tooltip.tools_session_manager"),
             Self::ToolsCompareFiles => Some("oxipad.tooltip.tools_compare_files"),
             Self::ToolsColorPicker => Some("oxipad.tooltip.tools_color_picker"),
@@ -1084,6 +1093,8 @@ pub struct Context {
     pub build_on_file_change: bool,
     pub unified_errors: bool,
     pub recent: Vec<PathBuf>,
+    /// Macro e script salvati, per «Strumenti › Macro salvate».
+    pub macros: Vec<PathBuf>,
     /// Scorciatoie personalizzate (`percorso › voce` → chord).
     pub shortcut_overrides: BTreeMap<String, String>,
     /// `(id, titolo, attivo, modificato)`.
@@ -2624,6 +2635,24 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
     b.build()
 }
 
+/// Macro e script salvati: voci vere, quindi anche in palette e
+/// assegnabili a una scorciatoia (il percorso è la chiave).
+fn saved_macros(ctx: &Context) -> Vec<Entry> {
+    let mut b = Builder::new();
+    if ctx.macros.is_empty() {
+        b.note("Nessuna macro salvata");
+    }
+    for path in &ctx.macros {
+        b.when(
+            ctx.has_doc,
+            &crate::macros::library_label(path),
+            Action::ToolsMacroRun(path.clone()),
+            "",
+        );
+    }
+    b.build()
+}
+
 /// Menu Strumenti: utilità dell'upstream (`_build_menu_tools`).
 fn tools_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
@@ -2716,7 +2745,22 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
                 },
             ],
         )
-        // Extra di OxiPad.
+        // Extra di OxiPad (dopo le voci dell'upstream, come vuole il
+        // confronto con la barra di riferimento).
+        .sep()
+        .when(
+            doc,
+            "Esegui macro fino a fine file",
+            Action::ToolsMacroPlayToEnd,
+            "",
+        )
+        .when(
+            writable,
+            "Esegui script Rhai...",
+            Action::ToolsMacroScript,
+            "",
+        )
+        .sub("Macro salvate", saved_macros(ctx))
         .sep()
         .item("Apri impostazioni (file)…", Action::OpenSettingsFile, "");
     b.build()
@@ -3968,6 +4012,7 @@ mod tests {
             build_on_file_change: false,
             unified_errors: true,
             recent: vec![PathBuf::from("/tmp/a.tex")],
+            macros: Vec::new(),
             shortcut_overrides: BTreeMap::new(),
             tabs: Vec::new(),
             plugins: vec![PluginMenu {

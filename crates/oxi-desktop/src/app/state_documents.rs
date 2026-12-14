@@ -592,6 +592,7 @@ impl State {
             build_on_file_change: self.settings.trigger_on_file_change(),
             unified_errors: self.settings.unified_errors(),
             recent,
+            macros: self.macro_library.clone(),
             shortcut_overrides: self.settings.shortcut_overrides(),
             tabs,
             plugins,
@@ -605,7 +606,7 @@ impl State {
     /// cresce a ogni messaggio non-flood, e i flood (mouse, tick) non
     /// cambiano il contesto. Senza questa cache il contesto — con le letture
     /// dei profili di progetto — veniva ricostruito più volte a ogni frame.
-    fn menu_context_cached(&self) -> menu::Context {
+    pub(crate) fn menu_context_cached(&self) -> menu::Context {
         let generation = self.menus_generation;
         if let Some((cached_generation, context)) = self.context_cache.borrow().as_ref()
             && *cached_generation == generation

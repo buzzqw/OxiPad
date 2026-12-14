@@ -17,6 +17,7 @@ use futures::StreamExt;
 use iced_runtime::Action as RtAction;
 
 use super::*;
+use crate::macros::MacroStep;
 use crate::textops::{Case, LineOp};
 
 thread_local! {
@@ -45,7 +46,7 @@ const IMPORTED_BIB: &str = "@misc{importato,\n  author = {Autore Importato},\n  
 const LINES: &str = "zeta\n    alfa  \n\tbeta\nzeta\n\n  \nfine";
 
 pub(crate) struct Env {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
 }
 
 impl Env {
@@ -524,19 +525,39 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
         Action::ToolsMacroPlay | Action::ToolsMacroPlayN => {
             set_text(state, "");
             select(state, 0, 0);
-            state.macro_steps = vec![MacroStep {
-                key: "text:x".to_string(),
-                shift: false,
-                ctrl: false,
-            }];
+            state.macro_steps = vec![MacroStep::text("x")];
+        }
+        Action::ToolsMacroPlayToEnd => {
+            set_text(state, "a a a\n");
+            select(state, 0, 0);
+            state.macro_steps = vec![
+                MacroStep::Find {
+                    find: crate::macros::FindStep {
+                        op: crate::macros::FindOp::Next,
+                        query: "a".to_string(),
+                        replace: String::new(),
+                        regex: false,
+                        case: true,
+                        whole: false,
+                        wrap: false,
+                        in_selection: false,
+                    },
+                },
+                MacroStep::text("b"),
+            ];
+        }
+        Action::ToolsMacroScript => {
+            set_text(state, "");
+            select(state, 0, 0);
+            let dir = macros_dir();
+            let _ = fs::create_dir_all(&dir);
+            let path = dir.join("audit-script.rhai");
+            let _ = fs::write(&path, "insert(\"ciao\"); status(\"fatto\");");
+            OPEN_REPLY.with(|r| *r.borrow_mut() = vec![path]);
         }
         Action::ToolsMacroStop => state.macro_recording = true,
         Action::ToolsMacroSave => {
-            state.macro_steps = vec![MacroStep {
-                key: "text:x".to_string(),
-                shift: false,
-                ctrl: false,
-            }];
+            state.macro_steps = vec![MacroStep::text("x")];
         }
         Action::ToolsMacroLoad => {
             let dir = macros_dir();
@@ -1660,9 +1681,35 @@ fn check(
                 path.display()
             );
         }
+        // Voce dinamica: la cartella `macros/` dei test è condivisa coi test
+        // paralleli, che vi scrivono e cancellano; il comportamento vero è
+        // in `macros::tests::saved_macros_are_menu_items`.
+        Action::ToolsMacroRun(_) => {
+            ensure!(
+                state.status.starts_with("Macro") || state.status.starts_with("Script"),
+                "macro salvata senza esito: {}",
+                state.status
+            );
+        }
+        Action::ToolsMacroPlayToEnd => {
+            ensure!(
+                text(state) == "b b b\n",
+                "fino a fine file: {:?} ({})",
+                text(state),
+                state.status
+            );
+        }
+        Action::ToolsMacroScript => {
+            ensure!(
+                text(state) == "ciao" && state.status == "fatto",
+                "script non eseguito: {:?} / {}",
+                text(state),
+                state.status
+            );
+        }
         Action::ToolsMacroLoad => {
             ensure!(
-                state.macro_steps.len() == 1 && state.macro_steps[0].key == "text:y",
+                state.macro_steps == [MacroStep::text("y")],
                 "macro non caricata: {:?}",
                 state.macro_steps
             );
@@ -4068,6 +4115,9 @@ fn every_action_variant_is_in_a_menu_or_allowlisted() {
         "ToolsMacroPlayN",
         "ToolsMacroSave",
         "ToolsMacroLoad",
+        "ToolsMacroPlayToEnd",
+        "ToolsMacroScript",
+        "ToolsMacroRun",
         "ToolsSessionManager",
         "ToolsCompareFiles",
         "ToolsColorPicker",
@@ -4092,6 +4142,9 @@ fn every_action_variant_is_in_a_menu_or_allowlisted() {
     const NOT_IN_MENU: &[&str] = &[
         // Solo nel menu contestuale della scheda (come upstream).
         "OpenContainingFolder",
+        // «Strumenti › Macro salvate › …»: c'è solo con macro salvate
+        // (collaudata in `macros::tests`).
+        "ToolsMacroRun",
     ];
     let mut present = std::collections::HashSet::new();
     for doc in [Doc::Tex, Doc::Md, Doc::Rs] {
@@ -7405,6 +7458,48 @@ fn active_profile_memo_follows_store_and_menu_open() {
     // L'apertura di un menu risolve da capo.
     let _ = update(&mut state, Msg::ToggleTop(0));
     assert!(state.profile_name_memo.borrow().is_none());
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn active_profile_memo_survives_edits_beyond_the_head() {
+    isolate_network();
+    let env = Env::new("menu-profile-head");
+    let (mut state, _rt) = fresh(&env, 1704, Doc::Tex);
+    let body = format!("\\documentclass{{article}}\n{}", "x\n".repeat(200_000));
+    set_text(&mut state, &body);
+    let _ = active_profile_name(&state);
+    let backdate = |state: &State| {
+        let mut memo = state.profile_name_memo.borrow_mut();
+        let memo = memo.as_mut().expect("memo");
+        memo.at = Instant::now() - Duration::from_secs(5);
+        memo.at
+    };
+    // Oltre il TTL breve, testo cambiato solo in fondo: memo ancora buono.
+    let at = backdate(&state);
+    let end = body.len();
+    select(&mut state, end, end);
+    let _ = update(
+        &mut state,
+        Msg::Editor(EditorMsg::Key(oxi_editor::KeyInput::text("y"))),
+    );
+    let _ = active_profile_name(&state);
+    assert_eq!(
+        state.profile_name_memo.borrow().as_ref().map(|m| m.at),
+        Some(at)
+    );
+    // Modifica nella testa: si risolve di nuovo.
+    let at = backdate(&state);
+    select(&mut state, 0, 0);
+    let _ = update(
+        &mut state,
+        Msg::Editor(EditorMsg::Key(oxi_editor::KeyInput::text("%"))),
+    );
+    let _ = active_profile_name(&state);
+    assert_ne!(
+        state.profile_name_memo.borrow().as_ref().map(|m| m.at),
+        Some(at)
+    );
     let _ = fs::remove_dir_all(&env.root);
 }
 

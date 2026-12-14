@@ -44,7 +44,7 @@ nine-language interface (it/en/de/es/fr/pl/ru/zh/hi).
 - `cargo test --release --workspace`: all green.
 - `cargo clippy --workspace --all-targets -- -D warnings`: green.
 - `cargo fmt --all -- --check`: green.
-- `python3 tools/ledger_check.py --strict`: 67 entries, 0 errors.
+- `python3 tools/ledger_check.py --strict`: 68 entries, 0 errors.
 - Full menu collaudo (`every_menu_item_works`): green — every menu leaf is
   executed with real effects (latexmk, synctex, texlab, git, rustfmt where
   present).
@@ -71,12 +71,28 @@ Tectonic is still unverified (Tectonic is not installed).
     - the menu context re-resolving the LaTeX build profile (project root
       on disk, regexes over the first 256 KB, ~8 ms) on every key release
       and every debounce message: key releases no longer invalidate it,
-      and the profile name is memoised for 2 s (cleared when a menu opens
-      or the profile store changes; builds always resolve afresh);
+      and the profile name is memoised (2 s, or 30 s while the first
+      256 KB are unchanged; cleared when a menu opens or the profile store
+      changes; builds always resolve afresh). With the 2 s limit alone a
+      key every 2 s paid the full resolution again: view p99 11.6 ms,
+      now 0.7–1.0 ms;
     - the LaTeX structure in the preview panel built every row (thousands
       on 1 MB): only the visible window is built now.
   - Partial redraw was not needed: iced 0.14 has no damage regions, and
     the editor draw is 0.4–1 ms; the rest of a frame is vsync wait.
+
+## Macros
+
+- Recorded as actions, not keys: menu commands by their untranslated
+  path, Find/Replace with every option, editor keys. Readable JSON in
+  `macros/`; old key-only files still load. Run once, N times, or to the
+  end of the file; saved macros and `.rhai` scripts are menu items
+  (palette, custom shortcuts). Rhai scripts run on their own thread and
+  ask the UI thread for each operation (no `unsafe`); stopped after 10 s
+  or 50 M operations. Manual: `docs/manuali/MANUAL_EN.md` › Macros.
+- Tests: `macros::tests` (recording without duplicates, formats, replay,
+  errors, to end of file, saved macros, Rhai, translations, the manual
+  example) and the menu collaudo.
 
 ## Known limitations
 

@@ -184,6 +184,10 @@ strings:
   action.pin_recent_file: Przypnij
   action.play_macro: Odtwórz makro
   action.play_macro_n: Uruchom makro N razy...
+  action.play_macro_to_end: "Uruchom makro do końca pliku"
+  action.run_macro_script: "Uruchom skrypt Rhai..."
+  action.saved_macros: "Zapisane makra"
+  action.no_saved_macros: "Brak zapisanych makr"
   action.plugin_manager: Menedżer wtyczek...
   action.plugin_preferences: Preferencje wtyczek...
   action.preferences: Preferencje...
@@ -1638,6 +1642,9 @@ strings:
   oxipad.tooltip.tools_compare_files: Compare two files line by line
   oxipad.tooltip.tools_lorem_ipsum: Generate placeholder paragraphs
   oxipad.tooltip.tools_macro_load: Load a saved macro
+  oxipad.tooltip.tools_macro_play_to_end: "Powtarza makro, dopóki kursor się przesuwa, aż do końca pliku"
+  oxipad.tooltip.tools_macro_script: "Uruchamia skrypt Rhai na dokumencie (tekst, wiersze, polecenia menu, wyszukiwanie)"
+  oxipad.tooltip.tools_macro_run: "Uruchamia makro lub skrypt zapisany w folderze macros/"
   oxipad.tooltip.tools_macro_play: Play the recorded macro
   oxipad.tooltip.tools_macro_play_n: Play the macro N times
   oxipad.tooltip.tools_macro_record: Start recording actions into a macro

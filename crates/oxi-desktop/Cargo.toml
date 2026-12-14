@@ -73,6 +73,9 @@ futures = { version = "0.3", default-features = false, features = ["std"] }
 ureq = { version = "2", features = ["json"] }
 sha2 = "0.10"
 arboard = { version = "3", features = ["image-data"] }
+# Script delle macro (Strumenti › Esegui script Rhai): interprete puro
+# Rust, senza accesso a file o rete.
+rhai = "1.26"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 trash = "5.4.0"

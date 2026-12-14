@@ -184,6 +184,10 @@ strings:
   action.pin_recent_file: Pin
   action.play_macro: मैक्रो चलाएँ
   action.play_macro_n: Run Macro N Times...
+  action.play_macro_to_end: "फ़ाइल के अंत तक मैक्रो चलाएँ"
+  action.run_macro_script: "Rhai स्क्रिप्ट चलाएँ..."
+  action.saved_macros: "सहेजे गए मैक्रो"
+  action.no_saved_macros: "कोई सहेजा गया मैक्रो नहीं"
   action.plugin_manager: Plugin Manager...
   action.plugin_preferences: Plugin Preferences...
   action.preferences: Preferences...
@@ -1739,6 +1743,9 @@ strings:
   oxipad.tooltip.tools_compare_files: दो फ़ाइलों की पंक्ति-दर-पंक्ति तुलना करें
   oxipad.tooltip.tools_lorem_ipsum: प्लेसहोल्डर पैराग्राफ़ बनाएँ
   oxipad.tooltip.tools_macro_load: सहेजा मैक्रो लोड करें
+  oxipad.tooltip.tools_macro_play_to_end: "कर्सर के आगे बढ़ने तक मैक्रो दोहराएँ, फ़ाइल के अंत तक"
+  oxipad.tooltip.tools_macro_script: "दस्तावेज़ पर Rhai स्क्रिप्ट चलाएँ (पाठ, पंक्तियाँ, मेनू आदेश, खोज)"
+  oxipad.tooltip.tools_macro_run: "macros/ फ़ोल्डर में सहेजा मैक्रो या स्क्रिप्ट चलाएँ"
   oxipad.tooltip.tools_macro_play: रिकॉर्ड किया मैक्रो चलाएँ
   oxipad.tooltip.tools_macro_play_n: मैक्रो N बार चलाएँ
   oxipad.tooltip.tools_macro_record: मैक्रो में क्रियाएँ रिकॉर्ड शुरू करें

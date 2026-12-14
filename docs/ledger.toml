@@ -657,3 +657,13 @@ crate = "oxi-odf"
 state = "done"
 tests = ["crates/oxi-odf/src/lib.rs"]
 notes = "ODT estratto in Markdown (titoli, paragrafi, liste, tabelle, tab, interruzioni di riga) con quick-xml; apertura da CLI/dialogo, highlight Markdown e preview. Salvataggio solo .md con modale di avviso; origine ODT persistita nella sessione. Fixture ODT nel repo."
+
+[[feature]]
+id = "editor.macros"
+title = "Macro per azioni (comandi, Trova/Sostituisci, tasti) e script Rhai"
+area = "editor"
+source = ["crates/oxi-desktop/src/macros.rs", "crates/oxi-desktop/src/macro_script.rs"]
+crate = "oxi-desktop"
+state = "done"
+tests = ["crates/oxi-desktop/src/macros.rs", "crates/oxi-desktop/src/menu_audit.rs"]
+notes = "Passi JSON leggibili: comando (percorso di menu italiano), ricerca con tutti i parametri, tasto; i file storici di soli tasti si caricano. Esecuzione N volte e fino a fine file, macro salvate come voci di menu (palette e scorciatoie). Script Rhai su thread proprio con canale verso l'interfaccia (niente unsafe), limite 10 s / 50 M operazioni. Annullamento passo per passo: manca un gruppo di annullamento unico."

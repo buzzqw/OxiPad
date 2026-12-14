@@ -216,7 +216,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             if state.macro_recording
                 && let EditorMsg::Key(input) = &action
             {
-                state.macro_steps.push(macro_step_of(input));
+                crate::macros::record_key(state, input);
             }
             if let EditorMsg::ContextMenu { x, y } = action {
                 open_editor_context_menu(state, None, x, y);

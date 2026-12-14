@@ -82,6 +82,9 @@ mod latex_structure;
 mod latex_tools;
 mod latex_tooltips;
 mod local_history;
+mod macro_script;
+mod macros;
+use macros::macros_dir;
 mod lt_panel;
 mod menu;
 #[cfg(test)]
@@ -869,6 +872,7 @@ enum Msg {
     OpenPicked(Vec<PathBuf>),
     ComparePicked(Option<PathBuf>),
     MacroPicked(Option<PathBuf>),
+    MacroScriptPicked(Option<PathBuf>),
     WikilinkPicked(Option<PathBuf>),
     /// Esito del dialogo di salvataggio dopo la scelta del formato.
     ExportFormatPicked(ExportFormat, Option<PathBuf>),
@@ -1502,73 +1506,6 @@ struct PreparedBuild {
     aux_tools: Vec<&'static str>,
 }
 
-/// Tasto registrato in una macro (seriale, per salvataggio su disco).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct MacroStep {
-    key: String,
-    #[serde(default)]
-    shift: bool,
-    #[serde(default)]
-    ctrl: bool,
-}
-
-fn macro_step_of(input: &oxi_editor::KeyInput) -> MacroStep {
-    use oxi_editor::Key;
-    let key = match &input.key {
-        Key::Text(value) => format!("text:{value}"),
-        Key::Enter => "enter".to_string(),
-        Key::Tab => "tab".to_string(),
-        Key::Backspace => "backspace".to_string(),
-        Key::Delete => "delete".to_string(),
-        Key::Left => "left".to_string(),
-        Key::Right => "right".to_string(),
-        Key::Up => "up".to_string(),
-        Key::Down => "down".to_string(),
-        Key::Home => "home".to_string(),
-        Key::End => "end".to_string(),
-        Key::PageUp => "pageup".to_string(),
-        Key::PageDown => "pagedown".to_string(),
-        Key::Insert => "insert".to_string(),
-        Key::Escape => "escape".to_string(),
-    };
-    MacroStep {
-        key,
-        shift: input.shift,
-        ctrl: input.ctrl,
-    }
-}
-
-fn macro_step_input(step: &MacroStep) -> Option<oxi_editor::KeyInput> {
-    use oxi_editor::Key;
-    let key = if let Some(text) = step.key.strip_prefix("text:") {
-        Key::Text(text.to_string())
-    } else {
-        match step.key.as_str() {
-            "enter" => Key::Enter,
-            "tab" => Key::Tab,
-            "backspace" => Key::Backspace,
-            "delete" => Key::Delete,
-            "left" => Key::Left,
-            "right" => Key::Right,
-            "up" => Key::Up,
-            "down" => Key::Down,
-            "home" => Key::Home,
-            "end" => Key::End,
-            "pageup" => Key::PageUp,
-            "pagedown" => Key::PageDown,
-            "insert" => Key::Insert,
-            "escape" => Key::Escape,
-            _ => return None,
-        }
-    };
-    let input = oxi_editor::KeyInput {
-        key,
-        shift: step.shift,
-        ctrl: step.ctrl,
-    };
-    Some(input)
-}
-
 /// Menu a tendina ancorato a un pulsante della barra LaTeX/Markdown.
 struct Popup {
     items: Vec<Entry>,
@@ -1707,7 +1644,15 @@ struct State {
     lt: lt_panel::Lt,
     /// Macro: registrazione in corso e passi (ultima registrazione caricata).
     macro_recording: bool,
-    macro_steps: Vec<MacroStep>,
+    macro_steps: Vec<macros::MacroStep>,
+    /// Annidamento di `run_action`: si registra solo il livello esterno.
+    macro_depth: u32,
+    /// Azioni senza voce di menu saltate durante la registrazione.
+    macro_unrecorded: usize,
+    /// Appunti della macro in esecuzione (Copia/Taglia → Incolla).
+    macro_clipboard: Option<String>,
+    /// Macro e script salvati (`macros/`), per il menu «Macro salvate».
+    macro_library: Vec<PathBuf>,
     /// Ultimo mtime/len visto per il follow file (per tab).
     follow_mtimes: HashMap<TabId, (SystemTime, u64)>,
     /// Tab di sessione differiti (`file/defer_session_tabs`): il documento
@@ -2219,14 +2164,24 @@ struct ProfileNameMemo {
     path: PathBuf,
     respect_magic: bool,
     store_revision: u64,
+    /// `(istanza, revisione)` dell'editor quando è stato risolto.
+    editor: Option<(u64, u64)>,
     at: Instant,
     name: Option<String>,
 }
 
-/// Validità del memo: file esterni (`.latexmkrc`, `main.tex`, profili di
-/// progetto) e testo digitato si riflettono entro questo intervallo;
-/// l'apertura di un menu e ogni modifica dello store lo azzerano subito.
+/// Validità del memo se il testo letto dalla risoluzione è cambiato:
+/// le modifiche si riflettono entro questo intervallo; l'apertura di un
+/// menu e ogni modifica dello store lo azzerano subito.
 const PROFILE_NAME_TTL: Duration = Duration::from_secs(2);
+/// Validità se la testa del documento è intatta: restano da cogliere solo
+/// i file esterni (`.latexmkrc`, `main.tex`, profili di progetto). Senza,
+/// ogni 2 s un tasto pagava di nuovo la risoluzione (p99 della vista
+/// 11 ms su 1 MB sull'N97).
+const PROFILE_NAME_TTL_HEAD_UNCHANGED: Duration = Duration::from_secs(30);
+/// Byte iniziali letti da `resolve_document_profile` (radice, magic
+/// comment, fontspec).
+const PROFILE_HEAD_BYTES: usize = 256 * 1024;
 
 /// Nome del profilo attivo per il documento corrente (usato da menu e
 /// pannello Build).
@@ -2238,10 +2193,25 @@ fn active_profile_name(state: &State) -> Option<String> {
         && memo.path == path
         && memo.respect_magic == respect_magic
         && memo.store_revision == store_revision
-        && memo.at.elapsed() < PROFILE_NAME_TTL
     {
-        return memo.name.clone();
+        let age = memo.at.elapsed();
+        let head_unchanged = || {
+            let editor = state.active_editor()?;
+            let (instance, revision) = memo.editor?;
+            (editor.instance_id() == instance)
+                .then(|| editor.unchanged_prefix_since(revision))
+                .flatten()
+                .map(|prefix| prefix >= PROFILE_HEAD_BYTES)
+        };
+        if age < PROFILE_NAME_TTL
+            || (age < PROFILE_NAME_TTL_HEAD_UNCHANGED && head_unchanged() == Some(true))
+        {
+            return memo.name.clone();
+        }
     }
+    let editor = state
+        .active_editor()
+        .map(|editor| (editor.instance_id(), editor.revision()));
     let text = document_text(state, &path);
     let name = resolve_document_profile(&state.profile_store, &state.settings, &path, &text)
         .map(|(name, _)| name);
@@ -2249,6 +2219,7 @@ fn active_profile_name(state: &State) -> Option<String> {
         path,
         respect_magic,
         store_revision,
+        editor,
         at: Instant::now(),
         name: name.clone(),
     });
@@ -3114,6 +3085,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     let before = state.status.clone();
     let typed = matches!(msg, Msg::Editor(EditorMsg::Key(_)));
     find_dock::remember(state, &msg);
+    macros::record_find_msg(state, &msg);
     // Arma il watch di rinomina ambiente col nome PRE-modifica: senza,
     // la prima battuta con cursore già nel nome perderebbe il baseline.
     if editor_msg {
@@ -5435,32 +5407,6 @@ fn current_text_or_selection(state: &State) -> (String, bool) {
     }
 }
 
-/// Riesegue la macro registrata `times` volte (non registra durante il replay).
-fn replay_macro(state: &mut State, times: usize) {
-    let steps = state.macro_steps.clone();
-    if steps.is_empty() {
-        state.status = "Nessuna macro registrata o caricata".to_string();
-        return;
-    }
-    let was_recording = state.macro_recording;
-    state.macro_recording = false;
-    state.set_editor_keyboard(true);
-    for _ in 0..times.max(1) {
-        for step in &steps {
-            if let Some(input) = macro_step_input(step) {
-                let _ = update(state, Msg::Editor(EditorMsg::Key(input)));
-            }
-        }
-    }
-    state.macro_recording = was_recording;
-    state.status = format!("Macro eseguita {times} volte ({} passi)", steps.len());
-}
-
-/// Cartella delle macro nominate, come `macros/` dell'oracle.
-fn macros_dir() -> PathBuf {
-    paths::config_dir().join("macros")
-}
-
 fn sanitize_macro_name(name: &str) -> String {
     let cleaned: String = name
         .trim()
@@ -5473,14 +5419,6 @@ fn sanitize_macro_name(name: &str) -> String {
     } else {
         cleaned.to_string()
     }
-}
-
-/// Formato del file: `{"name": ..., "actions": [...]}` come l'oracle;
-/// il caricamento accetta anche il vecchio array nudo di `macro.json`.
-#[derive(serde::Deserialize, serde::Serialize)]
-struct MacroFile {
-    name: String,
-    actions: Vec<MacroStep>,
 }
 
 fn sessions_dir() -> PathBuf {
@@ -5565,13 +5503,17 @@ fn save_macro_named(state: &mut State, name: &str) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let file = MacroFile {
+    let file = macros::MacroFile {
         name: name.trim().to_string(),
         actions: state.macro_steps.clone(),
     };
     match serde_json::to_string_pretty(&file) {
         Ok(json) => match fs::write(&path, json) {
-            Ok(()) => state.status = format!("Macro «{}» salvata in {}", file.name, path.display()),
+            Ok(()) => {
+                state.macro_library = macros::library();
+                state.menus_generation = state.menus_generation.wrapping_add(1);
+                state.status = format!("Macro «{}» salvata in {}", file.name, path.display());
+            }
             Err(error) => state.status = format!("Macro non salvata: {error}"),
         },
         Err(error) => state.status = format!("Macro non serializzabile: {error}"),
@@ -5581,9 +5523,7 @@ fn save_macro_named(state: &mut State, name: &str) {
 fn load_macro_path(state: &mut State, path: &Path) {
     match fs::read_to_string(path) {
         Ok(json) => {
-            let parsed = serde_json::from_str::<MacroFile>(&json)
-                .map(|file| file.actions)
-                .or_else(|_| serde_json::from_str::<Vec<MacroStep>>(&json));
+            let parsed = macros::parse_macro_file(&json);
             match parsed {
                 Ok(steps) if !steps.is_empty() => {
                     state.macro_steps = steps;
@@ -5611,6 +5551,22 @@ async fn macro_open_dialog() -> Option<PathBuf> {
         .pick_file()
         .await
         .map(|handle| handle.path().to_path_buf())
+}
+
+async fn macro_script_dialog() -> Option<PathBuf> {
+    #[cfg(test)]
+    return menu_audit::dialog_open().into_iter().next();
+    #[cfg(not(test))]
+    rfd::AsyncFileDialog::new()
+        .set_directory(macros_dir())
+        .add_filter("Script Rhai", &["rhai"])
+        .pick_file()
+        .await
+        .map(|handle| handle.path().to_path_buf())
+}
+
+fn pick_macro_script() -> Task<Msg> {
+    Task::perform(macro_script_dialog(), Msg::MacroScriptPicked)
 }
 
 fn load_macro(state: &mut State) -> Task<Msg> {
