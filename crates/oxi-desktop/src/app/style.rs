@@ -1,0 +1,149 @@
+//! Stili condivisi di pulsanti, campi e livelli modali.
+//!
+//! Spostato da `main.rs` senza riscritture (ADR 0018).
+
+use crate::*;
+
+pub(crate) fn color_lum(color: Color) -> f32 {
+    0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+}
+
+/// Miscela lineare tra due colori (`t`: 0 = a, 1 = b).
+pub(crate) fn color_mix(a: Color, b: Color, t: f32) -> Color {
+    Color::from_rgb(
+        a.r + (b.r - a.r) * t,
+        a.g + (b.g - a.g) * t,
+        a.b + (b.b - a.b) * t,
+    )
+}
+
+/// Pulsante in stile Qt6/Fusion: superficie appena più scura del
+/// pannello, hover schiarito, pressed scurito, bordo intenso.
+pub(crate) fn chrome_button_style(
+    c: Chrome,
+    radius: f32,
+) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    move |_, status| {
+        let dark = color_lum(c.panel) < 0.5;
+        // Base tra pannello e barra: `panel_alt` viene da
+        // `caret_line_bg` (giallo crema nel tema Light), non va bene
+        // come fondo pulsante. In scuro la base va schiarita verso
+        // il bianco, altrimenti il pulsante si confonde col pannello.
+        let base = color_mix(c.panel, c.bar, 0.55);
+        let base = if dark {
+            color_mix(base, Color::WHITE, 0.12)
+        } else {
+            base
+        };
+        let background = match status {
+            iced::widget::button::Status::Hovered => {
+                color_mix(base, Color::WHITE, if dark { 0.10 } else { 0.55 })
+            }
+            iced::widget::button::Status::Pressed => color_mix(
+                base,
+                if dark { Color::BLACK } else { c.text },
+                if dark { 0.30 } else { 0.12 },
+            ),
+            _ => base,
+        };
+        let border_color = if dark {
+            color_mix(c.border, Color::WHITE, 0.15)
+        } else {
+            color_mix(c.border, Color::BLACK, 0.10)
+        };
+        iced::widget::button::Style {
+            background: Some(Background::Color(background)),
+            text_color: c.text,
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: iced::border::Radius {
+                    top_left: radius,
+                    top_right: radius,
+                    bottom_right: radius,
+                    bottom_left: radius,
+                },
+            },
+            shadow: Default::default(),
+            snap: false,
+        }
+    }
+}
+
+/// Stile `text_input` Qt6/Fusion: sfondo input (bianco in chiaro,
+/// scurito in scuro), bordo del tema, anello di focus blu accent.
+pub(crate) fn qt_line_edit_style(
+    c: Chrome,
+) -> impl Fn(&iced::Theme, iced::widget::text_input::Status) -> iced::widget::text_input::Style {
+    move |_, status| {
+        let dark = color_lum(c.panel) < 0.5;
+        let focused = matches!(status, iced::widget::text_input::Status::Focused { .. });
+        iced::widget::text_input::Style {
+            background: Background::Color(if dark {
+                color_mix(c.panel, Color::BLACK, 0.35)
+            } else {
+                Color::WHITE
+            }),
+            border: Border {
+                color: if focused {
+                    Color::from_rgb8(0x30, 0x8c, 0xc6)
+                } else {
+                    c.border
+                },
+                width: if focused { 1.5 } else { 1.0 },
+                radius: 3.0.into(),
+            },
+            icon: c.text_dim,
+            placeholder: c.text_dim,
+            value: c.text,
+            selection: Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35),
+        }
+    }
+}
+
+/// Stile comune dei pannelli sovrapposti (palette, trova, vai a riga).
+/// Niente `Shadow`: con tiny-skia viene disegnata sopra il contenuto.
+pub(crate) fn overlay_style(c: Chrome, dark: bool) -> container::Style {
+    // Bordo e raggio marcati: un dialogo deve staccarsi dal documento, come
+    // la finestra Qt di NotePadPQ.
+    container::Style {
+        background: Some(Background::Color(if dark {
+            c.panel_alt
+        } else {
+            Color::WHITE
+        })),
+        border: Border {
+            color: color_mix(c.border, c.text_dim, 0.45),
+            width: 2.0,
+            radius: 10.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+/// Sfondo di un dialogo modale: attenua la finestra e centra il pannello,
+/// così il dialogo si vede subito (in Qt è la finestra separata con ombra).
+pub(crate) fn modal_layer<'a>(panel: Element<'a, Msg>, dark: bool, close: Msg) -> Element<'a, Msg> {
+    let scrim = if dark {
+        Color::from_rgba8(0x00, 0x00, 0x00, 0.45)
+    } else {
+        Color::from_rgba8(0x00, 0x00, 0x00, 0.18)
+    };
+    mouse_area(
+        container(
+            container(mouse_area(panel).on_press(Msg::PanelPress))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(scrim)),
+            ..Default::default()
+        }),
+    )
+    .on_press(close)
+    .into()
+}

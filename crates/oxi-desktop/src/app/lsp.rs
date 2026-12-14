@@ -1,0 +1,545 @@
+//! Richieste LSP, wikilink, LanguageTool e ortografia legati al cursore.
+//!
+//! Spostato da `main.rs` senza riscritture (ADR 0018).
+
+use crate::*;
+
+pub(crate) fn lsp_context(state: &State) -> Option<(LspServer, PathBuf, String, u64, u64)> {
+    let path = active_path(state)?;
+    let server = LspServer::for_path(&path)?;
+    let editor = state.active().and_then(|tab| state.documents.get(&tab))?;
+    let (line, column) = editor.lsp_position();
+    Some((server, path, editor.text().to_string(), line, column))
+}
+
+pub(crate) fn start_lsp_completion(state: &mut State) -> Task<Msg> {
+    if !state.settings.autocomplete_enabled() || !state.settings.autocomplete_lsp() {
+        state.status =
+            "Completamento LSP disattivato nelle Preferenze (Autocompletamento)".to_string();
+        return Task::none();
+    }
+    let Some((server, path, text, line, column)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    state.lsp_running = true;
+    state.status = format!("LSP: completion con {}", server.program);
+    Task::perform(
+        async move {
+            oxi_lsp::completion(&server, &path, &text, line, column, Duration::from_secs(6))
+                .map_err(|error| error.to_string())
+        },
+        Msg::LspCompletionDone,
+    )
+}
+
+pub(crate) fn start_lsp_hover(state: &mut State) -> Task<Msg> {
+    let Some((server, path, text, line, column)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    state.lsp_running = true;
+    state.status = format!("LSP: hover con {}", server.program);
+    Task::perform(
+        async move {
+            oxi_lsp::hover(&server, &path, &text, line, column, Duration::from_secs(6))
+                .map_err(|error| error.to_string())
+        },
+        Msg::LspHoverDone,
+    )
+}
+
+/// Posizione LSP (riga 0-based, colonna in unità UTF-16) per un offset byte.
+pub(crate) fn lsp_pos_of(text: &str, byte: usize) -> (u64, u64) {
+    let upto = &text[..byte.min(text.len())];
+    let line = upto.matches('\n').count() as u64;
+    let start = upto.rfind('\n').map_or(0, |i| i + 1);
+    (line, upto[start..].encode_utf16().count() as u64)
+}
+
+pub(crate) fn start_lsp_code_actions(state: &mut State) -> Task<Msg> {
+    let Some((server, path, text, _, _)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    let Some(editor) = state.active_editor() else {
+        return Task::none();
+    };
+    let selection = editor.selection();
+    let (start_line, start_column) = lsp_pos_of(&text, selection.anchor.0 as usize);
+    let (end_line, end_column) = lsp_pos_of(&text, selection.head.0 as usize);
+    state.lsp_running = true;
+    state.status = format!("LSP: azioni rapide con {}", server.program);
+    Task::perform(
+        async move {
+            oxi_lsp::code_actions(
+                &server,
+                &path,
+                &text,
+                start_line,
+                start_column,
+                end_line,
+                end_column,
+                Duration::from_secs(6),
+            )
+            .map_err(|error| error.to_string())
+        },
+        Msg::LspCodeActionsDone,
+    )
+}
+
+pub(crate) fn start_lsp_definition(state: &mut State) -> Task<Msg> {
+    let Some((server, path, text, line, column)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    state.lsp_running = true;
+    state.status = format!("LSP: definizione con {}", server.program);
+    Task::perform(
+        async move {
+            oxi_lsp::definition(&server, &path, &text, line, column, Duration::from_secs(6))
+                .map_err(|error| error.to_string())
+        },
+        Msg::LspDefinitionDone,
+    )
+}
+
+pub(crate) fn start_lsp_references(state: &mut State) -> Task<Msg> {
+    let Some((server, path, text, line, column)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    state.lsp_running = true;
+    state.status = format!("LSP: riferimenti con {}", server.program);
+    Task::perform(
+        async move {
+            oxi_lsp::references(&server, &path, &text, line, column, Duration::from_secs(6))
+                .map_err(|error| error.to_string())
+        },
+        Msg::LspReferencesDone,
+    )
+}
+
+pub(crate) fn start_lsp_format(state: &mut State) -> Task<Msg> {
+    let Some((server, path, text, _, _)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    let tab_size = state.active_tab_width() as u64;
+    let insert_spaces = !state.active_use_tabs();
+    state.lsp_running = true;
+    state.status = format!("LSP: formattazione con {}", server.program);
+    Task::perform(
+        async move {
+            oxi_lsp::formatting(
+                &server,
+                &path,
+                &text,
+                tab_size,
+                insert_spaces,
+                Duration::from_secs(6),
+            )
+            .map_err(|error| error.to_string())
+        },
+        Msg::LspFormatDone,
+    )
+}
+
+pub(crate) fn start_lsp_rename(state: &mut State, new_name: String) -> Task<Msg> {
+    if new_name.trim().is_empty() {
+        state.status = "Rinomina: nome vuoto".to_string();
+        return Task::none();
+    }
+    let Some((server, path, text, line, column)) = lsp_context(state) else {
+        state.status = "Nessun server LSP per il documento".to_string();
+        return Task::none();
+    };
+    state.lsp_running = true;
+    state.status = format!("LSP: rinomina in {new_name:?}");
+    Task::perform(
+        async move {
+            oxi_lsp::rename(
+                &server,
+                &path,
+                &text,
+                line,
+                column,
+                &new_name,
+                Duration::from_secs(6),
+            )
+            .map_err(|error| error.to_string())
+        },
+        Msg::LspRenameDone,
+    )
+}
+
+/// Confronta percorsi anche quando uno è relativo o passa da un symlink: il
+/// server LSP restituisce sempre URI canonici, il modello conserva il percorso
+/// con cui il file è stato aperto.
+pub(crate) fn same_file_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    a.canonicalize()
+        .ok()
+        .zip(b.canonicalize().ok())
+        .is_some_and(|(a, b)| a == b)
+}
+
+pub(crate) fn apply_lsp_edits(state: &mut State, path: &Path, edits: &[oxi_lsp::TextEdit]) -> bool {
+    let snapshot = state.model.snapshot();
+    if let Some(tab) = snapshot
+        .tabs
+        .iter()
+        .find(|tab| {
+            tab.path
+                .as_deref()
+                .is_some_and(|open| same_file_path(open, path))
+        })
+        .map(|tab| tab.id)
+    {
+        if state.active() != Some(tab) {
+            state.model.apply(Command::ActivateTab(tab));
+        }
+        let before = state
+            .documents
+            .get(&tab)
+            .map(|editor| editor.text().to_string())
+            .unwrap_or_default();
+        state.edit_with(|source, _| {
+            Some(textops::Edit {
+                start: 0,
+                end: source.len(),
+                text: oxi_lsp::apply_text_edits(source, edits),
+                selection: (0, 0),
+            })
+        });
+        return state
+            .documents
+            .get(&tab)
+            .is_some_and(|editor| editor.text() != before);
+    }
+    // File non aperto: applica su disco.
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    let updated = oxi_lsp::apply_text_edits(&text, edits);
+    fs::write(path, updated).is_ok()
+}
+
+pub(crate) fn word_at(text: &str, at: usize) -> Option<(usize, usize, String)> {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let start = text[..at.min(text.len())]
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| !is_word(c))
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let end = text[at.min(text.len())..]
+        .char_indices()
+        .find(|&(_, c)| !is_word(c))
+        .map_or(text.len(), |(i, _)| at + i);
+    if start >= end {
+        return None;
+    }
+    Some((start, end, text[start..end].to_string()))
+}
+
+/// Wikilink `[[target]]`/`[[target|label]]` sulla riga del cursore.
+pub(crate) fn wikilink_at_cursor(editor: &oxi_editor::Editor) -> Option<String> {
+    let text = editor.text();
+    let at = editor.cursor().0 as usize;
+    let line_start = text[..at.min(text.len())].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = text[at.min(text.len())..]
+        .find('\n')
+        .map_or(text.len(), |i| at + i);
+    let line = &text[line_start..line_end];
+    let caret = at - line_start;
+    let open = line[..caret].rfind("[[")?;
+    let close = line[caret..].find("]]")? + caret;
+    let inner = &line[open + 2..close];
+    let target = inner.split('|').next().unwrap_or_default().trim();
+    (!target.is_empty()).then(|| target.to_string())
+}
+
+/// Salto semantico: `\ref{key}` → `\label{key}`; `\cite{key}` → voce `.bib`.
+pub(crate) fn semantic_jump_to(state: &mut State, key: &str, is_cite: bool) {
+    let Some((path, text, files)) = state.active_latex_sources() else {
+        state.status = "Nessun progetto LaTeX attivo".to_string();
+        return;
+    };
+    if is_cite {
+        for file in &files {
+            let is_current = path
+                .as_ref()
+                .is_some_and(|p| p.canonicalize().ok() == file.canonicalize().ok());
+            let content = if is_current {
+                text.clone()
+            } else {
+                fs::read_to_string(file).unwrap_or_default()
+            };
+            if file.extension().is_some_and(|e| e == "bib") {
+                for (i, line) in content.lines().enumerate() {
+                    if line.contains(&format!("{{{key},")) || line.contains(&format!("{{{key} ")) {
+                        if state.open_path_at(file.clone(), i as u64 + 1, 1) {
+                            state.status = format!("Voce {key} in {}", file.display());
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+        state.status = format!("Voce bibliografica {key} non trovata");
+        return;
+    }
+    let mut sources = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for file in files {
+        let canonical = file.canonicalize().unwrap_or_else(|_| file.clone());
+        if !seen.insert(canonical) {
+            continue;
+        }
+        let is_current = path
+            .as_ref()
+            .is_some_and(|p| p.canonicalize().ok() == file.canonicalize().ok());
+        let content = if is_current {
+            text.clone()
+        } else {
+            fs::read_to_string(&file).unwrap_or_default()
+        };
+        sources.push(IndexedSource::new(Some(file), content));
+    }
+    let index = LatexIndex::build(sources, path.clone());
+    match index.definitions.iter().find(|def| def.key == key) {
+        Some(def) => match &def.file {
+            Some(file) => {
+                let label = file.display().to_string();
+                if state.open_path_at(file.clone(), def.line as u64 + 1, 1) {
+                    state.status = format!("Definizione di {key} in {label}");
+                }
+            }
+            None => {
+                if let Some(editor) = state.active_editor_mut() {
+                    let at = editor.offset_for(def.line as u64, 0);
+                    editor.set_selection(Selection::caret(at));
+                    editor.ensure_cursor_visible();
+                    state.status = format!("Definizione di {key} in questo file");
+                }
+            }
+        },
+        None => state.status = format!("Etichetta {key} non trovata nel progetto"),
+    }
+}
+
+/// Apre il target di un wikilink Markdown relativo al documento attivo.
+pub(crate) fn open_wikilink_target(state: &mut State, target: &str) {
+    let Some(dir) =
+        active_path(state).and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+    else {
+        state.status = "Documento senza percorso: wikilink non risolvibile".to_string();
+        return;
+    };
+    let target_path = PathBuf::from(target);
+    let mut candidates = vec![dir.join(&target_path)];
+    if target_path.extension().is_none() {
+        candidates.push(dir.join(format!("{target}.md")));
+    }
+    match candidates.iter().find(|candidate| candidate.is_file()) {
+        Some(found) => {
+            if state.open_path_at(found.clone(), 1, 1) {
+                state.status = format!("Aperto {target}");
+            }
+        }
+        None => state.status = format!("Wikilink «{target}» non trovato"),
+    }
+}
+
+/// URL semplice http/https/ftp con host, come `is_url` upstream.
+pub(crate) fn is_simple_url(value: &str) -> bool {
+    let value = value.trim();
+    let Some(rest) = value
+        .strip_prefix("http://")
+        .or_else(|| value.strip_prefix("https://"))
+        .or_else(|| value.strip_prefix("ftp://"))
+    else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    !host.is_empty() && !value.contains(char::is_whitespace)
+}
+
+/// URL immagine: schema valido e percorso con estensione immagine nota.
+pub(crate) fn is_image_url_simple(value: &str) -> bool {
+    if !is_simple_url(value) {
+        return false;
+    }
+    let path = value
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    [
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".tif", ".tiff",
+    ]
+    .iter()
+    .any(|ext| path.ends_with(ext))
+}
+
+/// Suggerimenti LanguageTool come ondulate ambra.
+pub(crate) fn lt_grammar(diags: &[lt_panel::Diag]) -> Vec<oxi_editor::Diagnostic> {
+    diags
+        .iter()
+        .map(|d| oxi_editor::Diagnostic {
+            start: d.start as u64,
+            end: d.end as u64,
+            kind: oxi_editor::DiagKind::Grammar,
+        })
+        .collect()
+}
+
+/// Voci LanguageTool dell'ultimo controllo che toccano il cursore:
+/// `(inizio byte, fine byte, messaggio, suggerimenti)`. Il formato è
+/// quello di `parse_languagetool_in` nel plugin: `offset N (+L) [regola]
+/// messaggio → s1, s2 «…»`; gli offset sono in caratteri del testo.
+pub(crate) fn languagetool_entries_at(
+    output: &str,
+    text: &str,
+    caret: usize,
+) -> Vec<(usize, usize, String, Vec<String>)> {
+    let char_to_byte = |char_offset: usize| -> usize {
+        text.char_indices()
+            .nth(char_offset)
+            .map_or(text.len(), |(byte, _)| byte)
+    };
+    let mut out = Vec::new();
+    for line in output.lines() {
+        let Some(rest) = line.strip_prefix("offset ") else {
+            continue;
+        };
+        let Some((off, rest)) = rest.split_once(" (+") else {
+            continue;
+        };
+        let Ok(offset) = off.parse::<usize>() else {
+            continue;
+        };
+        let Some((len, rest)) = rest.split_once(") ") else {
+            continue;
+        };
+        let Ok(length) = len.parse::<usize>() else {
+            continue;
+        };
+        let start = char_to_byte(offset);
+        let end = char_to_byte(offset + length);
+        if caret < start || caret > end {
+            continue;
+        }
+        let body = rest.split("] ").nth(1).unwrap_or(rest);
+        let (message, suggestions) = match body.split_once(" → ") {
+            Some((msg, sugg)) => {
+                let sugg = sugg
+                    .split(" «")
+                    .next()
+                    .unwrap_or(sugg)
+                    .split(", ")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                (msg.trim().to_string(), sugg)
+            }
+            None => (body.trim().to_string(), Vec::new()),
+        };
+        out.push((start, end, message, suggestions));
+    }
+    out
+}
+
+pub(crate) fn spell_task(state: &mut State) -> Task<Msg> {
+    let Some(editor) = state.active_editor() else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    // Solo la prosa: comandi, chiavi e matematica non si controllano.
+    let text = spell::words(editor.text())
+        .into_iter()
+        .map(|word| word.text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let dictionary = spell::dictionary(&state.settings.dictionary_language());
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let path =
+        std::env::temp_dir().join(format!("oxipad-spell-{}-{stamp}.txt", std::process::id()));
+    if let Err(error) = fs::write(&path, text) {
+        state.status = format!("Ortografia: {error}");
+        return Task::none();
+    }
+    state.status = "Controllo ortografico…".to_string();
+    Task::perform(
+        async move {
+            let output = std::process::Command::new("hunspell")
+                .args(["-l", "-d", dictionary, &path.to_string_lossy()])
+                .output();
+            let _ = fs::remove_file(&path);
+            match output {
+                Ok(output) if output.status.success() => {
+                    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+                }
+                Ok(output) => {
+                    let detail = String::from_utf8_lossy(&output.stderr);
+                    let detail = detail.trim();
+                    Err(if detail.is_empty() {
+                        format!("hunspell è uscito con {}", output.status)
+                    } else {
+                        format!("hunspell ({dictionary}): {detail}")
+                    })
+                }
+                Err(error) => Err(error.to_string()),
+            }
+        },
+        Msg::SpellDone,
+    )
+}
+
+/// Suggerimento installazione quando il server LSP non si avvia.
+pub(crate) fn lsp_error_hint(error: &str) -> String {
+    if error.contains("No such file") || error.contains("os error 2") {
+        format!(
+            "{error} — installa il server LSP per questo linguaggio \
+             o imposta la variabile OXIPAD_LSP_COMMAND"
+        )
+    } else {
+        error.to_string()
+    }
+}
+
+pub(crate) fn start_lsp(state: &mut State) -> Task<Msg> {
+    if state.lsp_running {
+        state.status = "LSP già in corso".to_string();
+        return Task::none();
+    }
+    let Some(path) = active_path(state) else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    let Some(server) = LspServer::for_path(&path) else {
+        state.status = format!("Nessun server LSP per {}", path.display());
+        return Task::none();
+    };
+    let Some(editor) = state.active().and_then(|tab| state.documents.get(&tab)) else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    let text = editor.text().to_string();
+    state.lsp_running = true;
+    state.panels.bottom_open = true;
+    state.panels.bottom_tab = 0;
+    state.status = format!("LSP: avvio {}", server.program);
+    Task::perform(
+        async move {
+            oxi_lsp::diagnostics(&server, &path, &text, Duration::from_secs(6))
+                .map_err(|error| error.to_string())
+        },
+        Msg::LspDone,
+    )
+}

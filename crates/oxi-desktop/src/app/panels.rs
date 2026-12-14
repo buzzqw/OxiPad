@@ -1,0 +1,849 @@
+//! Pannelli laterali e in basso: struttura, plugin, ricerca, foglio di calcolo, diagnostica.
+//!
+//! Spostato da `main.rs` senza riscritture (ADR 0018).
+
+use crate::*;
+use iced::widget::column;
+
+/// Barra di navigazione (breadcrumbs): file corrente e catena di sezioni
+/// dell'outline che contiene il cursore; click su un segmento salta lì.
+pub(crate) fn breadcrumb_view(state: &State) -> Option<Element<'_, Msg>> {
+    if !state.settings.breadcrumbs_enabled() || state.focus_mode {
+        return None;
+    }
+    let tab = state.active()?;
+    let editor = state.documents.get(&tab)?;
+    let items = &state.outline_cache.get(&tab)?.items;
+    if items.is_empty() {
+        return None;
+    }
+    let (cursor_line, _) = editor.cursor_position();
+    let mut chain: Vec<usize> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        if item.line > cursor_line {
+            break;
+        }
+        while chain.last().is_some_and(|&i| items[i].level >= item.level) {
+            chain.pop();
+        }
+        chain.push(index);
+    }
+    let c = chrome(state);
+    let mut row = row![].spacing(4).align_y(iced::Alignment::Center);
+    if let Some(path) = active_path(state) {
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        row = row.push(text(name).size(11).color(c.text_dim));
+    }
+    for &index in &chain {
+        row = row.push(text("›").size(11).color(c.text_dim)).push(
+            mouse_area(text(items[index].name.clone()).size(11).color(c.text))
+                .on_press(Msg::OutlineJumpTo(index)),
+        );
+    }
+    Some(
+        container(row)
+            .padding(Padding::from([2.0, 8.0]))
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.bar)),
+                ..Default::default()
+            })
+            .into(),
+    )
+}
+
+/// Albero della struttura LaTeX nell'anteprima senza PDF.
+pub(crate) fn latex_structure_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let Some(cache) = state.active().and_then(|tab| state.outline_cache.get(&tab)) else {
+        return text("Struttura in aggiornamento...")
+            .size(11)
+            .color(c.text_dim)
+            .into();
+    };
+    if cache.structure.is_empty() {
+        return text("Nessuna sezione, etichetta, figura o tabella")
+            .size(11)
+            .color(c.text_dim)
+            .into();
+    }
+    let mut list = column![].spacing(0);
+    for row in &cache.structure {
+        let (size, color) = match row.kind {
+            latex_structure::Kind::File | latex_structure::Kind::Section => (12, c.text),
+            _ => (11, c.text_dim),
+        };
+        let label = container(text(row.text.clone()).size(size).color(color))
+            .padding(Padding::from([2.0, 6.0 + f32::from(row.depth) * 14.0]))
+            .width(Length::Fill);
+        list = list.push(match &row.target {
+            Some((path, line)) => {
+                let tip = format!("Riga {}", line + 1);
+                let element: Element<'_, Msg> = iced::widget::tooltip(
+                    mouse_area(label)
+                        .on_press(Msg::OutlineGoto(path.clone(), *line))
+                        .interaction(iced::mouse::Interaction::Pointer),
+                    menu_view::tooltip_box(&tip, c.panel_alt, c.border, c.text),
+                    iced::widget::tooltip::Position::Bottom,
+                )
+                .delay(std::time::Duration::from_millis(500))
+                .into();
+                element
+            }
+            None => label.into(),
+        });
+    }
+    scrollable(list).height(Length::Fill).into()
+}
+
+pub(crate) fn outline_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let cache = state.active().and_then(|tab| state.outline_cache.get(&tab));
+    let items = cache.map(|cache| cache.items.as_slice()).unwrap_or(&[]);
+    let grouped = cache.is_some_and(|cache| cache.grouped);
+    let active = active_path(state);
+    let symbols: Vec<outline::Symbol> = items
+        .iter()
+        .map(|item| {
+            let other = active
+                .as_ref()
+                .filter(|path| !item.file.as_os_str().is_empty() && **path != item.file)
+                .and_then(|_| item.file.file_name())
+                .map_or_else(String::new, |name| format!("{}: ", name.to_string_lossy()));
+            outline::Symbol {
+                level: item.level,
+                kind: item.kind.clone(),
+                label: format!("{other}{}  ({})", item.name, item.line + 1),
+            }
+        })
+        .collect();
+    // Preselezione alla Zed: evidenzia la voce che contiene il cursore.
+    let cursor_line = state
+        .active_editor()
+        .map(|editor| editor.cursor_position().0)
+        .unwrap_or(0);
+    let current = items.iter().rposition(|item| item.line <= cursor_line);
+    let mut list = column![].spacing(0);
+    for row in outline::rows(
+        &symbols,
+        grouped,
+        &state.outline_filter,
+        state.outline_sorted,
+    ) {
+        let indent = f32::from(row.depth) * 10.0;
+        let Some(index) = row.index else {
+            list = list.push(
+                container(text(row.text).size(11).color(c.text_dim))
+                    .padding(Padding::from([3.0, 8.0 + indent]))
+                    .width(Length::Fill),
+            );
+            continue;
+        };
+        let item = &items[index];
+        let drag = state.outline_drag.as_ref();
+        let is_target = drag.is_some_and(|d| d.target == Some(index) && d.src != index);
+        let is_source = drag.is_some_and(|d| d.src == index) || current == Some(index);
+        if is_target {
+            list = list.push(
+                container(Space::new().width(Length::Fill).height(Length::Fixed(2.0))).style(
+                    move |_| container::Style {
+                        background: Some(Background::Color(Color::from_rgb8(0x30, 0x8c, 0xc6))),
+                        ..Default::default()
+                    },
+                ),
+            );
+        }
+        list = list.push(
+            iced::widget::tooltip(
+                mouse_area(
+                    container(text(row.text).size(12).width(Length::Fill))
+                        .padding(Padding::from([3.0, 8.0 + indent]))
+                        .width(Length::Fill)
+                        .style(move |_| container::Style {
+                            background: is_source.then_some(Background::Color(c.panel_alt)),
+                            ..Default::default()
+                        }),
+                )
+                .on_press(Msg::OutlineDragStart(index))
+                .on_right_press(Msg::PopupOpen(vec![
+                    PopupItem::Item("Vai alla riga".to_string(), Msg::OutlineDragStart(index)),
+                    PopupItem::Item("Copia nome".to_string(), Msg::CopyText(item.name.clone())),
+                    PopupItem::Item("Aggiorna struttura".to_string(), Msg::OutlineRefresh),
+                ]))
+                .on_enter(Msg::OutlineDragHover(index)),
+                menu_view::tooltip_box(&item.kind, c.panel_alt, c.border, c.text),
+                iced::widget::tooltip::Position::Bottom,
+            )
+            .delay(std::time::Duration::from_millis(500)),
+        );
+    }
+    if items.is_empty() {
+        list = list.push(
+            container(text("Nessuna funzione trovata").size(11)).padding(Padding::from([6.0, 8.0])),
+        );
+    }
+    let filter = text_input("Filtra funzioni…", &state.outline_filter)
+        .on_input(Msg::OutlineFilter)
+        .style(qt_line_edit_style(c))
+        .size(12)
+        .padding(Padding::from([3.0, 8.0]));
+    let top = row![
+        filter,
+        dynamic_button(
+            c,
+            if state.outline_sorted { "1↓" } else { "A↓" },
+            Msg::OutlineSort
+        ),
+        dynamic_button(c, "↻", Msg::OutlineRefresh),
+    ]
+    .spacing(4)
+    .padding(4)
+    .align_y(iced::Alignment::Center);
+    let extension = active
+        .as_ref()
+        .and_then(|path| path.extension())
+        .map_or_else(String::new, |ext| format!(".{}", ext.to_string_lossy()));
+    let info = text(format!("{} simboli trovati  {extension}", items.len()))
+        .size(11)
+        .color(c.text_dim);
+    column![
+        top,
+        scrollable(list).height(Length::Fill),
+        container(info).padding(Padding::from([2.0, 8.0])),
+    ]
+    .height(Length::Fill)
+    .into()
+}
+
+/// Righe dei pannelli dichiarativi di un plugin (widgets, non pixel).
+pub(crate) fn plugin_panel_rows<'a>(
+    state: &'a State,
+    plugin_id: &'a str,
+    manifest: &'a oxi_plugin::Manifest,
+    c: Chrome,
+) -> Vec<Element<'a, Msg>> {
+    let mut rows = Vec::new();
+    for panel in &manifest.panels {
+        rows.push(
+            container(text(panel.title.clone()).size(12).color(c.text))
+                .padding(Padding::from([4.0, 8.0]))
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(c.bar)),
+                    ..Default::default()
+                })
+                .into(),
+        );
+        for widget in &panel.widgets {
+            match widget {
+                oxi_plugin::PanelWidget::Label { text: label_text } => {
+                    rows.push(
+                        container(text(label_text.clone()).size(11).color(c.text_dim))
+                            .padding(Padding::from([2.0, 8.0]))
+                            .width(Length::Fill)
+                            .into(),
+                    );
+                }
+                oxi_plugin::PanelWidget::Input { id, placeholder } => {
+                    let key = (plugin_id.to_string(), panel.id.clone(), id.clone());
+                    // Il percorso del plugin Database parte dall'impostazione
+                    // salvata finché l'utente non digita nel campo.
+                    let saved_db_path;
+                    let value = match state.plugin_panel_inputs.get(&key) {
+                        Some(value) => value.as_str(),
+                        None => {
+                            saved_db_path = if plugin_id == "oxipad.db" && id == "database" {
+                                state.settings.database_path()
+                            } else {
+                                String::new()
+                            };
+                            saved_db_path.as_str()
+                        }
+                    };
+                    rows.push(
+                        mouse_area(
+                            container(
+                                text_input(placeholder.as_str(), value)
+                                    .style(qt_line_edit_style(c))
+                                    .on_input(move |input| {
+                                        Msg::PluginPanelInput(
+                                            plugin_id.to_string(),
+                                            panel.id.clone(),
+                                            id.clone(),
+                                            input,
+                                        )
+                                    })
+                                    .padding(Padding::from([4.0, 8.0])),
+                            )
+                            .width(Length::Fill)
+                            .padding(Padding::from([2.0, 8.0])),
+                        )
+                        .on_press(Msg::PluginPanelFocus)
+                        .into(),
+                    );
+                }
+                oxi_plugin::PanelWidget::Checkbox { id, label, default } => {
+                    let key = (plugin_id.to_string(), panel.id.clone(), id.clone());
+                    let value = state
+                        .plugin_panel_checks
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(*default);
+                    rows.push(
+                        container(
+                            iced::widget::Checkbox::new(value)
+                                .label(label.clone())
+                                .on_toggle(move |checked| {
+                                    Msg::PluginPanelCheck(
+                                        plugin_id.to_string(),
+                                        panel.id.clone(),
+                                        id.clone(),
+                                        checked,
+                                    )
+                                })
+                                .size(16.0)
+                                .text_size(12.0)
+                                .style(move |_, _status| iced::widget::checkbox::Style {
+                                    background: Background::Color(c.panel),
+                                    icon_color: c.text,
+                                    border: Border {
+                                        color: c.border,
+                                        width: 1.0,
+                                        radius: 3.0.into(),
+                                    },
+                                    text_color: Some(c.text),
+                                }),
+                        )
+                        .width(Length::Fill)
+                        .padding(Padding::from([2.0, 8.0]))
+                        .into(),
+                    );
+                }
+                oxi_plugin::PanelWidget::Button { command, label } => {
+                    rows.push(
+                        container(dynamic_button(
+                            c,
+                            label,
+                            Msg::PluginPanelButton(
+                                plugin_id.to_string(),
+                                panel.id.clone(),
+                                command.clone(),
+                            ),
+                        ))
+                        .width(Length::Fill)
+                        .padding(Padding::from([2.0, 8.0]))
+                        .into(),
+                    );
+                }
+            }
+        }
+    }
+    rows
+}
+
+pub(crate) fn plugins_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let mut list = column![].spacing(2);
+    for plugin in state.plugins.plugins() {
+        let manifest = plugin.manifest();
+        list = list.push(
+            container(text(manifest.name.clone()).size(12).font(Font::DEFAULT))
+                .padding(Padding::from([6.0, 8.0]))
+                .width(Length::Fill),
+        );
+        for command in &manifest.commands {
+            list = list.push(
+                mouse_area(
+                    container(
+                        text(format!("  {}", command.title))
+                            .size(12)
+                            .width(Length::Fill),
+                    )
+                    .padding(Padding::from([3.0, 12.0]))
+                    .width(Length::Fill),
+                )
+                .on_press(Msg::RunPlugin(manifest.id.clone(), command.id.clone())),
+            );
+        }
+        for row in plugin_panel_rows(state, &manifest.id, manifest, c) {
+            list = list.push(row);
+        }
+    }
+    for plugin in &state.external_plugins {
+        list = list.push(
+            container(text(format!("{} (WASM)", plugin.manifest.name)).size(12))
+                .padding(Padding::from([6.0, 8.0]))
+                .width(Length::Fill),
+        );
+        for command in &plugin.manifest.commands {
+            list = list.push(
+                mouse_area(
+                    container(
+                        text(format!("  {}", command.title))
+                            .size(12)
+                            .width(Length::Fill),
+                    )
+                    .padding(Padding::from([3.0, 12.0]))
+                    .width(Length::Fill),
+                )
+                .on_press(Msg::RunPlugin(
+                    plugin.manifest.id.clone(),
+                    command.id.clone(),
+                )),
+            );
+        }
+        for row in plugin_panel_rows(state, &plugin.manifest.id, &plugin.manifest, c) {
+            list = list.push(row);
+        }
+    }
+    if !state.plugin_note.is_empty() {
+        list = list.push(
+            container(text(state.plugin_note.clone()).size(10)).padding(Padding::from([4.0, 8.0])),
+        );
+    }
+    if !state.plugin_output.is_empty() {
+        list = list.push(
+            container(
+                text(state.plugin_output.clone())
+                    .size(10)
+                    .font(Font::MONOSPACE),
+            )
+            .padding(Padding::from([4.0, 8.0])),
+        );
+    }
+    scrollable(list).height(Length::Fill).into()
+}
+
+pub(crate) fn search_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let input = text_input("Cerca nella cartella...", &state.search_query)
+        .style(qt_line_edit_style(chrome(state)))
+        .id(SEARCH_INPUT)
+        .on_input(Msg::SearchInput)
+        .on_submit(Msg::SearchRun)
+        .width(Length::Fill)
+        .padding(Padding::from([4.0, 8.0]));
+    let filter_input = text_input("Filtro: *.py;*.txt;*.md;*.tex", &state.search_filter)
+        .style(qt_line_edit_style(chrome(state)))
+        .id(SEARCH_FILTER_INPUT)
+        .on_input(Msg::SearchFilterInput)
+        .width(Length::Fill)
+        .padding(Padding::from([4.0, 8.0]));
+    let exclude_input = text_input("Escludi: *.log;target", &state.search_exclude)
+        .style(qt_line_edit_style(chrome(state)))
+        .id(SEARCH_EXCLUDE_INPUT)
+        .on_input(Msg::SearchExcludeInput)
+        .width(Length::Fill)
+        .padding(Padding::from([4.0, 8.0]));
+    let case_label = if state.search_case { "Aa ✓" } else { "Aa" };
+    let regex_label = if state.search_regex { ".* ✓" } else { ".*" };
+    let whole_label = if state.search_whole_word {
+        "Parola ✓"
+    } else {
+        "Parola"
+    };
+    let mut history_row = row![].spacing(4);
+    for entry in state.search_history.iter().take(5) {
+        history_row = history_row.push(dynamic_button(c, entry, Msg::SearchInput(entry.clone())));
+    }
+    let controls = column![
+        input,
+        row![filter_input, exclude_input].spacing(4),
+        row![
+            setting_button(case_label, Msg::SearchToggleCase),
+            setting_button(regex_label, Msg::SearchToggleRegex),
+            setting_button(whole_label, Msg::SearchToggleWholeWord),
+            setting_button(
+                if state.search_replace_open {
+                    "↔ ✓"
+                } else {
+                    "↔"
+                },
+                Msg::SearchReplaceToggle
+            ),
+            setting_button("Cerca", Msg::SearchRun),
+        ]
+        .spacing(4),
+        history_row,
+    ]
+    .spacing(4)
+    .padding(Padding::from([4.0, 4.0]));
+    let mut replace_row: Element<'_, Msg> = Space::new().height(Length::Fixed(0.0)).into();
+    if state.search_replace_open {
+        replace_row = row![
+            text_input("Sostituisci con...", &state.search_replace)
+                .style(qt_line_edit_style(chrome(state)))
+                .id(SEARCH_REPLACE_INPUT)
+                .on_input(Msg::SearchReplaceInput)
+                .on_submit(Msg::SearchReplaceAsk)
+                .padding(Padding::from([4.0, 8.0])),
+            setting_button("Tutti", Msg::SearchReplaceAsk),
+        ]
+        .spacing(4)
+        .padding(Padding::from([0.0, 4.0]))
+        .into();
+    }
+    let mut list = column![].spacing(0);
+    let mut current: Option<&Path> = None;
+    for hit in &state.search_results {
+        if current != Some(hit.path.as_path()) {
+            current = Some(hit.path.as_path());
+            let name = hit
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| hit.path.display().to_string());
+            list = list.push(
+                container(text(name).size(11).font(Font::DEFAULT))
+                    .padding(Padding::from([5.0, 6.0])),
+            );
+        }
+        let result = mouse_area(
+            container(
+                text(format!("{}: {}", hit.line, hit.text.trim()))
+                    .size(11)
+                    .font(Font::MONOSPACE)
+                    .width(Length::Fill),
+            )
+            .padding(Padding::from([2.0, 14.0]))
+            .width(Length::Fill),
+        )
+        .on_press(Msg::SearchOpen(hit.path.clone(), hit.line))
+        .on_right_press(Msg::PopupOpen(vec![
+            PopupItem::Item(
+                "Vai alla riga".to_string(),
+                Msg::SearchOpen(hit.path.clone(), hit.line),
+            ),
+            PopupItem::Item(
+                "Copia testo".to_string(),
+                Msg::CopyText(hit.text.trim().to_string()),
+            ),
+            PopupItem::Item(
+                "Copia posizione".to_string(),
+                Msg::CopyText(format!("{}:{}", hit.path.display(), hit.line)),
+            ),
+            PopupItem::Sep,
+            PopupItem::Item(
+                "Copia tutto".to_string(),
+                Msg::CopyText(
+                    state
+                        .search_results
+                        .iter()
+                        .map(|h| format!("{}:{}: {}", h.path.display(), h.line, h.text.trim()))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+            ),
+            PopupItem::Item(
+                "Copia CSV".to_string(),
+                Msg::CopyText(
+                    state
+                        .search_results
+                        .iter()
+                        .map(|h| {
+                            format!(
+                                "{},{},\"{}\"",
+                                h.path.display(),
+                                h.line,
+                                h.text.trim().replace('"', "\"\"")
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+            ),
+            PopupItem::Item(
+                "Sostituisci nel file".to_string(),
+                Msg::SearchReplaceHit(hit.path.clone(), hit.line),
+            ),
+        ]));
+        list = list.push(result);
+    }
+    if !state.search_note.is_empty() {
+        list = list.push(
+            container(text(state.search_note.clone()).size(10)).padding(Padding::from([4.0, 6.0])),
+        );
+    }
+    column![controls, replace_row, scrollable(list).height(Length::Fill)]
+        .height(Length::Fill)
+        .into()
+}
+
+pub(crate) fn replace_overlay(state: &State) -> Element<'_, Msg> {
+    let panel = container(
+        column![
+            text("Sostituire in tutti i file?").size(15),
+            text(format!(
+                "{} → {} sotto {}",
+                state.search_query,
+                state.search_replace,
+                state.file_browser_root.display()
+            ))
+            .size(11),
+            text(format!(
+                "Filtro: {} · Escludi: {}",
+                state.search_filter, state.search_exclude
+            ))
+            .size(10),
+            text("I documenti modificati non salvati vengono saltati.").size(10),
+            row![
+                Space::new().width(Length::Fill),
+                setting_button("Annulla", Msg::SearchReplaceCancel),
+                setting_button("Sostituisci", Msg::SearchReplaceConfirm),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(520.0))
+    .padding(Padding::from(16))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(chrome(state).panel_alt)),
+        border: Border {
+            color: chrome(state).border,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+pub(crate) fn spreadsheet_view(state: &State) -> Element<'_, Msg> {
+    let Some(tab) = state.active() else {
+        return text("Nessun documento attivo").size(12).into();
+    };
+    let Some((_, table)) = state.spreadsheet_cache.get(&tab) else {
+        return text("Anteprima tabella non disponibile").size(12).into();
+    };
+    let controls = row![
+        text_input("Valore cella", &state.spreadsheet_cell)
+            .style(qt_line_edit_style(chrome(state)))
+            .on_input(Msg::SpreadsheetInput)
+            .on_submit(Msg::SpreadsheetCommit)
+            .padding(Padding::from([3.0, 8.0])),
+        setting_button("Applica", Msg::SpreadsheetCommit),
+        setting_button("Riga +", Msg::SpreadsheetAddRow),
+        setting_button("Riga −", Msg::SpreadsheetDeleteRow),
+        setting_button("Col +", Msg::SpreadsheetAddColumn),
+        setting_button("Col −", Msg::SpreadsheetDeleteColumn),
+        setting_button(",", Msg::SpreadsheetDelimiter(',')),
+        setting_button(";", Msg::SpreadsheetDelimiter(';')),
+        setting_button("Tab", Msg::SpreadsheetDelimiter('\t')),
+        setting_button("Salva", Msg::SpreadsheetSave),
+        setting_button("Salva come…", Msg::SpreadsheetSaveAs),
+        setting_button("Importa", Msg::SpreadsheetImport),
+    ]
+    .spacing(4)
+    .padding(Padding::from([4.0, 6.0]));
+    if table.rows.is_empty() {
+        return column![
+            controls,
+            container(text("Apri o importa un file .csv/.tsv").size(12)).padding(Padding::from(8)),
+        ]
+        .height(Length::Fill)
+        .into();
+    }
+    let mut grid = column![].spacing(0);
+    for (row_index, row) in table.rows.iter().take(2000).enumerate() {
+        let mut line = row![].spacing(0);
+        line = line.push(
+            container(
+                text(format!("{row_index:>4}"))
+                    .size(11)
+                    .font(Font::MONOSPACE),
+            )
+            .width(Length::Fixed(52.0))
+            .padding(Padding::from([2.0, 4.0])),
+        );
+        for (col_index, field) in row.iter().take(64).enumerate() {
+            let selected = state.spreadsheet_selection == Some((row_index, col_index));
+            let background = if selected {
+                Color::from_rgb(0.22, 0.32, 0.48)
+            } else {
+                Color::TRANSPARENT
+            };
+            line = line.push(
+                mouse_area(
+                    container(text(field.clone()).size(11).font(Font::MONOSPACE))
+                        .width(Length::Fixed(140.0))
+                        .padding(Padding::from([2.0, 4.0]))
+                        .style(move |_| container::Style {
+                            background: Some(Background::Color(background)),
+                            ..Default::default()
+                        }),
+                )
+                .on_press(Msg::SpreadsheetSelect(row_index, col_index)),
+            );
+        }
+        grid = grid.push(line);
+    }
+    column![
+        controls,
+        scrollable(
+            scrollable(grid).direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::default(),
+            ))
+        )
+        .height(Length::Fill)
+        .width(Length::Fill),
+    ]
+    .height(Length::Fill)
+    .into()
+}
+
+pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let header = row![
+        panel_tab("Build", state.panels.bottom_tab <= 1, Msg::BottomTab(0), c),
+        panel_tab("Clip", state.panels.bottom_tab == 3, Msg::BottomTab(3), c),
+        panel_tab("Data", state.panels.bottom_tab == 4, Msg::BottomTab(4), c),
+    ]
+    .spacing(1);
+    // La scheda REST compare quando il REST Client è stato aperto.
+    let header = if state.rest.loaded || state.panels.bottom_tab == rest_panel::TAB {
+        header.push(panel_tab(
+            "REST",
+            state.panels.bottom_tab == rest_panel::TAB,
+            Msg::BottomTab(rest_panel::TAB),
+            c,
+        ))
+    } else {
+        header
+    };
+    let header =
+        if state.settings.languagetool_enabled() || state.panels.bottom_tab == lt_panel::TAB {
+            header.push(panel_tab(
+                "LanguageTool",
+                state.panels.bottom_tab == lt_panel::TAB,
+                Msg::BottomTab(lt_panel::TAB),
+                c,
+            ))
+        } else {
+            header
+        };
+    let header = if state.pq.loaded || state.panels.bottom_tab == pq_panel::TAB {
+        header.push(panel_tab(
+            "PQ",
+            state.panels.bottom_tab == pq_panel::TAB,
+            Msg::BottomTab(pq_panel::TAB),
+            c,
+        ))
+    } else {
+        header
+    };
+    let header = row![
+        header,
+        Space::new().width(Length::Fill),
+        panel_tab("×", false, Msg::ToggleBottomPanel, c),
+    ]
+    .spacing(1);
+    let body: Element<'_, Msg> = match state.panels.bottom_tab {
+        3 => clip_history::view(state),
+        4 => spreadsheet_view(state),
+        rest_panel::TAB => rest_panel::view(state),
+        pq_panel::TAB => pq_panel::view(state),
+        lt_panel::TAB => lt_panel::view(state),
+        _ => build_panel::view(state),
+    };
+    container(column![header, body].height(Length::Fill))
+        .height(Length::Fixed(f32::from(
+            state.panels.bottom_height.max(120),
+        )))
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.panel)),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+pub(crate) fn right_panel(state: &State, vertical: bool) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let header = row![
+        container(text("Anteprima").size(11).color(c.text_dim)).padding(Padding::from([4.0, 8.0])),
+        Space::new().width(Length::Fill),
+        panel_tab("×", false, Msg::ToggleRightPanel, c),
+    ]
+    .spacing(1);
+    container(column![header, preview_view(state)].height(Length::Fill))
+        .height(if vertical {
+            Length::Fixed(f32::from(state.settings.preview_height()))
+        } else {
+            Length::Fill
+        })
+        .width(if vertical {
+            Length::Fill
+        } else {
+            Length::Fixed(f32::from(state.panels.right_width.max(240)))
+        })
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.panel)),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+/// Scheda «Diagnostica»: marcatori inline dell'editor (errori, avvisi,
+/// informazioni) con riga/colonna e salto al punto.
+pub(crate) fn build_diagnostics_panel(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let Some(editor) = state.active_editor() else {
+        return container(text("Nessun documento attivo").size(11).color(c.text_dim))
+            .padding(Padding::from([8.0, 12.0]))
+            .into();
+    };
+    if editor.diagnostics().is_empty() {
+        return container(
+            text("Nessun diagnostico per il documento attivo")
+                .size(11)
+                .color(c.text_dim),
+        )
+        .padding(Padding::from([8.0, 12.0]))
+        .into();
+    }
+    let path = active_path(state);
+    let mut list = column![].spacing(0);
+    for diagnostic in editor.diagnostics() {
+        let (line, column) = editor.cursor_position_of(ByteOffset(diagnostic.start));
+        let kind = match diagnostic.kind {
+            oxi_editor::DiagKind::Error => "Errore",
+            oxi_editor::DiagKind::Warning => "Avviso",
+            oxi_editor::DiagKind::Info => "Info",
+            oxi_editor::DiagKind::Grammar => "LanguageTool",
+        };
+        let label = format!("{kind}  riga {line}:{column}");
+        let row: Element<'_, Msg> = match path.clone() {
+            Some(path) => mouse_area(
+                container(text(label).size(10).font(Font::MONOSPACE))
+                    .padding(Padding::from([2.0, 10.0]))
+                    .width(Length::Fill),
+            )
+            .on_press(Msg::DiagnosticOpen(path, line, column))
+            .into(),
+            None => container(text(label).size(10).font(Font::MONOSPACE))
+                .padding(Padding::from([2.0, 10.0]))
+                .into(),
+        };
+        list = list.push(row);
+    }
+    scrollable(list).height(Length::Fill).into()
+}

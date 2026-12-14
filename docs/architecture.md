@@ -17,6 +17,12 @@ Rust test suite. Historical design documents are archived in
 | Platform | `oxi-config`, `oxi-session`, `oxi-ui-model`, `oxi-search`, `oxi-crypto`, `oxi-http`, `oxi-lsp`, `oxi-plugin` | TOML settings schema, session restore, menu model, search, crypto, HTTP, LSP client, signed WASM plugin runtime + built-in plugins |
 | Desktop | `oxi-desktop` | iced 0.14 application: menubar (Qt-Fusion style), panels, preview, settings UI, i18n (YAML in `assets/i18n/`), themes |
 
+Inside `oxi-desktop`, `main.rs` keeps the central types (`State`, `Msg`)
+and the dispatch; the rest is split by function under `src/app/`
+(views, dialogs, preview, LSP, terminal, build, `run_action`, the
+`impl State` blocks and the six `update_*` message groups). See
+[ADR 0018](adr/0018-spezzare-main-rs.md).
+
 The legacy PyO3 oracle crates (`oxi-*-py`) were removed once parity
 closed: the 2.3.0 tree is preserved at tag `v2.3.0-oracle`, and the
 differential fixtures under `fixtures/` remain as data (see

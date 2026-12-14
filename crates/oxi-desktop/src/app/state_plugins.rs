@@ -1,0 +1,294 @@
+//! Comandi dei plugin e appunti.
+//!
+//! Blocco `impl State` spostato da `main.rs` senza riscritture (ADR 0018).
+
+use crate::*;
+
+impl State {
+    /// Titolo e `takes_selection` del comando di un plugin.
+    pub(crate) fn plugin_command_info(
+        &self,
+        plugin: &str,
+        command: &str,
+    ) -> Option<(String, bool)> {
+        let manifest = self
+            .plugins
+            .find(plugin)
+            .map(|builtin| builtin.manifest())
+            .or_else(|| {
+                self.external_plugins
+                    .iter()
+                    .find(|entry| entry.manifest.id == plugin)
+                    .map(|entry| &entry.manifest)
+            })?;
+        manifest
+            .commands
+            .iter()
+            .find(|entry| entry.id == command)
+            .map(|entry| (entry.title.clone(), entry.takes_selection))
+    }
+
+    /// Argomenti comuni ai plugin: testo selezionato, cartella di lavoro e
+    /// percorso del documento (serve ai formattatori per scegliere il parser).
+    pub(crate) fn plugin_args(&self, text: &str) -> serde_json::Value {
+        let document = active_path(self);
+        let directory = document
+            .as_ref()
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| self.file_browser_root.clone());
+        serde_json::json!({
+            "text": text,
+            "directory": directory.to_string_lossy(),
+            "path": document.map(|path| path.to_string_lossy().into_owned()),
+        })
+    }
+
+    pub(crate) fn run_plugin(
+        &mut self,
+        plugin: &str,
+        command: &str,
+        text: &str,
+        params: Option<serde_json::Value>,
+    ) -> Result<PluginResult, String> {
+        let mut args = self.plugin_args(text);
+        if let Some(params) = params
+            && let Some(object) = args.as_object_mut()
+        {
+            object.insert("params".to_string(), params);
+        }
+        if plugin == "oxipad.ai"
+            && let Some(object) = args.as_object_mut()
+        {
+            object.insert(
+                "ai_endpoint".to_string(),
+                serde_json::Value::String(self.settings.ai_endpoint()),
+            );
+            object.insert(
+                "ai_model".to_string(),
+                serde_json::Value::String(self.settings.ai_model()),
+            );
+            object.insert(
+                "ai_api_key".to_string(),
+                serde_json::Value::String(self.settings.ai_api_key()),
+            );
+        }
+        if plugin == "oxipad.languagetool"
+            && let Some(object) = args.as_object_mut()
+        {
+            object.insert(
+                "languagetool_endpoint".to_string(),
+                serde_json::Value::String(self.settings.languagetool_endpoint()),
+            );
+            object.insert(
+                "languagetool_language".to_string(),
+                serde_json::Value::String(self.settings.languagetool_language()),
+            );
+            object.insert(
+                "languagetool_max_chars".to_string(),
+                serde_json::json!(self.settings.languagetool_max_chars()),
+            );
+            object.insert(
+                "languagetool_command".to_string(),
+                serde_json::Value::String(self.settings.languagetool_command()),
+            );
+            object.insert(
+                "languagetool_enabled".to_string(),
+                serde_json::json!(self.settings.languagetool_enabled()),
+            );
+            object.insert(
+                "languagetool_auto_start".to_string(),
+                serde_json::json!(self.settings.languagetool_auto_start()),
+            );
+        }
+        if plugin == "oxipad.formatter"
+            && let Some(object) = args.as_object_mut()
+        {
+            // Senza language/command il builtin rispondeva sempre
+            // "comando non configurato": stessa logica del
+            // format-on-save (format_saved_text).
+            let mode = self
+                .active_editor()
+                .map_or(HighlightMode::Plain, |editor| editor.highlight_mode());
+            let path = active_path(self).unwrap_or_default();
+            let language = formatter_language(&mode, &path).unwrap_or_default();
+            let command = if matches!(language.as_str(), "json" | "xml") {
+                String::new()
+            } else {
+                self.fmt_saved_commands
+                    .get(&language)
+                    .filter(|command| !command.trim().is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| default_formatter_command(&language).to_string())
+            };
+            object.insert("language".to_string(), serde_json::Value::String(language));
+            object.insert(
+                "formatter_command".to_string(),
+                serde_json::Value::String(command),
+            );
+        }
+        let value = if let Some(builtin) = self.plugins.find(plugin) {
+            builtin.call(command, &args)
+        } else if let Some(external) = self
+            .external_plugins
+            .iter()
+            .find(|entry| entry.manifest.id == plugin)
+        {
+            external.runtime.call(command, args).map(|call| call.result)
+        } else {
+            return Err(format!("plugin sconosciuto: {plugin}"));
+        };
+        let value = value.map_err(|error| error.to_string())?;
+        if let Some(replacement) = value.get("replacement").and_then(serde_json::Value::as_str) {
+            return Ok(PluginResult::Replacement(replacement.to_string()));
+        }
+        value
+            .get("output")
+            .and_then(serde_json::Value::as_str)
+            .map(|output| PluginResult::Output(output.to_string()))
+            .ok_or_else(|| "il plugin non ha restituito né `replacement` né `output`".to_string())
+    }
+
+    pub(crate) fn remember_clipboard(&mut self, text: &str) {
+        clip_history::remember(self, text);
+    }
+
+    pub(crate) fn copy_selection(&mut self, cut: bool) -> Task<Msg> {
+        let Some(tab) = self.active() else {
+            return Task::none();
+        };
+        // Scheda PDF: Ctrl+C ricopia il testo selezionato col mouse.
+        if let Some(pdf) = self.pdf_tabs.get(&tab) {
+            let Some(selection) = &pdf.selection else {
+                self.status = "Nessuna selezione".to_string();
+                return Task::none();
+            };
+            let text = selection.text.clone();
+            self.status = format!(
+                "Testo copiato negli appunti ({} caratteri)",
+                text.chars().count()
+            );
+            return iced::clipboard::write(text);
+        }
+        let text = self
+            .documents
+            .get(&tab)
+            .map(|editor| editor.copy_text())
+            .unwrap_or_default();
+        if text.is_empty() {
+            self.status = "Nessuna selezione".to_string();
+            return Task::none();
+        }
+        self.remember_clipboard(&text);
+        self.rectangle_clipboard = self
+            .documents
+            .get(&tab)
+            .filter(|editor| editor.is_rectangular())
+            .map(|_| text.clone());
+        if cut
+            && let Some(editor) = self.documents.get_mut(&tab)
+            && editor.delete_selected()
+        {
+            self.doc_stats
+                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+            self.model.apply(Command::SetModified {
+                tab,
+                modified: true,
+            });
+        }
+        iced::clipboard::write(text)
+    }
+
+    pub(crate) fn paste_clipboard(&mut self, text: &str) {
+        self.remember_clipboard(text);
+        let Some(tab) = self.active() else { return };
+        let Some(editor) = self.documents.get_mut(&tab) else {
+            return;
+        };
+        // Smart-paste Markdown come upstream: URL incollato su selezione
+        // diventa un link; URL immagine senza selezione diventa `![](url)`.
+        let smart: Option<String> = if editor.highlight_mode() == HighlightMode::Markdown {
+            let value = text.trim();
+            let selected = editor.selected_text();
+            if !selected.is_empty() && is_simple_url(value) {
+                Some(if value.contains(')') {
+                    format!("[{selected}](<{value}>)")
+                } else {
+                    format!("[{selected}]({value})")
+                })
+            } else if selected.is_empty() && is_image_url_simple(value) {
+                Some(format!("![]({value})"))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let block = self.rectangle_clipboard.as_deref() == Some(text);
+        let inserted = if let Some(smart) = smart {
+            smart
+        } else if self.settings.auto_indent_paste() && text.contains('\n') {
+            let caret = editor.cursor().0 as usize;
+            reindent_paste(editor.text(), caret, text)
+        } else {
+            text.to_string()
+        };
+        let pasted = if block {
+            editor.paste_rectangle(text)
+        } else {
+            editor.insert(&inserted)
+        };
+        if pasted {
+            self.doc_stats
+                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+            self.model.apply(Command::SetModified {
+                tab,
+                modified: true,
+            });
+        }
+    }
+
+    pub(crate) fn replace_active_selection(&mut self, replacement: &str) -> Result<(), String> {
+        let Some(tab) = self.active() else {
+            return Err("nessun documento attivo".to_string());
+        };
+        let Some(editor) = self.documents.get_mut(&tab) else {
+            return Err("nessun documento attivo".to_string());
+        };
+        if !editor.insert(replacement) {
+            return Err("sostituzione non applicata".to_string());
+        }
+        self.doc_stats
+            .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+        self.model.apply(Command::SetModified {
+            tab,
+            modified: true,
+        });
+        if self.outline_visible() {
+            self.refresh_outline();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_plugin_command(
+        &mut self,
+        plugin: &str,
+        command: &str,
+        text: String,
+        params: Option<serde_json::Value>,
+    ) -> Result<(String, Option<String>), String> {
+        let title = self
+            .plugin_command_info(plugin, command)
+            .map_or_else(|| format!("{plugin}: {command}"), |(title, _)| title);
+        match self.run_plugin(plugin, command, &text, params)? {
+            PluginResult::Replacement(replacement) => {
+                self.replace_active_selection(&replacement)?;
+                Ok((format!("{title}: applicato"), None))
+            }
+            PluginResult::Output(output) => {
+                let summary = format!("{title}: completato");
+                self.info = Some((title, output.clone()));
+                Ok((summary, Some(output)))
+            }
+        }
+    }
+}

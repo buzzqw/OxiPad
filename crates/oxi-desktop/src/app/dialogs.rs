@@ -1,0 +1,1413 @@
+//! Dialoghi generici: conferme, prompt, palette, Vai a…, aiuto, cifratura.
+//!
+//! Spostato da `main.rs` senza riscritture (ADR 0018).
+
+use crate::*;
+use iced::widget::column;
+
+pub(crate) fn window_close_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
+    let panel = container(
+        column![
+            text("Ci sono documenti modificati non salvati.")
+                .size(15)
+                .color(c.text),
+            text("Chiudere comunque?").size(13).color(c.text),
+            row![
+                Space::new().width(Length::Fill),
+                setting_button("Annulla", Msg::CancelWindowClose),
+                setting_button("Chiudi senza salvare", Msg::ConfirmWindowClose),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(430.0))
+    .padding(Padding::from(16))
+    .style(move |_| {
+        let mut style = overlay_style(c, dark);
+        style.border.color = Color::from_rgb(0.45, 0.25, 0.25);
+        style
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+pub(crate) fn reload_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
+    let panel = container(
+        column![
+            text("Il documento ha modifiche non salvate.")
+                .size(15)
+                .color(c.text),
+            text("Ricaricare dal disco e scartare le modifiche?")
+                .size(13)
+                .color(c.text),
+            row![
+                Space::new().width(Length::Fill),
+                setting_button("Annulla", Msg::ReloadCancel),
+                setting_button("Ricarica", Msg::ReloadConfirm),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(460.0))
+    .padding(Padding::from(16))
+    .style(move |_| {
+        let mut style = overlay_style(c, dark);
+        style.border.color = Color::from_rgb(0.45, 0.25, 0.25);
+        style
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+pub(crate) fn odt_save_overlay(state: &State) -> Element<'_, Msg> {
+    let source = state
+        .pending_odt_save
+        .and_then(|tab| state.odt_sources.get(&tab))
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
+    let panel = container(
+        column![
+            text("Il documento è stato importato da ODT").size(15),
+            text(format!("Origine: {source}")).size(11),
+            text("Il formato ODT non può essere riscritto in modo sicuro.").size(11),
+            text("Verrà salvato solo un file Markdown (.md). Formattazione, stili e oggetti originali non sono garantiti.").size(11),
+            row![
+                Space::new().width(Length::Fill),
+                setting_button("Annulla", Msg::SaveOdtCancel),
+                setting_button("Salva .md", Msg::SaveOdtConfirm),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(560.0))
+    .padding(Padding::from(16))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(chrome(state).panel_alt)),
+        border: Border {
+            color: chrome(state).border,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+pub(crate) fn spreadsheet_save_overlay(state: &State) -> Element<'_, Msg> {
+    let source = state
+        .pending_spreadsheet_save
+        .and_then(|tab| state.spreadsheet_sources.get(&tab))
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
+    let panel = container(
+        column![
+            text("Il foglio è stato importato da Excel/ODS").size(15),
+            text(format!("Origine: {source}")).size(11),
+            text("Il file originale non può essere riscritto in modo sicuro.").size(11),
+            text("Verrà salvato solo un file CSV. Formule, formattazione, più fogli e tipi originali non sono garantiti.").size(11),
+            row![
+                Space::new().width(Length::Fill),
+                setting_button("Annulla", Msg::SaveSpreadsheetCancel),
+                setting_button("Salva CSV", Msg::SaveSpreadsheetConfirm),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(560.0))
+    .padding(Padding::from(16))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(chrome(state).panel_alt)),
+        border: Border {
+            color: chrome(state).border,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+/// Dialogo «Controllo riferimenti LaTeX» (checker TeXstudio-like):
+/// non definiti, duplicati, inutilizzati, con salto alla riga.
+pub(crate) fn refcheck_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let mut list = column![].spacing(2);
+    if state.refcheck_items.is_empty() {
+        list = list.push(
+            text("Nessun problema: riferimenti e citazioni sono definiti.")
+                .size(13)
+                .color(c.text),
+        );
+    }
+    for (index, (kind, key, file, line)) in state.refcheck_items.iter().enumerate() {
+        let where_text = file.as_ref().map_or_else(String::new, |path| {
+            format!("{}:{}", path.display(), line + 1)
+        });
+        list = list.push(
+            mouse_area(
+                container(
+                    row![
+                        text(kind.clone())
+                            .size(12)
+                            .color(c.text_dim)
+                            .width(Length::Fixed(150.0)),
+                        text(key.clone())
+                            .size(13)
+                            .color(c.text)
+                            .font(Font::MONOSPACE)
+                            .width(Length::Fill),
+                        text(where_text).size(11).color(c.text_dim),
+                    ]
+                    .spacing(8),
+                )
+                .padding(Padding::from([4.0, 8.0]))
+                .width(Length::Fill),
+            )
+            .on_press(Msg::RefCheckGoto(index)),
+        );
+    }
+    let panel = container(
+        column![
+            row![
+                text("Controllo riferimenti LaTeX").size(18).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::RefCheckClose),
+            ]
+            .spacing(8),
+            settings_divider(c),
+            scrollable(list).height(Length::Fill),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(680.0))
+    .height(Length::FillPortion(1))
+    .padding(Padding::from(20))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(c.panel_alt)),
+        border: Border {
+            color: c.border,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+pub(crate) fn completion_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let mut list = column![].spacing(0);
+    let selected = state.completion_selected;
+    if !state.completion_items.is_empty() {
+        for (index, item) in state.completion_items.iter().take(80).enumerate() {
+            let label = if item.detail.is_empty() {
+                item.label.clone()
+            } else {
+                format!("{}  · {}", item.label, item.detail)
+            };
+            let highlight = index == selected;
+            let fg = if highlight { Color::WHITE } else { c.text };
+            list = list.push(
+                mouse_area(
+                    container(
+                        text(label)
+                            .size(12)
+                            .font(Font::MONOSPACE)
+                            .color(fg)
+                            .width(Length::Fill),
+                    )
+                    .padding(Padding::from([3.0, 8.0]))
+                    .width(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(if highlight {
+                            Color::from_rgb8(0x30, 0x8c, 0xc6)
+                        } else {
+                            c.panel_alt
+                        })),
+                        ..Default::default()
+                    }),
+                )
+                .on_press(Msg::CompletionPick(index)),
+            );
+        }
+    } else {
+        for (index, item) in state.lsp_completions.iter().take(80).enumerate() {
+            let label = match &item.detail {
+                Some(detail) if !detail.is_empty() => format!("{}  · {detail}", item.label),
+                _ => item.label.clone(),
+            };
+            list = list.push(
+                mouse_area(
+                    container(
+                        text(label)
+                            .size(12)
+                            .font(Font::MONOSPACE)
+                            .width(Length::Fill),
+                    )
+                    .padding(Padding::from([3.0, 8.0]))
+                    .width(Length::Fill),
+                )
+                .on_press(Msg::CompletionPick(index)),
+            );
+        }
+    }
+    // Elenco compatto ancorato al caret, come il QCompleter di NotePadPQ:
+    // prima era una finestra fissa al centro con titolo e ×, lontana dal
+    // punto in cui si scrive. Esc chiude, Invio/Tab accettano.
+    const WIDTH: f32 = 420.0;
+    let rows = state
+        .completion_items
+        .len()
+        .max(state.lsp_completions.len())
+        .clamp(1, 12);
+    #[allow(clippy::cast_precision_loss)]
+    let height = rows as f32 * 21.5 + 4.0;
+    let panel = container(scrollable(list).height(Length::Fixed(height)))
+        .width(Length::Fixed(WIDTH))
+        .padding(Padding::from(2))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(chrome(state).panel_alt)),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: 3.0.into(),
+            },
+            shadow: iced::Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+                offset: iced::Vector::new(0.0, 3.0),
+                blur_radius: 8.0,
+            },
+            ..Default::default()
+        });
+    let editor = state.active_editor();
+    let anchor = editor.and_then(Editor::caret_anchor);
+    let area = editor.and_then(Editor::screen_bounds);
+    let (Some(caret), Some((area_x, area_y, area_width, area_height))) = (anchor, area) else {
+        return container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .into();
+    };
+    // Limiti: l'area dell'editor (`window_size` può non seguire la
+    // finestra reale). Sotto il caret; sopra se in fondo non c'è spazio.
+    let bottom = area_y + area_height;
+    let below = caret.y + caret.height + 2.0;
+    let total = height + 6.0;
+    let y = if below + total <= bottom || caret.y - total < area_y {
+        below.min((bottom - total).max(area_y))
+    } else {
+        caret.y - total - 2.0
+    };
+    let x = caret
+        .x
+        .min((area_x + area_width - WIDTH - 4.0).max(area_x))
+        .max(0.0);
+    column![
+        Space::new().height(Length::Fixed(y)),
+        row![Space::new().width(Length::Fixed(x)), panel],
+    ]
+    .into()
+}
+
+pub(crate) fn password_overlay(state: &State) -> Element<'_, Msg> {
+    let input = text_input("Password", &state.plugin_password)
+        .style(qt_line_edit_style(chrome(state)))
+        .id(PASSWORD_INPUT)
+        .on_input(Msg::PluginPassword)
+        .on_submit(Msg::PluginPasswordSubmit)
+        .padding(Padding::from([5.0, 8.0]));
+    let panel = container(
+        column![
+            text("Password per il plugin").size(14),
+            input,
+            row![
+                Space::new().width(Length::Fill),
+                setting_button("Annulla", Msg::PluginPasswordCancel),
+                setting_button("Esegui", Msg::PluginPasswordSubmit),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(360.0))
+    .padding(Padding::from(16))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(chrome(state).panel_alt)),
+        border: Border {
+            color: chrome(state).border,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    });
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+/// Overlay «Personalizza barra degli strumenti…»: mostra/nasconde i pulsanti
+/// della barra principale, con ripristino dei default.
+/// Pulizia lista toolbar come upstream: niente separatori doppi, né in
+/// testa né in coda, né lista di soli separatori.
+pub(crate) fn confirm_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
+    let discard = mouse_area(
+        container(text("Discard").size(13).color(Color::WHITE))
+            .padding(Padding::from([6.0, 16.0]))
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color::from_rgb(0.45, 0.20, 0.20))),
+                border: Border {
+                    color: Color::from_rgb(0.60, 0.28, 0.28),
+                    width: 1.0,
+                    radius: 3.0.into(),
+                },
+                ..Default::default()
+            }),
+    )
+    .on_press(Msg::ResolveClose(CloseReply::Discard));
+    let cancel = mouse_area(
+        container(text("Cancel").size(13).color(c.text))
+            .padding(Padding::from([6.0, 16.0]))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.panel_alt)),
+                border: Border {
+                    color: c.border,
+                    width: 1.0,
+                    radius: 3.0.into(),
+                },
+                ..Default::default()
+            }),
+    )
+    .on_press(Msg::ResolveClose(CloseReply::Cancel));
+    let panel = container(
+        column![
+            text("Chiudere il documento senza salvare?")
+                .size(15)
+                .color(c.text),
+            row![discard, cancel].spacing(8),
+        ]
+        .spacing(14),
+    )
+    .width(Length::Fixed(380.0))
+    .padding(Padding::from(16))
+    .style(move |_| overlay_style(c, dark));
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
+/// Voci della palette: `(percorso, azione, scorciatoia)`. Solo voci attive;
+/// il filtro richiede tutte le parole della ricerca, in qualsiasi ordine.
+pub(crate) fn filtered_actions(state: &State) -> Vec<(String, Action, String)> {
+    let words: Vec<&str> = state.palette_query.split_whitespace().collect();
+    let menus = state.commands();
+    // Un comando nascosto può ripetere una voce della barra: una volta sola.
+    let mut seen = Vec::new();
+    let mut scored: Vec<(i32, String, Action, String)> = menu::leaves(&menus)
+        .into_iter()
+        .filter(|(_, entry)| match entry {
+            Entry::Item { action, .. } if !seen.contains(&action) => {
+                seen.push(action);
+                true
+            }
+            _ => false,
+        })
+        .filter_map(|(path, entry)| match entry {
+            Entry::Item {
+                action,
+                shortcut,
+                enabled: true,
+                ..
+            } => {
+                // Fuzzy per parola (sottosequenza con bonus di confine):
+                // «salvat» trova «Salva tutto», «mn» trova «main».
+                let mut total = 0i32;
+                for word in &words {
+                    total += oxi_fuzzy::score(word, &path)?.0;
+                }
+                Some((total, path, action.clone(), shortcut.to_string()))
+            }
+            _ => None,
+        })
+        .collect();
+    // Stabile: a pari punteggio resta l'ordine dei menu.
+    scored.sort_by_key(|(score, ..)| std::cmp::Reverse(*score));
+    scored
+        .into_iter()
+        .take(60)
+        .map(|(_, path, action, shortcut)| (path, action, shortcut))
+        .collect()
+}
+
+/// Tiene la voce scelta della palette dentro le righe visibili: senza
+/// questo, con più di 14 risultati le frecce spostavano la selezione su
+/// comandi non disegnati e Invio ne eseguiva uno invisibile.
+pub(crate) fn palette_scroll_task(state: &State) -> Task<Msg> {
+    let top = (state.palette_selection as f32 - 6.0).max(0.0) * PALETTE_ROW_H;
+    operation::scroll_to(
+        PALETTE_LIST,
+        iced::widget::scrollable::AbsoluteOffset {
+            x: Some(0.0),
+            y: Some(top),
+        },
+    )
+}
+
+pub(crate) fn palette_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let entries = filtered_actions(state);
+    let mut list = column![].spacing(1);
+    for (index, (path, action, shortcut)) in entries.iter().enumerate() {
+        let selected = index == state.palette_selection;
+        let background = if selected {
+            if dark {
+                Color::from_rgb(0.20, 0.42, 0.78)
+            } else {
+                Color::from_rgb(0.80, 0.87, 0.98)
+            }
+        } else {
+            Color::TRANSPARENT
+        };
+        let fg = if selected && dark {
+            Color::WHITE
+        } else {
+            c.text
+        };
+        let row = row![
+            text(path.clone()).size(13).color(fg),
+            Space::new().width(Length::Fill),
+            text(shortcut.clone())
+                .size(12)
+                .color(if selected && dark { fg } else { c.text_dim }),
+        ]
+        .align_y(iced::alignment::Vertical::Center);
+        let item = container(row)
+            .width(Length::Fill)
+            .padding(Padding::from([5.0, 10.0]))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(background)),
+                border: Border {
+                    radius: 4.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        list = list.push(mouse_area(item).on_press(Msg::PaletteRun(action.clone())));
+    }
+    if entries.is_empty() {
+        list = list.push(
+            container(text("Nessun comando").size(12).color(c.text_dim))
+                .padding(Padding::from([5.0, 10.0])),
+        );
+    }
+    let input = text_input(
+        "Cerca un comando… (es. «ordina», «salva tutto»)",
+        &state.palette_query,
+    )
+    .style(qt_line_edit_style(c))
+    .id(PALETTE_INPUT)
+    .on_input(Msg::PaletteInput)
+    .on_submit(Msg::PaletteSubmit)
+    .padding(Padding::from([6.0, 10.0]));
+    let list: Element<'_, Msg> = if entries.is_empty() {
+        list.into()
+    } else {
+        scrollable(list)
+            .id(PALETTE_LIST)
+            .height(Length::Fixed(PALETTE_ROWS * PALETTE_ROW_H))
+            .into()
+    };
+    let panel = container(column![input, list].spacing(6))
+        .width(Length::Fixed(640.0))
+        .padding(Padding::from(8))
+        .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(mouse_area(panel).on_press(Msg::PanelPress))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Top)
+            .padding(Padding::from([60.0, 0.0])),
+    )
+    .on_press(Msg::PaletteClose)
+    .into()
+}
+
+/// Interpreta `riga` o `riga:colonna` (1-based) per l'overlay «Vai a…».
+pub(crate) fn parse_goto_anything_line(query: &str) -> Option<(u64, u64)> {
+    let (line, column) = match query.split_once(':') {
+        Some((line, column)) => (line, Some(column)),
+        None => (query, None),
+    };
+    let line = line.parse::<u64>().ok().filter(|line| *line > 0)?;
+    let column = match column {
+        Some(column) => column.parse::<u64>().ok().filter(|column| *column > 0)?,
+        None => 1,
+    };
+    Some((line, column))
+}
+
+/// I file di testo/sorgente valgono più degli artefatti di build (.aux,
+/// .log, .pdf...) quando il filtro corrisponde a entrambi.
+pub(crate) fn goto_file_rank(path: &Path) -> u8 {
+    let extension = path
+        .extension()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(
+        extension.as_str(),
+        "tex"
+            | "md"
+            | "markdown"
+            | "txt"
+            | "rs"
+            | "py"
+            | "c"
+            | "h"
+            | "cpp"
+            | "hpp"
+            | "js"
+            | "ts"
+            | "json"
+            | "toml"
+            | "yaml"
+            | "yml"
+            | "html"
+            | "css"
+            | "bib"
+            | "typ"
+            | "sh"
+    ) {
+        0
+    } else {
+        1
+    }
+}
+
+/// Voci visibili: riga esplicita, poi file e simboli che contengono tutte le
+/// parole cercate (come la palette comandi).
+pub(crate) fn goto_anything_matches(state: &State) -> Vec<GotoTarget> {
+    let query = state.goto_anything_query.trim().to_lowercase();
+    let mut out = Vec::new();
+    if let Some((line, column)) = parse_goto_anything_line(&query) {
+        out.push(GotoTarget::line(line, column));
+    }
+    if query.is_empty() {
+        out.extend(state.goto_anything_all.iter().cloned());
+    } else {
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let mut scored: Vec<(i32, GotoTarget)> = state
+            .goto_anything_all
+            .iter()
+            .chain(state.goto_lsp_symbols.iter())
+            .filter_map(|target| {
+                let mut total = 0i32;
+                for word in &words {
+                    total += oxi_fuzzy::score(word, &target.haystack)?.0;
+                }
+                Some((total, target.clone()))
+            })
+            .collect();
+        // Ranking storico primario (nome sopra percorso, sorgenti sopra
+        // artefatti di build); il punteggio fuzzy ordina a parità.
+        scored.sort_by(|(score_a, a), (score_b, b)| {
+            let rank = |target: &GotoTarget| {
+                let source_rank = match &target.kind {
+                    GotoKind::File(path) => goto_file_rank(path),
+                    GotoKind::Line { .. } | GotoKind::Symbol { .. } => 0,
+                };
+                (
+                    !target.primary().to_lowercase().contains(&query),
+                    source_rank,
+                )
+            };
+            rank(a).cmp(&rank(b)).then_with(|| score_b.cmp(score_a))
+        });
+        out.extend(scored.into_iter().map(|(_, target)| target));
+    }
+    out.truncate(200);
+    out
+}
+
+/// Tutte le voci dell'overlay per lo stato corrente. Calcolate all'apertura:
+/// i file e i simboli non cambiano mentre si digita il filtro.
+pub(crate) fn goto_targets(state: &State) -> Vec<GotoTarget> {
+    let mut targets: Vec<GotoTarget> = goto_project_files(state)
+        .into_iter()
+        .map(GotoTarget::file)
+        .collect();
+    let path = active_path(state);
+    if let Some((latex_path, text, files)) = state.active_latex_sources() {
+        push_latex_symbols(&mut targets, latex_path.as_ref(), &text, files);
+    } else if state
+        .active_editor()
+        .is_some_and(|editor| editor.highlight_mode() == HighlightMode::Markdown)
+    {
+        push_markdown_symbols(state, &mut targets, path);
+    }
+    targets
+}
+
+pub(crate) fn push_goto_file(files: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>, path: PathBuf) {
+    if !path.is_file() {
+        return;
+    }
+    let key = path.canonicalize().unwrap_or_else(|_| path.clone());
+    if seen.insert(key) {
+        files.push(path);
+    }
+}
+
+pub(crate) fn collect_goto_files(
+    directory: &Path,
+    depth: usize,
+    files: &mut Vec<PathBuf>,
+    seen: &mut HashSet<PathBuf>,
+) {
+    if depth > 4 || files.len() >= 600 {
+        return;
+    }
+    let Ok(read) = fs::read_dir(directory) else {
+        return;
+    };
+    let mut entries: Vec<_> = read.flatten().collect();
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            if BROWSER_SKIP.contains(&name.as_ref()) {
+                continue;
+            }
+            collect_goto_files(&path, depth + 1, files, seen);
+        } else {
+            push_goto_file(files, seen, path);
+        }
+    }
+}
+
+pub(crate) fn goto_project_files(state: &State) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut seen = HashSet::new();
+    for tab in state.model.snapshot().tabs.iter() {
+        if let Some(path) = &tab.path {
+            push_goto_file(&mut files, &mut seen, path.clone());
+        }
+    }
+    for file in state.project.files() {
+        push_goto_file(&mut files, &mut seen, file);
+    }
+    if let Some((_, _, latex_files)) = state.active_latex_sources() {
+        for file in latex_files {
+            push_goto_file(&mut files, &mut seen, file);
+        }
+    }
+    let start = active_path(state)
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| state.file_browser_root.clone());
+    collect_goto_files(&start, 0, &mut files, &mut seen);
+    files.sort_by(|a, b| {
+        let name = |path: &PathBuf| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().to_lowercase())
+                .unwrap_or_default()
+        };
+        name(a)
+            .cmp(&name(b))
+            .then_with(|| a.to_string_lossy().cmp(&b.to_string_lossy()))
+    });
+    files.truncate(600);
+    files
+}
+
+pub(crate) fn push_latex_symbols(
+    targets: &mut Vec<GotoTarget>,
+    path: Option<&PathBuf>,
+    text: &str,
+    files: Vec<PathBuf>,
+) {
+    let mut sources = Vec::new();
+    let mut seen = HashSet::new();
+    let current = path.and_then(|path| path.canonicalize().ok());
+    if files.is_empty() {
+        sources.push(IndexedSource::new(path.cloned(), text.to_string()));
+    }
+    for file in files {
+        let canonical = file.canonicalize().unwrap_or_else(|_| file.clone());
+        if !seen.insert(canonical.clone()) {
+            continue;
+        }
+        let content = if current.as_ref() == Some(&canonical) {
+            text.to_string()
+        } else {
+            fs::read_to_string(&file).unwrap_or_default()
+        };
+        sources.push(IndexedSource::new(Some(file), content));
+    }
+    let index = LatexIndex::build(sources, path.cloned());
+    for section in &index.sections {
+        targets.push(GotoTarget::symbol(
+            format!("§ {} {}", section.icon, section.name),
+            section.file.clone().or_else(|| path.cloned()),
+            section.line as u64,
+        ));
+    }
+    for definition in &index.definitions {
+        if definition.kind == "label" {
+            targets.push(GotoTarget::symbol(
+                format!("\\label{{{}}}", definition.key),
+                definition.file.clone().or_else(|| path.cloned()),
+                definition.line as u64,
+            ));
+        }
+    }
+}
+
+pub(crate) fn push_markdown_symbols(
+    state: &State,
+    targets: &mut Vec<GotoTarget>,
+    path: Option<PathBuf>,
+) {
+    let Some(editor) = state.active_editor() else {
+        return;
+    };
+    for (index, line) in editor.text().lines().enumerate() {
+        let trimmed = line.trim_start();
+        let level = trimmed.chars().take_while(|c| *c == '#').count();
+        if level == 0 || level > 6 {
+            continue;
+        }
+        let name = trimmed[level..].trim();
+        if name.is_empty() {
+            continue;
+        }
+        targets.push(GotoTarget::symbol(
+            format!("{} {name}", "#".repeat(level)),
+            path.clone(),
+            index as u64,
+        ));
+    }
+}
+
+pub(crate) fn run_goto_target(state: &mut State, target: GotoTarget) {
+    use GotoKind::{File, Line, Symbol};
+    state.goto_anything_open = false;
+    state.set_editor_keyboard(true);
+    match target.kind {
+        File(path) => {
+            let label = path.display().to_string();
+            if state.open_path_at(path, 1, 1) {
+                state.status = format!("Aperto {label}");
+            } else {
+                state.status = format!("Impossibile aprire {label}");
+            }
+        }
+        Line { line, column } => {
+            let Some(editor) = state.active_editor_mut() else {
+                return;
+            };
+            let at = textops::offset_of_line(editor.text(), line as usize, column as usize);
+            editor.set_selection(Selection::caret(ByteOffset(at as u64)));
+            editor.ensure_cursor_visible();
+            state.status = format!("Riga {line}:{column}");
+        }
+        Symbol { path, line } => {
+            let moved = if let Some(path) = path {
+                state.open_path_at(path, line + 1, 1)
+            } else if let Some(editor) = state.active_editor_mut() {
+                let at = editor.offset_for(line, 0);
+                editor.set_selection(Selection::caret(at));
+                editor.ensure_cursor_visible();
+                true
+            } else {
+                false
+            };
+            if moved {
+                state.status = format!("Riga {}", line + 1);
+            } else {
+                state.status = "Simbolo non raggiungibile".to_string();
+            }
+        }
+    }
+}
+
+pub(crate) fn goto_anything_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let entries = goto_anything_matches(state);
+    let mut list = column![].spacing(1);
+    for (index, target) in entries.iter().take(14).enumerate() {
+        let selected = index == state.goto_anything_selection;
+        let background = if selected {
+            if dark {
+                Color::from_rgb(0.20, 0.42, 0.78)
+            } else {
+                Color::from_rgb(0.80, 0.87, 0.98)
+            }
+        } else {
+            Color::TRANSPARENT
+        };
+        let fg = if selected && dark {
+            Color::WHITE
+        } else {
+            c.text
+        };
+        let item = container(text(target.label.clone()).size(13).color(fg))
+            .width(Length::Fill)
+            .padding(Padding::from([5.0, 10.0]))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(background)),
+                border: Border {
+                    radius: 4.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        list = list.push(mouse_area(item).on_press(Msg::GotoAnythingRun(index)));
+    }
+    if entries.is_empty() {
+        list = list.push(
+            container(
+                text("Nessun file, riga o simbolo")
+                    .size(12)
+                    .color(c.text_dim),
+            )
+            .padding(Padding::from([5.0, 10.0])),
+        );
+    }
+    let input = text_input(
+        "File, riga[:colonna] o simbolo… (es. «doc», «12:5», «Introduzione»)",
+        &state.goto_anything_query,
+    )
+    .style(qt_line_edit_style(c))
+    .id(GOTO_ANYTHING_INPUT)
+    .on_input(Msg::GotoAnythingInput)
+    .on_submit(Msg::GotoAnythingSubmit)
+    .padding(Padding::from([6.0, 10.0]));
+    let panel = container(
+        column![
+            text("Vai a…").size(13).color(c.text),
+            input,
+            list,
+            text("Invio: apri  ·  ↑↓: scegli  ·  Esc: chiudi")
+                .size(11)
+                .color(c.text_dim),
+        ]
+        .spacing(6),
+    )
+    .width(Length::Fixed(720.0))
+    .padding(Padding::from(8))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(mouse_area(panel).on_press(Msg::PanelPress))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Top)
+            .padding(Padding::from([60.0, 0.0])),
+    )
+    .on_press(Msg::GotoAnythingClose)
+    .into()
+}
+
+pub(crate) fn goto_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let total = state.active_editor().map_or(0, Editor::line_count);
+    let input = text_input(
+        &format!("Riga (1–{total}), opzionale :colonna"),
+        &state.goto_query,
+    )
+    .style(qt_line_edit_style(c))
+    .id(GOTO_INPUT)
+    .on_input(Msg::GotoInput)
+    .on_submit(Msg::GotoSubmit)
+    .padding(Padding::from([6.0, 10.0]));
+    let panel = container(
+        column![
+            text("Vai alla riga").size(13).color(c.text),
+            input,
+            text("Invio: vai  ·  Esc: chiudi")
+                .size(11)
+                .color(c.text_dim),
+        ]
+        .spacing(6),
+    )
+    .width(Length::Fixed(380.0))
+    .padding(Padding::from(10))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(mouse_area(panel).on_press(Msg::PanelPress))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Top)
+            .padding(Padding::from([60.0, 0.0])),
+    )
+    .on_press(Msg::GotoClose)
+    .into()
+}
+
+pub(crate) fn sort_dialog_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let mut choices = column![
+        text("Ordina righe").size(13).color(c.text),
+        text("Criterio").size(11).color(c.text_dim),
+    ]
+    .spacing(6);
+    for choice in SORT_CHOICES {
+        choices = choices.push(
+            iced::widget::Radio::new(choice.label(), choice, Some(state.sort_choice), |picked| {
+                Msg::SortPick(picked)
+            })
+            .text_size(12.0)
+            .width(Length::Fill)
+            .style(move |_, _status| iced::widget::radio::Style {
+                background: Background::Color(c.panel),
+                dot_color: c.text,
+                border_width: 1.0,
+                border_color: c.border,
+                text_color: Some(c.text),
+            }),
+        );
+    }
+    let panel = container(
+        column![
+            choices,
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "Annulla", Msg::SortClose),
+                settings_button(c, "OK", Msg::SortSubmit),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(420.0))
+    .padding(Padding::from(16))
+    .style(move |_| overlay_style(c, dark));
+    mouse_area(
+        container(mouse_area(panel).on_press(Msg::PanelPress))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center),
+    )
+    .on_press(Msg::SortClose)
+    .into()
+}
+
+pub(crate) fn prompt_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(prompt) = &state.prompt else {
+        return Space::new().into();
+    };
+    let input: Element<'_, Msg> = {
+        let field = text_input(&prompt.hint, &prompt.value)
+            .style(qt_line_edit_style(c))
+            .id(PROMPT_INPUT)
+            .on_input(Msg::PromptInput)
+            .on_submit(Msg::PromptSubmit)
+            .padding(Padding::from([6.0, 10.0]));
+        if prompt.kind.integer() {
+            row![
+                setting_button("−", Msg::PromptStep(-1)),
+                field,
+                setting_button("+", Msg::PromptStep(1)),
+            ]
+            .spacing(6)
+            .align_y(iced::alignment::Vertical::Center)
+            .into()
+        } else {
+            field.into()
+        }
+    };
+    let panel = container(
+        column![
+            row![
+                text(prompt.title.clone())
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                setting_button("✕", Msg::PromptClose),
+            ]
+            .align_y(iced::alignment::Vertical::Center)
+            .spacing(8),
+            settings_divider(c),
+            input,
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "Annulla", Msg::PromptClose),
+                settings_button(c, "OK", Msg::PromptSubmit),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(PROMPT_W))
+    .padding(Padding::from(16))
+    .style(move |_| overlay_style(c, dark));
+    modal_layer(panel.into(), dark, Msg::PromptClose)
+}
+
+/// Dialogo «Aiuto contestuale»: ricerca nell'indice del manuale.
+pub(crate) fn help_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(help) = &state.help else {
+        return Space::new().into();
+    };
+    let input = text_input("Cerca un argomento nel manuale…", &help.query)
+        .style(qt_line_edit_style(c))
+        .id(HELP_INPUT)
+        .on_input(Msg::HelpQuery)
+        .on_submit(Msg::HelpPick(0))
+        .padding(Padding::from([6.0, 10.0]));
+    let mut list = column![].spacing(1);
+    for (index, entry) in help.entries.iter().enumerate() {
+        list = list.push(
+            mouse_area(
+                container(
+                    text(entry.label.clone())
+                        .size(11)
+                        .color(c.text)
+                        .width(Length::Fill),
+                )
+                .padding(Padding::from([4.0, 8.0]))
+                .width(Length::Fill),
+            )
+            .on_press(Msg::HelpPick(index)),
+        );
+    }
+    if help.entries.is_empty() {
+        list = list.push(
+            text("Nessun argomento trovato nel manuale")
+                .size(11)
+                .color(c.text_dim),
+        );
+    }
+    let panel = container(
+        column![
+            row![
+                text("Aiuto contestuale")
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                setting_button("✕", Msg::HelpClose),
+            ]
+            .align_y(iced::alignment::Vertical::Center)
+            .spacing(8),
+            settings_divider(c),
+            input,
+            scrollable(list).height(Length::Fixed(340.0)),
+            text("Invio: apri la prima voce  ·  Esc: chiudi")
+                .size(10)
+                .color(c.text_dim),
+        ]
+        .spacing(8),
+    )
+    .width(Length::Fixed(640.0))
+    .padding(Padding::from(16))
+    .style(move |_| overlay_style(c, dark));
+    modal_layer(panel.into(), dark, Msg::HelpClose)
+}
+
+/// Dialogo «Cifra/Decifra»: algoritmo, password (con mostra/nascondi),
+/// formati legacy in decifratura e shift Cesare.
+pub(crate) fn crypto_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(dialog) = &state.crypto else {
+        return Space::new().into();
+    };
+    let algorithms = dialog.algorithms();
+    let mut choices = column![].spacing(2);
+    for (index, algorithm) in algorithms.iter().enumerate() {
+        let label = format!(
+            "{} {algorithm}",
+            if index == dialog.algorithm {
+                "●"
+            } else {
+                "○"
+            }
+        );
+        choices = choices.push(dynamic_button(c, &label, Msg::CryptoAlgorithm(index)));
+    }
+    let field = text_input("Password / chiave di cifratura", &dialog.password)
+        .style(qt_line_edit_style(c))
+        .id(CRYPTO_PASSWORD_INPUT)
+        .secure(!dialog.show)
+        .on_input(Msg::CryptoPassword)
+        .on_submit(Msg::CryptoSubmit)
+        .padding(Padding::from([6.0, 10.0]));
+    let mut body = column![
+        row![
+            text(if dialog.decrypt {
+                "Decifra testo"
+            } else {
+                "Cifra testo"
+            })
+            .size(14)
+            .color(c.text)
+            .width(Length::Fill),
+            setting_button("✕", Msg::CryptoClose),
+        ]
+        .align_y(iced::alignment::Vertical::Center)
+        .spacing(8),
+        settings_divider(c),
+        text("Algoritmo").size(12).color(c.text_dim),
+        choices,
+        row![
+            field,
+            setting_button(
+                if dialog.show { "Nascondi" } else { "Mostra" },
+                Msg::CryptoToggleShow
+            ),
+        ]
+        .spacing(6)
+        .align_y(iced::alignment::Vertical::Center),
+    ]
+    .spacing(8);
+    if dialog.decrypt {
+        body = body.push(setting_button(
+            if dialog.legacy {
+                "☑ Formati legacy"
+            } else {
+                "☐ Formati legacy"
+            },
+            Msg::CryptoToggleLegacy,
+        ));
+    }
+    if dialog.caesar() {
+        body = body.push(
+            text_input("Shift Cesare (1-25)", &dialog.shift)
+                .style(qt_line_edit_style(c))
+                .on_input(Msg::CryptoShift)
+                .padding(Padding::from([6.0, 10.0])),
+        );
+    }
+    body = body.push(
+        row![
+            Space::new().width(Length::Fill),
+            settings_button(c, "Annulla", Msg::CryptoClose),
+            settings_button(c, "OK", Msg::CryptoSubmit),
+        ]
+        .spacing(8),
+    );
+    let panel = container(body)
+        .width(Length::Fixed(520.0))
+        .padding(Padding::from(16))
+        .style(move |_| overlay_style(c, dark));
+    modal_layer(panel.into(), dark, Msg::CryptoClose)
+}
+
+/// Aggiorna il tooltip LaTeX dal puntatore: comando sotto la cella,
+/// documentazione dalla tabella upstream. Fuori dal LaTeX non mostra
+/// nulla.
+pub(crate) fn update_latex_hover(state: &mut State, line: u64, column: u64) {
+    state.latex_hover = None;
+    if line == u64::MAX {
+        return;
+    }
+    let Some(editor) = state.active_editor() else {
+        return;
+    };
+    if editor.highlight_mode() != HighlightMode::Latex {
+        return;
+    }
+    let offset = editor.offset_for(line, column).0 as usize;
+    let Some(command) = latex_tooltips::command_at(editor.text(), offset) else {
+        return;
+    };
+    if let Some(entry) = latex_tooltips::lookup(&command) {
+        state.latex_hover = Some((command, entry.clone()));
+    }
+}
+
+pub(crate) fn latex_tooltip_style(c: Chrome, dark: bool) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(if dark {
+            c.panel_alt
+        } else {
+            Color::from_rgb(0.99, 0.96, 0.84)
+        })),
+        border: Border {
+            color: if dark {
+                c.border
+            } else {
+                Color::from_rgb(0.78, 0.68, 0.0)
+            },
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+/// Riquadro della documentazione del comando LaTeX, ancorato al puntatore
+/// e tenuto dentro la finestra.
+pub(crate) fn latex_tooltip_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some((command, entry)) = &state.latex_hover else {
+        return Space::new().into();
+    };
+    let mut body = column![
+        text(&entry.signature)
+            .size(13)
+            .font(Font {
+                weight: iced::font::Weight::Bold,
+                ..Font::DEFAULT
+            })
+            .color(c.text),
+        text(&entry.description).size(11).color(c.text),
+    ]
+    .spacing(4);
+    if !entry.package.is_empty() {
+        body = body.push(
+            text(format!("Pacchetto: {}", entry.package))
+                .size(10)
+                .color(c.text_dim),
+        );
+    }
+    if !entry.example.is_empty() {
+        body = body.push(
+            text(&entry.example)
+                .size(10)
+                .font(Font::MONOSPACE)
+                .color(c.text),
+        );
+    }
+    body = body.push(text(format!("\\{command}")).size(9).color(c.text_dim));
+    let panel = container(body)
+        .width(Length::Fixed(440.0))
+        .padding(Padding::from(10))
+        .style(move |_| latex_tooltip_style(c, dark));
+    let width = 456.0;
+    let (pointer_x, pointer_y) = state.pointer_pos;
+    let x = (pointer_x + 16.0).min((state.window_size.0 - width).max(0.0));
+    let y = (pointer_y + 18.0).min((state.window_size.1 - 190.0).max(0.0));
+    column![
+        Space::new().height(Length::Fixed(y)),
+        row![Space::new().width(Length::Fixed(x)), panel],
+    ]
+    .into()
+}
+
+pub(crate) fn chooser_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some(chooser) = &state.chooser else {
+        return Space::new().into();
+    };
+    let mut list = column![text(chooser.title.clone()).size(13).color(c.text)].spacing(4);
+    for (index, label) in chooser.items.iter().enumerate() {
+        list = list.push(
+            mouse_area(
+                container(text(label.clone()).size(12).color(c.text))
+                    .padding(Padding::from([5.0, 8.0]))
+                    .width(Length::Fill),
+            )
+            .on_press(Msg::ChooserPick(index)),
+        );
+    }
+    let panel = container(
+        column![
+            row![
+                text(chooser.title.clone())
+                    .size(14)
+                    .color(c.text)
+                    .width(Length::Fill),
+                setting_button("✕", Msg::ChooserClose),
+            ]
+            .align_y(iced::alignment::Vertical::Center)
+            .spacing(8),
+            settings_divider(c),
+            list,
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "Annulla", Msg::ChooserClose),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(420.0))
+    .padding(Padding::from(16))
+    .style(move |_| overlay_style(c, dark));
+    modal_layer(panel.into(), dark, Msg::ChooserClose)
+}
+
+pub(crate) fn info_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some((title, body)) = &state.info else {
+        return Space::new().into();
+    };
+    let panel = container(
+        column![
+            row![
+                text(title.clone()).size(15).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Chiudi", Msg::InfoClose),
+            ]
+            .align_y(iced::alignment::Vertical::Center),
+            settings_divider(c),
+            scrollable(
+                text(body.clone())
+                    .size(12)
+                    .font(Font::MONOSPACE)
+                    .color(c.text)
+            )
+            .height(Length::Shrink),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(720.0))
+    .max_height(state.window_size.1 - 120.0)
+    .padding(Padding::from(16))
+    .style(move |_| overlay_style(c, dark));
+    modal_layer(panel.into(), dark, Msg::InfoClose)
+}

@@ -4963,13 +4963,11 @@ fn submenu_structure_matches_notepadpq() {
 #[test]
 fn preferences_controls_match_notepadpq() {
     isolate_network();
-    let source = include_str!("main.rs");
+    // ADR 0018: il dialogo vive in app/settings_dialog.rs, e
+    // `settings_overlay` è l'ultima funzione del file.
+    let source = include_str!("app/settings_dialog.rs");
     let start = source.find("fn settings_overlay").expect("overlay");
-    let end = source[start..]
-        .find("fn confirm_overlay")
-        .expect("fine overlay")
-        + start;
-    let overlay = &source[start..end];
+    let overlay = &source[start..];
     let labels = [
         "Dimensione carattere",
         "Famiglia carattere",

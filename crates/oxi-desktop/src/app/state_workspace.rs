@@ -1,0 +1,234 @@
+//! Sessione di lavoro: apertura, salvataggio e ripristino.
+//!
+//! Blocco `impl State` spostato da `main.rs` senza riscritture (ADR 0018).
+
+use crate::*;
+
+impl State {
+    pub(crate) fn restore_cursors(&mut self, workspace: Option<&Workspace>) {
+        let Some(workspace) = workspace else { return };
+        let snapshot = self.model.snapshot();
+        for tab in snapshot.tabs.iter() {
+            let Some(path) = tab.path.as_ref() else {
+                continue;
+            };
+            let Some(entry) = workspace.tabs.iter().find(|entry| entry.path == *path) else {
+                continue;
+            };
+            if let Some(editor) = self.documents.get_mut(&tab.id) {
+                let line = u64::from(entry.line.saturating_sub(1));
+                let column = u64::from(entry.col.saturating_sub(1));
+                editor.set_selection(Selection::caret(editor.offset_for(line, column)));
+            }
+        }
+    }
+
+    pub(crate) fn has_modified_documents(&self) -> bool {
+        self.model
+            .snapshot()
+            .tabs
+            .iter()
+            .any(|tab| tab.modified && self.documents.contains_key(&tab.id))
+    }
+
+    pub(crate) fn open_path_at(&mut self, path: PathBuf, line: u64, column: u64) -> bool {
+        let existing = self
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|tab| {
+                tab.path
+                    .as_deref()
+                    .is_some_and(|open| same_file_path(open, &path))
+            })
+            .map(|tab| tab.id);
+        let tab = if let Some(tab) = existing {
+            self.model.apply(Command::ActivateTab(tab));
+            Some(tab)
+        } else if path.is_file() {
+            let events = self.model.apply(Command::OpenPaths(vec![path.clone()]));
+            self.handle_events(events);
+            self.model
+                .snapshot()
+                .tabs
+                .iter()
+                .find(|tab| {
+                    tab.path
+                        .as_deref()
+                        .is_some_and(|open| same_file_path(open, &path))
+                })
+                .map(|tab| tab.id)
+        } else {
+            None
+        };
+        if let Some(tab) = tab {
+            self.load_deferred_tab(tab);
+        }
+        if let Some(tab) = tab
+            && let Some(editor) = self.documents.get_mut(&tab)
+        {
+            let at = editor.offset_for(line.saturating_sub(1), column.saturating_sub(1));
+            editor.set_selection(Selection::caret(at));
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn refresh_open_documents(&mut self) {
+        let snapshot = self.model.snapshot();
+        let dirty: HashSet<PathBuf> = snapshot
+            .tabs
+            .iter()
+            .filter(|tab| tab.modified)
+            .filter_map(|tab| tab.path.clone())
+            .collect();
+        for tab in snapshot.tabs.iter() {
+            let Some(path) = tab.path.clone() else {
+                continue;
+            };
+            if dirty.contains(&path) || self.pdf_tabs.contains_key(&tab.id) {
+                continue;
+            }
+            if let Ok(mut editor) = Editor::open(&path) {
+                self.settings.apply(&mut editor);
+                self.doc_stats
+                    .insert(tab.id, (editor.line_count(), editor.buffer().len_bytes()));
+                self.documents.insert(tab.id, editor);
+            }
+        }
+        self.refresh_file_browser();
+        self.refresh_outline();
+        self.refresh_markdown();
+    }
+
+    pub(crate) fn save_workspace(&self) {
+        if !self.settings.restore_session() {
+            // Niente sessione stantia: un file vecchio non deve risorgere
+            // quando il ripristino viene riabilitato.
+            let path = paths::session_path();
+            let _ = fs::remove_file(&path);
+            return;
+        }
+        let _ = self.workspace_snapshot().save(paths::session_path());
+    }
+
+    /// Sessione corrente come dato serializzabile.
+    pub(crate) fn workspace_snapshot(&self) -> Workspace {
+        let snapshot = self.model.snapshot();
+        let mut tabs = Vec::new();
+        let mut active = 0usize;
+        for tab in snapshot.tabs.iter() {
+            let Some(path) = tab.path.clone() else {
+                continue;
+            };
+            if Some(tab.id) == snapshot.active {
+                active = tabs.len();
+            }
+            let (line, column) = self
+                .documents
+                .get(&tab.id)
+                .map_or((0, 0), Editor::cursor_position);
+            tabs.push(WorkspaceTab {
+                sheet: self.sheet_tabs.contains_key(&tab.id),
+                path,
+                line: (line + 1) as u32,
+                col: (column + 1) as u32,
+            });
+        }
+        let mut unsaved = Vec::new();
+        for tab in snapshot
+            .tabs
+            .iter()
+            .filter(|_| self.settings.restore_unsaved_buffers())
+        {
+            if !tab.modified && tab.path.is_some() {
+                continue;
+            }
+            let Some(editor) = self.documents.get(&tab.id) else {
+                continue;
+            };
+            let (line, column) = editor.cursor_position();
+            unsaved.push(UnsavedContent {
+                content: editor.text().to_string(),
+                path: tab.path.clone(),
+                spreadsheet_source: self.spreadsheet_sources.get(&tab.id).cloned(),
+                odt_source: self.odt_sources.get(&tab.id).cloned(),
+                line: (line + 1) as u32,
+                col: (column + 1) as u32,
+            });
+        }
+        Workspace {
+            schema: WORKSPACE_SCHEMA,
+            active,
+            tabs,
+            panels: self.panels,
+            unsaved,
+        }
+    }
+
+    /// Sostituisce lo stato corrente con una sessione salvata.
+    pub(crate) fn load_workspace(&mut self, workspace: &Workspace) {
+        let tabs: Vec<TabId> = self
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .map(|tab| tab.id)
+            .collect();
+        for tab in tabs {
+            self.model.apply(Command::CloseTab {
+                tab,
+                unsaved: UnsavedPolicy::Discard,
+            });
+        }
+        self.documents.clear();
+        self.doc_stats.clear();
+        self.pdf_previews.clear();
+        self.pdf_views.clear();
+        self.outline_cache.clear();
+        self.markdown_cache.clear();
+        self.spreadsheet_cache.clear();
+        self.spreadsheet_sources.clear();
+        self.spreadsheet_imported.clear();
+        self.odt_sources.clear();
+        self.encodings.clear();
+        self.bookmarks.clear();
+        self.panels = workspace.panels;
+        let paths: Vec<PathBuf> = workspace.tabs.iter().map(|tab| tab.path.clone()).collect();
+        self.sheet_requests.extend(
+            workspace
+                .tabs
+                .iter()
+                .filter(|tab| tab.sheet)
+                .map(|tab| tab.path.clone()),
+        );
+        if paths.is_empty() {
+            self.model.apply(Command::NewUntitled);
+            self.insert_empty_tab();
+        } else {
+            // Nessuna domanda «Apri file CSV» per le schede della sessione.
+            self.quiet_open = true;
+            let events = self.model.apply(Command::OpenPaths(paths));
+            self.handle_events(events);
+            self.quiet_open = false;
+        }
+        if let Some(tab) = self
+            .model
+            .snapshot()
+            .tabs
+            .get(workspace.active)
+            .map(|tab| tab.id)
+        {
+            self.model.apply(Command::ActivateTab(tab));
+        }
+        self.restore_cursors(Some(workspace));
+        self.restore_unsaved(Some(workspace));
+        self.refresh_outline();
+        self.refresh_markdown();
+        self.refresh_spreadsheet();
+        self.sync_file_browser_root();
+        self.refresh_file_browser();
+        self.refresh_project_includes();
+    }
+}
