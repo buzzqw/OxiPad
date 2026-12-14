@@ -51,18 +51,28 @@ printing, Poppler, Typst), and keeps the latest build also at `./oxipad`.
 | Metric | Value |
 |---|---|
 | LaTeX lexer, 3 MB (`samples/OBSSv2.tex`) | **11.5 ms** (261 MB/s) — see [`docs/bench/lexer.md`](docs/bench/lexer.md) |
-| Startup | **121 ms** |
-| Resident memory | **63 MB** (small document) · **124 MB** (3 MB LaTeX document) |
-| Idle CPU (Intel N97, Xvfb) | **0.37 % / 0.00 %** |
+| Startup to mapped window (Intel i7-1355U, live display) | **~0.03 s** |
+| Idle memory (PSS, empty profile / with the 3 MB document) | **83 MB / 106 MB** |
+
+Same-machine live comparison (medians of 3; PSS = proportional memory):
+
+| Editor | Startup | Open 3 MB `.tex` | PSS idle, no file / 3 MB |
+|---|---:|---:|---:|
+| **OxiPad** | **0.03 s** | 0.33 s | 83 MB / 106 MB |
+| Geany | 0.50 s | 0.51 s | 57 MB / 57 MB |
+| Gedit | 0.39 s | 0.40 s | 44 MB / 69 MB |
+| Mousepad | 0.32 s | 0.41 s | 31 MB / 58 MB |
+| Zed | —\* | 0.34 s | 218 MB / 229 MB |
+
+\*Zed's empty-workspace startup is not detected by the title poll. Full
+methodology, the Xvfb series and the caveats (e.g. live PSS splits shared
+GTK library pages across the running desktop) are in
+[`docs/bench/editors.md`](docs/bench/editors.md); reproduce with
+`python3 tools/bench_editors.py --real-display`.
 
 Typing latency is instrumented with `OXIPAD_UI_BENCH=1` (~2.4 ms p50 key→draw on an
 Intel i7-1355U under Xvfb; under software rendering the rasterizer dominates, hence
 the GPU-first renderer with tiny-skia fallback).
-
-A same-machine comparison of startup, 3 MB file opening, memory and idle CPU
-against Geany, Gedit, Mousepad and Zed is in
-[`docs/bench/editors.md`](docs/bench/editors.md) (reproduce it with
-`python3 tools/bench_editors.py`).
 
 ## Documentation
 
