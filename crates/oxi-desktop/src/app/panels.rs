@@ -56,6 +56,11 @@ pub(crate) fn breadcrumb_view(state: &State) -> Option<Element<'_, Msg>> {
 }
 
 /// Albero della struttura LaTeX nell'anteprima senza PDF.
+/// Altezza fissa di una riga della struttura: permette di costruire solo
+/// le righe visibili (un documento da 1 MB ne ha migliaia, e costruirle
+/// tutte costava ~5 ms per vista, due viste per tasto).
+const STRUCTURE_ROW_H: f32 = 20.0;
+
 pub(crate) fn latex_structure_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let Some(cache) = state.active().and_then(|tab| state.outline_cache.get(&tab)) else {
@@ -70,14 +75,23 @@ pub(crate) fn latex_structure_view(state: &State) -> Element<'_, Msg> {
             .color(c.text_dim)
             .into();
     }
-    let mut list = column![].spacing(0);
-    for row in &cache.structure {
+    // Solo la finestra visibile (più una riga di margine) diventa widget;
+    // sopra e sotto, spazi della stessa altezza: lo scroll resta identico.
+    let (scroll, view_h) = state.structure_scroll;
+    let total = cache.structure.len();
+    let first = ((scroll / STRUCTURE_ROW_H).floor().max(0.0) as usize).min(total);
+    let shown = ((view_h.max(600.0) / STRUCTURE_ROW_H).ceil() as usize + 2).min(total - first);
+    let mut list =
+        column![Space::new().height(Length::Fixed(first as f32 * STRUCTURE_ROW_H))].spacing(0);
+    for row in &cache.structure[first..first + shown] {
         let (size, color) = match row.kind {
             latex_structure::Kind::File | latex_structure::Kind::Section => (12, c.text),
             _ => (11, c.text_dim),
         };
         let label = container(text(row.text.clone()).size(size).color(color))
-            .padding(Padding::from([2.0, 6.0 + f32::from(row.depth) * 14.0]))
+            .padding(Padding::from([0.0, 6.0 + f32::from(row.depth) * 14.0]))
+            .height(Length::Fixed(STRUCTURE_ROW_H))
+            .align_y(iced::Alignment::Center)
             .width(Length::Fill);
         list = list.push(match &row.target {
             Some((path, line)) => {
@@ -96,7 +110,15 @@ pub(crate) fn latex_structure_view(state: &State) -> Element<'_, Msg> {
             None => label.into(),
         });
     }
-    scrollable(list).height(Length::Fill).into()
+    list = list.push(Space::new().height(Length::Fixed(
+        (total - first - shown) as f32 * STRUCTURE_ROW_H,
+    )));
+    scrollable(list)
+        .on_scroll(|viewport| {
+            Msg::StructureScroll(viewport.absolute_offset().y, viewport.bounds().height)
+        })
+        .height(Length::Fill)
+        .into()
 }
 
 pub(crate) fn outline_view(state: &State) -> Element<'_, Msg> {

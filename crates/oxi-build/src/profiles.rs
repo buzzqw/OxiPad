@@ -376,6 +376,17 @@ pub struct ProfileStore {
     /// Default + profili utente nell'ordine effettivo.
     profiles: Vec<BuildProfile>,
     overrides: BTreeMap<String, String>,
+    /// Cambia a ogni modifica (anche fallita a metà): chi memorizza
+    /// risultati derivati dallo store lo confronta per invalidarli.
+    revision: u64,
+}
+
+/// Contatore globale: due store (o lo stesso dopo `reload`) non
+/// condividono mai una revisione.
+static STORE_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_store_revision() -> u64 {
+    STORE_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl ProfileStore {
@@ -388,6 +399,7 @@ impl ProfileStore {
             path,
             profiles: default_profiles(),
             overrides: BTreeMap::new(),
+            revision: 0,
         };
         store.reload();
         store
@@ -398,8 +410,15 @@ impl ProfileStore {
         &self.path
     }
 
+    /// Revisione corrente: diversa dopo ogni modifica o rilettura.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Rilegge il file utente; in caso di JSON non valido mantiene i default.
     pub fn reload(&mut self) {
+        self.revision = next_store_revision();
         self.profiles = default_profiles();
         self.overrides.clear();
         let Ok(text) = std::fs::read_to_string(&self.path) else {
@@ -514,6 +533,7 @@ impl ProfileStore {
 
     /// Aggiunge o sostituisce un profilo utente.
     pub fn upsert(&mut self, profile: BuildProfile) -> std::io::Result<()> {
+        self.revision = next_store_revision();
         if let Some(slot) = self.profiles.iter_mut().find(|p| p.name == profile.name) {
             *slot = profile;
         } else {
@@ -524,6 +544,7 @@ impl ProfileStore {
 
     /// Elimina un profilo utente. I default non si eliminano (si ripristinano).
     pub fn remove(&mut self, name: &str) -> std::io::Result<bool> {
+        self.revision = next_store_revision();
         if is_default_name(name) {
             return Ok(false);
         }
@@ -544,6 +565,7 @@ impl ProfileStore {
 
     /// Ripristina un default modificato (o elimina un profilo utente).
     pub fn reset(&mut self, name: &str) -> std::io::Result<bool> {
+        self.revision = next_store_revision();
         if let Some(default) = default_profiles().into_iter().find(|p| p.name == name) {
             if let Some(slot) = self.profiles.iter_mut().find(|p| p.name == name) {
                 *slot = default;
@@ -558,6 +580,7 @@ impl ProfileStore {
 
     /// Duplica un profilo esistente con un nome libero.
     pub fn duplicate(&mut self, name: &str) -> std::io::Result<Option<BuildProfile>> {
+        self.revision = next_store_revision();
         let Some(profile) = self.get(name).cloned() else {
             return Ok(None);
         };
@@ -573,6 +596,7 @@ impl ProfileStore {
 
     /// Sposta un profilo di una posizione (usato dal gestore).
     pub fn move_profile(&mut self, name: &str, delta: isize) -> std::io::Result<bool> {
+        self.revision = next_store_revision();
         let Some(index) = self.profiles.iter().position(|p| p.name == name) else {
             return Ok(false);
         };
@@ -586,6 +610,7 @@ impl ProfileStore {
     }
 
     pub fn set_profile_override(&mut self, extension: &str, name: &str) -> std::io::Result<()> {
+        self.revision = next_store_revision();
         let extension = normalize_extension(extension);
         if extension.is_empty() || name.trim().is_empty() {
             return Ok(());
@@ -595,6 +620,7 @@ impl ProfileStore {
     }
 
     pub fn clear_profile_override(&mut self, extension: &str) -> std::io::Result<()> {
+        self.revision = next_store_revision();
         let extension = normalize_extension(extension);
         if self.overrides.remove(&extension).is_some() {
             self.save()?;

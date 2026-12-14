@@ -60,15 +60,23 @@ Tectonic is still unverified (Tectonic is not installed).
   on denser `samples/SADE.tex` — methodology in [`bench/lexer.md`](bench/lexer.md).
 - Typing latency, Intel N97, 1 MB LaTeX document, cursor at the end
   (`tools/bench/bench_ui_latency.py`, `fast` profile, 200 keys):
-  - Xvfb (software): key→draw **p50 5.0 ms, p95 13.6 ms** (was 81 / 104);
-    outline 5.1/14.6, minimap 10.6/14.4, preview 18.2/28.2.
+  - Xvfb (software): key→draw **p50 4.0 ms, p95 5.3 ms** (was 81 / 104);
+    outline 4.0/5.6, preview 4.1/5.3, minimap 3.8/5.1.
   - Real display (Xorg, Intel ADL-N GPU via wgpu/Vulkan, `--display :0`):
-    **p50 12.1 ms, p95 20.7 ms** (was 80 / 101).
+    **p50 9.4 ms, p95 12.7 ms** (was 80 / 101): under the 16 ms target.
   - The old figure was *not* rasterization: the real GPU measured the same
-    80 ms. 73 ms were a quadratic loop in `Editor::fold_markers` run on
-    every draw; the rest was completion rescanning the whole prefix and
-    resolving project files on the UI thread. Remaining: preview/minimap
-    view building and vsync wait on the real display.
+    80 ms. Causes, all on the UI thread:
+    - a quadratic loop in `Editor::fold_markers` on every draw (73 ms);
+    - completion rescanning the whole prefix and resolving project files;
+    - the menu context re-resolving the LaTeX build profile (project root
+      on disk, regexes over the first 256 KB, ~8 ms) on every key release
+      and every debounce message: key releases no longer invalidate it,
+      and the profile name is memoised for 2 s (cleared when a menu opens
+      or the profile store changes; builds always resolve afresh);
+    - the LaTeX structure in the preview panel built every row (thousands
+      on 1 MB): only the visible window is built now.
+  - Partial redraw was not needed: iced 0.14 has no damage regions, and
+    the editor draw is 0.4–1 ms; the rest of a frame is vsync wait.
 
 ## Known limitations
 

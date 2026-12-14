@@ -79,6 +79,9 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                 // Apertura: contesto fresco per gli stati abilitati (un
                 // solo ricalcolo qui, non a ogni hover/switch).
                 state.menus_generation = state.menus_generation.wrapping_add(1);
+                // Il profilo attivo mostrato nel menu Build va risolto ora,
+                // non preso dal memo (vedi `ProfileNameMemo`).
+                *state.profile_name_memo.borrow_mut() = None;
                 state.open_top = Some(index);
                 state.open_path.clear();
                 state.menu_hover = None;

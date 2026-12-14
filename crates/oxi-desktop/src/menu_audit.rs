@@ -12,7 +12,6 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::sync::Once;
 
 use futures::StreamExt;
 use iced_runtime::Action as RtAction;
@@ -140,28 +139,43 @@ fn audit_home() -> PathBuf {
     std::env::temp_dir().join(format!("oxipad-audit-home-{}", std::process::id()))
 }
 
-/// Fa sì che i plugin di rete non escano dalla macchina.
+/// Ambiente di collaudo, impostato all'avvio del binario di test, prima
+/// che libtest crei i thread. Un `set_var` a test già partiti corre con i
+/// `getenv` del codice C (`localtime_r` → `TZ`, fontconfig, Mesa), che non
+/// prendono il lock dell'ambiente di std: SIGSEGV saltuari nella suite.
+///
+/// # Safety
+/// Eseguito da `ctor` prima di `main`, con un solo thread.
+#[ctor::ctor]
+unsafe fn test_environment() {
+    // SAFETY: vedi sopra, nessun altro thread esiste ancora.
+    unsafe {
+        // Chiave finta: la richiesta parte davvero, ma verso una porta
+        // locale chiusa.
+        std::env::set_var("OXIPAD_AI_KEY", "chiave-di-test");
+        std::env::set_var("OXIPAD_AI_ENDPOINT", "http://127.0.0.1:9/v1/chat");
+        std::env::set_var("OXIPAD_LANGUAGETOOL_URL", "http://127.0.0.1:9/v2/check");
+        std::env::set_var("OXIPAD_WIKIPEDIA_API", "http://127.0.0.1:9/w/api.php");
+        std::env::set_var("OXIPAD_DUCKDUCKGO_URL", "http://127.0.0.1:9/");
+        std::env::set_var("OXIPAD_FTP_URL", "ftp://127.0.0.1:9/");
+        // Stampa e browser non devono uscire dalla macchina nei test.
+        std::env::set_var("OXIPAD_NO_PRINT", "1");
+        std::env::set_var("OXIPAD_NO_CLIPBOARD_IMAGE", "1");
+        std::env::set_var("OXIPAD_NO_OPEN", "1");
+        std::env::set_var("OXIPAD_NO_UPDATE_CHECK", "1");
+        // Database del plugin db: letto solo da quel plugin.
+        std::env::set_var("OXIPAD_DB_PATH", audit_home().join("audit.db"));
+    }
+}
+
+/// Fa sì che i plugin di rete non escano dalla macchina: l'ambiente è già
+/// impostato da `test_environment` all'avvio; resta il controllo.
 pub(crate) fn isolate_network() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        // SAFETY: eseguito una volta, prima di qualsiasi lettura di queste
-        // variabili da parte dei plugin; gli altri test non le usano.
-        unsafe {
-            // Chiave finta: la richiesta parte davvero, ma verso una porta
-            // locale chiusa.
-            std::env::set_var("OXIPAD_AI_KEY", "chiave-di-test");
-            std::env::set_var("OXIPAD_AI_ENDPOINT", "http://127.0.0.1:9/v1/chat");
-            std::env::set_var("OXIPAD_LANGUAGETOOL_URL", "http://127.0.0.1:9/v2/check");
-            std::env::set_var("OXIPAD_WIKIPEDIA_API", "http://127.0.0.1:9/w/api.php");
-            std::env::set_var("OXIPAD_DUCKDUCKGO_URL", "http://127.0.0.1:9/");
-            std::env::set_var("OXIPAD_FTP_URL", "ftp://127.0.0.1:9/");
-            // Stampa e browser non devono uscire dalla macchina nei test.
-            std::env::set_var("OXIPAD_NO_PRINT", "1");
-            std::env::set_var("OXIPAD_NO_CLIPBOARD_IMAGE", "1");
-            std::env::set_var("OXIPAD_NO_OPEN", "1");
-            std::env::set_var("OXIPAD_NO_UPDATE_CHECK", "1");
-        }
-    });
+    debug_assert_eq!(
+        std::env::var("OXIPAD_NO_UPDATE_CHECK").as_deref(),
+        Ok("1"),
+        "ambiente di collaudo non impostato"
+    );
 }
 
 #[derive(Default)]
@@ -982,10 +996,8 @@ fn setup_plugin(state: &mut State, rt: &mut Runtime, plugin: &str, command: &str
     set_text(state, body);
     select_all(state);
     if plugin == "oxipad.db" {
-        let db = audit_home().join("audit.db");
+        // `OXIPAD_DB_PATH` punta qui da `test_environment`.
         let _ = fs::create_dir_all(audit_home());
-        // SAFETY: vedi `isolate_network`; variabile letta solo dal plugin db.
-        unsafe { std::env::set_var("OXIPAD_DB_PATH", db) };
     }
     if plugin == "oxipad.languagetool" {
         // Il desktop inietta l'endpoint dalle impostazioni (default
@@ -7366,6 +7378,64 @@ fn opening_a_file_from_the_file_manager_restores_the_previous_session() {
         "contenuto non salvato",
         "buffer non salvato perso"
     );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn active_profile_memo_follows_store_and_menu_open() {
+    isolate_network();
+    let env = Env::new("menu-profile-memo");
+    let (mut state, _rt) = fresh(&env, 1703, Doc::Tex);
+    let first = active_profile_name(&state).expect("profilo per .tex");
+    assert!(state.profile_name_memo.borrow().is_some());
+    assert_eq!(active_profile_name(&state).as_deref(), Some(first.as_str()));
+    // Una modifica dello store si vede subito, senza aspettare il TTL.
+    let other = state
+        .profile_store
+        .names()
+        .into_iter()
+        .find(|name| *name != first)
+        .expect("almeno due profili");
+    state
+        .profile_store
+        .set_profile_override(".tex", &other)
+        .expect("override");
+    let shown = active_profile_name(&state).expect("profilo");
+    assert_ne!(shown, first, "il memo non deve nascondere l'override");
+    // L'apertura di un menu risolve da capo.
+    let _ = update(&mut state, Msg::ToggleTop(0));
+    assert!(state.profile_name_memo.borrow().is_none());
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn key_release_and_modifiers_keep_menu_cache() {
+    // Digitazione: ogni tasto rilasciato arrivava come `Msg::Key` e
+    // invalidava il contesto dei menu (8 ms per tasto sull'N97).
+    isolate_network();
+    let env = Env::new("menu-key-release");
+    let (mut state, _rt) = fresh(&env, 1702, Doc::Tex);
+    let before = state.menus();
+    let generation = state.menus_generation;
+    let _ = update(
+        &mut state,
+        Msg::Key(iced::keyboard::Event::KeyReleased {
+            key: iced::keyboard::Key::Character("a".into()),
+            modified_key: iced::keyboard::Key::Character("a".into()),
+            physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::KeyA),
+            location: iced::keyboard::Location::Standard,
+            modifiers: iced::keyboard::Modifiers::empty(),
+        }),
+    );
+    let _ = update(
+        &mut state,
+        Msg::Key(iced::keyboard::Event::ModifiersChanged(
+            iced::keyboard::Modifiers::SHIFT,
+        )),
+    );
+    assert_eq!(state.menus_generation, generation);
+    assert!(std::sync::Arc::ptr_eq(&before, &state.menus()));
+    assert_eq!(state.key_modifiers, iced::keyboard::Modifiers::SHIFT);
     let _ = fs::remove_dir_all(&env.root);
 }
 

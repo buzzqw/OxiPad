@@ -80,6 +80,7 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::OutlineDragStart(..)
             | Msg::OutlineFilter(..)
             | Msg::OutlineGoto(..)
+            | Msg::StructureScroll(..)
             | Msg::OutlineJumpTo(..)
             | Msg::OutlineRefresh
             | Msg::OutlineSort
@@ -1051,6 +1052,9 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             if let Some(drag) = &mut state.outline_drag {
                 drag.target = Some(index);
             }
+        }
+        Msg::StructureScroll(offset, height) => {
+            state.structure_scroll = (offset, height);
         }
         Msg::OutlineGoto(path, line) => {
             let target = state

@@ -972,6 +972,8 @@ enum Msg {
     FileBrowserToggle(PathBuf),
     ProjectOpen(PathBuf),
     OutlineGoto(PathBuf, u64),
+    /// Scroll della struttura LaTeX nell'anteprima: (offset, altezza).
+    StructureScroll(f32, f32),
     /// Press su una riga outline: inizio potenziale drag (la goto
     /// parte al rilascio se non c'è stata destinazione diversa).
     TabDragStart(TabId),
@@ -1883,6 +1885,8 @@ struct State {
     /// Contesto dei menu, calcolato una volta per ciclo di update: le
     /// letture dei profili di progetto non devono avvenire a ogni frame.
     context_cache: RefCell<Option<(u64, menu::Context)>>,
+    /// Memo di `active_profile_name` (vedi `ProfileNameMemo`).
+    profile_name_memo: RefCell<Option<ProfileNameMemo>>,
     /// Menu della barra per contesto e lingua: un click su un menu non
     /// ricostruisce le ~600 voci se il contesto non è cambiato.
     menus_cache: RefCell<Option<CommandsCache>>,
@@ -2015,6 +2019,9 @@ struct State {
     /// Punti di controllo delle scansioni LaTeX prima del cursore
     /// (commento/verbatim aperti, ambienti aperti): vedi `prefix_scan`.
     prefix_scan: prefix_scan::PrefixScanCache,
+    /// Scroll della struttura LaTeX nell'anteprima `(offset, altezza)`:
+    /// decide quali righe diventano widget (vedi `latex_structure_view`).
+    structure_scroll: (f32, f32),
     /// Cache indice LaTeX per il completamento (tab, revisione, build).
     completion_latex_cache: Option<(TabId, u64, Instant, Arc<LatexIndex>)>,
     /// Ricostruzione dell'indice LaTeX in sottofondo (scheda, revisione).
@@ -2202,13 +2209,50 @@ fn resolve_document_profile(
     Some((name, profile))
 }
 
+/// Ultimo profilo attivo risolto. La risoluzione (radice del progetto
+/// sul disco, regex sui primi 256 KB) costava ~8 ms sull'N97 su un
+/// documento da 1 MB, e il contesto dei menu la rifaceva a ogni messaggio
+/// non di flood: durante la digitazione i debounce (`InlineMathCheck`,
+/// `PanelsRefresh`) ne mandano uno per tasto. Serve solo alla vista
+/// (menu, pannello Build): la build risolve sempre da capo.
+struct ProfileNameMemo {
+    path: PathBuf,
+    respect_magic: bool,
+    store_revision: u64,
+    at: Instant,
+    name: Option<String>,
+}
+
+/// Validità del memo: file esterni (`.latexmkrc`, `main.tex`, profili di
+/// progetto) e testo digitato si riflettono entro questo intervallo;
+/// l'apertura di un menu e ogni modifica dello store lo azzerano subito.
+const PROFILE_NAME_TTL: Duration = Duration::from_secs(2);
+
 /// Nome del profilo attivo per il documento corrente (usato da menu e
 /// pannello Build).
 fn active_profile_name(state: &State) -> Option<String> {
     let path = active_path(state)?;
+    let respect_magic = state.settings.respect_magic_program();
+    let store_revision = state.profile_store.revision();
+    if let Some(memo) = state.profile_name_memo.borrow().as_ref()
+        && memo.path == path
+        && memo.respect_magic == respect_magic
+        && memo.store_revision == store_revision
+        && memo.at.elapsed() < PROFILE_NAME_TTL
+    {
+        return memo.name.clone();
+    }
     let text = document_text(state, &path);
-    resolve_document_profile(&state.profile_store, &state.settings, &path, &text)
-        .map(|(name, _)| name)
+    let name = resolve_document_profile(&state.profile_store, &state.settings, &path, &text)
+        .map(|(name, _)| name);
+    *state.profile_name_memo.borrow_mut() = Some(ProfileNameMemo {
+        path,
+        respect_magic,
+        store_revision,
+        at: Instant::now(),
+        name: name.clone(),
+    });
+    name
 }
 
 /// Comandi, environment e directory di una build già pronta.
@@ -3048,6 +3092,14 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             | Msg::MenuScroll { .. }
             | Msg::WindowResized(_)
             | Msg::Editor(_)
+            // Rilascio tasti e modificatori non toccano il contesto
+            // (`ModifiersChanged` aggiorna solo `key_modifiers`): prima
+            // ogni rilascio durante la digitazione ricalcolava il
+            // contesto, con la risoluzione del profilo LaTeX (FS e regex
+            // sulla testa del documento), ~8 ms per tasto sull'N97.
+            | Msg::Key(
+                keyboard::Event::KeyReleased { .. } | keyboard::Event::ModifiersChanged(_)
+            )
             | Msg::PdfTab(_, pdf_tab::Edit::Pointer(..))
             // Aprire/chiudere un menu non cambia il contesto (lo fa
             // l'handler di ToggleTop quando apre): niente ricalcoli FS,
@@ -8033,7 +8085,7 @@ mod tests {
         let _ = update(&mut state, Msg::PdfTab(tab, pdf_tab::Edit::Follow(link)));
         assert_eq!(state.pdf_tabs[&tab].page, 0);
         // Stampa simulata e salvataggio rifiutato.
-        unsafe { std::env::set_var("OXIPAD_NO_PRINT", "1") };
+        // `OXIPAD_NO_PRINT=1` arriva da `menu_audit::test_environment`.
         let _ = update(
             &mut state,
             Msg::PdfTab(tab, pdf_tab::Edit::PrintDone(Ok("Stampa simulata".into()))),
