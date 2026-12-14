@@ -38,7 +38,12 @@ fn leaf(index: usize, symbol: &Symbol) -> Node {
 /// nomi inglesi: `function`, `class`, …). I tipi ignoti restano grezzi.
 #[must_use]
 pub fn kind_label(kind: &str) -> String {
-    let label = match kind {
+    // Le varianti con asterisco (`part*`, `section*`) restano distinte.
+    let (base, starred) = match kind.strip_suffix('*') {
+        Some(base) => (base, true),
+        None => (kind, false),
+    };
+    let label = match base {
         "function" => "funzione",
         "class" | "class/struct" => "classe",
         "method" => "metodo",
@@ -81,7 +86,11 @@ pub fn kind_label(kind: &str) -> String {
         "trait" => "trait",
         other => other,
     };
-    label.to_string()
+    if starred {
+        format!("{label}*")
+    } else {
+        label.to_string()
+    }
 }
 
 fn header(text: &str, children: Vec<Node>) -> Node {
@@ -229,5 +238,8 @@ mod tests {
             ["— CLASSE —", "·C", "— FUNZIONE —", "·a", "·b"]
         );
         assert_eq!(rows(&symbols, true, "a", false)[1].index, Some(2));
+        // Le varianti con asterisco restano etichette distinte.
+        assert_eq!(kind_label("part*"), "parte*");
+        assert_eq!(kind_label("section*"), "sezione*");
     }
 }

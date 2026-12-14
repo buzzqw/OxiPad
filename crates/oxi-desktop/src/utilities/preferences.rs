@@ -770,36 +770,52 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             // numero di pattern) e, sotto, i pattern del solo preset
             // scelto, nascosti per-linguaggio.
             let presets = function_presets::bundled_presets();
-            let preset_rows = presets.iter().fold(column![].spacing(4), |rows, preset| {
-                let disabled = settings.disabled_presets().contains(&preset.language);
-                let name = if preset.display_name.is_empty() {
-                    preset.language.as_str()
-                } else {
-                    preset.display_name.as_str()
-                };
-                let label = format!(
-                    "{} ({}) — {} pattern",
-                    name,
-                    preset.extensions.join(", "),
-                    preset.patterns.len()
-                );
-                let selected = state.fl_preset.as_deref() == Some(preset.language.as_str());
-                rows.push(
-                    row![
-                        dynamic_button(
-                            c,
-                            if disabled { "○" } else { "●" },
-                            Msg::FlPresetToggle(preset.language.clone()),
-                        ),
-                        dynamic_button(
-                            c,
-                            &format!("{}{label}", if selected { "▸ " } else { "" }),
-                            Msg::Preferences(Edit::FlPresetSelect(preset.language.clone())),
-                        ),
-                    ]
-                    .spacing(4),
-                )
-            });
+            let preset_rows =
+                presets
+                    .iter()
+                    .fold(column![].spacing(2).width(Length::Fill), |rows, preset| {
+                        let disabled = settings.disabled_presets().contains(&preset.language);
+                        let name = if preset.display_name.is_empty() {
+                            preset.language.as_str()
+                        } else {
+                            preset.display_name.as_str()
+                        };
+                        let label = format!(
+                            "{} ({}) — {} pattern",
+                            name,
+                            preset.extensions.join(", "),
+                            preset.patterns.len()
+                        );
+                        let selected = state.fl_preset.as_deref() == Some(preset.language.as_str());
+                        rows.push(
+                            row![
+                                dynamic_button(
+                                    c,
+                                    if disabled { "○" } else { "●" },
+                                    Msg::FlPresetToggle(preset.language.clone()),
+                                ),
+                                mouse_area(
+                                    container(text(label).size(12).color(c.text))
+                                        .width(Length::Fill)
+                                        .padding(Padding::from([4.0, 8.0]))
+                                        .style(move |_| container::Style {
+                                            background: selected
+                                                .then_some(Background::Color(c.tab_active)),
+                                            border: Border {
+                                                radius: 4.0.into(),
+                                                ..Default::default()
+                                            },
+                                            ..Default::default()
+                                        }),
+                                )
+                                .on_press(Msg::Preferences(
+                                    Edit::FlPresetSelect(preset.language.clone())
+                                )),
+                            ]
+                            .spacing(4)
+                            .align_y(iced::alignment::Vertical::Center),
+                        )
+                    });
             let (kinds_title, kinds_rows) = match presets
                 .iter()
                 .find(|preset| state.fl_preset.as_deref() == Some(preset.language.as_str()))
@@ -807,7 +823,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                 Some(preset) => {
                     let hidden = settings.hidden_kinds_for(&preset.language);
                     let mut seen: Vec<&str> = Vec::new();
-                    let mut rows = column![].spacing(4);
+                    let mut rows = column![].spacing(2).width(Length::Fill);
                     for pattern in &preset.patterns {
                         if pattern.kind.is_empty() || seen.contains(&pattern.kind.as_str()) {
                             continue;
@@ -823,14 +839,26 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                                 crate::outline::kind_label(&pattern.kind)
                             )
                         };
-                        rows = rows.push(dynamic_button(
-                            c,
-                            &format!("{} {}", if is_hidden { "○" } else { "●" }, label),
-                            Msg::FunctionListToggleKind(
+                        rows = rows.push(
+                            mouse_area(
+                                container(
+                                    row![
+                                        text(if is_hidden { "○" } else { "●" })
+                                            .size(12)
+                                            .color(c.text),
+                                        text(label).size(12).color(c.text),
+                                    ]
+                                    .spacing(8)
+                                    .align_y(iced::alignment::Vertical::Center),
+                                )
+                                .width(Length::Fill)
+                                .padding(Padding::from([4.0, 8.0])),
+                            )
+                            .on_press(Msg::FunctionListToggleKind(
                                 preset.language.clone(),
                                 pattern.kind.clone(),
-                            ),
-                        ));
+                            )),
+                        );
                     }
                     let name = if preset.display_name.is_empty() {
                         preset.language.as_str()
@@ -856,7 +884,9 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         .size(11)
                         .color(c.text_dim)
                         .width(Length::Fill),
-                    scrollable(preset_rows).height(Length::Fixed(180.0)),
+                    scrollable(preset_rows)
+                        .width(Length::Fill)
+                        .height(Length::Fixed(180.0)),
                     settings_toggle_row(
                         c,
                         "Parser di progetto per LaTeX multi-file",
@@ -870,7 +900,10 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             body = body.push(settings_group(
                 c,
                 &kinds_title,
-                scrollable(kinds_rows).height(Length::Fixed(220.0)).into(),
+                scrollable(kinds_rows)
+                    .width(Length::Fill)
+                    .height(Length::Fixed(220.0))
+                    .into(),
             ));
         }
         7 => {
