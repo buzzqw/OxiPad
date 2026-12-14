@@ -1,6 +1,6 @@
 [package]
 name = "oxi-fuzzy"
-version = "0.1.0"
+version.workspace = true
 description = "Zed-inspired fuzzy subsequence scorer for file names, paths and command labels."
 edition.workspace = true
 rust-version.workspace = true

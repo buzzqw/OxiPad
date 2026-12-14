@@ -17,8 +17,12 @@ cd "$ROOT"
 cargo build --profile "$PROFILE" -p oxi-desktop
 
 install -Dm755 "$ROOT/target/$PROFILE/oxipad" "$BIN_DIR/oxipad"
+# L'ultima build locale resta anche nel repository (ignorata da git), pronta
+# da copiare o lanciare senza cercarla in target/.
+install -Dm755 "$ROOT/target/$PROFILE/oxipad" "$ROOT/oxipad"
 install -Dm644 "$ROOT/assets/desktop/oxipad.desktop" "$APPS_DIR/oxipad.desktop"
 install -Dm644 "$ROOT/assets/icons/NotePadPQ.png" "$ICON_DIR/oxipad.png"
 install -Dm644 "$ROOT/assets/desktop/io.github.buzzqw.NotePadPQ.metainfo.xml" "$METAINFO_DIR/io.github.buzzqw.OxiPad.metainfo.xml"
 
 echo "OxiPad ($PROFILE) installato in $BIN_DIR/oxipad"
+echo "Ultima build copiata in $ROOT/oxipad"

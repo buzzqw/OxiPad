@@ -1,6 +1,6 @@
 [package]
 name = "oxi-editor"
-version = "0.1.0"
+version.workspace = true
 description = "MIRAGGIO: widget editor iced 0.14 modificabile sopra oxi-text (cursore, selezione, undo/redo)."
 edition.workspace = true
 rust-version = "1.88"

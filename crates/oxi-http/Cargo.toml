@@ -1,6 +1,6 @@
 [package]
 name = "oxi-http"
-version = "0.1.0"
+version.workspace = true
 description = "Client HTTP minimale per i plugin OxiPad (REST, web search)."
 edition.workspace = true
 rust-version = "1.88"

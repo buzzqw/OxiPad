@@ -1,6 +1,6 @@
 [package]
 name = "oxi-odf"
-version = "0.1.0"
+version.workspace = true
 description = "Lettore ODT (testo/Markdown) e ODS (valori) in Rust puro."
 edition.workspace = true
 rust-version = "1.88"

@@ -1,6 +1,6 @@
 [package]
 name = "oxi-synctex"
-version = "0.1.0"
+version.workspace = true
 description = "SyncTeX wrapper: editor cursor <-> PDF page using the synctex CLI."
 edition.workspace = true
 rust-version.workspace = true

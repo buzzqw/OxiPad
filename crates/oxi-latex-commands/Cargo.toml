@@ -1,6 +1,6 @@
 [package]
 name = "oxi-latex-commands"
-version = "0.1.0"
+version.workspace = true
 description = "LaTeX command/environment classification shared by the lexer and the parser."
 edition.workspace = true
 rust-version.workspace = true

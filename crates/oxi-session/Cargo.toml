@@ -1,6 +1,6 @@
 [package]
 name = "oxi-session"
-version = "0.1.0"
+version.workspace = true
 description = "Sessione OxiPad versionata (lettura/scrittura atomica) e lettore 2.3.0 per la migrazione."
 edition.workspace = true
 rust-version.workspace = true

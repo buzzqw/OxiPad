@@ -1,6 +1,6 @@
 [package]
 name = "oxi-encoding"
-version = "0.1.0"
+version.workspace = true
 description = "Encoding helpers ported from NotePadPQ's core.file_manager."
 edition.workspace = true
 rust-version.workspace = true

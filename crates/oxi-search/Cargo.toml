@@ -1,6 +1,6 @@
 [package]
 name = "oxi-search"
-version = "0.1.0"
+version.workspace = true
 description = "On-disk text search kernel ported from NotePadPQ's Find in Files."
 edition.workspace = true
 rust-version.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "oxi-lsp"
-version = "0.1.0"
+version.workspace = true
 description = "Client LSP minimale (JSON-RPC su stdio) per diagnostiche OxiPad."
 edition.workspace = true
 rust-version = "1.88"

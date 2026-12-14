@@ -1,6 +1,6 @@
 [package]
 name = "oxi-build"
-version = "0.1.0"
+version.workspace = true
 description = "Build command expansion ported from NotePadPQ's core.build_manager."
 edition.workspace = true
 rust-version.workspace = true

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Hook pre-commit di OxiPad: la patch di versione sale di 1 a ogni commit
+# (1.0.N -> 1.0.N+1). La versione vive in [workspace.package].version di
+# Cargo.toml; Cargo.lock viene riallineato nello stesso commit.
+#
+# Installazione: ./tools/install-git-hooks.sh
+# Disattivazione per un singolo commit: OXIPAD_SKIP_VERSION_BUMP=1 git commit ...
+set -euo pipefail
+
+if [[ "${OXIPAD_SKIP_VERSION_BUMP:-0}" == "1" ]]; then
+    exit 0
+fi
+
+# I commit di release (tools/versiona.sh) portano già la versione scelta.
+subject=$(git log -1 --pretty=%s 2>/dev/null || true)
+if [[ "$subject" == "chore: release "* ]]; then
+    exit 0
+fi
+
+root=$(git rev-parse --show-toplevel)
+new=$(python3 "$root/tools/bump_version.py")
+git add "$root/Cargo.toml" "$root/Cargo.lock"
+echo "versione: $new"

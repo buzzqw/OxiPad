@@ -73,3 +73,6 @@ test_plugin_manager.py
 
 # --- Rust ---
 target/
+
+# --- Ultima build locale (copiata da install.sh) ---
+/oxipad

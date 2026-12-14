@@ -1,6 +1,6 @@
 [package]
 name = "oxi-desktop"
-version = "0.1.0"
+version.workspace = true
 description = "OxiPad desktop frontend (iced)."
 edition.workspace = true
 rust-version = "1.88"

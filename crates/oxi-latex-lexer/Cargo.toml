@@ -1,6 +1,6 @@
 [package]
 name = "oxi-latex-lexer"
-version = "0.1.0"
+version.workspace = true
 description = "LaTeX scanner ported from NotePadPQ's Python reference lexer."
 edition.workspace = true
 rust-version.workspace = true

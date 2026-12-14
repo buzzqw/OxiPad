@@ -1,6 +1,6 @@
 [package]
 name = "oxi-db"
-version = "0.1.0"
+version.workspace = true
 description = "Database per OxiPad: SQLite, PostgreSQL e MySQL/MariaDB con un'interfaccia sola."
 edition.workspace = true
 rust-version = "1.89"

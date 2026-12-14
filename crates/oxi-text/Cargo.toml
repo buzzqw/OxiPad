@@ -1,6 +1,6 @@
 [package]
 name = "oxi-text"
-version = "0.1.0"
+version.workspace = true
 description = "MIRAGGIO text buffer: UTF-8 byte offsets, piece table, batch edits, undo."
 edition.workspace = true
 rust-version.workspace = true

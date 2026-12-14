@@ -1,6 +1,6 @@
 [package]
 name = "oxi-latex"
-version = "0.1.0"
+version.workspace = true
 description = "Pure LaTeX scanning primitives ported from NotePadPQ's core.latex_parser."
 edition.workspace = true
 rust-version.workspace = true

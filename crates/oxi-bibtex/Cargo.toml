@@ -1,6 +1,6 @@
 [package]
 name = "oxi-bibtex"
-version = "0.1.0"
+version.workspace = true
 description = "BibTeX entry scanning ported from NotePadPQ's core.bibtex_parser."
 edition.workspace = true
 rust-version.workspace = true

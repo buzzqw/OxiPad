@@ -1,6 +1,6 @@
 [package]
 name = "oxi-config"
-version = "0.1.0"
+version.workspace = true
 description = "Versioned TOML settings and one-shot QSettings 2.x import for NotePadPQ."
 edition.workspace = true
 rust-version.workspace = true
