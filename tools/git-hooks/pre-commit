@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hook pre-commit di OxiPad: la patch di versione sale di 1 a ogni commit
-# (1.0.N -> 1.0.N+1). La versione vive in [workspace.package].version di
-# Cargo.toml; Cargo.lock viene riallineato nello stesso commit.
+# (1.0.N -> 1.0.N+1). La versione vive in VERSION; i crate restano a
+# versione fissa, così il bump non invalida tutta la cache di compilazione.
 #
 # Installazione: ./tools/install-git-hooks.sh
 # Disattivazione per un singolo commit: OXIPAD_SKIP_VERSION_BUMP=1 git commit ...
@@ -19,5 +19,5 @@ fi
 
 root=$(git rev-parse --show-toplevel)
 new=$(python3 "$root/tools/bump_version.py")
-git add "$root/Cargo.toml" "$root/Cargo.lock"
+git add "$root/VERSION"
 echo "versione: $new"

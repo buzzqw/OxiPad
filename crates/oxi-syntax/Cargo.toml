@@ -1,6 +1,6 @@
 [package]
 name = "oxi-syntax"
-version.workspace = true
+version = "1.0.0"
 description = "Syntax highlighting styles ported from the 2.x reference's Pygments lexer."
 edition.workspace = true
 rust-version.workspace = true

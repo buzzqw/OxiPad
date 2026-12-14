@@ -55,6 +55,7 @@ Executables: `target/debug/oxipad`, `target/fast/oxipad`,
 
 ```text
 crates/     Rust kernel and desktop (oxi-*)
+VERSION     application version (1.0.xxx), bumped by the commit hook
 assets/     icons, desktop files, i18n YAML tables (assets/i18n/)
 fixtures/   test data and generated tables
 docs/       current documentation (English)

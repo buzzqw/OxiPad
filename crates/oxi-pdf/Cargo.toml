@@ -1,6 +1,6 @@
 [package]
 name = "oxi-pdf"
-version.workspace = true
+version = "1.0.0"
 description = "Renderer PDF puro Rust (hayro) per l'anteprima di OxiPad."
 edition.workspace = true
 rust-version = "1.92"

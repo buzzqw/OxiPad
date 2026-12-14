@@ -611,7 +611,7 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::UpdateCheckDone(result) => {
-            let versione = env!("CARGO_PKG_VERSION");
+            let versione = env!("OXIPAD_VERSION");
             match result {
                 Ok((tag, url, _asset)) if tag.trim_start_matches('v') == versione => {
                     let body = format!("OxiPad {versione} è l'ultima release ({tag}).\n\n{url}");

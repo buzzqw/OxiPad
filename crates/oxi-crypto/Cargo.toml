@@ -1,6 +1,6 @@
 [package]
 name = "oxi-crypto"
-version.workspace = true
+version = "1.0.0"
 description = "Encryption envelopes ported from the 2.x reference's encrypt plugin."
 edition.workspace = true
 rust-version.workspace = true

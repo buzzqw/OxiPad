@@ -1,6 +1,6 @@
 [package]
 name = "oxi-plugin"
-version.workspace = true
+version = "1.0.0"
 description = "Plugin OxiPad: manifest, firma Ed25519, capability e runtime WASM (wasmi)."
 edition.workspace = true
 rust-version = "1.88"

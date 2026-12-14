@@ -1,6 +1,6 @@
 [package]
 name = "oxi-encoding"
-version.workspace = true
+version = "1.0.0"
 description = "Encoding helpers ported from the 2.x reference's core.file_manager."
 edition.workspace = true
 rust-version.workspace = true

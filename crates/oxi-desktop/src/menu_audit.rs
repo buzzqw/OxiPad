@@ -3604,8 +3604,7 @@ fn check(
             let (title, body) = state.info.clone().ok_or("nessun riquadro")?;
             ensure!(title.contains("aggiornamenti"), "{title}");
             ensure!(
-                body.contains(env!("CARGO_PKG_VERSION"))
-                    && body.contains("github.com/buzzqw/OxiPad"),
+                body.contains(env!("OXIPAD_VERSION")) && body.contains("github.com/buzzqw/OxiPad"),
                 "versione o URL mancanti: {body}"
             );
         }

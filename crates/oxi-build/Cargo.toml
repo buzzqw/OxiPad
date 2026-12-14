@@ -1,6 +1,6 @@
 [package]
 name = "oxi-build"
-version.workspace = true
+version = "1.0.0"
 description = "Build command expansion ported from the 2.x reference's core.build_manager."
 edition.workspace = true
 rust-version.workspace = true

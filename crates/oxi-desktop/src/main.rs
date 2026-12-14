@@ -2736,7 +2736,7 @@ fn run_p2_benchmark() -> iced::Result {
 fn main() -> iced::Result {
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
     if cli_args.iter().any(|arg| arg == "--version" || arg == "-V") {
-        println!("OxiPad {} ({GIT_HASH})", env!("CARGO_PKG_VERSION"));
+        println!("OxiPad {} ({GIT_HASH})", env!("OXIPAD_VERSION"));
         return Ok(());
     }
     if cli_args.iter().any(|arg| arg == "--help" || arg == "-h") {

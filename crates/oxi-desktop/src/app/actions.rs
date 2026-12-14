@@ -2038,7 +2038,7 @@ pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                     "Controlla aggiornamenti".to_string(),
                     format!(
                         "OxiPad {versione} (commit {hash})\n\nPagina delle release:\n{URL}\n\nNessuna connessione è stata aperta nei test: apri il collegamento nel browser.",
-                        versione = env!("CARGO_PKG_VERSION"),
+                        versione = env!("OXIPAD_VERSION"),
                         hash = GIT_HASH,
                         URL = OXI_RELEASES_URL,
                     ),
@@ -2117,7 +2117,7 @@ pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {
                 "Informazioni su OxiPad".to_string(),
                 format!(
                     "OxiPad {} (commit {})\n\nEditor di testo e LaTeX scritto in Rust (iced).\nLicenza Apache-2.0.",
-                    env!("CARGO_PKG_VERSION"),
+                    env!("OXIPAD_VERSION"),
                     GIT_HASH
                 ),
             ));

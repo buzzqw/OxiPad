@@ -1,6 +1,6 @@
 [package]
 name = "oxi-ui-model"
-version.workspace = true
+version = "1.0.0"
 description = "UI model (tabs, MRU, close flow) for the MIRAGGIO desktop frontend: pure Rust, no toolkit, no I/O."
 edition.workspace = true
 rust-version.workspace = true

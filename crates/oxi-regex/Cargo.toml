@@ -1,6 +1,6 @@
 [package]
 name = "oxi-regex"
-version.workspace = true
+version = "1.0.0"
 description = "Regex helpers ported from the reference editor: catastrophic-backtracking guard."
 edition.workspace = true
 rust-version.workspace = true

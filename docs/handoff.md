@@ -29,9 +29,9 @@ collaudo skips build/LSP items explicitly and three tests print `SKIP:`.
   run tests at milestones (compiles are slow).
 - Never commit secrets, hosts or user data. Tests must run with `OXIPAD_HOME`
   pointing at a temporary directory.
-- Contracts and Rust tests are the truth. The patch version (`1.0.xxx`) is
-  bumped automatically by the pre-commit hook; `OXIPAD_SKIP_VERSION_BUMP=1`
-  skips it for one commit.
+- Contracts and Rust tests are the truth. The app version lives in
+  `VERSION` and the patch (`1.0.xxx`) is bumped automatically by the
+  pre-commit hook; `OXIPAD_SKIP_VERSION_BUMP=1` skips it for one commit.
 - `install.sh` leaves the last local build in `./oxipad` (ignored by git).
 
 ## Where things are

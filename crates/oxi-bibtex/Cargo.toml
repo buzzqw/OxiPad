@@ -1,6 +1,6 @@
 [package]
 name = "oxi-bibtex"
-version.workspace = true
+version = "1.0.0"
 description = "BibTeX entry scanning ported from the 2.x reference's core.bibtex_parser."
 edition.workspace = true
 rust-version.workspace = true

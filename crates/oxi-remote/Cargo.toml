@@ -1,6 +1,6 @@
 [package]
 name = "oxi-remote"
-version.workspace = true
+version = "1.0.0"
 description = "File remoti per il Navigatore FTP/SFTP/SMB di OxiPad."
 edition.workspace = true
 rust-version = "1.88"

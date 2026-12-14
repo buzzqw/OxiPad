@@ -1,6 +1,6 @@
 [package]
 name = "oxi-rest"
-version.workspace = true
+version = "1.0.0"
 description = "REST Client di OxiPad: richieste, ambienti, raccolte .http, cURL, test."
 edition.workspace = true
 rust-version = "1.89"

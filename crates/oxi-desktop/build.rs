@@ -9,14 +9,24 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=OXIPAD_GIT_HASH");
+    let manifest =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let version_file = manifest.join("../../VERSION");
+    println!("cargo:rerun-if-changed={}", version_file.display());
+    let version = std::fs::read_to_string(&version_file)
+        .map(|text| text.trim().to_string())
+        .ok()
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    println!("cargo:rustc-env=OXIPAD_VERSION={version}");
+
     let hash = std::env::var("OXIPAD_GIT_HASH")
         .ok()
         .filter(|value| !value.trim().is_empty())
         .or_else(|| {
-            let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR")?);
             let output = Command::new("git")
                 .args(["rev-parse", "--short=12", "HEAD"])
-                .current_dir(manifest)
+                .current_dir(&manifest)
                 .output()
                 .ok()?;
             if !output.status.success() {

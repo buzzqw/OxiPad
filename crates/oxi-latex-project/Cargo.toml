@@ -1,6 +1,6 @@
 [package]
 name = "oxi-latex-project"
-version.workspace = true
+version = "1.0.0"
 description = "Pure LaTeX project resolution ported from the 2.x reference's core.latex_project."
 edition.workspace = true
 rust-version.workspace = true

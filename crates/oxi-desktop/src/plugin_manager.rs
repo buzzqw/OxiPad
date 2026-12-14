@@ -97,7 +97,7 @@ fn builtin_description(id: &str) -> &'static str {
 
 /// Tutti i plugin noti: integrati, quelli fuori registro e i WASM firmati.
 pub fn rows(state: &State) -> Vec<Row> {
-    let version = env!("CARGO_PKG_VERSION").to_string();
+    let version = env!("OXIPAD_VERSION").to_string();
     let mut rows = vec![
         Row {
             id: CLIPBOARD_ID.into(),

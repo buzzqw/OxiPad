@@ -1,6 +1,6 @@
 [package]
 name = "oxi-cwl"
-version.workspace = true
+version = "1.0.0"
 description = "TeXstudio-style .cwl parsing and completion queries, ported from the 2.x reference's editor.cwl."
 edition.workspace = true
 rust-version.workspace = true

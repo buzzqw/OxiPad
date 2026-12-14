@@ -1,6 +1,6 @@
 [package]
 name = "oxi-editor-view"
-version.workspace = true
+version = "1.0.0"
 description = "MIRAGGIO: vista a viewport (sola lettura) per file di testo molto grandi, mmap + indice righe sparso, componente iced 0.14."
 edition.workspace = true
 rust-version = "1.88"

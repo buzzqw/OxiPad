@@ -68,12 +68,14 @@ default-members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.0.6"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0"
 authors = ["Andres Zanzani <azanzani@gmail.com>"]
 homepage = "https://github.com/buzzqw/OxiPad"
+
+[profile.dev]
+debug = 0
 
 [profile.release]
 lto = true
