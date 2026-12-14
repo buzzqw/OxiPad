@@ -2784,7 +2784,7 @@ strings:
   tooltip.preview_prev: Vorherige Seite  [BildAuf]
   tooltip.preview_sync_toggle: PDF ↔ TeX-Navigationssynchronisierung ein-/ausschalten
   tooltip.preview_synctex: 'SyncTeX aktiv: auf PDF klicken, um zur Quellzeile zu springen'
-  tooltip.preview_synctex_continuous: ''
+  tooltip.preview_synctex_continuous: "SyncTeX aktiv (kontinuierliches Scrollen): auf PDF klicken, um zur Quellzeile zu springen"
   tooltip.preview_zoom_in: Vergrößern  [Strg++]
   tooltip.preview_zoom_out: Verkleinern  [Strg+-]
   tooltip.preview_zoom_reset: Zoom 100%

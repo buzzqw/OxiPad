@@ -2784,7 +2784,7 @@ strings:
   tooltip.preview_prev: Page précédente  [PgPréc]
   tooltip.preview_sync_toggle: Activer/désactiver la synchronisation de navigation PDF ↔ TeX
   tooltip.preview_synctex: 'SyncTeX actif : cliquez sur le PDF pour aller à la ligne source'
-  tooltip.preview_synctex_continuous: ''
+  tooltip.preview_synctex_continuous: "SyncTeX actif (défilement continu) : cliquez sur le PDF pour aller à la ligne source"
   tooltip.preview_zoom_in: Zoom avant  [Ctrl++]
   tooltip.preview_zoom_out: Zoom arrière  [Ctrl+-]
   tooltip.preview_zoom_reset: Zoom 100%

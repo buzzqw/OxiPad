@@ -121,6 +121,9 @@ fn label_map(lang: &str) -> Option<Arc<StringMap>> {
     }
     let mut map = HashMap::new();
     for (italian_value, mut keys) in by_value {
+        if italian_value.trim().is_empty() {
+            continue;
+        }
         // Valori italiani su più chiavi (es. "Nuovo" in action.* e
         // button.*): se le traduzioni coincidono si usa quella, se
         // divergono si prende la prima chiave in ordine lessicale
@@ -486,6 +489,9 @@ fn interface_pairs(lang: &str) -> Vec<(String, String)> {
     let mut best: HashMap<&str, (u8, &str)> = HashMap::new();
     let italian = italian_map();
     for (key, value) in italian.iter() {
+        if value.trim().is_empty() {
+            continue;
+        }
         let Some(translated) = target
             .get(key)
             .or_else(|| english.as_ref().and_then(|en| en.get(key)))
@@ -553,7 +559,9 @@ pub fn set_language(lang: &str) {
 #[must_use]
 pub fn tr<'a>(text: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
     let text = text.into();
-    if text.len() > 400 {
+    // Vuoti e spazi non si traducono: un valore italiano vuoto in una
+    // tabella tradurrebbe ogni colonna vuota (scorciatoie, stato).
+    if text.len() > 400 || text.trim().is_empty() {
         return text;
     }
     CURRENT.with(|current| {
@@ -682,6 +690,9 @@ mod tests {
             "Text copied to the clipboard (42 characters)"
         );
         assert_eq!(tr("Annulla"), "Cancel", "nei dialoghi è «Cancel»");
+        // Le colonne vuote (scorciatoie, stato) restano vuote.
+        assert_eq!(tr(""), "");
+        assert_eq!(tr("  "), "  ");
         assert_eq!(
             tr("(selezione: 6 caratteri, 2 righe)"),
             "(selection: 6 characters, 2 lines)"
@@ -722,6 +733,27 @@ mod tests {
         eprintln!("10000 traduzioni: {elapsed:?} ({total} byte)");
         set_language("it");
         assert!(elapsed.as_millis() < 20, "{elapsed:?}");
+    }
+
+    /// Nessuna tabella ha valori vuoti: un italiano vuoto tradurrebbe
+    /// ogni testo vuoto, una traduzione vuota cancellerebbe l'etichetta.
+    #[test]
+    fn no_table_has_empty_values() {
+        for lang in ["it", "en", "de", "es", "fr", "pl", "ru", "zh", "hi"] {
+            let map = lang_map(lang).expect("tabella");
+            let empty: Vec<&String> = map
+                .iter()
+                .filter(|(_, value)| value.trim().is_empty())
+                .map(|(key, _)| key)
+                .collect();
+            assert!(empty.is_empty(), "{lang}: {empty:?}");
+        }
+        let ui: UiFile = serde_yaml::from_str(YAML_UI_EN).expect("ui.en.yaml");
+        assert!(
+            ui.strings
+                .iter()
+                .all(|(k, v)| !k.trim().is_empty() && !v.trim().is_empty())
+        );
     }
 
     /// Ogni voce della tabella conserva i segnaposto: un messaggio

@@ -2784,7 +2784,7 @@ strings:
   tooltip.preview_prev: Poprzednia strona  [PgUp]
   tooltip.preview_sync_toggle: Włącz/wyłącz synchronizację nawigacji PDF ↔ TeX
   tooltip.preview_synctex: 'SyncTeX aktywny: kliknij PDF, aby przejść do wiersza źródłowego'
-  tooltip.preview_synctex_continuous: ''
+  tooltip.preview_synctex_continuous: "SyncTeX aktywny (przewijanie ciągłe): kliknij PDF, aby przejść do wiersza źródłowego"
   tooltip.preview_zoom_in: Powiększ  [Ctrl++]
   tooltip.preview_zoom_out: Pomniejsz  [Ctrl+-]
   tooltip.preview_zoom_reset: Powiększenie 100%

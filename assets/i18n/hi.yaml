@@ -3006,7 +3006,6 @@ strings:
   tooltip.preview_prev: Previous page  [PgUp]
   tooltip.preview_sync_toggle: Enable/disable PDF ↔ TeX navigation sync
   tooltip.preview_synctex: 'SyncTeX active: click the PDF to go to the source line'
-  tooltip.preview_synctex_continuous: ''
   tooltip.preview_zoom_custom: Custom zoom (percentage)
   tooltip.preview_zoom_in: Zoom in  [Ctrl++]
   tooltip.preview_zoom_out: Zoom out  [Ctrl+-]
