@@ -346,7 +346,7 @@ pub struct MoreChoice(pub usize);
 
 impl std::fmt::Display for MoreChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(ACTIONS[self.0].0)
+        f.write_str(&crate::i18n::tr(ACTIONS[self.0].0))
     }
 }
 

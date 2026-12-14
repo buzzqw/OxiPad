@@ -1529,8 +1529,12 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         .spacing(4)
         .align_y(iced::Alignment::Center),
         row![
-            iced::widget::pick_list(Mode::ALL, Some(mode_of(s.mode)), |m| Msg::Pq(Edit::Mode(m)))
-                .text_size(12),
+            iced::widget::pick_list(
+                Mode::ALL.map(crate::i18n::Tr),
+                Some(crate::i18n::Tr(mode_of(s.mode))),
+                |crate::i18n::Tr(m)| Msg::Pq(Edit::Mode(m)),
+            )
+            .text_size(12),
             check("Aa", s.case, Edit::Case),
             check("\\b", s.word, Edit::Word),
             Space::new().width(Length::Fill),
@@ -1571,9 +1575,11 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         section(c, "Filtra nei risultati"),
         row![
             input(c, "Filtra risultati…", &pq.filter, Edit::Filter),
-            iced::widget::pick_list(FilterMode::ALL, Some(filter_mode_of(s.filter_mode)), |m| {
-                Msg::Pq(Edit::FilterMode(m))
-            })
+            iced::widget::pick_list(
+                FilterMode::ALL.map(crate::i18n::Tr),
+                Some(crate::i18n::Tr(filter_mode_of(s.filter_mode))),
+                |crate::i18n::Tr(m)| { Msg::Pq(Edit::FilterMode(m)) }
+            )
             .text_size(12),
         ]
         .spacing(4)

@@ -1777,3 +1777,5 @@ strings:
   "Includi riga di intestazione": "Include header row"
   "A 3 vie": "3-way"
   "xdg-open è uscito con {status}: {url}": "xdg-open exited with {status}: {url}"
+  "Nessuna": "None"
+  "Testo libero": "Free text"

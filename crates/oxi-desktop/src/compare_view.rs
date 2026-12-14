@@ -62,11 +62,11 @@ impl Ws {
 
 impl std::fmt::Display for Ws {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
+        f.write_str(&crate::i18n::tr(match self {
             Ws::None => "Non ignorare",
             Ws::Trailing => "Spazi a fine riga",
             Ws::All => "Tutti gli spazi",
-        })
+        }))
     }
 }
 
@@ -76,7 +76,7 @@ pub struct Choice(pub usize, pub String);
 
 impl std::fmt::Display for Choice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.1)
+        f.write_str(&crate::i18n::tr(self.1.as_str()))
     }
 }
 

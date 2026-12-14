@@ -593,6 +593,18 @@ pub fn tr<'a>(text: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
     })
 }
 
+/// Voce di `pick_list` con l'etichetta tradotta: per i tipi dei crate
+/// di libreria, il cui `Display` è in italiano ma che non dipendono da
+/// questo modulo (ADR 0019).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tr<T>(pub T);
+
+impl<T: std::fmt::Display> std::fmt::Display for Tr<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&tr(self.0.to_string()))
+    }
+}
+
 /// Traduce un'etichetta; un prefisso decorativo (emoji come «🖊  » o
 /// «⚡ » di upstream) resta e si traduce il resto.
 fn translate_label(label: &mut String, map: &HashMap<String, String>) {
@@ -690,6 +702,9 @@ mod tests {
             "Text copied to the clipboard (42 characters)"
         );
         assert_eq!(tr("Annulla"), "Cancel", "nei dialoghi è «Cancel»");
+        // Le tendine dei tipi di libreria passano da `Tr`.
+        assert_eq!(Tr(oxi_rest::Auth::None).to_string(), "None");
+        assert_eq!(Tr(oxi_rest::Body::Text).to_string(), "Free text");
         // Le colonne vuote (scorciatoie, stato) restano vuote.
         assert_eq!(tr(""), "");
         assert_eq!(tr("  "), "  ");

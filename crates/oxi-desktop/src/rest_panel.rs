@@ -1813,8 +1813,12 @@ fn request_area(state: &State) -> Element<'_, Msg> {
             let mut col = column![
                 row![
                     label(c, "Autenticazione"),
-                    iced::widget::pick_list(Auth::ALL, Some(r.auth), |v| Msg::Rest(Edit::Auth(v)))
-                        .text_size(12),
+                    iced::widget::pick_list(
+                        Auth::ALL.map(crate::i18n::Tr),
+                        Some(crate::i18n::Tr(r.auth)),
+                        |crate::i18n::Tr(v)| Msg::Rest(Edit::Auth(v))
+                    )
+                    .text_size(12),
                     Space::new().width(Length::Fill),
                     iced::widget::checkbox(rest.show_secret)
                         .label(crate::i18n::tr("Mostra valore"))
@@ -1884,9 +1888,11 @@ fn request_area(state: &State) -> Element<'_, Msg> {
             let mut col = column![
                 row![
                     label(c, "Tipo body:"),
-                    iced::widget::pick_list(Body::ALL, Some(r.body_type), |v| Msg::Rest(
-                        Edit::BodyType(v)
-                    ))
+                    iced::widget::pick_list(
+                        Body::ALL.map(crate::i18n::Tr),
+                        Some(crate::i18n::Tr(r.body_type)),
+                        |crate::i18n::Tr(v)| Msg::Rest(Edit::BodyType(v))
+                    )
                     .text_size(12),
                     Space::new().width(Length::Fill),
                     small(c, "Formatta", Some(Msg::Rest(Edit::FormatBody))),
@@ -2498,9 +2504,11 @@ pub fn dialog_overlay(state: &State) -> Element<'_, Msg> {
                 1 => {
                     let mut col = column![field(
                         "Tipo auth:",
-                        iced::widget::pick_list(Auth::ALL, Some(r.auth), |v| Msg::Rest(
-                            Edit::Auth(v)
-                        ))
+                        iced::widget::pick_list(
+                            Auth::ALL.map(crate::i18n::Tr),
+                            Some(crate::i18n::Tr(r.auth)),
+                            |crate::i18n::Tr(v)| Msg::Rest(Edit::Auth(v))
+                        )
                         .text_size(12)
                         .into()
                     )]
@@ -2535,9 +2543,11 @@ pub fn dialog_overlay(state: &State) -> Element<'_, Msg> {
                 2 => column![
                     row![
                         label(c, "Tipo body:"),
-                        iced::widget::pick_list(Body::ALL, Some(r.body_type), |v| Msg::Rest(
-                            Edit::BodyType(v)
-                        ))
+                        iced::widget::pick_list(
+                            Body::ALL.map(crate::i18n::Tr),
+                            Some(crate::i18n::Tr(r.body_type)),
+                            |crate::i18n::Tr(v)| Msg::Rest(Edit::BodyType(v))
+                        )
                         .text_size(12),
                         Space::new().width(Length::Fill),
                         small(
