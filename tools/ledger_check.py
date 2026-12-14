@@ -18,7 +18,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LEDGER = ROOT / "docs" / "ledger.toml"
-DIVERGENZE = ROOT / "docs" / "divergences.md"
 CRATES = ROOT / "crates"
 
 STATES = {"todo", "spec", "test", "port", "review", "done", "cut"}
@@ -34,12 +33,6 @@ PLANNED_CRATES = {
     "oxi-http", "oxi-remote", "oxi-ai", "oxi-dap", "oxi-synctex",
     "oxi-latex-tools", "oxi-math", "oxi-docs", "oxi-secrets", "oxi-workspace",
 }
-
-
-def divergence_ids() -> set[str]:
-    if not DIVERGENZE.exists():
-        return set()
-    return set(re.findall(r"^\|\s*(DIV-\d+)\s*\|", DIVERGENZE.read_text(encoding="utf-8"), re.M))
 
 
 def main() -> int:
@@ -58,7 +51,6 @@ def main() -> int:
     historical = ("core/", "editor/", "ui/", "plugins/", "tests/", "native/", "config/", "test_security_hardening.py", "test_core_reliability.py", "main.py")
     seen: set[str] = set()
 
-    valid_divs = divergence_ids()
 
     for f in features:
         fid = f.get("id", "<senza id>")
@@ -100,10 +92,6 @@ def main() -> int:
                     warnings.append(f"{fid}: sorgente storico '{s}'")
                 else:
                     errors.append(f"{fid}: sorgente '{s}' non esiste")
-
-        for d in f.get("divergences", []):
-            if d not in valid_divs:
-                errors.append(f"{fid}: divergenza '{d}' non esiste in divergenze.md")
 
     for w in warnings:
         print(f"ATTENZIONE: {w}")

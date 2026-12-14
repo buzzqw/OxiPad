@@ -2268,11 +2268,7 @@ mod tests {
         let mut settings = AppSettings::load_from(path.clone(), None);
         assert_eq!(settings.build_timeout(), 300);
         settings.set("build/timeout_seconds", SettingValue::Int(0));
-        assert_eq!(
-            settings.build_timeout(),
-            0,
-            "0 = nessun timeout (upstream)"
-        );
+        assert_eq!(settings.build_timeout(), 0, "0 = nessun timeout (upstream)");
         settings.set("build/timeout_seconds", SettingValue::Int(999_999));
         assert_eq!(settings.build_timeout(), 86_400);
         fs::remove_dir_all(dir).unwrap();

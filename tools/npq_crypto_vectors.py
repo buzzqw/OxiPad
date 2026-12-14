@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Genera vettori cifratura compatibili NotePadPQ (AES-GCM/ChaCha20, CBC/DES).
+"""Genera vettori cifratura compatibili reference (AES-GCM/ChaCha20, CBC/DES).
 
 Usa la stessa `cryptography` di upstream e salt/nonce fissi, così il test Rust
 può verificare byte per byte buste moderne e legacy senza rete né casualità.

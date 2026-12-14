@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Genera fixtures/ui/npq_spell_words.json: le parole che NotePadPQ controlla.
+"""Genera fixtures/ui/npq_spell_words.json: le parole che reference controlla.
 
-Esegue `iter_spell_words` di NotePadPQ su testi di prova; gli offset sono in
+Esegue `iter_spell_words` di reference su testi di prova; gli offset sono in
 byte UTF-8, come li usa OxiPad.
 
-Uso: tools/npq_spell_oracle.py [percorso di NotePadPQ]
+Uso: tools/npq_spell_oracle.py [percorso di reference]
 """
 
 import json
 import pathlib
 import sys
 
-upstream = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "../NotePadPQ").resolve()
+upstream = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "../reference").resolve()
 sys.path.insert(0, str(upstream))
 
 from editor.spellcheck import iter_spell_words  # noqa: E402

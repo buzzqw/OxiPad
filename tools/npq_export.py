@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Esporta il riferimento vivo di NotePadPQ in fixtures/ui/.
+"""Esporta il riferimento vivo di reference in fixtures/ui/.
 
 Un solo avvio dell'applicazione (con i plugin) produce:
   npq_menu.tsv      menu, sottomenu, icone e scorciatoie
   npq_toolbars.tsv  barra principale e barre LaTeX/Markdown, in ordine
   npq_context.tsv   menu contestuali di editor e scheda
 
-Uso:  xvfb-run -a python3 tools/npq_export.py /percorso/NotePadPQ
+Uso:  xvfb-run -a python3 tools/npq_export.py /percorso/reference
 """
 import json
 import os
@@ -31,8 +31,8 @@ os.environ.update(
     LANG="it_IT.UTF-8",
     LC_ALL="it_IT.UTF-8",
 )
-(home / "config" / "NotePadPQ").mkdir(parents=True)
-(home / "config" / "NotePadPQ" / "settings.json").write_text(json.dumps({"i18n/language": "it"}))
+(home / "config" / "reference").mkdir(parents=True)
+(home / "config" / "reference" / "settings.json").write_text(json.dumps({"i18n/language": "it"}))
 sys.path.insert(0, str(npq))
 sys.dont_write_bytecode = True
 sys.argv = ["notepadpq"]
@@ -56,7 +56,7 @@ def pump(ms):
     loop.exec()
 
 
-# Icone che NotePadPQ assegna fuori da _ICON_MAP (sottomenu e plugin) o
+# Icone che reference assegna fuori da _ICON_MAP (sottomenu e plugin) o
 # disegna da sé (quadratino colorato delle marcature: "swatch").
 BY_LABEL = {
     "Vista divisa": "columns-2.svg",

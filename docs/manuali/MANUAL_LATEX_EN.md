@@ -373,13 +373,8 @@ lazily from built-in, user, configured and project directories. Static
 completion remains available as a fallback, and malformed CWL files are
 ignored.
 
-Configure additional directories in LaTeX completion preferences or with:
-
-```bash
-export NOTEPADPQ_CWL_DIRS="$HOME/tex/cwl:/workspace/project/cwl"
-```
-
-Use the platform path separator when specifying more than one directory.
+Configure additional directories in Preferences → LaTeX → CWL directories
+(`latex/cwl_directories`, one entry per directory).
 CWL data can provide commands, environments, packages, option keys and option
 values. It supplements, rather than replaces, the built-in completion.
 

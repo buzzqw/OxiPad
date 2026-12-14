@@ -51,20 +51,20 @@ fn chardet_to_label(name: &str) -> Option<&'static str> {
         "windows-1251" => "windows-1251",
         "koi8-r" => "KOI8-R",
         "shift_jis" => "Shift_JIS",
-        // WHATWG: ISO-8859-1 è un alias di windows-1252 (DIV-014).
+        // WHATWG: ISO-8859-1 è un alias di windows-1252.
         "iso-8859-1" => "windows-1252",
-        // WHATWG: GB2312 è un alias di GBK (DIV-014).
+        // WHATWG: GB2312 è un alias di GBK.
         "gb2312" => "GBK",
         _ => return None,
     })
 }
 
-/// Divergenze reali da `chardet`, documentate in `docs/divergences.md`.
-const DIVERGENZE: &[(&str, &str)] = &[
-    // DIV-015: chardet dice GB2312, che non decodifica le sequenze a quattro
-    // byte; la 2.3.0 ripiega su Latin-1. Qui: gb18030.
+/// Differenze reali rispetto a `chardet`.
+const DIFFERENCES: &[(&str, &str)] = &[
+    // chardet says GB2312, which cannot decode four-byte sequences; here we
+    // use gb18030.
     ("gb18030", "GBK"),
-    // DIV-016: chardetng propone KOI8-U, superset WHATWG di KOI8-R; il testo
+    // chardetng proposes KOI8-U, a WHATWG superset of KOI8-R; the text
     // russo decodifica identico, cambiano solo 8 byte pseudografici.
     ("koi8r", "KOI8-R"),
 ];
@@ -129,7 +129,7 @@ fn chardet_agrees_except_documented_divergences() {
         };
         let ours = detect_encoding(&fixture(&case.name)).label;
         compared += 1;
-        match DIVERGENZE.iter().find(|(name, _)| *name == case.name) {
+        match DIFFERENCES.iter().find(|(name, _)| *name == case.name) {
             Some((_, documented)) => {
                 assert_eq!(theirs, *documented, "{}: divergenza cambiata", case.name);
                 assert_ne!(ours, theirs, "{}: divergenza sparita", case.name);
@@ -252,7 +252,7 @@ fn unsafe_candidate_needs_review() {
 
 #[test]
 fn koi8_u_differs_from_koi8_r_only_on_box_drawing() {
-    // DIV-016: le lettere russe coincidono, 0xA4 è `╓` in KOI8-R e `є` in KOI8-U.
+    // Le lettere russe coincidono; 0xA4 è `╓` in KOI8-R e `є` in KOI8-U.
     let raw = fixture("koi8r");
     let russian = encoding_rs::KOI8_U.decode_without_bom_handling(&raw).0;
     let as_r = encoding_rs::KOI8_R.decode_without_bom_handling(&raw).0;

@@ -93,10 +93,9 @@ fn differential_is_consistent_and_pins_every_shipped_language() {
     }
 }
 
-/// DIV-020: i code-block RST con alias Pygments non esportati (non nei 32)
-/// ricadono su un unico token `Literal.String` per il corpo, come il
-/// `ClassNotFound` di Pygments; l'evidenza è fissata qui perché il
-/// differenziale curato non contiene tali alias.
+/// I code-block RST con alias non esportati (non nei 32) ricadono su un
+/// unico token `Literal.String` per il corpo; l'evidenza è fissata qui perché
+/// il corpus non contiene tali alias.
 #[test]
 fn rst_unknown_code_alias_is_a_single_string_token() {
     let lexer = Lexer::from_tables(TABLES_JSON, "rst").unwrap();

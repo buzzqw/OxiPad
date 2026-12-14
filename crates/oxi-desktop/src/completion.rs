@@ -792,8 +792,8 @@ pub struct Inputs<'a> {
     pub latex: &'a LatexContext,
 }
 
-/// Contesto LaTeX al cursore calcolato dal glue (vedi
-/// `docs/completion.md`). Il default non cambia nulla nell'ordinamento.
+/// Contesto LaTeX al cursore calcolato dal glue. Il default non cambia
+/// nulla nell'ordinamento.
 #[derive(Debug, Clone, Default)]
 pub struct LatexContext {
     /// Il cursore è in una formula.
@@ -1462,7 +1462,7 @@ fn rank_candidates(
     });
 }
 
-/// Bonus di contesto (vedi `docs/completion.md`): comandi matematici in
+/// Bonus di contesto: comandi matematici in
 /// formula sopra, fuori sotto; etichette del tipo atteso e vicine al
 /// cursore prima.
 fn context_bonus(cand: &Candidate, inputs: &Inputs<'_>) -> i64 {

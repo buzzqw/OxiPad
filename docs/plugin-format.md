@@ -1,7 +1,6 @@
 # OxiPad plugin format
 
-> Status: ABI 1 + ABI 2, 2026-12-11. Decision:
-> [ADR-0012](adr/0012-plugin-abi-json-wasmi.md). Worked example:
+> Status: ABI 1 + ABI 2. Worked example:
 > [`../samples/hello-plugin/`](../samples/hello-plugin/README.md).
 
 A plugin is a directory installed in `<data>/oxipad/plugins/<id>/`:
@@ -122,7 +121,7 @@ Pure Rust, same interface (`oxi_plugin::BuiltinPlugin`):
 - **Text tools** (`oxipad.text`): sort lines, unique lines, trim,
   upper/lower case, Base64 encode/decode.
 - **Encrypt** (`oxipad.encrypt`): encrypt/decrypt the selection
-  with the 2.3.0 AEAD envelopes (`oxi-crypto`).
+  with the AEAD envelopes (`oxi-crypto`).
 - **Git** (`oxipad.git`): read-only status, branch, log and diff.
 - **Hex viewer** (`oxipad.hex`): hex dump and decode.
 - **Compare** (`oxipad.compare`): unified diff against the clipboard.
@@ -145,7 +144,7 @@ Pure Rust, same interface (`oxi_plugin::BuiltinPlugin`):
 - **FTP** (`oxipad.ftp`): directory listing from `ftp://` URLs.
 - **Rich text** (`oxipad.richtext`): Markdown → HTML or text.
 
-Remaining 2.3.0 plugins are ported one at a time: the contract is
-this format, not a Qt API. The sample in `samples/hello-plugin/`
+Additional plugins are added one at a time: the contract is this format, not
+a Qt API. The sample in `samples/hello-plugin/`
 teaches the minimal ABI and is verified by an env-gated test in
 `oxi-plugin` (`OXIPAD_SAMPLE_PLUGIN_DIR` + `OXIPAD_PLUGIN_PUBKEY`).

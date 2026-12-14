@@ -13,33 +13,26 @@ area = "build"
 source = ["README.md"]
 crate = "oxi-build"
 state = "cut"
-requirements = ["C1"]
 tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux.rs", "crates/oxi-build/src/diagnostics.rs"]
-divergences = []
-notes = "Tagliato il 2026-12-10: packaging Python legacy rimosso. OxiPad si distribuisce come binario Rust; i crate di binding PyO3 sono stati rimossi con il pacchetto Python (tag v2.3.0-oracle)."
 
 [[feature]]
 id = "ui.editor"
 title = "Editor editabile iced sopra oxi-text"
 area = "editor"
-source = ["docs/adr/0009-buffer-rust.md", "crates/oxi-desktop/src/main.rs"]
+source = ["crates/oxi-text/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
 crate = "oxi-editor"
 state = "done"
-requirements = ["P2", "P3", "P4"]
 tests = ["crates/oxi-editor/src/tests.rs", "crates/oxi-editor/src/highlight.rs", "crates/oxi-editor/src/view.rs"]
-divergences = ["DIV-018"]
 notes = "Widget canvas editabile: cursore/selezione byte, tastiera, click/drag, scroll, undo/redo. Usa oxi-text (mmap per i file grandi) e sostituisce text_editor/oxi-editor-view in OxiPad. Apertura/salvataggio con encoding preservato via oxi-encoding. Highlight delle sole righe visibili (LaTeX con stato, 11 lingue di codice): 8 test differenziali, p99 0,15 ms/frame su OBSSv2. IME per il canvas via wrapper delegante EditorWidget (ADR-0014): commit mappato su Message::Key, preedit in passthrough all'overlay winit, focus iniziale in tutti i dialoghi con campi di testo; 9 test puri su caret_rect/ime_for/apply_ime."
 
 [[feature]]
 id = "ui.highlight"
 title = "Highlight delle righe visibili in OxiPad"
 area = "editor"
-source = ["editor/pygments_lexer.py", "editor/lexer_latex_custom.py", "crates/oxi-editor/src/highlight.rs"]
+source = ["crates/oxi-editor/src/highlight.rs"]
 crate = "oxi-editor"
 state = "done"
-requirements = ["P2", "P5"]
 tests = ["crates/oxi-editor/src/highlight.rs", "crates/oxi-editor/examples/highlight_bench.rs", "crates/oxi-desktop/src/main.rs"]
-divergences = ["DIV-018"]
 notes = "Finestra visibile soltanto: LaTeX riusa oxi-latex-lexer con checkpoint di stato (math/ambienti mantenuti anche dopo un salto); il codice riusa oxi-syntax partendo dall'ultima riga vuota entro 400 righe/64 KiB. Colori dai temi Dark/Light. OBSSv2 45.177 righe: p99 0,15 ms/frame, cold 6 ms al salto di posizione. Selettore/override lingua per file senza estensione: statusbar cliccabile e Ctrl+Alt+L."
 
 [[feature]]
@@ -49,9 +42,7 @@ area = "ui"
 source = ["crates/oxi-desktop/src/main.rs"]
 crate = "oxi-editor-view"
 state = "done"
-requirements = ["P2", "P3", "P4"]
 tests = ["crates/oxi-editor-view/src/tests.rs"]
-divergences = []
 notes = "mmap + indice righe sparso, rendering delle sole righe visibili dentro scrollable con spacer: 100k righe e 4 GB senza caricare il file. Sola lettura, UTF-8 lossy, niente editing/highlight (U5/U6). Sopra 2 MB oxi-desktop usa questo componente; sotto resta text_editor."
 
 [[feature]]
@@ -61,22 +52,16 @@ area = "ui"
 source = ["crates/oxi-ui-model/src/lib.rs"]
 crate = "oxi-ui-model"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-ui-model/src/tests.rs"]
-divergences = []
-notes = "U0: 35 test-oracolo sulla 2.3.0 (palette, statusbar multibyte, titolo *, MRU, file gia' aperto). U1: crate `oxi-ui-model` con Command/Event/Snapshot sincroni, versioni per sezione, tab/MRU/ConfirmClose/close others/all; 17 test Rust."
 
 [[feature]]
 id = "latex.lexer"
 title = "Highlighting LaTeX"
 area = "latex"
-source = ["editor/lexer_latex_custom.py", "native/latex_native.cpp"]
+source = []
 crate = "oxi-latex-lexer"
 state = "done"
-requirements = ["P5"]
 tests = ["crates/oxi-latex-lexer/src/lib.rs"]
-divergences = ["DIV-009"]
-notes = "Kernel Rust (crates/oxi-latex-lexer + oxi-latex-py) integrato nel lexer Python. P5 misurato: 8,5 ms su 3 MB via binding, 7,1 ms core; sui file reali OBSSv2 10,8 ms e SADE 13,7 ms (soglia 15 ms). C++ 5,3 ms."
 
 
 
@@ -88,306 +73,243 @@ area = "editor"
 source = ["crates/oxi-syntax/src/engine.rs", "tools/oracle/gen_pygments_tables.py"]
 crate = "oxi-syntax"
 state = "done"
-requirements = ["P5"]
 tests = ["crates/oxi-syntax/tests/fixture.rs"]
-divergences = ["DIV-020"]
 notes = "Interprete RegexLexer/ExtendedRegexLexer: 32 linguaggi token-identici a Pygments 2.21 (differenziale in fixtures/syntax/differential.json), inclusi using(OtherLexer), combined, lookbehind contestuale, i lexer manuali JSON/Makefile, i callback Ruby (heredoc/interpolazione) e YAML (indentazione/block scalar). RST è interpretato per intero; i code-block con alias fuori dai 32 esportati ricadono su un unico token String (DIV-020, fissato da rst_unknown_code_alias_is_a_single_string_token)."
 
 [[feature]]
 id = "editor.syntax-tables"
 title = "Tabelle Pygments esportate per il motore Rust"
 area = "editor"
-source = ["editor/pygments_lexer.py", "editor/lexers.py"]
+source = []
 crate = "oxi-syntax"
 state = "done"
-requirements = ["P5"]
 tests = ["crates/oxi-syntax/src/lib.rs", "crates/oxi-syntax/tests/fixture.rs", "crates/oxi-syntax/src/engine.rs"]
-divergences = []
 notes = "U0: generator e fixture deterministici dei 12 lexer (759 match, 119 include, 11 default) e dei post-filtri. 11 pattern con classi negate \\W/\\S restano non supportati e sono elencati nel fixture."
 
 [[feature]]
 id = "editor.syntax-style"
 title = "Stili e classificazione dei token di sintassi"
 area = "editor"
-source = ["editor/pygments_lexer.py"]
+source = []
 crate = "oxi-syntax"
 state = "done"
-requirements = ["P5"]
 tests = ["crates/oxi-syntax/src/lib.rs", "crates/oxi-syntax/tests/fixture.rs", "crates/oxi-syntax/src/engine.rs"]
-divergences = []
 notes = "U1 del piano originale: Style 0-16, nomi, chiavi tema, safe restart e classify Pygments. Il motore delle grammatiche resta todo in editor.syntax-highlight."
 
 [[feature]]
 id = "editor.syntax-highlight"
 title = "Highlighting del codice (Pygments sostituito)"
 area = "editor"
-source = ["editor/pygments_lexer.py", "native/code_native.cpp"]
+source = []
 crate = "oxi-syntax"
 state = "done"
-requirements = ["P2", "P5"]
 tests = ["crates/oxi-syntax/src/lib.rs", "crates/oxi-syntax/tests/fixture.rs", "crates/oxi-syntax/src/engine.rs"]
-divergences = []
 notes = "Motore Pygments in Rust: U0-U3 completi; 12 lingue token-identiche a Pygments (Go, Rust, PHP, Swift, Kotlin, Scala, Dart, R, Haskell, Elixir, Julia, TOML), inclusi post-filtri Swift/PHP/Elixir, `#pop` nei push, ancore `^`, guardia lineare/relaxed per le regole fancy e bygroups con lookahead finale. 11 lingue usano il kernel di default (<=3,5 ms su 8 KB); PHP resta su C++/Pygments per `startinline`."
 
 [[feature]]
 id = "text.buffer"
 title = "Buffer UTF-8 con piece table, offset e undo"
 area = "editor"
-source = ["docs/adr/0009-buffer-rust.md"]
+source = ["crates/oxi-text/src/lib.rs"]
 crate = "oxi-text"
 state = "done"
-requirements = ["P2", "P3", "P4", "S7"]
 tests = ["crates/oxi-text/src/tests.rs"]
-divergences = []
 notes = "Byte offset tipizzati, original mmap/owned + edit buffer, batch atomico, undo/redo a transazioni, line/char/UTF-16 lazy. 10.000 inserzioni in una transazione sotto 16 ms. Fuzz deterministico: 200 edit casuali con undo/redo completo e confronto con modello stringa. Non ancora cablato nell'editor iced (U6)."
 
 [[feature]]
 id = "latex.parser"
 title = "Parser del documento LaTeX"
 area = "latex"
-source = ["core/latex_parser.py", "core/latex_tokenizer.py"]
+source = []
 crate = "oxi-latex"
 state = "done"
-requirements = ["P5", "P6"]
 tests = ["crates/oxi-latex/src/lib.rs", "crates/oxi-latex/src/annotations.rs", "crates/oxi-latex/src/checks.rs"]
-divergences = []
-notes = "scan_annotations, tokenizer (scan_document) e structure portati in Rust e cablati. Le viste restano in Python dove sono generatori (iter_command_calls)."
 
 
 [[feature]]
 id = "latex.project"
 title = "Risoluzione del progetto LaTeX (root, inclusi, magic comment)"
 area = "latex"
-source = ["core/latex_project.py"]
+source = []
 crate = "oxi-latex-project"
 state = "done"
-requirements = ["P6", "C1"]
 tests = ["crates/oxi-latex-project/src/lib.rs"]
-divergences = ["DIV-013"]
-notes = "Crate Rust puro per root, inclusi, magic comment e output; binding temporaneo. Root e collect restano Python finche' la cache non ha un equivalente Rust."
 
 [[feature]]
 id = "latex.structure"
 title = "Struttura del documento (sezioni, ambienti)"
 area = "latex"
-source = ["core/latex_structure.py"]
+source = []
 crate = "oxi-latex"
 state = "done"
-requirements = ["P6"]
 tests = ["crates/oxi-latex/src/lib.rs", "crates/oxi-latex/src/annotations.rs", "crates/oxi-latex/src/checks.rs"]
-divergences = []
 
 
 [[feature]]
 id = "latex.labels"
 title = "Classificazione del contesto dei label"
 area = "latex"
-source = ["core/latex_labels.py"]
+source = []
 crate = "oxi-latex"
 state = "done"
-requirements = ["P6"]
 tests = ["crates/oxi-latex/src/lib.rs", "crates/oxi-latex/src/annotations.rs", "crates/oxi-latex/src/checks.rs"]
-divergences = []
 notes = "Kernel Rust puro in oxi-latex::labels, cablato con fallback. Prefisso, sezione/ambiente piu' vicino, commenti rimossi."
 
 [[feature]]
 id = "latex.index"
 title = "Indice di progetto incrementale"
 area = "latex"
-source = ["core/latex_index.py", "core/latex_project.py"]
+source = []
 crate = "oxi-latex"
 state = "done"
-requirements = ["P6"]
 tests = ["crates/oxi-latex/src/lib.rs", "crates/oxi-latex/src/annotations.rs", "crates/oxi-latex/src/checks.rs"]
-divergences = []
-notes = "Indice cablato con _from_native e fallback. Cache: scansioni per sorgente, IndexedSource (mask+line starts) e Path, invalidazione per path. Progetti piccoli (<=512 KB) usano il build Python con le scansioni in cache per evitare il ponte PyO3; i grandi usano il kernel. Misura su 4 file/600 sezioni: 4,96 ms per file modificato (era 7,17), cold 10 ms. 19 test verdi."
 
 
 [[feature]]
 id = "latex.text"
 title = "Utility di testo LaTeX (ambienti aperti, conteggi, math mode)"
 area = "latex"
-source = ["core/latex_text.py"]
+source = []
 crate = "oxi-latex"
 state = "done"
-requirements = ["P6"]
 tests = ["crates/oxi-latex/src/lib.rs", "crates/oxi-latex/src/annotations.rs", "crates/oxi-latex/src/checks.rs"]
-divergences = []
-notes = "Kernel Rust puro in oxi-latex::text, cablato con fallback. Offset e conteggi in caratteri; insieme delle parole e degli spazi identico a Python."
 
 [[feature]]
 id = "latex.checks"
 title = "Checker e diagnostiche LaTeX"
 area = "latex"
-source = ["core/latex_checks.py", "core/latex_lint.py"]
+source = []
 crate = "oxi-latex"
 state = "done"
-requirements = ["P6", "C1"]
 tests = ["crates/oxi-latex/src/lib.rs", "crates/oxi-latex/src/annotations.rs", "crates/oxi-latex/src/checks.rs"]
-divergences = []
 
 [[feature]]
 id = "latex.quickfixes"
 title = "Quickfix LaTeX"
 area = "latex"
-source = ["core/latex_quickfixes.py"]
+source = []
 crate = "oxi-latex"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-latex/src/lib.rs", "crates/oxi-latex/src/annotations.rs", "crates/oxi-latex/src/checks.rs"]
-divergences = []
 notes = "Kernel Rust in oxi-latex::quickfix, cablato con fallback; edit in caratteri."
 
 [[feature]]
 id = "latex.magic-program"
 title = "Magic comment % !TeX program"
 area = "build"
-source = ["core/latex_toolchain.py", "core/build_manager.py"]
+source = []
 crate = "oxi-build"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux.rs", "crates/oxi-build/src/diagnostics.rs"]
-divergences = []
 
 [[feature]]
 id = "build.variables"
 title = "Espansione variabili ${FILE} e $(FILE)"
 area = "build"
-source = ["core/build_manager.py"]
+source = []
 crate = "oxi-build"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux.rs", "crates/oxi-build/src/diagnostics.rs"]
-divergences = []
 
 [[feature]]
 id = "build.diagnostics"
 title = "Parser delle diagnostiche dai log di compilazione"
 area = "build"
-source = ["core/latex_external_tools.py"]
+source = []
 crate = "oxi-build"
 state = "done"
-requirements = ["P6", "C1"]
 tests = ["crates/oxi-build/src/lib.rs", "crates/oxi-build/src/aux.rs", "crates/oxi-build/src/diagnostics.rs"]
-divergences = []
 notes = "Kernel Rust in oxi-build::diagnostics, cablato con fallback; il sorgente reale e latex_external_tools.py, non diagnostics.py."
 
 [[feature]]
 id = "search.redos-guard"
 title = "Guardia contro regex con backtracking catastrofico"
 area = "editor"
-source = ["core/safe_regex.py"]
+source = []
 crate = "oxi-regex"
 state = "done"
-requirements = ["S1"]
 tests = ["crates/oxi-regex/src/lib.rs", "crates/oxi-regex/src/python_compat.rs", "crates/oxi-regex/src/text_search.rs"]
-divergences = []
-notes = "Kernel Rust (oxi-regex + oxi-regex-py) integrato con fallback Python. Differenziale su 2000 pattern casuali: identico."
 
 [[feature]]
 id = "search.regex-python"
 title = "Ricerca e sostituzione con sintassi Python re"
 area = "editor"
-source = ["core/safe_regex.py", "core/text_search.py", "ui/find_replace.py"]
+source = []
 crate = "oxi-regex"
 state = "done"
-requirements = ["P7", "S1"]
 tests = ["crates/oxi-regex/src/lib.rs", "crates/oxi-regex/src/python_compat.rs", "crates/oxi-regex/src/text_search.rs"]
-divergences = []
-notes = "Portati safe_regex e text_search nel kernel oxi-regex. `python_compat` traduce \\w, \\s, \\b, \\B sull'insieme esatto di Python e replica i match vuoti di Python 3.7+. La sostituzione su file intero passa da `core.text_search.regex_subn`: pattern lineari sul kernel (`\\d+` 3,8x, `\\s+` 1,6x su 3 MB), pattern fancy restano su `re` perche' il motore fancy e' piu' lento (`\\b\\w+\\b` 3,3x). Il replace di un singolo match resta `re`."
 
 [[feature]]
 id = "search.find-in-files"
 title = "Cerca nei file (matcher per-file)"
 area = "editor"
-source = ["ui/find_replace.py"]
+source = []
 crate = "oxi-search"
 state = "done"
-requirements = ["P7", "S1"]
 tests = ["crates/oxi-search/src/lib.rs"]
-divergences = []
-notes = "Kernel Rust (oxi-search + oxi-search-py) per `_search_text`: conteggi e hit identici a Python su corpus, CRLF, Unicode, match vuoti e costrutti fancy. Walking, filtri, limiti e decodifica restano Python."
 
 [[feature]]
 id = "encoding.detect"
 title = "Rilevamento encoding ed EOL"
 area = "editor"
-source = ["core/file_manager.py", "core/latex_project.py"]
+source = []
 crate = "oxi-encoding"
 state = "done"
-requirements = ["C5", "S1"]
 tests = ["crates/oxi-encoding/src/lib.rs", "crates/oxi-encoding/tests/detect.rs"]
-divergences = []
 
 [[feature]]
 id = "bibtex.parse"
 title = "Parser BibTeX"
 area = "latex"
-source = ["core/bibtex_parser.py", "core/bibtex_format.py"]
+source = []
 crate = "oxi-bibtex"
 state = "done"
-requirements = ["C1", "S1"]
 tests = ["crates/oxi-bibtex/src/lib.rs", "crates/oxi-bibtex/src/format.rs"]
-divergences = []
 
 [[feature]]
 id = "crypto.envelopes"
 title = "Buste cifrate NPQ1:AGCM, NPQ1:C20P, legacy"
 area = "platform"
-source = ["plugins/encrypt_plugin.py"]
+source = []
 crate = "oxi-crypto"
 state = "done"
-requirements = ["S10"]
 tests = ["crates/oxi-crypto/src/lib.rs"]
-divergences = []
-notes = "Compatibilita' byte per byte: fixture prodotte dalla 2.3.0."
 
 [[feature]]
 id = "session.read"
 title = "Lettura e validazione di session.json"
 area = "editor"
-source = ["core/session.py"]
+source = []
 crate = "oxi-session"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-session/src/lib.rs"]
-divergences = []
-notes = "Parser read-only del formato 2.3.0: tab, spreadsheet, buffer non salvati, layout di tiling con profondita' e dimensioni validate. Non scrive nulla (D-01 aperta); linee/colonne negative o path vuoti vengono rifiutati invece di essere accettati da Python."
 
 [[feature]]
 id = "session.restore"
 title = "Ripristino sessione e layout di tiling"
 area = "platform"
-source = ["core/session.py", "core/persistence.py"]
+source = []
 crate = "oxi-session"
 state = "done"
-requirements = ["D1", "S7"]
 tests = ["crates/oxi-session/src/lib.rs", "crates/oxi-session/src/workspace.rs"]
-divergences = []
 
 [[feature]]
 id = "config.import-qsettings"
 title = "Import delle impostazioni QSettings"
 area = "platform"
-source = ["config/settings.py", "core/platform.py"]
+source = []
 crate = "oxi-config"
 state = "done"
-requirements = ["D1", "D2", "C5"]
 tests = ["crates/oxi-config/src/lib.rs", "crates/oxi-config/tests/oracle.rs", "crates/oxi-config/tests/toml_format.rs"]
-divergences = []
-notes = "Nuovo formato TOML versionato (schema 1), lettura/scrittura atomica, import una tantum da QSettings con chiavi sconosciute in [legacy]. 14 test; non ancora cablato nella UI Python (full Rust)."
 
 [[feature]]
 id = "latex.cwl"
 title = "Completamenti CWL"
 area = "latex"
-source = ["editor/cwl.py"]
+source = []
 crate = "oxi-cwl"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-cwl/src/tests.rs"]
-divergences = []
-notes = "Kernel Rust cablato in editor/cwl.py tramite oxi-cwl-py (parse e query con fallback Python). Corpus reale: 72 pacchetti, 708 comandi, 0 differenze col fallback. Lettura file, cache e popup Qt restano Python."
 
 [[feature]]
 id = "ui.panels"
@@ -396,9 +318,7 @@ area = "ui"
 source = ["crates/oxi-desktop/src/main.rs"]
 crate = "oxi-desktop"
 state = "done"
-requirements = ["P2", "P3"]
 tests = ["crates/oxi-desktop/src/main.rs"]
-divergences = []
 notes = "Sidebar con file browser e outline LaTeX (oxi-latex::index), pannello inferiore con build (oxi-build::process), terminale e preview. Layout e tab dei pannelli persistiti in oxi-session::workspace. Verificato a schermo: navigazione, outline, comando terminale, preview e plugin."
 
 [[feature]]
@@ -408,9 +328,7 @@ area = "ui"
 source = ["crates/oxi-desktop/src/settings.rs", "crates/oxi-desktop/src/paths.rs"]
 crate = "oxi-desktop"
 state = "done"
-requirements = ["D1", "D2"]
 tests = ["crates/oxi-desktop/src/settings.rs"]
-divergences = []
 notes = "Font, tab width, numeri di riga, tema Dark/Light, toolbar, statusbar, ripristino sessione, motore build (`build/engine`: latexmk/pdflatex), minimap (`editor/show_minimap`) e toggle word wrap (`editor/word_wrap`). Salvataggio TOML atomico e import QSettings 2.x una tantum con backup `.toml.bak-2x`; 3 test desktop."
 
 [[feature]]
@@ -420,21 +338,17 @@ area = "build"
 source = ["crates/oxi-build/src/process.rs"]
 crate = "oxi-build"
 state = "done"
-requirements = ["C1", "S7"]
 tests = ["crates/oxi-build/src/process.rs"]
-divergences = []
 notes = "stdout/stderr catturati da thread dedicati, timeout con kill del gruppo di processi (nix), nessun deadlock sulle pipe. 3 test (uscita, timeout, programma mancante)."
 
 [[feature]]
 id = "plugin.runtime"
 title = "Runtime plugin WASM firmati"
 area = "plugin"
-source = ["crates/oxi-plugin/src/runtime.rs", "crates/oxi-plugin/src/signature.rs", "docs/adr/0012-plugin-abi-json-wasmi.md"]
+source = ["crates/oxi-plugin/src/runtime.rs", "crates/oxi-plugin/src/signature.rs", "docs/plugin-format.md"]
 crate = "oxi-plugin"
 state = "done"
-requirements = ["S1", "S2", "S10"]
 tests = ["crates/oxi-plugin/src/runtime.rs", "crates/oxi-plugin/src/signature.rs"]
-divergences = []
 notes = "Firma Ed25519 obbligatoria su manifest+wasm, wasmi con memoria 64 MiB e fuel, capability visibili solo se dichiarate, nessun import per rete/processi/filesystem nell'ABI 1. ABI JSON versionata; tool oxipad-plugin-sign. 8 test tra runtime e firma, incluso end-to-end firmato."
 
 [[feature]]
@@ -444,10 +358,7 @@ area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
-requirements = ["C1", "S10"]
 tests = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-desktop/src/main.rs"]
-divergences = []
-notes = "Text tools (sort/unique/trim/case/Base64) e Encrypt (buste AEAD oxi-crypto) dietro la stessa interfaccia dei plugin WASM; pannello Plugins con esecuzione su selezione e prompt password. Restano da portare gli altri plugin 2.3.0."
 
 [[feature]]
 id = "ui.preview"
@@ -456,22 +367,17 @@ area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-pdf/src/lib.rs"]
 crate = "oxi-pdf"
 state = "done"
-requirements = ["P7"]
 tests = ["crates/oxi-pdf/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
-divergences = []
 notes = "Markdown renderizzato col widget nativo iced (pulldown-cmark, nessuna WebView), cache per revisione. PDF: oxi-pdf rasterizza con hayro (puro Rust, CPU) tramite sessione PdfDocument (parse unico per documento, niente re-parse/clone per pagina); anteprima pigra a finestra (+/-2 pagine, evizione oltre +/-8, slot mancanti come scatole della stessa geometria) con cache per tab e invalidazione su mtime — prima pagina di un PDF da 576 pagine in <2s (verifica Xvfb 2026-12-11); test con PDF minimale e pagina reale verificata."
 
 [[feature]]
 id = "ui.synctex"
 title = "SyncTeX bidirezionale sorgente ↔ PDF"
 area = "ui"
-source = ["editor/synctex.py", "crates/oxi-synctex/src/lib.rs", "crates/oxi-desktop/src/main.rs", "crates/oxi-pdf/src/lib.rs"]
+source = ["crates/oxi-synctex/src/lib.rs", "crates/oxi-desktop/src/main.rs", "crates/oxi-pdf/src/lib.rs"]
 crate = "oxi-synctex"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-synctex/src/lib.rs", "crates/oxi-synctex/tests/cli.rs", "crates/oxi-desktop/src/main.rs"]
-divergences = []
-notes = "Wrapper del CLI synctex come nella 2.3.0: `view` per tex→pdf e `edit` per pdf→tex, timeout 5 s, parsing dell'output testuale. Nel pannello Preview i pulsanti TeX→PDF e PDF→TeX; il click sul PDF usa un overlay canvas e converte le coordinate normalizzate in punti PDF. Test parser + integrazione condizionale con TeX Live reale."
 
 [[feature]]
 id = "ui.typst"
@@ -480,9 +386,7 @@ area = "ui"
 source = ["crates/oxi-editor/src/highlight.rs", "crates/oxi-desktop/src/main.rs"]
 crate = "oxi-desktop"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-editor/src/highlight.rs", "crates/oxi-desktop/src/main.rs"]
-divergences = []
 notes = "File `.typ` riconosciuti con `HighlightMode::Typst` (parser `typst-syntax`); il pannello Build compila con `typst compile` e l'anteprima PDF riusa `oxi-pdf`. Test highlight Typst dedicato."
 
 [[feature]]
@@ -492,9 +396,7 @@ area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-search/src/lib.rs"]
 crate = "oxi-desktop"
 state = "done"
-requirements = ["C1", "P2"]
 tests = ["crates/oxi-desktop/src/main.rs"]
-divergences = []
 notes = "Pannello Find (Ctrl+Shift+F): query, case-sensitive, filtri glob ed esclusioni fnmatch separati da `;` (default `*.py;*.txt;*.md;*.tex`), WalkOptions ricorsive con limite 4 MiB, matcher oxi-search, massimo 500 risultati; click su un risultato apre il file alla riga. Test walker in oxi-search."
 
 [[feature]]
@@ -504,10 +406,7 @@ area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-regex/src/python_compat.rs"]
 crate = "oxi-desktop"
 state = "done"
-requirements = ["C1", "S1"]
 tests = ["crates/oxi-desktop/src/main.rs", "crates/oxi-regex/src/python_compat.rs"]
-divergences = []
-notes = "Pattern e replacement Python-compatibili (oxi-regex::sub), filtri glob ed esclusioni come nella ricerca, conferma modale, scrittura atomica con permessi preservati. I documenti aperti modificati vengono saltati e segnalati; dopo la sostituzione i documenti non modificati si ricaricano. Verificato su due .tex."
 
 [[feature]]
 id = "ui.outline-project"
@@ -516,9 +415,7 @@ area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-latex-project/src/lib.rs"]
 crate = "oxi-desktop"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-desktop/src/main.rs"]
-divergences = []
 notes = "Root resolution e collect_included_files, indice su tutti i sorgenti, click che apre il file incluso alla sezione. Verificato con main.tex + \\input{part}."
 
 [[feature]]
@@ -528,9 +425,7 @@ area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-editor/src/editor.rs"]
 crate = "oxi-desktop"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-editor/src/tests.rs"]
-divergences = []
 notes = "Ctrl+C/X/V via clipboard iced, cronologia ultime 30 voci nel pannello Clip con reinserimento al click. Il gate tastiera evita che la digitazione negli input finisca nel documento; test editor su gate e revisione."
 
 [[feature]]
@@ -540,9 +435,7 @@ area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-divergences = []
 notes = "status/branch/log/diff in sola lettura nella directory del documento, output nel pannello Plugins. Test con repository temporaneo."
 
 [[feature]]
@@ -552,9 +445,7 @@ area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-divergences = []
 notes = "Dump esadecimale con righe da 16 byte e decodifica esadecimale UTF-8."
 
 [[feature]]
@@ -564,9 +455,7 @@ area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-divergences = []
 notes = "Diff unificato (similar) tra selezione e appunti, letto asincronamente da iced; output nel pannello Plugins."
 
 [[feature]]
@@ -576,9 +465,7 @@ area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-divergences = []
 notes = "rustfmt/black/prettier su file temporaneo, replacement della selezione; errore leggibile se lo strumento non è installato. Capability process dichiarata."
 
 [[feature]]
@@ -588,9 +475,7 @@ area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-build/src/diagnostics.rs"]
 crate = "oxi-desktop"
 state = "done"
-requirements = ["C1", "P2"]
 tests = ["crates/oxi-build/src/diagnostics.rs"]
-divergences = []
 notes = "Le righe del log Build vengono passate a parse_latex_diagnostics; ogni diagnostica è cliccabile e apre file:riga:colonna. Funziona con ChkTeX/lacheck/formato file:line."
 
 [[feature]]
@@ -600,9 +485,7 @@ area = "ui"
 source = ["crates/oxi-session/src/workspace.rs", "crates/oxi-desktop/src/main.rs"]
 crate = "oxi-session"
 state = "done"
-requirements = ["D1", "S7"]
 tests = ["crates/oxi-session/src/workspace.rs"]
-divergences = []
 notes = "I tab modificati (con path o untitled) salvano contenuto, cursore e path nella sessione; al riavvio il contenuto torna con lo stato modificato, senza toccare il file su disco. Round-trip testato; verificato end-to-end con chiusura e riapertura."
 
 [[feature]]
@@ -612,9 +495,7 @@ area = "ui"
 source = ["crates/oxi-desktop/src/main.rs"]
 crate = "oxi-desktop"
 state = "done"
-requirements = ["P2"]
 tests = ["crates/oxi-desktop/src/main.rs"]
-divergences = []
 notes = "Splitter da 5 px con eventi globali del puntatore; larghezza/altezza con limiti, persistite nella sessione. Verificato con drag reale in Xvfb."
 
 [[feature]]
@@ -624,9 +505,7 @@ area = "ui"
 source = ["crates/oxi-desktop/src/main.rs"]
 crate = "oxi-desktop"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-desktop/src/main.rs"]
-divergences = []
 notes = "Albero ricorsivo con espansione/collasso, profondità massima 6, skip di .git/target/node_modules/venv; click su file apre, '..' cambia radice. I file inclusi dal progetto LaTeX attivo sono evidenziati con icona piena e sfondo distinto. Verificato espandendo crates/ nel repo e con test desktop."
 
 [[feature]]
@@ -636,9 +515,7 @@ area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-http/src/lib.rs"]
 crate = "oxi-plugin"
 state = "done"
-requirements = ["C1", "S1"]
 tests = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-http/src/lib.rs"]
-divergences = []
 notes = "GET esplicito dell'URL selezionato, solo http/https, timeout 20 s, corpo massimo 2 MiB; risposta nel pannello Plugins. Test HTTP locale senza rete esterna."
 
 [[feature]]
@@ -648,9 +525,7 @@ area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
-requirements = ["C1", "S1"]
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-divergences = []
 notes = "API MediaWiki it.wikipedia, massimo 10 risultati, snippet HTML ripulito. Parsing testato con JSON reale; nessuna richiesta di rete nei test."
 
 [[feature]]
@@ -660,9 +535,7 @@ area = "editor"
 source = ["crates/oxi-lsp/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
 crate = "oxi-lsp"
 state = "done"
-requirements = ["C1", "P2"]
 tests = ["crates/oxi-lsp/src/lib.rs"]
-divergences = []
 notes = "JSON-RPC 2.0 su stdio con framing Content-Length: initialize, initialized, didOpen, attesa publishDiagnostics con timeout, shutdown/exit. Selezione server per estensione (texlab, rust-analyzer, pylsp, gopls, typescript-language-server), override OXIPAD_LSP_COMMAND. Pulsante LSP nel pannello Build; diagnostiche cliccabili. 3 test di framing/parsing/selezione."
 
 [[feature]]
@@ -672,9 +545,7 @@ area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-http/src/lib.rs"]
 crate = "oxi-plugin"
 state = "done"
-requirements = ["C1", "S1"]
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-divergences = []
 notes = "POST form a LanguageTool (default 127.0.0.1:8081/v2/check), lingua da OXIPAD_LANGUAGETOOL_LANG, output con offset/regola/suggerimenti. Parsing JSON testato; nessuna rete nei test."
 
 [[feature]]
@@ -684,9 +555,7 @@ area = "plugin"
 source = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-spreadsheet"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-plugin/src/builtin.rs"]
-divergences = []
 notes = "Parser CSV/TSV con virgolette, newline interni, BOM, rilevamento delimitatore; output allineato e conversioni CSV/TSV. Plugin anteprima/converti. 5 test crate + test plugin."
 
 [[feature]]
@@ -696,9 +565,7 @@ area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs", "crates/oxi-http/src/lib.rs"]
 crate = "oxi-plugin"
 state = "done"
-requirements = ["C1", "S1"]
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-divergences = []
 notes = "POST JSON a OXIPAD_AI_ENDPOINT (default OpenAI chat completions), chiave solo da OXIPAD_AI_KEY, modello da OXIPAD_AI_MODEL; output nel pannello. Nessuna chiave incorporata, parsing testato con fixture."
 
 [[feature]]
@@ -708,9 +575,7 @@ area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-divergences = []
 notes = "Limbo (SQLite in Rust puro) su OXIPAD_DB_PATH, query SELECT/WITH/PRAGMA/EXPLAIN in sola lettura, output tabellare. Test su :memory: e rifiuto delle scritture."
 
 [[feature]]
@@ -720,9 +585,7 @@ area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
-requirements = ["C1", "S1"]
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-divergences = []
 notes = "suppaftp, elenco directory da URL ftp:// (o OXIPAD_FTP_URL); parser URL con utente/porta/percorso testato, nessuna rete nei test."
 
 [[feature]]
@@ -732,9 +595,7 @@ area = "plugin"
 source = ["crates/oxi-plugin/src/builtin.rs"]
 crate = "oxi-plugin"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-plugin/src/builtin.rs"]
-divergences = []
 notes = "pulldown-cmark: HTML con tabelle/strike/task list e conversione a testo. L'editor WYSIWYG completo resta un lavoro separato."
 
 [[feature]]
@@ -744,9 +605,7 @@ area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-spreadsheet/src/lib.rs"]
 crate = "oxi-desktop"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
-divergences = []
 notes = "Tab Data nel pannello inferiore: griglia con numeri di riga, scroll verticale/orizzontale, cache per revisione; parser CSV/TSV di oxi-spreadsheet."
 
 [[feature]]
@@ -756,9 +615,7 @@ area = "editor"
 source = ["crates/oxi-editor/src/highlight.rs", "crates/oxi-editor/src/view.rs"]
 crate = "oxi-editor"
 state = "done"
-requirements = ["P2"]
 tests = ["crates/oxi-editor/src/highlight.rs"]
-divergences = ["DIV-005"]
 notes = "Titoli, citazioni, liste, codice inline, link, grassetto/corsivo, blocchi fence con stato tra le righe; solo righe visibili, checkpoint del fence per i salti. 2 test dedicati."
 
 [[feature]]
@@ -768,9 +625,7 @@ area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-spreadsheet/src/lib.rs"]
 crate = "oxi-desktop"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
-divergences = []
 notes = "Selezione cella, modifica valore, aggiunta/rimozione righe e colonne, cambio delimitatore, salvataggio nel buffer, `Salva come…` CSV/TSV con delimitatore automatico, import CSV/TSV con filtro. La tabella è sincronizzata col testo tramite commit; verificato a schermo e con test desktop."
 
 [[feature]]
@@ -780,9 +635,7 @@ area = "data"
 source = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
 crate = "oxi-spreadsheet"
 state = "done"
-requirements = ["C1"]
 tests = ["crates/oxi-spreadsheet/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
-divergences = []
 notes = "calamine (Rust puro) legge il primo foglio e importa i valori salvati, non le formule; il foglio diventa un buffer CSV editabile. Fixture XLSX minimale nel repo; filtro Importa esteso a xlsx/xls/ods/xlsb."
 
 [[feature]]
@@ -792,9 +645,7 @@ area = "ui"
 source = ["crates/oxi-desktop/src/main.rs", "crates/oxi-session/src/workspace.rs"]
 crate = "oxi-desktop"
 state = "done"
-requirements = ["D2", "S7"]
 tests = ["crates/oxi-desktop/src/main.rs", "crates/oxi-session/src/workspace.rs"]
-divergences = []
 notes = "Un foglio aperto/importato da XLS/XLSX/ODS è salvabile solo come .csv, con modale esplicita su perdita di formule/formattazione/multifoglio/tipi. L'estensione viene forzata a .csv; l'origine è persistita nella sessione per mantenere l'avviso dopo il riavvio."
 
 [[feature]]
@@ -804,7 +655,5 @@ area = "editor"
 source = ["crates/oxi-odf/src/lib.rs", "crates/oxi-desktop/src/main.rs"]
 crate = "oxi-odf"
 state = "done"
-requirements = ["C1", "D2"]
 tests = ["crates/oxi-odf/src/lib.rs"]
-divergences = []
 notes = "ODT estratto in Markdown (titoli, paragrafi, liste, tabelle, tab, interruzioni di riga) con quick-xml; apertura da CLI/dialogo, highlight Markdown e preview. Salvataggio solo .md con modale di avviso; origine ODT persistita nella sessione. Fixture ODT nel repo."

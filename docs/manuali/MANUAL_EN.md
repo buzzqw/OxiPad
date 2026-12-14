@@ -1199,7 +1199,7 @@ while Quick Table is focused on visual table layout.
 TeXstudio-style `.cwl` files are loaded lazily from built-in, user, configured
 and project directories. Existing static completion remains the fallback.
 Additional directories can be configured through the LaTeX completion settings
-or the `NOTEPADPQ_CWL_DIRS` environment variable. Malformed files are ignored.
+or the `latex/cwl_directories` preference. Malformed files are ignored.
 
 ### Image drag and drop
 

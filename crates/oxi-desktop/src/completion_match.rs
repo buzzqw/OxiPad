@@ -1,5 +1,5 @@
 //! Corrispondenza, contesto matematico e proposte di etichetta per
-//! l'autocompletamento LaTeX (vedi `docs/completion.md`).
+//! l'autocompletamento LaTeX.
 //!
 //! Tutto è senza allocazioni per candidato tranne le proposte `\label{`,
 //! calcolate una volta per richiesta.
@@ -1047,7 +1047,7 @@ pub struct ArgumentModel {
     pub next: std::collections::HashMap<String, std::collections::HashMap<String, u32>>,
 }
 
-/// Un solo passaggio sui comandi del testo (vedi `docs/completion.md`).
+/// Un solo passaggio sui comandi del testo.
 #[must_use]
 pub fn argument_model(text: &str, command: &str, limit: usize) -> ArgumentModel {
     const MAX_GAP: usize = 400;

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Estrae LATEX_CMD_DOCS da NotePadPQ in una fixture JSON per OxiPad.
+"""Estrae LATEX_CMD_DOCS da reference in una fixture JSON per OxiPad.
 
 Uso:
-    python3 tools/npq_latex_tooltips.py /percorso/NotePadPQ/editor/latex_tooltips.py
+    python3 tools/npq_latex_tooltips.py /percorso/reference/editor/latex_tooltips.py
 
 La fixture (fixtures/ui/npq_latex_tooltips.json) è la verità per i tooltip
 al passaggio del mouse: firma, descrizione, pacchetto ed esempio di ogni
@@ -17,7 +17,7 @@ import re
 import sys
 from pathlib import Path
 
-DEFAULT = Path.home() / "Progetti/NotePadPQ/editor/latex_tooltips.py"
+DEFAULT = Path.home() / "Progetti/reference/editor/latex_tooltips.py"
 OUT = Path(__file__).resolve().parent.parent / "fixtures/ui/npq_latex_tooltips.json"
 
 

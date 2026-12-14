@@ -3,12 +3,9 @@
 //! The crate is pure Rust: root detection (`% !TEX root`, subfiles, latexmkrc,
 //! `\documentclass`, ancestor `main.tex`, directory scan), include collection,
 //! magic comments and output paths.  It reads files, but never touches Qt or
-//! Python; the PyO3 binding is only a temporary adapter for the 2.x UI.
-//!
-//! Files are decoded as UTF-8 with replacement characters.  The Python oracle
-//! consults `chardet`; the structures searched here (commands, comments and
-//! `\input` references) are ASCII, so the choice does not affect them.  This
-//! is recorded in `docs/divergences.md` until the encoding crate covers it.
+//! Files are decoded as UTF-8 with replacement characters. The structures
+//! searched here (commands, comments and `\input` references) are ASCII, so
+//! the encoding choice does not affect them.
 
 #![forbid(unsafe_code)]
 

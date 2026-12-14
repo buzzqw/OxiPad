@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # install.sh — installazione e build di OxiPad
 #
-# Ispirato a setup.sh di NotePadPQ: rileva la distribuzione, verifica le
+# Ispirato a un setup.sh multi-distro: rileva la distribuzione, verifica le
 # dipendenze di sistema, propone i componenti opzionali e installa
 # l'applicazione. Il percorso rapido (usato anche dagli agenti) resta
 # `./install.sh`: senza terminale interattivo non fa domande.

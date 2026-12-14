@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""«Converti in tabella» di NotePadPQ applicata a casi fissi, per i test.
+"""«Converti in tabella» di reference applicata a casi fissi, per i test.
 
-Uso: QT_QPA_PLATFORM=offscreen python3 tools/npq_table_oracle.py <NotePadPQ>
+Uso: QT_QPA_PLATFORM=offscreen python3 tools/npq_table_oracle.py <reference>
 """
 import json
 import os

@@ -10,16 +10,16 @@ File: [`ledger.toml`](ledger.toml). Validation:
 
 ## 1. Where entries come from
 
-The ledger was seeded semi-automatically from four sources, then
-reviewed by hand (automatic deduplication produces useless entries):
+Entries are written and reviewed by hand (automatic deduplication produces
+useless entries), using four sources:
 
-1. **The manuals** (`MANUAL_EN.md`): one entry per feature described
-   in an operational section.
-2. **The code** (`ui/main_window.py`, `addAction`, `triggered.connect`):
-   one entry per user-reachable action.
-3. **The settings** (`config/settings.py`): one entry per key.
-4. **The i18n strings** (`i18n/en.json`, 2064 keys): catch features
-   that points 1 and 2 missed.
+1. **The manuals** (`MANUAL_EN.md`): one entry per feature described in an
+   operational section.
+2. **The code** (`crates/oxi-desktop/src/menu.rs`): one entry per
+   user-reachable action.
+3. **The settings** (`crates/oxi-config/src/schema.rs`): one entry per key.
+4. **The i18n strings** (`assets/i18n/*.yaml`): catch features that points 1
+   and 2 missed.
 
 ## 2. Schema
 
@@ -30,12 +30,10 @@ schema = 1
 id = "latex.lexer"              # area.feature, stable, never reused
 title = "Highlighting LaTeX"    # user-facing name
 area = "latex"                  # latex | editor | build | ui | plugin | data | platform
-source = ["editor/lexer_latex_custom.py", "native/latex_native.cpp"]
+source = ["crates/oxi-latex-lexer/src/lib.rs"]
 crate = "oxi-latex-lexer"        # empty until assigned
 state = "todo"                  # see §3
-requirements = ["P5"]           # IDs of the original requirement plan
 tests = []                      # test paths that must exist
-divergences = []                # IDs in docs/divergences.md
 notes = ""
 ```
 
@@ -47,12 +45,12 @@ notes = ""
 | `spec` | signatures/behaviour written, no body | — |
 | `test` | tests ported, failing | tests must exist |
 | `port` | implementation present, tests green | tests must exist and pass |
-| `review` | diff reviewed against the Python reference | — |
-| `done` | closed | tests exist **and** pass; requirements satisfied |
-| `cut` | will not be ported | must have a decision in the approved cuts |
+| `review` | implementation reviewed | — |
+| `done` | closed | tests exist **and** pass |
+| `cut` | will not be implemented | — |
 
 Moving to `done` is the only transition requiring objective proof:
-**the test exists, the test passes, the requirement is measured**.
+**the test exists, the test passes, the behaviour is measured**.
 
 ## 4. CI validation
 
@@ -64,8 +62,7 @@ Moving to `done` is the only transition requiring objective proof:
   `review`, `done`;
 - every `crate` exists in `crates/` (or is planned);
 - every `source[*]` exists on disk;
-- no `done` entry without tests;
-- `divergences[*]` exist in `docs/divergences.md`.
+- no `done` entry without tests.
 
 ```bash
 python3 tools/ledger_check.py
@@ -74,18 +71,15 @@ python3 tools/ledger_check.py --strict
 
 ## 5. Anti-patterns
 
-- **The ledger as a survey.** Entries are not "what we think is
-  needed": they are features that exist in 2.3.0 or were explicitly
-  approved as new.
+- **The ledger as a survey.** Entries are not "what we think is needed":
+  they are features OxiPad provides or explicitly plans.
 - **The ledger as an excuse.** An entry too large to verify must be
   split into sub-entries.
 - **`done` without tests.** The most common way to lie to yourself.
 - **Duplicate entries** with different names for the same feature:
   deduplication is human work, not automatic.
 
-## 6. Relation to the v1 plan
+## 6. Why the ledger
 
-The v1 plan spoke of a "Feature Ledger" with neither schema nor
-validation. Here the difference is that the ledger **fails the
-build** if a `done` entry has no test. That is what turns
-"complete" from an adjective into a requirement.
+"Complete" is not an adjective: the ledger **fails the build** if a `done`
+entry has no test. That is what makes completion verifiable.

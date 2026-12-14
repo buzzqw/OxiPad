@@ -7810,7 +7810,7 @@ mod tests {
             active_path(&state).is_some_and(|path| path.ends_with("MANUAL_EN.md")),
             "manuale non aperto"
         );
-        assert!(text(&state).contains("NotePadPQ"));
+        assert!(text(&state).contains("OxiPad"));
     }
 
     #[test]

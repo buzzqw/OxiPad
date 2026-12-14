@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Codice LaTeX prodotto dai dialoghi veri di NotePadPQ, per i test di OxiPad.
+"""Codice LaTeX prodotto dai dialoghi veri di reference, per i test di OxiPad.
 
-Uso: QT_QPA_PLATFORM=offscreen python3 tools/npq_dialog_oracle.py <NotePadPQ>
+Uso: QT_QPA_PLATFORM=offscreen python3 tools/npq_dialog_oracle.py <reference>
 """
 import json
 import os

@@ -1,9 +1,8 @@
 # Architecture
 
 OxiPad is a pure-Rust workspace (`crates/oxi-*`) plus the iced
-desktop application. The former Python 2.3.0 application is gone;
-its behaviour is captured by fixtures under `fixtures/` and by the
-Rust test suite. Recorded decisions live in [`adr/`](adr/).
+desktop application. Behaviour is pinned by the Rust test suite;
+reference data lives under `fixtures/`.
 
 ## Workspace map
 
@@ -19,18 +18,14 @@ Rust test suite. Recorded decisions live in [`adr/`](adr/).
 Inside `oxi-desktop`, `main.rs` keeps the central types (`State`, `Msg`)
 and the dispatch; the rest is split by function under `src/app/`
 (views, dialogs, preview, LSP, terminal, build, `run_action`, the
-`impl State` blocks and the six `update_*` message groups). See
-[ADR 0018](adr/0018-spezzare-main-rs.md).
+`impl State` blocks and the six `update_*` message groups).
 
 The interface is translated at draw time: the crate-level `text()` and
 `text_input()` wrappers pass every string through `i18n::tr`, which
-looks up the Italian text (or a `{}` template) in the upstream tables
-and `assets/i18n/ui.en.yaml`. See
-[ADR 0019](adr/0019-interfaccia-tradotta-per-testo-italiano.md).
+looks up the Italian text (or a `{}` template) in `assets/i18n/*.yaml`.
 
-The legacy PyO3 oracle crates (`oxi-*-py`) were removed once parity
-closed: the 2.3.0 tree is preserved at tag `v2.3.0-oracle`, and the
-differential fixtures under `fixtures/` remain as data.
+The fixtures under `fixtures/` hold the reference data used by the
+tests; the crates themselves are pure Rust.
 
 ## Data flow (editor path)
 
@@ -61,9 +56,9 @@ differential fixtures under `fixtures/` remain as data.
 - Plugins: `$OXIPAD_HOME/data/plugins/<id>/` (see
   [`plugin-format.md`](plugin-format.md)).
 
-## Decisions
+## Principles
 
-ADRs in [`adr/`](adr/) are binding: 0008 (full Rust), 0009 (buffer),
-0010 (encoding), 0011 (name), 0012 (plugin ABI), 0013 (native menu).
-Behavioural differences vs 2.3.0 are registered in
-[`divergences.md`](divergences.md) — an undocumented divergence is a bug.
+- Full Rust: no Python or Qt at runtime.
+- Own text buffer, encoding layer and plugin ABI.
+- Native menu bar modelled in Rust, translated at draw time.
+- Every user-visible behaviour is pinned by a test.
