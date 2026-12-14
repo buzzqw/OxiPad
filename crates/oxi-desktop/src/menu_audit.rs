@@ -7219,6 +7219,24 @@ fn pdf_zoom_reset_rerenders_at_100_percent() {
 }
 
 #[test]
+fn pdf_visible_page_confirms_anchor_pending() {
+    isolate_network();
+    let env = Env::new("pdf-anchor-hoc");
+    let (mut state, _rt) = fresh(&env, 1705, Doc::Tex);
+    let tab = state.active().unwrap();
+    state.settings.set_preview_continuous(true);
+    state.pdf_views.insert(tab, (3, 1.0));
+    state.pdf_anchor_pending = Some((tab, 3));
+    let _ = update(&mut state, Msg::PdfVisiblePage(3));
+    assert_eq!(
+        state.pdf_anchor_pending, None,
+        "la conferma visiva deve fermare la catena di scroll"
+    );
+    assert_eq!(state.pdf_views.get(&tab).copied().unwrap().0, 3);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
 fn pdf_fit_page_keeps_anchor_and_renders() {
     isolate_network();
     let env = Env::new("pdf-fit-page");

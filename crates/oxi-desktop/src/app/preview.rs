@@ -821,7 +821,7 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                     iced::widget::scrollable::Direction::Vertical(scrollbar())
                 };
                 scrollable(pages)
-                    .id(PDF_PREVIEW_ID)
+                    .id(pdf_preview_scroll_id(preview.zoom))
                     .direction(direction)
                     .on_scroll(move |viewport| {
                         let offset = viewport.absolute_offset().y;
@@ -933,6 +933,13 @@ pub(crate) fn markdown_scroll_sync_task(state: &State) -> Option<Task<Msg>> {
 }
 
 /// Task di scroll alla pagina `page` nell'anteprima PDF continua.
+/// Id dello scrollable continuo, unico per zoom: a cambio zoom lo
+/// stato interno (offset in pixel) riparte da zero invece di puntare
+/// allo spazio vuoto sopra la finestra renderizzata.
+pub(crate) fn pdf_preview_scroll_id(zoom: f32) -> iced::widget::Id {
+    iced::widget::Id::from(format!("{PDF_PREVIEW_ID}-{}", zoom.to_bits()))
+}
+
 pub(crate) fn pdf_page_scroll_task(state: &State, tab: TabId, page: usize) -> Option<Task<Msg>> {
     let preview = state.pdf_previews.get(&tab)?;
     if !preview.continuous {
@@ -944,7 +951,7 @@ pub(crate) fn pdf_page_scroll_task(state: &State, tab: TabId, page: usize) -> Op
     let (_, page_h) = pdf_page_metrics(preview, preview_panel_width(state));
     let y = 8.0 + page as f32 * (page_h + 8.0);
     Some(operation::scroll_to(
-        PDF_PREVIEW_ID,
+        pdf_preview_scroll_id(preview.zoom),
         iced::widget::scrollable::AbsoluteOffset {
             x: None,
             y: Some(y),

@@ -215,6 +215,7 @@ impl State {
             pdf_pending: HashSet::new(),
             pdf_window_generation: 0,
             pdf_scroll_guard: None,
+            pdf_anchor_pending: None,
             pdf_page_text: "1".to_string(),
             pdf_views: HashMap::new(),
             search_query: String::new(),

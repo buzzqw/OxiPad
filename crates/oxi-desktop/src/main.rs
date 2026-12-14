@@ -1149,7 +1149,8 @@ enum Msg {
     PdfRendered(TabId, PdfRender),
     /// Riposiziona lo scroll dell'anteprima sulla pagina ancora,
     /// dopo che il nuovo layout (zoom/resize) è stato costruito.
-    PdfScrollAnchor(TabId, usize),
+    /// Terzo campo: tentativi già fatti (catena con stop su conferma visiva).
+    PdfScrollAnchor(TabId, usize, u8),
     /// Link delle pagine appena disegnate, arrivati dopo le pagine.
     PdfLinks(TabId, (u64, u64, u64), Vec<(usize, Vec<oxi_pdf::PdfLink>)>),
     PdfPage(i32),
@@ -1828,6 +1829,9 @@ struct State {
     /// subito dopo un resize: la geometria è provvisoria e azzererebbero
     /// l'ancora a pagina 1.
     pdf_scroll_guard: Option<Instant>,
+    /// Pagina ancora da centrare dopo un cambio zoom/render:
+    /// cleared quando `PdfVisiblePage` la conferma visibile.
+    pdf_anchor_pending: Option<(TabId, usize)>,
     /// Tab con un rendering PDF in volo (anti-spawn multipli).
     pdf_pending: HashSet<TabId>,
     pdf_views: HashMap<TabId, (usize, f32)>,

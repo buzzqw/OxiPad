@@ -305,9 +305,10 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                     // Differito: uno scroll_to immediato verrebbe
                     // applicato sulla vecchia layout (offset clampato
                     // alla vecchia altezza) e non recupererebbe.
+                    state.pdf_anchor_pending = Some((tab, anchored));
                     let anchor = Task::perform(
                         async move { tokio::time::sleep(Duration::from_millis(60)).await },
-                        move |()| Msg::PdfScrollAnchor(tab, anchored),
+                        move |()| Msg::PdfScrollAnchor(tab, anchored, 0),
                     );
                     let task = match links_task {
                         Some(links) => Task::batch([links, anchor]),
@@ -318,17 +319,35 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                 Err(error) => state.status = format!("Anteprima PDF: {error}"),
             }
         }
-        Msg::PdfScrollAnchor(tab, page) => {
-            // Solo se l'ancora è ancora quella (l'utente non ha scrollato
-            // nel frattempo) e la pagina è quella renderizzata.
-            if state
+        Msg::PdfScrollAnchor(tab, page, attempt) => {
+            // Catena di ritentativi: uno `scroll_to` contro la layout
+            // sbagliata o precedente viene clampato e perso; ogni
+            // tentativo riprova sulla geometria corrente finché
+            // `PdfVisiblePage` non conferma la pagina (pending cleared).
+            if state.pdf_anchor_pending != Some((tab, page)) {
+                return Task::none();
+            }
+            if !state
                 .pdf_views
                 .get(&tab)
                 .is_some_and(|(anchor, _)| *anchor == page)
-                && let Some(task) = pdf_page_scroll_task(state, tab, page)
             {
+                state.pdf_anchor_pending = None;
+                return Task::none();
+            }
+            let Some(task) = pdf_page_scroll_task(state, tab, page) else {
+                state.pdf_anchor_pending = None;
+                return Task::none();
+            };
+            if attempt >= 10 {
+                state.pdf_anchor_pending = None;
                 return task;
             }
+            let retry = Task::perform(
+                async move { tokio::time::sleep(Duration::from_millis(60)).await },
+                move |()| Msg::PdfScrollAnchor(tab, page, attempt + 1),
+            );
+            return Task::batch([task, retry]);
         }
         Msg::PdfLinks(tab, stamp, links) => {
             if let Some(preview) = state.pdf_previews.get_mut(&tab)
@@ -417,6 +436,10 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                 .pdf_previews
                 .get(&tab)
                 .map_or(first, |preview| first.min(preview.pages.saturating_sub(1)));
+            if state.pdf_anchor_pending == Some((tab, first)) {
+                // La pagina ancora è visibile: stop alla catena di scroll.
+                state.pdf_anchor_pending = None;
+            }
             if first == current {
                 return Task::none();
             }
