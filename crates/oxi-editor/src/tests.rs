@@ -1326,6 +1326,32 @@ fn doppio_click_seleziona_la_parola_intera() {
 }
 
 #[test]
+fn triplo_click_seleziona_la_frase_e_quadruplo_il_paragrafo() {
+    let mut e = Editor::from_text(
+        "Prima frase qui. La seconda frase\ncontinua qui! Terza frase del paragrafo.\n\nAltro paragrafo.\n",
+    );
+    // Triplo click sulla seconda frase (oltre l'a-capo).
+    e.handle(Message::SelectSentence { line: 1, column: 2 });
+    assert_eq!(e.selected_text(), "La seconda frase\ncontinua qui!");
+    // Triplo click sulla prima frase.
+    e.handle(Message::SelectSentence { line: 0, column: 3 });
+    assert_eq!(e.selected_text(), "Prima frase qui.");
+    // Quadruplo click: tutto il paragrafo corrente, non l'altro.
+    e.handle(Message::SelectParagraph { line: 1, column: 5 });
+    assert_eq!(
+        e.selected_text(),
+        "Prima frase qui. La seconda frase\ncontinua qui! Terza frase del paragrafo."
+    );
+    // Il punto decimale non chiude la frase.
+    let mut e = Editor::from_text("Il valore è 1.5 volte. Fine.");
+    e.handle(Message::SelectSentence {
+        line: 0,
+        column: 20,
+    });
+    assert_eq!(e.selected_text(), "Il valore è 1.5 volte.");
+}
+
+#[test]
 fn doppio_click_su_spazio_mette_il_caret() {
     let mut e = Editor::from_text("ciao mondo");
     e.handle(Message::Click {

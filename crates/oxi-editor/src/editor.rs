@@ -494,6 +494,12 @@ pub enum Message {
     /// (stessi campi di visualizzazione di [`Message::Click`]). Su un
     /// carattere non-parola ricade sul caret, come un click singolo.
     SelectWord { line: u64, column: u64 },
+    /// Triplo click: seleziona la frase che contiene la cella
+    /// (fino ai terminatori `.`/`!`/`?`, entro il paragrafo).
+    SelectSentence { line: u64, column: u64 },
+    /// Quadruplo click: seleziona il paragrafo (blocco separato da
+    /// righe vuote) che contiene la cella.
+    SelectParagraph { line: u64, column: u64 },
     /// Trascinamento col tasto premuto: sposta solo `head`.
     Drag { line: u64, column: u64 },
     /// Alt+clic: inizio di una selezione rettangolare (con Shift, parte
@@ -2793,7 +2799,11 @@ impl Editor {
     pub fn handle(&mut self, message: Message) -> bool {
         if matches!(
             message,
-            Message::Click { .. } | Message::SelectWord { .. } | Message::Key(_)
+            Message::Click { .. }
+                | Message::SelectWord { .. }
+                | Message::SelectSentence { .. }
+                | Message::SelectParagraph { .. }
+                | Message::Key(_)
         ) {
             self.rectangle = None;
         }
@@ -2900,6 +2910,31 @@ impl Editor {
                 }
                 self.ensure_cursor_visible();
                 selected_word || had_extras || before != self.selection
+            }
+            Message::SelectSentence { line, column }
+            | Message::SelectParagraph { line, column } => {
+                let sentence = matches!(message, Message::SelectSentence { .. });
+                let line = self.clamp_line(line);
+                let at = self.clamp_offset(self.byte_at_column(line, column as usize));
+                let (start, end) = if sentence {
+                    self.sentence_range_at(at)
+                } else {
+                    self.paragraph_range_at(at)
+                };
+                let before = self.selection;
+                let had_extras = !self.extra_selections.is_empty();
+                self.goal_column = None;
+                self.extra_selections.clear();
+                if start < end {
+                    self.selection = Selection {
+                        anchor: ByteOffset(start as u64),
+                        head: ByteOffset(end as u64),
+                    };
+                } else {
+                    self.selection = Selection::caret(ByteOffset(at as u64));
+                }
+                self.ensure_cursor_visible();
+                had_extras || before != self.selection
             }
             Message::Drag { line, column } => {
                 let at = self.byte_at_column(self.clamp_line(line), column as usize);
@@ -4019,6 +4054,99 @@ impl Editor {
     }
 
     /// Intervallo della parola (lettere, cifre, `_`) attorno a `head`.
+    /// Paragrafo (blocco senza righe vuote) attorno a `at`, senza
+    /// spaziature di testa/coda.
+    fn paragraph_range_at(&self, at: usize) -> (usize, usize) {
+        let line = self.line_of(at);
+        let mut first = line;
+        while first > 0 && !self.line_text(first as u64 - 1).trim().is_empty() {
+            first -= 1;
+        }
+        let mut last = line;
+        let line_count = self.line_starts.len();
+        while last + 1 < line_count && !self.line_text(last as u64 + 1).trim().is_empty() {
+            last += 1;
+        }
+        let mut start = self.line_starts[first];
+        let mut end = self.line_end(last);
+        while start < end && self.text[start..].starts_with(|c: char| c.is_whitespace()) {
+            start = self.text[start..]
+                .chars()
+                .next()
+                .map_or(start, |c| start + c.len_utf8());
+        }
+        while end > start {
+            let previous = self.prev_boundary(end);
+            if self.text[previous..end]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_whitespace())
+            {
+                end = previous;
+            } else {
+                break;
+            }
+        }
+        (start, end)
+    }
+
+    /// Frase attorno a `at` dentro il suo paragrafo: confini ai
+    /// terminatori `.`/`!`/`?` seguiti da spazio o fine paragrafo
+    /// (il punto decimale fra cifre non conta).
+    fn sentence_range_at(&self, at: usize) -> (usize, usize) {
+        let (start_para, end_para) = self.paragraph_range_at(at);
+        if start_para >= end_para || at < start_para || at > end_para {
+            return (start_para, end_para);
+        }
+        let slice = &self.text[start_para..end_para];
+        let chars: Vec<(usize, char)> = slice.char_indices().collect();
+        let at_rel = at - start_para;
+        let is_terminator = |i: usize| -> bool {
+            let (_, c) = chars[i];
+            if !matches!(c, '.' | '!' | '?') {
+                return false;
+            }
+            let prev = (i > 0).then(|| chars[i - 1].1);
+            let next = chars.get(i + 1).map(|(_, c)| *c);
+            if c == '.'
+                && prev.is_some_and(|p| p.is_ascii_digit())
+                && next.is_some_and(|n| n.is_ascii_digit())
+            {
+                return false;
+            }
+            next.is_none() || next.is_some_and(|n| n.is_whitespace())
+        };
+        let mut start = 0usize;
+        for (i, &(byte_index, _)) in chars.iter().enumerate() {
+            if byte_index >= at_rel {
+                break;
+            }
+            if is_terminator(i) {
+                start = i + 1;
+            }
+        }
+        while start < chars.len() && chars[start].1.is_whitespace() {
+            start += 1;
+        }
+        let mut end = chars.len();
+        let mut i = 0;
+        while i < chars.len() {
+            if chars[i].0 > at_rel && is_terminator(i) {
+                end = i + 1;
+                break;
+            }
+            i += 1;
+        }
+        let to_abs = |index: usize| -> usize {
+            if index >= chars.len() {
+                end_para
+            } else {
+                start_para + chars[index].0
+            }
+        };
+        (to_abs(start), to_abs(end))
+    }
+
     fn word_range_at(&self, head: usize) -> Option<(usize, usize)> {
         let head = self.clamp_offset(head);
         let is_word = |c: char| c.is_alphanumeric() || c == '_';

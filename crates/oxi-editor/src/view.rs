@@ -667,17 +667,23 @@ fn wheel_zoom_steps(delta: &ScrollDelta) -> i32 {
     }
 }
 
-/// Doppio-click: pressione entro 450 ms dalla precedente e a meno di
-/// 8 px di distanza (posizione nei bounds del widget).
-fn is_double_click(last: Option<(Instant, Point)>, now: Instant, position: Point) -> bool {
-    let Some((at, previous)) = last else {
-        return false;
+/// Conteggio click ravvicinati: pressione entro 450 ms dalla
+/// precedente e a meno di 8 px di distanza (posizione nei bounds),
+/// con tetto 4 (parola, frase, paragrafo).
+fn click_count(last: Option<(Instant, Point, u32)>, now: Instant, position: Point) -> u32 {
+    let Some((at, previous, count)) = last else {
+        return 1;
     };
     let Some(elapsed) = now.checked_duration_since(at) else {
-        return false;
+        return 1;
     };
-    elapsed <= Duration::from_millis(450)
+    if elapsed <= Duration::from_millis(450)
         && (position.x - previous.x).hypot(position.y - previous.y) < 8.0
+    {
+        (count + 1).min(4)
+    } else {
+        1
+    }
 }
 
 struct Program<'a> {
@@ -706,9 +712,9 @@ struct State {
     /// Focus della finestra; senza, l'IME resterebbe abilitato con la
     /// finestrella appesa dopo un alt-tab.
     window_focused: bool,
-    /// Ultimo click sinistro (istante, posizione nei bounds): serve a
-    /// riconoscere il doppio-click per la selezione della parola.
-    last_click: Option<(Instant, Point)>,
+    /// Ultimo click sinistro (istante, posizione nei bounds, conteggio):
+    /// serve a riconoscere doppio/triplo/quadruplo click.
+    last_click: Option<(Instant, Point, u32)>,
     /// Ultima cella sorvolata: evita un messaggio per ogni pixel.
     hover_cell: Option<(u64, u64)>,
     /// Clic dentro la selezione: punto di partenza di un possibile
@@ -1147,20 +1153,35 @@ impl canvas::Program<Message> for Program<'_> {
                     );
                 }
                 let now = Instant::now();
-                let double_click = is_double_click(state.last_click, now, position);
-                state.last_click = Some((now, position));
+                let clicks = click_count(state.last_click, now, position);
+                state.last_click = Some((now, position, clicks));
                 // Clic dentro la selezione: forse un trascinamento del
                 // testo; si decide al rilascio (fermo = cursore nel punto).
-                if !double_click && !state.modifiers.shift() && editor.is_in_selection(line, column)
-                {
+                if clicks < 2 && !state.modifiers.shift() && editor.is_in_selection(line, column) {
                     state.dragging = false;
                     state.text_drag = Some((position, false));
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
-                if double_click {
-                    return Some(
-                        canvas::Action::publish(Message::SelectWord { line, column }).and_capture(),
-                    );
+                match clicks {
+                    2 => {
+                        return Some(
+                            canvas::Action::publish(Message::SelectWord { line, column })
+                                .and_capture(),
+                        );
+                    }
+                    3 => {
+                        return Some(
+                            canvas::Action::publish(Message::SelectSentence { line, column })
+                                .and_capture(),
+                        );
+                    }
+                    4 => {
+                        return Some(
+                            canvas::Action::publish(Message::SelectParagraph { line, column })
+                                .and_capture(),
+                        );
+                    }
+                    _ => {}
                 }
                 Some(
                     canvas::Action::publish(Message::Click {
@@ -2094,22 +2115,31 @@ mod tests {
     #[test]
     fn doppio_click_entro_tempo_e_distanza() {
         let now = Instant::now();
-        let last = Some((now, Point::new(10.0, 10.0)));
-        // Entro 450 ms e a meno di 8 px: doppio-click.
-        assert!(is_double_click(
-            last,
-            now + Duration::from_millis(450),
-            Point::new(17.0, 10.0)
-        ));
-        assert!(is_double_click(last, now, Point::new(13.0, 14.0)));
-        // Troppo tardi, troppo lontano (8 px non sono `< 8`) o nessun click prima.
-        assert!(!is_double_click(
-            last,
-            now + Duration::from_millis(451),
-            Point::new(10.0, 10.0)
-        ));
-        assert!(!is_double_click(last, now, Point::new(18.0, 10.0)));
-        assert!(!is_double_click(None, now, Point::new(10.0, 10.0)));
+        let pos = Point::new(10.0, 10.0);
+        // Primo click: conteggio 1; entro 450 ms e 8 px: sale a 2, 3, 4 (tetto).
+        assert_eq!(click_count(None, now, pos), 1);
+        assert_eq!(
+            click_count(
+                Some((now, pos, 1)),
+                now + Duration::from_millis(450),
+                Point::new(17.0, 10.0)
+            ),
+            2
+        );
+        assert_eq!(
+            click_count(Some((now, pos, 2)), now, Point::new(13.0, 14.0)),
+            3
+        );
+        assert_eq!(click_count(Some((now, pos, 4)), now, pos), 4);
+        // Troppo tardi, troppo lontano (8 px non sono `< 8`): riparte da 1.
+        assert_eq!(
+            click_count(Some((now, pos, 3)), now + Duration::from_millis(451), pos),
+            1
+        );
+        assert_eq!(
+            click_count(Some((now, pos, 2)), now, Point::new(18.0, 10.0)),
+            1
+        );
     }
 
     #[cfg(feature = "highlight")]
