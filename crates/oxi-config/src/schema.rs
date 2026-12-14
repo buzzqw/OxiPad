@@ -83,6 +83,7 @@ pub const SECTIONS: &[&str] = &[
     "file",
     "file_browser",
     "search",
+    "find",
     "autocomplete",
     "preview",
     "rest",
@@ -180,6 +181,10 @@ pub const KEYS: &[KeySpec] = &[
     // file_browser, search
     b("file_browser/follow_active_file", true),
     b("search/auto_refresh_results", true),
+    // pannello Cerca/Sostituisci (`find/*` di upstream, più il distacco)
+    b("find/floating", false),
+    b("find/transparent_enabled", false),
+    i("find/opacity", 70),
     // autocomplete
     b("autocomplete/enabled", true),
     i("autocomplete/threshold", 2),

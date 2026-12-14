@@ -42,6 +42,77 @@ pub struct Dock {
     pub all_regex: bool,
     pub all_hits: Vec<AllHit>,
     pub all_status: String,
+    /// Cronologia dei campi, la più recente prima (le `QComboBox`
+    /// modificabili di upstream; qui condivisa fra le quattro schede).
+    pub find_history: Vec<String>,
+    pub replace_history: Vec<String>,
+    /// Mouse sopra il pannello fluttuante: torna opaco (upstream
+    /// `enterEvent`/`leaveEvent`).
+    pub hovered: bool,
+    /// Opacità mentre si trascina il cursore (salvata al rilascio).
+    pub opacity: Option<u8>,
+}
+
+/// Voci tenute per campo.
+pub const HISTORY_MAX: usize = 20;
+
+fn push_history(list: &mut Vec<String>, value: &str) {
+    if value.trim().is_empty() {
+        return;
+    }
+    list.retain(|item| item != value);
+    list.insert(0, value.to_string());
+    list.truncate(HISTORY_MAX);
+}
+
+/// Registra i campi usati da un'azione di ricerca o sostituzione.
+pub fn remember(state: &mut State, msg: &Msg) {
+    let (find, replace) = match msg {
+        Msg::FindStep(_) | Msg::FindDock(Edit::MarkAll) => (state.find_query.clone(), None),
+        Msg::ReplaceOne | Msg::ReplaceAll => {
+            (state.find_query.clone(), Some(state.replace_text.clone()))
+        }
+        Msg::SearchRun => (state.search_query.clone(), None),
+        Msg::SearchReplaceAsk => (
+            state.search_query.clone(),
+            Some(state.search_replace.clone()),
+        ),
+        Msg::FindDock(Edit::AllRun) => (state.find.all_query.clone(), None),
+        Msg::FindDock(Edit::AllReplaceRun) => (
+            state.find.all_query.clone(),
+            Some(state.find.all_replace.clone()),
+        ),
+        _ => return,
+    };
+    push_history(&mut state.find.find_history, &find);
+    if let Some(replace) = replace {
+        push_history(&mut state.find.replace_history, &replace);
+    }
+}
+
+/// «▾» accanto a un campo: le voci recenti in un menu; la scelta riempie
+/// il campo.
+fn history_button<'a>(
+    c: Chrome,
+    history: &[String],
+    fill: impl Fn(String) -> Msg,
+) -> Element<'a, Msg> {
+    let items = if history.is_empty() {
+        vec![PopupItem::Item(
+            "(nessuna voce recente)".to_string(),
+            Msg::CloseMenus,
+        )]
+    } else {
+        history
+            .iter()
+            .map(|item| {
+                let shown: String = item.chars().take(60).collect();
+                PopupItem::Item(shown, fill(item.clone()))
+            })
+            .collect()
+    };
+    // Senza tooltip: coprirebbe la tendina che si apre sotto il puntatore.
+    dynamic_button(c, "▾", Msg::PopupOpen(items))
 }
 
 #[derive(Debug, Clone)]
@@ -72,6 +143,11 @@ pub enum Edit {
     AllRun,
     AllReplaceRun,
     AllOpen(TabId, u64),
+    Floating,
+    Transparent,
+    Opacity(u8),
+    OpacitySave,
+    Hover(bool),
 }
 
 /// Occorrenze della «ricerca intelligente»: le righe che contengono tutti i
@@ -335,6 +411,22 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         Edit::AllReplace(replacement) => state.find.all_replace = replacement,
         Edit::AllCase => state.find.all_case = !state.find.all_case,
         Edit::AllRegex => state.find.all_regex = !state.find.all_regex,
+        Edit::Floating => {
+            let value = !state.settings.find_floating();
+            state.settings.set_find_floating(value);
+            state.find.hovered = false;
+        }
+        Edit::Transparent => {
+            let value = !state.settings.find_transparent();
+            state.settings.set_find_transparent(value);
+        }
+        Edit::Opacity(value) => state.find.opacity = Some(value.clamp(20, 100)),
+        Edit::OpacitySave => {
+            if let Some(value) = state.find.opacity.take() {
+                state.settings.set_find_opacity(value);
+            }
+        }
+        Edit::Hover(inside) => state.find.hovered = inside,
         Edit::AllRun => find_all_documents(state),
         Edit::AllReplaceRun => replace_all_documents(state),
         Edit::AllOpen(tab, line) => {
@@ -499,7 +591,7 @@ fn find_tab(state: &State, c: Chrome) -> Element<'_, Msg> {
         .on_input(Msg::FindInput)
         .on_submit(Msg::FindStep(!state.find.backwards));
     let mut body = column![
-        field(c, "Cerca:", input),
+        field(c, "Cerca:", input).push(history_button(c, &state.find.find_history, Msg::FindInput)),
         options(state, c),
         row![
             check(
@@ -568,8 +660,12 @@ fn replace_tab(state: &State, c: Chrome) -> Element<'_, Msg> {
         .on_input(Msg::ReplaceInput)
         .on_submit(Msg::ReplaceOne);
     column![
-        field(c, "Cerca:", input),
-        field(c, "Sostituisci con:", replacement),
+        field(c, "Cerca:", input).push(history_button(c, &state.find.find_history, Msg::FindInput)),
+        field(c, "Sostituisci con:", replacement).push(history_button(
+            c,
+            &state.find.replace_history,
+            Msg::ReplaceInput
+        )),
         options(state, c).push(check(
             c,
             "Aggiorna risultati automaticamente",
@@ -625,8 +721,16 @@ fn directory_tab(state: &State, c: Chrome) -> Element<'_, Msg> {
         ));
     }
     column![
-        field(c, "Cerca:", query),
-        field(c, "Sostituisci con:", replacement),
+        field(c, "Cerca:", query).push(history_button(
+            c,
+            &state.find.find_history,
+            Msg::SearchInput
+        )),
+        field(c, "Sostituisci con:", replacement).push(history_button(
+            c,
+            &state.find.replace_history,
+            Msg::SearchReplaceInput
+        )),
         field(c, "Directory:", dir).push(dynamic_button(
             c,
             "Sfoglia...",
@@ -691,8 +795,14 @@ fn documents_tab(state: &State, c: Chrome) -> Element<'_, Msg> {
         ));
     }
     column![
-        field(c, "Cerca:", query),
-        field(c, "Sostituisci con:", replacement),
+        field(c, "Cerca:", query).push(history_button(c, &state.find.find_history, |v| {
+            Msg::FindDock(Edit::AllQuery(v))
+        })),
+        field(c, "Sostituisci con:", replacement).push(history_button(
+            c,
+            &state.find.replace_history,
+            |v| Msg::FindDock(Edit::AllReplace(v))
+        )),
         row![
             check(
                 c,
@@ -751,22 +861,93 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         3 => documents_tab(state, c),
         _ => find_tab(state, c),
     };
-    container(column![
+    let floating = state.settings.find_floating();
+    let transparent = state.settings.find_transparent();
+    let opacity = state
+        .find
+        .opacity
+        .unwrap_or_else(|| state.settings.find_opacity());
+    // Barra in fondo di upstream (`_build_transparency_bar`), più
+    // «Fluttuante» al posto del distacco del dock.
+    let mut bar = row![
+        check(c, "Fluttuante", floating, Msg::FindDock(Edit::Floating)),
+        check(
+            c,
+            "Trasparente",
+            transparent,
+            Msg::FindDock(Edit::Transparent)
+        ),
+    ]
+    .spacing(12)
+    .align_y(iced::alignment::Vertical::Center);
+    if transparent {
+        bar = bar
+            .push(
+                iced::widget::slider(20..=100u8, opacity, |value| {
+                    Msg::FindDock(Edit::Opacity(value))
+                })
+                .on_release(Msg::FindDock(Edit::OpacitySave))
+                .width(Length::Fixed(160.0)),
+            )
+            .push(text(format!("{opacity}%")).size(12).color(c.text_dim));
+    }
+    if transparent && !floating {
+        bar = bar.push(
+            text("(la trasparenza vale per il pannello fluttuante)")
+                .size(11)
+                .color(c.text_dim),
+        );
+    }
+    // Come upstream: trasparente solo staccato e con il mouse fuori.
+    let alpha = if floating && transparent && !state.find.hovered {
+        f32::from(opacity) / 100.0
+    } else {
+        1.0
+    };
+    let panel = Color {
+        a: alpha,
+        ..c.panel
+    };
+    let panel_box = container(column![
         header,
-        container(body).padding(Padding::from([4.0, 8.0]))
+        container(column![body, bar].spacing(4).height(Length::Fill))
+            .padding(Padding::from([4.0, 8.0]))
     ])
-    .width(Length::Fill)
+    .width(if floating {
+        Length::Fixed(720.0)
+    } else {
+        Length::Fill
+    })
     .height(Length::Fixed(f32::from(state.panels.find_height.max(240))))
     .style(move |_| container::Style {
-        background: Some(Background::Color(c.panel)),
+        background: Some(Background::Color(panel)),
         border: Border {
             color: c.border,
             width: 1.0,
-            radius: 0.0.into(),
+            radius: if floating { 6.0 } else { 0.0 }.into(),
         },
         ..Default::default()
-    })
-    .into()
+    });
+    if !floating {
+        return panel_box.into();
+    }
+    // I clic sulle zone vuote del pannello non arrivano all'editor sotto.
+    let hover = mouse_area(panel_box)
+        .on_press(Msg::Nothing)
+        .on_enter(Msg::FindDock(Edit::Hover(true)))
+        .on_exit(Msg::FindDock(Edit::Hover(false)));
+    // In alto a destra sopra l'editor, sotto menu, barre e schede.
+    container(hover)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Right)
+        .padding(Padding {
+            top: 96.0,
+            right: 24.0,
+            bottom: 0.0,
+            left: 0.0,
+        })
+        .into()
 }
 
 #[cfg(test)]
@@ -779,6 +960,52 @@ mod tests {
         let hits = smart_matches(text, "alfa beta", false, false, false).unwrap();
         let lines: Vec<u64> = rows(text, &hits).iter().map(|(line, _)| *line).collect();
         assert_eq!(lines, [1, 1, 3, 3]);
+    }
+
+    #[test]
+    fn history_and_floating_transparent_panel() {
+        let env = crate::menu_audit::Env::new("find-history");
+        let (mut state, _) = crate::menu_audit::fresh(&env, 1, crate::menu_audit::Doc::Tex);
+        for query in ["uno", "due", "uno", "  "] {
+            state.find_query = query.to_string();
+            let _ = crate::update(&mut state, Msg::FindStep(true));
+        }
+        assert_eq!(
+            state.find.find_history,
+            ["uno", "due"],
+            "recente prima, senza doppi"
+        );
+        state.replace_text = "tre".into();
+        let _ = crate::update(&mut state, Msg::ReplaceAll);
+        assert_eq!(state.find.replace_history, ["tre"]);
+        state.find.all_query = "quattro".into();
+        let _ = crate::update(&mut state, Msg::FindDock(Edit::AllRun));
+        assert_eq!(
+            state.find.find_history[0], "quattro",
+            "condivisa fra le schede"
+        );
+        for index in 0..30 {
+            push_history(&mut state.find.find_history, &format!("q{index}"));
+        }
+        assert_eq!(state.find.find_history.len(), HISTORY_MAX);
+        // Pannello fluttuante e trasparenza (salvati nelle impostazioni).
+        let _ = update(&mut state, Edit::Floating);
+        assert!(state.settings.find_floating());
+        let _ = update(&mut state, Edit::Transparent);
+        assert!(state.settings.find_transparent());
+        let _ = update(&mut state, Edit::Opacity(5));
+        assert_eq!(state.find.opacity, Some(20), "mai sotto il 20%");
+        assert_eq!(
+            state.settings.find_opacity(),
+            70,
+            "salvata solo al rilascio"
+        );
+        let _ = update(&mut state, Edit::OpacitySave);
+        assert_eq!(state.settings.find_opacity(), 20);
+        let _ = update(&mut state, Edit::Hover(true));
+        assert!(state.find.hovered);
+        let _ = update(&mut state, Edit::Floating);
+        assert!(!state.settings.find_floating() && !state.find.hovered);
     }
 
     #[test]

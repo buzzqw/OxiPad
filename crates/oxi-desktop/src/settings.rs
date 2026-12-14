@@ -278,6 +278,42 @@ impl AppSettings {
     }
 
     /// Parte dell'editor, in percento, che al bordo attiva la divisione.
+    /// Pannello Cerca/Sostituisci fluttuante sopra l'editor (upstream lo
+    /// staccava come finestra del dock).
+    pub fn find_floating(&self) -> bool {
+        self.file.get_bool("find/floating").unwrap_or(false)
+    }
+
+    pub fn set_find_floating(&mut self, value: bool) -> bool {
+        self.set("find/floating", SettingValue::Bool(value))
+    }
+
+    /// Trasparenza del pannello fluttuante (`find/transparent_enabled` e
+    /// `find/opacity` di upstream, 20–100, predefinita 70).
+    pub fn find_transparent(&self) -> bool {
+        self.file
+            .get_bool("find/transparent_enabled")
+            .unwrap_or(false)
+    }
+
+    pub fn set_find_transparent(&mut self, value: bool) -> bool {
+        self.set("find/transparent_enabled", SettingValue::Bool(value))
+    }
+
+    pub fn find_opacity(&self) -> u8 {
+        self.file
+            .get_int("find/opacity")
+            .unwrap_or(70)
+            .clamp(20, 100) as u8
+    }
+
+    pub fn set_find_opacity(&mut self, value: u8) -> bool {
+        self.set(
+            "find/opacity",
+            SettingValue::Int(i64::from(value.clamp(20, 100))),
+        )
+    }
+
     pub fn tiling_edge_percent(&self) -> i64 {
         self.file
             .get_int("view/tiling_edge_percent")

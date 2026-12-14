@@ -78,6 +78,7 @@ mod incremental;
 mod inline_math;
 mod json_xml;
 mod langbar;
+mod latex_structure;
 mod latex_tools;
 mod latex_tooltips;
 mod local_history;
@@ -352,6 +353,8 @@ struct OutlineCache {
     items: Vec<OutlineItem>,
     /// Senza gerarchia: le voci stanno in gruppi per tipo.
     grouped: bool,
+    /// Albero LaTeX dell'anteprima senza PDF (vuoto per gli altri file).
+    structure: Vec<latex_structure::Row>,
 }
 
 struct MarkdownCache {
@@ -3939,6 +3942,19 @@ impl State {
         let Some(tab) = self.active() else {
             return Task::none();
         };
+        // Scheda PDF: Ctrl+C ricopia il testo selezionato col mouse.
+        if let Some(pdf) = self.pdf_tabs.get(&tab) {
+            let Some(selection) = &pdf.selection else {
+                self.status = "Nessuna selezione".to_string();
+                return Task::none();
+            };
+            let text = selection.text.clone();
+            self.status = format!(
+                "Testo copiato negli appunti ({} caratteri)",
+                text.chars().count()
+            );
+            return iced::clipboard::write(text);
+        }
         let text = self
             .documents
             .get(&tab)
@@ -4483,6 +4499,7 @@ impl State {
                         .unwrap_or_default(),
                 })
                 .collect();
+            let structure = latex_structure::rows(&index, fallback.as_deref());
             self.outline_cache.insert(
                 tab,
                 OutlineCache {
@@ -4490,6 +4507,7 @@ impl State {
                     filter_sig,
                     items,
                     grouped: false,
+                    structure,
                 },
             );
             return;
@@ -4505,6 +4523,7 @@ impl State {
                 filter_sig,
                 items,
                 grouped,
+                structure: Vec::new(),
             },
         );
     }
@@ -7170,12 +7189,14 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             | Msg::MenuScroll { .. }
             | Msg::WindowResized(_)
             | Msg::Editor(_)
+            | Msg::PdfTab(_, pdf_tab::Edit::Pointer(..))
     );
     if !flood_msg {
         state.menus_generation = state.menus_generation.wrapping_add(1);
     }
     let before = state.status.clone();
     let typed = matches!(msg, Msg::Editor(EditorMsg::Key(_)));
+    find_dock::remember(state, &msg);
     let task = update_inner(state, msg);
     // «Aggiorna risultati automaticamente»: l'elenco segue il testo senza
     // spostare il cursore.
@@ -8392,7 +8413,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.sync_file_browser_root();
             state.refresh_file_browser();
             state.refresh_project_includes();
-            if state.panels.dock_open(1) {
+            if state.outline_visible() {
                 state.refresh_outline();
             }
             if state.panels.right_open {
@@ -8750,7 +8771,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::PanelsRefresh(generation) => {
             if generation == state.panel_refresh_generation {
-                if state.panels.dock_open(1) {
+                if state.outline_visible() {
                     state.refresh_outline();
                 }
                 if state.panels.right_open {
@@ -10985,6 +11006,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             {
                 let at = editor.offset_for(line, 0);
                 editor.set_selection(Selection::caret(at));
+                editor.ensure_cursor_visible();
+                // Come upstream: dopo il salto si scrive nell'editor.
+                editor.request_focus();
+                state.set_editor_keyboard(true);
             }
         }
         Msg::BuildStart => return start_build(state),
@@ -15448,7 +15473,7 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
         base = base.push(toolbars::hairline(c));
     }
     base = base.push(main);
-    if state.find_open {
+    if state.find_open && !state.settings.find_floating() {
         base = base
             .push(horizontal_splitter(
                 Msg::StartResizeFind,
@@ -15487,6 +15512,10 @@ fn view_inner(state: &State) -> Element<'_, Msg> {
     }
 
     let mut root = stack![base];
+    // Cerca/Sostituisci staccato: sopra l'editor, sotto menu e dialoghi.
+    if state.find_open && state.settings.find_floating() {
+        root = root.push(find_dock::view(state));
+    }
     if state.inline_math.is_some()
         && !state.dialog_open()
         && !state.completion_open
@@ -16629,6 +16658,50 @@ fn breadcrumb_view(state: &State) -> Option<Element<'_, Msg>> {
             })
             .into(),
     )
+}
+
+/// Albero della struttura LaTeX nell'anteprima senza PDF.
+fn latex_structure_view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let Some(cache) = state.active().and_then(|tab| state.outline_cache.get(&tab)) else {
+        return text("Struttura in aggiornamento...")
+            .size(11)
+            .color(c.text_dim)
+            .into();
+    };
+    if cache.structure.is_empty() {
+        return text("Nessuna sezione, etichetta, figura o tabella")
+            .size(11)
+            .color(c.text_dim)
+            .into();
+    }
+    let mut list = column![].spacing(0);
+    for row in &cache.structure {
+        let (size, color) = match row.kind {
+            latex_structure::Kind::File | latex_structure::Kind::Section => (12, c.text),
+            _ => (11, c.text_dim),
+        };
+        let label = container(text(row.text.clone()).size(size).color(color))
+            .padding(Padding::from([2.0, 6.0 + f32::from(row.depth) * 14.0]))
+            .width(Length::Fill);
+        list = list.push(match &row.target {
+            Some((path, line)) => {
+                let tip = format!("Riga {}", line + 1);
+                let element: Element<'_, Msg> = iced::widget::tooltip(
+                    mouse_area(label)
+                        .on_press(Msg::OutlineGoto(path.clone(), *line))
+                        .interaction(iced::mouse::Interaction::Pointer),
+                    menu_view::tooltip_box(&tip, c.panel_alt, c.border, c.text),
+                    iced::widget::tooltip::Position::Bottom,
+                )
+                .delay(std::time::Duration::from_millis(500))
+                .into();
+                element
+            }
+            None => label.into(),
+        });
+    }
+    scrollable(list).height(Length::Fill).into()
 }
 
 fn outline_view(state: &State) -> Element<'_, Msg> {
@@ -17839,7 +17912,9 @@ fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                 ]
                 .spacing(3)
                 .padding(Padding::from([3.0, 6.0]))
-                .align_y(iced::Alignment::Center),
+                .align_y(iced::Alignment::Center)
+                .wrap()
+                .vertical_spacing(3.0),
                 row![
                     preview_button_dyn(
                         c,
@@ -17857,6 +17932,13 @@ fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                         c,
                         &on_off(state.settings.preview_sync_cursor(), "Sync"),
                         Msg::PdfToggleSync,
+                        None
+                    ),
+                    // ↩ di upstream: clic nel PDF → riga del sorgente.
+                    preview_button_dyn(
+                        c,
+                        &on_off(state.settings.preview_sync_reverse(), "Inverso"),
+                        Msg::SettingToggle(SettingKind::PreviewSyncReverse),
                         None
                     ),
                     preview_button_dyn(
@@ -17877,16 +17959,20 @@ fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                         Msg::SyncTexBackward,
                         tip("tooltip.preview_synctex")
                     ),
-                    preview_button(
+                    // 🔗 di upstream: l'emoji qui diventava un quadratino.
+                    preview_button_dyn(
                         c,
-                        "\u{1f517}",
+                        &on_off(state.settings.preview_links_highlight(), "Link"),
                         Msg::PdfToggleLinks,
                         tip("tooltip.preview_links_toggle"),
                     ),
                 ]
                 .spacing(3)
                 .padding(Padding::from([0.0, 6.0]))
-                .align_y(iced::Alignment::Center),
+                .align_y(iced::Alignment::Center)
+                // Pannello stretto: si va a capo invece di tagliare.
+                .wrap()
+                .vertical_spacing(3.0),
             ]
             .spacing(3);
 
@@ -18100,7 +18186,7 @@ fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
     {
         (
             "Struttura del documento (compila per vedere il PDF)",
-            outline_view(state),
+            latex_structure_view(state),
         )
     } else {
         (
@@ -28533,6 +28619,54 @@ mod tests {
         assert_eq!(hits[0].page, pages - 1);
         assert_eq!(pdf_tab::search(&document, "riga 1 ").len(), 1);
         assert!(pdf_tab::search(&document, "assente").is_empty());
+        // Selezione col trascinamento sulla seconda riga di pagina 1.
+        let glyphs = document.page_text(0).unwrap();
+        let (page_text, owners) = oxi_pdf::glyphs_to_text(&glyphs);
+        let wanted = "riga 2 del documento";
+        let at = page_text.find(wanted).expect("riga 2 nel testo");
+        let first = glyphs[owners[at]].rect;
+        let last = glyphs[owners[at + wanted.len() - 1]].rect;
+        let scale = state.pdf_tabs[&tab].scale();
+        let point = |x: f32, y: f32| iced::Point::new(x * scale, y * scale);
+        let pdf_edit = |state: &mut State, edit| update(state, Msg::PdfTab(tab, edit));
+        let _ = pdf_edit(
+            &mut state,
+            pdf_tab::Edit::Pointer(0, point(first[0] - 1.0, first[1] - 1.0)),
+        );
+        let _ = pdf_edit(&mut state, pdf_tab::Edit::Press(0));
+        let _ = pdf_edit(&mut state, pdf_tab::Edit::Release);
+        assert!(
+            state.pdf_tabs[&tab].selection.is_none(),
+            "un clic non seleziona"
+        );
+        let _ = pdf_edit(&mut state, pdf_tab::Edit::Press(0));
+        let _ = pdf_edit(
+            &mut state,
+            pdf_tab::Edit::Pointer(0, point(last[2] + 1.0, last[3] + 1.0)),
+        );
+        let _ = pdf_edit(&mut state, pdf_tab::Edit::Release);
+        let area = [first[0] - 1.0, first[1] - 1.0, last[2] + 1.0, last[3] + 1.0];
+        let selection = pdf_tab::select_text(&document, 0, area);
+        assert_eq!(selection.text, wanted);
+        assert_eq!(selection.rects.len(), 1, "una riga, un rettangolo");
+        let generation = state.pdf_tabs[&tab].generation();
+        let _ = pdf_edit(&mut state, pdf_tab::Edit::Selected(generation, selection));
+        assert_eq!(
+            state.pdf_tabs[&tab]
+                .selection
+                .as_ref()
+                .map(|s| s.text.as_str()),
+            Some(wanted)
+        );
+        assert!(state.status.contains("20 caratteri"), "{}", state.status);
+        state.status.clear();
+        let _ = state.copy_selection(false);
+        assert!(state.status.contains("copiato"), "Ctrl+C: {}", state.status);
+        let _ = pdf_edit(&mut state, pdf_tab::Edit::Press(0));
+        assert!(
+            state.pdf_tabs[&tab].selection.is_none(),
+            "un nuovo clic la toglie"
+        );
         let _ = update(&mut state, Msg::PdfTab(tab, pdf_tab::Edit::SearchToggle));
         let _ = update(
             &mut state,

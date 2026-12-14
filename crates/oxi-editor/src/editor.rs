@@ -670,6 +670,7 @@ pub struct Editor {
     git_marks: GitMarks,
     git_blame: BTreeMap<u64, String>,
     keyboard_enabled: bool,
+    focus_request: u64,
     vim_enabled: bool,
     vim_mode: VimMode,
     vim_pending: Option<char>,
@@ -755,6 +756,7 @@ impl Editor {
             git_marks: GitMarks::default(),
             git_blame: BTreeMap::new(),
             keyboard_enabled: true,
+            focus_request: 0,
             vim_enabled: false,
             vim_mode: VimMode::Insert,
             vim_pending: None,
@@ -851,6 +853,16 @@ impl Editor {
 
     /// Abilita/disabilita l'input da tastiera (il canvas resta attivo per
     /// mouse e selezione). Serve quando un campo di testo esterno ha il fuoco.
+    /// Chiede alla vista di riprendere il fuoco (dopo un clic in un
+    /// pannello che porta nel documento).
+    pub fn request_focus(&mut self) {
+        self.focus_request = self.focus_request.wrapping_add(1);
+    }
+
+    pub fn focus_request(&self) -> u64 {
+        self.focus_request
+    }
+
     pub fn set_keyboard_enabled(&mut self, enabled: bool) {
         self.keyboard_enabled = enabled;
     }

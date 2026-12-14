@@ -714,6 +714,9 @@ struct State {
     /// Clic dentro la selezione: punto di partenza di un possibile
     /// trascinamento del testo, e se il mouse si è già mosso.
     text_drag: Option<(Point, bool)>,
+    /// Ultima richiesta di fuoco dell'app già onorata
+    /// ([`Editor::request_focus`]).
+    focus_seen: u64,
 }
 
 impl Default for State {
@@ -730,6 +733,7 @@ impl Default for State {
             last_click: None,
             hover_cell: None,
             text_drag: None,
+            focus_seen: 0,
         }
     }
 }
@@ -912,6 +916,16 @@ impl Widget<Message, Theme, Renderer> for EditorWidget<'_> {
         viewport: &Rectangle,
     ) {
         let enabled = self.editor.keyboard_enabled();
+        {
+            // L'app ha chiesto il fuoco (salto da un pannello): il clic
+            // fuori dall'editor che l'aveva tolto non conta più.
+            let state = tree.state.downcast_mut::<State>();
+            let request = self.editor.focus_request();
+            if state.focus_seen != request {
+                state.focus_seen = request;
+                state.focused = true;
+            }
+        }
         match event {
             // IME in ingresso: intercettato prima della delega (il
             // `Program` non lo consumerebbe); il Commit diventa

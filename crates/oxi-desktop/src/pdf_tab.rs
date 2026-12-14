@@ -141,7 +141,22 @@ pub struct PdfTab {
     view: (f32, f32),
     /// Ultimo cambio pagina da rotella (pagina singola).
     last_wheel: Option<Instant>,
+    /// Ultima posizione del puntatore su una pagina e trascinamento in
+    /// corso `(pagina, da, a)`, in pixel della pagina mostrata.
+    pointer: Option<(usize, Point)>,
+    drag: Option<(usize, Point, Point)>,
+    /// Testo selezionato col trascinamento (`PdfTextSelector` di upstream).
+    pub selection: Option<Selection>,
     generation: u64,
+}
+
+/// Testo dentro il riquadro trascinato e i rettangoli (in punti, uno per
+/// riga) da evidenziare.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Selection {
+    pub page: usize,
+    pub rects: Vec<[f32; 4]>,
+    pub text: String,
 }
 
 #[derive(Debug, Clone)]
@@ -183,7 +198,6 @@ pub enum Edit {
     ToggleContinuous,
     ToggleLinks,
     ToggleMagnifier,
-    Hover(usize, Point),
     HoverEnd,
     Print,
     PrintDone(Result<String, String>),
@@ -199,6 +213,11 @@ pub enum Edit {
     Wheel(f32),
     ScrollBy(f32),
     Follow(oxi_pdf::PdfLink),
+    /// Puntatore su una pagina (lente e selezione).
+    Pointer(usize, Point),
+    Press(usize),
+    Release,
+    Selected(u64, Selection),
 }
 
 impl PdfTab {
@@ -238,6 +257,9 @@ impl PdfTab {
             area: None,
             view: (0.0, 0.0),
             last_wheel: None,
+            pointer: None,
+            drag: None,
+            selection: None,
             generation: 0,
         };
         tab.load();
@@ -263,6 +285,8 @@ impl PdfTab {
         self.hits.clear();
         self.searched_query.clear();
         self.searching = false;
+        self.drag = None;
+        self.selection = None;
         let opened = fs::read(&self.path)
             .map_err(|error| error.to_string())
             .and_then(|bytes| oxi_pdf::PdfDocument::open(bytes).map_err(|error| error.to_string()));
@@ -336,6 +360,11 @@ impl PdfTab {
     }
 
     /// Fattore punti → pixel per lo zoom scelto e l'area misurata.
+    #[cfg(test)]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn scale(&self) -> f32 {
         let (area_w, area_h) = self.area.unwrap_or((900.0, 700.0));
         let (page_w, page_h) = self.widest();
@@ -611,6 +640,41 @@ pub fn pump(state: &mut State) -> Task<Msg> {
     Task::batch(tasks)
 }
 
+/// Testo dei glifi col centro dentro `area` (`[x0, y0, x1, y1]` in punti,
+/// origine in alto a sinistra), come `page.get_textbox` di upstream.
+pub fn select_text(document: &oxi_pdf::PdfDocument, page: usize, area: [f32; 4]) -> Selection {
+    let mut selection = Selection {
+        page,
+        ..Selection::default()
+    };
+    let Ok(glyphs) = document.page_text(page) else {
+        return selection;
+    };
+    let inside: Vec<oxi_pdf::PdfGlyph> = glyphs
+        .into_iter()
+        .filter(|glyph| {
+            let [x0, y0, x1, y1] = glyph.rect;
+            let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            cx >= area[0] && cx <= area[2] && cy >= area[1] && cy <= area[3]
+        })
+        .collect();
+    let (text, _) = oxi_pdf::glyphs_to_text(&inside);
+    selection.text = text.trim().to_string();
+    for glyph in &inside {
+        let rect = glyph.rect;
+        match selection.rects.last_mut() {
+            Some(last) if (last[1] - rect[1]).abs() < 2.0 => {
+                last[0] = last[0].min(rect[0]);
+                last[2] = last[2].max(rect[2]);
+                last[1] = last[1].min(rect[1]);
+                last[3] = last[3].max(rect[3]);
+            }
+            _ => selection.rects.push(rect),
+        }
+    }
+    selection
+}
+
 /// Cerca `query` (senza distinguere maiuscole) in tutte le pagine.
 pub fn search(document: &oxi_pdf::PdfDocument, query: &str) -> Vec<Hit> {
     let needle: Vec<char> = query.to_lowercase().chars().collect();
@@ -798,7 +862,13 @@ pub fn update(state: &mut State, tab: TabId, edit: Edit) -> Task<Msg> {
             }
             Task::none()
         }
-        Edit::Hover(page, point) => {
+        Edit::Pointer(page, point) => {
+            pdf.pointer = Some((page, point));
+            if let Some((drag_page, _, to)) = &mut pdf.drag
+                && *drag_page == page
+            {
+                *to = point;
+            }
             if pdf.magnifier {
                 pdf.hover = Some((page, point));
                 pdf.update_lens();
@@ -808,7 +878,61 @@ pub fn update(state: &mut State, tab: TabId, edit: Edit) -> Task<Msg> {
         Edit::HoverEnd => {
             pdf.hover = None;
             pdf.lens_view = None;
+            // Uscita dalla pagina col tasto premuto: la selezione finisce
+            // lì (il rilascio fuori dalla pagina non arriverebbe).
+            if pdf.drag.is_some() {
+                return update(state, tab, Edit::Release);
+            }
             Task::none()
+        }
+        Edit::Press(page) => {
+            pdf.selection = None;
+            pdf.drag = None;
+            if !pdf.magnifier
+                && let Some((at, point)) = pdf.pointer
+                && at == page
+            {
+                pdf.drag = Some((page, point, point));
+            }
+            Task::none()
+        }
+        Edit::Release => {
+            let Some((page, from, to)) = pdf.drag.take() else {
+                return Task::none();
+            };
+            // Un clic non è una selezione (soglia di upstream: 3 pixel).
+            if (to.x - from.x).abs() < 3.0 && (to.y - from.y).abs() < 3.0 {
+                return Task::none();
+            }
+            let (Some(document), scale) = (pdf.document.clone(), pdf.scale()) else {
+                return Task::none();
+            };
+            let area = [
+                from.x.min(to.x) / scale,
+                from.y.min(to.y) / scale,
+                from.x.max(to.x) / scale,
+                from.y.max(to.y) / scale,
+            ];
+            spawn(tab, move || {
+                Edit::Selected(generation, select_text(&document, page, area))
+            })
+        }
+        Edit::Selected(from, selection) => {
+            if from != generation {
+                return Task::none();
+            }
+            if selection.text.is_empty() {
+                pdf.selection = None;
+                state.status = "Nessun testo nell'area selezionata".to_string();
+                return Task::none();
+            }
+            let text = selection.text.clone();
+            state.status = format!(
+                "Testo copiato negli appunti ({} caratteri)",
+                text.chars().count()
+            );
+            pdf.selection = Some(selection);
+            iced::clipboard::write(text)
         }
         Edit::Print => {
             let path = pdf.path.clone();
@@ -1120,6 +1244,37 @@ fn page_view<'a>(
             ));
         }
     }
+    // Selezione: colori di `pdf_tools.py` (66,133,244 a 60/180).
+    let select_fill = Color::from_rgba8(66, 133, 244, 60.0 / 255.0);
+    let select_border = Color::from_rgba8(66, 133, 244, 180.0 / 255.0);
+    if let Some(selection) = pdf.selection.as_ref().filter(|s| s.page == page) {
+        for rect in &selection.rects {
+            layers.push(place(
+                rect[0] * scale - 1.0,
+                rect[1] * scale - 1.0,
+                tinted(
+                    (rect[2] - rect[0]) * scale + 2.0,
+                    (rect[3] - rect[1]) * scale + 2.0,
+                    select_fill,
+                    Color::TRANSPARENT,
+                )
+                .into(),
+            ));
+        }
+    }
+    if let Some((_, from, to)) = pdf.drag.filter(|d| d.0 == page) {
+        layers.push(place(
+            from.x.min(to.x),
+            from.y.min(to.y),
+            tinted(
+                (to.x - from.x).abs(),
+                (to.y - from.y).abs(),
+                select_fill,
+                select_border,
+            )
+            .into(),
+        ));
+    }
     if let Some(links) = pdf.links.get(&page) {
         for link in links {
             let [x0, y0, x1, y1] = link.rect;
@@ -1183,12 +1338,18 @@ fn page_view<'a>(
             .width(Length::Fixed(w))
             .height(Length::Fixed(h)),
     );
-    if pdf.magnifier {
-        area = area
-            .on_move(move |point| Msg::PdfTab(tab, Edit::Hover(page, point)))
-            .on_exit(Msg::PdfTab(tab, Edit::HoverEnd))
-            .interaction(iced::mouse::Interaction::ZoomIn);
-    }
+    // Puntatore sempre seguito: serve alla lente e alla selezione col
+    // trascinamento (i link catturano il loro clic prima della pagina).
+    area = area
+        .on_move(move |point| Msg::PdfTab(tab, Edit::Pointer(page, point)))
+        .on_exit(Msg::PdfTab(tab, Edit::HoverEnd))
+        .on_press(Msg::PdfTab(tab, Edit::Press(page)))
+        .on_release(Msg::PdfTab(tab, Edit::Release))
+        .interaction(if pdf.magnifier {
+            iced::mouse::Interaction::ZoomIn
+        } else {
+            iced::mouse::Interaction::Text
+        });
     if !pdf.continuous {
         area = area.on_scroll(move |delta| {
             let dy = match delta {

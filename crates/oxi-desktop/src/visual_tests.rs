@@ -162,11 +162,20 @@ fn latex_preview_without_pdf_shows_the_structure() {
         None
     );
     let tab = state.active().unwrap();
-    let section = state.outline_cache[&tab].items[0].name.clone();
+    // Albero di `latex_structure` (come `_populate_structure_tree`).
+    let rows = &state.outline_cache[&tab].structure;
+    let section = rows
+        .iter()
+        .find(|row| row.kind == crate::latex_structure::Kind::Section)
+        .map(|row| row.text.clone())
+        .expect("una sezione");
     assert!(section.ends_with("Uno"), "{section}");
-    let line = state.outline_cache[&tab].items[0].line + 1;
-    let row = format!("{section}  ({line})");
-    assert!(visible(&state, &row).is_some(), "struttura assente");
+    assert!(visible(&state, &section).is_some(), "struttura assente");
+    assert_eq!(
+        visible(&state, "Filtra funzioni…"),
+        None,
+        "non è l'elenco dei simboli"
+    );
 }
 
 /// Riferimento esportato dal NotePadPQ vivo (`tools/npq_export.py`).
