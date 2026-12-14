@@ -9,8 +9,11 @@
 //! - legacy (pre-NPQ1) blobs: base64(salt || nonce || ciphertext+tag) with no
 //!   AAD and 100 000 iterations.
 //!
-//! The legacy CBC/DES readers stay in Python for now (they need more
-//! primitives); XOR and Caesar are ported here because they are trivial.
+//! - legacy CBC blobs (read only, as upstream): AES-256/AES-128 with
+//!   base64(salt[16] || iv[16] || ciphertext), 3DES/DES with
+//!   base64(salt[8] || iv[8] || ciphertext), PKCS#7 padding, PBKDF2 with
+//!   100 000 iterations; single DES is upstream's `TripleDES(key * 3)`;
+//! - XOR and Caesar.
 
 use std::fmt;
 
@@ -302,6 +305,71 @@ pub fn legacy_decrypt(
     utf8(aead_decrypt(algorithm, &key, &nonce, &ciphertext, &[])?)
 }
 
+/// Unauthenticated legacy CBC formats (decrypt only, like upstream).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegacyCbc {
+    Aes256,
+    Aes128,
+    TripleDes,
+    Des,
+}
+
+/// Reader for upstream's `_aes_decrypt` / `_des_decrypt`.  A wrong password
+/// almost always breaks the PKCS#7 padding; when it does not, the bytes are
+/// rarely UTF-8 — both are reported as [`CryptoError::AuthenticationFailed`]
+/// / [`CryptoError::InvalidUtf8`], as in Python.
+pub fn legacy_cbc_decrypt(
+    format: LegacyCbc,
+    envelope: &str,
+    password: &str,
+) -> Result<String, CryptoError> {
+    use cbc::cipher::block_padding::Pkcs7;
+    use cbc::cipher::{BlockDecryptMut, KeyIvInit};
+
+    let blob = BASE64
+        .decode(envelope.trim())
+        .map_err(|_| CryptoError::InvalidEncoding)?;
+    let (salt_len, block) = match format {
+        LegacyCbc::Aes256 | LegacyCbc::Aes128 => (16, 16),
+        LegacyCbc::TripleDes | LegacyCbc::Des => (8, 8),
+    };
+    let body = blob.len().saturating_sub(salt_len + block);
+    if blob.len() < salt_len + block + block || body % block != 0 {
+        return Err(CryptoError::InvalidEnvelope);
+    }
+    let salt = &blob[..salt_len];
+    let iv = &blob[salt_len..salt_len + block];
+    let ciphertext = &blob[salt_len + block..];
+    let key_len = match format {
+        LegacyCbc::Aes256 => 32,
+        LegacyCbc::TripleDes => 24,
+        LegacyCbc::Aes128 => 16,
+        LegacyCbc::Des => 8,
+    };
+    let key = derive_key(password, salt, key_len, LEGACY_KDF_ITERATIONS);
+    let wrong = |_| CryptoError::AuthenticationFailed;
+    let plain = match format {
+        LegacyCbc::Aes256 => cbc::Decryptor::<aes::Aes256>::new_from_slices(&key, iv)
+            .map_err(|_| CryptoError::InvalidEnvelope)?
+            .decrypt_padded_vec_mut::<Pkcs7>(ciphertext)
+            .map_err(wrong)?,
+        LegacyCbc::Aes128 => cbc::Decryptor::<aes::Aes128>::new_from_slices(&key, iv)
+            .map_err(|_| CryptoError::InvalidEnvelope)?
+            .decrypt_padded_vec_mut::<Pkcs7>(ciphertext)
+            .map_err(wrong)?,
+        LegacyCbc::TripleDes => cbc::Decryptor::<des::TdesEde3>::new_from_slices(&key, iv)
+            .map_err(|_| CryptoError::InvalidEnvelope)?
+            .decrypt_padded_vec_mut::<Pkcs7>(ciphertext)
+            .map_err(wrong)?,
+        // `TripleDES(key * 3)` di upstream è DES singolo.
+        LegacyCbc::Des => cbc::Decryptor::<des::Des>::new_from_slices(&key, iv)
+            .map_err(|_| CryptoError::InvalidEnvelope)?
+            .decrypt_padded_vec_mut::<Pkcs7>(ciphertext)
+            .map_err(wrong)?,
+    };
+    utf8(plain)
+}
+
 /// Base64 decode with Python's default (lenient) behavior: characters
 /// outside the alphabet are discarded.
 fn base64_decode_lenient(text: &str) -> Result<Vec<u8>, CryptoError> {
@@ -503,6 +571,38 @@ mod tests {
             )
             .unwrap(),
             plaintext
+        );
+        // Legacy CBC: vettori di `cryptography`, decifrati anche dalle
+        // `_aes_decrypt`/`_des_decrypt` di upstream.
+        for (format, field) in [
+            (LegacyCbc::Aes256, "legacy_aes256_cbc"),
+            (LegacyCbc::Aes128, "legacy_aes128_cbc"),
+            (LegacyCbc::TripleDes, "legacy_3des_cbc"),
+            (LegacyCbc::Des, "legacy_des_cbc"),
+        ] {
+            let envelope = vectors[field].as_str().unwrap();
+            assert_eq!(
+                legacy_cbc_decrypt(format, envelope, password).as_deref(),
+                Ok(plaintext),
+                "{field}"
+            );
+            assert!(
+                legacy_cbc_decrypt(format, envelope, "sbagliata").is_err(),
+                "{field}: password sbagliata"
+            );
+        }
+        // Formato sbagliato per il blob: niente panico.
+        assert!(
+            legacy_cbc_decrypt(
+                LegacyCbc::Aes256,
+                vectors["legacy_des_cbc"].as_str().unwrap(),
+                password
+            )
+            .is_err()
+        );
+        assert_eq!(
+            legacy_cbc_decrypt(LegacyCbc::Des, "AAAA", password),
+            Err(CryptoError::InvalidEnvelope)
         );
     }
 

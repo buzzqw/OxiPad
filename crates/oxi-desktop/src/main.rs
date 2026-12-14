@@ -1367,9 +1367,14 @@ impl CryptoDialog {
     fn algorithms(&self) -> Vec<&'static str> {
         let mut out = vec!["AES-256-GCM", "ChaCha20-Poly1305"];
         if self.decrypt && self.legacy {
+            // Ordine di `_set_algorithms` di upstream.
             out.extend([
                 "Legacy AES-256-GCM",
                 "Legacy ChaCha20-Poly1305",
+                "Legacy AES-256-CBC",
+                "Legacy AES-128-CBC",
+                "Legacy 3DES-CBC",
+                "Legacy DES-CBC",
                 "Legacy XOR",
                 "Legacy Caesar cipher",
             ]);
@@ -22550,6 +22555,16 @@ fn submit_crypto(state: &mut State) -> Task<Msg> {
                 oxi_crypto::legacy_decrypt(Algorithm::ChaCha20, &text, &dialog.password)
                     .map_err(|error| error.to_string())
             }
+            "Legacy AES-256-CBC" | "Legacy AES-128-CBC" | "Legacy 3DES-CBC" | "Legacy DES-CBC" => {
+                let format = match algorithm {
+                    "Legacy AES-256-CBC" => oxi_crypto::LegacyCbc::Aes256,
+                    "Legacy AES-128-CBC" => oxi_crypto::LegacyCbc::Aes128,
+                    "Legacy 3DES-CBC" => oxi_crypto::LegacyCbc::TripleDes,
+                    _ => oxi_crypto::LegacyCbc::Des,
+                };
+                oxi_crypto::legacy_cbc_decrypt(format, &text, &dialog.password)
+                    .map_err(|error| error.to_string())
+            }
             "Legacy XOR" => {
                 oxi_crypto::xor_decrypt(&text, &dialog.password).map_err(|error| error.to_string())
             }
@@ -28892,6 +28907,24 @@ mod tests {
         state.crypto.as_mut().unwrap().password = "segreta".to_string();
         let _ = update(&mut state, Msg::CryptoSubmit);
         assert_eq!(text(&state), "ciao mondo");
+        // Legacy 3DES-CBC di upstream (vettore di `cryptography`).
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/ui/npq_crypto_vectors.json"))
+                .unwrap();
+        let blob = vectors["legacy_3des_cbc"].as_str().unwrap();
+        set_text(&mut state, blob);
+        select(&mut state, 0, blob.len());
+        let _ = update(&mut state, Msg::CryptoOpen(true));
+        let dialog = state.crypto.as_mut().unwrap();
+        dialog.legacy = true;
+        dialog.algorithm = dialog
+            .algorithms()
+            .iter()
+            .position(|name| *name == "Legacy 3DES-CBC")
+            .expect("voce 3DES nel dialogo");
+        dialog.password = vectors["password"].as_str().unwrap().to_string();
+        let _ = update(&mut state, Msg::CryptoSubmit);
+        assert_eq!(text(&state), vectors["plaintext"].as_str().unwrap());
     }
 
     #[test]
