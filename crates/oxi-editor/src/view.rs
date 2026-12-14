@@ -580,6 +580,34 @@ impl Editor {
 
 /// Traduce un evento tastiera iced in [`KeyInput`]; `None` se l'editor non
 /// lo usa. Pubblica perché un guscio possa inoltrare i tasti da sé.
+/// Filtro dei tasti che l'applicazione vuole per sé anche quando l'editor
+/// li userebbe (profili di scorciatoie: Ctrl+Shift+↑ di Notepad++ sposta la
+/// riga invece di estendere la selezione). `None`: l'editor cattura tutto
+/// come sempre.
+pub type AppKeyFilter = std::rc::Rc<dyn Fn(&keyboard::Key, keyboard::Modifiers) -> bool>;
+
+// Per thread: widget e `update` girano sul thread della UI, e i test
+// paralleli non si pestano i piedi.
+thread_local! {
+    static APP_KEYS: std::cell::RefCell<Option<AppKeyFilter>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Installa (o toglie) il filtro dei tasti applicativi.
+pub fn set_app_keys(filter: Option<AppKeyFilter>) {
+    APP_KEYS.with(|slot| *slot.borrow_mut() = filter);
+}
+
+/// Vero se il tasto va lasciato all'applicazione (non catturato).
+#[must_use]
+pub fn is_app_key(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> bool {
+    APP_KEYS.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|filter| filter(key, modifiers))
+    })
+}
+
 pub fn key_input(event: &keyboard::Event) -> Option<KeyInput> {
     let keyboard::Event::KeyPressed {
         key,
@@ -1322,6 +1350,13 @@ impl canvas::Program<Message> for Program<'_> {
                         canvas::Action::publish(Message::Key(KeyInput::new(Key::Escape)))
                             .and_capture(),
                     );
+                }
+                // Tasto di una scorciatoia del profilo attivo: resta
+                // `Ignored` e arriva a `keyboard::listen` dell'applicazione.
+                if let keyboard::Event::KeyPressed { key, modifiers, .. } = event
+                    && is_app_key(key, *modifiers)
+                {
+                    return None;
                 }
                 if let Some(key) = rectangle_key(event) {
                     return Some(canvas::Action::publish(Message::RectKey(key)).and_capture());

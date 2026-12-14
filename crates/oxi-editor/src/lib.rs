@@ -43,7 +43,9 @@ pub use highlight::{HighlightClass, HighlightMode, HighlightSpan, StyledRun};
 pub use oxi_syntax::languages;
 pub use oxi_text::{BufferError, ByteOffset, TextBuffer};
 #[cfg(feature = "view")]
-pub use view::{EditorWidget, Palette, key_input, mark_color};
+pub use view::{
+    AppKeyFilter, EditorWidget, Palette, is_app_key, key_input, mark_color, set_app_keys,
+};
 
 #[cfg(test)]
 mod tests;

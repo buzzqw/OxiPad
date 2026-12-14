@@ -2072,6 +2072,37 @@ impl AppSettings {
     }
 
     /// Scorciatoie personalizzate: percorso di menu (`File › Salva`) → chord.
+    /// Profilo di scorciatoie scelto (`keymaps::PROFILES`); predefinito OxiPad.
+    pub fn shortcut_profile(&self) -> String {
+        self.file
+            .get_str("editor/shortcut_profile")
+            .unwrap_or_else(|| crate::keymaps::DEFAULT.to_string())
+    }
+
+    pub fn set_shortcut_profile(&mut self, id: &str) -> bool {
+        if self.shortcut_profile() == id {
+            return false;
+        }
+        self.set(
+            "editor/shortcut_profile",
+            SettingValue::String(id.to_string()),
+        );
+        true
+    }
+
+    /// Menu LaTeX compatto (`menu::LATEX_COMPACT`).
+    pub fn latex_menu_compact(&self) -> bool {
+        self.file
+            .get_bool("view/latex_menu_compact")
+            .unwrap_or(false)
+    }
+
+    pub fn toggle_latex_menu_compact(&mut self) -> bool {
+        let value = !self.latex_menu_compact();
+        self.set("view/latex_menu_compact", SettingValue::Bool(value));
+        value
+    }
+
     pub fn shortcut_overrides(&self) -> BTreeMap<String, String> {
         self.file
             .get_str("editor/shortcut_overrides")

@@ -204,6 +204,9 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::LanguageToolEnabled => {
                     state.settings.toggle_languagetool_enabled();
                 }
+                SettingKind::LatexMenuCompact => {
+                    state.settings.toggle_latex_menu_compact();
+                }
                 SettingKind::FollowSystemTheme => {
                     state.settings.toggle_follow_system_theme();
                 }
@@ -325,6 +328,9 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                     "Rispetta % !TEX program",
                     state.settings.respect_magic_program(),
                 ),
+                SettingKind::LatexMenuCompact => {
+                    on_off("Menu LaTeX compatto", state.settings.latex_menu_compact())
+                }
                 SettingKind::LanguageToolEnabled => on_off(
                     "Controllo grammaticale (LanguageTool)",
                     state.settings.languagetool_enabled(),

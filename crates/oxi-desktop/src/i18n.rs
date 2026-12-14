@@ -1201,7 +1201,13 @@ mod tests {
                     }
                     i = j + 1;
                     let text = unescape(&raw);
-                    if covered.contains(&text) || ALLOWLIST.contains(&text.as_str()) {
+                    // Percorsi di menu (chiavi di scorciatoie e profili):
+                    // si traducono voce per voce, come la barra dei menu.
+                    let menu_path = text.contains(" › ")
+                        && text
+                            .split(" › ")
+                            .all(|part| covered.contains(part.trim()) || !italian_looking(part));
+                    if menu_path || covered.contains(&text) || ALLOWLIST.contains(&text.as_str()) {
                         continue;
                     }
                     if !italian_looking(&text) || text.chars().count() <= 3 {

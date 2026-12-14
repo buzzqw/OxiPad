@@ -17,13 +17,19 @@ Decisions taken with the maintainer on 2026-12-14:
   script (the UI waits; 10 s / 50 M operations limit).
 - **ru/zh/hi**: complete the UI tables (machine-translated, flagged for
   native review) instead of falling back to English.
+- **Shortcut profiles** (point 4): Notepad++, UltraEdit and VS Code are
+  layers over the OxiPad shortcuts, chosen in Preferences › Language or on
+  the welcome page; custom shortcuts still win. The compact LaTeX menu is
+  off by default so the menu bar keeps matching the reference
+  (`fixtures/ui/menubar.json`); the hidden snippet submenus stay in the
+  command palette with the same paths and shortcuts.
 - **Plugin catalog**: a dedicated GitHub repository (`buzzqw/oxipad-plugins`)
   with an Ed25519-signed `index.json`; the Plugin Manager installs signed
   `.wasm` plugins from it.
 
 Order: (1) i18n gaps + stronger literal test + ru/zh/hi; (2) typing
 latency on N97 with real GPU + partial redraw; (3) ✅ action macros + Rhai;
-(4) shortcut profiles + slimmer LaTeX menu; (5) undo/redo fuzz property;
+(4) ✅ shortcut profiles + slimmer LaTeX menu; (5) undo/redo fuzz property;
 (6) piece-based snapshot + single block line index; (7) RAM audit + lazy
 subsystems; (8) periodic backup + crash recovery; (9) user grammars +
 editable hex; (10) plugin catalog; (11) runtime-less features finished or

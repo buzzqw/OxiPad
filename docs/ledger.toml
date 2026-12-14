@@ -667,3 +667,13 @@ crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/macros.rs", "crates/oxi-desktop/src/menu_audit.rs"]
 notes = "Passi JSON leggibili: comando (percorso di menu italiano), ricerca con tutti i parametri, tasto; i file storici di soli tasti si caricano. Esecuzione N volte e fino a fine file, macro salvate come voci di menu (palette e scorciatoie). Script Rhai su thread proprio con canale verso l'interfaccia (niente unsafe), limite 10 s / 50 M operazioni. Annullamento passo per passo: manca un gruppo di annullamento unico."
+
+[[feature]]
+id = "ui.shortcut-profiles"
+title = "Profili di scorciatoie Notepad++/UltraEdit/VS Code e menu LaTeX compatto"
+area = "ui"
+source = ["crates/oxi-desktop/src/keymaps.rs", "crates/oxi-desktop/src/menu.rs"]
+crate = "oxi-desktop"
+state = "done"
+tests = ["crates/oxi-desktop/src/keymaps.rs"]
+notes = "Profilo come strato sopra le scorciatoie (le personalizzate vincono); i tasti che l'editor userebbe passano all'applicazione solo se il profilo li reclama. Menu LaTeX compatto spento per impostazione predefinita (barra di riferimento intatta): i sottomenu di snippet restano nella palette. Sequenze a due tasti di VS Code non supportate."

@@ -102,6 +102,32 @@ pub(crate) fn welcome_view(state: &State) -> Element<'_, Msg> {
     ]
     .spacing(10)
     .align_x(iced::Alignment::Center);
+    // Primo avvio: chi arriva da un altro editor sceglie qui le sue
+    // scorciatoie (le stesse di Preferenze › Lingua).
+    let current = crate::keymaps::profile(&state.settings.shortcut_profile()).id;
+    let mut profiles = row![text("Scorciatoie:").size(13).color(c.text_dim)]
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+    for profile in crate::keymaps::PROFILES {
+        let label = if profile.id == current {
+            format!("● {}", profile.label)
+        } else {
+            profile.label.to_string()
+        };
+        profiles = profiles.push(dynamic_button(
+            c,
+            &label,
+            Msg::Preferences(crate::utilities::preferences::Edit::ShortcutProfile(
+                profile.label.to_string(),
+            )),
+        ));
+    }
+    col = col.push(profiles);
+    col = col.push(
+        text("Ctrl+Shift+P apre la palette comandi: cerca qualunque comando per nome, anche quelli fuori dalla barra dei menu.")
+            .size(11)
+            .color(c.text_dim),
+    );
     let recent = state.settings.recent_files();
     if !recent.is_empty() {
         col = col.push(text("Recenti").size(13).color(c.text_dim));

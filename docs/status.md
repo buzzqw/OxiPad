@@ -44,7 +44,7 @@ nine-language interface (it/en/de/es/fr/pl/ru/zh/hi).
 - `cargo test --release --workspace`: all green.
 - `cargo clippy --workspace --all-targets -- -D warnings`: green.
 - `cargo fmt --all -- --check`: green.
-- `python3 tools/ledger_check.py --strict`: 68 entries, 0 errors.
+- `python3 tools/ledger_check.py --strict`: 69 entries, 0 errors.
 - Full menu collaudo (`every_menu_item_works`): green — every menu leaf is
   executed with real effects (latexmk, synctex, texlab, git, rustfmt where
   present).
@@ -80,6 +80,20 @@ Tectonic is still unverified (Tectonic is not installed).
       on 1 MB): only the visible window is built now.
   - Partial redraw was not needed: iced 0.14 has no damage regions, and
     the editor draw is 0.4–1 ms; the rest of a frame is vsync wait.
+
+## Shortcut profiles and compact LaTeX menu
+
+- Profiles Notepad++, UltraEdit, VS Code (`keymaps.rs`): each key goes to
+  the equivalent command and leaves every other command that used it;
+  custom shortcuts apply afterwards. Keys the editor would consume
+  (Ctrl+Shift+↑, Alt+↑) reach the application only while a profile claims
+  them (per-thread filter in `oxi-editor`); default profile: no filter.
+  Chosen in Preferences › Language and on the welcome page.
+- Compact LaTeX menu (Preferences, off by default): 84 snippet entries
+  (boxes, character styles, font size, spacing, accents, review comments,
+  magic comments) leave the bar and stay in the command palette.
+- Tests: `keymaps::tests`; typing latency unchanged (N97, Xvfb: p50 3.9,
+  p95 5.4, p99 5.9 ms).
 
 ## Macros
 

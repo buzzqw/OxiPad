@@ -140,6 +140,7 @@ pub const KEYS: &[KeySpec] = &[
     b("editor/smart_highlight_enabled", true),
     b("editor/inline_math_preview", true),
     s("editor/shortcut_overrides", "{}"),
+    s("editor/shortcut_profile", "oxipad"),
     // theme
     s("theme/active", "Dark"),
     b("theme/follow_system", false),
@@ -247,6 +248,7 @@ pub const KEYS: &[KeySpec] = &[
     s("view/left_side", "left"),
     s("view/dock_order", ""),
     s("view/preview_position", "right"),
+    b("view/latex_menu_compact", false),
     i("view/preview_height", 280),
     // toolbar
     KeySpec { key: "toolbar/items", kind: Kind::StringList, default: Default::EmptyList },

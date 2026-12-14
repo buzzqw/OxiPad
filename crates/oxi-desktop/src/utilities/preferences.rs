@@ -35,6 +35,7 @@ pub(crate) enum Edit {
     AutocompleteThreshold(i64),
     AutocompleteToggle(&'static str),
     FlPresetSelect(String),
+    ShortcutProfile(String),
 }
 
 /// Annulla: le modifiche sono già visibili, quindi si rimette la copia.
@@ -61,6 +62,14 @@ pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         }
         Edit::Tab(tab) => state.settings_tab = tab.min(8),
         Edit::FlPresetSelect(lang) => state.fl_preset = Some(lang),
+        Edit::ShortcutProfile(label) => {
+            if let Some(profile) = crate::keymaps::by_label(&label)
+                && state.settings.set_shortcut_profile(profile.id)
+            {
+                crate::keymaps::install_editor_filter(profile.id);
+                state.status = format!("Scorciatoie: profilo {label}");
+            }
+        }
         Edit::Close => cancel_preferences(state),
         Edit::Ok => {
             state.settings_backup = None;
@@ -968,6 +977,27 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             .spacing(8)
             .align_y(iced::Alignment::Center),
             text("Menu e interfaccia seguono la lingua scelta; dove una lingua non ha ancora un testo compare quello inglese.")
+                .size(11)
+                .color(c.text_dim),
+            settings_divider(c),
+            text("Scorciatoie e menu").size(12).color(c.text_dim),
+            choice_row(
+                c,
+                "Profilo scorciatoie",
+                crate::keymaps::PROFILES.iter().map(|p| p.label.to_string()).collect(),
+                crate::keymaps::profile(&settings.shortcut_profile()).label.to_string(),
+                |label| Msg::Preferences(Edit::ShortcutProfile(label)),
+            ),
+            text("Il profilo assegna le combinazioni di Notepad++, UltraEdit o VS Code ai comandi equivalenti; le scorciatoie personalizzate restano prioritarie.")
+                .size(11)
+                .color(c.text_dim),
+            settings_toggle_row(
+                c,
+                "Menu LaTeX compatto",
+                settings.latex_menu_compact(),
+                SettingKind::LatexMenuCompact
+            ),
+            text("Toglie dalla barra i sottomenu di snippet (accenti, spaziature, dimensioni, stili): restano nella palette comandi (Ctrl+Shift+P).")
                 .size(11)
                 .color(c.text_dim),
             settings_divider(c),

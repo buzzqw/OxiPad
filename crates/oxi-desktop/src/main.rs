@@ -77,6 +77,7 @@ mod include_list;
 mod incremental;
 mod inline_math;
 mod json_xml;
+mod keymaps;
 mod langbar;
 mod latex_structure;
 mod latex_tools;
@@ -1532,6 +1533,7 @@ enum SettingKind {
     SaveBeforeBuild,
     RespectMagicProgram,
     LanguageToolEnabled,
+    LatexMenuCompact,
     LanguageToolAutoStart,
     WordWrap,
     Minimap,
@@ -7404,7 +7406,10 @@ fn diagnostic_quickfix(
 /// Tasto premuto in forma di [`menu::Chord`]; `None` per i tasti che non
 /// possono essere scorciatoie (lettere senza modificatori, frecce sinistra/
 /// destra, ...).
-fn pressed_chord(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<menu::Chord> {
+pub(crate) fn pressed_chord(
+    key: &keyboard::Key,
+    modifiers: keyboard::Modifiers,
+) -> Option<menu::Chord> {
     let name = match key {
         keyboard::Key::Character(c) => c.to_lowercase(),
         keyboard::Key::Named(named) => match named {

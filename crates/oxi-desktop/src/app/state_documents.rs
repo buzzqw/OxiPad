@@ -10,6 +10,7 @@ impl State {
         for editor in self.documents.values_mut() {
             settings.apply(editor);
         }
+        crate::keymaps::install_editor_filter(&settings.shortcut_profile());
     }
 
     /// Aggiorna marcatori git e blame del documento attivo, riusando
@@ -594,6 +595,8 @@ impl State {
             recent,
             macros: self.macro_library.clone(),
             shortcut_overrides: self.settings.shortcut_overrides(),
+            shortcut_profile: self.settings.shortcut_profile(),
+            latex_compact: self.settings.latex_menu_compact(),
             tabs,
             plugins,
             disabled_plugins,

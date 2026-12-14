@@ -1355,6 +1355,19 @@ Regexes use Python syntax (`re` module). Available wherever the "Regular express
 
 ## 19. Keyboard Shortcuts: Summary
 
+**Profiles.** Preferences › Language › *Shortcut profile* (also on the
+welcome page) switches to the key combinations of Notepad++, UltraEdit or
+VS Code: for example Notepad++ uses Ctrl+D to duplicate a line,
+Ctrl+Shift+↑/↓ to move it, Ctrl+L to delete it and Ctrl+Q to toggle a
+comment; VS Code uses Alt+↑/↓, Ctrl+/ and Ctrl+P. A key taken by the
+profile is removed from the command that had it before; shortcuts you set
+yourself always win. The tables below show the OxiPad profile.
+
+**Compact LaTeX menu.** The same page can hide the snippet submenus
+(boxes, character styles, font size, spacing, accents, review and magic
+comments) from the LaTeX menu; they stay in the command palette
+(Ctrl+Shift+P) with the same shortcuts.
+
 ### File
 
 | Shortcut | Action |

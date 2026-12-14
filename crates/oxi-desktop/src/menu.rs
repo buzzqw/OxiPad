@@ -1097,6 +1097,10 @@ pub struct Context {
     pub macros: Vec<PathBuf>,
     /// Scorciatoie personalizzate (`percorso › voce` → chord).
     pub shortcut_overrides: BTreeMap<String, String>,
+    /// Profilo di scorciatoie (`keymaps::PROFILES`), prima delle personalizzate.
+    pub shortcut_profile: String,
+    /// Menu LaTeX compatto: vedi `LATEX_COMPACT`.
+    pub latex_compact: bool,
     /// `(id, titolo, attivo, modificato)`.
     pub tabs: Vec<(TabId, String, bool, bool)>,
     pub plugins: Vec<PluginMenu>,
@@ -1342,11 +1346,31 @@ pub fn submenu_tooltip_key(label: &str) -> Option<&'static str> {
 #[must_use]
 pub fn build(ctx: &Context) -> Vec<Menu> {
     let mut menus = commands(ctx);
+    let compact: &[&str] = if ctx.latex_compact {
+        LATEX_COMPACT
+    } else {
+        &[]
+    };
     for menu in &mut menus {
-        hide_extras(&menu.title, &mut menu.items);
+        hide_extras(&menu.title, &mut menu.items, compact);
     }
     menus
 }
+
+/// Menu LaTeX compatto (Preferenze): i sottomenu di snippet tipografici
+/// escono dalla barra ma restano nella palette comandi, con percorsi e
+/// scorciatoie invariati. Spento per impostazione predefinita: la barra
+/// resta quella di riferimento.
+pub(crate) const LATEX_COMPACT: &[&str] = &[
+    "LaTeX › Scatole",
+    "LaTeX › Stili di carattere",
+    "LaTeX › Dimensione font",
+    "LaTeX › Spazio orizzontale",
+    "LaTeX › Spaziatura verticale",
+    "LaTeX › Accenti internazionali",
+    "LaTeX › Commenti di revisione (changes)",
+    "LaTeX › Aggiungi commenti magici…",
+];
 
 /// Comandi solo di OxiPad: fuori dalla barra dei menu, che resta quella di
 /// upstream, ma raggiungibili da palette e scorciatoie.
@@ -1379,15 +1403,16 @@ const HIDDEN: &[&str] = &[
     "Aiuto › Palette comandi…",
 ];
 
-fn hide_extras(prefix: &str, items: &mut Vec<Entry>) {
+fn hide_extras(prefix: &str, items: &mut Vec<Entry>, extra: &[&str]) {
+    let hidden = |path: &str| HIDDEN.contains(&path) || extra.contains(&path);
     items.retain_mut(|entry| match entry {
-        Entry::Item { label, .. } => !HIDDEN.contains(&format!("{prefix} › {label}").as_str()),
+        Entry::Item { label, .. } => !hidden(&format!("{prefix} › {label}")),
         Entry::Sub { label, items } => {
             let path = format!("{prefix} › {label}");
-            if HIDDEN.contains(&path.as_str()) {
+            if hidden(&path) {
                 return false;
             }
-            hide_extras(&path, items);
+            hide_extras(&path, items, extra);
             true
         }
         Entry::Note(_) | Entry::Sep => true,
@@ -1469,8 +1494,34 @@ pub fn commands(ctx: &Context) -> Vec<Menu> {
         title: "Aiuto".to_string(),
         items: help_menu(),
     });
+    apply_shortcut_profile(&mut menus, &ctx.shortcut_profile);
     apply_shortcut_overrides(&mut menus, &ctx.shortcut_overrides);
     menus
+}
+
+/// Applica un profilo di `keymaps`: ogni tasto del profilo va alla sua
+/// voce e lascia le altre voci che lo usavano (altrimenti vincerebbe la
+/// prima in ordine di menu).
+fn apply_shortcut_profile(menus: &mut [Menu], id: &str) {
+    let keys = crate::keymaps::profile(id).keys;
+    if keys.is_empty() {
+        return;
+    }
+    let taken: Vec<Chord> = keys.iter().filter_map(|(_, c)| Chord::parse(c)).collect();
+    let mut cleared = BTreeMap::new();
+    for (path, entry) in leaves(menus) {
+        if let Entry::Item { shortcut, .. } = entry
+            && Chord::parse(shortcut.as_ref()).is_some_and(|chord| taken.contains(&chord))
+        {
+            cleared.insert(path, String::new());
+        }
+    }
+    apply_shortcut_overrides(menus, &cleared);
+    let assigned: BTreeMap<String, String> = keys
+        .iter()
+        .map(|(path, chord)| ((*path).to_string(), (*chord).to_string()))
+        .collect();
+    apply_shortcut_overrides(menus, &assigned);
 }
 
 /// Sostituisce le scorciatoie mostrate con quelle personalizzate.
@@ -4014,6 +4065,8 @@ mod tests {
             recent: vec![PathBuf::from("/tmp/a.tex")],
             macros: Vec::new(),
             shortcut_overrides: BTreeMap::new(),
+            shortcut_profile: String::new(),
+            latex_compact: false,
             tabs: Vec::new(),
             plugins: vec![PluginMenu {
                 name: "Testo".to_string(),
