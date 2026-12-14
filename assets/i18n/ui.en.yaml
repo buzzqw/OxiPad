@@ -393,6 +393,7 @@ strings:
   "Documento senza percorso": "Document without a path"
   "Documento senza percorso: wikilink non risolvibile": "Document without a path: wikilink cannot be resolved"
   "Documento troppo grande per LanguageTool ({count} > {max} caratteri)": "Document too large for LanguageTool ({count} > {max} characters)"
+  "Documento troppo grande per il salto semantico": "Document too large for semantic jump"
   "Documento vuoto": "Empty document"
   "Documento › Imposta tipo di file › Successivo": "Document › Set file type › Next"
   "Dominio": "Domain"

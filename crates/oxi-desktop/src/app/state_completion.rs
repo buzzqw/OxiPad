@@ -473,6 +473,17 @@ impl State {
         tab: TabId,
         force: bool,
     ) -> Option<Arc<LatexIndex>> {
+        // Documento enorme (mappato): niente copia integrale né
+        // tokenizzazione sincrona all'apertura — l'indice LaTeX è un
+        // aiuto, non il documento; l'outline ripiega sui preset.
+        const LATEX_INDEX_MAX_BYTES: usize = 64 * 1024 * 1024;
+        if self
+            .documents
+            .get(&tab)
+            .is_some_and(|editor| editor.text().len() > LATEX_INDEX_MAX_BYTES)
+        {
+            return None;
+        }
         let revision = self.documents.get(&tab)?.revision();
         if let Some((job_tab, job_revision, receiver)) = &self.latex_index_job {
             match receiver.try_recv() {

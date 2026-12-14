@@ -5039,6 +5039,7 @@ name = "oxi-editor"
 version = "1.0.0"
 dependencies = [
  "iced",
+ "memmap2",
  "oxi-latex-lexer",
  "oxi-syntax",
  "oxi-text",
@@ -5249,6 +5250,8 @@ dependencies = [
 name = "oxi-text"
 version = "1.0.0"
 dependencies = [
+ "libc",
+ "memchr",
  "memmap2",
 ]
 

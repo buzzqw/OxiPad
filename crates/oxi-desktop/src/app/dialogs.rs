@@ -701,7 +701,12 @@ pub(crate) fn goto_targets(state: &State) -> Vec<GotoTarget> {
         .map(GotoTarget::file)
         .collect();
     let path = active_path(state);
-    if let Some((latex_path, text, files)) = state.active_latex_sources() {
+    // Su un documento enorme niente copia integrale per i simboli:
+    // il Vai a… resta disponibile per i file, senza i simboli LaTeX.
+    let latex_ok = state
+        .active_editor()
+        .is_some_and(|editor| editor.text().len() <= 64 * 1024 * 1024);
+    if latex_ok && let Some((latex_path, text, files)) = state.active_latex_sources() {
         push_latex_symbols(&mut targets, latex_path.as_ref(), &text, files);
     } else if state
         .active_editor()

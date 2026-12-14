@@ -63,36 +63,36 @@ must survive every step.
 
 **Result: PASS** (2.1 s). No panic, no lost tab, final theme valid.
 
-## 4. The 8 GB document — **limitation found**
+## 4. The 8 GB document — **found, largely fixed**
 
-A sparse 8 GiB file (marker lines every 256 MiB, otherwise NUL bytes;
-136 KiB on disk) was opened with the installed binary under Xvfb,
-fresh home, RSS sampled every few seconds (guard: kill above 4 GB
-after the first observation):
+First measurement (sparse 8 GiB file, marker lines every 256 MiB):
+within ~5 s the process reached **~16 GB RSS** — the mmap was real at
+the `oxi-text` layer, but `Editor::new` materialized the whole buffer
+into its own `String` snapshot, and several desktop paths copied the
+full text again (menu context per frame, LaTeX project resolution,
+outline scan). Fixes applied, each found by sampling the running
+process (`smaps`) and stack traces (`gdb` as parent):
 
-- Within ~5 s the process reached **~16 GB RSS** and was killed by
-  the guard. On a smaller machine this is an OOM-kill risk.
-- Cause, from code inspection: `TextBuffer::from_path` does map the
-  file (`memmap2`, no copy) and lazily builds line starts, but
-  `Editor::new` then calls `refresh()`, which materializes the whole
-  buffer into the editor's own `String text` snapshot
-  (`TextBuffer::text()` copies every piece). Resident set is then
-  ≈ mapped pages touched + an 8 GiB heap string. The byte-by-byte
-  line-start scan adds seconds-to-minutes before the first frame on
-  cold caches.
-- In other words, the mmap is real at the `oxi-text` layer, but the
-  editor widget defeats it: a multi-gigabyte file currently needs
-  comparable free RAM. The README claim has been corrected to say
-  so. A proper fix means removing the editor's full-text snapshot
-  and reading ranges from the buffer on demand (typing path already
-  uses range reads) — a dedicated refactor, not a tweak.
+- **Mapped snapshot**: `Editor` now borrows the mmap (`TextSnapshot`)
+  until the first edit; line-start scan uses `memchr` with
+  `MADV_SEQUENTIAL` + `MADV_DONTNEED` (verified via `strace`).
+- **Lazy wrap cache**: `mark_wrap_all` no longer allocates one `Vec`
+  per line (that alone was ~3.2 GB at 134M lines).
+- **No per-frame copies**: `document_text` returns `Cow<str>`;
+  `resolve_project_root` works on references and scans only the
+  head for preamble checks; `is_document_root` reads 256 KB;
+  index/outline work is skipped above 64 MB.
 
-Reproduce (careful: on a machine with little free RAM this can OOM):
-
-```bash
-python3 -c "open('/tmp/tex8.tex','wb').truncate(8*1024**3)"
-OXIPAD_HOME=/tmp/big8-home oxipad /tmp/tex8.tex &  # watch RSS!
-```
+Re-measurement (realistic 7.8 GB file, ~58-byte lines, 134M lines,
+Xvfb, fresh home): **window after 16.7 s** (UTF-8 validation + line
+scan + index conversion), then stable at **Private_Dirty ≈ 2.17 GB**
+— almost exactly the two exact line indexes (buffer + editor,
+8 B/line each). RSS reads higher (~9.6 GB) because ~7.4 GB are clean
+evictable mmap pages. Ctrl+End/Home/PageDown work with no growth.
+Remaining limits, honestly: the exact per-line indexes cost
+16 B/line total (a sparse/block index would be the next step), and
+the **first edit still materializes a full owned copy** — viewing
+and navigating are lazy now, editing a multi-GB file is not.
 
 ## Limits of this campaign
 

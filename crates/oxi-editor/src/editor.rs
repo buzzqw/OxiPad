@@ -7,7 +7,9 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::Deref;
 use std::path::Path;
+use std::sync::Arc;
 
 use oxi_text::{BufferError, ByteOffset, Edit, TextBuffer};
 
@@ -602,6 +604,47 @@ enum WrapDirty {
     All,
 }
 
+/// Istantanea del testo dell'editor.
+///
+/// Finché il buffer è un singolo pezzo su file mappato e non è stato
+/// modificato, l'istantanea è la mappa stessa: niente copia da 8 GB
+/// (né heap equivalente) per aprire e scorrere un file enorme. Alla
+/// prima modifica si materializza la forma posseduta (il buffer ha
+/// già applicato l'edit: la copia è lo stato post-edit).
+#[derive(Clone)]
+enum TextSnapshot {
+    Owned(String),
+    Mapped(Arc<memmap2::Mmap>),
+}
+
+impl TextSnapshot {
+    fn is_mapped(&self) -> bool {
+        matches!(self, Self::Mapped(_))
+    }
+
+    fn replace_range(&mut self, range: std::ops::Range<usize>, replacement: &str) {
+        match self {
+            Self::Owned(text) => text.replace_range(range, replacement),
+            // Chi chiama deve materializzare prima (refresh_from_inner).
+            Self::Mapped(_) => debug_assert!(false, "replace_range su snapshot mappato"),
+        }
+    }
+}
+
+impl Deref for TextSnapshot {
+    type Target = str;
+
+    // SAFETY: mappa validata UTF-8 in `TextBuffer::from_path` e
+    // immutabile (sola lettura): i byte non cambiano mai finché vive.
+    #[allow(unsafe_code)]
+    fn deref(&self) -> &str {
+        match self {
+            Self::Owned(text) => text,
+            Self::Mapped(map) => unsafe { std::str::from_utf8_unchecked(map) },
+        }
+    }
+}
+
 /// Editor modificabile su un [`TextBuffer`].
 ///
 /// Gli offset pubblici sono byte UTF-8 ([`ByteOffset`]); il cursore non sta
@@ -609,7 +652,7 @@ enum WrapDirty {
 pub struct Editor {
     buffer: TextBuffer,
     /// Istantanea del testo, rigenerata a ogni modifica.
-    text: String,
+    text: TextSnapshot,
     /// Inizio (byte) di ogni riga logica.
     line_starts: Vec<usize>,
     selection: Selection,
@@ -726,7 +769,7 @@ impl Editor {
     pub fn new(buffer: TextBuffer) -> Self {
         let mut editor = Self {
             buffer,
-            text: String::new(),
+            text: TextSnapshot::Owned(String::new()),
             line_starts: vec![0],
             selection: Selection::default(),
             extra_selections: Vec::new(),
@@ -1782,7 +1825,10 @@ impl Editor {
     /// undo/redo, cambio larghezza o attivazione del wrap). Le voci
     /// per-riga tornano vuote, in parallelo a `line_starts`.
     fn mark_wrap_all(&self) {
-        *self.wrap_rows.borrow_mut() = vec![Vec::new(); self.line_starts.len()];
+        // Niente un Vec per riga finché il wrap non serve: su un file
+        // da 100M+ righe sarebbero GB di vettori vuoti anche a wrap
+        // spento. `ensure_wrap_index` ricostruisce da `WrapDirty::All`.
+        *self.wrap_rows.borrow_mut() = Vec::new();
         self.wrap_prefix.borrow_mut().clear();
         self.wrap_dirty.set(WrapDirty::All);
     }
@@ -3046,7 +3092,8 @@ impl Editor {
         let start = self.selection.start();
         let (line, column) = self.cursor_position_of(start);
         let (end_line, _) = self.cursor_position_of(self.selection.end());
-        let mut text = self.text.clone();
+        // Materializza solo per il calcolo dell'incolla rettangolare.
+        let mut text = self.text.to_string();
         let mut edits = Vec::new();
         let count = self.line_starts.len() as u64;
         let mut tail = String::new();
@@ -4353,20 +4400,45 @@ impl Editor {
 
     fn refresh(&mut self) {
         self.refresh_highlighter(None);
-        self.text = self.buffer.text();
-        self.line_starts.clear();
-        self.line_starts.push(0);
-        self.line_starts.extend(
-            self.text
-                .bytes()
-                .enumerate()
-                .filter(|&(_, byte)| byte == b'\n')
-                .map(|(index, _)| index + 1),
-        );
+        if let Some(map) = self.buffer.mapped_arc() {
+            // File mappato non modificato: istantanea senza copia, e gli
+            // inizi riga vengono dall'indice (già costruito in scansione
+            // del buffer) invece di una seconda lettura completa.
+            self.text = TextSnapshot::Mapped(map);
+            // Conversione in-place, senza clone dell'indice del buffer.
+            self.line_starts.clear();
+            let count = self.buffer.line_starts_slice().len();
+            self.line_starts.reserve(count);
+            for index in 0..count {
+                let offset = self.buffer.line_starts_slice()[index];
+                self.line_starts.push(offset as usize);
+            }
+        } else {
+            self.text = TextSnapshot::Owned(self.buffer.text());
+            self.line_starts.clear();
+            self.line_starts.push(0);
+            self.line_starts.extend(
+                self.text
+                    .bytes()
+                    .enumerate()
+                    .filter(|&(_, byte)| byte == b'\n')
+                    .map(|(index, _)| index + 1),
+            );
+        }
         self.mark_wrap_all();
         let mut max_columns = 1;
-        for line in 0..self.line_starts.len() {
-            max_columns = max_columns.max(self.line_text(line as u64).chars().count());
+        if self.text.len() > 64 * 1024 * 1024 {
+            // Oltre i 64 MB: niente scansione carattere per carattere
+            // di tutto il file (e niente copie di righe enormi per
+            // misurarla). Lunghezza in byte da `line_starts`: per il
+            // multibyte sovrastima la larghezza, innocuo per lo scroll.
+            for pair in self.line_starts.windows(2) {
+                max_columns = max_columns.max(pair[1] - pair[0]);
+            }
+        } else {
+            for line in 0..self.line_starts.len() {
+                max_columns = max_columns.max(self.line_text(line as u64).chars().count());
+            }
         }
         self.max_columns_value.set(max_columns);
         // Gli intervalli piegati sono validi finché il testo non cambia.
@@ -4398,8 +4470,16 @@ impl Editor {
 
     fn refresh_from_inner(&mut self, edits: &[(usize, usize, &str)], clear_folds: bool) {
         self.refresh_highlighter(edits.first().map(|&(start, _, _)| start));
+        // Da snapshot mappato la prima modifica materializza lo stato
+        // già post-edit del buffer: niente doppia applicazione.
+        let was_mapped = self.text.is_mapped();
+        if was_mapped {
+            self.text = TextSnapshot::Owned(self.buffer.text());
+        }
         for &(start, end, inserted) in edits.iter().rev() {
-            self.text.replace_range(start..end, inserted);
+            if !was_mapped {
+                self.text.replace_range(start..end, inserted);
+            }
             // Solo il testo inserito: contare la riga intera a ogni tasto
             // sarebbe O(riga) e su una riga da 1 MB si sentirebbe.
             let longest = inserted
@@ -4709,7 +4789,15 @@ impl Editor {
     /// Colonna di fine del contenuto della riga (senza terminatore).
     pub fn line_content_columns(&self, line: u64) -> u64 {
         let line = self.clamp_line(line);
-        self.display_column(line, self.line_end(line)) as u64
+        let start = self.line_starts[line];
+        let end = self.line_end(line);
+        // Riga enorme: il fold carattere per carattere a ogni frame
+        // (minimappa/colonne) costerebbe secondi; la lunghezza in byte
+        // basta come stima di larghezza (sovrastima col multibyte).
+        if end - start > 1024 * 1024 {
+            return (end - start) as u64;
+        }
+        self.display_column(line, end) as u64
     }
 
     /// Tratti visibili della riga con la classe di sintassi, tab espansi.

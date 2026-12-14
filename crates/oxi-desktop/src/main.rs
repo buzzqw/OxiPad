@@ -2127,16 +2127,34 @@ fn mtime_nanos(path: &Path) -> u128 {
         .map_or(0, |dur| dur.as_nanos())
 }
 
-fn document_text(state: &State, path: &Path) -> String {
+/// Testo del documento per profili/build: in prestito dall'editor
+/// quando è quello attivo (mai una copia integrale: questo finiva a
+/// ogni frame del contesto menu, e su un file mappato da GB erano
+/// copie da GB a raffica); solo il fallback su disco possiede.
+fn document_text<'a>(state: &'a State, path: &Path) -> std::borrow::Cow<'a, str> {
     active_path(state)
         .filter(|active| active == path)
         .and_then(|_| {
             state
                 .active_editor()
-                .map(|editor| editor.text().to_string())
+                .map(|editor| std::borrow::Cow::Borrowed(editor.text()))
         })
-        .or_else(|| fs::read_to_string(path).ok())
-        .unwrap_or_default()
+        .or_else(|| fs::read_to_string(path).ok().map(std::borrow::Cow::Owned))
+        .unwrap_or(std::borrow::Cow::Borrowed(""))
+}
+
+/// Primi `max` byte di un file decodificati: i controlli su root e
+/// preambolo (magic program, fontspec, biblatex) non devono mai
+/// leggere un documento enorme per intero.
+fn read_head_text(path: &Path, max: usize) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let mut file = std::fs::File::open(path).ok()?;
+    file.by_ref()
+        .take(max as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Profilo che compilerebbe `path`, considerando override, progetto e
@@ -2155,8 +2173,7 @@ fn resolve_document_profile(
         let root = resolve_project_root(path, Some(text));
         let mut program = oxi_latex_project::detect_latex_program(Some(text));
         if program.is_none() && root != path {
-            program = fs::read_to_string(&root)
-                .ok()
+            program = read_head_text(&root, 256 * 1024)
                 .and_then(|source| oxi_latex_project::detect_latex_program(Some(&source)));
         }
         // Senza magic comment: un preambolo con fontspec compilerebbe
@@ -2165,7 +2182,7 @@ fn resolve_document_profile(
         if program.is_none()
             && (oxi_latex_project::document_needs_unicode_engine(text)
                 || (root != path
-                    && fs::read_to_string(&root).is_ok_and(|source| {
+                    && read_head_text(&root, 256 * 1024).is_some_and(|source| {
                         oxi_latex_project::document_needs_unicode_engine(&source)
                     })))
         {
@@ -2276,15 +2293,17 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
             // buffer corrente, nel root e nei file inclusi (un
             // `\usepackage{biblatex}` in un capitolo incluso conta).
             let mut texts = vec![text.clone()];
-            if let Ok(root_text) = fs::read_to_string(&root) {
-                texts.push(root_text);
+            if let Some(root_text) = read_head_text(&root, 1024 * 1024) {
+                texts.push(std::borrow::Cow::Owned(root_text));
             }
             for included in collect_included_files(&root, 8).into_iter().take(16) {
                 if included == root {
                     continue;
                 }
                 if let Ok(content) = fs::read_to_string(&included) {
-                    texts.push(content.chars().take(1_000_000).collect());
+                    texts.push(std::borrow::Cow::Owned(
+                        content.chars().take(1_000_000).collect(),
+                    ));
                 }
             }
             texts

@@ -34,8 +34,37 @@ impl State {
 
     pub(crate) fn refresh_project_includes(&mut self) {
         self.project_includes.clear();
-        let Some((_, _, files)) = self.active_latex_sources() else {
-            return;
+        // Solo la lista dei file del progetto: la direttiva di root sta
+        // nelle prime righe, quindi basta la testa del testo — mai
+        // copiare l'intero documento (su un file mappato da GB sarebbe
+        // una copia integrale a ogni cambio scheda).
+        let files = {
+            let Some(path) = active_path(self) else {
+                return;
+            };
+            let Some(editor) = self.active_editor() else {
+                return;
+            };
+            if !matches!(editor.highlight_mode(), HighlightMode::Latex) {
+                return;
+            }
+            let text = editor.text();
+            let mut head_len = text.len().min(64 * 1024);
+            while !text.is_char_boundary(head_len) {
+                head_len -= 1;
+            }
+            let root = resolve_project_root(&path, Some(&text[..head_len]));
+            // Documento enorme: `collect_included_files` leggerebbe il
+            // root integrale dal disco; si degrada al solo file attivo.
+            let mut files = if text.len() > 64 * 1024 * 1024 {
+                Vec::new()
+            } else {
+                collect_included_files(&root, 8)
+            };
+            if files.is_empty() {
+                files.push(path);
+            }
+            files
         };
         for file in files {
             if let Ok(canonical) = file.canonicalize() {
@@ -138,6 +167,26 @@ impl State {
             .get(&tab)
             .is_some_and(|cache| cache.revision == revision && cache.filter_sig == filter_sig)
         {
+            return;
+        }
+        // Documento enorme: niente scansione sincrona di tutte le righe
+        // per l'outline (su 8 GB bloccherebbe l'apertura per minuti);
+        // cache vuota a questa revisione, come per l'indice LaTeX.
+        if self
+            .documents
+            .get(&tab)
+            .is_some_and(|editor| editor.text().len() > 64 * 1024 * 1024)
+        {
+            self.outline_cache.insert(
+                tab,
+                OutlineCache {
+                    revision,
+                    filter_sig,
+                    items: Vec::new(),
+                    grouped: false,
+                    structure: Vec::new(),
+                },
+            );
             return;
         }
         oxi_editor::bench::outline_refreshed();

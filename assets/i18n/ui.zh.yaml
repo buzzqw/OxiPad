@@ -91,3 +91,4 @@ strings:
   "— TRIGGER —": "— 触发器 —"
   "— VARIABILE —": "— 变量 —"
   "— VISTA —": "— 视图 —"
+  "Documento troppo grande per il salto semantico": "文档过大，无法进行语义跳转"

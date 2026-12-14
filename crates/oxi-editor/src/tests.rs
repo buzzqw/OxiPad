@@ -2089,3 +2089,34 @@ fn operazioni_casuali_mai_panico_e_undo_redo_coerenti() {
         assert_eq!(e.text(), *initial, "undo dopo redo completo doc {di}");
     }
 }
+
+/// File aperto via mmap: lo snapshot è la mappa (niente copia), ma
+/// edit/undo/redo devono comportarsi come sul percorso posseduto.
+#[test]
+fn file_mappato_apre_senza_copia_e_si_modifica() {
+    let dir = std::env::temp_dir().join(format!("oxi-mapped-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("doc.tex");
+    std::fs::write(&path, "alpha\nbeta àé\n\\end{document}\n").unwrap();
+
+    let mut e = Editor::open(&path).expect("apertura mappata");
+    assert_eq!(e.text(), "alpha\nbeta àé\n\\end{document}\n");
+    assert_eq!(e.line_count(), 4); // newline finale: ultima riga vuota
+    assert_eq!(e.line_text(1), "beta àé");
+
+    // Prima modifica: materializzazione post-edit, poi percorso incrementale.
+    e.set_selection(Selection::caret(at(0)));
+    assert!(e.insert("PRE "));
+    assert!(e.text().starts_with("PRE alpha"));
+    e.break_undo_group();
+    assert!(e.insert("X"));
+    assert!(e.text().starts_with("PRE Xalpha"), "{}", e.text());
+    assert!(e.undo());
+    assert!(e.text().starts_with("PRE alpha"), "{}", e.text());
+    assert!(e.undo());
+    assert_eq!(e.text(), "alpha\nbeta àé\n\\end{document}\n");
+    assert!(e.redo());
+    assert!(e.text().starts_with("PRE alpha"), "{}", e.text());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

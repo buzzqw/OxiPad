@@ -292,6 +292,10 @@ impl TextBuffer {
         let file = std::fs::File::open(path)?;
         // SAFETY: read-only mapping owned by `TextBuffer`; see the doc note.
         let map = unsafe { Mmap::map(&file)? };
+        // La validazione scorre tutto il file: sequenziale, così il
+        // kernel non tiene residenti tutte le pagine lette.
+        #[cfg(unix)]
+        let _ = map.advise(memmap2::Advice::Sequential);
         if std::str::from_utf8(map.as_ref()).is_err() {
             return Err(BufferError::InvalidUtf8);
         }
@@ -573,18 +577,45 @@ impl TextBuffer {
         }
     }
 
+    // Il solo unsafe è la `madvise` di fine scansione (sotto).
+    #[allow(unsafe_code)]
     fn line_starts(&mut self) -> &[u64] {
         if self.line_starts.is_none() {
             // First build only: stream the piece source bytes directly
-            // (no `String` copy of the whole buffer).
+            // (no `String` copy of the whole buffer). `memchr` finds the
+            // newlines at memory bandwidth; on a mapped source advise
+            // Sequential so the kernel drops pages behind the scan
+            // instead of building up resident RSS over a huge file.
             let mut starts = vec![0u64];
             let mut position = 0u64;
             for piece in &self.pieces {
+                let mapped = match (&self.original, piece.source) {
+                    (Original::Mapped(map), Source::Original) => Some(map.clone()),
+                    _ => None,
+                };
+                #[cfg(unix)]
+                if let Some(map) = &mapped {
+                    let _ = map.advise(memmap2::Advice::Sequential);
+                }
                 let source = self.source(piece.source);
                 let slice = &source[piece.start as usize..(piece.start + piece.len) as usize];
-                for (index, byte) in slice.iter().enumerate() {
-                    if *byte == b'\n' {
-                        starts.push(position + index as u64 + 1);
+                for index in memchr::memchr_iter(b'\n', slice) {
+                    starts.push(position + index as u64 + 1);
+                }
+                #[cfg(unix)]
+                if let Some(map) = &mapped {
+                    // Scansione finita: lascia cadere le pagine pulite
+                    // faultate (si ricaricano dal file alla lettura);
+                    // la mappa resta, la RSS no. Solo per l'intera
+                    // mappa (puntatore già allineato a pagina).
+                    if piece.start == 0 && piece.len as usize == map.len() {
+                        unsafe {
+                            libc::madvise(
+                                map.as_ptr() as *mut libc::c_void,
+                                map.len(),
+                                libc::MADV_DONTNEED,
+                            );
+                        }
                     }
                 }
                 position += piece.len;
@@ -592,6 +623,35 @@ impl TextBuffer {
             self.line_starts = Some(starts);
         }
         self.line_starts.as_deref().unwrap_or(&[0])
+    }
+
+    /// The shared mapping when the buffer is exactly one original piece
+    /// over a file mapping — lets callers borrow the mapped text
+    /// instead of copying the whole buffer.
+    pub fn mapped_arc(&self) -> Option<std::sync::Arc<Mmap>> {
+        let piece = self.pieces.first()?;
+        if self.pieces.len() != 1
+            || piece.source != Source::Original
+            || piece.start != 0
+            || piece.len != self.byte_len
+        {
+            return None;
+        }
+        match &self.original {
+            Original::Mapped(map) => Some(map.clone()),
+            Original::Owned(_) => None,
+        }
+    }
+
+    /// Byte offset of every line start, building the index if needed.
+    pub fn line_start_offsets(&mut self) -> Vec<u64> {
+        self.line_starts().to_vec()
+    }
+
+    /// As [`Self::line_start_offsets`] but borrows the index instead of
+    /// cloning it (on a 100M-line file the clone alone is ~1 GB).
+    pub fn line_starts_slice(&mut self) -> &[u64] {
+        self.line_starts()
     }
 
     pub fn line_count(&mut self) -> u64 {

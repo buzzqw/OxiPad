@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -191,6 +192,18 @@ fn read_stripped(path: &Path) -> String {
     strip_latex_comments(&read_text(path))
 }
 
+/// Solo i primi 256 KB decodificati: `\documentclass` sta nel
+/// preambolo, e su un candidato da GB la lettura integrale (fatta a
+/// ogni calcolo del contesto menu) era l'ennesima copia del file.
+fn read_stripped_head(path: &Path) -> String {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    if let Ok(mut file) = fs::File::open(path) {
+        let _ = file.by_ref().take(256 * 1024).read_to_end(&mut bytes);
+    }
+    strip_latex_comments(&String::from_utf8_lossy(&bytes))
+}
+
 fn has_tex_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
@@ -251,7 +264,7 @@ fn ancestors_bounded(directory: &Path) -> Vec<PathBuf> {
 }
 
 fn is_document_root(path: &Path) -> bool {
-    let stripped = read_stripped(path);
+    let stripped = read_stripped_head(path);
     documentclass().is_match(&stripped)
 }
 
@@ -306,9 +319,12 @@ fn scan_root(current: &Path) -> Option<PathBuf> {
 /// Determine the project root, with the same priority as the Python oracle.
 pub fn resolve_project_root(current_file: &Path, content: Option<&str>) -> PathBuf {
     let current = resolved(current_file);
-    let source = match content {
-        Some(text) => text.to_string(),
-        None => read_text(&current),
+    // Mai copiare il contenuto: su un documento mappato da GB questa
+    // funzione gira anche per-frame (contesto menu) e la copia era
+    // l'intero file a ogni tick.
+    let source: Cow<str> = match content {
+        Some(text) => Cow::Borrowed(text),
+        None => Cow::Owned(read_text(&current)),
     };
 
     if let Some(marker) = root_marker().captures(head(&source)) {
@@ -339,7 +355,13 @@ pub fn resolve_project_root(current_file: &Path, content: Option<&str>) -> PathB
         break;
     }
 
-    let stripped = strip_latex_comments(&source);
+    // `\documentclass`/`subfiles` sono direttive di preambolo: basta
+    // la testa (256 KB), niente copia ripulita dell'intero documento.
+    let mut scan_end = source.len().min(256 * 1024);
+    while !source.is_char_boundary(scan_end) {
+        scan_end -= 1;
+    }
+    let stripped = strip_latex_comments(&source[..scan_end]);
 
     if let Some(found) = subfiles_root().captures(&stripped) {
         if let Some(reference) = found.get(1) {

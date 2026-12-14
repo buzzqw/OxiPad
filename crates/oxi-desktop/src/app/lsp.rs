@@ -263,6 +263,13 @@ pub(crate) fn wikilink_at_cursor(editor: &oxi_editor::Editor) -> Option<String> 
 
 /// Salto semantico: `\ref{key}` → `\label{key}`; `\cite{key}` → voce `.bib`.
 pub(crate) fn semantic_jump_to(state: &mut State, key: &str, is_cite: bool) {
+    if state
+        .active_editor()
+        .is_some_and(|editor| editor.text().len() > 64 * 1024 * 1024)
+    {
+        state.status = "Documento troppo grande per il salto semantico".to_string();
+        return;
+    }
     let Some((path, text, files)) = state.active_latex_sources() else {
         state.status = "Nessun progetto LaTeX attivo".to_string();
         return;

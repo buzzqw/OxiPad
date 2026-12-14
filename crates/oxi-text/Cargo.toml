@@ -8,4 +8,6 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+libc = "0.2"
+memchr = "2"
 memmap2 = "0.9"
