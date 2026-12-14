@@ -227,7 +227,7 @@ pub(crate) fn completion_overlay(state: &State) -> Element<'_, Msg> {
     let highlight_bg = if dark {
         Color::from_rgb8(0x30, 0x8c, 0xc6)
     } else {
-        Color::from_rgb8(0x17, 0x5c, 0x87)
+        Color::from_rgb8(0x1f, 0x6f, 0xa8)
     };
     let idle_bg = if dark { c.panel_alt } else { Color::WHITE };
     let mut list = column![].spacing(0);
