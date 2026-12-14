@@ -51,7 +51,7 @@ impl WorkspaceTab {
 pub struct Panels {
     /// Dock aperti, un bit ciascuno: 0 file, 1 struttura, 2 plugin,
     /// 3 cerca nei file, 4 progetto, 5 include, 6 git, 7 JSON/XML, 8 hex, 9 ricerca web.
-    /// All'avvio nessuno, come in NotePadPQ. `u16` dal 2026-12-13 (prima
+    /// All'avvio nessuno, come nell'upstream. `u16` dal 2026-12-13 (prima
     /// `u8`): le sessioni salvate restano leggibili.
     #[serde(default)]
     pub docks_open: u16,
@@ -87,7 +87,7 @@ pub struct Panels {
     pub split_ratio: u16,
 }
 
-/// Struttura e include a destra, come in NotePadPQ.
+/// Struttura e include a destra, come nell'upstream.
 fn docks_right() -> u16 {
     1 << 1 | 1 << 5 | 1 << 7 | 1 << 10
 }

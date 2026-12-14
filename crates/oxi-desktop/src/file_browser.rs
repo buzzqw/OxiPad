@@ -1,4 +1,4 @@
-//! Pannello «File browser» come `ui/file_browser.py` di NotePadPQ: percorso,
+//! Pannello «File browser» come `ui/file_browser.py` dell'upstream: percorso,
 //! Home, scegli cartella, cartella superiore, segui il file attivo, albero
 //! con i soli nomi e menu contestuale.
 

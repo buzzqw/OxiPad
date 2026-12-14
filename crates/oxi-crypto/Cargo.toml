@@ -1,7 +1,7 @@
 [package]
 name = "oxi-crypto"
 version.workspace = true
-description = "Encryption envelopes ported from NotePadPQ's encrypt plugin."
+description = "Encryption envelopes ported from the 2.x reference's encrypt plugin."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

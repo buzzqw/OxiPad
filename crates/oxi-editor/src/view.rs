@@ -169,7 +169,7 @@ fn paint_editor_overlays(
     }
 }
 
-/// Monospace preferiti su Linux, nell'ordine di NotePadPQ
+/// Monospace preferiti su Linux, nell'ordine dell'upstream
 /// (`core/platform.py::_MONOSPACE_PREFERENCES`).
 const MONOSPACE_PREFERENCES: [&str; 6] = [
     "JetBrains Mono",

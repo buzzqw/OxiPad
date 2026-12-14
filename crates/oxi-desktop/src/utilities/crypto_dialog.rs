@@ -64,7 +64,7 @@ impl CryptoDialog {
 }
 
 /// Applica cifratura o decifratura al testo selezionato (o all'intero
-/// documento, come il plugin Encrypt di NotePadPQ). Gli algoritmi
+/// documento, come il plugin Encrypt dell'upstream). Gli algoritmi
 /// moderni e i formati legacy autenticati, XOR e Cesare passano da
 /// [`oxi_crypto`], compatibile byte per byte con l'originale.
 pub(crate) fn submit_crypto(state: &mut State) -> Task<Msg> {

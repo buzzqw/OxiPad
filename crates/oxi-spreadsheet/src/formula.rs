@@ -1,4 +1,4 @@
-//! Formule del foglio, come `FormulaEngine` di NotePadPQ: `=SUM(A1:A10)`,
+//! Formule del foglio, come `FormulaEngine` dell'upstream: `=SUM(A1:A10)`,
 //! operatori `+ - * / ^ &` e confronti `= <> < > <= >=`, stringhe tra
 //! virgolette, `VERO`/`FALSO`, riferimenti `A1`, `$B$2`, intervalli
 //! `A1:C3`. Le righe sono quelle dei dati: `A1` è la prima riga sotto

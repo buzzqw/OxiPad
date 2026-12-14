@@ -1,4 +1,4 @@
-//! «Esporta come…» come `action_export_as` di NotePadPQ: DOCX, ODT, HTML e
+//! «Esporta come…» come `action_export_as` dell'upstream: DOCX, ODT, HTML e
 //! LaTeX; la conversione (pandoc) è in un altro thread e si può annullare.
 
 use std::path::PathBuf;

@@ -1,6 +1,6 @@
 //! Tooltip dei comandi LaTeX al passaggio del mouse.
 //!
-//! I contenuti sono la tabella di NotePadPQ (`editor/latex_tooltips.py`,
+//! I contenuti sono la tabella dell'upstream (`editor/latex_tooltips.py`,
 //! 339 comandi), estratta in `fixtures/ui/npq_latex_tooltips.json` da
 //! `tools/npq_latex_tooltips.py`: firma, descrizione, pacchetto ed esempio.
 

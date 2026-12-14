@@ -1,4 +1,4 @@
-//! Database per OxiPad (P-06), come `ui/db_widget.py` di NotePadPQ:
+//! Database per OxiPad (P-06), come `ui/db_widget.py` dell'upstream:
 //! SQLite (`rusqlite`, SQLite incluso), PostgreSQL (`postgres`) e
 //! MySQL/MariaDB (`mysql`, TLS con rustls). Oracle è fuori ambito
 //! (ADR 0017): in Rust richiede l'Instant Client proprietario.

@@ -100,7 +100,7 @@ pub enum Action {
     Wrap(&'static str, &'static str),
     /// Pulsante delle barre LaTeX/Markdown.
     Bar(crate::langbar::BarCmd),
-    /// `_insert` di NotePadPQ: sostituisce la selezione, cursore in fondo.
+    /// `_insert` dell'upstream: sostituisce la selezione, cursore in fondo.
     Insert(&'static str),
     /// Come `Insert`, con il cursore all'offset indicato dentro il testo.
     InsertCaret(&'static str, usize),
@@ -687,7 +687,7 @@ impl EncodingChoice {
     }
 
     /// Codifica dai nomi del combo «Encoding predefinito» di
-    /// NotePadPQ (UTF-8, UTF-8-BOM, Latin-1, CP1252, GB2312, UTF-16)
+    /// upstream (UTF-8, UTF-8-BOM, Latin-1, CP1252, GB2312, UTF-16)
     /// e dalle etichette del menu; `None` se sconosciuta.
     #[must_use]
     pub fn from_default_name(name: &str) -> Option<Self> {
@@ -838,7 +838,7 @@ pub enum Markup {
     Strike,
 }
 impl Markup {
-    /// Delimitatori per il linguaggio corrente (NotePadPQ `_apply_markup`).
+    /// Delimitatori per il linguaggio corrente (upstream `_apply_markup`).
     #[must_use]
     pub fn delimiters(self, mode: HighlightMode) -> Option<(&'static str, &'static str)> {
         match (self, mode) {
@@ -1336,7 +1336,7 @@ pub fn build(ctx: &Context) -> Vec<Menu> {
 }
 
 /// Comandi solo di OxiPad: fuori dalla barra dei menu, che resta quella di
-/// NotePadPQ, ma raggiungibili da palette e scorciatoie.
+/// upstream, ma raggiungibili da palette e scorciatoie.
 const HIDDEN: &[&str] = &[
     "Modifica › Duplica riga",
     "Modifica › Elimina riga",
@@ -1835,7 +1835,7 @@ fn text_menu(ctx: &Context) -> Vec<Entry> {
     b.build()
 }
 
-/// Menu Righe: stessa sequenza di `_build_menu_line` di NotePadPQ.
+/// Menu Righe: stessa sequenza di `_build_menu_line` dell'upstream.
 fn line_menu(ctx: &Context) -> Vec<Entry> {
     let writable = ctx.has_doc && !ctx.read_only;
     let line = |label: &str, op: LineOp| Entry::Item {
@@ -1980,7 +1980,7 @@ fn search_menu(ctx: &Context) -> Vec<Entry> {
         Action::MarkWithColor(5),
         "Ctrl+5",
     )
-    // Ctrl+0 è anche «Zoom predefinito» (doppia già in NotePadPQ, dove
+    // Ctrl+0 è anche «Zoom predefinito» (doppia già nell'upstream, dove
     // Qt la rende ambigua e non fa nulla): il dispatcher pulisce i marchi
     // quando ce ne sono e l'editor ha il fuoco, altrimenti fa lo zoom.
     .when(doc, "Rimuovi tutti i mark", Action::ClearMarks, "Ctrl+0")
@@ -2074,7 +2074,7 @@ fn view_menu(ctx: &Context) -> Vec<Entry> {
         )
         // Ctrl+Alt+R è anche "Inserisci riferimento all'etichetta
         // successiva" in LaTeX upstream: collisione già presente in
-        // NotePadPQ, qui la scorciatoia resta alla rotazione split.
+        // upstream, qui la scorciatoia resta alla rotazione split.
         .item("Ruota split view", Action::RotateSplit, "Ctrl+Alt+R")
         .sep()
         .when(
@@ -2332,7 +2332,7 @@ pub fn language_label(mode: HighlightMode) -> &'static str {
         HighlightMode::Latex => "LaTeX",
         HighlightMode::Markdown => "Markdown",
         HighlightMode::Typst => "Typst",
-        // Nomi di «Imposta tipo di file» di NotePadPQ.
+        // Nomi di «Imposta tipo di file» dell'upstream.
         HighlightMode::Code(language) => match language.alias {
             "bash" => "Bash/Shell",
             "cpp" => "C/C++",
@@ -2359,7 +2359,7 @@ pub fn comment_prefix(mode: HighlightMode) -> Option<&'static str> {
     }
 }
 
-/// «Documento › Imposta tipo di file» di NotePadPQ 2.3.2, nell'ordine.
+/// «Documento › Imposta tipo di file» dell'upstream 2.3.2, nell'ordine.
 const UPSTREAM_FILE_TYPES: &[&str] = &[
     "Bash/Shell",
     "C#",
@@ -2402,7 +2402,7 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
     let mut languages_menu = Builder::new();
     languages_menu.when(doc, "Auto", Action::SetLanguageAuto, "");
-    // In ordine di nome, come «Imposta tipo di file» di NotePadPQ; i
+    // In ordine di nome, come «Imposta tipo di file» dell'upstream; i
     // linguaggi solo di OxiPad (Typst…) seguono, sempre in ordine.
     let mut modes = languages().to_vec();
     modes.sort_by_key(|&mode| {
@@ -2622,7 +2622,7 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
     b.build()
 }
 
-/// Menu Strumenti: utilità di NotePadPQ (`_build_menu_tools`).
+/// Menu Strumenti: utilità dell'upstream (`_build_menu_tools`).
 fn tools_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
     let writable = doc && !ctx.read_only;
@@ -2679,7 +2679,7 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
         .item("Preferenze...", Action::Preferences, "Ctrl+Alt+P")
         .sep()
         .when(doc, "Apri terminale qui", Action::ToolsOpenTerminal, "")
-        // Voci aggiunte dal plugin formatter di NotePadPQ.
+        // Voci aggiunte dal plugin formatter dell'upstream.
         .when(
             doc,
             "Format Document",
@@ -2720,7 +2720,7 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
     b.build()
 }
 
-/// Menu LaTeX: stessa struttura, voci e testi di NotePadPQ
+/// Menu LaTeX: stessa struttura, voci e testi dell'upstream
 /// (`ui/latex_menu.py`, `_build_menu`).
 #[allow(clippy::too_many_lines)]
 fn latex_menu(ctx: &Context) -> Vec<Entry> {
@@ -3097,7 +3097,7 @@ fn latex_menu(ctx: &Context) -> Vec<Entry> {
         ),
         Entry::Sep,
         // Ctrl+Alt+R è anche «Ruota split view» e «REST Client» in
-        // NotePadPQ (ambigua, quindi inerte): qui in un documento LaTeX
+        // upstream (ambigua, quindi inerte): qui in un documento LaTeX
         // vince il riferimento, altrimenti la rotazione della vista.
         item(
             "Inserisci riferimento all'etichetta successiva",
@@ -3410,7 +3410,7 @@ fn build_menu(ctx: &Context) -> Vec<Entry> {
     b.build()
 }
 
-/// Ordine del menu Plugin di NotePadPQ 2.3.2 (riferimento vivo).
+/// Ordine del menu Plugin dell'upstream 2.3.2 (riferimento vivo).
 const UPSTREAM_PLUGIN_ORDER: &[&str] = &[
     "AI Assistant",
     "Cronologia appunti",
@@ -3845,7 +3845,7 @@ fn contextual_duplicate(action: &Action, shortcut: &str) -> bool {
     )
 }
 
-/// Contesto che decide le scorciatoie doppie di NotePadPQ (DEC-4).
+/// Contesto che decide le scorciatoie doppie dell'upstream (DEC-4).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct KeyContext {
     /// Selezione attiva: Ctrl+Shift+E/W cifrano/decifrano.
@@ -3855,7 +3855,7 @@ pub struct KeyContext {
 }
 
 /// Come [`action_for`]; con `prefer_crypto` le scorciatoie doppie di
-/// NotePadPQ (Ctrl+Shift+E/W) vanno a cifra/decifra invece che al file
+/// upstream (Ctrl+Shift+E/W) vanno a cifra/decifra invece che al file
 /// browser o a «Chiudi tutto». La scelta dipende dal contesto: una
 /// selezione attiva è la condizione in cui upstream cifra davvero.
 #[must_use]
@@ -3975,9 +3975,9 @@ mod tests {
         }
     }
 
-    /// La barra dei menu non aggiunge voci a quelle di NotePadPQ.
+    /// La barra dei menu non aggiunge voci a quelle dell'upstream.
     #[test]
-    fn the_bar_adds_nothing_to_notepadpq() {
+    fn the_bar_adds_nothing_to_upstream() {
         let upstream = include_str!("../../../fixtures/ui/npq_menu.tsv");
         let norm = |path: &str| {
             path.replace("...", "…")
@@ -4023,7 +4023,7 @@ mod tests {
             );
             if let Some((other, other_action)) = seen.get(shortcut.as_ref()) {
                 // La stessa azione può comparire in due menu (es. Palette).
-                // NotePadPQ ha anche scorciatoie doppie reali (DEC-4):
+                // upstream ha anche scorciatoie doppie reali (DEC-4):
                 // Ctrl+Shift+E/W per cifra/decifra e file browser/chiudi.
                 let upstream_duplicate = matches!(
                     (shortcut.as_ref(), action, other_action),

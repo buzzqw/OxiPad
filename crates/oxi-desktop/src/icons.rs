@@ -1,4 +1,4 @@
-//! Icone lucide (le stesse di NotePadPQ), incorporate come SVG e colorate
+//! Icone lucide (le stesse dell'upstream), incorporate come SVG e colorate
 //! col testo del tema. L'icona di una voce dipende dalla sua [`Action`]:
 //! menu, barre e menu contestuali non possono divergere.
 

@@ -2,7 +2,7 @@
 //! `calamine`), scrittura in CSV/TSV, XLSX (`rust_xlsxwriter`, con le
 //! formule come formule) e ODS (scritto a mano: `content.xml` in uno zip).
 //! Esportazione in Markdown e `tabularx`, come `SpreadsheetWidget` di
-//! NotePadPQ.
+//! upstream.
 
 use std::io::Write as _;
 use std::path::Path;

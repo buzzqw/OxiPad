@@ -1,4 +1,4 @@
-//! Motore di «Cerca PQ» (`plugins/search_results_plugin.py` di NotePadPQ):
+//! Motore di «Cerca PQ» (`plugins/search_results_plugin.py` dell'upstream):
 //! ricerca nel testo in tre modalità (testo «smart» con AND/NOT, regex,
 //! LIKE SQL), filtro dei risultati (grep AND/NOT, regex, LIKE), ricerca
 //! nei file con glob e sostituzione su disco con scrittura atomica.

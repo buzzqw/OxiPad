@@ -1,4 +1,4 @@
-//! Controllo ortografico come in NotePadPQ: le parole da controllare sono
+//! Controllo ortografico come nell'upstream: le parole da controllare sono
 //! quelle della prosa (`editor/spellcheck.py`, `iter_spell_words`), non i
 //! comandi, le chiavi, la matematica o i commenti LaTeX; la revisione è il
 //! dialogo di `ui/spell_check_dialog.py`.
@@ -825,10 +825,10 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
 mod tests {
     use super::*;
 
-    /// Le stesse parole di `iter_spell_words` di NotePadPQ
+    /// Le stesse parole di `iter_spell_words` dell'upstream
     /// (`tools/npq_spell_oracle.py`).
     #[test]
-    fn words_match_notepadpq() {
+    fn words_match_upstream() {
         let cases: serde_json::Value =
             serde_json::from_str(include_str!("../../../fixtures/ui/npq_spell_words.json"))
                 .unwrap();

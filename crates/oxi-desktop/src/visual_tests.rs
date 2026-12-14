@@ -163,7 +163,7 @@ fn chord(c: char, modifiers: keyboard::Modifiers) -> keyboard::Event {
     }
 }
 
-/// Ctrl+0 è doppia in NotePadPQ (zoom e marchi): con marchi presenti li
+/// Ctrl+0 è doppia nell'upstream (zoom e marchi): con marchi presenti li
 /// toglie, altrimenti riporta lo zoom predefinito.
 #[test]
 fn ctrl_zero_clears_marks_or_resets_zoom() {
@@ -249,7 +249,7 @@ fn latex_preview_without_pdf_shows_the_structure() {
     );
 }
 
-/// Riferimento esportato dal NotePadPQ vivo (`tools/npq_export.py`).
+/// Riferimento esportato dal upstream vivo (`tools/npq_export.py`).
 const NPQ_MENU: &str = include_str!("../../../fixtures/ui/npq_menu.tsv");
 
 /// Etichetta confrontabile: senza puntini, maiuscole e spazi doppi.
@@ -288,7 +288,7 @@ fn oxi_icons(
     }
 }
 
-/// Voci di NotePadPQ non ancora realizzate (vedi `claude-oxipad.md`):
+/// Voci dell'editor di riferimento non ancora realizzate:
 /// l'elenco può solo accorciarsi.
 const NOT_YET: &[&str] = &[
     // Rich Text è fuori ambito per decisione del 2026-12-12.
@@ -297,9 +297,9 @@ const NOT_YET: &[&str] = &[
     "Aiuto › Informazioni su Qt",
 ];
 
-/// Ogni voce che in NotePadPQ ha un'icona la ha anche qui, ed è la stessa.
+/// Ogni voce che nell'upstream ha un'icona la ha anche qui, ed è la stessa.
 #[test]
-fn menu_icons_match_notepadpq() {
+fn menu_icons_match_upstream() {
     isolate_network();
     let env = Env::new("vista-icone");
     let mut have = std::collections::HashMap::new();
@@ -332,7 +332,7 @@ fn menu_icons_match_notepadpq() {
     }
     assert!(
         wrong.is_empty(),
-        "{} voci senza l'icona di NotePadPQ:\n{}",
+        "{} voci senza l'icona dell'upstream:\n{}",
         wrong.len(),
         wrong.join("\n")
     );
@@ -401,8 +401,8 @@ fn npq_containers() -> Containers {
     out
 }
 
-/// Voci di upstream non ancora pari, ognuna con il suo punto aperto in
-/// `claude-oxipad.md`. L'elenco può solo accorciarsi: una voce sistemata
+/// Voci di upstream non ancora pari, ognuna con il suo punto aperto noto.
+/// L'elenco può solo accorciarsi: una voce sistemata
 /// ma ancora qui fa fallire il test.
 const KNOWN_GAPS: &[(&str, &str)] = &[
     (
@@ -418,11 +418,11 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
 /// Contenitori il cui contenuto è dinamico (elenchi di file/finestre).
 const DYNAMIC: &[&str] = &["file › file recenti", "finestre"];
 
-/// Scorciatoie diverse da upstream per scelta registrata (DEC-4 e
-/// `claude-oxipad.md`): `percorso → scorciatoia di OxiPad`.
+/// Scorciatoie diverse da upstream per scelta registrata (DEC-4):
+/// `percorso → scorciatoia di OxiPad`.
 const SHORTCUT_DEVIATIONS: &[(&str, &str)] = &[];
 
-/// Ogni menu e sottomenu ha le voci di NotePadPQ nello stesso ordine e
+/// Ogni menu e sottomenu ha le voci dell'editor di riferimento nello stesso ordine e
 /// con le stesse scorciatoie; le voci in più di OxiPad stanno in coda.
 #[test]
 fn menubar_order_and_shortcuts_match_the_live_reference() {
@@ -483,7 +483,7 @@ fn menubar_order_and_shortcuts_match_the_live_reference() {
             && our_labels[first_extra..].iter().any(|l| known.contains(l))
         {
             wrong.push(format!(
-                "{path}: voce in più «{}» prima di voci di upstream",
+                "{path}: voce in più «{}» prima di voci dell'editor di riferimento",
                 our_labels[first_extra]
             ));
         }
@@ -519,7 +519,7 @@ fn fixture_rows(text: &'static str) -> Vec<Vec<&'static str>> {
         .collect()
 }
 
-/// Icona o etichetta come la vede NotePadPQ: `file-plus` oppure `"Testo"`.
+/// Icona o etichetta come la vede upstream: `file-plus` oppure `"Testo"`.
 fn fixture_face(icon: &str, text: &str) -> String {
     if icon.is_empty() {
         format!("\"{text}\"")
@@ -909,7 +909,7 @@ fn context_menu_answers_to_the_keyboard() {
     assert!(state.popup.is_none() && state.context_menu.is_none());
 }
 
-/// La barra di stato ha i campi di NotePadPQ e segue il documento.
+/// La barra di stato ha i campi dell'upstream e segue il documento.
 #[test]
 fn status_bar_shows_the_upstream_fields() {
     isolate_network();
@@ -958,7 +958,7 @@ fn panel_popups_are_menus() {
     assert!(state.popup.is_none() && state.popup_menu.is_none());
 }
 
-/// «Personalizza barra degli strumenti» ha i due elenchi di NotePadPQ.
+/// «Personalizza barra degli strumenti» ha i due elenchi dell'upstream.
 #[test]
 fn customize_toolbar_has_the_two_lists() {
     isolate_network();
@@ -982,7 +982,7 @@ fn customize_toolbar_has_the_two_lists() {
     }
 }
 
-/// «Cerca» apre il pannello a quattro schede di NotePadPQ, con l'elenco
+/// «Cerca» apre il pannello a quattro schede dell'upstream, con l'elenco
 /// delle occorrenze.
 #[test]
 fn find_dock_has_the_four_tabs_and_lists_matches() {
@@ -1038,7 +1038,7 @@ fn directory_search_is_literal_and_case_insensitive_by_default() {
     );
 }
 
-/// Le schede si riordinano trascinandole, come in NotePadPQ.
+/// Le schede si riordinano trascinandole, come nell'upstream.
 #[test]
 fn dragging_a_tab_over_another_reorders_them() {
     isolate_network();
@@ -1126,7 +1126,7 @@ fn clicking_a_tab_does_not_open_the_split_view() {
     assert_eq!(state.model.snapshot().tabs[0].id, first);
 }
 
-/// Preferenze come in NotePadPQ: OK, Annulla (rimette com'era) e Applica.
+/// Preferenze come nell'upstream: OK, Annulla (rimette com'era) e Applica.
 #[test]
 fn preferences_cancel_restores_and_apply_keeps() {
     isolate_network();
@@ -1172,7 +1172,7 @@ fn latex_reruns_only_when_asked_and_needed() {
     assert!(!needs_rerun("python3 doc.py", log));
 }
 
-/// Editor a colonne col dialogo di NotePadPQ, anteprima compresa.
+/// Editor a colonne col dialogo dell'upstream, anteprima compresa.
 #[test]
 fn column_editor_dialog_shows_every_control() {
     isolate_network();
@@ -1194,7 +1194,7 @@ fn column_editor_dialog_shows_every_control() {
     }
 }
 
-/// Revisione ortografica col dialogo di NotePadPQ.
+/// Revisione ortografica col dialogo dell'upstream.
 #[test]
 fn spell_review_dialog_shows_every_control() {
     isolate_network();
@@ -1306,7 +1306,7 @@ fn incremental_search_bar_finds_while_typing() {
 }
 
 /// Lista delle funzioni: filtro, ordinamento, aggiorna, numeri di riga e
-/// gruppi per i linguaggi senza gerarchia, coi preset di NotePadPQ.
+/// gruppi per i linguaggi senza gerarchia, coi preset dell'upstream.
 #[test]
 fn function_list_has_filter_sort_and_line_numbers() {
     isolate_network();

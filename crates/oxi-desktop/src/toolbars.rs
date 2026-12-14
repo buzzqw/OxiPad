@@ -1,6 +1,6 @@
 //! Barre degli strumenti: principale e LaTeX/Markdown.
 //!
-//! Ricalcano NotePadPQ (`ui/language_toolbar.py`): pulsanti piatti in stile
+//! Ricalcano upstream (`ui/language_toolbar.py`): pulsanti piatti in stile
 //! Qt che si evidenziano al passaggio del mouse, gruppi divisi da separatori
 //! verticali, pulsanti "split" (azione + freccia ▾ con menu a tendina). La
 //! barra di formattazione compare solo per documenti LaTeX e Markdown.
@@ -196,7 +196,7 @@ pub(crate) enum Tool {
     Sep,
 }
 
-/// Faccia di un pulsante: icona lucide (le stesse di NotePadPQ) o testo.
+/// Faccia di un pulsante: icona lucide (le stesse dell'upstream) o testo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Face {
     Icon(&'static str),
@@ -473,7 +473,7 @@ fn hover_border() -> Color {
 }
 
 /// Pulsante della barra principale: piatto come i QToolButton di
-/// NotePadPQ, bordo e fondo solo al passaggio del mouse.
+/// upstream, bordo e fondo solo al passaggio del mouse.
 #[allow(clippy::too_many_arguments)]
 fn main_tool<'a>(
     content: Element<'a, Msg>,
@@ -618,7 +618,7 @@ pub(crate) fn hairline<'a>(c: Chrome) -> Element<'a, Msg> {
         .into()
 }
 
-/// Barra principale, con i gruppi di NotePadPQ.
+/// Barra principale, con i gruppi dell'upstream.
 pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
@@ -648,7 +648,7 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
         shown_any = true;
         last_was_separator = false;
         // Un comando che il menu mostra disabilitato lo è anche qui, come
-        // le `QAction` condivise di NotePadPQ.
+        // le `QAction` condivise dell'upstream.
         let enabled = registry.enabled(&item.action);
         let ink = if enabled { c.text } else { c.text_dim };
         let content: Element<'_, Msg> = icons::for_action(&item.action)

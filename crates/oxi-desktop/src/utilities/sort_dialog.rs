@@ -13,7 +13,7 @@ pub(crate) enum Edit {
     Close,
 }
 
-/// Criterio del dialogo «Ordina righe…» (NotePadPQ `action_sort_lines_dialog`).
+/// Criterio del dialogo «Ordina righe…» (upstream `action_sort_lines_dialog`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum SortChoice {
     #[default]

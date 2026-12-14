@@ -520,7 +520,7 @@ pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             }
         }
         Action::InsertDateTime => {
-            // Stesso default di NotePadPQ (`action_insert_date`): secondi
+            // Stesso default dell'upstream (`action_insert_date`): secondi
             // inclusi e cursore subito dopo il testo inserito.
             let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
             state.edit_with(|text, sel| Some(textops::insert(text, sel, &now, None)));
@@ -542,7 +542,7 @@ pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.edit_with(|_, sel| Some(textops::insert_at_top(sel, line)));
         }
         Action::SurroundEnv(name) => {
-            // NotePadPQ `surround_selection`: senza selezione, la riga corrente.
+            // upstream `surround_selection`: senza selezione, la riga corrente.
             state.edit_with(|text, sel| {
                 let (mut a, mut b) = (sel.0.min(sel.1), sel.0.max(sel.1));
                 if a == b {

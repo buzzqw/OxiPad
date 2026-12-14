@@ -1,5 +1,5 @@
 //! Righe della «Lista delle funzioni» come `ui/function_list.py` di
-//! NotePadPQ: albero per livelli oppure gruppi per tipo, filtro e
+//! upstream: albero per livelli oppure gruppi per tipo, filtro e
 //! ordine alfabetico.
 
 /// Una voce da elencare.

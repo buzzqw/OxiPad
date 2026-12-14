@@ -1,5 +1,5 @@
 //! Comandi delle barre LaTeX e Markdown, come `ui/language_toolbar.py`,
-//! `ui/table_grid_picker.py` e `editor/table_editor.py` di NotePadPQ.
+//! `ui/table_grid_picker.py` e `editor/table_editor.py` dell'upstream.
 //! Funzioni pure sul testo: ogni comando è una sola modifica annullabile.
 
 use crate::textops::Edit;

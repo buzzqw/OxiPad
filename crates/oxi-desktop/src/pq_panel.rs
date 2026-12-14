@@ -1,5 +1,5 @@
 //! «Cerca PQ» (P-14), come `plugins/search_results_plugin.py` di
-//! NotePadPQ: scheda «PQ» del pannello in basso (Plugin › Cerca PQ) con
+//! upstream: scheda «PQ» del pannello in basso (Plugin › Cerca PQ) con
 //! ricerca nel documento (Testo smart AND/NOT, Regex, LIKE SQL; Aa, \b,
 //! «+ Accoda», Ricerca auto, Aggiorna risultati automaticamente, Nella
 //! selezione; cronologia delle ultime 20; validazione della regex mentre

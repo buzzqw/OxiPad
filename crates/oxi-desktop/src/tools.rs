@@ -263,7 +263,7 @@ pub fn parse_number_base(text: &str, radix: u32) -> Option<i128> {
     }
 }
 
-/// Estrae i numeri come `extract_numbers` di NotePadPQ (virgola decimale
+/// Estrae i numeri come `extract_numbers` dell'upstream (virgola decimale
 /// italiana compresa).
 #[must_use]
 pub fn extract_numbers(text: &str) -> Vec<f64> {
@@ -684,7 +684,7 @@ pub fn regex_test(
     }
 }
 
-/// Frequenza delle parole (top 50), come `action_word_frequency` di NotePadPQ.
+/// Frequenza delle parole (top 50), come `action_word_frequency` dell'upstream.
 #[must_use]
 pub fn word_frequency(text: &str) -> String {
     let mut words = Vec::new();
@@ -890,7 +890,7 @@ pub fn markdown_toc(text: &str, cursor: usize) -> crate::textops::Edit {
 }
 
 /// Percorso di un wikilink relativo a `base`, senza estensione solo per i
-/// documenti Markdown (come NotePadPQ); gli altri file la conservano.
+/// documenti Markdown (come l'upstream); gli altri file la conservano.
 #[must_use]
 pub fn wikilink_target(path: &Path, base: &Path) -> String {
     let mut relative = path
@@ -929,7 +929,7 @@ pub fn wikilink_snippet(path: &Path, base: &Path, selected: &str) -> String {
 /// `stem` (`[[note]]`, `[[note|alias]]`, `[[cartella/note#titolo]]`).
 ///
 /// Il confronto è sul nome completo: `[[notebook]]` non è un backlink di
-/// `note.md`, come nel resolver di NotePadPQ.
+/// `note.md`, come nel resolver dell'upstream.
 #[must_use]
 pub fn wikilinks_to(text: &str, stem: &str) -> bool {
     let mut rest = text;

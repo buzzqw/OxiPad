@@ -271,7 +271,7 @@ impl AppSettings {
     }
 
     /// Sincronizzazione dello zoom tra i pannelli della vista divisa
-    /// (`view/split_sync_zoom`, come NotePadPQ).
+    /// (`view/split_sync_zoom`, come l'upstream).
     /// Drag&drop dei tab per il tiling (`view/tiling_enabled`).
     pub fn tiling_enabled(&self) -> bool {
         self.file.get_bool("view/tiling_enabled").unwrap_or(true)
@@ -384,7 +384,7 @@ impl AppSettings {
     }
 
     /// Timeout di build in secondi; `0` = nessun timeout, come
-    /// NotePadPQ (`build/timeout_seconds`, spin 0–86400). Il vecchio
+    /// upstream (`build/timeout_seconds`, spin 0–86400). Il vecchio
     /// clamp 10–3600 uccideva le build lunghe con valore importato 0.
     pub fn build_timeout(&self) -> u64 {
         match self.file.get_int("build/timeout_seconds") {
@@ -2271,7 +2271,7 @@ mod tests {
         assert_eq!(
             settings.build_timeout(),
             0,
-            "0 = nessun timeout (NotePadPQ)"
+            "0 = nessun timeout (upstream)"
         );
         settings.set("build/timeout_seconds", SettingValue::Int(999_999));
         assert_eq!(settings.build_timeout(), 86_400);
@@ -2279,7 +2279,7 @@ mod tests {
     }
 
     #[test]
-    fn save_and_preview_defaults_match_notepadpq() {
+    fn save_and_preview_defaults_match_upstream() {
         let dir = temp_dir("save-defaults");
         let path = dir.join("settings.toml");
         let settings = AppSettings::load_from(path, None);

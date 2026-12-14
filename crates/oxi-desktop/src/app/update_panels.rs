@@ -365,7 +365,7 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(true);
         }
         Msg::BottomTab(index) => {
-            // Terminale unificato (NotePadPQ 2.3.1): la shell prende il
+            // Terminale unificato (upstream 2.3.1): la shell prende il
             // posto del log nel pannello Build.
             if index == 1 {
                 state.panels.bottom_tab = 0;

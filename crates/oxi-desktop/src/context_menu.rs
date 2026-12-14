@@ -1,5 +1,5 @@
 //! Menu contestuali dell'editor e delle schede: stesse voci e sottomenu di
-//! NotePadPQ (`editor_widget.contextMenuEvent`, `tab_manager`, plugin).
+//! upstream (`editor_widget.contextMenuEvent`, `tab_manager`, plugin).
 
 use crate::menu::{Action, Entry};
 use crate::{Msg, PopupItem, State};
@@ -184,7 +184,7 @@ fn documentation(line: &str, column: usize) -> Option<(String, Option<String>)> 
     })
 }
 
-/// Voci del menu contestuale dell'editor, nell'ordine di NotePadPQ.
+/// Voci del menu contestuale dell'editor, nell'ordine dell'upstream.
 pub(crate) fn items(info: &Info) -> Vec<Entry> {
     let mut out = Vec::new();
     if let Some((start, end, word, suggestions)) = &info.misspelled {
@@ -356,7 +356,7 @@ pub(crate) fn popup_items(items: &[PopupItem]) -> Vec<Entry> {
         .collect()
 }
 
-/// Voci del menu di una scheda, nell'ordine di NotePadPQ.
+/// Voci del menu di una scheda, nell'ordine dell'upstream.
 pub(crate) fn tab_items(tab: TabId, has_path: bool) -> Vec<Entry> {
     let entry = |label: &str, action: Action, on: bool| {
         let mut entry = item(label, Cmd::Tab(Box::new(action), tab));

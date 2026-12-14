@@ -3,7 +3,7 @@
 - **Stato**: accettato
 - **Data**: 2026-12-14
 - **Decisori**: maintainer
-- **Requisiti toccati**: T-01 (`claude-oxipad.md`), ADR 0015
+- **Requisiti toccati**: T-01, ADR 0015
 
 ## Contesto
 

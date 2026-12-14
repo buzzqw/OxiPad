@@ -1,5 +1,5 @@
 //! Cronologia locale come `ui/local_history_dialog.py` e gli snapshot di
-//! NotePadPQ: una copia datata a ogni salvataggio (se l'autobackup è
+//! upstream: una copia datata a ogni salvataggio (se l'autobackup è
 //! attivo), elenco con anteprima e ripristino. Nomi dei file identici a
 //! upstream, quindi la cartella è condivisibile.
 

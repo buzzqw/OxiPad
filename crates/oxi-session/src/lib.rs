@@ -1,4 +1,4 @@
-//! Read-only reader/validator for the NotePadPQ 2.3.0 `session.json`.
+//! Read-only reader/validator for the upstream 2.3.0 `session.json`.
 //!
 //! D-01 (user formats) is still open: this crate **never writes** a session.
 //! It mirrors `core/session.py::_valid_session` and `_valid_tiling_layout` so

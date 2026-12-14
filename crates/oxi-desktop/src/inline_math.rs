@@ -1,4 +1,4 @@
-//! Anteprima della formula al cursore (E-09, NotePadPQ 2.3.1:
+//! Anteprima della formula al cursore (E-09, upstream 2.3.1:
 //! `_arm_inline_math_preview` / `_show_inline_math_preview`).
 //!
 //! Fermando il cursore dentro una formula (`$…$`, `\(…\)`, `\[…\]`,

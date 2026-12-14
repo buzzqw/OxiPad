@@ -1,5 +1,5 @@
 //! Pannello «Cerca / Sostituisci» a quattro schede, come il dock
-//! `ui/find_replace.py` di NotePadPQ: nel documento (con l'elenco delle
+//! `ui/find_replace.py` dell'upstream: nel documento (con l'elenco delle
 //! occorrenze), nella directory e nei documenti aperti.
 //!
 //! La barra «Trasparente» dell'originale agisce solo sulla finestra

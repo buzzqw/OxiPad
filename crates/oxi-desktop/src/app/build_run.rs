@@ -303,7 +303,7 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
         .and_then(OsStr::to_str)
         .unwrap_or_default()
         .to_ascii_lowercase();
-    // Come NotePadPQ (`build/save_before`): una build manuale compila ciò che
+    // Come l'upstream (`build/save_before`): una build manuale compila ciò che
     // si vede nell'editor, non una versione obsoleta rimasta su disco.
     let dirty = state.active().is_some_and(|tab| {
         state
@@ -557,7 +557,7 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
             {
                 finalize_ramdisk(&mut output, tmpfs_dir, final_dir, stem);
             }
-            // Come NotePadPQ: il post-hook gira solo se la build è
+            // Come l'upstream: il post-hook gira solo se la build è
             // riuscita, così un hook non può mascherare un fallimento.
             if let Some(hook) = post_hook
                 && output.success()
@@ -592,7 +592,7 @@ pub(crate) fn append_output(total: &mut ProcessOutput, other: ProcessOutput) {
 }
 
 /// Copia PDF e SyncTeX dal tmpfs ramdisk alla directory finale
-/// (come NotePadPQ `_finalize_ramdisk_output`); un PDF assente segna
+/// (come l'upstream `_finalize_ramdisk_output`); un PDF assente segna
 /// la build come fallita invece di fingere successo.
 pub(crate) fn finalize_ramdisk(
     output: &mut ProcessOutput,

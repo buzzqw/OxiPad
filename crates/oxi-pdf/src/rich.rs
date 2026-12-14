@@ -1,6 +1,6 @@
 //! Impaginazione PDF di un documento strutturato (Markdown).
 //!
-//! Serve a «Esporta come PDF» della barra Markdown: NotePadPQ converte il
+//! Serve a «Esporta come PDF» della barra Markdown: upstream converte il
 //! Markdown in HTML e lo stampa con QPrinter, qui i blocchi (titoli,
 //! paragrafi, elenchi, tabelle, codice) vengono disposti direttamente con
 //! krilla. Niente raster: il testo resta selezionabile e vettoriale.

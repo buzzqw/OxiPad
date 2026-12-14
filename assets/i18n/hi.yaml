@@ -1,9 +1,9 @@
-# OxiPad हिन्दी (hi) — chiavi piatte stile NotePadPQ.
+# OxiPad हिन्दी (hi) — chiavi piatte stile OxiPad.
 # अंग्रेज़ी आधार; मेनू लेबल और टूलटिप्स हिन्दी में अनूदित।
 language: hi
 name: हिन्दी
 strings:
-  action.about: About NotePadPQ...
+  action.about: About OxiPad...
   action.about_qt: About Qt...
   action.ai_ask_file_btn: 📄 Ask about file
   action.ai_ask_sel_btn: ✏ Ask about selection
@@ -1015,7 +1015,7 @@ strings:
   meta.version: '1.0'
   msg.about_license: EUPL 1.2 License
   msg.about_source: Source code on GitHub
-  msg.about_text: 'NotePadPQ {version}
+  msg.about_text: 'OxiPad {version}
 
     Advanced text editor for Linux, FreeBSD and Windows.
 
@@ -1120,7 +1120,7 @@ strings:
   msg.no_terminal_supported: 'No supported terminal found.
 
     Configure one in Preferences → Build.'
-  msg.no_updates: NotePadPQ is up to date.
+  msg.no_updates: OxiPad is up to date.
   msg.occurrences_n: ✓ {count} occurrences
   msg.ollama_unreachable: ⚠ ollama unreachable
   msg.pandoc_not_found: Pandoc not found. Install it to enable document conversion.
@@ -2903,7 +2903,7 @@ strings:
   tooltip.minimap_nav: Minimap — click to navigate
   tooltip.open_terminal: 'Opens the system terminal in the current file''s folder.
 
-    If no file is open, uses the NotePadPQ folder.'
+    If no file is open, uses the OxiPad folder.'
   tooltip.pdf_continuous: Continuous scroll / Single page — in single-page mode the mouse wheel changes pages
   tooltip.pdf_find: Find in document (Ctrl+F)
   tooltip.pdf_magnify: 'Magnifying glass: click to activate, hover over the PDF to zoom on details. Click again or press any key to deactivate.'
@@ -2934,7 +2934,7 @@ strings:
     Lower values increase protection but produce more files.'
   tooltip.pref_autoreload: 'If an open file is modified by another program, reloads it automatically without asking.
 
-    Warning: unsaved changes in NotePadPQ will be lost.'
+    Warning: unsaved changes in OxiPad will be lost.'
   tooltip.pref_autosave_focus_loss: 'Automatically saves every modified file (already on disk) when the application loses focus.
 
     Changes are never lost without needing to press Ctrl+S.'

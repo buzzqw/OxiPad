@@ -404,7 +404,7 @@ pub fn parse_profile_diagnostics(
 }
 
 /// Unisce diagnostiche di build e LSP senza duplicati (stesso file, riga e
-/// messaggio). Le voci di build restano per prime, come in NotePadPQ.
+/// messaggio). Le voci di build restano per prime, come nell'upstream.
 #[must_use]
 pub fn merge_diagnostics(build: &[Diagnostic], lsp: &[Diagnostic]) -> Vec<Diagnostic> {
     let mut seen: HashSet<DiagnosticKey> = HashSet::new();

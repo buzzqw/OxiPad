@@ -60,7 +60,6 @@ fixtures/   test data and generated tables
 docs/       current documentation (English)
 samples/    sample documents and the example plugin (samples/hello-plugin/)
 tools/      development and verification scripts
-legacy/     frozen historical native code
 ```
 
 ## License

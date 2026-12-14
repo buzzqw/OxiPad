@@ -30,7 +30,7 @@ pub struct GitSnapshot {
 /// `git diff --unified=0` → righe aggiunte/modificate/cancellate (0-based).
 ///
 /// Le cancellazioni sono associate alla riga del nuovo file in cui il blocco
-/// manca, come fa NotePadPQ con `pending_del`.
+/// manca, come fall'upstream con `pending_del`.
 pub fn parse_diff(diff: &str) -> GitMarks {
     let mut marks = GitMarks::default();
     let mut current_new = 0_u64;
@@ -521,7 +521,7 @@ pub fn create_branch(root: &Path, name: &str) -> Result<(), String> {
 }
 
 /// Voce del log (`git log`), come la tabella Hash/Data/Autore/Messaggio
-/// di NotePadPQ.
+/// dell'upstream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogEntry {
     pub hash: String,
@@ -607,7 +607,7 @@ pub fn discard_file(root: &Path, path: &str) -> Result<String, String> {
 
 /// Commit dei soli file scelti: i non tracciati scelti vanno prima
 /// aggiunti, poi `git commit -m msg -- file…` (pathspec: gli altri file in
-/// stage restano fuori, come in NotePadPQ).
+/// stage restano fuori, come nell'upstream).
 pub fn commit_files(root: &Path, message: &str, files: &[String]) -> Result<String, String> {
     let message = message.trim();
     if message.is_empty() {
@@ -657,7 +657,7 @@ pub fn origin_url(root: &Path) -> Option<String> {
         .filter(|url| !url.is_empty())
 }
 
-/// Pagina web del file sul remoto GitHub/GitLab (come NotePadPQ: SSH
+/// Pagina web del file sul remoto GitHub/GitLab (come l'upstream: SSH
 /// `git@host:path` diventa `https://host/path`, poi `/blob/<branch>/<file>`).
 pub fn web_url(remote: &str, branch: &str, file: &str) -> Option<String> {
     let remote = remote.trim();

@@ -977,7 +977,7 @@ fn numeri_incrementali_su_tutti_i_cursori_e_undo() {
     assert!(e.undo());
     assert_eq!(e.text(), "a\nb\nc\n");
     assert_eq!(e.selection_count(), 3);
-    // Con un solo cursore non fa nulla (come NotePadPQ).
+    // Con un solo cursore non fa nulla (come l'upstream).
     assert!(e.clear_extra_selections());
     assert!(!e.insert_incremental_numbers());
 }
@@ -1663,7 +1663,7 @@ fn indent_guides_follow_the_indentation() {
     assert!(e.indent_guides(5).is_empty());
 }
 
-/// La dimensione è in punti, come in NotePadPQ: 11 pt sono 14,7 px a 96 dpi
+/// La dimensione è in punti, come nell'upstream: 11 pt sono 14,7 px a 96 dpi
 /// e l'interlinea è di circa 19 px.
 #[test]
 fn point_size_drives_pixel_metrics() {

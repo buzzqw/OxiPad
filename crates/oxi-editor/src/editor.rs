@@ -542,7 +542,7 @@ pub enum Message {
 /// Metriche di resa a griglia monospace, in pixel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Metrics {
-    /// Famiglia di font richiesta (`editor/font_family` in NotePadPQ);
+    /// Famiglia di font richiesta (`editor/font_family` nell'upstream);
     /// `None` = monospace di sistema.
     pub font_family: Option<String>,
     pub font_size: f32,
@@ -650,7 +650,7 @@ pub struct Editor {
     /// con indice colore 1–5, tenuti allineati alle modifiche.
     marks: Vec<(u64, u64, u8)>,
     /// Fine riga per i testi senza ancora nessun newline (default
-    /// `file/default_line_ending` di NotePadPQ).
+    /// `file/default_line_ending` dell'upstream).
     default_eol: Option<&'static str>,
     typewriter_mode: bool,
     /// Diagnostiche inline (squiggle) impostate dal desktop.

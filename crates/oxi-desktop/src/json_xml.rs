@@ -1,4 +1,4 @@
-//! Pannello «Struttura JSON/XML» come `ui/json_xml_panel.py` di NotePadPQ:
+//! Pannello «Struttura JSON/XML» come `ui/json_xml_panel.py` dell'upstream:
 //! albero chiave/valore con filtro, formattazione, modifica dei valori e
 //! sincronia con il cursore.
 

@@ -1,9 +1,9 @@
-# OxiPad Polski (pl) — chiavi piatte stile NotePadPQ.
+# OxiPad Polski (pl) — chiavi piatte stile OxiPad.
 # oxipad.tooltip.* e oxipad.label.* ricadono sull'inglese (da completare).
 language: pl
 name: Polski
 strings:
-  action.about: O NotePadPQ...
+  action.about: O OxiPad...
   action.about_qt: O Qt...
   action.ai_ask_file_btn: 📄 Zapytaj o plik
   action.ai_ask_sel_btn: ✏ Zapytaj o zaznaczenie
@@ -914,7 +914,7 @@ strings:
   meta.version: '1.0'
   msg.about_license: Licencja EUPL 1.2
   msg.about_source: Kod źródłowy na GitHub
-  msg.about_text: 'NotePadPQ {version}
+  msg.about_text: 'OxiPad {version}
 
     Zaawansowany edytor tekstu dla systemów Linux, FreeBSD i Windows.
 
@@ -1019,7 +1019,7 @@ strings:
   msg.no_terminal_supported: 'Nie znaleziono obsługiwanego terminala.
 
     Skonfiguruj go w Preferencje → Build.'
-  msg.no_updates: NotePadPQ jest aktualny.
+  msg.no_updates: OxiPad jest aktualny.
   msg.occurrences_n: ✓ {count} wystąpień
   msg.ollama_unreachable: ⚠ ollama niedostępna
   msg.pandoc_not_found: Nie znaleziono Pandoc. Zainstaluj, aby włączyć konwersję dokumentów.
@@ -2716,7 +2716,7 @@ strings:
   tooltip.minimap_nav: Minimapa — kliknij, aby nawigować
   tooltip.open_terminal: 'Otwiera terminal systemowy w folderze bieżącego pliku.
 
-    Jeśli żaden plik nie jest otwarty, używa folderu NotePadPQ.'
+    Jeśli żaden plik nie jest otwarty, używa folderu OxiPad.'
   tooltip.pdf_continuous: Ciągłe przewijanie / Pojedyncza strona — w trybie pojedynczej strony kółko myszy zmienia strony
   tooltip.pdf_find: Szukaj w dokumencie (Ctrl+F)
   tooltip.pdf_magnify: 'Lupa: kliknij, aby aktywować, najedź na PDF, aby powiększyć.'
@@ -2738,7 +2738,7 @@ strings:
     Niższe wartości zwiększają ochronę, ale tworzą więcej plików.'
   tooltip.pref_autoreload: 'Jeśli otwarty plik zostanie zmodyfikowany przez inny program, ładuje go ponownie automatycznie.
 
-    Uwaga: niezapisane zmiany w NotePadPQ zostaną utracone.'
+    Uwaga: niezapisane zmiany w OxiPad zostaną utracone.'
   tooltip.pref_autosave_focus_loss: 'Automatycznie zapisuje każdy zmodyfikowany plik (już na dysku) gdy aplikacja traci fokus.
 
     Zmiany nigdy nie są tracone bez konieczności naciskania Ctrl+S.'

@@ -3,7 +3,7 @@
 - **Stato**: accettato
 - **Data**: 2026-12-14
 - **Decisori**: maintainer
-- **Requisiti toccati**: A-03, X-2 (`claude-oxipad.md`)
+- **Requisiti toccati**: A-03, X-2
 
 ## Contesto
 

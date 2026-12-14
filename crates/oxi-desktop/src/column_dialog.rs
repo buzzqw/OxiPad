@@ -1,4 +1,4 @@
-//! «Column editor» di NotePadPQ (`ui/column_editor.py`): numeri in sequenza o
+//! «Column editor» dell'upstream (`ui/column_editor.py`): numeri in sequenza o
 //! testo fisso inseriti su tutte le righe della selezione, alla colonna di
 //! inizio.
 

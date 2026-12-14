@@ -140,7 +140,7 @@ use profiles_panel::{ProfileDraft, ProfileField};
 use toolbars::{lang_toolbar_view, toolbar_view};
 
 const TITLE: &str = "OxiPad";
-// Misure della menubar in stile Qt Fusion (NotePadPQ 2.3.2 a 96 dpi:
+// Misure della menubar in stile Qt Fusion (upstream 2.3.2 a 96 dpi:
 // barra ~22 px, righe da 22 px, testo 9 pt = 12 px).
 const MENU_TOP: f32 = 22.0;
 
@@ -212,7 +212,7 @@ struct Chrome {
     text_dim: Color,
 }
 
-/// Palette dell'editor per il tema attivo (17 temi NotePadPQ più
+/// Palette dell'editor per il tema attivo (17 temi upstream più
 /// eventuali importati); senza tema noto ricade su Dark/Light.
 fn theme_palette(settings: &AppSettings) -> Palette {
     // Con «segui sistema», un tema salvato di luminosità opposta viene
@@ -693,7 +693,7 @@ enum UpdateEvent {
 
 /// Formato scelto per «File › Esporta come…».
 ///
-/// «Esporta come…» offre i formati di NotePadPQ; il PDF è quello del
+/// «Esporta come…» offre i formati dell'upstream; il PDF è quello del
 /// pulsante della barra (stesso impaginato di «Genera PDF»).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExportFormat {
@@ -1255,7 +1255,7 @@ struct Prompt {
 }
 
 /// Dialogo «Cifra/Decifra testo selezionato» (plugin Encrypt di
-/// NotePadPQ): algoritmo, password, formati legacy e shift Cesare.
+/// upstream): algoritmo, password, formati legacy e shift Cesare.
 /// Voce dell'indice del manuale (titolo o grassetto).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct HelpEntry {
@@ -1286,7 +1286,7 @@ struct PopupMenu {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PromptKind {
-    /// «Rimuovi ogni N-esima riga…» (N 2–100 come NotePadPQ).
+    /// «Rimuovi ogni N-esima riga…» (N 2–100 come l'upstream).
     RemoveEveryNth,
     /// «Esegui macro N volte…».
     PlayMacroN,
@@ -1338,7 +1338,7 @@ enum PromptKind {
 }
 
 impl PromptKind {
-    /// Campi che in NotePadPQ sono una casella numerica intera (`getInt`).
+    /// Campi che nell'upstream sono una casella numerica intera (`getInt`).
     fn integer(self) -> bool {
         matches!(
             self,
@@ -1666,7 +1666,7 @@ struct State {
     find_query: String,
     find_matches: Vec<(u64, u64)>,
     find_index: usize,
-    /// Opzioni Trova (default NotePadPQ: wrap attivo, resto spento).
+    /// Opzioni Trova (default upstream: wrap attivo, resto spento).
     find_regex: bool,
     find_case_sensitive: bool,
     find_whole_word: bool,
@@ -1930,7 +1930,7 @@ struct State {
     completion_word_index: HashMap<TabId, completion::WordIndex>,
     terminal_input: String,
     /// Cartella fissata da «Apri terminale qui»: i comandi girano lì
-    /// anche cambiando tab (come il widget terminale di NotePadPQ).
+    /// anche cambiando tab (come il widget terminale dell'upstream).
     terminal_dir: Option<PathBuf>,
     context_menu: Option<EditorContextMenu>,
     /// Comando LaTeX sotto il puntatore e la sua documentazione.
@@ -2146,7 +2146,7 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
             dir.join(path)
         })
     };
-    // Ramdisk (come NotePadPQ): i comandi scrivono su tmpfs via
+    // Ramdisk (come l'upstream): i comandi scrivono su tmpfs via
     // ${OUTDIR}; il PDF viene ricopiato nella directory finale a build
     // riuscita. Senza XDG_RUNTIME_DIR si compila nella directory normale.
     let mut ramdisk_copy: Option<(PathBuf, PathBuf, String)> = None;
@@ -2182,7 +2182,7 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
     let bib_backend = if latex {
         let backend = profile.bib_backend.to_lowercase();
         let backend = if backend == "auto" || backend.is_empty() {
-            // Come NotePadPQ: il segnale bibliografico si cerca nel
+            // Come l'upstream: il segnale bibliografico si cerca nel
             // buffer corrente, nel root e nei file inclusi (un
             // `\usepackage{biblatex}` in un capitolo incluso conta).
             let mut texts = vec![text.clone()];
@@ -2216,7 +2216,7 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
     } else {
         None
     };
-    // Pipeline (come NotePadPQ): sostituisce il comando singolo e viene
+    // Pipeline (come l'upstream): sostituisce il comando singolo e viene
     // eseguita passo per passo nel runner; `stop_on_error` interrompe.
     let pipeline: Vec<(LaunchCommand, bool)> = profile
         .pipeline
@@ -4639,7 +4639,7 @@ fn follow_file_tick(state: &mut State) {
         }
         Some(_) => {}
     }
-    // Come NotePadPQ: non sovrascrivere un buffer con modifiche non salvate.
+    // Come l'upstream: non sovrascrivere un buffer con modifiche non salvate.
     // Il file verrà ricaricato al prossimo cambiamento dopo il salvataggio.
     let modified = state
         .model
@@ -4817,7 +4817,7 @@ fn apply_update(path: &Path) -> Result<String, String> {
 
 /// PDF del Markdown impaginato (titoli, elenchi, tabelle, codice) con
 /// gli stessi formato e margini di «Imposta pagina». È il percorso di
-/// «Esporta come PDF» della barra Markdown, dove NotePadPQ stampa
+/// «Esporta come PDF» della barra Markdown, dove upstream stampa
 /// l'HTML reso e non il sorgente.
 fn markdown_pdf_for(settings: &AppSettings, text: &str, base: Option<&Path>) -> Vec<u8> {
     let blocks = oxi_build::markdown_doc::parse(text);
@@ -5041,7 +5041,7 @@ fn save_named_session(state: &mut State, name: &str) {
 }
 
 fn load_named_session(state: &mut State, path: &Path) {
-    // NotePadPQ chiude i tab correnti con Save/Discard/Cancel prima di
+    // upstream chiude i tab correnti con Save/Discard/Cancel prima di
     // applicare la sessione. Qui non esiste ancora il ramo «Save» del
     // dialogo: rifiutare è l'unica scelta che non perde modifiche.
     if state.has_modified_documents() {
@@ -5417,9 +5417,9 @@ fn begin_bib_wizard(state: &mut State, kind: &'static str, required: &'static [&
     state.set_editor_keyboard(false);
 }
 
-/// Apre un file `.bib` in un nuovo tab (come NotePadPQ).
+/// Apre un file `.bib` in un nuovo tab (come l'upstream).
 fn import_bibtex(state: &mut State, path: &Path) {
-    // Come NotePadPQ (`_import_bibtex_file`): il file .bib si apre in
+    // Come l'upstream (`_import_bibtex_file`): il file .bib si apre in
     // un nuovo tab; non viene inserito nel documento attivo.
     if let Err(error) = fs::read(path) {
         state.status = format!("Importa BibTeX: {error}");
@@ -5840,7 +5840,7 @@ fn goto_bookmark(state: &mut State, forward: bool) {
 }
 
 /// Riallinea il testo incollato all'indentazione della riga corrente
-/// (`_paste_with_indent` di NotePadPQ). Se il cursore è a metà riga, lascia
+/// (`_paste_with_indent` dell'upstream). Se il cursore è a metà riga, lascia
 /// il testo com'è: il re-indent produrrebbe righe sbagliate.
 fn reindent_paste(source: &str, caret: usize, pasted: &str) -> String {
     let caret = caret.min(source.len());
@@ -6292,7 +6292,7 @@ fn default_formatter_command(language: &str) -> &'static str {
 }
 
 /// Indice del manuale: titoli di sezione e, per una ricerca non vuota,
-/// anche il testo in grassetto, come F1 di NotePadPQ.
+/// anche il testo in grassetto, come F1 dell'upstream.
 fn help_index(query: &str) -> Vec<HelpEntry> {
     let needle = query.trim().to_lowercase();
     let mut entries = Vec::new();

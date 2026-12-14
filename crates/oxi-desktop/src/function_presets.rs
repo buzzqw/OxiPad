@@ -1,11 +1,11 @@
 //! Preset Function List per-linguaggio: pattern regex per riga che
 //! estraggono simboli (funzioni, classi, titoli) per l'outline.
 //!
-//! Schema JSON compatibile con NotePadPQ (`config/function_list/*.json`
+//! Schema JSON compatibile con l'upstream (`config/function_list/*.json`
 //! nel repo upstream): i file dell'utente in
 //! `$OXIPAD_HOME/config/function_list/` (o `~/.config/oxipad/...`) sono
 //! caricati e vincono su quelli inclusi a parità di `language`.
-//! I preset inclusi in `assets/function_list/` sono quelli di NotePadPQ.
+//! I preset inclusi in `assets/function_list/` sono quelli dell'upstream.
 
 use std::path::Path;
 

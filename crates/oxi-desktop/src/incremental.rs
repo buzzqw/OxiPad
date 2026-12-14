@@ -1,4 +1,4 @@
-//! «Ricerca incrementale» (`ui/incremental_search.py` di NotePadPQ): barra
+//! «Ricerca incrementale» (`ui/incremental_search.py` dell'upstream): barra
 //! sopra la barra di stato, ricerca mentre si scrive.
 
 use super::*;

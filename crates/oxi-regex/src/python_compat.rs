@@ -1,6 +1,6 @@
 //! Python `re` compatibility layer.
 //!
-//! NotePadPQ lets users type Python regular expressions.  The Rust `regex`
+//! upstream lets users type Python regular expressions.  The Rust `regex`
 //! crate is linear-time and safe but does not support every Python construct;
 //! `fancy-regex` covers lookaround and backreferences at the cost of
 //! backtracking (which is why the ReDoS guard in this crate stays in front).

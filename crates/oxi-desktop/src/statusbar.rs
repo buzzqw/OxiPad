@@ -1,4 +1,4 @@
-//! Barra di stato: i campi di NotePadPQ (`ui/statusbar.py`), nello stesso
+//! Barra di stato: i campi dell'upstream (`ui/statusbar.py`), nello stesso
 //! ordine.
 
 /// Ciò che la barra deve mostrare del documento attivo.
@@ -38,7 +38,7 @@ pub(crate) fn percent(words: usize, goal: usize) -> usize {
 /// Posizione, nell'elenco di [`fields`], dell'obiettivo di scrittura.
 pub(crate) const GOAL_FIELD: usize = 7;
 
-/// Campi a destra, nell'ordine di NotePadPQ; quelli vuoti restano (i loro
+/// Campi a destra, nell'ordine dell'upstream; quelli vuoti restano (i loro
 /// separatori si vedono).
 pub(crate) fn fields(info: &Info) -> Vec<String> {
     // Scheda PDF: niente cursore, codifica o modalità di inserimento.

@@ -1,4 +1,4 @@
-//! REST Client (P-12), come `plugins/rest_client_plugin.py` di NotePadPQ:
+//! REST Client (P-12), come `plugins/rest_client_plugin.py` dell'upstream:
 //! scheda «REST» del pannello in basso (Plugin › REST Client) con la
 //! raccolta a cartelle e la cronologia a sinistra; barra «+ Nuova»,
 //! «Wizard», «Importa cURL», «Salva»/«Carica» (.http), «Ambienti»

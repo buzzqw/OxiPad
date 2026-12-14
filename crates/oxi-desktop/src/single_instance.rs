@@ -1,4 +1,4 @@
-//! Istanza singola, come `core/single_instance.py` di NotePadPQ: un secondo
+//! Istanza singola, come `core/single_instance.py` dell'upstream: un secondo
 //! avvio consegna i file alla finestra aperta attraverso un socket locale e
 //! termina. Solo sui sistemi Unix; altrove ogni avvio resta indipendente.
 

@@ -43,7 +43,7 @@ python main.py                    # opens with previous session or empty tab
 python main.py file1.py file2.md  # opens the specified files
 ```
 
-If NotePadPQ is already open, files are sent to the existing session without opening a second one; see [section 16](#16-single-instance).
+If OxiPad is already open, files are sent to the existing session without opening a second one; see [section 16](#16-single-instance).
 
 The interface consists of:
 
@@ -87,7 +87,7 @@ Hold `Ctrl` and press `Tab` to open the tab popup in most-recently-used (MRU) or
 Drag one or more files directly onto the window or editor to open them.
 
 ### External Change Detection
-NotePadPQ monitors open files and responds in two distinct ways:
+OxiPad monitors open files and responds in two distinct ways:
 
 **File modified by another program**: a dialog appears with three options:
 - **Reload**: discard local changes and reload from disk
@@ -559,7 +559,7 @@ The PDF viewer provides text search, selection and copy, keyboard navigation bet
 
 ### Hover Preview (mouse-over)
 
-Holding the cursor still for half a second over certain elements, NotePadPQ shows a floating popup:
+Holding the cursor still for half a second over certain elements, OxiPad shows a floating popup:
 
 - **Images**: hover over `\includegraphics{...}`, `![...](...)`, or `<img src="...">` to see an image preview. Supports PNG, JPG, and also the first page of vector PDF files.
 - **Math equations**: in LaTeX and Markdown files, hover over a formula (`$E=mc^2$`, `$$...$$`, `\[...\]`, `\begin{equation}...\end{equation}`) to see it rendered at high resolution on a dark background.
@@ -581,7 +581,7 @@ Holding the cursor still for half a second over certain elements, NotePadPQ show
 - **Word wrap** (`Alt+Z`): wraps text on screen without modifying the file
 - **Spell Check (`F4`)**: activates red squiggle underlines for misspelled words. The dictionary language is independent of the interface language and is selected from **Document → Dictionary Language** (Italian, English, German, French, Spanish). Right-clicking a highlighted word shows up to 8 correction suggestions, "Add to dictionary", and "Ignore all". Ignores all-caps acronyms and words shorter than 3 characters.
 - **Dictionary Language**: Document submenu that selects the spell checker language independently of the interface language. The choice is saved between sessions.
-- **Spell engine**: if Hunspell with the language dictionary is installed, NotePadPQ uses it automatically and recognises inflected forms too; otherwise it falls back to `spylls` (the `spell` extra) or `pyspellchecker`. `.aff`/`.dic` files can be placed in the `hunspell` folder of the data directory or pointed to with `NOTEPADPQ_HUNSPELL_DIR`. In LaTeX documents, commands, environments, options, paths and math blocks are ignored.
+- **Spell engine**: if Hunspell with the language dictionary is installed, OxiPad uses it automatically and recognises inflected forms too; otherwise it falls back to its built-in word list. `.aff`/`.dic` files can be placed in the `hunspell` folder of the data directory. In LaTeX documents, commands, environments, options, paths and math blocks are ignored.
 - **Smart typography**: automatically converts "raw" characters to their proper typographic equivalents: `"..."` → `"..."`, `'...'` → `'...'`, `--` → `—`, `...` → `…`. Does not activate inside code blocks. Toggle from **Document → Smart typography** or from **Preferences → Editor → Writing**.
 - **Paragraph focus**: dims all text outside the current paragraph (delimited by blank lines) to aid concentration. The dim color adapts to light/dark themes automatically. Toggle from **Document → Paragraph focus**. Updates in real time while typing and when switching tabs.
 - **Toggle task (`Ctrl+Shift+L`)**: on a Markdown task list line (`- [ ] text` or `- [x] text`), toggles between completed and not completed. Works with `-`, `*`, `+` markers.
@@ -589,7 +589,7 @@ Holding the cursor still for half a second over certain elements, NotePadPQ show
 
 ### File Type (Syntax Highlighting)
 
-**Document → Set File Type**: manually select the highlighting language. NotePadPQ automatically detects the type from the file extension and shebang (`#!/usr/bin/env python3`).
+**Document → Set File Type**: manually select the highlighting language. OxiPad automatically detects the type from the file extension and shebang (`#!/usr/bin/env python3`).
 
 The **Automatic** entry (at the top of the menu) re-runs automatic detection based on file extension, special filename (Makefile, Dockerfile, .gitignore...) and content (shebang, `<?xml`, `\\documentclass`, etc.).
 
@@ -673,7 +673,7 @@ The following variables are available in commands, accepted in both `${VAR}` and
 
 **Project-level Config**: place a `.notepadpq-build.json` file in your project root with shared profiles and tasks. Automatically loaded when opening files in that directory tree.
 
-**Multi-file LaTeX context**: NotePadPQ resolves `% !TEX root`, `.latexmkrc`, `main.tex`, and included files. The resolved root is used consistently for build, PDF, logs, and SyncTeX. Profiles can define `output_directory` and `bib_backend` (`auto`, `bibtex`, `biber`, `none`).
+**Multi-file LaTeX context**: OxiPad resolves `% !TEX root`, `.latexmkrc`, `main.tex`, and included files. The resolved root is used consistently for build, PDF, logs, and SyncTeX. Profiles can define `output_directory` and `bib_backend` (`auto`, `bibtex`, `biber`, `none`).
 
 **RAM disk compilation**: in the profile dialog, the **Compile on RAM disk (tmpfs)** checkbox redirects the build under `$XDG_RUNTIME_DIR` (typically `/run/user/<uid>` on Linux with systemd/logind), reducing disk I/O during compilation. On success, `.pdf` and `.synctex.gz` are automatically copied back to the configured `output_directory` (or next to the `.tex` file if empty), so the preview, SyncTeX, and external tools keep finding them in the usual place. If `XDG_RUNTIME_DIR` isn't available (Windows, sessions without systemd/logind) the build proceeds normally in the regular directory, with a notice in the output panel.
 
@@ -687,7 +687,7 @@ The following variables are available in commands, accepted in both `${VAR}` and
 
 **Auxiliary-file cleanup**: auxiliary LaTeX files can be removed before and/or after compilation. The **Keep SyncTeX** option preserves `.synctex.gz`, so editor cursor ↔ PDF synchronization remains available.
 
-**Automatic recovery from corrupt auxiliary files**: when compilation fails with an error attributable to a `.aux`, `.toc`, `.lot`, `.lof`, or `.out` file (for example `Missing \begin{document}` or `Extra }`), NotePadPQ deletes only those files and retries compilation once, leaving `.bbl`, `.bcf`, and index files untouched. The feature is enabled by default and can be turned off from the **Build** menu. The automatic retry is limited to one per build, so a genuine source error cannot cause a loop.
+**Automatic recovery from corrupt auxiliary files**: when compilation fails with an error attributable to a `.aux`, `.toc`, `.lot`, `.lof`, or `.out` file (for example `Missing \begin{document}` or `Extra }`), OxiPad deletes only those files and retries compilation once, leaving `.bbl`, `.bcf`, and index files untouched. The feature is enabled by default and can be turned off from the **Build** menu. The automatic retry is limited to one per build, so a genuine source error cannot cause a loop.
 
 **Error navigation**: after a build with errors, use `Alt+↑` and `Alt+↓`, or the ▲/▼ buttons in the panel, to move to the previous or next error.
 
@@ -772,7 +772,7 @@ Advanced operations on document lines. Applied to the selection (if present) or 
 
 ## 10. Plugins
 
-Plugins are loaded automatically from the `plugins/` folder. To install them, copy them into `plugins/` or place them in `plugins_to_copy/` and re-run `setup.sh`.
+Plugins are loaded automatically from the `plugins/` folder. To install them, copy them into `plugins/` or place them in `plugins_to_copy/` and re-run `install.sh`.
 
 All plugins show Lucide icons in the Plugins menu (same style as the main toolbar). If the icons have not been downloaded yet, use **Help → Download icons** or the banner that appears at startup.
 
@@ -829,7 +829,7 @@ The Git panel (`Plugins → Git Panel`) updates automatically on tab change and 
 **Credential configuration** (`Plugins → Git: Configure user & token` or Config tab):
 
 - Local (for current repo) and global Git name and email
-- GitHub token: saved in keyring or `~/.config/notepadpq/git_tokens.json`
+- GitHub token: saved in keyring or `~/.config/oxipad/git_tokens.json`
 - GitLab token: with self-hosted URL support
 
 With tokens configured, you can create Pull Requests (GitHub) and Merge Requests (GitLab) directly from the panel. Requires `PyGithub` and/or `python-gitlab` (installed by the setup script).
@@ -973,7 +973,7 @@ Preferences → Editor lets you disable tiling, restrict it to File Browser file
 
 ## 14. Sessions and Restore
 
-NotePadPQ automatically saves the session on close:
+OxiPad automatically saves the session on close:
 
 - Open files (path, cursor position, encoding)
 - Dock widget layout (position and size of panels)
@@ -1047,12 +1047,12 @@ Open with `Ctrl+Alt+P` or **Tools → Preferences**. Changes can be applied imme
 
 ## 16. Single Instance
 
-NotePadPQ manages single instance via a local socket. If it is already open and you try to launch a second instance (e.g. with "Open with..." from the file manager), the file is sent to the already-open window and the second instance terminates immediately.
+OxiPad manages single instance via a local socket. If it is already open and you try to launch a second instance (e.g. with "Open with..." from the file manager), the file is sent to the already-open window and the second instance terminates immediately.
 
 The existing window is automatically brought to the foreground even if it was minimized.
 
 ```bash
-# If NotePadPQ is already open, this opens the file in the existing session
+# If OxiPad is already open, this opens the file in the existing session
 python main.py new_file.py
 ```
 
@@ -1065,7 +1065,7 @@ Works automatically on Linux, Windows, and macOS without any configuration.
 This section is a summary. See the dedicated [complete LaTeX manual](MANUAL_LATEX_EN.md)
 for the full build, preview, multi-file, SyncTeX and troubleshooting reference.
 
-NotePadPQ has comprehensive LaTeX support, but **advanced** features require optional libraries. The `setup.sh` script interactively asks whether to install them: choose component **[1] Advanced LaTeX** when prompted. If you already have TeX Live installed, `synctex` is already available.
+OxiPad has comprehensive LaTeX support, but **advanced** features require optional libraries. The `install.sh` script interactively asks whether to install them: choose component **[1] Advanced LaTeX** when prompted. If you already have TeX Live installed, `synctex` is already available.
 
 ### Features Always Available (no extra dependencies)
 - **Full LaTeX syntax highlighting**
@@ -1095,9 +1095,9 @@ NotePadPQ has comprehensive LaTeX support, but **advanced** features require opt
 | Symbolic computation | `sympy` | `pip install sympy` |
 | SyncTeX (editor cursor ↔ PDF position) | `synctex` | included in TeX Live |
 
-**Install via setup.sh** (recommended):
+**Install via install.sh** (recommended):
 ```bash
-bash setup.sh   # select [1] Advanced LaTeX when prompted
+bash install.sh   # select [1] Advanced LaTeX when prompted
 ```
 
 **Manual install:**
@@ -1110,7 +1110,7 @@ On **Arch Linux**:
 sudo pacman -S python-pymupdf python-matplotlib python-sympy texlive-bin
 ```
 
-> On Debian/Ubuntu, if `pip` is blocked by the system package manager, `setup.sh` automatically offers to install packages in a dedicated virtualenv (`<project>/.venv`).
+> On Debian/Ubuntu, if `pip` is blocked by the system package manager, `install.sh` automatically offers to install packages in a dedicated virtualenv (`<project>/.venv`).
 
 Optional features activate automatically if the libraries are present; no additional configuration is needed.
 
@@ -1161,7 +1161,7 @@ sudo pacman -S biber perl-yaml-tiny perl-file-homedir texlab
 ```
 
 `perl-yaml-tiny` and `perl-file-homedir` are required for the `latexindent`
-script to start. `texlab` is optional: NotePadPQ keeps local semantic
+script to start. `texlab` is optional: OxiPad keeps local semantic
 navigation and completion fallbacks when no LSP server is installed.
 
 ### Indexes, glossaries and recipes
@@ -1519,7 +1519,7 @@ The Spreadsheet plugin opens CSV, TSV, XLSX, XLSM, XLS, and ODS files in a dedic
 
 ### Opening Files
 
-Files with extensions `.tsv`, `.xlsx`, `.xlsm`, `.xls`, `.ods` are automatically opened as a spreadsheet when you open them with **File → Open**, drag them into the editor, or they are reopened from the previous session. For `.csv` files, NotePadPQ first asks whether to open them as **plain text** or use the **Spreadsheet plugin**. The same choice is shown for CSV files dragged into the editor; opening a file through **Plugins → Spreadsheet → Open spreadsheet...** uses the plugin directly.
+Files with extensions `.tsv`, `.xlsx`, `.xlsm`, `.xls`, `.ods` are automatically opened as a spreadsheet when you open them with **File → Open**, drag them into the editor, or they are reopened from the previous session. For `.csv` files, OxiPad first asks whether to open them as **plain text** or use the **Spreadsheet plugin**. The same choice is shown for CSV files dragged into the editor; opening a file through **Plugins → Spreadsheet → Open spreadsheet...** uses the plugin directly.
 
 You can also use **Plugins → Spreadsheet → Open spreadsheet...** to choose the file manually.
 
@@ -1755,7 +1755,7 @@ pip install PyQt6-WebEngine         # required for the widget
 
 #### What happens if LibreOffice is not installed?
 
-If you open a `.doc` file without LibreOffice installed, NotePadPQ shows an error dialog:
+If you open a `.doc` file without LibreOffice installed, OxiPad shows an error dialog:
 
 > *"LibreOffice not found — install libreoffice to open .doc files"*
 
@@ -1765,7 +1765,7 @@ The file is **not** opened as raw text: the `.doc` format is binary and unreadab
 
 #### What happens if pandoc is not installed?
 
-For `.odt` and `.rtf` files, if neither `pypandoc` nor the `pandoc` command are available, NotePadPQ shows:
+For `.odt` and `.rtf` files, if the `pandoc` command is not available, OxiPad shows:
 
 > *"pandoc not found — install pandoc to open ODT/RTF files"*
 
@@ -1845,4 +1845,4 @@ Press `:` in `NORMAL` mode to open the Vim command prompt, which shows examples 
 
 ---
 
-*Manual updated: NotePadPQ 2.0.0*
+*Manual updated: OxiPad 1.0*

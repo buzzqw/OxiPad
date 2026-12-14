@@ -38,7 +38,7 @@ pub enum LineOp {
     SortRandom,
     /// `remove_duplicate_*`: prima occorrenza, confronto senza spazi ai lati.
     Dedup,
-    /// «(in ordine)»: in NotePadPQ fa lo stesso di [`Self::Dedup`].
+    /// «(in ordine)»: nell'upstream fa lo stesso di [`Self::Dedup`].
     DedupOrdered,
     /// `remove_unique_lines`: tiene solo le righe ripetute.
     RemoveUnique,
@@ -524,7 +524,7 @@ pub fn toggle_comment(text: &str, sel: (usize, usize), prefix: &str) -> Option<E
 }
 
 fn title_case(s: &str) -> String {
-    // Come `str.title()` di Python (NotePadPQ): una lettera è maiuscola solo
+    // Come `str.title()` di Python (upstream): una lettera è maiuscola solo
     // dopo un carattere senza distinzione di caso; cifre, apostrofi e
     // punteggiatura azzerano lo stato. `is_cased` riconosce anche i caratteri
     // con mapping di caso non ASCII.
@@ -612,7 +612,7 @@ pub fn wrap(text: &str, sel: (usize, usize), before: &str, after: &str) -> Edit 
     }
 }
 
-/// `_insert` di NotePadPQ: sostituisce la selezione con `text`, cursore in
+/// `_insert` dell'upstream: sostituisce la selezione con `text`, cursore in
 /// fondo. Con `caret` il cursore va a quell'offset (byte) dentro `text`.
 #[must_use]
 pub fn insert(text: &str, sel: (usize, usize), inserted: &str, caret: Option<usize>) -> Edit {
@@ -627,7 +627,7 @@ pub fn insert(text: &str, sel: (usize, usize), inserted: &str, caret: Option<usi
     }
 }
 
-/// `_insert_env` di NotePadPQ: con selezione `\begin{env}opt\nSEL\n\end{env}`;
+/// `_insert_env` dell'upstream: con selezione `\begin{env}opt\nSEL\n\end{env}`;
 /// senza, una riga vuota rientrata di 4 spazi con il cursore lì.
 #[must_use]
 pub fn insert_env(text: &str, sel: (usize, usize), env: &str, options: &str) -> Edit {
@@ -820,7 +820,7 @@ pub fn latex_labels(text: &str) -> Vec<(usize, String)> {
 }
 
 /// `_insert_ref_next`/`_prev`: `\ref{chiave}` della label dopo (o prima) del
-/// cursore, ciclando come NotePadPQ.
+/// cursore, ciclando come l'upstream.
 #[must_use]
 pub fn ref_to_label(text: &str, sel: (usize, usize), next: bool) -> Option<Edit> {
     let labels = latex_labels(text);
@@ -1160,7 +1160,7 @@ mod tests {
         let text = "b\na\nb\nc\na";
         let edit = line_op(text, (0, 0), LineOp::Dedup, 4).unwrap();
         assert_eq!(apply(text, &edit), "b\na\nc");
-        // NotePadPQ confronta le righe senza spazi iniziali/finali.
+        // l'editor di riferimento confronta le righe senza spazi iniziali/finali.
         let text = "a\n  a \nb";
         let edit = line_op(text, (0, 0), LineOp::Dedup, 4).unwrap();
         assert_eq!(apply(text, &edit), "a\nb");
@@ -1176,7 +1176,7 @@ mod tests {
     #[test]
     fn remove_blank_and_empty() {
         let text = "a\n\n  \nb";
-        // NotePadPQ: «Rimuovi righe vuote» toglie anche quelle di soli spazi,
+        // upstream: «Rimuovi righe vuote» toglie anche quelle di soli spazi,
         // «Rimuovi righe solo spazi» lascia quelle vuote.
         let e = line_op(text, (0, 0), LineOp::RemoveEmpty, 4).unwrap();
         assert_eq!(apply(text, &e), "a\nb");
@@ -1185,7 +1185,7 @@ mod tests {
     }
 
     #[test]
-    fn notepadpq_sorts_ignore_case_and_are_stable() {
+    fn upstream_sorts_ignore_case_and_are_stable() {
         let text = "b\nB\na\nA\n";
         let asc = line_op(text, (0, 0), LineOp::SortAsc, 4).unwrap();
         assert_eq!(apply(text, &asc), "a\nA\nb\nB\n");
@@ -1198,7 +1198,7 @@ mod tests {
     }
 
     #[test]
-    fn notepadpq_unique_lines() {
+    fn upstream_unique_lines() {
         let text = "x\ny\n x\nz";
         let e = line_op(text, (0, 0), LineOp::RemoveUnique, 4).unwrap();
         assert_eq!(apply(text, &e), "x\n x");
@@ -1207,7 +1207,7 @@ mod tests {
     }
 
     #[test]
-    fn notepadpq_remove_every_nth() {
+    fn upstream_remove_every_nth() {
         let text = "1\n2\n3\n4\n5\n";
         let e = line_op(text, (0, 0), LineOp::RemoveEveryNth(2), 4).unwrap();
         assert_eq!(apply(text, &e), "1\n3\n5\n");
@@ -1293,7 +1293,7 @@ mod tests {
 
     #[test]
     fn title_case_matches_python_str_title() {
-        // Attese di `str.title()` (NotePadPQ): le cifre e gli apostrofi non
+        // Attese di `str.title()` (upstream): le cifre e gli apostrofi non
         // sono "cased", quindi la lettera successiva torna maiuscola.
         for (input, expected) in [
             ("abc123def", "Abc123Def"),
@@ -1329,7 +1329,7 @@ mod tests {
     }
 
     #[test]
-    fn notepadpq_insert_semantics() {
+    fn upstream_insert_semantics() {
         // _insert_env senza selezione: riga rientrata, cursore lì.
         let e = insert_env("x", (1, 1), "center", "");
         assert_eq!(e.text, "\\begin{center}\n    \n\\end{center}");

@@ -1,6 +1,6 @@
 //! Rinomina sincronizzata di `\begin{…}`/`\end{…}`: quando il cursore
 //! lascia il nome modificato, l'altro capo della coppia lo segue
-//! (`_on_cursor_env_rename` di NotePadPQ).
+//! (`_on_cursor_env_rename` dell'upstream).
 
 use oxi_latex::env_rename::{EnvToken, env_token_at, structural_match};
 

@@ -1,4 +1,4 @@
-//! Immagini trascinate sulla finestra, come `dropEvent` di NotePadPQ: in
+//! Immagini trascinate sulla finestra, come `dropEvent` dell'upstream: in
 //! LaTeX aprono l'assistente figura, in Markdown vengono copiate in `assets`
 //! e collegate con un percorso relativo.
 

@@ -483,7 +483,7 @@ const MARGIN: f32 = 40.0;
 const FONT_SIZE: f32 = 10.0;
 const LINE_HEIGHT: f32 = 14.0;
 
-/// Dimensioni carta in punti PDF (72/inch): `Imposta pagina` di NotePadPQ
+/// Dimensioni carta in punti PDF (72/inch): `Imposta pagina` dell'upstream
 /// (`QPrinter.setPageSize`). Nome ignoto → A4.
 #[must_use]
 pub fn paper_size_pt(paper: &str) -> (f32, f32) {
@@ -640,7 +640,7 @@ fn blank_pdf() -> Vec<u8> {
 }
 
 /// Genera un PDF di testo impaginato con krilla (come la stampa su
-/// PDF di NotePadPQ, `QTextDocument.print` su `QPrinter`): pagine
+/// PDF dell'upstream, `QTextDocument.print` su `QPrinter`): pagine
 /// A4, font sans di sistema incorporato e subsettato da krilla,
 /// shaping Unicode (rustybuzz), a-capo con metriche reali.
 #[must_use]

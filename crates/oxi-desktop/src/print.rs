@@ -1,5 +1,5 @@
 //! «Impostazioni pagina», «Stampa», «Anteprima di stampa» e «Genera PDF»
-//! come in NotePadPQ (`action_page_setup`, `action_print`,
+//! come nell'upstream (`action_page_setup`, `action_print`,
 //! `ui/print_options_dialog.py`): opzioni di intestazione e piè con i
 //! segnaposto, poi stampante oppure anteprima navigabile.
 

@@ -1459,7 +1459,7 @@ mod tests {
     }
 
     #[test]
-    fn quick_table_matches_notepadpq() {
+    fn quick_table_matches_upstream() {
         let aligns = ALIGNS.map(|a| a.0);
         let borders = BORDERS.map(|a| a.0);
         let envs = TABLE_ENVS.map(|a| a.0);
@@ -1502,7 +1502,7 @@ mod tests {
     }
 
     #[test]
-    fn latex_image_matches_notepadpq() {
+    fn latex_image_matches_upstream() {
         let widths = WIDTH_UNITS;
         let heights = HEIGHT_UNITS;
         let cases = oracle("images");

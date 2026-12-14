@@ -1,5 +1,5 @@
 //! REST Client di OxiPad (P-12), come `plugins/rest_client_plugin.py` di
-//! NotePadPQ: richieste con parametri, autenticazione (Bearer, Basic,
+//! upstream: richieste con parametri, autenticazione (Bearer, Basic,
 //! API key, OAuth 2.0 client credentials), body JSON/XML/form/multipart/
 //! testo, ambienti con variabili `{{VAR}}`, dichiarazioni pre-request e
 //! test in JSON (mai codice), raccolte in file `.http`, import da cURL e

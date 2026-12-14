@@ -1,9 +1,9 @@
-# OxiPad Français (fr) — chiavi piatte stile NotePadPQ.
+# OxiPad Français (fr) — chiavi piatte stile OxiPad.
 # oxipad.tooltip.* e oxipad.label.* ricadono sull'inglese (da completare).
 language: fr
 name: Français
 strings:
-  action.about: À propos de NotePadPQ...
+  action.about: À propos de OxiPad...
   action.about_qt: À propos de Qt...
   action.ai_ask_file_btn: 📄 Demander sur le fichier
   action.ai_ask_sel_btn: ✏ Demander sur la sélection
@@ -914,7 +914,7 @@ strings:
   meta.version: '1.0'
   msg.about_license: Licence EUPL 1.2
   msg.about_source: Code source sur GitHub
-  msg.about_text: 'NotePadPQ {version}
+  msg.about_text: 'OxiPad {version}
 
     Éditeur de texte avancé pour Linux, FreeBSD et Windows.
 
@@ -1019,7 +1019,7 @@ strings:
   msg.no_terminal_supported: 'Aucun terminal compatible trouvé.
 
     Veuillez en configurer un dans Préférences → Build.'
-  msg.no_updates: NotePadPQ est à jour.
+  msg.no_updates: OxiPad est à jour.
   msg.occurrences_n: ✓ {count} occurrences
   msg.ollama_unreachable: ⚠ ollama inaccessible
   msg.pandoc_not_found: Pandoc introuvable. Installez-le pour activer la conversion de documents.
@@ -2716,7 +2716,7 @@ strings:
   tooltip.minimap_nav: Minimap — cliquer pour naviguer
   tooltip.open_terminal: 'Ouvre le terminal système dans le dossier du fichier courant.
 
-    Si aucun fichier n''est ouvert, utilise le dossier de NotePadPQ.'
+    Si aucun fichier n''est ouvert, utilise le dossier de OxiPad.'
   tooltip.pdf_continuous: Défilement continu / Page unique — en mode page unique, la molette change les pages
   tooltip.pdf_find: Rechercher dans le document (Ctrl+F)
   tooltip.pdf_magnify: 'Loupe : cliquer pour activer, survoler le PDF pour zoomer.'
@@ -2738,7 +2738,7 @@ strings:
     Des valeurs faibles augmentent la protection mais génèrent plus de fichiers.'
   tooltip.pref_autoreload: 'Si un fichier ouvert est modifié par un autre programme, le recharge automatiquement sans demander.
 
-    Attention : les modifications non enregistrées dans NotePadPQ seront perdues.'
+    Attention : les modifications non enregistrées dans OxiPad seront perdues.'
   tooltip.pref_autosave_focus_loss: 'Enregistre automatiquement chaque fichier modifié (déjà sur le disque) lorsque l''application perd le focus.
 
     Les modifications ne sont jamais perdues sans avoir à appuyer sur Ctrl+S.'

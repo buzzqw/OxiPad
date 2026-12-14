@@ -527,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn matches_notepadpq_vectors_from_python_cryptography() {
+    fn matches_upstream_vectors_from_python_cryptography() {
         let vectors: serde_json::Value =
             serde_json::from_str(include_str!("../../../fixtures/ui/npq_crypto_vectors.json"))
                 .unwrap();

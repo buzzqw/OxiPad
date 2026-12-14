@@ -1,4 +1,4 @@
-//! Tabular BibTeX editing (NotePadPQ 2.3.1 `ui/bibtex_editor_dialog.py` +
+//! Tabular BibTeX editing (upstream 2.3.1 `ui/bibtex_editor_dialog.py` +
 //! `parse_bibtex_entries_full`/`replace_bib_entries`).
 //!
 //! Entries are shown as eight columns (key, type, author, title, year,

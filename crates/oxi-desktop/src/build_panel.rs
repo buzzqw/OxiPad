@@ -1,4 +1,4 @@
-//! Pannello Build come `ui/build_panel.py` di NotePadPQ 2.3: barra con
+//! Pannello Build come `ui/build_panel.py` dell'upstream 2.3: barra con
 //! Profilo/Override, Compila/Esegui/Build/Stop/Pulisci, errore ▲▼,
 //! «Analizza log con AI» e «Terminale» (la shell prende il posto del log),
 //! riga di stato e schede in basso Log / Errori (N) / Diagnostica / Task.

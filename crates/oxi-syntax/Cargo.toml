@@ -1,7 +1,7 @@
 [package]
 name = "oxi-syntax"
 version.workspace = true
-description = "Syntax highlighting styles ported from NotePadPQ's Pygments lexer."
+description = "Syntax highlighting styles ported from the 2.x reference's Pygments lexer."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

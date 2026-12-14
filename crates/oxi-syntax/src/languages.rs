@@ -32,7 +32,7 @@ const fn language(
 }
 
 /// The languages handled by the Pygments lexer.  The first 12 are the ones
-/// ported from NotePadPQ 2.3.0; the others are the file types exposed by
+/// ported from upstream 2.3.0; the others are the file types exposed by
 /// Documento › Linguaggio.
 pub const LANGUAGES: &[Language] = &[
     language("go", "Go", &[".go"], "//", ("/*", "*/")),

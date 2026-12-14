@@ -116,7 +116,7 @@ impl HighlightClass {
             Self::Escape => "string_raw",
             Self::Error => "unclosed_string",
             Self::CommentLine => "comment",
-            // Markdown come `config/themes.py` di NotePadPQ per
+            // Markdown come `config/themes.py` dell'upstream per
             // QsciLexerMarkdown: ** keyword, * string, ` string2,
             // > string2, link string, elenchi operator.
             Self::Heading => "keyword",

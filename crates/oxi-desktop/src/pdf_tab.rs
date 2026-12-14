@@ -1,5 +1,5 @@
 //! Visualizzatore PDF in una scheda (P-11), a pari con
-//! `ui/pdf_viewer_widget.py` di NotePadPQ: barra con miniature e
+//! `ui/pdf_viewer_widget.py` dell'upstream: barra con miniature e
 //! segnalibri, scorrimento continuo o pagina singola, pagina
 //! precedente/successiva, link, zoom (Auto, percentuali, larghezza,
 //! pagina intera), stampa, ricerca nel testo, lente, apertura esterna.

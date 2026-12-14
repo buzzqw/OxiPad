@@ -1,7 +1,7 @@
 //! Localizzazione dei menu e tooltip OxiPad.
 //!
 //! Un file YAML per lingua in `assets/i18n/` (chiavi piatte stile
-//! NotePadPQ + `oxipad.label.*`/`oxipad.tooltip.*`): i menu si
+//! upstream + `oxipad.label.*`/`oxipad.tooltip.*`): i menu si
 //! traducono per valore italiano tramite indice inverso sul file
 //! italiano; i tooltip si traducono per chiave, con fallback
 //! lingua → inglese → italiano. Le mappe sono parsate una volta

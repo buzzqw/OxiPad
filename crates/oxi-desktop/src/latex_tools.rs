@@ -78,7 +78,7 @@ impl AuxTool {
 
     /// Programma realmente eseguito. La nomenclatura non ha un eseguibile
     /// `nomencl`: si processa con `makeindex -s nomencl.ist`, come fa anche
-    /// la pipeline automatica e NotePadPQ (`nomencl_command`).
+    /// la pipeline automatica e upstream (`nomencl_command`).
     #[must_use]
     pub fn program(self) -> &'static str {
         match self {
@@ -1128,7 +1128,7 @@ pub fn citation_edit(text: &str, selection: (usize, usize), key: &str) -> TableE
     }
 }
 
-/// Tipi di voce del BibTeX Wizard (campi obbligatori come NotePadPQ).
+/// Tipi di voce del BibTeX Wizard (campi obbligatori come l'upstream).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BibType {
     pub kind: &'static str,
@@ -1355,7 +1355,7 @@ pub const WIZARD_TEMPLATES: &[(&str, &str, usize)] = &[
     ),
 ];
 
-/// Simboli della palette (etichetta, comando), come NotePadPQ.
+/// Simboli della palette (etichetta, comando), come l'upstream.
 pub const SYMBOLS: &[(&str, &str)] = &[
     ("Greek", "\\alpha"),
     ("Greek", "\\beta"),

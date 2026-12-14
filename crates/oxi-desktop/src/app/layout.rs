@@ -92,7 +92,7 @@ pub(crate) fn welcome_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let mut col = column![
         text("Benvenuto in OxiPad").size(28).color(c.text),
-        text("L'editor di testo e LaTeX ispirato a NotePadPQ, interamente in Rust.")
+        text("L'editor di testo e LaTeX ispirato all'editor di riferimento, interamente in Rust.")
             .size(13)
             .color(c.text_dim),
         dynamic_button(c, "Apri un file…", Msg::WelcomeAct(Action::Open)),
@@ -123,7 +123,7 @@ pub(crate) fn welcome_view(state: &State) -> Element<'_, Msg> {
     }
     col = col.push(dynamic_button(c, "Chiudi", Msg::WelcomeClose));
     col = col.push(
-        text("Le impostazioni di NotePadPQ 2.x trovate sul disco vengono importate automaticamente all'avvio.")
+        text("Le impostazioni dell'editor di riferimento 2.x trovate sul disco vengono importate automaticamente all'avvio.")
             .size(11)
             .color(c.text_dim),
     );

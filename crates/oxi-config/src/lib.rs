@@ -1,4 +1,4 @@
-//! QSettings import, ported from NotePadPQ's `config/settings.py`.
+//! QSettings import, ported from upstream's `config/settings.py`.
 //!
 //! On Linux `QSettings` stores preferences in an INI file
 //! (`~/.config/NotePadPQ/NotePadPQ.conf`). This crate implements a reader for

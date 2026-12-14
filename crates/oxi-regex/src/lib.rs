@@ -1,4 +1,4 @@
-//! Regex helpers ported from NotePadPQ's Python modules.
+//! Regex helpers ported from upstream's Python modules.
 //!
 //! The first unit is the ReDoS guard from `core/safe_regex.py`: it rejects the
 //! most common quadratic/exponential shapes (nested quantified groups such as

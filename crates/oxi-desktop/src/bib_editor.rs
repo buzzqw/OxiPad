@@ -1,5 +1,5 @@
 //! «LaTeX › Bibliografia › Editor BibTeX…» (P-17), come
-//! `ui/bibtex_editor_dialog.py` di NotePadPQ 2.3.1: tabella delle voci con
+//! `ui/bibtex_editor_dialog.py` dell'upstream 2.3.1: tabella delle voci con
 //! chiave, tipo, autore, titolo, anno, rivista/atti, DOI e URL modificabili
 //! nelle celle; «Aggiungi voce», «Elimina voce», «Salva», «Chiudi» con la
 //! richiesta di salvare le modifiche. Il file è quello attivo se è un

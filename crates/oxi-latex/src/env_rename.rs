@@ -1,5 +1,5 @@
 //! Le due estremità di `\begin{nome}`/`\end{nome}`, come `env_token_at` e
-//! `find_structural_match` di NotePadPQ: l'altro capo si trova per
+//! `find_structural_match` dell'upstream: l'altro capo si trova per
 //! annidamento, non per nome, perché durante la rinomina i nomi differiscono.
 
 use std::sync::LazyLock;

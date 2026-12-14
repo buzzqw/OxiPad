@@ -1,5 +1,5 @@
 //! Nomi dei colori CSS (148) con valore RGB, come i nomi
-//! `QColor.colorNames()` di NotePadPQ: elenco standard CSS Color.
+//! `QColor.colorNames()` dell'upstream: elenco standard CSS Color.
 
 /// Colori CSS per nome (minuscolo) e valore sRGB.
 pub const CSS_COLORS: &[(&str, [u8; 3])] = &[

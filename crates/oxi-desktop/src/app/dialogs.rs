@@ -278,7 +278,7 @@ pub(crate) fn completion_overlay(state: &State) -> Element<'_, Msg> {
             );
         }
     }
-    // Elenco compatto ancorato al caret, come il QCompleter di NotePadPQ:
+    // Elenco compatto ancorato al caret, come il QCompleter dell'upstream:
     // prima era una finestra fissa al centro con titolo e ×, lontana dal
     // punto in cui si scrive. Esc chiude, Invio/Tab accettano.
     const WIDTH: f32 = 420.0;

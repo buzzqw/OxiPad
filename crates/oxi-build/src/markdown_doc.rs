@@ -1,7 +1,7 @@
 //! Conversione Markdown → DOCX, ODT e LaTeX in Rust puro.
 //!
 //! È il ripiego di «Esporta come…» quando `pandoc` non è installato:
-//! NotePadPQ ricade su `markdown` + `htmldocx`, qui il documento viene
+//! upstream ricade su `markdown` + `htmldocx`, qui il documento viene
 //! costruito direttamente dall'AST di `pulldown-cmark`. Copre titoli,
 //! paragrafi, enfasi, codice, citazioni, elenchi annidati, tabelle e
 //! righe orizzontali, cioè la struttura che l'esportazione deve

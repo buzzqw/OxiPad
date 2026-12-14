@@ -1,10 +1,10 @@
 //! Esportazione documento in DOCX/ODT/HTML/TeX.
 //!
 //! Port di `MainWindow._export_text_as` / `action_export_as`
-//! (NotePadPQ 2.3.0): HTML con wrap del testo (il percorso con
+//! (upstream 2.3.0): HTML con wrap del testo (il percorso con
 //! `markdown`+`htmldocx` di upstream non ha equivalente Rust e ricade
 //! su pandoc), gli altri formati via subprocess `pandoc` con timeout
-//! di 30 s. Estensioni fuori dall'elenco del dialogo NotePadPQ
+//! di 30 s. Estensioni fuori dall'elenco del dialogo upstream
 //! scrivono il testo grezzo (compatibilità con i vecchi salvataggi).
 
 use std::fs;
@@ -155,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn input_format_mapping_matches_notepadpq() {
+    fn input_format_mapping_matches_upstream() {
         assert_eq!(pandoc_input_format(".md"), "markdown");
         assert_eq!(pandoc_input_format(".TEX"), "latex");
         assert_eq!(pandoc_input_format(".html"), "html");

@@ -105,7 +105,7 @@ pub(crate) fn qt_line_edit_style(
 /// Niente `Shadow`: con tiny-skia viene disegnata sopra il contenuto.
 pub(crate) fn overlay_style(c: Chrome, dark: bool) -> container::Style {
     // Bordo e raggio marcati: un dialogo deve staccarsi dal documento, come
-    // la finestra Qt di NotePadPQ.
+    // la finestra Qt dell'upstream.
     container::Style {
         background: Some(Background::Color(if dark {
             c.panel_alt

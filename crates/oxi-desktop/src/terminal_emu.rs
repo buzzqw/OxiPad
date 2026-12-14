@@ -298,7 +298,7 @@ fn rgb(color: Rgb) -> Color {
 }
 
 /// Tavolozza ANSI a 16 colori (come il tema scuro di xterm.js usato da
-/// NotePadPQ); in tema chiaro bianco e giallo sono scuriti per leggersi.
+/// upstream); in tema chiaro bianco e giallo sono scuriti per leggersi.
 fn ansi16(index: usize, dark: bool) -> Color {
     const DARK: [(u8, u8, u8); 16] = [
         (0x00, 0x00, 0x00),

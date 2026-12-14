@@ -1,5 +1,5 @@
 //! LanguageTool locale, come `plugins/language_tool_plugin.py` di
-//! NotePadPQ: mascheramento del markup LaTeX a lunghezza costante,
+//! upstream: mascheramento del markup LaTeX a lunghezza costante,
 //! richiesta al server HTTP (`/v2/check`), avvio automatico del server
 //! locale e lettura dei suggerimenti.
 //!

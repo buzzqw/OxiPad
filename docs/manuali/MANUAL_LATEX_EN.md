@@ -1,8 +1,8 @@
-# NotePadPQ LaTeX Manual
+# OxiPad LaTeX Manual
 
 Version 2.0.0
 
-This is the complete LaTeX reference for NotePadPQ. It covers editing,
+This is the complete LaTeX reference for OxiPad. It covers editing,
 project discovery, compilation, PDF preview, multi-file projects, SyncTeX,
 completion, diagnostics and the optional external tools used by a LaTeX
 workflow.
@@ -11,7 +11,7 @@ For the general application guide, see [MANUAL_EN.md](MANUAL_EN.md).
 
 ## 1. Scope and Requirements
 
-NotePadPQ provides the editor and project integration. It does not install a
+OxiPad provides the editor and project integration. It does not install a
 TeX distribution. Install the engines and tools required by your documents
 separately, then make sure they are available on `PATH`.
 
@@ -41,11 +41,11 @@ command -v biber
 command -v synctex
 ```
 
-Install optional NotePadPQ libraries with the setup script, selecting
+Install optional OxiPad libraries with the setup script, selecting
 **[1] Advanced LaTeX** when prompted:
 
 ```bash
-bash setup.sh
+bash install.sh
 ```
 
 Or install them directly:
@@ -61,7 +61,7 @@ sudo pacman -S python-pymupdf python-matplotlib python-sympy texlive-bin
 sudo pacman -S biber perl-yaml-tiny perl-file-homedir texlab
 ```
 
-`texlab` is optional. NotePadPQ keeps local completion and semantic-navigation
+`texlab` is optional. OxiPad keeps local completion and semantic-navigation
 fallbacks when no LSP server is installed. `perl-yaml-tiny` and
 `perl-file-homedir` are needed by `latexindent`.
 
@@ -99,7 +99,7 @@ A minimal document is:
 \usepackage{amsmath}
 
 \begin{document}
-Hello from NotePadPQ.
+Hello from OxiPad.
 
 \section{First section}
 An equation: $a^2+b^2=c^2$.
@@ -368,7 +368,7 @@ From **LaTeX -> Project tools**, run optional tools explicitly:
 
 ## 9. CWL Completion
 
-NotePadPQ understands TeXstudio-style `.cwl` completion files. Files are loaded
+OxiPad understands TeXstudio-style `.cwl` completion files. Files are loaded
 lazily from built-in, user, configured and project directories. Static
 completion remains available as a fallback, and malformed CWL files are
 ignored.
@@ -387,7 +387,7 @@ values. It supplements, rather than replaces, the built-in completion.
 
 ### The Build panel says that an engine is missing
 
-Check the executable outside NotePadPQ, then restart the application if the
+Check the executable outside OxiPad, then restart the application if the
 installation changed `PATH`:
 
 ```bash
@@ -449,7 +449,7 @@ not depend on `latexindent`.
 
 ## 12. Limitations and Safe Workflow
 
-- NotePadPQ supplies editor integration, not TeX packages or a complete TeX
+- OxiPad supplies editor integration, not TeX packages or a complete TeX
   distribution.
 - The source-tree preview is a fallback and is not a substitute for a
   successful PDF build.

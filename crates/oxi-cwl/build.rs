@@ -1,5 +1,5 @@
 //! Embeds the bundled CWL corpus (`fixtures/cwl/*.cwl`, the same 73
-//! files shipped by NotePadPQ 2.3.0 in `editor/cwl/`) as a static
+//! files shipped by upstream 2.3.0 in `editor/cwl/`) as a static
 //! table so the desktop binary carries its own completion data.
 
 use std::path::PathBuf;

@@ -1,5 +1,5 @@
 //! Database (P-06), come `plugins/db_plugin.py` + `ui/db_widget.py` di
-//! NotePadPQ: Plugin › Database › «Nuova connessione…», «Connessioni
+//! upstream: Plugin › Database › «Nuova connessione…», «Connessioni
 //! salvate…», «Gestione driver…». Ogni connessione apre una scheda con
 //! l'albero dello schema, più schede di query (editor SQL colorato con
 //! completamento, F5 / Ctrl+Invio), risultati paginati (100 righe) con

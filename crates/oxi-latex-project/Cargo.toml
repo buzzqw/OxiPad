@@ -1,7 +1,7 @@
 [package]
 name = "oxi-latex-project"
 version.workspace = true
-description = "Pure LaTeX project resolution ported from NotePadPQ's core.latex_project."
+description = "Pure LaTeX project resolution ported from the 2.x reference's core.latex_project."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -1,9 +1,9 @@
-//! Profili di compilazione, portati da `core/build_manager.py` di NotePadPQ.
+//! Profili di compilazione, portati da `core/build_manager.py` dell'editor di riferimento.
 //!
 //! Un profilo descrive come compilare, eseguire e fare una build "completa" per
 //! un insieme di estensioni. I profili predefiniti sono identici a
 //! `DEFAULT_PROFILES`; quelli utente vivono in `build_profiles.json` (stesso
-//! formato di NotePadPQ, con `__order__` e `__overrides__`) e quelli di
+//! formato dell'editor di riferimento, con `__order__` e `__overrides__`) e quelli di
 //! progetto in `.notepadpq-build.json`.
 //!
 //! Il crate non esegue processi: produce comandi già espansi ed environment,
@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::{BuildContext, expand_shell_vars, expand_vars};
 
-/// Nome del file di progetto compatibile con NotePadPQ.
+/// Nome del file di progetto compatibile con l'upstream.
 pub const PROJECT_FILE: &str = ".notepadpq-build.json";
 
 /// Nome del file utente (dentro la config dir di OxiPad).
@@ -175,7 +175,7 @@ impl BuildProfile {
     }
 }
 
-/// Profili predefiniti, nell'ordine di NotePadPQ.
+/// Profili predefiniti, nell'ordine dell'editor di riferimento.
 pub fn default_profiles() -> Vec<BuildProfile> {
     let mut profiles = vec![BuildProfile {
         name: "Python".to_string(),
@@ -468,7 +468,7 @@ impl ProfileStore {
         &self.overrides
     }
 
-    /// Salva nel formato NotePadPQ: solo profili nuovi o modificati, più
+    /// Salva nel formato upstream: solo profili nuovi o modificati, più
     /// `__order__` e `__overrides__`.
     pub fn save(&self) -> std::io::Result<()> {
         let defaults = default_profiles();
@@ -761,7 +761,7 @@ fn normalize_extension(extension: &str) -> String {
 }
 
 impl BuildProfile {
-    /// Profilo da un oggetto JSON (formato NotePadPQ).
+    /// Profilo da un oggetto JSON (formato upstream).
     #[must_use]
     pub fn from_json(name: &str, value: &Value) -> Option<Self> {
         let object = value.as_object()?;
@@ -810,7 +810,7 @@ impl BuildProfile {
         Some(profile)
     }
 
-    /// Oggetto JSON compatibile con NotePadPQ.
+    /// Oggetto JSON compatibile con l'upstream.
     #[must_use]
     pub fn to_json(&self) -> Value {
         let mut object = Map::new();
@@ -1101,7 +1101,7 @@ fn write_project_object(path: &Path, object: &Map<String, Value>) -> std::io::Re
 
 /// Rileva il backend bibliografico dal contenuto LaTeX.
 ///
-/// Segue NotePadPQ: `% !BIB program` esplicito, poi `biblatex`, poi
+/// Segue upstream: `% !BIB program` esplicito, poi `biblatex`, poi
 /// `\bibliography`/`\bibliographystyle`; altrimenti `none`.
 #[must_use]
 pub fn detect_bib_backend(text: &str) -> String {
@@ -1174,7 +1174,7 @@ pub fn configure_bibliography(command: &str, backend: &str) -> String {
     }
 }
 
-/// Aggiunge `-draftmode` dopo il motore diretto, come NotePadPQ
+/// Aggiunge `-draftmode` dopo il motore diretto, come l'upstream
 /// (`BuildManager._add_draftmode_flag`): solo `pdflatex`/`xelatex`/
 /// `lualatex`, mai `latexmk` (il flag non è suo).
 #[must_use]
@@ -1194,9 +1194,9 @@ pub fn add_draftmode_flag(command: &str) -> String {
 }
 
 /// Directory di build su tmpfs per `root` (sola lettura di
-/// `XDG_RUNTIME_DIR`), come NotePadPQ `_ramdisk_build_dir`: il tmpfs
+/// `XDG_RUNTIME_DIR`), come l'upstream `_ramdisk_build_dir`: il tmpfs
 /// rispecchia il percorso assoluto della cartella di progetto sotto
-/// `$XDG_RUNTIME_DIR/notepadpq-latex`. `None` se non disponibile.
+/// `$XDG_RUNTIME_DIR/oxipad-latex`. `None` se non disponibile.
 #[must_use]
 pub fn ramdisk_build_dir(root: &Path) -> Option<PathBuf> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")
@@ -1214,7 +1214,7 @@ pub fn ramdisk_build_dir_in(root: &Path, runtime: Option<PathBuf>) -> Option<Pat
     }
     let parent = root.parent()?;
     let mirrored = parent.strip_prefix("/").unwrap_or(parent);
-    Some(runtime.join("notepadpq-latex").join(mirrored))
+    Some(runtime.join("oxipad-latex").join(mirrored))
 }
 
 fn insert_after_first(command: &str, needle: &str, addition: &str) -> String {
@@ -1240,7 +1240,7 @@ pub struct LaunchCommand {
 /// Espande il comando del profilo per un'azione.
 ///
 /// I profili LaTeX mantengono il comportamento a shell con path quotati (come
-/// NotePadPQ); gli altri usano argv, salvo sintassi shell esplicita.
+/// upstream); gli altri usano argv, salvo sintassi shell esplicita.
 #[must_use]
 pub fn launch_command(
     command: &str,
@@ -1448,7 +1448,7 @@ mod tests {
     }
 
     #[test]
-    fn draftmode_flag_matches_notepadpq() {
+    fn draftmode_flag_matches_upstream() {
         assert_eq!(
             add_draftmode_flag("pdflatex -interaction=nonstopmode ${FILE}"),
             "pdflatex -draftmode -interaction=nonstopmode ${FILE}"
@@ -1457,7 +1457,7 @@ mod tests {
             add_draftmode_flag("xelatex -draftmode ${FILE}"),
             "xelatex -draftmode ${FILE}"
         );
-        // latexmk non riceve il flag, come in NotePadPQ.
+        // latexmk non riceve il flag, come nell'upstream.
         assert_eq!(
             add_draftmode_flag("latexmk -pdf ${FILE}"),
             "latexmk -pdf ${FILE}"
@@ -1481,14 +1481,14 @@ mod tests {
         assert_eq!(
             ramdisk_build_dir_in(root, Some(PathBuf::from("/run/user/1000"))),
             Some(PathBuf::from(
-                "/run/user/1000/notepadpq-latex/home/andres/proj"
+                "/run/user/1000/oxipad-latex/home/andres/proj"
             ))
         );
         assert_eq!(ramdisk_build_dir_in(root, None), None);
     }
 
     #[test]
-    fn defaults_match_notepadpq() {
+    fn defaults_match_upstream() {
         let names: Vec<String> = default_profiles().into_iter().map(|p| p.name).collect();
         assert_eq!(
             names,
@@ -1645,7 +1645,7 @@ mod tests {
     }
 
     #[test]
-    fn command_expansion_matches_notepadpq() {
+    fn command_expansion_matches_upstream() {
         let store = ProfileStore::load(temp_dir("expand").join(USER_FILE));
         let context = BuildContext {
             path: Some(PathBuf::from("/home/u/doc/main.py")),

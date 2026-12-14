@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.buzzqw.OxiPad</id>
+
+  <name>OxiPad</name>
+  <summary>Lightweight Rust text editor with LaTeX, Markdown, Typst and plugins</summary>
+
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+
+  <description>
+    <p>
+      OxiPad is a fast, self-contained text editor written entirely in Rust:
+      no Python, no Qt and no runtime interpreters. One native binary with a
+      iced frontend and a pure-Rust core.
+    </p>
+    <p>Key features:</p>
+    <ul>
+      <li>Syntax highlighting for LaTeX, Markdown, Typst and 33 code languages</li>
+      <li>Full LaTeX workflow: project structure, build profiles, SyncTeX, PDF preview</li>
+      <li>Large-file editing through a memory-mapped viewport</li>
+      <li>Split view, multi-cursor, bookmarks, code folding and minimap</li>
+      <li>Integrated build panel with clickable diagnostics</li>
+      <li>Markdown, reStructuredText and HTML preview</li>
+      <li>Spell checker, find in files, clipboard history and terminal output</li>
+      <li>Signed WASM plugins plus built-in AI assistant, PDF, hex, spreadsheet,
+          rich text and Git tools</li>
+      <li>17 built-in colour themes, fully customisable</li>
+      <li>Interface available in nine languages</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">oxipad.desktop</launchable>
+
+  <url type="homepage">https://github.com/buzzqw/OxiPad</url>
+  <url type="bugtracker">https://github.com/buzzqw/OxiPad/issues</url>
+  <url type="vcs-browser">https://github.com/buzzqw/OxiPad</url>
+
+  <developer id="io.github.buzzqw">
+    <name>buzzqw</name>
+  </developer>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="1.0.0" date="2026-12-14">
+      <description>
+        <p>First OxiPad release: pure-Rust editor with LaTeX, Markdown and
+        Typst support, plugin runtime and multi-language interface.</p>
+      </description>
+    </release>
+  </releases>
+
+  <categories>
+    <category>Development</category>
+    <category>TextEditor</category>
+    <category>Utility</category>
+  </categories>
+
+  <keywords>
+    <keyword>editor</keyword>
+    <keyword>text</keyword>
+    <keyword>code</keyword>
+    <keyword>latex</keyword>
+    <keyword>markdown</keyword>
+    <keyword>syntax</keyword>
+    <keyword>notepad</keyword>
+    <keyword>programming</keyword>
+    <keyword>lsp</keyword>
+  </keywords>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <requires>
+    <display_length compare="ge">800</display_length>
+  </requires>
+</component>

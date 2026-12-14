@@ -1,4 +1,4 @@
-//! Pannello Git come `plugins/git_plugin.py` di NotePadPQ 2.3: intestazione
+//! Pannello Git come `plugins/git_plugin.py` dell'upstream 2.3: intestazione
 //! (repository, branch, scelta cartella, aggiorna), azioni Pull/Commit/
 //! Push/Stash, schede Status/Log/Diff/Branch/Config e registro delle
 //! operazioni. Il commit apre un dialogo con il messaggio e i file da

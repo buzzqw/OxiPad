@@ -26,7 +26,7 @@ wheels/
 venv/
 ENV/
 
-# --- NotePadPQ: File generati e Sessioni ---
+# --- OxiPad: file generati e sessioni ---
 # Ignoriamo i backup automatici creati dal programma
 *.bak
 # Ignoriamo i file di sessione locale (finestre aperte, posizioni dock)
@@ -55,7 +55,6 @@ Thumbs.db
 
 temp
 organize.sh
-notepadpq.desktop
 .junie
 versiona.sh
 .claude

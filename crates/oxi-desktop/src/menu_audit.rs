@@ -1242,7 +1242,7 @@ fn check(
         }
         Action::Reload => {
             // Con modifiche non salvate la voce chiede conferma prima di
-            // scartare il buffer (come NotePadPQ).
+            // scartare il buffer (come l'upstream).
             if state.confirm_reload {
                 let task = update(state, Msg::ReloadConfirm);
                 drive(state, task, rt);
@@ -2324,7 +2324,7 @@ fn check(
             ensure!(state.bib_editor.is_none(), "editor BibTeX non chiuso");
         }
         Action::BibImport => {
-            // Come NotePadPQ: il .bib si apre in un nuovo tab, il
+            // Come l'upstream: il .bib si apre in un nuovo tab, il
             // documento precedente non viene modificato.
             ensure!(
                 active_path(state).is_some_and(|path| path.ends_with("imported.bib")),
@@ -3142,7 +3142,7 @@ fn check(
             drive(state, task, rt);
             let bytes = fs::read(env.file("doc.tex")).map_err(|error| error.to_string())?;
             // Il salvataggio applica `add_newline_eof` (default
-            // NotePadPQ): il file finisce sempre con `\n`.
+            // upstream): il file finisce sempre con `\n`.
             let ok = match choice {
                 menu::EncodingChoice::Utf8 => bytes == "Ciao\n".as_bytes(),
                 menu::EncodingChoice::Utf8Bom => {
@@ -4093,7 +4093,7 @@ fn every_action_variant_is_in_a_menu_or_allowlisted() {
     }
 }
 
-/// «Struttura» apre il suo dock (a destra, come in NotePadPQ) accanto a
+/// «Struttura» apre il suo dock (a destra, come nell'upstream) accanto a
 /// quelli già aperti; un secondo clic lo chiude.
 #[test]
 fn left_panel_menu_activates_structure_tab() {
@@ -4379,7 +4379,7 @@ fn every_shortcut_reaches_its_item() {
                 continue;
             }
             // Ctrl+Alt+R è anche «REST Client» upstream (tripla, inerte in
-            // NotePadPQ): qui resta a riferimento/rotazione (DEC-4); la voce
+            // upstream): qui resta a riferimento/rotazione (DEC-4); la voce
             // si apre dal menu.
             if matches!(action, Action::RestClient | Action::CercaPq) {
                 continue;
@@ -4663,12 +4663,12 @@ fn dropped_files_open() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
-/// Voci coperte del menu di NotePadPQ: può solo crescere. Aggiornarlo quando
+/// Voci coperte del menu dell'upstream: può solo crescere. Aggiornarlo quando
 /// una voce passa da `manca` a `ok` in `fixtures/ui/parity.tsv`.
 // 459: «Aiuto contestuale» non è l'hover LSP, ora è segnata mancante.
 const PARITY_OK_MIN: usize = 459;
 
-fn notepadpq_leaves() -> Vec<String> {
+fn upstream_leaves() -> Vec<String> {
     fn walk(items: &[serde_json::Value], prefix: &[String], out: &mut Vec<String>) {
         for item in items {
             if item.get("separator").and_then(serde_json::Value::as_bool) == Some(true) {
@@ -4693,11 +4693,11 @@ fn notepadpq_leaves() -> Vec<String> {
     out
 }
 
-/// Ogni voce del menu di NotePadPQ 2.3.0 ha una riga nel registro di parità;
+/// Ogni voce del menu dell'upstream 2.3.0 ha una riga nel registro di parità;
 /// quelle `ok` esistono davvero nel menu di OxiPad (e sono collaudate da
 /// `every_menu_item_works`). Stampa le voci ancora mancanti.
 #[test]
-fn notepadpq_parity() {
+fn upstream_parity() {
     isolate_network();
     let env = Env::new("parita");
     let mut oxipad = HashSet::new();
@@ -4720,7 +4720,7 @@ fn notepadpq_parity() {
             )
         })
         .collect();
-    let leaves = notepadpq_leaves();
+    let leaves = upstream_leaves();
     let mut problems = Vec::new();
     for leaf in &leaves {
         let count = rows.iter().filter(|(npq, _, _)| npq == leaf).count();
@@ -4732,7 +4732,7 @@ fn notepadpq_parity() {
     let mut ok = 0;
     for (npq, status, target) in &rows {
         if !leaves.contains(npq) {
-            problems.push(format!("{npq}: non è una voce di NotePadPQ"));
+            problems.push(format!("{npq}: non è una voce dell'editor di riferimento"));
         }
         match status.as_str() {
             "ok" if oxipad.contains(target) => ok += 1,
@@ -4743,7 +4743,7 @@ fn notepadpq_parity() {
         }
     }
     eprintln!(
-        "Parità NotePadPQ: {ok}/{} voci presenti, {} mancanti, {} non applicabili",
+        "Parità upstream: {ok}/{} voci presenti, {} mancanti, {} non applicabili",
         leaves.len(),
         missing.len(),
         rows.len() - ok - missing.len()
@@ -4762,12 +4762,12 @@ fn notepadpq_parity() {
     );
 }
 
-/// Struttura dei sottomenu: ogni nodo con figli di NotePadPQ 2.3.0 deve
+/// Struttura dei sottomenu: ogni nodo con figli dell'upstream 2.3.0 deve
 /// avere un corrispondente nodo con figli in OxiPad (non appiattito),
 /// ricavato dal prefisso comune delle voci `ok` nel registro di parità.
 /// Le scorciatoie upstream non vuote devono coincidere con quelle OxiPad.
 #[test]
-fn submenu_structure_matches_notepadpq() {
+fn submenu_structure_matches_upstream() {
     isolate_network();
     let env = Env::new("sottomenu");
     // Prefissi dei nodi menu (con figli) di upstream e scorciatoie per foglia.
@@ -4976,7 +4976,7 @@ fn submenu_structure_matches_notepadpq() {
 /// parser integrati con kind globali), Mermaid (nessun renderer: la
 /// chiave è persistita e mostrata, il rendering resta codice).
 #[test]
-fn preferences_controls_match_notepadpq() {
+fn preferences_controls_match_upstream() {
     isolate_network();
     // ADR 0018, fase 2: la vista del dialogo è `view` in
     // utilities/preferences.rs, ultima funzione del file.
@@ -5578,7 +5578,7 @@ fn probe_completion_cost_on_obss() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
-/// Pannello Build come NotePadPQ: Task con comando libero (pipe e PTY con
+/// Pannello Build come l'upstream: Task con comando libero (pipe e PTY con
 /// input al processo, Stop), Override del profilo, riga di stato,
 /// «Analizza log con AI» e terminale al posto del log.
 #[test]
@@ -5728,7 +5728,7 @@ fn build_panel_runs_tasks_with_input_and_stop_and_analyzes_log() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
-/// Pannello Git come NotePadPQ: il commit include solo i file scelti
+/// Pannello Git come l'upstream: il commit include solo i file scelti
 /// (preselezionati quelli modificati, non i nuovi), poi log, diff colorato,
 /// «Annulla modifiche» con conferma e token nel file segreti.
 #[test]
@@ -6210,7 +6210,7 @@ fn insert_datetime_replaces_selection_and_leaves_the_caret_after_it() {
 }
 
 /// «Compila» salva prima il documento modificato: il PDF non deve venire da
-/// una versione obsoleta su disco (NotePadPQ `build/save_before`).
+/// una versione obsoleta su disco (upstream `build/save_before`).
 #[test]
 fn build_saves_unsaved_changes() {
     isolate_network();
@@ -6773,7 +6773,7 @@ fn save_preserves_file_permissions() {
 }
 
 /// «Segui file» non deve sovrascrivere un buffer con modifiche non salvate
-/// (in NotePadPQ la ricarica avviene solo se l'editor non è modificato).
+/// (nell'upstream la ricarica avviene solo se l'editor non è modificato).
 #[test]
 fn follow_file_keeps_unsaved_changes() {
     isolate_network();
@@ -6865,7 +6865,7 @@ fn split_sync_zoom_survives_reopening() {
 }
 
 /// «Automatico» deve ripristinare il tipo dedotto dall'estensione, come
-/// l'azione Auto di NotePadPQ (non un semplice ciclo di linguaggi).
+/// l'azione Auto dell'upstream (non un semplice ciclo di linguaggi).
 #[test]
 fn language_auto_restores_detection() {
     isolate_network();

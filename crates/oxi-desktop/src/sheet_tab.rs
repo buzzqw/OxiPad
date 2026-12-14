@@ -1,5 +1,5 @@
 //! Foglio di calcolo in una scheda (P-15), come `SpreadsheetWidget` di
-//! NotePadPQ: CSV/TSV/XLSX/XLS/ODS in una griglia; «+ Riga», «+ Colonna»,
+//! upstream: CSV/TSV/XLSX/XLS/ODS in una griglia; «+ Riga», «+ Colonna»,
 //! «− Colonna sel.», «− Righe sel.», «Filtro», «Salva», «Esporta/Salva
 //! come…», «→ PDF», «→ Markdown», «→ tabularx», «Grafico»; barra della
 //! formula con «fx ▾» e indirizzo della cella; clic sull'intestazione

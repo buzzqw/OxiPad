@@ -297,7 +297,7 @@ impl State {
         self.ensure_git();
     }
 
-    /// Default dei documenti nuovi (NotePadPQ `file/default_encoding`
+    /// Default dei documenti nuovi (upstream `file/default_encoding`
     /// e `file/default_line_ending`): impostazioni applicate
     /// all'editor e codifica di salvataggio registrata per il tab.
     pub(crate) fn apply_new_document_defaults(&mut self, tab: TabId, editor: &mut Editor) {

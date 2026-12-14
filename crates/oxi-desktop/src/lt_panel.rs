@@ -1,5 +1,5 @@
 //! LanguageTool locale (P-10), come `plugins/language_tool_plugin.py` di
-//! NotePadPQ: con «Attiva controllo LanguageTool» il documento attivo è
+//! upstream: con «Attiva controllo LanguageTool» il documento attivo è
 //! ricontrollato 900 ms dopo l'ultima modifica e al cambio di scheda; i
 //! problemi sono sottolineati in ambra nell'editor ed elencati nella
 //! scheda «LanguageTool» del pannello in basso (stato, `riga:colonna -

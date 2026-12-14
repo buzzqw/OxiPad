@@ -1,7 +1,7 @@
 //! Schema delle impostazioni MIRAGGIO (formato TOML, `schema = 1`).
 //!
 //! L'elenco delle chiavi note, dei tipi e dei default è derivato 1:1 da
-//! `_DEFAULTS` in `config/settings.py` (NotePadPQ 2.3.0). Le chiavi logiche
+//! `_DEFAULTS` in `config/settings.py` (upstream 2.3.0). Le chiavi logiche
 //! restano nella forma `sezione/nome`; nel file TOML diventano
 //! `[sezione]` + `nome = valore`.
 

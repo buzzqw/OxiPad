@@ -1,4 +1,4 @@
-//! «Personalizza barra degli strumenti» come in NotePadPQ
+//! «Personalizza barra degli strumenti» come nell'upstream
 //! (`ui/customize_toolbar_dialog.py`): due elenchi, ricerca, ordinamento,
 //! separatori, ripristino, OK/Annulla.
 
@@ -20,7 +20,7 @@ pub(crate) struct Choice {
     pub action: Action,
 }
 
-/// Menu e chiavi esportati da NotePadPQ (`tools/npq_export.py`).
+/// Menu e chiavi esportati dall'upstream (`tools/npq_export.py`).
 const UPSTREAM: &str = include_str!("../../../fixtures/ui/npq_menu.tsv");
 
 fn normalized(path: &str) -> String {
@@ -30,7 +30,7 @@ fn normalized(path: &str) -> String {
         .join("›")
 }
 
-/// Tutte le azioni del programma, con le chiavi di NotePadPQ dove esistono,
+/// Tutte le azioni del programma, con le chiavi dell'upstream dove esistono,
 /// ordinate per chiave.
 pub(crate) fn catalog(menus: &[menu::Menu]) -> Vec<Choice> {
     // Letta una volta: prima la tabella si rileggeva a ogni chiamata.
@@ -72,7 +72,7 @@ pub(crate) fn catalog(menus: &[menu::Menu]) -> Vec<Choice> {
         let label = label.trim_end_matches(['.', '…', ' ']).to_string();
         let same = found.values_mut().find(|choice| choice.action == *action);
         if let Some(choice) = same {
-            // Il testo è quello del menu, come in NotePadPQ.
+            // Il testo è quello del menu, come nell'upstream.
             choice.label = label;
             continue;
         }

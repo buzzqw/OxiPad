@@ -5,11 +5,12 @@
 
 ## Objective
 
-OxiPad must not merely match NotePadPQ: functions must be at least equivalent
-and idempotent, graphics at least equivalent, and CPU/RAM/latency better.
+OxiPad must not merely match the reference editor: functions must be at
+least equivalent and idempotent, graphics at least equivalent, and
+CPU/RAM/latency better.
 Every closed item needs behavioural and (where visual) screenshot proof; hot
 paths need before/after numbers. LaTeX comes first when in doubt.
-See [`adr/0015-obiettivo-superare-notepadpq.md`](adr/0015-obiettivo-superare-notepadpq.md).
+See [`adr/0015-obiettivo-editor-completo.md`](adr/0015-obiettivo-editor-completo.md).
 
 ## Update 2026-12-12 (audit + performance)
 

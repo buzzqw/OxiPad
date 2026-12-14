@@ -1,4 +1,4 @@
-//! «Converti in tabella» del menu contestuale di NotePadPQ
+//! «Converti in tabella» del menu contestuale dell'upstream
 //! (`editor/editor_widget.py`): riconosce il separatore e genera Markdown o
 //! `tabularx`, con o senza riga d'intestazione.
 
@@ -205,7 +205,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn matches_notepadpq_on_every_case() {
+    fn matches_upstream_on_every_case() {
         let cases: serde_json::Value =
             serde_json::from_str(include_str!("../../../fixtures/ui/npq_tables.json")).unwrap();
         let cases = cases.as_array().unwrap();

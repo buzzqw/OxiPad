@@ -18,7 +18,7 @@ pub struct Usage {
     pub app_mb: f64,
     pub used_gb: f64,
     pub total_gb: f64,
-    /// Riportata ai core, come in NotePadPQ.
+    /// Riportata ai core, come nell'upstream.
     pub app_cpu: f64,
     pub system_cpu: f64,
 }
@@ -116,7 +116,7 @@ const GIORNI: [&str; 7] = [
 pub fn clock_text(now: chrono::DateTime<chrono::Local>) -> String {
     use chrono::Datelike;
     let raw = crate::i18n::tr(GIORNI[now.weekday().num_days_from_monday() as usize]);
-    // NotePadPQ mostra il giorno con l'iniziale maiuscola (QLocale).
+    // upstream mostra il giorno con l'iniziale maiuscola (QLocale).
     let mut chars = raw.chars();
     let day = chars
         .next()
@@ -204,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn resources_read_like_notepadpq() {
+    fn resources_read_like_upstream() {
         let meminfo = "MemTotal:       32505856 kB\nMemFree: 1 kB\nMemAvailable:   26109542 kB\n";
         let (used, total) = parse_meminfo_gb(meminfo).unwrap();
         assert!((used - 6.1).abs() < 0.01 && (total - 31.0).abs() < 0.01);

@@ -1,4 +1,4 @@
-//! Gestione progetti come `ui/project_manager.py` di NotePadPQ: un nome,
+//! Gestione progetti come `ui/project_manager.py` dell'upstream: un nome,
 //! gruppi di file, salvataggio in `.npqproj` con percorsi relativi.
 
 use std::collections::HashSet;
@@ -125,7 +125,7 @@ pub fn save(path: &Path, data: &Data) -> Result<(), String> {
 fn dialog(title: &str) -> rfd::AsyncFileDialog {
     rfd::AsyncFileDialog::new()
         .set_title(title)
-        .add_filter("Progetto NotePadPQ", &["npqproj"])
+        .add_filter("Progetto OxiPad", &["npqproj"])
         .add_filter("Tutti i file", &["*"])
 }
 

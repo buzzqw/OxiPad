@@ -1,6 +1,6 @@
 //! Resa della menubar e dei menu a tendina, navigazione da tastiera.
 //!
-//! Aspetto ripreso da NotePadPQ (Qt, stile Fusion) per la barra, con
+//! Aspetto ripreso dall'upstream (Qt, stile Fusion) per la barra, con
 //! tendine in stile elevazione (come i menu contestuali di Zed):
 //! superficie rialzata con bordo, angoli arrotondati, ombra finta
 //! sfalsata (con tiny-skia `Shadow` scurisce il riquadro), righe con
@@ -306,7 +306,7 @@ pub(crate) fn menu_overlay(state: &State) -> Element<'_, Msg> {
     let mut y = origin.1;
     let mut parent_w = 0.0;
     let mut path: Vec<usize> = Vec::new();
-    // I menu contestuali e i popup delle barre in NotePadPQ non hanno icone:
+    // I menu contestuali e i popup delle barre nell'upstream non hanno icone:
     // solo le tendine della barra dei menu le mostrano.
     let show_icons = state.popup.is_none();
     for depth in 0..=state.open_path.len() {
@@ -569,7 +569,7 @@ fn menu_row<'a>(
             },
         ),
     });
-    // Come Qt Fusion in NotePadPQ: una voce con spunta che ha un'icona
+    // Come Qt Fusion nell'upstream: una voce con spunta che ha un'icona
     // mostra l'icona, incorniciata quando è attiva; senza icona la casella.
     let glyph: Element<'a, Msg> = match (check, icon) {
         (Some(checked), Some(icon)) if !radio => checked_icon(icon, checked, p),

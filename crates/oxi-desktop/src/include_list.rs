@@ -1,4 +1,4 @@
-//! Pannello «Include» come `ui/include_list.py` di NotePadPQ: i comandi di
+//! Pannello «Include» come `ui/include_list.py` dell'upstream: i comandi di
 //! inclusione del documento (LaTeX e Markdown) con lo stato del file, il
 //! confronto con una cartella di riferimento, il filtro e l'inserimento.
 

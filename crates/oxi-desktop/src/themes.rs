@@ -1,4 +1,4 @@
-//! Temi cromatici OxiPad: i 17 temi built-in di NotePadPQ 2.3.0
+//! Temi cromatici OxiPad: i 17 temi built-in dell'upstream 2.3.0
 //! (dati da `fixtures/ui/themes.json`, esportati da
 //! `config/themes.py`) più i temi importati dall'utente,
 //! persistiti in `themes_custom.json` nella directory config.
@@ -234,7 +234,7 @@ pub fn is_dark_name(name: &str) -> Option<bool> {
         .map(|theme| theme.dark)
 }
 
-/// JSON del tema (formato NotePadPQ) per l'export su file.
+/// JSON del tema (formato upstream) per l'export su file.
 #[must_use]
 pub fn export_theme_json(name: &str) -> Option<String> {
     let def = theme_named(name)?;
