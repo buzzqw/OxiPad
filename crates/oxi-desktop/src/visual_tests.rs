@@ -40,6 +40,40 @@ fn tab_context_menu_is_fully_visible() {
     }
 }
 
+/// ADR 0019: con la lingua inglese le Preferenze sono disegnate in
+/// inglese (etichette, caselle, pulsanti, scelte) e nessuna etichetta
+/// italiana resta visibile.
+#[test]
+fn preferences_are_drawn_in_english() {
+    isolate_network();
+    let env = Env::new("vista-inglese");
+    let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
+    state.settings.set_language(Some("en"));
+    let task = update(&mut state, Msg::Nothing);
+    crate::menu_audit::drive(&mut state, task, &mut rt);
+    let _ = run_action(&mut state, Action::Preferences);
+    // Le scelte delle `pick_list` non sono widget `text`: il simulatore
+    // non le trova (verificate a vista: «Automatic»).
+    for label in [
+        "Font size",
+        "Line numbers",
+        "Enable Vim mode",
+        "Cancel",
+        "Apply",
+    ] {
+        assert!(visible(&state, label).is_some(), "«{label}» non visibile");
+    }
+    for label in [
+        "Dimensione carattere",
+        "Numeri di riga",
+        "Annulla",
+        "Applica",
+    ] {
+        assert_eq!(visible(&state, label), None, "«{label}» ancora in italiano");
+    }
+    crate::i18n::set_language("it");
+}
+
 #[test]
 fn escape_closes_print_and_page_setup() {
     isolate_network();
