@@ -143,7 +143,7 @@ struct Palette {
     check_box: Color,
 }
 
-fn palette(c: Chrome, dark: bool) -> Palette {
+fn palette(_c: Chrome, dark: bool) -> Palette {
     // `#308cc6`, l'evidenziazione predefinita di Qt Fusion.
     let highlight = Color::from_rgb8(0x30, 0x8c, 0xc6);
     if dark {
@@ -165,8 +165,10 @@ fn palette(c: Chrome, dark: bool) -> Palette {
             separator: Color::from_rgb8(0xdc, 0xdc, 0xdc),
             highlight,
             on_highlight: Color::WHITE,
-            text: c.text,
-            dim: Color::from_rgb8(0x80, 0x80, 0x80),
+            // Quasi-nero su superficie chiara: col rendering GPU il
+            // grigio del tema si schiarisce e le voci risultano sbiadite.
+            text: Color::from_rgb8(0x1a, 0x1a, 0x1a),
+            dim: Color::from_rgb8(0x5f, 0x5f, 0x5f),
             shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.18),
             check_box: Color::WHITE,
         }
@@ -210,7 +212,7 @@ pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
             text(menu.title.clone())
                 .size(LABEL_SIZE)
                 .font(iced::Font {
-                    weight: iced::font::Weight::Medium,
+                    weight: iced::font::Weight::Bold,
                     ..Default::default()
                 })
                 .color(color),
@@ -591,7 +593,7 @@ fn menu_row<'a>(
         text(label)
             .size(LABEL_SIZE)
             .font(iced::Font {
-                weight: iced::font::Weight::Medium,
+                weight: iced::font::Weight::Bold,
                 ..Default::default()
             })
             .color(fg)
