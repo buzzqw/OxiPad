@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#243447"/>
+      <stop offset="1" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffdf8"/>
+      <stop offset="1" stop-color="#efe9dd"/>
+    </linearGradient>
+    <linearGradient id="rust" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#b45309"/>
+      <stop offset="0.5" stop-color="#92400e"/>
+      <stop offset="1" stop-color="#6b2a12"/>
+    </linearGradient>
+    <clipPath id="paperClip">
+      <path d="M70 28h116a12 12 0 0 1 12 12v176a12 12 0 0 1-12 12H70a12 12 0 0 1-12-12V40a12 12 0 0 1 12-12z"/>
+    </clipPath>
+  </defs>
+
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)"/>
+
+  <rect x="64" y="38" width="140" height="200" rx="12" fill="#000" opacity="0.28"/>
+
+  <path d="M70 28h116a12 12 0 0 1 12 12v176a12 12 0 0 1-12 12H70a12 12 0 0 1-12-12V40a12 12 0 0 1 12-12z"
+        fill="url(#paper)" stroke="url(#rust)" stroke-width="9"/>
+
+  <g clip-path="url(#paperClip)">
+    <path d="M58 28h38L86 46 68 56 58 48z" fill="#9a3412" opacity="0.85"/>
+    <path d="M174 28h24v34l-20-12z" fill="#7c2d12" opacity="0.8"/>
+    <path d="M58 180l16 6 4 24-20 14z" fill="#b45309" opacity="0.8"/>
+    <path d="M198 170v36l-20 16-4-22z" fill="#9a3412" opacity="0.85"/>
+    <path d="M58 110l6 10-6 14z" fill="#7c2d12" opacity="0.7"/>
+    <path d="M198 84l-5 12 5 12z" fill="#b45309" opacity="0.7"/>
+
+    <circle cx="110" cy="148" r="38" fill="#b45309" opacity="0.12"/>
+    <circle cx="160" cy="62" r="14" fill="#b45309" opacity="0.16"/>
+    <circle cx="86" cy="202" r="7" fill="#7c2d12" opacity="0.35"/>
+    <circle cx="180" cy="132" r="4" fill="#7c2d12" opacity="0.4"/>
+  </g>
+
+  <rect x="82" y="80" width="80" height="10" rx="5" fill="#a8a29e"/>
+  <rect x="82" y="100" width="62" height="10" rx="5" fill="#c7c2b8"/>
+  <rect x="82" y="120" width="70" height="10" rx="5" fill="#c7c2b8"/>
+  <rect x="82" y="140" width="48" height="10" rx="5" fill="#c7c2b8"/>
+</svg>

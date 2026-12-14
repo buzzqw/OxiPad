@@ -21,7 +21,6 @@ PREFIX="${PREFIX:-$HOME/.local}"
 PROFILE="${PROFILE:-fast}"
 BIN_DIR="$PREFIX/bin"
 APPS_DIR="$PREFIX/share/applications"
-ICON_DIR="$PREFIX/share/icons/hicolor/256x256/apps"
 METAINFO_DIR="$PREFIX/share/metainfo"
 RUST_MIN="1.92"
 OS="$(uname -s)"
@@ -74,7 +73,6 @@ esac
 
 BIN_DIR="$PREFIX/bin"
 APPS_DIR="$PREFIX/share/applications"
-ICON_DIR="$PREFIX/share/icons/hicolor/256x256/apps"
 METAINFO_DIR="$PREFIX/share/metainfo"
 
 # ─── Rilevamento distribuzione ────────────────────────────────────────────────
@@ -382,7 +380,13 @@ build_and_install() {
     # pronta da copiare o lanciare senza cercarla in target/.
     install -Dm755 "$ROOT/target/$PROFILE/oxipad" "$ROOT/oxipad"
     install -Dm644 "$ROOT/assets/desktop/oxipad.desktop" "$APPS_DIR/oxipad.desktop"
-    install -Dm644 "$ROOT/assets/icons/oxipad.png" "$ICON_DIR/oxipad.png"
+    local size
+    for size in 16 32 48 64 128 256; do
+        install -Dm644 "$ROOT/assets/icons/oxipad_${size}.png" \
+            "$PREFIX/share/icons/hicolor/${size}x${size}/apps/oxipad.png"
+    done
+    install -Dm644 "$ROOT/assets/icons/oxipad.svg" \
+        "$PREFIX/share/icons/hicolor/scalable/apps/oxipad.svg"
     install -Dm644 "$ROOT/assets/desktop/io.github.buzzqw.OxiPad.metainfo.xml" \
         "$METAINFO_DIR/io.github.buzzqw.OxiPad.metainfo.xml"
 
