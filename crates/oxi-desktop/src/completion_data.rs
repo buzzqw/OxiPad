@@ -5168,8 +5168,6 @@ pub static ENVIRONMENT_OPTIONS: &[(&str, &[&str])] = &[
     ),
     ("minipage", &["t", "b", "c", "T", "B"]),
     ("minted", &["linenos", "breaklines", "fontsize=\\small"]),
-    ("multicols", &["2", "3", "4", "5"]),
-    ("multicols*", &["2", "3", "4", "5"]),
     ("sidewaysfigure", &["h", "t", "b", "p", "htbp"]),
     ("sidewaystable", &["h", "t", "b", "p", "htbp"]),
     ("subfigure", &["t", "b", "c"]),

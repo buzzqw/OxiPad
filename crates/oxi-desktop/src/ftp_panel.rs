@@ -25,6 +25,8 @@ use super::*;
 pub const DOCK: usize = 11;
 pub const DOCK_WIDTH: u16 = 360;
 const NAME_INPUT: &str = "oxipad-ftp-name";
+/// Primo campo del dialogo profilo: riceve il focus all'apertura.
+const PROFILE_NAME_INPUT: &str = "oxipad-ftp-profile-name";
 
 /// File remoto aperto in una scheda.
 #[derive(Debug, Clone)]
@@ -571,6 +573,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 error: String::new(),
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROFILE_NAME_INPUT);
         }
         Edit::ProfileChange => {
             let Some(index) = state.ftp.selected else {
@@ -588,6 +591,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 error: String::new(),
             });
             state.set_editor_keyboard(false);
+            return operation::focus(PROFILE_NAME_INPUT);
         }
         Edit::ProfileDelete => {
             if let Some(index) = state.ftp.selected {
@@ -953,16 +957,20 @@ pub fn profile_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
     let field = |label: &'static str, value: &str, index: u8, placeholder: &'static str| {
+        let mut input = text_input(placeholder, value)
+            .on_input(move |v| Msg::Ftp(Edit::Field(index, v)))
+            .secure(index == 4)
+            .size(12)
+            .style(qt_line_edit_style(c));
+        if index == 0 {
+            input = input.id(PROFILE_NAME_INPUT);
+        }
         row![
             text(label)
                 .size(12)
                 .color(c.text)
                 .width(Length::Fixed(150.0)),
-            text_input(placeholder, value)
-                .on_input(move |v| Msg::Ftp(Edit::Field(index, v)))
-                .secure(index == 4)
-                .size(12)
-                .style(qt_line_edit_style(c)),
+            input,
         ]
         .spacing(6)
         .align_y(iced::Alignment::Center)
@@ -1119,5 +1127,47 @@ mod tests {
             Edit::Done(Done::Uploaded(tab, "/www/index.html".into(), Ok(()))),
         );
         assert!(state.status.contains("Caricato"));
+    }
+
+    #[test]
+    fn tab_moves_focus_between_profile_fields() {
+        use crate::menu_audit::{Doc, Env, drive, fresh};
+        let env = Env::new("ftp-tab");
+        let (mut state, mut rt) = fresh(&env, 1, Doc::Md);
+        let _ = crate::run_action(&mut state, Action::FtpBrowser);
+        // Apertura profilo: il primo campo riceve focus.
+        let task = update(&mut state, Edit::ProfileNew);
+        let before = rt.focus_ops;
+        drive(&mut state, task, &mut rt);
+        assert!(rt.focus_ops > before, "focus iniziale sul nome assente");
+
+        // Tab nel dialogo: operazione di focus successivo.
+        let press = |state: &mut State, shift: bool| {
+            let key = keyboard::Key::Named(keyboard::key::Named::Tab);
+            let event = keyboard::Event::KeyPressed {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: keyboard::key::Physical::Unidentified(
+                    keyboard::key::NativeCode::Unidentified,
+                ),
+                location: keyboard::Location::Standard,
+                modifiers: if shift {
+                    keyboard::Modifiers::SHIFT
+                } else {
+                    keyboard::Modifiers::empty()
+                },
+                text: None,
+                repeat: false,
+            };
+            crate::update(state, Msg::Key(event))
+        };
+        let before = rt.focus_ops;
+        let task = press(&mut state, false);
+        drive(&mut state, task, &mut rt);
+        assert!(rt.focus_ops > before, "Tab non sposta il focus");
+        let before = rt.focus_ops;
+        let task = press(&mut state, true);
+        drive(&mut state, task, &mut rt);
+        assert!(rt.focus_ops > before, "Shift+Tab non sposta il focus");
     }
 }

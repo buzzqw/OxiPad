@@ -212,6 +212,32 @@ pub fn detect_context(line_before_caret: &str) -> Option<DetectedContext> {
             });
         }
     }
+    // 3a) Argomento obbligatorio dopo \begin{env}{...} (o [opts]{...}):
+    // `\begin{multicols}{` -> valori dell'argomento (Brace sull'ambiente).
+    if let Some(open) = rfind(line, "\\begin{") {
+        let rest = &line[open + "\\begin{".len()..];
+        if let Some(close) = rest.find('}') {
+            let env = &rest[..close];
+            let mut after = &rest[close + 1..];
+            if let Some(bracket) = after.strip_prefix('[')
+                && let Some(end) = bracket.find(']')
+            {
+                after = &after[end + 2..];
+            }
+            if let Some(prefix) = after.strip_prefix('{')
+                && !prefix.contains('}')
+                && !env.is_empty()
+            {
+                return Some(DetectedContext {
+                    detected: Detected::Brace {
+                        command: env.to_string(),
+                    },
+                    prefix: prefix.to_string(),
+                    replace_start_in_line: line.len() - prefix.len(),
+                });
+            }
+        }
+    }
     // 3b) \mintinline{linguaggio}{...} / \mint{linguaggio}{...}
     for cmd in ["mint", "mintinline", "inputminted", "newminted"] {
         let needle = format!("\\{cmd}{{");
@@ -1852,6 +1878,25 @@ fn brace_candidates(
                 }
             }
         }
+        "multicols" | "multicols*" => {
+            // Numero di colonne obbligatorio: \begin{multicols}{n}
+            for value in ["2", "3", "4", "5"] {
+                if starts_with_ci(value, &prefix_key) {
+                    push_candidate(
+                        out,
+                        seen,
+                        exact,
+                        &prefix_key,
+                        value.to_string(),
+                        value.to_string(),
+                        String::new(),
+                        "argument",
+                        None,
+                        0,
+                    );
+                }
+            }
+        }
         _ => {
             // Argomento generico: prima gli argomenti già usati con lo
             // stesso comando (dal più frequente), poi le parole.
@@ -2167,6 +2212,24 @@ mod tests {
             }
         );
         assert_eq!(opt.prefix, "wid");
+    }
+
+    #[test]
+    fn multicols_argument_offers_column_counts() {
+        let detected = detect_context("\\begin{multicols}{").unwrap();
+        assert_eq!(
+            detected.detected,
+            Detected::Brace {
+                command: "multicols".to_string()
+            }
+        );
+        let inp = inputs(&[], None, None, &[]);
+        let out = candidates(&detected, &inp, 0, true);
+        let labels: Vec<&str> = out.iter().map(|c| c.label.as_str()).collect();
+        assert!(
+            labels.contains(&"2") && labels.contains(&"3") && labels.contains(&"5"),
+            "{labels:?}"
+        );
     }
 
     #[test]

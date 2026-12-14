@@ -950,9 +950,17 @@ impl State {
             if env_begin {
                 let name = candidate.label.clone();
                 let head = if partial_environment { "\\begin{" } else { "" };
-                candidate.insert = format!("{head}{name}}}\n\n\\end{{{name}}}");
-                candidate.caret_at = Some(head.len() + name.len() + 1);
-                candidate.select_len = 0;
+                if matches!(name.as_str(), "multicols" | "multicols*") {
+                    // Argomento obbligatorio {colonne}: proposto già
+                    // scritto (2 preselezionato, si sovrascrive digitando).
+                    candidate.insert = format!("{head}{name}}}{{2}}\n\n\\end{{{name}}}");
+                    candidate.caret_at = Some(head.len() + name.len() + 2);
+                    candidate.select_len = 1;
+                } else {
+                    candidate.insert = format!("{head}{name}}}\n\n\\end{{{name}}}");
+                    candidate.caret_at = Some(head.len() + name.len() + 1);
+                    candidate.select_len = 0;
+                }
                 let caret_now = self.documents.get(&tab).map_or(0, |editor| {
                     (editor.selection().head.0 as usize).min(editor.text().len())
                 });

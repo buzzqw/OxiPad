@@ -168,7 +168,7 @@ pub(crate) fn isolate_network() {
 pub(crate) struct Runtime {
     clipboard: String,
     exited: bool,
-    focus_ops: usize,
+    pub(crate) focus_ops: usize,
     /// Messaggi elaborati (Debug, troncati), per le verifiche asincrone.
     messages: Vec<String>,
 }

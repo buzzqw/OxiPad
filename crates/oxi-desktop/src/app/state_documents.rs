@@ -1120,6 +1120,9 @@ impl State {
         if self.panels.right_open {
             self.refresh_markdown();
         }
+        // Le modifiche via edit_with/find-sostituisci contano come
+        // digitazione per la rinomina sincronizzata degli ambienti.
+        env_sync::follow(self);
     }
 
     /// Rilegge da disco il documento della scheda.

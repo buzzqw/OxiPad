@@ -3007,6 +3007,11 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     let before = state.status.clone();
     let typed = matches!(msg, Msg::Editor(EditorMsg::Key(_)));
     find_dock::remember(state, &msg);
+    // Arma il watch di rinomina ambiente col nome PRE-modifica: senza,
+    // la prima battuta con cursore già nel nome perderebbe il baseline.
+    if editor_msg {
+        env_sync::follow(state);
+    }
     let task = update_inner(state, msg);
     state.sync_modals();
     update_panels::reconcile_panel_layout(state);

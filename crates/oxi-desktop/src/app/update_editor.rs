@@ -588,6 +588,24 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                     incremental::update(state, edit);
                     return Task::none();
                 }
+                // Tab/Shift+Tab: navigazione tra i campi quando la
+                // tastiera è in un dialogo o in un pannello con campi
+                // (editor disabilitato). Sulla griglia foglio il Tab
+                // resta lo spostamento di cella.
+                if matches!(key, keyboard::Key::Named(Named::Tab))
+                    && state.open_top.is_none()
+                    && (state.dialog_open() || !state.editor_keyboard)
+                    && (state.dialog_open()
+                        || !state
+                            .active()
+                            .is_some_and(|tab| state.sheet_tabs.contains_key(&tab)))
+                {
+                    return if modifiers.shift() {
+                        operation::focus_previous()
+                    } else {
+                        operation::focus_next()
+                    };
+                }
                 // Come un dialogo modale Qt: sotto non si agisce (una
                 // scorciatoia apriva un secondo dialogo dietro al primo).
                 if !state.dialog_open()

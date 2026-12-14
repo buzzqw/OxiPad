@@ -1404,6 +1404,45 @@ fn renaming_an_environment_updates_its_other_end() {
     assert_eq!(state.active_editor().unwrap().cursor().0, 14);
 }
 
+/// Digitare `x` in `\begin{tabular}` (percorso tastiera reale) deve
+/// rinominare anche `\end{tabular}` in `\end{tabularx}` all'uscita.
+#[test]
+fn typing_in_a_begin_environment_renames_its_end() {
+    isolate_network();
+    let env = Env::new("vista-ambiente-x");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    state.edit_with(|source, _| {
+        Some(textops::Edit {
+            start: 0,
+            end: source.len(),
+            text: "\\begin{tabular}{cc}\na & b \\\\\n\\end{tabular}\n".to_string(),
+            selection: (14, 14),
+        })
+    });
+    // Cursore in fondo al nome: digita `x`, poi esce dal token (freccia dx).
+    let type_key = |state: &mut State, input: oxi_editor::KeyInput| {
+        let _ = update(state, Msg::Editor(EditorMsg::Key(input)));
+    };
+    type_key(&mut state, oxi_editor::KeyInput::text("x".to_string()));
+    assert!(
+        state
+            .active_editor()
+            .unwrap()
+            .text()
+            .contains("\\begin{tabularx}"),
+        "begin non modificato: {}",
+        state.active_editor().unwrap().text()
+    );
+    type_key(
+        &mut state,
+        oxi_editor::KeyInput::new(oxi_editor::Key::Right),
+    );
+    assert_eq!(
+        state.active_editor().unwrap().text(),
+        "\\begin{tabularx}{cc}\na & b \\\\\n\\end{tabularx}\n"
+    );
+}
+
 /// Un'immagine trascinata apre l'assistente in LaTeX e viene copiata in
 /// `assets` in Markdown; gli altri file si aprono.
 #[test]
