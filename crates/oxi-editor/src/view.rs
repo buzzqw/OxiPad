@@ -1068,27 +1068,12 @@ fn horizontal_target(editor: &Editor, bounds: Rectangle, x: f32) -> u64 {
 }
 
 fn paint_scrollbars(editor: &Editor, palette: &Palette, frame: &mut Frame, bounds: Rectangle) {
-    let track_color = palette.gutter_background;
     let thumb_color = Color {
         a: 0.65,
         ..palette.gutter_text
     };
-    // Corridoio verticale, orizzontale e angolo.
-    frame.fill_rectangle(
-        Point::new(bounds.width - SCROLLBAR_W, 0.0),
-        Size::new(SCROLLBAR_W, bounds.height - SCROLLBAR_W),
-        track_color,
-    );
-    frame.fill_rectangle(
-        Point::new(0.0, bounds.height - SCROLLBAR_W),
-        Size::new(bounds.width - SCROLLBAR_W, SCROLLBAR_W),
-        track_color,
-    );
-    frame.fill_rectangle(
-        Point::new(bounds.width - SCROLLBAR_W, bounds.height - SCROLLBAR_W),
-        Size::new(SCROLLBAR_W, SCROLLBAR_W),
-        track_color,
-    );
+    // Niente track pieno: con il divisore dei pannelli a fianco si
+    // leggeva come una seconda barra di scorrimento. Resta il thumb.
     let (_, thumb, y) = vertical_thumb(editor, bounds);
     frame.fill_rectangle(
         Point::new(bounds.width - SCROLLBAR_W + 2.0, y + 1.0),

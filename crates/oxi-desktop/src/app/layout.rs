@@ -23,11 +23,16 @@ pub(crate) fn vertical_splitter<'a>(
     tooltip_text: String,
     c: Chrome,
 ) -> Element<'a, Msg> {
-    // Scanalatura sottile stile Qt (area di presa 9 px, linea 2 px).
+    // Scanalatura sottile stile Qt (area di presa 9 px): semitrasparente
+    // a riposo, così a fianco della scrollbar dell'editor non si legge
+    // come una seconda barra di scorrimento.
     let groove =
         container(Space::new().width(Length::Fixed(2.0)).height(Length::Fill)).style(move |_| {
             container::Style {
-                background: Some(Background::Color(c.border)),
+                background: Some(Background::Color(Color {
+                    a: 0.35,
+                    ..c.border
+                })),
                 ..Default::default()
             }
         });
@@ -63,7 +68,10 @@ pub(crate) fn horizontal_splitter<'a>(
     let groove =
         container(Space::new().width(Length::Fill).height(Length::Fixed(2.0))).style(move |_| {
             container::Style {
-                background: Some(Background::Color(c.border)),
+                background: Some(Background::Color(Color {
+                    a: 0.35,
+                    ..c.border
+                })),
                 ..Default::default()
             }
         });
