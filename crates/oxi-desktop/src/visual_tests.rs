@@ -1676,3 +1676,102 @@ fn escape_closes_the_command_palette() {
     // Senza niente da chiudere l'Esc catturato non tocca l'editor.
     let _ = update(&mut state, Msg::EscapeCaptured(event));
 }
+
+/// Stress: raffica deterministica (LCG) di toggle contraddittori,
+/// cambio tema su tutti i temi, ciclo dei modi di evidenziazione e
+/// apertura/chiusura dialoghi. A ogni passo la scheda attiva deve
+/// sopravvivere; ogni 50 passi la finestra viene disposta davvero.
+#[test]
+fn raffica_toggle_contrastanti_non_crolla() {
+    fn lcg(state: &mut u64) -> u64 {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *state >> 33
+    }
+
+    isolate_network();
+    let env = Env::new("vista-raffica");
+    let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
+    let toggles = [
+        Action::ToggleWordWrap,
+        Action::ToggleMinimap,
+        Action::ToggleMinimapHover,
+        Action::ToggleLineNumbers,
+        Action::ToggleToolbar,
+        Action::ToggleLangToolbar,
+        Action::ToggleStatusbar,
+        Action::ToggleBreadcrumbs,
+        Action::ToggleFoldMargin,
+        Action::ToggleShowWhitespace,
+        Action::ToggleShowEol,
+        Action::ToggleAutoIndent,
+        Action::ToggleAutoClose,
+        Action::ToggleSmartTypography,
+        Action::ToggleParagraphFocus,
+        Action::ToggleReadOnly,
+        Action::ToggleFocusMode,
+        Action::ToggleTypewriterMode,
+        Action::TogglePlainTextMode,
+        Action::ToggleSmartHighlight,
+        Action::ToggleGitGutter,
+        Action::ToggleLeftPanel,
+        Action::ToggleRightPanel,
+        Action::ToggleBottomPanel,
+        Action::ToggleTheme,
+    ];
+    let themes = crate::themes::theme_names();
+    let modes = crate::menu::languages();
+    assert!(themes.len() >= 10 && modes.len() >= 10);
+
+    let mut rng = 0x2545_f491_4f6c_dd1d_u64;
+    for step in 0..400 {
+        match (lcg(&mut rng) as usize) % 5 {
+            0 => {
+                let action = toggles[(lcg(&mut rng) as usize) % toggles.len()].clone();
+                let task = run_action(&mut state, action);
+                crate::menu_audit::drive(&mut state, task, &mut rt);
+            }
+            1 => {
+                let name = &themes[(lcg(&mut rng) as usize) % themes.len()];
+                state.settings.set_theme(name);
+            }
+            2 => {
+                let mode = modes[(lcg(&mut rng) as usize) % modes.len()];
+                if let Some(editor) = state.active_editor_mut() {
+                    editor.set_highlight_mode(mode);
+                }
+                // Le combinazioni assurde (focus+typewriter+wrap spento…)
+                // passano anche dal rendering completo.
+                let task = update(&mut state, Msg::Nothing);
+                crate::menu_audit::drive(&mut state, task, &mut rt);
+            }
+            3 => {
+                let task = run_action(&mut state, Action::Preferences);
+                crate::menu_audit::drive(&mut state, task, &mut rt);
+            }
+            _ => {
+                let task = update(&mut state, Msg::Nothing);
+                crate::menu_audit::drive(&mut state, task, &mut rt);
+            }
+        }
+        assert!(
+            state.active().is_some(),
+            "scheda attiva persa al passo {step}"
+        );
+        if step % 50 == 49 {
+            let _sim = Simulator::with_size(
+                iced::Settings::default(),
+                iced::Size::new(WINDOW.0, WINDOW.1),
+                view(&state),
+            );
+        }
+    }
+    // Stato finale sano: un tema valido è attivo e la vista dispone.
+    assert!(themes.iter().any(|t| t == &state.settings.theme_name()));
+    let _sim = Simulator::with_size(
+        iced::Settings::default(),
+        iced::Size::new(WINDOW.0, WINDOW.1),
+        view(&state),
+    );
+}
