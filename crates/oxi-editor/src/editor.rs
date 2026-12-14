@@ -4092,7 +4092,9 @@ impl Editor {
 
     /// Frase attorno a `at` dentro il suo paragrafo: confini ai
     /// terminatori `.`/`!`/`?` seguiti da spazio o fine paragrafo
-    /// (il punto decimale fra cifre non conta).
+    /// (il punto decimale fra cifre non conta) e all'interruzione di
+    /// riga LaTeX `\\` (così nelle tabelle la "frase" è la riga).
+    /// Senza alcun terminatore nel paragrafo, ricade sulla riga.
     fn sentence_range_at(&self, at: usize) -> (usize, usize) {
         let (start_para, end_para) = self.paragraph_range_at(at);
         if start_para >= end_para || at < start_para || at > end_para {
@@ -4101,41 +4103,93 @@ impl Editor {
         let slice = &self.text[start_para..end_para];
         let chars: Vec<(usize, char)> = slice.char_indices().collect();
         let at_rel = at - start_para;
-        let is_terminator = |i: usize| -> bool {
+        // Indice esclusivo di fine frase se in `i` inizia un terminatore.
+        let terminator_end = |i: usize| -> Option<usize> {
             let (_, c) = chars[i];
-            if !matches!(c, '.' | '!' | '?') {
-                return false;
-            }
             let prev = (i > 0).then(|| chars[i - 1].1);
             let next = chars.get(i + 1).map(|(_, c)| *c);
+            if c == '\\' && next == Some('\\') {
+                return Some(i + 2);
+            }
+            if !matches!(c, '.' | '!' | '?') {
+                return None;
+            }
             if c == '.'
                 && prev.is_some_and(|p| p.is_ascii_digit())
                 && next.is_some_and(|n| n.is_ascii_digit())
             {
-                return false;
+                return None;
             }
-            next.is_none() || next.is_some_and(|n| n.is_whitespace())
+            (next.is_none() || next.is_some_and(|n| n.is_whitespace())).then_some(i + 1)
         };
         let mut start = 0usize;
+        let mut found_start = false;
         for (i, &(byte_index, _)) in chars.iter().enumerate() {
             if byte_index >= at_rel {
                 break;
             }
-            if is_terminator(i) {
-                start = i + 1;
+            if let Some(end) = terminator_end(i) {
+                start = end;
+                found_start = true;
+            }
+        }
+        if !found_start {
+            // Confine debole: riga che segue una riga strutturale
+            // (`\begin{...}{...}` chiusa da `}` o da `\\`) inizia una
+            // nuova "frase" (la riga di una tabella dopo l'intestazione).
+            let at_line = self.line_of(at);
+            if at_line > self.line_of(start_para) {
+                let previous = self.line_text(at_line as u64 - 1);
+                let previous = previous.trim_end();
+                if previous.ends_with('}') || previous.ends_with("\\\\") {
+                    let line_start = self.line_starts[at_line] - start_para;
+                    if let Some(at_index) = chars
+                        .iter()
+                        .position(|(byte, c)| *byte >= line_start && !c.is_whitespace())
+                    {
+                        start = at_index;
+                    }
+                }
             }
         }
         while start < chars.len() && chars[start].1.is_whitespace() {
             start += 1;
         }
         let mut end = chars.len();
-        let mut i = 0;
-        while i < chars.len() {
-            if chars[i].0 > at_rel && is_terminator(i) {
-                end = i + 1;
+        let mut found_end = false;
+        for (i, &(byte_index, _)) in chars.iter().enumerate() {
+            if byte_index >= at_rel
+                && let Some(term_end) = terminator_end(i)
+            {
+                end = term_end;
+                found_end = true;
                 break;
             }
-            i += 1;
+        }
+        if !found_start && !found_end {
+            // Nessun terminatore nel paragrafo: la riga è l'unità.
+            let line = self.line_of(at);
+            let mut start = self.line_starts[line];
+            let mut end = self.line_end(line);
+            while start < end && self.text[start..].starts_with(|c: char| c.is_whitespace()) {
+                start += self.text[start..]
+                    .chars()
+                    .next()
+                    .map_or(1, |c| c.len_utf8());
+            }
+            while end > start {
+                let previous = self.prev_boundary(end);
+                if self.text[previous..end]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_whitespace())
+                {
+                    end = previous;
+                } else {
+                    break;
+                }
+            }
+            return (start, end);
         }
         let to_abs = |index: usize| -> usize {
             if index >= chars.len() {

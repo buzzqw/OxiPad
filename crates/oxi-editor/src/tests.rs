@@ -1349,6 +1349,12 @@ fn triplo_click_seleziona_la_frase_e_quadruplo_il_paragrafo() {
         column: 20,
     });
     assert_eq!(e.selected_text(), "Il valore è 1.5 volte.");
+    // In tabella la "frase" è la riga, chiusa da \\.
+    let mut e = Editor::from_text("\\begin{tabular}{cc}\na & b \\\\\nc & d \\\\\n\\end{tabular}\n");
+    e.handle(Message::SelectSentence { line: 1, column: 2 });
+    assert_eq!(e.selected_text(), "a & b \\\\");
+    e.handle(Message::SelectSentence { line: 2, column: 2 });
+    assert_eq!(e.selected_text(), "c & d \\\\");
 }
 
 #[test]
