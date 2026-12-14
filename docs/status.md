@@ -58,10 +58,17 @@ Tectonic is still unverified (Tectonic is not installed).
 
 - LaTeX lexer: **11.5 ms / 3 MB** (261 MB/s) on `samples/OBSSv2.tex`, 18.7 ms
   on denser `samples/SADE.tex` — methodology in [`bench/lexer.md`](bench/lexer.md).
-- Typing latency (Xvfb, software rendering, Intel N97): key→draw p50 65.6 ms
-  in release, dominated by tiny-skia rasterization on this hardware; the same
-  harness measured 2.4 ms key→geometry on an Intel i7-1355U. The
-  application-side work (update+view+geometry) is ~6 ms p50 here.
+- Typing latency, Intel N97, 1 MB LaTeX document, cursor at the end
+  (`tools/bench/bench_ui_latency.py`, `fast` profile, 200 keys):
+  - Xvfb (software): key→draw **p50 5.0 ms, p95 13.6 ms** (was 81 / 104);
+    outline 5.1/14.6, minimap 10.6/14.4, preview 18.2/28.2.
+  - Real display (Xorg, Intel ADL-N GPU via wgpu/Vulkan, `--display :0`):
+    **p50 12.1 ms, p95 20.7 ms** (was 80 / 101).
+  - The old figure was *not* rasterization: the real GPU measured the same
+    80 ms. 73 ms were a quadratic loop in `Editor::fold_markers` run on
+    every draw; the rest was completion rescanning the whole prefix and
+    resolving project files on the UI thread. Remaining: preview/minimap
+    view building and vsync wait on the real display.
 
 ## Known limitations
 

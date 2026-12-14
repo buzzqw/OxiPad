@@ -699,6 +699,14 @@ pub struct Editor {
     undo_selections: Vec<(SelectionSet, SelectionSet)>,
     redo_selections: Vec<(SelectionSet, SelectionSet)>,
     revision: u64,
+    /// Identità dell'istanza: un documento ricaricato è un editor nuovo
+    /// che riparte da `revision == 0`; le cache esterne la confrontano.
+    instance: u64,
+    /// `(revisione, primo byte modificato)` delle ultime modifiche, per
+    /// [`Self::unchanged_prefix_since`]. Limitato a [`CHANGE_LOG_LEN`].
+    change_log: std::collections::VecDeque<(u64, usize)>,
+    /// Revisioni `<= change_floor` non sono più coperte dal registro.
+    change_floor: u64,
     read_only: bool,
     show_line_numbers: bool,
     /// Margine di piegatura nel gutter (frecce per le regioni piegabili).
@@ -808,6 +816,12 @@ impl Editor {
             undo_selections: Vec::new(),
             redo_selections: Vec::new(),
             revision: 0,
+            instance: {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
+            change_log: std::collections::VecDeque::new(),
+            change_floor: 0,
             read_only: false,
             show_line_numbers: true,
             show_fold_margin: true,
@@ -1021,13 +1035,7 @@ impl Editor {
         let mut regions: Vec<(usize, usize)> = Vec::new();
 
         // Rientro: un blocco parte quando la riga seguente è più rientrata.
-        let indent = |line: usize| -> usize {
-            self.line_text(line as u64)
-                .chars()
-                .take_while(|c| *c == ' ' || *c == '\t')
-                .map(|c| if c == '\t' { 4 } else { 1 })
-                .sum()
-        };
+        let indent = |line: usize| -> usize { fold_indent(self.line_text(line as u64)) };
         let mut line = 0;
         while line + 1 < line_count {
             let current = indent(line);
@@ -1054,24 +1062,19 @@ impl Editor {
         // Ambienti LaTeX: `\begin{env}` … `\end{env}` con annidamento.
         let mut stack: Vec<(usize, String)> = Vec::new();
         for line in 0..line_count {
-            let text = self.line_text(line as u64);
-            let mut rest = text;
-            while let Some(at) = rest.find('\\') {
-                let tail = &rest[at..];
-                if let Some(name) = tail.strip_prefix("\\begin{") {
-                    let env: String = name.chars().take_while(|c| *c != '}').collect();
-                    stack.push((line, env));
-                } else if let Some(name) = tail.strip_prefix("\\end{") {
-                    let env: String = name.chars().take_while(|c| *c != '}').collect();
-                    if let Some(pos) = stack.iter().rposition(|(_, open)| *open == env) {
-                        let (start, _) = stack.remove(pos);
-                        if line > start {
-                            regions.push((start, line));
+            for token in fold_env_tokens(self.line_text(line as u64)) {
+                match token {
+                    FoldToken::Begin(env) => stack.push((line, env.to_string())),
+                    FoldToken::End(env) => {
+                        if let Some(pos) = stack.iter().rposition(|(_, open)| open == env) {
+                            let (start, _) = stack.remove(pos);
+                            if line > start {
+                                regions.push((start, line));
+                            }
+                            stack.truncate(pos);
                         }
-                        stack.truncate(pos);
                     }
                 }
-                rest = &tail[1..];
             }
         }
 
@@ -1094,18 +1097,20 @@ impl Editor {
     /// Una riga compare una volta sola anche se più regioni vi iniziano.
     #[must_use]
     pub fn fold_markers(&self) -> Vec<(usize, bool)> {
+        // Le regioni sono ordinate (`fold_regions` ordina e deduplica):
+        // le intestazioni uguali sono consecutive e basta un passaggio
+        // lineare. La versione precedente cercava ogni intestazione fra
+        // quelle già raccolte: quadratica, ~68 ms per tasto su 1 MB.
+        let folded: std::collections::HashSet<usize> =
+            self.folded.iter().map(|(start, _)| *start).collect();
         let mut markers: Vec<(usize, bool)> = Vec::new();
         for (start, _end) in self.cached_fold_regions() {
-            let folded = self
-                .folded
-                .iter()
-                .any(|(folded_start, _)| *folded_start == start);
-            match markers.iter_mut().find(|(line, _)| *line == start) {
-                Some((_, flag)) => *flag |= folded,
-                None => markers.push((start, folded)),
+            let is_folded = folded.contains(&start);
+            match markers.last_mut() {
+                Some((line, flag)) if *line == start => *flag |= is_folded,
+                _ => markers.push((start, is_folded)),
             }
         }
-        markers.sort_unstable_by_key(|(line, _)| *line);
         markers
     }
 
@@ -1714,6 +1719,33 @@ impl Editor {
     /// Cresce a ogni modifica, undo o redo: il guscio lo usa per "modificato".
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Identità di questo editor (unica nel processo).
+    #[must_use]
+    pub fn instance_id(&self) -> u64 {
+        self.instance
+    }
+
+    /// Byte fino al quale il testo è identico a com'era alla revisione
+    /// `revision`: il minimo inizio delle modifiche successive
+    /// (`usize::MAX` se non ce ne sono). `None` se la revisione è troppo
+    /// vecchia per il registro: il chiamante deve ricalcolare tutto.
+    /// Serve alle cache che scandiscono il prefisso prima del cursore,
+    /// per riprendere da un punto di controllo invece che dall'inizio.
+    #[must_use]
+    pub fn unchanged_prefix_since(&self, revision: u64) -> Option<usize> {
+        if revision > self.revision || revision < self.change_floor {
+            return None;
+        }
+        Some(
+            self.change_log
+                .iter()
+                .filter(|(rev, _)| *rev > revision)
+                .map(|(_, start)| *start)
+                .min()
+                .unwrap_or(usize::MAX),
+        )
     }
 
     pub fn line_count(&self) -> u64 {
@@ -4512,6 +4544,12 @@ impl Editor {
         // Da snapshot mappato la prima modifica materializza lo stato
         // già post-edit del buffer: niente doppia applicazione.
         let was_mapped = self.text.is_mapped();
+        // Piegatura, in coordinate pre-edit: `None` = regioni invariate.
+        let fold_shifts = if clear_folds {
+            None
+        } else {
+            self.fold_line_shifts(edits, was_mapped)
+        };
         if was_mapped {
             self.text = TextSnapshot::Owned(self.buffer.text());
         }
@@ -4548,7 +4586,81 @@ impl Editor {
         if clear_folds {
             self.folded.clear();
             self.fold_cache.replace(None);
+        } else if let Some(shifts) = fold_shifts {
+            // La struttura può essere cambiata: regioni da ricalcolare.
+            // Le pieghe aperte dall'utente seguono lo spostamento delle
+            // righe; quelle toccate dalla modifica si riaprono, così una
+            // piega non nasconde mai righe che non le appartengono più.
+            self.fold_cache.replace(None);
+            for &(first, last, delta) in shifts.iter().rev() {
+                self.folded.retain_mut(|(start, end)| {
+                    if *end < first {
+                        true
+                    } else if *start > last {
+                        *start = start.saturating_add_signed(delta);
+                        *end = end.saturating_add_signed(delta);
+                        true
+                    } else {
+                        false
+                    }
+                });
+            }
         }
+    }
+
+    /// Effetto delle modifiche (coordinate pre-edit) sulla piegatura.
+    ///
+    /// `None` se nessuna modifica può cambiare le regioni: modifica dentro
+    /// una sola riga, senza a capo, che lascia identici rientro, stato
+    /// «riga vuota» e token `\begin`/`\end` della riga — gli unici dati che
+    /// [`Self::fold_regions`] legge. È il caso della digitazione normale, che
+    /// così non paga la scansione dell'intero documento a ogni tasto.
+    /// Altrimenti, per ogni modifica: `(prima riga, ultima riga, delta righe)`.
+    fn fold_line_shifts(
+        &self,
+        edits: &[(usize, usize, &str)],
+        was_mapped: bool,
+    ) -> Option<Vec<(usize, usize, isize)>> {
+        let line_of = |offset: usize| self.line_starts.partition_point(|&s| s <= offset) - 1;
+        let neutral = |start: usize, end: usize, inserted: &str| {
+            /// Oltre questa lunghezza di riga il confronto costerebbe come
+            /// la scansione completa: si ricalcola e basta.
+            const MAX_LINE: usize = 64 * 1024;
+            if was_mapped || inserted.contains(['\n', '\r']) {
+                return false;
+            }
+            let line = line_of(start);
+            let line_start = self.line_starts[line];
+            let line_end = self.line_end(line);
+            if end > line_end || line_end - line_start > MAX_LINE {
+                return false;
+            }
+            let old = &self.text[line_start..line_end];
+            let mut new = String::with_capacity(old.len() + inserted.len());
+            new.push_str(&old[..start - line_start]);
+            new.push_str(inserted);
+            new.push_str(&old[end - line_start..]);
+            fold_indent(old) == fold_indent(&new)
+                && old.trim().is_empty() == new.trim().is_empty()
+                && fold_env_tokens(old).eq(fold_env_tokens(&new))
+        };
+        if edits
+            .iter()
+            .all(|&(start, end, inserted)| neutral(start, end, inserted))
+        {
+            return None;
+        }
+        Some(
+            edits
+                .iter()
+                .map(|&(start, end, inserted)| {
+                    let first = line_of(start);
+                    let last = line_of(end);
+                    let added = inserted.matches('\n').count() as isize;
+                    (first, last, added - (last - first) as isize)
+                })
+                .collect(),
+        )
     }
 
     /// Single-edit `line_starts` splice; see [`Self::refresh_from`].
@@ -4571,6 +4683,17 @@ impl Editor {
     }
 
     fn refresh_highlighter(&mut self, offset: Option<usize>) {
+        // Ogni modifica del testo passa di qui subito prima che la
+        // revisione avanzi: la si registra come revisione successiva.
+        // Una chiamata senza avanzamento (cambio modalità) aggiunge solo
+        // un'invalidazione in più, mai una in meno.
+        if self.change_log.len() == CHANGE_LOG_LEN
+            && let Some((rev, _)) = self.change_log.pop_front()
+        {
+            self.change_floor = self.change_floor.max(rev);
+        }
+        self.change_log
+            .push_back((self.revision + 1, offset.unwrap_or(0)));
         #[cfg(feature = "highlight")]
         {
             let mut highlighter = self.highlighter.borrow_mut();
@@ -5021,4 +5144,36 @@ mod environment_tests {
             );
         }
     }
+}
+
+/// Modifiche ricordate da [`Editor::unchanged_prefix_since`].
+const CHANGE_LOG_LEN: usize = 256;
+
+/// Rientro di una riga per la piegatura (tab = 4 colonne).
+fn fold_indent(line: &str) -> usize {
+    line.chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .map(|c| if c == '\t' { 4 } else { 1 })
+        .sum()
+}
+
+/// Token `\begin{env}` / `\end{env}` di una riga, nell'ordine.
+#[derive(Debug, PartialEq, Eq)]
+enum FoldToken<'a> {
+    Begin(&'a str),
+    End(&'a str),
+}
+
+fn fold_env_tokens(line: &str) -> impl Iterator<Item = FoldToken<'_>> {
+    let env = |name: &str| -> usize { name.find('}').unwrap_or(name.len()) };
+    line.match_indices('\\').filter_map(move |(at, _)| {
+        let tail = &line[at..];
+        if let Some(name) = tail.strip_prefix("\\begin{") {
+            Some(FoldToken::Begin(&name[..env(name)]))
+        } else if let Some(name) = tail.strip_prefix("\\end{") {
+            Some(FoldToken::End(&name[..env(name)]))
+        } else {
+            None
+        }
+    })
 }

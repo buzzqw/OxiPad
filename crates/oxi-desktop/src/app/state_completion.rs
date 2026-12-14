@@ -509,10 +509,13 @@ impl State {
             if *cached_revision != revision
                 && self.latex_index_job.is_none()
                 && built_at.elapsed() >= Duration::from_millis(400)
-                && let Some((path, text, files)) = self.active_latex_sources()
+                && let Some((path, text)) = self.active_latex_text()
             {
+                // Anche la risoluzione dei file del progetto (letture dal
+                // disco, 12-18 ms per tasto ogni 400 ms) va in sottofondo.
                 let (sender, receiver) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
+                    let files = super::state_latex::latex_source_files(path.as_deref(), &text);
                     let _ = sender.send(Arc::new(build_latex_index(path, text, files)));
                 });
                 self.latex_index_job = Some((tab, revision, receiver));
@@ -681,7 +684,13 @@ impl State {
                 return;
             };
             let text = editor.text();
-            let blocked = is_latex && latex_completion_blocked(&text[..caret]);
+            // Commento/verbatim e ambienti aperti: una sola passata,
+            // ripresa dall'ultimo punto di controllo valido.
+            let (blocked, open_environments) = if is_latex {
+                self.prefix_scan.scan(editor, caret)
+            } else {
+                (false, Vec::new())
+            };
             let line_start = text[..caret].rfind('\n').map_or(0, |nl| nl + 1);
             let detected = completion::detect_context(&text[line_start..caret]);
             let file_candidates = detected
@@ -700,11 +709,7 @@ impl State {
                     )
                 })
                 .unwrap_or_default();
-            let open_environments = if is_latex {
-                open_environments_before(&text[..caret])
-            } else {
-                Vec::new()
-            };
+
             let mut latex_context = completion::LatexContext::default();
             if is_latex && let Some(found) = &detected {
                 // Inizio del comando che si sta scrivendo (o di cui si

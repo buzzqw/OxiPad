@@ -2197,3 +2197,151 @@ fn riattivare_wrap_azzera_lo_scroll_orizzontale() {
             .starts_with("parola")
     );
 }
+
+/// Profilo manuale del costo per tasto sul documento LaTeX da 1 MB del
+/// benchmark UI: `cargo test --profile fast -p oxi-editor --lib
+/// profilo_costo_per_tasto -- --ignored --nocapture`.
+#[test]
+#[ignore = "profilo manuale"]
+fn profilo_costo_per_tasto() {
+    use std::time::Instant;
+    let unit = "\\section{Sezione}\nTesto con $x^2$ e \\textbf{grassetto}.\n\\begin{equation}\n  a = b + c\n\\end{equation}\n";
+    let text = unit.repeat(1024 * 1024 / unit.len() + 2);
+    let mut editor = Editor::from_text(&text[..1024 * 1024]);
+    editor.set_highlight_mode(HighlightMode::Latex);
+    let len = editor.buffer().len_bytes();
+    editor.set_selection(Selection::caret(ByteOffset(len)));
+    editor.set_viewport(60, 150);
+    let mut totals = [0f64; 7];
+    let rounds = 30;
+    for _ in 0..rounds {
+        let t = Instant::now();
+        editor.handle(Message::Key(KeyInput::text("a")));
+        totals[0] += t.elapsed().as_secs_f64();
+        let t = Instant::now();
+        let regions = editor.fold_regions();
+        totals[6] += t.elapsed().as_secs_f64();
+        std::hint::black_box(&regions);
+        let t = Instant::now();
+        let _ = editor.fold_markers();
+        totals[1] += t.elapsed().as_secs_f64();
+        let top = editor.top_line();
+        let end = (top + 61).min(editor.line_count());
+        let t = Instant::now();
+        let spans = editor.highlight_lines(top, end - 1);
+        totals[2] += t.elapsed().as_secs_f64();
+        let t = Instant::now();
+        for line in top..end {
+            let _ = editor.indent_guides(line);
+            let _ = editor.line_content_columns(line);
+        }
+        totals[3] += t.elapsed().as_secs_f64();
+        let t = Instant::now();
+        for (i, line) in (top..end).enumerate() {
+            let _ = editor.styled_runs(line, 0, 151, &spans[i]);
+        }
+        totals[4] += t.elapsed().as_secs_f64();
+        let t = Instant::now();
+        let _ = editor.cursor_position_of(editor.selection().head);
+        let _ = editor.max_columns();
+        let _ = editor.visual_line_count();
+        totals[5] += t.elapsed().as_secs_f64();
+    }
+    let names = [
+        "handle",
+        "fold_markers",
+        "highlight",
+        "guides+eol",
+        "styled_runs",
+        "cursor+max",
+        "fold_regions",
+    ];
+    for (name, total) in names.iter().zip(totals) {
+        eprintln!("{name:<12} {:8.3} ms/tasto", total * 1000.0 / rounds as f64);
+    }
+}
+
+#[test]
+fn piegatura_segue_le_righe_dopo_invio() {
+    let mut editor = Editor::from_text("a\n\\begin{x}\nb\n\\end{x}\n");
+    assert_eq!(editor.fold_markers(), vec![(1, false)]);
+    assert!(editor.toggle_fold(1));
+    assert!(editor.is_line_folded(2));
+    editor.set_selection(Selection::caret(ByteOffset(0)));
+    key(&mut editor, Key::Enter);
+    // Prima il marcatore restava sulla riga 1 e la piega nascondeva
+    // la riga sbagliata.
+    assert_eq!(editor.fold_markers(), vec![(2, true)]);
+    assert!(!editor.is_line_folded(2));
+    assert!(editor.is_line_folded(3) && editor.is_line_folded(4));
+    // Una modifica dentro la piega la riapre invece di lasciarla storta.
+    editor.set_selection(Selection::caret(ByteOffset(
+        2 + "\\begin{x}\n".len() as u64,
+    )));
+    key(&mut editor, Key::Enter);
+    assert_eq!(editor.folded_count(), 0);
+    assert_eq!(editor.fold_markers(), vec![(2, false)]);
+}
+
+/// La cache incrementale dei marcatori coincide sempre con il ricalcolo
+/// completo, qualunque sequenza di modifiche si digiti.
+#[test]
+fn piegatura_incrementale_coincide_con_ricalcolo() {
+    let text =
+        "\\begin{doc}\nuno\n  due\n  tre\n\\begin{eq}\n  x\n\\end{eq}\nquattro\n\\end{doc}\n";
+    let mut editor = Editor::from_text(text);
+    let inputs = [
+        "a",
+        " ",
+        "\t",
+        "\\",
+        "{",
+        "}",
+        "\\begin{z}",
+        "\\end{z}",
+        "e",
+        "q",
+    ];
+    let mut seed = 0x2545_F491_4F6C_DD1Du64;
+    for step in 0..2000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let len = editor.buffer().len_bytes();
+        let mut at = seed % (len + 1);
+        while !editor.text().is_char_boundary(at as usize) {
+            at -= 1;
+        }
+        editor.set_selection(Selection::caret(ByteOffset(at)));
+        match (seed >> 32) % 7 {
+            0 => {
+                key(&mut editor, Key::Backspace);
+            }
+            1 => {
+                key(&mut editor, Key::Delete);
+            }
+            2 => {
+                key(&mut editor, Key::Enter);
+            }
+            _ => typed(
+                &mut editor,
+                inputs[((seed >> 40) % inputs.len() as u64) as usize],
+            ),
+        }
+        let expected: Vec<usize> = {
+            let mut starts: Vec<usize> = editor
+                .fold_regions()
+                .into_iter()
+                .map(|(start, _)| start)
+                .collect();
+            starts.dedup();
+            starts
+        };
+        let got: Vec<usize> = editor
+            .fold_markers()
+            .into_iter()
+            .map(|(line, _)| line)
+            .collect();
+        assert_eq!(got, expected, "passo {step}: {:?}", editor.text());
+    }
+}

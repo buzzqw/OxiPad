@@ -18,6 +18,9 @@ Scenari: `base` (pannello File), `outline` (pannello Outline aperto),
 `preview` (pannello anteprima a destra), `minimap` (minimappa attiva),
 `all` (esegue tutti e quattro in sequenza e stampa il confronto).
 
+`--display :0` usa un display X reale (GPU vera) invece di Xvfb: la finestra
+compare sul desktop per la durata della misura.
+
 Dipendenze: Xvfb, xdotool. Nessuna rete e nessun dato utente: `OXIPAD_HOME`
 punta a una cartella temporanea.
 """
@@ -293,10 +296,13 @@ def run_scenario(
     jitter: bool,
     keep_temp: bool,
     document_source: str | None = None,
+    real_display: str | None = None,
 ) -> dict:
     work = pathlib.Path(tempfile.mkdtemp(prefix=f"oxipad-bench-{scenario}-", dir="/tmp"))
-    display = free_display()
-    xvfb = start_xvfb(display)
+    # `--display :0`: display reale (GPU vera, wgpu); altrimenti Xvfb
+    # isolato (rendering software).
+    display = real_display or free_display()
+    xvfb = None if real_display else start_xvfb(display)
     app = None
     log_path = work / "app.log"
     csv_path = work / "typing.csv"
@@ -384,7 +390,7 @@ def run_scenario(
                 app.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 app.kill()
-        if xvfb.poll() is None:
+        if xvfb is not None and xvfb.poll() is None:
             xvfb.terminate()
             try:
                 xvfb.wait(timeout=5)
@@ -468,6 +474,10 @@ def main() -> int:
         action="store_true",
         help="muove il mouse di 1 px prima di ogni tasto (costo del listener grezzo)",
     )
+    parser.add_argument(
+        "--display",
+        help="display X esistente (es. :0) al posto di Xvfb: misura con la GPU reale",
+    )
     parser.add_argument("--json-out", help="scrive i risultati in JSON")
     args = parser.parse_args()
 
@@ -475,7 +485,7 @@ def main() -> int:
     if not binary.is_file():
         print(f"binario non trovato: {binary}", file=sys.stderr)
         return 2
-    for tool in ("Xvfb", "xdotool"):
+    for tool in ("xdotool",) if args.display else ("Xvfb", "xdotool"):
         if shutil.which(tool) is None:
             print(f"strumento richiesto assente: {tool}", file=sys.stderr)
             return 2
@@ -494,6 +504,7 @@ def main() -> int:
             args.mouse_jitter,
             args.keep_temp,
             args.document,
+            args.display,
         )
         results.append(result)
         print_result(result)

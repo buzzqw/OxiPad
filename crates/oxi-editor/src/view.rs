@@ -1418,11 +1418,12 @@ impl canvas::Program<Message> for Program<'_> {
         } else {
             Vec::new()
         };
+        // Marcatori ordinati per riga: ricerca binaria per riga visibile.
         let fold_state = |line: u64| {
             fold_markers
-                .iter()
-                .find(|(header, _)| *header as u64 == line)
-                .map(|(_, folded)| *folded)
+                .binary_search_by_key(&line, |(header, _)| *header as u64)
+                .ok()
+                .map(|index| fold_markers[index].1)
         };
 
         if editor.word_wrap() && editor.wrap_width() > 0 {

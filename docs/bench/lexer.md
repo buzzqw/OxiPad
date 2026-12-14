@@ -27,6 +27,6 @@ cargo run --release --example bench -p oxi-latex-lexer -- samples/SADE.tex
   this round because the remaining variance is input-dependent (markup
   density), not allocator-bound.
 - Typing-latency end-to-end measures: 2.4 ms p50 key→draw on an
-  Intel i7-1355U under Xvfb; on an Intel N97 under software rendering
-  tiny-skia rasterization dominates and application-side update+view
-  is ~6 ms p50.
+  Intel i7-1355U under Xvfb; on an Intel N97 5.0 ms p50 under Xvfb and
+  12.1 ms p50 on the real GPU (see `docs/status.md`; the earlier claim that
+  rasterization dominated there was wrong).

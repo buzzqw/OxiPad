@@ -93,6 +93,7 @@ mod paths;
 mod pdf_tab;
 mod plugin_manager;
 mod pq_panel;
+mod prefix_scan;
 mod print;
 mod profiles_panel;
 mod project;
@@ -2011,6 +2012,9 @@ struct State {
     /// Posizione di `\\begin{document}` per scheda: si riverifica in tempo
     /// costante a ogni tasto e si ricerca solo se il testo l'ha spostata.
     document_begin_cache: Option<(TabId, Option<usize>, Instant)>,
+    /// Punti di controllo delle scansioni LaTeX prima del cursore
+    /// (commento/verbatim aperti, ambienti aperti): vedi `prefix_scan`.
+    prefix_scan: prefix_scan::PrefixScanCache,
     /// Cache indice LaTeX per il completamento (tab, revisione, build).
     completion_latex_cache: Option<(TabId, u64, Instant, Arc<LatexIndex>)>,
     /// Ricostruzione dell'indice LaTeX in sottofondo (scheda, revisione).
@@ -7118,112 +7122,6 @@ fn completion_language_key(mode: HighlightMode) -> &'static str {
             _ => "",
         },
     }
-}
-
-/// Blocco upstream: commento LaTeX ( `%` non escapato) o corpo verbatim
-/// ancora aperto prima del cursore.
-fn latex_completion_blocked(before_caret: &str) -> bool {
-    // Passaggio singolo sui byte (prima: 7 scansioni `matches().count()`
-    // sull'intero prefisso a ogni tasto). Solo l'ultimo 1 MiB conta:
-    // un ambiente verbatim aperto oltre quella finestra è trascurato
-    // (approssimazione dichiarata, come per gli env aperti in fondo).
-    const VERBATIM_ENVS: &[&[u8]] = &[
-        b"verbatim",
-        b"Verbatim",
-        b"lstlisting",
-        b"minted",
-        b"BVerbatim",
-        b"LVerbatim",
-    ];
-    let bytes = before_caret.as_bytes();
-    let start = bytes.len().saturating_sub(1_048_576);
-    let bytes = &bytes[start..];
-    let mut backslashes = 0usize;
-    let mut in_comment = false;
-    let mut verbatim_depth = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_comment {
-            if b == b'\n' {
-                in_comment = false;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'\\' {
-            // \begin{verbatim} / \end{verbatim} (confronto senza allocazioni).
-            for (word, is_begin) in [(b"begin" as &[u8], true), (b"end" as &[u8], false)] {
-                let prefix_len = word.len() + 2;
-                if bytes.len() - i > prefix_len && bytes[i + 1..].starts_with(word) {
-                    let name_at = i + 1 + word.len();
-                    if bytes[name_at] == b'{'
-                        && let Some(close_rel) =
-                            bytes[name_at + 1..].iter().position(|&c| c == b'}')
-                    {
-                        let name = &bytes[name_at + 1..name_at + 1 + close_rel];
-                        if VERBATIM_ENVS.contains(&name) {
-                            if is_begin {
-                                verbatim_depth += 1;
-                            } else {
-                                verbatim_depth = verbatim_depth.saturating_sub(1);
-                            }
-                            i = name_at + 1 + close_rel + 1;
-                            backslashes = 0;
-                            break;
-                        }
-                    }
-                }
-            }
-            backslashes += 1;
-            i += 1;
-            continue;
-        }
-        if b == b'%' && backslashes.is_multiple_of(2) {
-            in_comment = true;
-        }
-        backslashes = 0;
-        i += 1;
-    }
-    verbatim_depth > 0 || in_comment
-}
-
-fn open_environments_before(before_caret: &str) -> Vec<String> {
-    // Scansione byte senza allocazioni nel loop (prima: `format!` per
-    // ago a ogni backslash). Finestra limitata all'ultimo 1 MiB: gli
-    // ambienti aperti prima sono trascurati (approssimazione come
-    // in `latex_completion_blocked`).
-    let bytes_all = before_caret.as_bytes();
-    let start = bytes_all.len().saturating_sub(1_048_576);
-    let bytes = &bytes_all[start..];
-    let mut stack: Vec<String> = Vec::new();
-    let mut i = 0usize;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'\\' {
-            for (word, is_begin) in [(b"begin" as &[u8], true), (b"end" as &[u8], false)] {
-                let name_at = i + 1 + word.len();
-                if bytes.len() - i >= word.len() + 2
-                    && &bytes[i + 1..name_at] == word
-                    && bytes[name_at] == b'{'
-                    && let Some(close_rel) = bytes[name_at + 1..].iter().position(|&c| c == b'}')
-                {
-                    let name = &before_caret[start + name_at + 1..start + name_at + 1 + close_rel];
-                    if is_begin {
-                        stack.push(name.to_string());
-                    } else if let Some(pos) = stack.iter().rposition(|open| open == name) {
-                        stack.truncate(pos);
-                    }
-                    i = name_at + 1 + close_rel + 1;
-                    break;
-                }
-            }
-            i += 1;
-            continue;
-        }
-        i += 1;
-    }
-    stack.reverse();
-    stack
 }
 
 fn completion_file_candidates(

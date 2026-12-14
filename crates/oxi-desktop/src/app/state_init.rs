@@ -316,6 +316,7 @@ impl State {
             project_root_cache: None,
             argument_history_cache: None,
             document_begin_cache: None,
+            prefix_scan: Default::default(),
             completion_latex_cache: None,
             latex_index_job: None,
             completion_word_index: HashMap::new(),

@@ -48,11 +48,11 @@ hidden; (12) status/README consistency.
 - [x] Full UI i18n: Russian, Chinese and Hindi tables complete
       (machine-translated, native review still welcome).
 - [ ] Windows/macOS builds and a full link/run check.
-- [ ] Real-GPU measurement (wgpu backend) of typing latency.
+- [x] Real-GPU measurement (wgpu backend) of typing latency (see status).
 
 ### 4. Platform and accessibility
 
-- [ ] Real-GPU measurement (wgpu backend) of typing latency.
+- [x] Real-GPU measurement (wgpu backend) of typing latency (see status).
 - [ ] Windows/macOS builds and a full link/run check.
 - [ ] IME: manual IBus/Fcitx5 matrix on X11; Wayland feature decision.
 - [ ] Accessibility: screen readers need newer iced plumbing (absent in 0.14);

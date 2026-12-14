@@ -19,17 +19,27 @@ impl State {
             .find(|entry| entry.id == tab)
             .and_then(|entry| entry.path.clone());
         let text = editor.text().to_string();
-        let files = if let Some(path) = &path {
-            let root = resolve_project_root(path, Some(&text));
-            let mut files = collect_included_files(&root, 8);
-            if files.is_empty() {
-                files.push(path.clone());
-            }
-            files
-        } else {
-            Vec::new()
-        };
+        let files = latex_source_files(path.as_deref(), &text);
         Some((path, text, files))
+    }
+
+    /// Come [`Self::active_latex_sources`] senza la risoluzione dei file
+    /// del progetto, che legge il disco: la fa chi riceve il testo
+    /// (per esempio un thread in sottofondo) con [`latex_source_files`].
+    pub(crate) fn active_latex_text(&self) -> Option<(Option<PathBuf>, String)> {
+        let tab = self.active()?;
+        let editor = self.documents.get(&tab)?;
+        if !matches!(editor.highlight_mode(), HighlightMode::Latex) {
+            return None;
+        }
+        let path = self
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|entry| entry.id == tab)
+            .and_then(|entry| entry.path.clone());
+        Some((path, editor.text().to_string()))
     }
 
     pub(crate) fn refresh_project_includes(&mut self) {
@@ -250,4 +260,19 @@ impl State {
             },
         );
     }
+}
+
+/// File del progetto LaTeX del documento `path` (radice risolta e
+/// inclusioni fino a 8 livelli); il documento stesso se non ne trova.
+/// Legge il disco: fuori dal thread dell'interfaccia quando si può.
+pub(crate) fn latex_source_files(path: Option<&std::path::Path>, text: &str) -> Vec<PathBuf> {
+    let Some(path) = path else {
+        return Vec::new();
+    };
+    let root = resolve_project_root(path, Some(text));
+    let mut files = collect_included_files(&root, 8);
+    if files.is_empty() {
+        files.push(path.to_path_buf());
+    }
+    files
 }
