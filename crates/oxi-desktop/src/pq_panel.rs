@@ -297,9 +297,8 @@ fn summary(pq: &Pq) -> String {
         format!("«{}» — 1 occorrenza in 1 file", group.params.query)
     } else {
         format!(
-            "«{}» — {total} occorrenz{} in {files} file",
-            group.params.query,
-            if total == 1 { "a" } else { "e" }
+            "«{}» — {total} occorrenze in {files} file",
+            group.params.query
         )
     }
 }

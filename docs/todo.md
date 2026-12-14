@@ -4,6 +4,27 @@
 > [`status.md`](status.md). Resume on another machine:
 > [`handoff.md`](handoff.md). Feature ledger: `docs/ledger.toml`.
 
+## Review plan (from the 2026-12-14 critical review, Windows excluded)
+
+Decisions taken with the maintainer on 2026-12-14:
+
+- **Macros**: record high-level actions (menu commands, Find/Replace with
+  their parameters) instead of raw keys, plus scripting with **Rhai**
+  (pure Rust, sandboxed).
+- **ru/zh/hi**: complete the UI tables (machine-translated, flagged for
+  native review) instead of falling back to English.
+- **Plugin catalog**: a dedicated GitHub repository (`buzzqw/oxipad-plugins`)
+  with an Ed25519-signed `index.json`; the Plugin Manager installs signed
+  `.wasm` plugins from it.
+
+Order: (1) i18n gaps + stronger literal test + ru/zh/hi; (2) typing
+latency on N97 with real GPU + partial redraw; (3) action macros + Rhai;
+(4) shortcut profiles + slimmer LaTeX menu; (5) undo/redo fuzz property;
+(6) piece-based snapshot + single block line index; (7) RAM audit + lazy
+subsystems; (8) periodic backup + crash recovery; (9) user grammars +
+editable hex; (10) plugin catalog; (11) runtime-less features finished or
+hidden; (12) status/README consistency.
+
 ## Open items, in order
 
 ### 1. LaTeX
@@ -24,8 +45,8 @@
 
 - [ ] Plugin depth: AI, DB drivers beyond SQLite, FTP upload/SFTP/SMB command
       parity, hex, compare, spreadsheet features, REST, web-search settings.
-- [ ] Full UI i18n: Russian, Chinese and Hindi still fall back to English
-      outside menus/tooltips.
+- [x] Full UI i18n: Russian, Chinese and Hindi tables complete
+      (machine-translated, native review still welcome).
 - [ ] Windows/macOS builds and a full link/run check.
 - [ ] Real-GPU measurement (wgpu backend) of typing latency.
 

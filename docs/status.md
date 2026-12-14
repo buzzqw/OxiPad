@@ -76,8 +76,10 @@ Tectonic is still unverified (Tectonic is not installed).
   only the visible window.
 - The PDF viewer is a tab with text selection and link clicks (external links
   and internal destinations); `/PageLabels` is still missing. i18n covers
-  menus, tooltips, dialogs and panels in en/de/es/fr/pl; ru/zh/hi fall back to
-  English outside menus. The Git panel supports tabs, per-file commit,
+  menus, tooltips, dialogs and panels in all nine languages; the ru/zh/hi UI
+  tables are machine-translated and await native review. Interpolated
+  fragments (on/off, added/removed, …) are translated too and pinned by a
+  test. The Git panel supports tabs, per-file commit,
   discard, a status filter, fetch/stash-pop and tokens; SVN is out of scope.
   The Build panel hosts a real VT terminal (alacritty_terminal).
 - Side panels dock to any of the four areas and can be tabbed: drag a panel
@@ -97,8 +99,7 @@ Tectonic is still unverified (Tectonic is not installed).
   a separate feature decision). Still runtime-less behind their settings: Vim
   engine, tiling drag&drop, Mermaid renderer and per-language Function List
   presets. Screen readers are blocked on iced 0.14 having no accessibility
-  plumbing. The interface language localizes menus and tooltips (the rest of
-  the UI remains Italian).
+  plumbing.
 - GitHub Actions are disabled until 2026-12-31 (CI minutes exhausted on
   maintainer request).
 - Windows: `cargo check --target x86_64-pc-windows-gnu` passes for

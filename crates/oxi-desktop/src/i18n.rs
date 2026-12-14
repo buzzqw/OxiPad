@@ -815,9 +815,13 @@ mod tests {
         );
         set_language("pl");
         assert_eq!(tr("Nessun documento aperto"), "Brak otwartego dokumentu");
-        // Lingue senza tabella propria (russo): ripiegano sull'inglese.
+        // Russo, cinese e hindi hanno ora tabelle complete.
         set_language("ru");
-        assert_eq!(tr("Pagina 3 di 12"), "Page 3 of 12");
+        assert_eq!(tr("Pagina 3 di 12"), "Страница 3 из 12");
+        set_language("zh");
+        assert_eq!(tr("Nessun documento aperto"), "没有打开的文档");
+        set_language("hi");
+        assert_eq!(tr("Nessun documento aperto"), "कोई दस्तावेज़ खुला नहीं");
         set_language("it");
         assert_eq!(tr("Pagina 3 di 12"), "Pagina 3 di 12");
     }
@@ -1249,6 +1253,129 @@ mod tests {
             "{} testi UI senza traduzione inglese:\n{}",
             missing.len(),
             shown.join("\n")
+        );
+    }
+
+    /// Il frammento interpolato si traduce insieme al modello.
+    #[test]
+    fn interpolated_on_off_fragment_follows_the_language() {
+        let check = |lang: &str, source: &str, expected: &str| {
+            let got = UiLang::build(lang)
+                .translate(source)
+                .map_or_else(|| source.to_string(), |found| found.into_owned());
+            assert_eq!(got, expected, "{lang}: {source:?}");
+        };
+        check("en", "Rientro automatico: attivo", "Auto-indent: on");
+        check("en", "Rientro automatico: disattivo", "Auto-indent: off");
+    }
+
+    /// Frammenti minuscoli interpolati nei messaggi (`if on { "attivo" }
+    /// else { "disattivo" }`, `unwrap_or("…")`): il test sui letterali li
+    /// scarta come identificatori, e mostravano «Auto-indent: attivo» in
+    /// inglese. Una parola è italiana se compare nelle chiavi di
+    /// ui.en.yaml ma in nessun valore inglese (vocabolario appreso).
+    #[test]
+    fn interpolated_italian_fragments_are_translated() {
+        // Valori non mostrati come etichette (nome file predefinito).
+        const ALLOWLIST: &[&str] = &["foglio"];
+        let words = |text: &str| -> Vec<String> {
+            text.to_lowercase()
+                .split(|c: char| !c.is_alphabetic())
+                .filter(|token| !token.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        let italian: LangFile = serde_yaml::from_str(YAML_IT).expect("it.yaml");
+        let english_menu: LangFile = serde_yaml::from_str(YAML_EN).expect("en.yaml");
+        let ui_en: UiFile = serde_yaml::from_str(YAML_UI_EN).expect("ui.en.yaml");
+        let mut covered: HashSet<String> = ui_en.strings.keys().cloned().collect();
+        for (key, value) in &italian.strings {
+            if english_menu.strings.contains_key(key) {
+                covered.insert(value.clone());
+            }
+        }
+        let english_words: HashSet<String> = ui_en
+            .strings
+            .values()
+            .chain(english_menu.strings.values())
+            .flat_map(|value| words(value))
+            .collect();
+        let vocabulary: HashSet<String> = ui_en
+            .strings
+            .keys()
+            .flat_map(|key| words(key))
+            .filter(|word| !english_words.contains(word))
+            .collect();
+        let fragment = r#""([a-zàèéìòù][a-zàèéìòù' ]*)""#;
+        let patterns = [
+            regex::Regex::new(&format!(
+                r"\{{\s*{fragment}\s*\}}\s*else\s*\{{\s*{fragment}\s*\}}"
+            ))
+            .expect("regex if/else"),
+            regex::Regex::new(&format!(r"unwrap_or(?:_else)?\((?:\|\|\s*)?{fragment}"))
+                .expect("regex unwrap_or"),
+        ];
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![root.clone()];
+        let mut missing = Vec::new();
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("");
+                if !name.ends_with(".rs")
+                    || matches!(
+                        name,
+                        "menu_audit.rs" | "visual_tests.rs" | "completion_data.rs" | "i18n.rs"
+                    )
+                {
+                    continue;
+                }
+                let Ok(source) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let source = source
+                    .find("\n#[cfg(test)]\nmod tests")
+                    .map_or(source.as_str(), |at| &source[..at]);
+                for (number, line) in source.lines().enumerate() {
+                    if line.trim_start().starts_with("//") {
+                        continue;
+                    }
+                    for pattern in &patterns {
+                        for captures in pattern.captures_iter(line) {
+                            for value in captures.iter().skip(1).flatten() {
+                                let value = value.as_str();
+                                let is_italian =
+                                    words(value).iter().any(|word| vocabulary.contains(word));
+                                if is_italian
+                                    && !covered.contains(value)
+                                    && !ALLOWLIST.contains(&value)
+                                {
+                                    missing.push(format!(
+                                        "{}:{}\t{value:?}",
+                                        path.strip_prefix(&root).unwrap_or(&path).display(),
+                                        number + 1
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "frammenti italiani senza traduzione:\n{}",
+            missing.join("\n")
         );
     }
 }

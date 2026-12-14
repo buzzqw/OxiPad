@@ -43,7 +43,7 @@ printing, Poppler, Typst), and keeps the latest build also at `./oxipad`.
 | **Highlighting** | Incremental, visible-lines-only styling for LaTeX, Markdown, Typst and 30+ code languages, plus partial reStructuredText |
 | **Workspace** | Panels dock to any side and stack into tabbed groups; drag titles to rearrange, layouts persist in the session. File browser, outline/Function List, Find in Files with global replace, build log with clickable diagnostics, VT terminal, Git (status/log/diff/branches/stash), spreadsheet grid (create, edit, chart, export), clipboard history, project manager |
 | **Plugins** | Signed (Ed25519) sandboxed WASM plugins (ABI 1 + 2, fuel and memory caps, capability declarations), 15 built-in Rust plugins — text tools, encryption, Git, hex, compare, formatter, REST, LanguageTool, AI, database, FTP/SFTP/SMB, rich text — and a starter in [`samples/hello-plugin/`](samples/hello-plugin/) |
-| **Languages & themes** | Menus and tooltips in 9 languages (it/en/de/es/fr/pl/ru/zh/hi), full dialog translations in five of them, 17 built-in themes plus importable user themes |
+| **Languages & themes** | Menus and tooltips in 9 languages (it/en/de/es/fr/pl/ru/zh/hi), full dialog translations in all of them (ru/zh/hi machine-translated), 17 built-in themes plus importable user themes |
 | **Sessions** | Versioned TOML settings (one-time import of 2.x), session restore including unsaved buffers, atomic saves preserving encoding, permissions and line endings |
 
 ## Measured performance
