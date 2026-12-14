@@ -94,10 +94,10 @@ impl State {
         ) else {
             return Default::default();
         };
-        let hidden = self.settings.hidden_kinds();
+        let hidden = self.settings.hidden_kinds_for(&preset.language);
         let items = function_presets::preset_symbols(editor.text(), preset)
             .into_iter()
-            .filter(|symbol| !hidden.get(&symbol.kind).copied().unwrap_or(false))
+            .filter(|symbol| !hidden.contains(&symbol.kind))
             .map(|symbol| OutlineItem {
                 level: symbol.level,
                 kind: symbol.kind,
@@ -152,15 +152,14 @@ impl State {
                     self.project_includes.insert(canonical);
                 }
             }
-            let hidden = self.settings.hidden_kinds();
+            let hidden = self.settings.hidden_kinds_for("latex");
             let latex_hidden = self.settings.latex_hidden_kinds();
             let fallback = active_path(self);
             let items = index
                 .sections
                 .iter()
                 .filter(|section| {
-                    !hidden.get(&section.kind).copied().unwrap_or(false)
-                        && !latex_hidden.contains(&section.kind)
+                    !hidden.contains(&section.kind) && !latex_hidden.contains(&section.kind)
                 })
                 .map(|section| OutlineItem {
                     level: section.level,

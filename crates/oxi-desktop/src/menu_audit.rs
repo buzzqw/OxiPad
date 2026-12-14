@@ -6358,7 +6358,7 @@ fn function_list_hidden_kinds_filter_outline() {
             .unwrap_or_default()
     };
     assert_eq!(kinds(&state), ["section", "subsection"]);
-    assert!(state.settings.toggle_hidden_kind("section"));
+    assert!(state.settings.toggle_hidden_kind_for("latex", "section"));
     state.outline_cache.clear();
     state.refresh_outline();
     assert_eq!(kinds(&state), ["subsection"]);

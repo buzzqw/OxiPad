@@ -1641,9 +1641,12 @@ fn cell_style(
             color: if current {
                 ACCENT
             } else {
-                Color { a: 0.5, ..c.border }
+                Color {
+                    a: 0.85,
+                    ..c.border
+                }
             },
-            width: if current { 2.0 } else { 0.5 },
+            width: if current { 2.0 } else { 1.0 },
             radius: 0.0.into(),
         },
         ..Default::default()

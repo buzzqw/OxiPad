@@ -34,6 +34,7 @@ pub(crate) enum Edit {
     AutobackupInterval(i64),
     AutocompleteThreshold(i64),
     AutocompleteToggle(&'static str),
+    FlPresetSelect(String),
 }
 
 /// Annulla: le modifiche sono già visibili, quindi si rimette la copia.
@@ -59,6 +60,7 @@ pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             state.status = format!("Autocompletamento ({key}): {}", !current);
         }
         Edit::Tab(tab) => state.settings_tab = tab.min(8),
+        Edit::FlPresetSelect(lang) => state.fl_preset = Some(lang),
         Edit::Close => cancel_preferences(state),
         Edit::Ok => {
             state.settings_backup = None;
@@ -764,38 +766,97 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             ));
         }
         6 => {
+            // Come upstream: preset selezionabili (nome, estensioni,
+            // numero di pattern) e, sotto, i pattern del solo preset
+            // scelto, nascosti per-linguaggio.
+            let presets = function_presets::bundled_presets();
+            let preset_rows = presets.iter().fold(column![].spacing(4), |rows, preset| {
+                let disabled = settings.disabled_presets().contains(&preset.language);
+                let name = if preset.display_name.is_empty() {
+                    preset.language.as_str()
+                } else {
+                    preset.display_name.as_str()
+                };
+                let label = format!(
+                    "{} ({}) — {} pattern",
+                    name,
+                    preset.extensions.join(", "),
+                    preset.patterns.len()
+                );
+                let selected = state.fl_preset.as_deref() == Some(preset.language.as_str());
+                rows.push(
+                    row![
+                        dynamic_button(
+                            c,
+                            if disabled { "○" } else { "●" },
+                            Msg::FlPresetToggle(preset.language.clone()),
+                        ),
+                        dynamic_button(
+                            c,
+                            &format!("{}{label}", if selected { "▸ " } else { "" }),
+                            Msg::Preferences(Edit::FlPresetSelect(preset.language.clone())),
+                        ),
+                    ]
+                    .spacing(4),
+                )
+            });
+            let (kinds_title, kinds_rows) = match presets
+                .iter()
+                .find(|preset| state.fl_preset.as_deref() == Some(preset.language.as_str()))
+            {
+                Some(preset) => {
+                    let hidden = settings.hidden_kinds_for(&preset.language);
+                    let mut seen: Vec<&str> = Vec::new();
+                    let mut rows = column![].spacing(4);
+                    for pattern in &preset.patterns {
+                        if pattern.kind.is_empty() || seen.contains(&pattern.kind.as_str()) {
+                            continue;
+                        }
+                        seen.push(pattern.kind.as_str());
+                        let is_hidden = hidden.contains(&pattern.kind);
+                        let label = if pattern.icon.is_empty() {
+                            crate::outline::kind_label(&pattern.kind)
+                        } else {
+                            format!(
+                                "{}  {}",
+                                pattern.icon,
+                                crate::outline::kind_label(&pattern.kind)
+                            )
+                        };
+                        rows = rows.push(dynamic_button(
+                            c,
+                            &format!("{} {}", if is_hidden { "○" } else { "●" }, label),
+                            Msg::FunctionListToggleKind(
+                                preset.language.clone(),
+                                pattern.kind.clone(),
+                            ),
+                        ));
+                    }
+                    let name = if preset.display_name.is_empty() {
+                        preset.language.as_str()
+                    } else {
+                        preset.display_name.as_str()
+                    };
+                    (format!("Pattern visibili — {name}"), rows)
+                }
+                None => (
+                    "Pattern visibili".to_string(),
+                    column![
+                        text("Seleziona un preset per configurare i pattern visibili.")
+                            .size(12)
+                            .color(c.text_dim)
+                    ],
+                ),
+            };
             body = body.push(settings_group(
                 c,
-                "Lista delle funzioni",
+                "Preset disponibili",
                 column![
-                    FUNCTION_LIST_KINDS
-                        .iter()
-                        .fold(column![].spacing(4), |rows, kind| {
-                            let hidden =
-                                settings.hidden_kinds().get(*kind).copied().unwrap_or(false);
-                            rows.push(dynamic_button(
-                                c,
-                                &format!("{} Mostra {}", if hidden { "○" } else { "●" }, kind),
-                                Msg::FunctionListToggleKind((*kind).to_string()),
-                            ))
-                        }),
-                    text("Preset per linguaggio").size(12).color(c.text_dim),
-                    function_presets::bundled_presets().iter().fold(
-                        column![].spacing(4),
-                        |rows, preset| {
-                            let disabled = settings.disabled_presets().contains(&preset.language);
-                            let label = if preset.display_name.is_empty() {
-                                preset.language.clone()
-                            } else {
-                                preset.display_name.clone()
-                            };
-                            rows.push(dynamic_button(
-                                c,
-                                &format!("{} {}", if disabled { "○" } else { "●" }, label),
-                                Msg::FlPresetToggle(preset.language.clone()),
-                            ))
-                        }
-                    ),
+                    text("Seleziona i preset da usare nella lista delle funzioni. I preset abilitati sostituiscono i parser integrati per quel linguaggio. Clicca su un preset per configurare quali pattern mostrare.")
+                        .size(11)
+                        .color(c.text_dim)
+                        .width(Length::Fill),
+                    scrollable(preset_rows).height(Length::Fixed(180.0)),
                     settings_toggle_row(
                         c,
                         "Parser di progetto per LaTeX multi-file",
@@ -805,6 +866,11 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                 ]
                 .spacing(12)
                 .into(),
+            ));
+            body = body.push(settings_group(
+                c,
+                &kinds_title,
+                scrollable(kinds_rows).height(Length::Fixed(220.0)).into(),
             ));
         }
         7 => {

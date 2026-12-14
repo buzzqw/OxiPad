@@ -32,8 +32,8 @@ pub(crate) fn text_width(text: &str, size: f32) -> f32 {
         .sum()
 }
 
-const LABEL_SIZE: f32 = 12.0;
-const SHORTCUT_SIZE: f32 = 12.0;
+const LABEL_SIZE: f32 = 14.0;
+const SHORTCUT_SIZE: f32 = 14.0;
 const BAR_PAD_X: f32 = 8.0;
 const BAR_LEFT: f32 = 2.0;
 /// Colonna di sinistra (casella di spunta o icona), sempre presente.
@@ -167,7 +167,7 @@ fn palette(_c: Chrome, dark: bool) -> Palette {
             on_highlight: Color::WHITE,
             // Quasi-nero su superficie chiara: col rendering GPU il
             // grigio del tema si schiarisce e le voci risultano sbiadite.
-            text: Color::from_rgb8(0x1a, 0x1a, 0x1a),
+            text: Color::from_rgb8(0x00, 0x00, 0x00),
             dim: Color::from_rgb8(0x5f, 0x5f, 0x5f),
             shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.18),
             check_box: Color::WHITE,

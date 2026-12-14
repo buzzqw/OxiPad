@@ -1435,26 +1435,6 @@ impl AppSettings {
             .clamp(100, 100_000) as usize
     }
 
-    /// Tipi nascosti nella Function List (`function_list/hidden_kinds`,
-    /// JSON `"{}"` di default): mappa tipo -> nascosto.
-    pub fn hidden_kinds(&self) -> std::collections::HashMap<String, bool> {
-        let raw = self
-            .file
-            .get_str("function_list/hidden_kinds")
-            .unwrap_or_default();
-        let mut kinds = std::collections::HashMap::new();
-        if let Ok(serde_json::Value::Object(object)) =
-            serde_json::from_str::<serde_json::Value>(&raw)
-        {
-            for (kind, value) in object {
-                if let Some(hidden) = value.as_bool() {
-                    kinds.insert(kind, hidden);
-                }
-            }
-        }
-        kinds
-    }
-
     /// Tipi LaTeX nascosti (`function_list/latex_hidden_kinds`, CSV).
     pub fn latex_hidden_kinds(&self) -> std::collections::HashSet<String> {
         self.file
@@ -1496,20 +1476,87 @@ impl AppSettings {
         saved && disabled
     }
 
-    /// Alterna la visibilità di un tipo nella Function List.
-    pub fn toggle_hidden_kind(&mut self, kind: &str) -> bool {
-        let mut kinds = self.hidden_kinds();
-        let next = !kinds.get(kind).copied().unwrap_or(false);
-        kinds.insert(kind.to_string(), next);
+    /// Kinds nascosti per un preset Function List (`function_list/
+    /// hidden_kinds_by_lang`, JSON `{lingua: [tipi nascosti]}`, come
+    /// upstream): nascondere `function` in Python non tocca gli altri.
+    #[must_use]
+    pub fn hidden_kinds_for(&self, lang: &str) -> std::collections::HashSet<String> {
+        let raw = self
+            .file
+            .get_str("function_list/hidden_kinds_by_lang")
+            .unwrap_or_default();
+        let mut hidden = std::collections::HashSet::new();
+        if let Ok(serde_json::Value::Object(object)) =
+            serde_json::from_str::<serde_json::Value>(&raw)
+            && let Some(serde_json::Value::Array(kinds)) = object.get(lang)
+        {
+            for kind in kinds {
+                if let Some(kind) = kind.as_str() {
+                    hidden.insert(kind.to_string());
+                }
+            }
+        }
+        hidden
+    }
+
+    pub fn set_hidden_kind_for(&mut self, lang: &str, kind: &str, hidden: bool) -> bool {
+        let raw = self
+            .file
+            .get_str("function_list/hidden_kinds_by_lang")
+            .unwrap_or_default();
+        let mut by_lang = std::collections::BTreeMap::<String, Vec<String>>::new();
+        if let Ok(serde_json::Value::Object(object)) =
+            serde_json::from_str::<serde_json::Value>(&raw)
+        {
+            for (entry_lang, value) in object {
+                if let serde_json::Value::Array(kinds) = value {
+                    by_lang.insert(
+                        entry_lang,
+                        kinds
+                            .iter()
+                            .filter_map(|kind| kind.as_str().map(str::to_string))
+                            .collect(),
+                    );
+                }
+            }
+        }
+        let entry = by_lang.entry(lang.to_string()).or_default();
+        if hidden {
+            if !entry.iter().any(|existing| existing == kind) {
+                entry.push(kind.to_string());
+            }
+        } else {
+            entry.retain(|existing| existing != kind);
+        }
+        entry.sort();
+        entry.dedup();
+        if entry.is_empty() {
+            by_lang.remove(lang);
+        }
         let text = serde_json::Value::Object(
-            kinds
-                .iter()
-                .map(|(k, v)| (k.clone(), serde_json::Value::Bool(*v)))
+            by_lang
+                .into_iter()
+                .map(|(entry_lang, kinds)| {
+                    (
+                        entry_lang,
+                        serde_json::Value::Array(
+                            kinds.into_iter().map(serde_json::Value::String).collect(),
+                        ),
+                    )
+                })
                 .collect(),
         )
         .to_string();
-        let saved = self.set("function_list/hidden_kinds", SettingValue::String(text));
-        saved && next
+        self.set(
+            "function_list/hidden_kinds_by_lang",
+            SettingValue::String(text),
+        )
+    }
+
+    /// Alterna un kind nascosto per un preset; ritorna il nuovo stato.
+    pub fn toggle_hidden_kind_for(&mut self, lang: &str, kind: &str) -> bool {
+        let next = !self.hidden_kinds_for(lang).contains(kind);
+        self.set_hidden_kind_for(lang, kind, next) && next
     }
 
     pub fn left_panel_on_right(&self) -> bool {

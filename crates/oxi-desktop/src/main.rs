@@ -265,9 +265,9 @@ fn chrome(state: &State) -> Chrome {
             panel_alt: Color::from_rgb(0.89, 0.91, 0.94),
             tab_active: Color::from_rgb(0.80, 0.85, 0.95),
             tab_idle: Color::from_rgb(0.90, 0.92, 0.95),
-            border: Color::from_rgb(0.75, 0.78, 0.82),
+            border: Color::from_rgb(0.64, 0.67, 0.72),
             text: Color::from_rgb(0.10, 0.12, 0.14),
-            text_dim: Color::from_rgb(0.55, 0.57, 0.60),
+            text_dim: Color::from_rgb(0.38, 0.40, 0.44),
         }
     };
     if let Some(def) = themes::theme_named(&state.settings.theme_name()) {
@@ -285,6 +285,19 @@ fn chrome(state: &State) -> Chrome {
         apply(&mut chrome.border, "fold_bg");
         apply(&mut chrome.text, "editor_fg");
         apply(&mut chrome.text_dim, "margin_fg");
+    }
+    if !state.settings.is_dark() {
+        // Col rendering GPU i tratti sottili e i grigi chiari si
+        // assottigliano: scurisci testi attenuati e bordi anche
+        // quando li ha forniti il tema, per non perderli sul fondo.
+        let darken = |color: Color, factor: f32| Color {
+            r: (color.r * factor).clamp(0.0, 1.0),
+            g: (color.g * factor).clamp(0.0, 1.0),
+            b: (color.b * factor).clamp(0.0, 1.0),
+            a: color.a,
+        };
+        chrome.text_dim = darken(chrome.text_dim, 0.72);
+        chrome.border = darken(chrome.border, 0.88);
     }
     chrome
 }
@@ -893,7 +906,7 @@ enum Msg {
     FmtSave,
     FmtInput(u8, String),
     FmtToggleOnSave,
-    FunctionListToggleKind(String),
+    FunctionListToggleKind(String, String),
     FlPresetToggle(String),
     TaskDone(String),
     ThemeChoose,
@@ -1742,6 +1755,8 @@ struct State {
     settings: AppSettings,
     settings_open: bool,
     settings_tab: usize,
+    /// Preset Function List selezionato nelle Preferenze (per i pattern).
+    fl_preset: Option<String>,
     toolbar_dialog: Option<customize_toolbar::Dialog>,
     /// Testo della barra di ricerca rapida (non persistito).
     quick_search_query: String,
@@ -6574,21 +6589,6 @@ fn find_matches_for_state(state: &State, editor: &Editor) -> Result<Vec<(u64, u6
     )
 }
 
-/// Diagnostiche LaTeX di una build: se esiste il `.log` nella
-/// directory output (o accanto al root), lo parsa per intero
-/// (`parse_latex_log`) e lo unisce alle diagnostiche riga-per-riga
-/// dell'output; senza log resta il parser di output.
-/// Tipi della Function List mostrabili/nascondibili (sezioni LaTeX).
-const FUNCTION_LIST_KINDS: &[&str] = &[
-    "part",
-    "chapter",
-    "section",
-    "subsection",
-    "subsubsection",
-    "paragraph",
-    "subparagraph",
-];
-
 /// Linguaggi configurabili nel dialogo formatter (come upstream:
 /// JSON/XML sono built-in e non hanno comando esterno).
 const FORMATTER_LANGS: &[(&str, &str)] = &[
@@ -6920,12 +6920,15 @@ fn format_saved_text(
 fn function_list_filter_sig(settings: &AppSettings) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
-    let mut kinds: Vec<String> = settings
-        .hidden_kinds()
-        .iter()
-        .filter(|(_, hidden)| **hidden)
-        .map(|(kind, _)| kind.clone())
-        .collect();
+    let mut kinds: Vec<String> = Vec::new();
+    for preset in function_presets::bundled_presets() {
+        for kind in settings.hidden_kinds_for(&preset.language) {
+            kinds.push(format!("{}:{kind}", preset.language));
+        }
+    }
+    for kind in settings.hidden_kinds_for("latex") {
+        kinds.push(format!("latex:{kind}"));
+    }
     kinds.extend(settings.latex_hidden_kinds());
     kinds.extend(settings.disabled_presets());
     kinds.sort();

@@ -532,8 +532,8 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                 format!("Function List: preset {language} abilitato")
             };
         }
-        Msg::FunctionListToggleKind(kind) => {
-            let hidden = state.settings.toggle_hidden_kind(&kind);
+        Msg::FunctionListToggleKind(lang, kind) => {
+            let hidden = state.settings.toggle_hidden_kind_for(&lang, &kind);
             state.outline_cache.clear();
             state.status = if hidden {
                 format!("Function List: {kind} nascosto")

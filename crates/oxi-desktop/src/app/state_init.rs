@@ -148,6 +148,7 @@ impl State {
             settings,
             settings_open: false,
             settings_tab: 0,
+            fl_preset: None,
             toolbar_dialog: None,
             quick_search_query: String::new(),
             focus_mode,

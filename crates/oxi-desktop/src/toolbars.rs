@@ -727,8 +727,8 @@ fn label_width(label: &str) -> f32 {
 /// ad ancorare il menu dei pulsanti split.
 fn tool_face<'a>(c: Chrome, face: &Face) -> (Element<'a, Msg>, f32) {
     let label = match face {
-        Face::Icon(name) => match icons::view(name, 18.0, c.text) {
-            Some(icon) => return (icon, 18.0 + 2.0 * PAD_X),
+        Face::Icon(name) => match icons::view(name, 20.0, c.text) {
+            Some(icon) => return (icon, 20.0 + 2.0 * PAD_X),
             None => (*name).to_string(),
         },
         Face::Text(label) => label.clone(),

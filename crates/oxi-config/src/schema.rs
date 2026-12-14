@@ -317,6 +317,7 @@ pub const KEYS: &[KeySpec] = &[
     s("include_list/ref_folders", "{}"),
     b("function_list/latex_prefer_project_parser", true),
     s("function_list/hidden_kinds", "{}"),
+    s("function_list/hidden_kinds_by_lang", "{}"),
 ];
 
 /// Cerca la descrizione di una chiave nota.
