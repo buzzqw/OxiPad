@@ -223,6 +223,13 @@ pub(crate) fn refcheck_overlay(state: &State) -> Element<'_, Msg> {
 
 pub(crate) fn completion_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let highlight_bg = if dark {
+        Color::from_rgb8(0x30, 0x8c, 0xc6)
+    } else {
+        Color::from_rgb8(0x17, 0x5c, 0x87)
+    };
+    let idle_bg = if dark { c.panel_alt } else { Color::WHITE };
     let mut list = column![].spacing(0);
     let selected = state.completion_selected;
     if !state.completion_items.is_empty() {
@@ -238,7 +245,7 @@ pub(crate) fn completion_overlay(state: &State) -> Element<'_, Msg> {
                 mouse_area(
                     container(
                         text(label)
-                            .size(12)
+                            .size(13)
                             .font(Font::MONOSPACE)
                             .color(fg)
                             .width(Length::Fill),
@@ -247,9 +254,9 @@ pub(crate) fn completion_overlay(state: &State) -> Element<'_, Msg> {
                     .width(Length::Fill)
                     .style(move |_| container::Style {
                         background: Some(Background::Color(if highlight {
-                            Color::from_rgb8(0x30, 0x8c, 0xc6)
+                            highlight_bg
                         } else {
-                            c.panel_alt
+                            idle_bg
                         })),
                         ..Default::default()
                     }),
@@ -263,16 +270,27 @@ pub(crate) fn completion_overlay(state: &State) -> Element<'_, Msg> {
                 Some(detail) if !detail.is_empty() => format!("{}  · {detail}", item.label),
                 _ => item.label.clone(),
             };
+            let highlight = index == selected;
+            let fg = if highlight { Color::WHITE } else { c.text };
             list = list.push(
                 mouse_area(
                     container(
                         text(label)
-                            .size(12)
+                            .size(13)
                             .font(Font::MONOSPACE)
+                            .color(fg)
                             .width(Length::Fill),
                     )
                     .padding(Padding::from([3.0, 8.0]))
-                    .width(Length::Fill),
+                    .width(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(if highlight {
+                            highlight_bg
+                        } else {
+                            idle_bg
+                        })),
+                        ..Default::default()
+                    }),
                 )
                 .on_press(Msg::CompletionPick(index)),
             );
@@ -288,7 +306,7 @@ pub(crate) fn completion_overlay(state: &State) -> Element<'_, Msg> {
         .max(state.lsp_completions.len())
         .clamp(1, 12);
     #[allow(clippy::cast_precision_loss)]
-    let height = rows as f32 * 21.5 + 4.0;
+    let height = rows as f32 * 22.5 + 4.0;
     let panel = container(scrollable(list).height(Length::Fixed(height)))
         .width(Length::Fixed(WIDTH))
         .padding(Padding::from(2))
@@ -504,16 +522,26 @@ pub(crate) fn palette_overlay(state: &State) -> Element<'_, Msg> {
         let icon: Element<'_, Msg> = registry
             .get(action)
             .and_then(|command| command.icon)
-            .and_then(|name| icons::view(name, 14.0, fg))
-            .unwrap_or_else(|| Space::new().width(Length::Fixed(14.0)).into());
+            .and_then(|name| icons::view(name, 16.0, fg))
+            .unwrap_or_else(|| Space::new().width(Length::Fixed(16.0)).into());
         let row = row![
             icon,
             Space::new().width(Length::Fixed(8.0)),
-            text(path.clone()).size(13).color(fg),
+            text(path.clone())
+                .size(13)
+                .font(iced::Font {
+                    weight: iced::font::Weight::Bold,
+                    ..Default::default()
+                })
+                .color(fg),
             Space::new().width(Length::Fill),
             text(shortcut.clone())
-                .size(12)
-                .color(if selected && dark { fg } else { c.text_dim }),
+                .size(13)
+                .font(iced::Font {
+                    weight: iced::font::Weight::Medium,
+                    ..Default::default()
+                })
+                .color(if selected { fg } else { c.text_dim }),
         ]
         .align_y(iced::alignment::Vertical::Center);
         let item = container(row)
@@ -892,17 +920,25 @@ pub(crate) fn goto_anything_overlay(state: &State) -> Element<'_, Msg> {
         } else {
             c.text
         };
-        let item = container(text(target.label.clone()).size(13).color(fg))
-            .width(Length::Fill)
-            .padding(Padding::from([5.0, 10.0]))
-            .style(move |_| container::Style {
-                background: Some(Background::Color(background)),
-                border: Border {
-                    radius: 4.0.into(),
+        let item = container(
+            text(target.label.clone())
+                .size(13)
+                .font(iced::Font {
+                    weight: iced::font::Weight::Bold,
                     ..Default::default()
-                },
+                })
+                .color(fg),
+        )
+        .width(Length::Fill)
+        .padding(Padding::from([5.0, 10.0]))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(background)),
+            border: Border {
+                radius: 4.0.into(),
                 ..Default::default()
-            });
+            },
+            ..Default::default()
+        });
         list = list.push(mouse_area(item).on_press(Msg::GotoAnythingRun(index)));
     }
     if entries.is_empty() {

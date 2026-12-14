@@ -37,8 +37,8 @@ const SHORTCUT_SIZE: f32 = 14.0;
 const BAR_PAD_X: f32 = 8.0;
 const BAR_LEFT: f32 = 2.0;
 /// Colonna di sinistra (casella di spunta o icona), sempre presente.
-const GLYPH_COL: f32 = 28.0;
-const GLYPH: f32 = 16.0;
+const GLYPH_COL: f32 = 32.0;
+const GLYPH: f32 = 18.0;
 const ROW_PAD_RIGHT: f32 = 10.0;
 
 fn bar_item_width(title: &str) -> f32 {
@@ -139,37 +139,42 @@ struct Palette {
     on_highlight: Color,
     text: Color,
     dim: Color,
+    /// Testo secondario (scorciatoie, note, frecce): più scuro del dim.
+    secondary: Color,
     shadow: Color,
     check_box: Color,
 }
 
 fn palette(_c: Chrome, dark: bool) -> Palette {
-    // `#308cc6`, l'evidenziazione predefinita di Qt Fusion.
-    let highlight = Color::from_rgb8(0x30, 0x8c, 0xc6);
     if dark {
         Palette {
             surface: Color::from_rgb8(0x31, 0x36, 0x3b),
             border: Color::from_rgb8(0x1b, 0x1e, 0x20),
             separator: Color::from_rgb8(0x47, 0x4d, 0x54),
-            highlight,
+            // `#308cc6`, l'evidenziazione predefinita di Qt Fusion.
+            highlight: Color::from_rgb8(0x30, 0x8c, 0xc6),
             on_highlight: Color::WHITE,
             text: Color::from_rgb8(0xef, 0xf0, 0xf1),
             dim: Color::from_rgb8(0x8b, 0x91, 0x97),
+            secondary: Color::from_rgb8(0x8b, 0x91, 0x97),
             shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.40),
             check_box: Color::from_rgb8(0x23, 0x26, 0x29),
         }
     } else {
         Palette {
             surface: Color::from_rgb8(0xfc, 0xfc, 0xfc),
-            border: Color::from_rgb8(0xb4, 0xb4, 0xb4),
-            separator: Color::from_rgb8(0xdc, 0xdc, 0xdc),
-            highlight,
+            border: Color::from_rgb8(0x76, 0x76, 0x76),
+            separator: Color::from_rgb8(0x8a, 0x8a, 0x8a),
+            // Blu più scuro di Fusion: il bianco sopra `#308cc6`
+            // è 3,7:1 (sotto AA); `#175c87` arriva a 7,2:1.
+            highlight: Color::from_rgb8(0x17, 0x5c, 0x87),
             on_highlight: Color::WHITE,
-            // Quasi-nero su superficie chiara: col rendering GPU il
-            // grigio del tema si schiarisce e le voci risultano sbiadite.
+            // Nero su superficie chiara: col rendering GPU i grigi
+            // del tema si schiariscono e le voci risultano sbiadite.
             text: Color::from_rgb8(0x00, 0x00, 0x00),
-            dim: Color::from_rgb8(0x5f, 0x5f, 0x5f),
-            shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.18),
+            dim: Color::from_rgb8(0x59, 0x59, 0x59),
+            secondary: Color::from_rgb8(0x40, 0x40, 0x40),
+            shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.30),
             check_box: Color::WHITE,
         }
     }
@@ -202,10 +207,10 @@ pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
                     a: 0.22,
                     ..p.highlight
                 }),
-                c.text,
+                p.text,
             )
         } else {
-            (None, c.text)
+            (None, p.text)
         };
         let width = bar_item_width(&menu.title);
         let item = container(
@@ -233,7 +238,7 @@ pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
         bar = bar.push(match bar_tooltip(&lang, &menu.title, any_open) {
             Some(tip) => iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
                 area,
-                tooltip_box(&tip, c.panel_alt, c.border, c.text),
+                tooltip_box(&tip, p.surface, p.border, p.text),
                 iced::widget::tooltip::Position::Bottom,
             )
             .delay(std::time::Duration::from_millis(500))
@@ -243,10 +248,18 @@ pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
     }
     // Orologio in alto a destra, come nella 2.x.
     let bar = bar.push(Space::new().width(Length::Fill)).push(
-        container(text(state.clock.clone()).size(12).color(c.text_dim))
-            .height(Length::Fixed(MENU_TOP))
-            .center_y(Length::Fixed(MENU_TOP))
-            .padding(Padding::default().right(10.0)),
+        container(
+            text(state.clock.clone())
+                .size(12)
+                .font(iced::Font {
+                    weight: iced::font::Weight::Medium,
+                    ..Default::default()
+                })
+                .color(p.dim),
+        )
+        .height(Length::Fixed(MENU_TOP))
+        .center_y(Length::Fixed(MENU_TOP))
+        .padding(Padding::default().right(10.0)),
     );
     container(bar)
         .width(Length::Fill)
@@ -425,7 +438,7 @@ fn menu_column<'a>(
             Entry::Sep => {
                 col = col.push(
                     container(
-                        container(Space::new().height(Length::Fixed(1.0)))
+                        container(Space::new().height(Length::Fixed(2.0)))
                             .width(Length::Fill)
                             .style(move |_| container::Style {
                                 background: Some(Background::Color(p.separator)),
@@ -439,10 +452,18 @@ fn menu_column<'a>(
             }
             Entry::Note(label) => {
                 col = col.push(
-                    container(text(label.clone()).size(11.5).color(p.dim))
-                        .height(Length::Fixed(NOTE_H))
-                        .center_y(Length::Fixed(NOTE_H))
-                        .padding(Padding::default().left(GLYPH_COL)),
+                    container(
+                        text(label.clone())
+                            .size(12)
+                            .font(iced::Font {
+                                weight: iced::font::Weight::Medium,
+                                ..Default::default()
+                            })
+                            .color(p.secondary),
+                    )
+                    .height(Length::Fixed(NOTE_H))
+                    .center_y(Length::Fixed(NOTE_H))
+                    .padding(Padding::default().left(GLYPH_COL)),
                 );
             }
             Entry::Item { .. } | Entry::Sub { .. } => {
@@ -488,7 +509,9 @@ fn checked_icon<'a>(icon: Element<'a, Msg>, checked: bool, p: Palette) -> Elemen
         .center_x(Length::Fixed(GLYPH + 4.0))
         .center_y(Length::Fixed(GLYPH + 4.0))
         .style(move |_| container::Style {
-            background: checked.then_some(Background::Color(p.check_box)),
+            // Su base bianca l'icona evidenziata (bianca) spariva:
+            // il riquadro attivo è il blu di selezione in entrambi i temi.
+            background: checked.then_some(Background::Color(p.highlight)),
             border: Border {
                 color: if checked { p.dim } else { Color::TRANSPARENT },
                 width: 1.0,
@@ -516,21 +539,29 @@ fn check_box<'a>(checked: bool, radio: bool, p: Palette, enabled: bool) -> Eleme
     } else {
         p.dim
     };
-    container(text(mark).size(size).color(color))
-        .width(Length::Fixed(14.0))
-        .height(Length::Fixed(14.0))
-        .center_x(Length::Fixed(14.0))
-        .center_y(Length::Fixed(14.0))
-        .style(move |_| container::Style {
-            background: Some(Background::Color(p.check_box)),
-            border: Border {
-                color: p.dim,
-                width: 1.0,
-                radius: radius.into(),
-            },
-            ..Default::default()
-        })
-        .into()
+    container(
+        text(mark)
+            .size(size)
+            .font(iced::Font {
+                weight: iced::font::Weight::Bold,
+                ..Default::default()
+            })
+            .color(color),
+    )
+    .width(Length::Fixed(14.0))
+    .height(Length::Fixed(14.0))
+    .center_x(Length::Fixed(14.0))
+    .center_y(Length::Fixed(14.0))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(p.check_box)),
+        border: Border {
+            color: p.dim,
+            width: 1.0,
+            radius: radius.into(),
+        },
+        ..Default::default()
+    })
+    .into()
 }
 
 fn menu_row<'a>(
@@ -564,20 +595,13 @@ fn menu_row<'a>(
     } else {
         p.text
     };
-    let secondary = if lit { p.on_highlight } else { p.dim };
+    let secondary = if lit { p.on_highlight } else { p.secondary };
     let icon = if !show_icons { None } else { entry_icon(entry) }.and_then(|name| match entry {
         Entry::Item {
             action: Action::MarkWithColor(color),
             ..
         } => Some(icons::swatch(*color, GLYPH)),
-        _ => icons::view(
-            name,
-            GLYPH,
-            Color {
-                a: if enabled { fg.a } else { 0.45 },
-                ..fg
-            },
-        ),
+        _ => icons::view(name, GLYPH, fg),
     });
     // Come Qt Fusion nell'upstream: una voce con spunta che ha un'icona
     // mostra l'icona, incorniciata quando è attiva; senza icona la casella.
@@ -608,6 +632,10 @@ fn menu_row<'a>(
             container(
                 text(shortcut)
                     .size(SHORTCUT_SIZE)
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Bold,
+                        ..Default::default()
+                    })
                     .color(secondary)
                     .wrapping(iced::widget::text::Wrapping::None),
             )
@@ -618,7 +646,11 @@ fn menu_row<'a>(
         cells = cells.push(
             container(
                 text(if has_sub { "▸" } else { "" })
-                    .size(11)
+                    .size(13)
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Bold,
+                        ..Default::default()
+                    })
                     .color(secondary),
             )
             .width(Length::Fixed(16.0))

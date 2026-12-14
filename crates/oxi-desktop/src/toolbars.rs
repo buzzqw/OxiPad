@@ -734,7 +734,17 @@ fn tool_face<'a>(c: Chrome, face: &Face) -> (Element<'a, Msg>, f32) {
         Face::Text(label) => label.clone(),
     };
     let width = label_width(&label);
-    (text(label).size(13).color(c.text).into(), width)
+    (
+        text(label)
+            .size(13)
+            .font(iced::Font {
+                weight: iced::font::Weight::Medium,
+                ..Default::default()
+            })
+            .color(c.text)
+            .into(),
+        width,
+    )
 }
 
 /// Scelte correnti dei pulsanti della barra.
@@ -799,7 +809,13 @@ pub(crate) fn lang_toolbar_view(state: &State) -> Option<Element<'_, Msg>> {
         let arrow_x = x;
         x += face_width + 1.0;
         if split {
-            let arrow = text("▾").size(11).color(c.text_dim);
+            let arrow = text("▾")
+                .size(13)
+                .font(iced::Font {
+                    weight: iced::font::Weight::Bold,
+                    ..Default::default()
+                })
+                .color(c.text_dim);
             bar = bar.push(flat(
                 arrow.into(),
                 id + 1,

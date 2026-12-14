@@ -6,50 +6,53 @@ use crate::*;
 use iced::widget::column;
 
 pub(crate) fn setting_button(label: &'static str, message: Msg) -> Element<'static, Msg> {
-    iced::widget::button(text(label).size(12))
-        .on_press(message)
-        .padding(Padding::from([4.0, 10.0]))
-        .style(
-            |theme: &iced::Theme, status: iced::widget::button::Status| {
-                // Stile pulsante Qt6/Fusion dal tema corrente (niente più
-                // bottoni scuri fissi sul tema chiaro).
-                let dark = color_lum(theme.palette().background) < 0.5;
-                let (base, fg, border) = if dark {
-                    (
-                        Color::from_rgb8(0x2f, 0x35, 0x3c),
-                        Color::from_rgb8(0xe8, 0xea, 0xec),
-                        Color::from_rgb8(0x4a, 0x52, 0x5c),
-                    )
-                } else {
-                    (
-                        Color::from_rgb8(0xec, 0xec, 0xec),
-                        Color::from_rgb8(0x1c, 0x1c, 0x1e),
-                        Color::from_rgb8(0xa8, 0xa8, 0xa8),
-                    )
-                };
-                let background = match status {
-                    iced::widget::button::Status::Hovered => {
-                        color_mix(base, Color::WHITE, if dark { 0.12 } else { 0.55 })
-                    }
-                    iced::widget::button::Status::Pressed => {
-                        color_mix(base, Color::BLACK, if dark { 0.30 } else { 0.12 })
-                    }
-                    _ => base,
-                };
-                iced::widget::button::Style {
-                    background: Some(Background::Color(background)),
-                    text_color: fg,
-                    border: Border {
-                        color: border,
-                        width: 1.0,
-                        radius: 4.0.into(),
-                    },
-                    shadow: Default::default(),
-                    snap: false,
+    iced::widget::button(text(label).size(13).font(iced::Font {
+        weight: iced::font::Weight::Medium,
+        ..Default::default()
+    }))
+    .on_press(message)
+    .padding(Padding::from([4.0, 10.0]))
+    .style(
+        |theme: &iced::Theme, status: iced::widget::button::Status| {
+            // Stile pulsante Qt6/Fusion dal tema corrente (niente più
+            // bottoni scuri fissi sul tema chiaro).
+            let dark = color_lum(theme.palette().background) < 0.5;
+            let (base, fg, border) = if dark {
+                (
+                    Color::from_rgb8(0x2f, 0x35, 0x3c),
+                    Color::from_rgb8(0xe8, 0xea, 0xec),
+                    Color::from_rgb8(0x4a, 0x52, 0x5c),
+                )
+            } else {
+                (
+                    Color::from_rgb8(0xec, 0xec, 0xec),
+                    Color::from_rgb8(0x00, 0x00, 0x00),
+                    Color::from_rgb8(0x76, 0x76, 0x76),
+                )
+            };
+            let background = match status {
+                iced::widget::button::Status::Hovered => {
+                    color_mix(base, Color::WHITE, if dark { 0.12 } else { 0.55 })
                 }
-            },
-        )
-        .into()
+                iced::widget::button::Status::Pressed => {
+                    color_mix(base, Color::BLACK, if dark { 0.30 } else { 0.12 })
+                }
+                _ => base,
+            };
+            iced::widget::button::Style {
+                background: Some(Background::Color(background)),
+                text_color: fg,
+                border: Border {
+                    color: border,
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                shadow: Default::default(),
+                snap: false,
+            }
+        },
+    )
+    .into()
 }
 
 pub(crate) fn settings_button(
@@ -57,19 +60,35 @@ pub(crate) fn settings_button(
     label: &'static str,
     message: Msg,
 ) -> Element<'static, Msg> {
-    iced::widget::button(text(label).size(13).color(c.text))
-        .on_press(message)
-        .padding(Padding::from([7.0, 16.0]))
-        .style(chrome_button_style(c, 5.0))
-        .into()
+    iced::widget::button(
+        text(label)
+            .size(13)
+            .font(iced::Font {
+                weight: iced::font::Weight::Medium,
+                ..Default::default()
+            })
+            .color(c.text),
+    )
+    .on_press(message)
+    .padding(Padding::from([7.0, 16.0]))
+    .style(chrome_button_style(c, 5.0))
+    .into()
 }
 
 pub(crate) fn dynamic_button<'a>(c: Chrome, label: &str, message: Msg) -> Element<'a, Msg> {
-    iced::widget::button(text(label.to_string()).size(12).color(c.text))
-        .on_press(message)
-        .padding(Padding::from([5.0, 10.0]))
-        .style(chrome_button_style(c, 4.0))
-        .into()
+    iced::widget::button(
+        text(label.to_string())
+            .size(12)
+            .font(iced::Font {
+                weight: iced::font::Weight::Medium,
+                ..Default::default()
+            })
+            .color(c.text),
+    )
+    .on_press(message)
+    .padding(Padding::from([5.0, 10.0]))
+    .style(chrome_button_style(c, 4.0))
+    .into()
 }
 
 pub(crate) fn settings_divider(c: Chrome) -> Element<'static, Msg> {

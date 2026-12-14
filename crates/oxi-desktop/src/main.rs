@@ -288,16 +288,13 @@ fn chrome(state: &State) -> Chrome {
     }
     if !state.settings.is_dark() {
         // Col rendering GPU i tratti sottili e i grigi chiari si
-        // assottigliano: scurisci testi attenuati e bordi anche
-        // quando li ha forniti il tema, per non perderli sul fondo.
-        let darken = |color: Color, factor: f32| Color {
-            r: (color.r * factor).clamp(0.0, 1.0),
-            g: (color.g * factor).clamp(0.0, 1.0),
-            b: (color.b * factor).clamp(0.0, 1.0),
-            a: color.a,
-        };
-        chrome.text_dim = darken(chrome.text_dim, 0.72);
-        chrome.border = darken(chrome.border, 0.88);
+        // assottigliano: valori assoluti scuri per testo, attenuato e
+        // bordi anche quando li ha forniti il tema (es. Solarized
+        // Light, il cui editor_fg sul crema è ~3,6:1). Solo chrome UI:
+        // la palette dell'editor resta quella del tema.
+        chrome.text = Color::from_rgb8(0x11, 0x11, 0x11);
+        chrome.text_dim = Color::from_rgb8(0x40, 0x40, 0x40);
+        chrome.border = Color::from_rgb8(0x76, 0x76, 0x76);
     }
     chrome
 }
