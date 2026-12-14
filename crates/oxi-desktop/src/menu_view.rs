@@ -218,7 +218,7 @@ pub(crate) fn menubar_view(state: &State) -> Element<'_, Msg> {
             text(menu.title.clone())
                 .size(LABEL_SIZE)
                 .font(iced::Font {
-                    weight: iced::font::Weight::Bold,
+                    weight: iced::font::Weight::Medium,
                     ..Default::default()
                 })
                 .color(color),
@@ -618,7 +618,7 @@ fn menu_row<'a>(
         text(label)
             .size(LABEL_SIZE)
             .font(iced::Font {
-                weight: iced::font::Weight::Bold,
+                weight: iced::font::Weight::Medium,
                 ..Default::default()
             })
             .color(fg)
@@ -634,7 +634,7 @@ fn menu_row<'a>(
                 text(shortcut)
                     .size(SHORTCUT_SIZE)
                     .font(iced::Font {
-                        weight: iced::font::Weight::Bold,
+                        weight: iced::font::Weight::Medium,
                         ..Default::default()
                     })
                     .color(secondary)
