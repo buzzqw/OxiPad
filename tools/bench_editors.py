@@ -7,7 +7,9 @@ Method (identical for every editor):
 - startup = wall time from exec to the first mapped window (xdotool poll);
 - open time = exec to a window titled with the test file (3 MB LaTeX);
 - RSS = sum of VmRSS over the editor's processes (incl. children) after a
-  2 s settle; idle CPU = process CPU time over a 4 s idle window.
+  2 s settle; PSS = sum of Pss from /proc/<pid>/smaps_rollup (shared pages
+  counted proportionally, the fairer cross-editor memory figure);
+  idle CPU = process CPU time over a 4 s idle window.
 
 Usage:  python3 tools/bench_editors.py [--runs 5] [--editors oxipad,zed]
 Output: a Markdown table on stdout.
@@ -109,11 +111,22 @@ def family_pids(roots):
     return seen, table
 
 
+def pss_kb(pid):
+    try:
+        for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+            if line.startswith("Pss:"):
+                return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
 def family_sums(roots):
     fam, table = family_pids(roots)
     cpu_ticks = sum(table[p][2] for p in fam)
     rss_kb = sum(table[p][3] for p in fam)
-    return cpu_ticks, rss_kb, fam
+    pss = sum(pss_kb(p) for p in fam)
+    return cpu_ticks, rss_kb, fam, pss
 
 
 def kill_family(roots):
@@ -181,16 +194,17 @@ def run_once(name, cfg, display, home, with_file):
     roots = matching_pids(cfg["comms"], before) | {proc.pid}
     time.sleep(2.0)
     roots |= matching_pids(cfg["comms"], before)
-    cpu0, rss_kb, fam = family_sums(roots)
+    cpu0, rss_kb, fam, _ = family_sums(roots)
     time.sleep(4.0)
     roots |= matching_pids(cfg["comms"], before)
-    cpu1, rss_kb, fam = family_sums(roots)
+    cpu1, rss_kb, fam, pss = family_sums(roots)
     elapsed = time.monotonic() - t0
     idle_pct = ((cpu1 - cpu0) / HZ) / 4.0 * 100.0
     result = {
         "startup": startup,
         "opened": opened,
         "rss_mb": rss_kb / 1024.0,
+        "pss_mb": pss / 1024.0,
         "idle_cpu": idle_pct,
         "elapsed": elapsed,
     }
@@ -217,18 +231,28 @@ def main():
         "--editors", default="oxipad,geany,gedit,mousepad,zed", help="comma list"
     )
     parser.add_argument("--display", default=":97")
+    parser.add_argument(
+        "--real-display",
+        action="store_true",
+        help="run on the existing $DISPLAY instead of a private Xvfb "
+        "(editors will show real windows; results reflect the GPU path)",
+    )
     args = parser.parse_args()
+    if args.real_display:
+        args.display = os.environ.get("DISPLAY", ":0")
 
     for tool in ("xdotool", "Xvfb"):
         if not shutil.which(tool):
             sys.exit(f"missing tool: {tool}")
 
-    xvfb = subprocess.Popen(
-        ["Xvfb", args.display, "-screen", "0", "1600x1000x24"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    time.sleep(1.5)
+    xvfb = None
+    if not args.real_display:
+        xvfb = subprocess.Popen(
+            ["Xvfb", args.display, "-screen", "0", "1600x1000x24"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        time.sleep(1.5)
     base = Path(tempfile.mkdtemp(prefix="oxipad-bench-"))
     print(f"bench homes: {base}  display: {args.display}", file=sys.stderr)
     try:
@@ -250,20 +274,21 @@ def main():
             rows.append((name, empty, big))
             print(f"done {name}", file=sys.stderr)
     finally:
-        xvfb.terminate()
+        if xvfb is not None:
+            xvfb.terminate()
 
     def fmt(v, unit="", digits=2):
         return "—" if v is None else f"{v:.{digits}f}{unit}"
 
     print()
-    print("| Editor | Startup (no file) | Open 3 MB .tex | RSS idle, no file | RSS idle, 3 MB | Idle CPU |")
+    print("| Editor | Startup (no file) | Open 3 MB .tex | PSS idle, no file | PSS idle, 3 MB | Idle CPU |")
     print("|---|---:|---:|---:|---:|---:|")
     for name, empty, big in rows:
         print(
             f"| {name} | {fmt(summarise([r['startup'] for r in empty]), ' s')} "
             f"| {fmt(summarise([r['opened'] for r in big]), ' s')} "
-            f"| {fmt(summarise([r['rss_mb'] for r in empty]), ' MB', 0)} "
-            f"| {fmt(summarise([r['rss_mb'] for r in big]), ' MB', 0)} "
+            f"| {fmt(summarise([r['pss_mb'] for r in empty]), ' MB', 0)} "
+            f"| {fmt(summarise([r['pss_mb'] for r in big]), ' MB', 0)} "
             f"| {fmt(summarise([r['idle_cpu'] for r in empty + big]), ' %')} |"
         )
 
