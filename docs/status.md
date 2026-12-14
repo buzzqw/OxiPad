@@ -80,9 +80,11 @@ Tectonic is still unverified (Tectonic is not installed).
   English outside menus. The Git panel supports tabs, per-file commit,
   discard, a status filter, fetch/stash-pop and tokens; SVN is out of scope.
   The Build panel hosts a real VT terminal (alacritty_terminal).
-- Side panels can be moved left/right and reordered up/down by dragging their
-  title (or with ▲▼◀▶ in the header); the order persists. Top/bottom dock
-  areas and true Qt-style tabbed stacks are not there yet.
+- Side panels dock to any of the four areas and can be tabbed: drag a panel
+  title (or tab) to an edge/centre drop target — transacted drag with
+  snapshot cancel (Esc/right-click) — or with ▲▼◀▶ in the header; the layout
+  persists in the session (see `docs/docking.md`). Floating windows are the
+  remaining gap (needs the multi-window daemon conversion).
 - Terminal builds keep piped stdout (`/dev/null` stdin); the terminal panel
   itself is a persistent PTY shell with interactive stdin. PDF links are
   clickable and margin crop includes auto-crop to content bounds.

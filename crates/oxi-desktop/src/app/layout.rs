@@ -4,6 +4,7 @@
 
 use crate::*;
 use iced::widget::column;
+use oxi_session::{DockArea, DockGroup};
 
 pub(crate) fn view(state: &State) -> Element<'_, Msg> {
     let bench = oxi_editor::bench::view_begin();
@@ -199,7 +200,15 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
         splitter_chrome,
     );
     let preview_pos = state.settings.preview_position();
-    let main: Element<'_, Msg> = if state.panels.right_open && !state.focus_mode {
+    // Layout ad aree (step 3): con un `dock_layout` popolato le aree
+    // sostituiscono colonne legacy e iniezione dell'anteprima (che ora
+    // è il pannello 12, i cui wrapper sotto sono disattivati da
+    // `!use_areas`). Senza layout (sessioni pre-migrazione, test) si
+    // resta sul rendering storico qui sotto, invariato.
+    let use_areas = state.panels.has_dock_layout();
+    let main: Element<'_, Msg> = if use_areas {
+        dock_areas_main(state, editor_area)
+    } else if state.panels.right_open && !state.focus_mode {
         match preview_pos.as_str() {
             "bottom" => column![
                 container(editor_area).height(Length::Fill),
@@ -226,9 +235,13 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
     } else {
         editor_area
     };
-    let zoomed_left = state.panel_zoom && state.panels.docks_open != 0 && !state.focus_mode;
-    let zoomed_bottom =
-        state.panel_zoom && !zoomed_left && state.panels.bottom_open && !state.focus_mode;
+    let zoomed_left =
+        !use_areas && state.panel_zoom && state.panels.docks_open != 0 && !state.focus_mode;
+    let zoomed_bottom = !use_areas
+        && state.panel_zoom
+        && !zoomed_left
+        && state.panels.bottom_open
+        && !state.focus_mode;
     let main: Element<'_, Msg> = if zoomed_left {
         dock_column(state, docks_on(state, false), Length::Fill)
     } else if zoomed_bottom {
@@ -236,41 +249,46 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
     } else {
         main
     };
-    let main: Element<'_, Msg> = if !zoomed_left && !zoomed_bottom && !state.focus_mode {
-        let mut columns = row![].height(Length::Fill);
-        if docks_on(state, false) {
-            columns = columns
-                .push(dock_column(
-                    state,
-                    false,
-                    Length::Fixed(f32::from(state.panels.left_width.max(160))),
-                ))
-                .push(splitter_left);
-        }
-        columns = columns.push(container(main).width(Length::Fill));
-        if docks_on(state, true) {
-            columns = columns.push(splitter_docks).push(dock_column(
-                state,
-                true,
-                Length::Fixed(f32::from(state.panels.docks_right_width.max(160))),
-            ));
-        }
-        columns.into()
-    } else {
-        main
-    };
     let main: Element<'_, Msg> =
-        if !zoomed_left && !zoomed_bottom && state.panels.bottom_open && !state.focus_mode {
-            column![
-                container(main).height(Length::Fill),
-                splitter_bottom,
-                bottom_panel(state),
-            ]
-            .height(Length::Fill)
-            .into()
+        if !use_areas && !zoomed_left && !zoomed_bottom && !state.focus_mode {
+            let mut columns = row![].height(Length::Fill);
+            if docks_on(state, false) {
+                columns = columns
+                    .push(dock_column(
+                        state,
+                        false,
+                        Length::Fixed(f32::from(state.panels.left_width.max(160))),
+                    ))
+                    .push(splitter_left);
+            }
+            columns = columns.push(container(main).width(Length::Fill));
+            if docks_on(state, true) {
+                columns = columns.push(splitter_docks).push(dock_column(
+                    state,
+                    true,
+                    Length::Fixed(f32::from(state.panels.docks_right_width.max(160))),
+                ));
+            }
+            columns.into()
         } else {
             main
         };
+    let main: Element<'_, Msg> = if !use_areas
+        && !zoomed_left
+        && !zoomed_bottom
+        && state.panels.bottom_open
+        && !state.focus_mode
+    {
+        column![
+            container(main).height(Length::Fill),
+            splitter_bottom,
+            bottom_panel(state),
+        ]
+        .height(Length::Fill)
+        .into()
+    } else {
+        main
+    };
 
     let c = chrome(state);
     let mut base = column![menubar_view(state), toolbars::hairline(c)].height(Length::Fill);
@@ -350,6 +368,9 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.tab_drag.as_ref().is_some_and(|drag| drag.moved) && state.split.is_none() {
         root = root.push(tab_edge_overlay(state));
     }
+    if state.dock_drag.as_ref().is_some_and(|drag| drag.moved) {
+        root = root.push(crate::dock_drop_overlay(state));
+    }
     if state.goto_anything_open {
         root = root.push(goto_anything_overlay(state));
     }
@@ -372,6 +393,357 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
         root = root.push(menu_overlay(state));
     }
     root.into()
+}
+
+/// Area fisica di un'area canonica: l'opzione «pannello sinistro a
+/// destra» specchia Left/Right (stesso XOR di `dock_side`).
+pub(crate) fn physical_area(state: &State, canonical: DockArea) -> DockArea {
+    if state.settings.left_panel_on_right() {
+        match canonical {
+            DockArea::Left => DockArea::Right,
+            DockArea::Right => DockArea::Left,
+            area => area,
+        }
+    } else {
+        canonical
+    }
+}
+
+/// Pannello attivo e mostrato di un gruppo: l'attivo se aperto (e
+/// ammesso tra le schede), altrimenti il primo aperto ammesso.
+fn group_active_panel(state: &State, group: &DockGroup) -> Option<u8> {
+    let active = group.panels.get(group.active).copied();
+    let shown = |panel: &u8| {
+        *panel < oxi_session::PANELS_TOTAL
+            && state.panels.panel_open(*panel)
+            && panel_tab_visible(state, *panel, active == Some(*panel))
+    };
+    active
+        .filter(|panel| shown(panel))
+        .or_else(|| group.panels.iter().find(|panel| shown(panel)).copied())
+}
+
+/// Splitter sul bordo interno di un'area: trascinamento via
+/// `StartResizeArea(canonical)`, doppio click ripristina la misura.
+fn area_splitter(state: &State, area: DockArea) -> Element<'_, Msg> {
+    let lang = i18n::effective_language(&state.settings);
+    let tip = i18n::translate_key(&lang, "oxipad.tooltip.splitter_resize");
+    if area.vertical() {
+        vertical_splitter(
+            Msg::StartResizeArea(area),
+            Msg::ResetPanelSize(ResizeKind::Area(area)),
+            tip,
+            chrome(state),
+        )
+    } else {
+        horizontal_splitter(
+            Msg::StartResizeArea(area),
+            Msg::ResetPanelSize(ResizeKind::Area(area)),
+            tip,
+            chrome(state),
+        )
+    }
+}
+
+/// Composizione ad aree (step 3): Top a tutta larghezza sopra la riga
+/// centrale, Left/Right ai lati, Bottom a tutta larghezza sotto.
+/// `panel_zoom` conserva la precedenza storica: prima un'area
+/// laterale (a sinistra fisico, poi a destra), poi Bottom, poi Top.
+fn dock_areas_main<'a>(state: &'a State, editor_area: Element<'a, Msg>) -> Element<'a, Msg> {
+    if state.focus_mode {
+        return editor_area;
+    }
+    if state.panel_zoom {
+        let mut sides = [DockArea::Left, DockArea::Right];
+        if physical_area(state, DockArea::Left) == DockArea::Right {
+            sides.reverse();
+        }
+        for canonical in sides {
+            if let Some(area) = dock_area_view_sized(state, canonical, Some(Length::Fill)) {
+                return area;
+            }
+        }
+        if let Some(area) = dock_area_view_sized(state, DockArea::Bottom, Some(Length::Fill)) {
+            return area;
+        }
+        if let Some(area) = dock_area_view_sized(state, DockArea::Top, Some(Length::Fill)) {
+            return area;
+        }
+    }
+    let mut column = column![].height(Length::Fill);
+    if let Some(top) = dock_area_view(state, DockArea::Top) {
+        column = column.push(top).push(area_splitter(state, DockArea::Top));
+    }
+    let mut row = row![].height(Length::Fill);
+    if let Some(left) = dock_area_view(state, DockArea::Left) {
+        row = row.push(left).push(area_splitter(state, DockArea::Left));
+    }
+    row = row.push(container(editor_area).width(Length::Fill));
+    if let Some(right) = dock_area_view(state, DockArea::Right) {
+        row = row.push(area_splitter(state, DockArea::Right)).push(right);
+    }
+    column = column.push(container(row).height(Length::Fill));
+    if let Some(bottom) = dock_area_view(state, DockArea::Bottom) {
+        column = column
+            .push(area_splitter(state, DockArea::Bottom))
+            .push(bottom);
+    }
+    column.into()
+}
+
+/// Vista di un'area: i gruppi visibili impilati (colonna per
+/// Left/Right, riga per Top/Bottom), ciascuno con quota
+/// `FillPortion(weight.max(1))`. Nessun gruppo visibile = `None`
+/// (nessuno splitter, nessuna striscia vuota). Gli splitter tra
+/// gruppi sono omessi: `StartResizeArea` ridimensiona l'intera area,
+/// non i pesi dei gruppi, quindi non ha qui la semantica giusta.
+pub(crate) fn dock_area_view(state: &State, canonical_area: DockArea) -> Option<Element<'_, Msg>> {
+    dock_area_view_sized(state, canonical_area, None)
+}
+
+fn dock_area_view_sized(
+    state: &State,
+    canonical_area: DockArea,
+    size_override: Option<Length>,
+) -> Option<Element<'_, Msg>> {
+    let physical = physical_area(state, canonical_area);
+    let area_state = &state.panels.dock_layout.areas[canonical_area.index()];
+    let visible: Vec<&DockGroup> = area_state
+        .groups
+        .iter()
+        .filter(|group| group_active_panel(state, group).is_some())
+        .collect();
+    if visible.is_empty() {
+        return None;
+    }
+    let c = chrome(state);
+    let children: Vec<Element<'_, Msg>> = visible
+        .iter()
+        .map(|group| {
+            let view = dock_group_view(state, canonical_area, physical, group);
+            if canonical_area.vertical() {
+                container(view)
+                    .height(Length::FillPortion(group.weight.max(1)))
+                    .into()
+            } else {
+                container(view)
+                    .width(Length::FillPortion(group.weight.max(1)))
+                    .into()
+            }
+        })
+        .collect();
+    let stack: Element<'_, Msg> = if canonical_area.vertical() {
+        iced::widget::Column::with_children(children)
+            .spacing(2)
+            .height(Length::Fill)
+            .into()
+    } else {
+        iced::widget::Row::with_children(children)
+            .spacing(2)
+            .width(Length::Fill)
+            .into()
+    };
+    let size = Length::Fixed(f32::from(area_state.size_or(canonical_area)));
+    let (width, height) = if canonical_area.vertical() {
+        (size_override.unwrap_or(size), Length::Fill)
+    } else {
+        (Length::Fill, size_override.unwrap_or(size))
+    };
+    Some(
+        container(stack)
+            .width(width)
+            .height(height)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(c.panel)),
+                border: Border {
+                    color: c.border,
+                    width: 1.0,
+                    radius: 0.0.into(),
+                },
+                ..Default::default()
+            })
+            .into(),
+    )
+}
+
+/// Barra del titolo storica di un dock laterale (0..=11): nome, frecce
+/// ▲▼◀▶, ×, menu contestuale e inizio trascinamento. `right` è il
+/// lato fisico su cui il titolo è reso. (La stessa sequenza resta
+/// inline in `dock_column`, percorso legacy.)
+fn dock_title(state: &State, dock: usize, _right: bool) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let close = mouse_area(
+        container(text("×").size(13).color(c.text_dim)).padding(Padding::from([2.0, 8.0])),
+    )
+    .on_press(Msg::CloseDock(dock));
+    let mirrored = state.settings.left_panel_on_right();
+    let move_button = |glyph: &'static str, message: Msg| -> Element<'static, Msg> {
+        mouse_area(
+            container(text(glyph).size(10).color(c.text_dim)).padding(Padding::from([2.0, 4.0])),
+        )
+        .on_press(message)
+        .into()
+    };
+    let dragging = state
+        .dock_drag
+        .as_ref()
+        .is_some_and(|drag| drag.panel == dock as u8);
+    mouse_area(
+        container(
+            row![
+                text(menu::LEFT_TABS[dock]).size(12).color(c.text),
+                Space::new().width(Length::Fill),
+                move_button("▲", Msg::DockMove(dock, -1)),
+                move_button("▼", Msg::DockMove(dock, 1)),
+                move_button("◀", Msg::DockSide(dock, mirrored)),
+                move_button("▶", Msg::DockSide(dock, !mirrored)),
+                close,
+            ]
+            .align_y(iced::alignment::Vertical::Center),
+        )
+        .padding(Padding::from([2.0, 8.0]))
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(if dragging {
+                c.tab_active
+            } else {
+                c.bar
+            })),
+            ..Default::default()
+        }),
+    )
+    .on_press(Msg::DockDragStart(dock as u8))
+    .on_right_press(Msg::PopupOpen(vec![
+        PopupItem::Item(
+            "Sposta a sinistra".to_string(),
+            Msg::DockMoveTo(dock as u8, DockArea::Left, false),
+        ),
+        PopupItem::Item(
+            "Sposta a destra".to_string(),
+            Msg::DockMoveTo(dock as u8, DockArea::Right, false),
+        ),
+        PopupItem::Item(
+            "Sposta in alto".to_string(),
+            Msg::DockMoveTo(dock as u8, DockArea::Top, false),
+        ),
+        PopupItem::Item(
+            "Sposta in basso".to_string(),
+            Msg::DockMoveTo(dock as u8, DockArea::Bottom, false),
+        ),
+        PopupItem::Sep,
+        PopupItem::Item("Sposta su".to_string(), Msg::DockMove(dock, -1)),
+        PopupItem::Item("Sposta giù".to_string(), Msg::DockMove(dock, 1)),
+        PopupItem::Sep,
+        PopupItem::Item("Chiudi".to_string(), Msg::CloseDock(dock)),
+    ]))
+    .into()
+}
+
+/// Vista di un gruppo: con un solo pannello aperto mostra la storica
+/// barra del titolo; con più pannelli aperti una striscia di schede
+/// (solo aperti, REST/LT/PQ condizionati come oggi) sopra il corpo
+/// del pannello attivo. Schede e corpo registrano la destinazione
+/// del trascinamento (`DockDragHover`, step 5).
+pub(crate) fn dock_group_view<'a>(
+    state: &'a State,
+    _canonical_area: DockArea,
+    physical_area: DockArea,
+    group: &'a DockGroup,
+) -> Element<'a, Msg> {
+    let c = chrome(state);
+    let Some(active_panel) = group_active_panel(state, group) else {
+        return Space::new().into();
+    };
+    let visible: Vec<u8> = group
+        .panels
+        .iter()
+        .copied()
+        .filter(|panel| {
+            *panel < oxi_session::PANELS_TOTAL
+                && state.panels.panel_open(*panel)
+                && panel_tab_visible(state, *panel, *panel == active_panel)
+        })
+        .collect();
+    let body: Element<'_, Msg> =
+        mouse_area(container(dock_body(state, active_panel)).height(Length::Fill))
+            .on_enter(Msg::DockDragHover(DockDropTarget::Group {
+                group: group.id,
+            }))
+            .into();
+    if visible.len() <= 1 {
+        let title: Element<'_, Msg> = if active_panel < 12 {
+            dock_title(
+                state,
+                usize::from(active_panel),
+                matches!(physical_area, DockArea::Right),
+            )
+        } else {
+            // Anteprima e pannelli inferiori: titolo semplice (nome +
+            // chiudi), come le intestazioni di `right_panel`/`bottom_panel`.
+            let dragging = state
+                .dock_drag
+                .as_ref()
+                .is_some_and(|drag| drag.panel == active_panel);
+            let close = mouse_area(
+                container(text("×").size(13).color(c.text_dim)).padding(Padding::from([2.0, 8.0])),
+            )
+            .on_press(Msg::CloseDock(usize::from(active_panel)));
+            mouse_area(
+                container(
+                    row![
+                        text(panel_name(active_panel)).size(12).color(c.text),
+                        Space::new().width(Length::Fill),
+                        close,
+                    ]
+                    .align_y(iced::alignment::Vertical::Center),
+                )
+                .padding(Padding::from([2.0, 8.0]))
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(if dragging {
+                        c.tab_active
+                    } else {
+                        c.bar
+                    })),
+                    ..Default::default()
+                }),
+            )
+            .on_press(Msg::DockDragStart(active_panel))
+            .on_right_press(Msg::PopupOpen(vec![PopupItem::Item(
+                "Chiudi".to_string(),
+                Msg::CloseDock(usize::from(active_panel)),
+            )]))
+            .into()
+        };
+        column![title, body].height(Length::Fill).into()
+    } else {
+        let mut strip = row![].spacing(1);
+        for panel in visible {
+            let index = group
+                .panels
+                .iter()
+                .position(|entry| *entry == panel)
+                .unwrap_or(usize::MAX);
+            let tab = mouse_area(panel_tab(
+                panel_name(panel),
+                panel == active_panel,
+                Msg::DockActivate(panel),
+                c,
+            ))
+            .on_enter(Msg::DockDragHover(DockDropTarget::Tab {
+                group: group.id,
+                index,
+            }));
+            strip = strip.push(tab);
+        }
+        strip = strip.push(Space::new().width(Length::Fill)).push(panel_tab(
+            "×",
+            false,
+            Msg::CloseDock(usize::from(active_panel)),
+            c,
+        ));
+        column![strip, body].height(Length::Fill).into()
+    }
 }
 
 pub(crate) fn panel_tab(
@@ -422,42 +794,6 @@ pub(crate) fn dock_side(state: &State, dock: usize) -> bool {
 pub(crate) fn docks_on(state: &State, right: bool) -> bool {
     (0..menu::LEFT_TABS.len())
         .any(|dock| state.panels.dock_open(dock) && dock_side(state, dock) == right)
-}
-
-/// Sposta un pannello su/giù tra quelli dello stesso lato. `delta` può
-/// essere più di un passo: durante il trascinamento si chiama a ripetizione.
-pub(crate) fn move_dock(state: &mut State, dock: usize, delta: isize) -> bool {
-    if delta == 0 {
-        return false;
-    }
-    let side = dock_side(state, dock);
-    let mut order = state.settings.dock_order();
-    let Some(position) = order.iter().position(|entry| *entry == dock) else {
-        return false;
-    };
-    let step = delta.signum();
-    let mut moved = false;
-    let mut position = position;
-    for _ in 0..delta.unsigned_abs() {
-        let neighbour = if step < 0 {
-            (0..position)
-                .rev()
-                .find(|at| dock_side(state, order[*at]) == side)
-        } else {
-            (position + 1..order.len()).find(|at| dock_side(state, order[*at]) == side)
-        };
-        let Some(neighbour) = neighbour else {
-            break;
-        };
-        order.swap(position, neighbour);
-        position = neighbour;
-        moved = true;
-    }
-    if moved {
-        let _ = state.settings.set_dock_order(&order);
-        let _ = state.settings.save();
-    }
-    moved
 }
 
 /// Apre un dock e ne aggiorna il contenuto.
@@ -548,7 +884,7 @@ pub(crate) fn dock_column(state: &State, right: bool, width: Length) -> Element<
         let dragging = state
             .dock_drag
             .as_ref()
-            .is_some_and(|drag| drag.dock == dock);
+            .is_some_and(|drag| drag.panel == dock as u8);
         let title = mouse_area(
             container(
                 row![
@@ -573,7 +909,7 @@ pub(crate) fn dock_column(state: &State, right: bool, width: Length) -> Element<
                 ..Default::default()
             }),
         )
-        .on_press(Msg::DockDragStart(dock))
+        .on_press(Msg::DockDragStart(dock as u8))
         .on_right_press(Msg::PopupOpen(vec![
             PopupItem::Item(
                 if right {

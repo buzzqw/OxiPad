@@ -21,8 +21,14 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::ClipboardClearHistory
             | Msg::ClipboardRemove(..)
             | Msg::CloseDock(..)
+            | Msg::DockActivate(..)
+            | Msg::DockDragCancel
+            | Msg::DockDragHover(..)
+            | Msg::DockDragLeave
             | Msg::DockMove(..)
+            | Msg::DockMoveTo(..)
             | Msg::DockDragStart(..)
+            | Msg::StartResizeArea(..)
             | Msg::Compare(..)
             | Msg::CopyText(..)
             | Msg::CsvOpen(..)
@@ -106,6 +112,60 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::WebSearch(..)
             | Msg::WindowFocused
     )
+}
+
+/// Riallinea il layout ad aree ai campi legacy quando qualche gestore
+/// ha scritto solo quelli (anteprima, pannello inferiore): finché i
+/// mirror non saranno rimossi (step 6 di docs/docking.md), il layout
+/// resta la fonte per il rendering e i legacy per il resto del codice.
+pub(crate) fn reconcile_panel_layout(state: &mut State) {
+    if !state.panels.has_dock_layout() {
+        return;
+    }
+    let panels = &mut state.panels;
+    // Dimensioni: adotta quelle legacy quando divergono (vecchi splitter
+    // e aperture che alzano `bottom_height`); i mirror tornano coerenti.
+    if panels.left_width != 0 {
+        panels.dock_layout.areas[oxi_session::DockArea::Left.index()].size = panels.left_width;
+    }
+    if panels.docks_right_width != 0 {
+        panels.dock_layout.areas[oxi_session::DockArea::Right.index()].size =
+            panels.docks_right_width;
+    }
+    if panels.bottom_height != 0 {
+        panels.dock_layout.areas[oxi_session::DockArea::Bottom.index()].size = panels.bottom_height;
+    }
+    if panels.right_open != panels.panel_open(oxi_session::PANEL_PREVIEW) {
+        let open = panels.right_open;
+        panels.set_panel(oxi_session::PANEL_PREVIEW, open);
+    }
+    if panels.bottom_open {
+        if panels.bottom_tab == 1 {
+            // Sentinella legacy del terminale nel pannello Build:
+            // `sync_legacy` la normalizzerebbe a 0, va preservata.
+            if !panels.panel_open(13) {
+                panels.activate_panel(13);
+                panels.bottom_tab = 1;
+            }
+        } else if let Some(panel) = oxi_session::panel_of_bottom_tab(panels.bottom_tab)
+            && !panels.panel_open(panel)
+        {
+            panels.activate_panel(panel);
+        }
+    } else if oxi_session::BOTTOM_PANELS
+        .iter()
+        .any(|panel| panels.panel_open(*panel))
+    {
+        for panel in oxi_session::BOTTOM_PANELS {
+            panels.set_panel(panel, false);
+        }
+    }
+    for dock in 0..12 {
+        if panels.dock_open(dock) != panels.panel_open(dock as u8) {
+            let open = panels.dock_open(dock);
+            panels.set_panel(dock as u8, open);
+        }
+    }
 }
 
 /// Gestisce un messaggio del gruppo (`update_panels_handles` vero).
@@ -357,27 +417,126 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::CloseDock(index) => {
-            state.panels.set_dock(index, false);
+            // I pannelli ≥12 (anteprima/inferiori) non hanno bit legacy:
+            // chiudere passa dal layout, gli altri da entrambi i mirror.
+            if index < 12 {
+                state.panels.set_dock(index, false);
+            }
+            if index < usize::from(oxi_session::PANELS_TOTAL) {
+                state.panels.set_panel(index as u8, false);
+            }
             state.popup_menu = None;
             state.set_editor_keyboard(true);
         }
         Msg::DockSide(index, right) => {
+            // `set_dock_side` sposta nel gruppo in testa all'area
+            // (Left/Right canonici) con layout presente, mirror legacy
+            // altrimenti: solo cambio lato, come prima.
             state.panels.set_dock_side(index, right);
             state.popup_menu = None;
             state.set_editor_keyboard(true);
         }
         Msg::DockMove(index, delta) => {
-            if super::layout::move_dock(state, index, delta) {
+            // Canonicale: sposta la scheda entro il suo gruppo (dopo
+            // l'estrazione `move_panel` inserisce a `pos`, posizione
+            // finale desiderata). Senza layout: ordine legacy
+            // equivalente a `layout::move_dock` (non dipende più da lì).
+            let panel = index as u8;
+            let mut handled = false;
+            if let Some((area, group_index, tab_index)) = state.panels.panel_location(panel) {
+                let target = state.panels.dock_layout.areas[area.index()]
+                    .groups
+                    .get(group_index)
+                    .map(|group| {
+                        (
+                            group.id,
+                            (tab_index as isize + delta)
+                                .clamp(0, group.panels.len().saturating_sub(1) as isize)
+                                as usize,
+                        )
+                    });
+                if let Some((group_id, pos)) = target
+                    && pos != tab_index
+                {
+                    state.panels.move_panel(panel, area, Some(group_id), pos);
+                    state.save_workspace();
+                    handled = true;
+                }
+            }
+            if !handled && dock_move_legacy(state, index, delta) {
+                handled = true;
+            }
+            if handled {
                 state.popup_menu = None;
                 state.set_editor_keyboard(true);
             }
         }
-        Msg::DockDragStart(index) => {
+        Msg::DockDragStart(panel) => {
+            // Transato (step 5): snapshot per l'annullo, nessuna mutazione
+            // finché `finish_dock_drag` non applica la destinazione.
             state.dock_drag = Some(DockDrag {
-                dock: index,
+                panel,
                 origin: state.pointer_pos,
+                moved: false,
+                target: None,
+                snapshot: state.panels.clone(),
             });
             state.popup_menu = None;
+        }
+        Msg::DockActivate(panel) => {
+            state.panels.activate_panel(panel);
+            // La pressione sulla scheda arma anche il drag transato:
+            // senza movimento è un semplice click (commit no-op).
+            state.dock_drag = Some(DockDrag {
+                panel,
+                origin: state.pointer_pos,
+                moved: false,
+                target: None,
+                snapshot: state.panels.clone(),
+            });
+            state.popup_menu = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::DockMoveTo(panel, area, new_group) => {
+            if new_group {
+                // Gruppo nuovo in coda all'area (`move_panel(None)`).
+                state.panels.move_panel(panel, area, None, usize::MAX);
+            } else if let Some(group) = state.panels.dock_layout.areas[area.index()]
+                .groups
+                .first()
+                .map(|group| group.id)
+            {
+                // Primo gruppo esistente dell'area, in coda alle schede.
+                state
+                    .panels
+                    .move_panel(panel, area, Some(group), usize::MAX);
+            } else {
+                state.panels.move_panel(panel, area, None, usize::MAX);
+            }
+            state.panels.activate_panel(panel);
+            state.save_workspace();
+            state.popup_menu = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::DockDragHover(target) => {
+            // Solo registrazione: la preview è render (layout), il
+            // commit è al rilascio (`finish_dock_drag`).
+            if let Some(drag) = &mut state.dock_drag
+                && drag.moved
+            {
+                drag.target = Some(target);
+            }
+        }
+        Msg::DockDragLeave => {
+            if let Some(drag) = &mut state.dock_drag {
+                drag.target = None;
+            }
+        }
+        Msg::DockDragCancel => {
+            cancel_dock_drag(state);
+        }
+        Msg::StartResizeArea(area) => {
+            state.resizing = Some(ResizeKind::Area(area));
         }
         Msg::BottomTab(index) => {
             // Terminale unificato (upstream 2.3.1): la shell prende il
@@ -517,6 +676,10 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.settings.set_preview_height_in_memory(280);
             }
             ResizeKind::Split => state.panels.split_ratio = 50,
+            ResizeKind::Area(area) => {
+                state.panels.dock_layout.areas[area.index()].size = area.default_size();
+                state.panels.sync_legacy();
+            }
         },
         Msg::FileBrowserNewFile(dir) => {
             state.popup_menu = None;
@@ -916,4 +1079,43 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         _ => unreachable!("variante fuori dal gruppo"),
     }
     Task::none()
+}
+
+/// Fallback legacy di `Msg::DockMove` senza layout canonico: stesso
+/// algoritmo di `app::layout::move_dock` (scambia con il vicino dello
+/// stesso lato in `view/dock_order`), senza dipendere da quel modulo.
+fn dock_move_legacy(state: &mut State, dock: usize, delta: isize) -> bool {
+    if delta == 0 {
+        return false;
+    }
+    let side_right = state.panels.dock_on_right(dock) != state.settings.left_panel_on_right();
+    let mut order = state.settings.dock_order();
+    let Some(start) = order.iter().position(|entry| *entry == dock) else {
+        return false;
+    };
+    let step = delta.signum();
+    let mut moved = false;
+    let mut position = start;
+    for _ in 0..delta.unsigned_abs() {
+        let same_side = |state: &State, other: usize| {
+            (state.panels.dock_on_right(other) != state.settings.left_panel_on_right())
+                == side_right
+        };
+        let neighbour = if step < 0 {
+            (0..position).rev().find(|at| same_side(state, order[*at]))
+        } else {
+            (position + 1..order.len()).find(|at| same_side(state, order[*at]))
+        };
+        let Some(neighbour) = neighbour else {
+            break;
+        };
+        order.swap(position, neighbour);
+        position = neighbour;
+        moved = true;
+    }
+    if moved {
+        let _ = state.settings.set_dock_order(&order);
+        let _ = state.settings.save();
+    }
+    moved
 }

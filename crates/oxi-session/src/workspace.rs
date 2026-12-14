@@ -46,8 +46,157 @@ impl WorkspaceTab {
     }
 }
 
+/// Pannello anteprima (oltre i 12 dock laterali).
+pub const PANEL_PREVIEW: u8 = 12;
+/// Pannelli inferiori: Build, Appunti, Dati, REST, Ricerca avanzata, LanguageTool.
+pub const BOTTOM_PANELS: [u8; 6] = [13, 14, 15, 16, 17, 18];
+/// Totale pannelli agganciabili (12 laterali + anteprima + 6 inferiori).
+pub const PANELS_TOTAL: u8 = 19;
+
+/// Indice salvato di `bottom_tab` per un pannello inferiore, se lo è.
+#[must_use]
+pub fn bottom_tab_of(panel: u8) -> Option<usize> {
+    match panel {
+        13 => Some(0),
+        14 => Some(3),
+        15 => Some(4),
+        16 => Some(5),
+        17 => Some(6),
+        18 => Some(7),
+        _ => None,
+    }
+}
+
+/// Pannello inferiore per indice salvato. `1` (terminale unificato) e
+/// `2` (legacy) ricadono su Build.
+#[must_use]
+pub fn panel_of_bottom_tab(tab: usize) -> Option<u8> {
+    match tab {
+        0..=2 => Some(13),
+        3 => Some(14),
+        4 => Some(15),
+        5 => Some(16),
+        6 => Some(17),
+        7 => Some(18),
+        _ => None,
+    }
+}
+
+/// Area di aggancio di un pannello (stile QDockWidget).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DockArea {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl DockArea {
+    pub const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Top, Self::Bottom];
+
+    #[must_use]
+    pub fn index(self) -> usize {
+        match self {
+            Self::Left => 0,
+            Self::Right => 1,
+            Self::Top => 2,
+            Self::Bottom => 3,
+        }
+    }
+
+    #[must_use]
+    pub fn from_index(index: usize) -> Option<Self> {
+        Self::ALL.get(index).copied()
+    }
+
+    /// L'area si sviluppa in verticale (colonna): Left/Right.
+    #[must_use]
+    pub fn vertical(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+
+    /// Dimensione di default (px logici) quando non salvata.
+    #[must_use]
+    pub fn default_size(self) -> u16 {
+        match self {
+            Self::Left | Self::Right => 240,
+            Self::Top | Self::Bottom => 180,
+        }
+    }
+}
+
+/// Gruppo a schede: pannelli impilati, uno visibile (quello attivo).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DockGroup {
+    #[serde(default)]
+    pub id: u32,
+    #[serde(default)]
+    pub panels: Vec<u8>,
+    /// Indice in `panels` del pannello attivo.
+    #[serde(default)]
+    pub active: usize,
+    /// Peso verticale/orizzontale nel gruppo dell'area (0 = quota uguale).
+    #[serde(default)]
+    pub weight: u16,
+}
+
+/// Stato di un'area: gruppi in sequenza e dimensione (px logici).
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DockAreaState {
+    #[serde(default)]
+    pub groups: Vec<DockGroup>,
+    /// 0 = non salvata, vale `DockArea::default_size`.
+    #[serde(default)]
+    pub size: u16,
+}
+
+impl DockAreaState {
+    #[must_use]
+    pub fn size_or(&self, area: DockArea) -> u16 {
+        if self.size == 0 {
+            area.default_size()
+        } else {
+            self.size
+        }
+    }
+}
+
+/// Layout di aggancio completo: aree, bit di visibilità, contatore gruppi.
+///
+/// Un pannello è sempre membro di esattamente un gruppo; chiuderlo
+/// toglie solo il bit in `open`. I campi legacy di [`Panels`] restano
+/// mirror derivati ([`Panels::sync_legacy`]) finché il desktop non
+/// adotta il modello come unica fonte.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DockLayout {
+    #[serde(default)]
+    pub areas: [DockAreaState; 4],
+    /// Bit `i` = pannello `i` visibile.
+    #[serde(default)]
+    pub open: u32,
+    /// Prossimo id di gruppo libero.
+    #[serde(default)]
+    pub next_group: u32,
+}
+
+impl Default for DockLayout {
+    fn default() -> Self {
+        Self {
+            areas: [
+                DockAreaState::default(),
+                DockAreaState::default(),
+                DockAreaState::default(),
+                DockAreaState::default(),
+            ],
+            open: 0,
+            next_group: 1,
+        }
+    }
+}
+
 /// Pannelli e loro dimensioni, in pixel logici.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Panels {
     /// Dock aperti, un bit ciascuno: 0 file, 1 struttura, 2 plugin,
     /// 3 cerca nei file, 4 progetto, 5 include, 6 git, 7 JSON/XML, 8 hex, 9 ricerca web.
@@ -85,6 +234,10 @@ pub struct Panels {
     pub split_top_bottom: bool,
     #[serde(default = "split_ratio")]
     pub split_ratio: u16,
+    /// Layout ad aree/gruppi. Vuoto nelle sessioni vecchie: la
+    /// migrazione dai campi legacy avviene in caricamento.
+    #[serde(default)]
+    pub dock_layout: DockLayout,
 }
 
 /// Struttura e include a destra, come nell'upstream.
@@ -120,6 +273,7 @@ impl Panels {
     pub fn set_dock(&mut self, dock: usize, open: bool) {
         if dock < DOCKS {
             self.docks_open = (self.docks_open & !(1 << dock)) | (u16::from(open) << dock);
+            self.set_panel_bit(dock as u8, open);
         }
     }
 
@@ -131,13 +285,366 @@ impl Panels {
     pub fn set_dock_side(&mut self, dock: usize, right: bool) {
         if dock < DOCKS {
             self.docks_right = (self.docks_right & !(1 << dock)) | (u16::from(right) << dock);
+            if self.has_dock_layout() {
+                let area = if right {
+                    DockArea::Right
+                } else {
+                    DockArea::Left
+                };
+                self.relocate(dock as u8, area);
+            }
         }
+    }
+
+    // ----- layout ad aree/gruppi -------------------------------------------
+
+    /// Vero se il layout ad aree è popolato (sessioni migrata o nuove).
+    #[must_use]
+    pub fn has_dock_layout(&self) -> bool {
+        self.dock_layout
+            .areas
+            .iter()
+            .any(|area| !area.groups.is_empty())
+    }
+
+    #[must_use]
+    pub fn panel_open(&self, panel: u8) -> bool {
+        panel < PANELS_TOTAL && self.dock_layout.open & (1u32 << panel) != 0
+    }
+
+    fn set_panel_bit(&mut self, panel: u8, open: bool) {
+        if panel < PANELS_TOTAL {
+            self.dock_layout.open =
+                (self.dock_layout.open & !(1u32 << panel)) | (u32::from(open) << panel);
+        }
+    }
+
+    /// Imposta la visibilità di un pannello qualunque (0..19).
+    pub fn set_panel(&mut self, panel: u8, open: bool) {
+        if panel >= PANELS_TOTAL {
+            return;
+        }
+        self.set_panel_bit(panel, open);
+        if let Some((area, group, _)) = self.panel_location(panel) {
+            let area_state = &mut self.dock_layout.areas[area.index()];
+            fix_group_active(&mut area_state.groups[group], self.dock_layout.open);
+        }
+        self.sync_legacy();
+    }
+
+    /// `(area, indice gruppo, indice scheda)` di un pannello, se presente.
+    #[must_use]
+    pub fn panel_location(&self, panel: u8) -> Option<(DockArea, usize, usize)> {
+        for area in DockArea::ALL {
+            for (group_index, group) in self.dock_layout.areas[area.index()]
+                .groups
+                .iter()
+                .enumerate()
+            {
+                if let Some(tab_index) = group.panels.iter().position(|entry| *entry == panel) {
+                    return Some((area, group_index, tab_index));
+                }
+            }
+        }
+        None
+    }
+
+    /// Rende un pannello attivo nel suo gruppo e visibile.
+    pub fn activate_panel(&mut self, panel: u8) {
+        if panel >= PANELS_TOTAL {
+            return;
+        }
+        self.set_panel_bit(panel, true);
+        if let Some((area, group, tab)) = self.panel_location(panel) {
+            self.dock_layout.areas[area.index()].groups[group].active = tab;
+        }
+        self.sync_legacy();
+    }
+
+    /// Crea un nuovo gruppo nell'area con `first` come unico pannello.
+    pub fn new_group(&mut self, area: DockArea, first: u8) -> u32 {
+        self.extract_panel(first);
+        let id = self.dock_layout.next_group;
+        self.dock_layout.next_group += 1;
+        self.dock_layout.areas[area.index()].groups.push(DockGroup {
+            id,
+            panels: vec![first],
+            active: 0,
+            weight: 0,
+        });
+        self.sync_legacy();
+        id
+    }
+
+    /// Sposta un pannello in un'area/gruppo. `group = None` crea un nuovo
+    /// gruppo in coda all'area; `Some(id)` inserisce nella scheda `index`
+    /// di quel gruppo. Il pannello spostato diventa attivo nel gruppo.
+    pub fn move_panel(&mut self, panel: u8, area: DockArea, group: Option<u32>, index: usize) {
+        if panel >= PANELS_TOTAL {
+            return;
+        }
+        self.extract_panel(panel);
+        let area_state = &mut self.dock_layout.areas[area.index()];
+        let group_index =
+            match group.and_then(|id| area_state.groups.iter().position(|entry| entry.id == id)) {
+                Some(at) => at,
+                None => {
+                    let id = self.dock_layout.next_group;
+                    self.dock_layout.next_group += 1;
+                    area_state.groups.push(DockGroup {
+                        id,
+                        panels: Vec::new(),
+                        active: 0,
+                        weight: 0,
+                    });
+                    area_state.groups.len() - 1
+                }
+            };
+        let target = &mut area_state.groups[group_index];
+        let at = index.min(target.panels.len());
+        target.panels.insert(at, panel);
+        target.active = at;
+        self.sync_legacy();
+    }
+
+    fn extract_panel(&mut self, panel: u8) {
+        let Some((area, group, _)) = self.panel_location(panel) else {
+            return;
+        };
+        let area_state = &mut self.dock_layout.areas[area.index()];
+        let entry = &mut area_state.groups[group];
+        entry.panels.retain(|candidate| *candidate != panel);
+        if entry.panels.is_empty() {
+            area_state.groups.remove(group);
+        } else {
+            fix_group_active(entry, self.dock_layout.open);
+        }
+    }
+
+    /// Sposta in coda al primo gruppo dell'area (o in un gruppo nuovo).
+    fn relocate(&mut self, panel: u8, area: DockArea) {
+        if panel >= PANELS_TOTAL {
+            return;
+        }
+        self.extract_panel(panel);
+        let area_state = &mut self.dock_layout.areas[area.index()];
+        if area_state.groups.is_empty() {
+            let id = self.dock_layout.next_group;
+            self.dock_layout.next_group += 1;
+            area_state.groups.push(DockGroup {
+                id,
+                panels: Vec::new(),
+                active: 0,
+                weight: 0,
+            });
+        }
+        area_state.groups[0].panels.push(panel);
+    }
+
+    /// Ripara invarianti strutturali senza toccare i campi legacy:
+    /// ogni pannello esattamente una volta, gruppi non vuoti, `active`
+    /// entro i limiti e su un pannello aperto se ce n'è uno.
+    pub fn normalize(&mut self) {
+        if !self.has_dock_layout() {
+            return;
+        }
+        let mut seen = [false; PANELS_TOTAL as usize];
+        for area in DockArea::ALL {
+            let state = &mut self.dock_layout.areas[area.index()];
+            state.groups.retain_mut(|group| {
+                group.panels.retain(|panel| {
+                    panel < &PANELS_TOTAL && !seen[*panel as usize] && {
+                        seen[*panel as usize] = true;
+                        true
+                    }
+                });
+                !group.panels.is_empty()
+            });
+        }
+        // Pannelli mancanti: ammessi nella loro casa di default.
+        for panel in 0..PANELS_TOTAL {
+            if seen[panel as usize] {
+                continue;
+            }
+            let area = default_home(panel);
+            let state = &mut self.dock_layout.areas[area.index()];
+            if state.groups.is_empty() {
+                let id = self.dock_layout.next_group;
+                self.dock_layout.next_group += 1;
+                state.groups.push(DockGroup {
+                    id,
+                    panels: Vec::new(),
+                    active: 0,
+                    weight: 0,
+                });
+            }
+            state.groups[0].panels.push(panel);
+        }
+        for area in DockArea::ALL {
+            for group in &mut self.dock_layout.areas[area.index()].groups {
+                fix_group_active(group, self.dock_layout.open);
+            }
+        }
+        let max_id = self
+            .dock_layout
+            .areas
+            .iter()
+            .flat_map(|area| area.groups.iter().map(|group| group.id))
+            .max()
+            .unwrap_or(0);
+        self.dock_layout.next_group = self.dock_layout.next_group.max(max_id + 1);
+    }
+
+    /// Riallinea i campi legacy dal layout (mirror per il codice esistente).
+    pub fn sync_legacy(&mut self) {
+        if !self.has_dock_layout() {
+            return;
+        }
+        let open = self.dock_layout.open;
+        self.docks_open = (open & 0x0fff) as u16;
+        let mut right = 0u16;
+        for (group_index, group) in self.dock_layout.areas[DockArea::Right.index()]
+            .groups
+            .iter()
+            .enumerate()
+        {
+            let _ = group_index;
+            for panel in &group.panels {
+                if *panel < DOCKS as u8 {
+                    right |= 1 << panel;
+                }
+            }
+        }
+        self.docks_right = right;
+        self.right_open = self.panel_open(PANEL_PREVIEW);
+        self.bottom_open = BOTTOM_PANELS.iter().any(|panel| self.panel_open(*panel));
+        if let Some(tab) = self.dock_layout.areas[DockArea::Bottom.index()]
+            .groups
+            .iter()
+            .find_map(|group| {
+                group
+                    .panels
+                    .get(group.active)
+                    .and_then(|panel| bottom_tab_of(*panel))
+            })
+        {
+            self.bottom_tab = tab;
+        }
+        self.left_width = self.dock_layout.areas[DockArea::Left.index()].size_or(DockArea::Left);
+        self.docks_right_width =
+            self.dock_layout.areas[DockArea::Right.index()].size_or(DockArea::Right);
+        self.bottom_height =
+            self.dock_layout.areas[DockArea::Bottom.index()].size_or(DockArea::Bottom);
+    }
+
+    /// Costruisce il layout dai campi legacy (sessioni vecchie o default).
+    /// `dock_order` è la sequenza verticale desiderata dei 12 dock;
+    /// `preview_area` dove vive l'anteprima (da impostazione desktop).
+    pub fn migrate_legacy(&mut self, dock_order: &[usize], preview_area: DockArea) {
+        let mut layout = DockLayout::default();
+        let mut next_id = 1u32;
+        let mut make_group = |panels: Vec<u8>, active: usize| {
+            let group = DockGroup {
+                id: next_id,
+                panels,
+                active,
+                weight: 0,
+            };
+            next_id += 1;
+            group
+        };
+        // Laterali: gruppo sinistro e destro, attivi sul primo aperto.
+        for right in [false, true] {
+            let panels: Vec<u8> = dock_order
+                .iter()
+                .filter(|dock| **dock < DOCKS && self.dock_on_right(**dock) == right)
+                .map(|dock| *dock as u8)
+                .collect();
+            if panels.is_empty() {
+                continue;
+            }
+            let active = panels
+                .iter()
+                .position(|panel| self.dock_open(usize::from(*panel)))
+                .unwrap_or(0);
+            let area = if right {
+                DockArea::Right
+            } else {
+                DockArea::Left
+            };
+            layout.areas[area.index()]
+                .groups
+                .push(make_group(panels, active));
+        }
+        // Inferiori: un gruppo, attivo sulla scheda salvata.
+        let bottom_active_panel = panel_of_bottom_tab(self.bottom_tab).unwrap_or(13);
+        let bottom_active = BOTTOM_PANELS
+            .iter()
+            .position(|panel| *panel == bottom_active_panel)
+            .unwrap_or(0);
+        layout.areas[DockArea::Bottom.index()]
+            .groups
+            .push(make_group(BOTTOM_PANELS.to_vec(), bottom_active));
+        // Anteprima: gruppo proprio nell'area scelta.
+        let preview_group = make_group(vec![PANEL_PREVIEW], 0);
+        layout.areas[preview_area.index()]
+            .groups
+            .push(preview_group);
+        // Dimensioni dalle colonne legacy.
+        layout.areas[DockArea::Left.index()].size = self.left_width;
+        layout.areas[DockArea::Right.index()].size = self.docks_right_width;
+        layout.areas[DockArea::Bottom.index()].size = self.bottom_height;
+        layout.next_group = next_id;
+        // Bit di visibilità dai campi legacy.
+        let mut open = self.docks_open as u32;
+        if self.right_open {
+            open |= 1u32 << PANEL_PREVIEW;
+        }
+        if self.bottom_open {
+            for panel in [13u8, 14, 15, bottom_active_panel] {
+                open |= 1u32 << panel;
+            }
+        }
+        layout.open = open;
+        self.dock_layout = layout;
+        self.sync_legacy();
+    }
+}
+
+/// Casa di default di un pannello mancante in `normalize`.
+fn default_home(panel: u8) -> DockArea {
+    match panel {
+        0..=11 => DockArea::Left,
+        PANEL_PREVIEW => DockArea::Right,
+        _ => DockArea::Bottom,
+    }
+}
+
+/// `active` sul primo pannello aperto del gruppo, se esisteve altrimenti
+/// clampato entro i limiti.
+fn fix_group_active(group: &mut DockGroup, open_bits: u32) {
+    if group.panels.is_empty() {
+        group.active = 0;
+        return;
+    }
+    group.active = group.active.min(group.panels.len() - 1);
+    let active_open = group
+        .panels
+        .get(group.active)
+        .is_some_and(|panel| open_bits & (1u32 << panel) != 0);
+    if !active_open
+        && let Some(at) = group
+            .panels
+            .iter()
+            .position(|panel| open_bits & (1u32 << panel) != 0)
+    {
+        group.active = at;
     }
 }
 
 impl Default for Panels {
     fn default() -> Self {
-        Self {
+        let mut panels = Self {
             docks_open: 0,
             find_height: find_height(),
             docks_right: docks_right(),
@@ -151,7 +658,12 @@ impl Default for Panels {
             split_open: false,
             split_top_bottom: false,
             split_ratio: split_ratio(),
-        }
+            dock_layout: DockLayout::default(),
+        };
+        // Layout vuoto migrato dai campi legacy di default (ordine naturale,
+        // anteprima a destra): ogni pannello è membro di esattamente un gruppo.
+        panels.migrate_legacy(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], DockArea::Right);
+        panels
     }
 }
 
@@ -217,8 +729,15 @@ impl Workspace {
     }
 
     pub fn from_json(bytes: &[u8]) -> Result<Self, SessionError> {
-        let workspace: Self = serde_json::from_slice(bytes)?;
+        let mut workspace: Self = serde_json::from_slice(bytes)?;
         workspace.validate()?;
+        // Riparazione strutturale del layout ad aree, se presente. Niente
+        // `sync_legacy` al caricamento: i campi legacy devono tornare
+        // byte-identici a quelli parsati. Layout vuoto = sessione vecchia,
+        // il desktop lo migra con l'ordine delle impostazioni all'avvio.
+        if workspace.panels.has_dock_layout() {
+            workspace.panels.normalize();
+        }
         Ok(workspace)
     }
 
@@ -393,5 +912,264 @@ mod tests {
                 .contains(".tmp-")
         }));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn assert_every_panel_once(panels: &Panels) {
+        let mut counts = vec![0usize; PANELS_TOTAL as usize];
+        for area in DockArea::ALL {
+            for group in &panels.dock_layout.areas[area.index()].groups {
+                assert!(!group.panels.is_empty(), "empty group in {area:?}");
+                assert!(group.active < group.panels.len(), "active out of range");
+                for panel in &group.panels {
+                    assert!(*panel < PANELS_TOTAL, "panel {panel} out of range");
+                    counts[*panel as usize] += 1;
+                }
+            }
+        }
+        assert_eq!(counts, vec![1usize; PANELS_TOTAL as usize]);
+        for panel in 0..PANELS_TOTAL {
+            assert!(
+                panels.panel_location(panel).is_some(),
+                "panel {panel} missing"
+            );
+        }
+    }
+
+    #[test]
+    fn default_layout_has_every_panel_once() {
+        let panels = Panels::default();
+        assert!(panels.has_dock_layout());
+        assert_every_panel_once(&panels);
+        assert_eq!(panels.dock_layout.open, 0);
+        // Ordine naturale, anteprima a destra: default upstream
+        // (struttura/include/… a destra: bit 1, 5, 7, 10).
+        let left = &panels.dock_layout.areas[DockArea::Left.index()];
+        assert_eq!(left.groups[0].panels, vec![0, 2, 3, 4, 6, 8, 9, 11]);
+        let right = &panels.dock_layout.areas[DockArea::Right.index()];
+        assert_eq!(right.groups[0].panels, vec![1, 5, 7, 10]);
+        assert_eq!(right.groups[1].panels, vec![PANEL_PREVIEW]);
+        assert_eq!(
+            panels.dock_layout.areas[DockArea::Bottom.index()].groups[0].panels,
+            BOTTOM_PANELS.to_vec()
+        );
+        assert!(
+            panels.dock_layout.areas[DockArea::Top.index()]
+                .groups
+                .is_empty()
+        );
+        assert_eq!(panels.panel_location(0), Some((DockArea::Left, 0, 0)));
+        assert_eq!(panels.panel_location(1), Some((DockArea::Right, 0, 0)));
+        assert_eq!(
+            panels.panel_location(PANEL_PREVIEW),
+            Some((DockArea::Right, 1, 0))
+        );
+        assert_eq!(panels.panel_location(13), Some((DockArea::Bottom, 0, 0)));
+    }
+
+    #[test]
+    fn schema1_migrates_losslessly() {
+        // v1 scritta a mano, senza `dock_layout`: bit 0,1,5 aperti;
+        // bit 1,5 a destra; bottom_tab 3 (= pannello 14); anteprima aperta.
+        let json = br#"{"schema":1,"tabs":[],"panels":{
+            "docks_open":35,"docks_right":34,"docks_right_width":260,
+            "bottom_open":true,"bottom_tab":3,"left_width":300,
+            "bottom_height":200,"right_open":true,"right_width":480}}"#;
+        let mut panels = Workspace::from_json(json).unwrap().panels;
+        assert!(
+            !panels.has_dock_layout(),
+            "legacy session: layout stays empty"
+        );
+        // I campi legacy tornano identici al parsing (niente sync al load).
+        assert_eq!(panels.docks_open, 35);
+        assert_eq!(panels.docks_right, 34);
+        assert_eq!(panels.bottom_tab, 3);
+        assert!(panels.bottom_open && panels.right_open);
+
+        let order = [2usize, 0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+        panels.migrate_legacy(&order, DockArea::Right);
+        assert!(panels.has_dock_layout());
+        assert_every_panel_once(&panels);
+
+        let left = &panels.dock_layout.areas[DockArea::Left.index()];
+        assert_eq!(left.groups.len(), 1);
+        assert_eq!(left.groups[0].panels, vec![2, 0, 3, 4, 6, 7, 8, 9, 10, 11]);
+        // Primo aperto a sinistra nell'ordine dato: 0, in posizione 1.
+        assert_eq!(left.groups[0].active, 1);
+        assert_eq!(left.size, 300);
+
+        let right = &panels.dock_layout.areas[DockArea::Right.index()];
+        assert_eq!(right.groups.len(), 2);
+        assert_eq!(right.groups[0].panels, vec![1, 5]);
+        assert_eq!(right.groups[0].active, 0);
+        assert_eq!(right.size, 260);
+        assert_eq!(right.groups[1].panels, vec![PANEL_PREVIEW]);
+
+        let bottom = &panels.dock_layout.areas[DockArea::Bottom.index()];
+        assert_eq!(bottom.groups.len(), 1);
+        assert_eq!(bottom.groups[0].panels, BOTTOM_PANELS.to_vec());
+        // bottom_tab 3 -> pannello 14 -> indice 1.
+        assert_eq!(bottom.groups[0].active, 1);
+        assert_eq!(bottom.size, 200);
+        assert!(
+            panels.dock_layout.areas[DockArea::Top.index()]
+                .groups
+                .is_empty()
+        );
+
+        let expected_open =
+            35u32 | (1u32 << PANEL_PREVIEW) | (1u32 << 13) | (1u32 << 14) | (1u32 << 15);
+        assert_eq!(panels.dock_layout.open, expected_open);
+        assert!(panels.panel_open(0) && panels.panel_open(1) && panels.panel_open(5));
+        assert!(panels.panel_open(PANEL_PREVIEW) && panels.panel_open(14));
+        assert!(!panels.panel_open(2) && !panels.panel_open(16));
+
+        assert_eq!(panels.panel_location(0), Some((DockArea::Left, 0, 1)));
+        assert_eq!(panels.panel_location(5), Some((DockArea::Right, 0, 1)));
+        assert_eq!(
+            panels.panel_location(PANEL_PREVIEW),
+            Some((DockArea::Right, 1, 0))
+        );
+        assert_eq!(panels.panel_location(18), Some((DockArea::Bottom, 0, 5)));
+
+        // Mirror legacy riallineato senza perdita.
+        assert_eq!(panels.docks_open, 35);
+        assert_eq!(panels.docks_right, 34);
+        assert_eq!(panels.left_width, 300);
+        assert_eq!(panels.docks_right_width, 260);
+        assert_eq!(panels.bottom_height, 200);
+        assert_eq!(panels.right_width, 480);
+        assert!(panels.right_open && panels.bottom_open);
+        assert_eq!(panels.bottom_tab, 3);
+    }
+
+    #[test]
+    fn normalize_repairs_corruption() {
+        let mut panels = Panels::default();
+        let legacy_before = (
+            panels.docks_open,
+            panels.docks_right,
+            panels.bottom_tab,
+            panels.bottom_open,
+            panels.right_open,
+        );
+        // Duplicato (0 anche in Bottom), pannello fuori range, gruppo vuoto.
+        panels.dock_layout.areas[DockArea::Bottom.index()].groups[0]
+            .panels
+            .push(0);
+        panels.dock_layout.areas[DockArea::Right.index()].groups[0]
+            .panels
+            .push(200);
+        panels.dock_layout.areas[DockArea::Top.index()]
+            .groups
+            .push(DockGroup {
+                id: 999,
+                panels: Vec::new(),
+                active: 5,
+                weight: 0,
+            });
+        // Mancante: 7 tolto dal suo gruppo.
+        let left_group = &mut panels.dock_layout.areas[DockArea::Left.index()].groups[0];
+        left_group.panels.retain(|panel| *panel != 7);
+        // Active fuori range.
+        panels.dock_layout.areas[DockArea::Left.index()].groups[0].active = 99;
+        panels.dock_layout.areas[DockArea::Bottom.index()].groups[0].active = 42;
+
+        panels.normalize();
+
+        assert_every_panel_once(&panels);
+        // `normalize` è solo strutturale: i campi legacy non si toccano.
+        assert_eq!(
+            (
+                panels.docks_open,
+                panels.docks_right,
+                panels.bottom_tab,
+                panels.bottom_open,
+                panels.right_open,
+            ),
+            legacy_before
+        );
+        assert!(panels.dock_layout.next_group > 1);
+    }
+
+    #[test]
+    fn move_panel_keeps_every_panel_exactly_once() {
+        let mut panels = Panels::default();
+        let left_id = panels.dock_layout.areas[DockArea::Left.index()].groups[0].id;
+        let bottom_id = panels.dock_layout.areas[DockArea::Bottom.index()].groups[0].id;
+
+        // Nuovo gruppo in un'area (Right), pannello da solo e attivo.
+        panels.move_panel(0, DockArea::Right, None, 0);
+        assert_every_panel_once(&panels);
+        let (area, group_index, tab) = panels.panel_location(0).unwrap();
+        assert_eq!(area, DockArea::Right);
+        let group = &panels.dock_layout.areas[area.index()].groups[group_index];
+        assert_eq!(group.panels, vec![0]);
+        assert_eq!(group.active, tab);
+
+        // Anteprima in Top, nuovo gruppo.
+        panels.move_panel(PANEL_PREVIEW, DockArea::Top, None, 0);
+        assert_every_panel_once(&panels);
+        assert_eq!(
+            panels.panel_location(PANEL_PREVIEW).unwrap().0,
+            DockArea::Top
+        );
+
+        // Inserimento in un gruppo esistente di un'altra area, in posizione 1.
+        panels.move_panel(2, DockArea::Bottom, Some(bottom_id), 1);
+        assert_every_panel_once(&panels);
+        let bottom_group = panels.dock_layout.areas[DockArea::Bottom.index()]
+            .groups
+            .iter()
+            .find(|group| group.id == bottom_id)
+            .unwrap();
+        assert_eq!(bottom_group.panels[1], 2);
+        assert_eq!(bottom_group.active, 1);
+
+        // Spostamento in testa al gruppo sinistro esistente.
+        panels.move_panel(13, DockArea::Left, Some(left_id), 0);
+        assert_every_panel_once(&panels);
+        let left_group = panels.dock_layout.areas[DockArea::Left.index()]
+            .groups
+            .iter()
+            .find(|group| group.id == left_id)
+            .unwrap();
+        assert_eq!(left_group.panels[0], 13);
+        assert_eq!(left_group.active, 0);
+
+        // `new_group` esplicito: anche qui invariante intatta.
+        panels.new_group(DockArea::Top, 18);
+        assert_every_panel_once(&panels);
+        let (area, group_index, _) = panels.panel_location(18).unwrap();
+        assert_eq!(area, DockArea::Top);
+        assert_eq!(
+            panels.dock_layout.areas[area.index()].groups[group_index].panels,
+            vec![18]
+        );
+    }
+
+    #[test]
+    fn set_dock_side_relocates_only_with_layout() {
+        // Senza layout (sessione legacy): solo il bit legacy cambia.
+        let old = br#"{"schema":1,"tabs":[],"panels":{"docks_right":2}}"#;
+        let mut legacy = Workspace::from_json(old).unwrap().panels;
+        assert!(!legacy.has_dock_layout());
+        legacy.set_dock_side(0, true);
+        assert!(legacy.dock_on_right(0));
+        assert!(!legacy.has_dock_layout());
+        assert_eq!(legacy.panel_location(0), None);
+
+        // Con layout: il pannello cambia area e resta membro unico.
+        let mut panels = Panels::default();
+        assert_eq!(panels.panel_location(0).unwrap().0, DockArea::Left);
+        panels.set_dock_side(0, true);
+        assert!(panels.dock_on_right(0));
+        assert_eq!(panels.panel_location(0).unwrap().0, DockArea::Right);
+        assert_every_panel_once(&panels);
+        panels.set_dock(0, true);
+        assert!(panels.dock_open(0) && panels.panel_open(0));
+        panels.set_dock_side(0, false);
+        assert!(!panels.dock_on_right(0));
+        assert_eq!(panels.panel_location(0).unwrap().0, DockArea::Left);
+        assert_every_panel_once(&panels);
     }
 }

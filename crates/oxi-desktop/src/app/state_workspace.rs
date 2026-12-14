@@ -158,11 +158,15 @@ impl State {
                 col: (column + 1) as u32,
             });
         }
+        // `&self`: la copia salvata riallinea i mirror legacy dal layout
+        // (`sync_legacy` è neutro senza layout); `state.panels` resta com'è.
+        let mut panels = self.panels.clone();
+        panels.sync_legacy();
         Workspace {
             schema: WORKSPACE_SCHEMA,
             active,
             tabs,
-            panels: self.panels,
+            panels,
             unsaved,
         }
     }
@@ -194,7 +198,18 @@ impl State {
         self.odt_sources.clear();
         self.encodings.clear();
         self.bookmarks.clear();
-        self.panels = workspace.panels;
+        self.panels = workspace.panels.clone();
+        // Come all'avvio: ordine dock e posizione anteprima stanno nelle
+        // impostazioni, non nella sessione; senza layout si migra da lì.
+        if !self.panels.has_dock_layout() {
+            let dock_order = self.settings.dock_order();
+            let preview_area = match self.settings.preview_position().as_str() {
+                "left" => oxi_session::workspace::DockArea::Left,
+                "bottom" => oxi_session::workspace::DockArea::Bottom,
+                _ => oxi_session::workspace::DockArea::Right,
+            };
+            self.panels.migrate_legacy(&dock_order, preview_area);
+        }
         let paths: Vec<PathBuf> = workspace.tabs.iter().map(|tab| tab.path.clone()).collect();
         self.sheet_requests.extend(
             workspace

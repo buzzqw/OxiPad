@@ -27,7 +27,7 @@ mod tool_dialogs;
 mod update_build_pdf;
 mod update_editor;
 mod update_menus;
-mod update_panels;
+pub(crate) mod update_panels;
 mod update_search_lsp;
 mod update_tools;
 

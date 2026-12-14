@@ -700,6 +700,66 @@ pub(crate) fn spreadsheet_view(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+/// Nome visualizzato di un pannello agganciabile (0..=18): i 12 laterali
+/// da `menu::LEFT_TABS`, poi anteprima e pannelli inferiori con le stesse
+/// etichette delle intestazioni storiche (`right_panel`/`bottom_panel`).
+pub(crate) fn panel_name(panel: u8) -> &'static str {
+    match panel {
+        0..=11 => menu::LEFT_TABS[usize::from(panel)],
+        12 => "Anteprima",
+        13 => "Build",
+        14 => "Clip",
+        15 => "Data",
+        16 => "REST",
+        17 => "Ricerca",
+        18 => "LanguageTool",
+        _ => "",
+    }
+}
+
+/// Se un pannello compare tra le schede di un gruppo: come nelle
+/// intestazioni storiche, REST/Ricerca compaiono solo dopo l'apertura
+/// (il pannello attivo del gruppo resta comunque visibile) e
+/// LanguageTool solo se abilitato (o attivo).
+pub(crate) fn panel_tab_visible(state: &State, panel: u8, is_active: bool) -> bool {
+    match panel {
+        16 => state.rest.loaded || is_active,
+        17 => state.pq.loaded || is_active,
+        18 => state.settings.languagetool_enabled() || is_active,
+        _ => true,
+    }
+}
+
+/// Corpo di un singolo pannello agganciabile, senza intestazione né
+/// contenitore: 0..=11 laterali (stesso match di `dock_column`),
+/// 12 anteprima (corpo di `right_panel`), 13..=18 pannelli inferiori
+/// (stesso match di `bottom_panel`: Build, Clip, Data, REST, Ricerca,
+/// LanguageTool).
+pub(crate) fn dock_body(state: &State, panel: u8) -> Element<'_, Msg> {
+    match panel {
+        0 => file_browser::view(state),
+        1 => outline_view(state),
+        2 => plugins_view(state),
+        3 => search_view(state),
+        4 => project::view(state),
+        5 => include_list::view(state),
+        6 => git_panel::view(state),
+        7 => json_xml::view(state),
+        8 => hex_view::view(state),
+        9 => web_search::view(state),
+        10 => ai_panel::view(state),
+        11 => ftp_panel::view(state),
+        oxi_session::PANEL_PREVIEW => preview_view(state),
+        13 => build_panel::view(state),
+        14 => clip_history::view(state),
+        15 => spreadsheet_view(state),
+        16 => rest_panel::view(state),
+        17 => pq_panel::view(state),
+        18 => lt_panel::view(state),
+        _ => Space::new().into(),
+    }
+}
+
 pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let header = row![

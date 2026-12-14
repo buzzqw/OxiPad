@@ -51,11 +51,24 @@ impl State {
         migrate_build_engine(&mut profile_store, &settings);
         let mut panels = workspace
             .as_ref()
-            .map_or_else(Panels::default, |w| w.panels);
+            .map_or_else(Panels::default, |w| w.panels.clone());
         // La scheda 2 era «Anteprima» nel pannello inferiore: ora il pannello
         // è a destra, quindi una sessione vecchia torna alla scheda Build.
         if panels.bottom_tab == 2 {
             panels.bottom_tab = 0;
+        }
+        // L'ordine dei dock e la posizione dell'anteprima vivono nelle
+        // impostazioni (`view/dock_order`, `view/preview_position`), non
+        // in `session.json`: una sessione senza layout ad aree (vecchia o
+        // di default) va migrata da qui, altrimenti resterebbe senza
+        // layout finché il primo salvataggio non lo costruisce.
+        if !panels.has_dock_layout() {
+            let preview_area = match settings.preview_position().as_str() {
+                "left" => oxi_session::workspace::DockArea::Left,
+                "bottom" => oxi_session::workspace::DockArea::Bottom,
+                _ => oxi_session::workspace::DockArea::Right,
+            };
+            panels.migrate_legacy(&settings.dock_order(), preview_area);
         }
         let formatter_settings = load_formatter_settings();
         let saved_project = project::Project::from_list(settings.project_files_persisted());

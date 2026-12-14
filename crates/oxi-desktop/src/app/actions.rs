@@ -5,6 +5,15 @@
 use crate::*;
 
 pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {
+    let task = run_action_inner(state, action);
+    // I gestori scrivono ancora i mirror legacy: riallinea il layout
+    // anche quando si entra dalle azioni (test inclusi), non solo da
+    // `update`.
+    super::update_panels::reconcile_panel_layout(state);
+    task
+}
+
+fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
     state.close_menus();
     if matches!(
         action,
@@ -1345,6 +1354,20 @@ pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {
         Action::SetPreviewPosition(position) => {
             state.settings.set_preview_position(position.key());
             state.status = format!("Anteprima: {}", position.label().to_lowercase());
+            // Il rendering ad aree legge la posizione dal layout: sposta
+            // anche il pannello anteprima (la setting resta per la
+            // migrazione delle vecchie sessioni).
+            if state.panels.has_dock_layout() {
+                let area = match position {
+                    menu::PreviewPosition::Left => DockArea::Left,
+                    menu::PreviewPosition::Bottom => DockArea::Bottom,
+                    menu::PreviewPosition::Right => DockArea::Right,
+                };
+                state
+                    .panels
+                    .move_panel(oxi_session::PANEL_PREVIEW, area, None, usize::MAX);
+                state.save_workspace();
+            }
         }
         Action::ToggleBottomPanel => return update(state, Msg::ToggleBottomPanel),
         Action::BottomPanel(index) => return update(state, Msg::BottomTab(index)),

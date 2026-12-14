@@ -15,7 +15,11 @@
 
 pub mod workspace;
 
-pub use workspace::{Panels, UnsavedContent, WORKSPACE_SCHEMA, Workspace, WorkspaceTab};
+pub use workspace::{
+    BOTTOM_PANELS, DockArea, DockAreaState, DockGroup, DockLayout, PANEL_PREVIEW, PANELS_TOTAL,
+    Panels, UnsavedContent, WORKSPACE_SCHEMA, Workspace, WorkspaceTab, bottom_tab_of,
+    panel_of_bottom_tab,
+};
 
 use std::io;
 use std::path::{Path, PathBuf};

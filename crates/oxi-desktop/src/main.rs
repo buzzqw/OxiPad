@@ -40,7 +40,7 @@ use oxi_lsp::{CompletionItem, LspDiagnostic, LspServer};
 use oxi_plugin::{BuiltinRegistry, PluginBundle, PluginRuntime, Verifier};
 use oxi_regex::python_compat::{Flags as RegexFlags, sub as regex_sub};
 use oxi_search::{WalkOptions, Walker, search_text};
-use oxi_session::{Panels, UnsavedContent, WORKSPACE_SCHEMA, Workspace, WorkspaceTab};
+use oxi_session::{DockArea, Panels, UnsavedContent, WORKSPACE_SCHEMA, Workspace, WorkspaceTab};
 use oxi_spreadsheet::Table;
 use oxi_synctex::{PdfToTex, SyncTex, TexToPdf};
 use oxi_ui_model::{CloseReply, Command, Event, Model, Options, TabId, TabTitle, UnsavedPolicy};
@@ -333,15 +333,36 @@ struct TabDrag {
 /// Distanza (px) oltre la quale un clic su una scheda è un trascinamento.
 const TAB_DRAG_THRESHOLD: f32 = 6.0;
 
-/// Trascinamento del titolo di un pannello laterale: a sinistra/destra
-/// cambia lato, in alto/basso riordina.
-#[derive(Debug, Clone)]
-struct DockDrag {
-    dock: usize,
-    origin: (f32, f32),
+/// Destinazione di un trascinamento titolo pannello (step 5, transato:
+/// registrata durante il movimento, applicata una sola volta al rilascio).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DockDropTarget {
+    /// Su una scheda esistente: inserisci alla posizione `index` del gruppo.
+    Tab { group: u32, index: usize },
+    /// Nel corpo di un gruppo: aggiungi in coda al gruppo.
+    Group { group: u32 },
+    /// Su una striscia di bordo: nuovo gruppo nell'area, all'inizio o in coda.
+    NewGroup { area: DockArea, at_start: bool },
 }
 
-/// Passo verticale (px) per spostare un pannello durante il trascinamento.
+/// Trascinamento del titolo di un pannello: transato (docs/docking.md §3).
+/// Durante il movimento nessuna mutazione di `Panels`: solo soglia,
+/// `target` registrato dagli `on_enter`, commit al rilascio
+/// (`finish_dock_drag`), annullo con ripristino dello `snapshot`.
+#[derive(Debug, Clone)]
+struct DockDrag {
+    panel: u8,
+    origin: (f32, f32),
+    /// Il puntatore ha superato la soglia di trascinamento.
+    moved: bool,
+    target: Option<DockDropTarget>,
+    snapshot: Panels,
+}
+
+/// Passo verticale (px) per spostare un pannello durante il trascinamento
+/// live pre-step-5. Conservato solo per i test legacy in `menu_audit`;
+/// il drag transato non lo usa più.
+#[allow(dead_code)]
 const DOCK_DRAG_STEP: f32 = 36.0;
 
 /// Trascinamento di una voce dell'outline in corso (fase 1b:
@@ -908,8 +929,22 @@ enum Msg {
     DockSide(usize, bool),
     /// Sposta il pannello su/giù tra quelli dello stesso lato.
     DockMove(usize, isize),
-    /// Inizio del trascinamento del titolo di un pannello.
-    DockDragStart(usize),
+    /// Inizio del trascinamento del titolo di un pannello (id pannello).
+    DockDragStart(u8),
+    /// Attiva un pannello nel suo gruppo (tab dei dock).
+    DockActivate(u8),
+    /// `(pannello, area, nuovo gruppo?)`: `true` crea un gruppo nuovo in
+    /// coda all'area, `false` aggiunge al primo gruppo dell'area.
+    DockMoveTo(u8, DockArea, bool),
+    /// Il puntatore è su una destinazione di drop valida durante il drag.
+    DockDragHover(DockDropTarget),
+    /// Il puntatore ha lasciato la finestra durante il drag: nessuna
+    /// destinazione registrata (il drag resta aperto).
+    DockDragLeave,
+    /// Annulla il drag in corso (Esc, tasto destro, perdita focus).
+    DockDragCancel,
+    /// Inizio del ridimensionamento di un'area di aggancio.
+    StartResizeArea(DockArea),
     StartResizeDocks,
     StartResizeFind,
     ToggleBottomPanel,
@@ -1211,6 +1246,9 @@ enum ResizeKind {
     Split,
     PreviewLeft,
     PreviewBottom,
+    /// Area di aggancio (step 4): dimensione canonica in
+    /// `Panels::dock_layout.areas[area.index()].size`.
+    Area(DockArea),
 }
 
 /// Orientamento della vista divisa (due pannelli editor).
@@ -2811,11 +2849,22 @@ fn main() -> iced::Result {
             } else {
                 Duration::from_secs(60)
             };
+            // `listen_raw` vuole un fn pointer: niente stato catturato.
+            // Esc durante un drag è intercettato in `update` (sia `Key`
+            // sia `EscapeCaptured` portano l'evento e vedono lo stato).
+            // Tasto destro e uscita finestra viaggiano invece qui,
+            // incondizionati: gli handler sono no-op senza drag attivo.
             iced::Subscription::batch([
                 keyboard::listen().map(Msg::Key),
                 single_instance::subscription(),
                 iced::window::close_requests().map(Msg::RequestClose),
                 iced::event::listen_raw(|event, status, _window| match event {
+                    // Tasto destro: annullo del drag (se attivo, vedi handler).
+                    iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+                        iced::mouse::Button::Right,
+                    )) => Some(Msg::DockDragCancel),
+                    // Uscita dalla finestra: destinazione azzerata, drag aperto.
+                    iced::Event::Mouse(iced::mouse::Event::CursorLeft) => Some(Msg::DockDragLeave),
                     // `keyboard::listen` riceve solo i tasti non catturati: Esc
                     // in un campo di testo toglieva il fuoco e basta.
                     iced::Event::Keyboard(
@@ -2888,6 +2937,26 @@ fn window_title(state: &State) -> String {
 }
 
 fn update(state: &mut State, msg: Msg) -> Task<Msg> {
+    // Drag transato (step 5): Esc durante un drag mosso annulla prima di
+    // ogni altra logica Esc, qualunque strada prenda il tasto (widget che
+    // cattura -> `EscapeCaptured`, nessuno -> `Key`). La perdita di focus
+    // annulla senza inghiottire il messaggio (autosave incluso).
+    let esc_cancels_drag = state.dock_drag.as_ref().is_some_and(|d| d.moved)
+        || state.tab_drag.as_ref().is_some_and(|d| d.moved);
+    let msg = match &msg {
+        Msg::Key(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(Named::Escape),
+            ..
+        })
+        | Msg::EscapeCaptured(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(Named::Escape),
+            ..
+        }) if esc_cancels_drag => Msg::DockDragCancel,
+        _ => msg,
+    };
+    if matches!(msg, Msg::WindowUnfocused) {
+        cancel_dock_drag(state);
+    }
     // La lingua può cambiare da Preferenze, menu o file ricaricato:
     // la vista che segue la usa già (un confronto se non cambia).
     i18n::set_language(&i18n::effective_language(&state.settings));
@@ -2903,6 +2972,9 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         msg,
         Msg::Pointer(_)
             | Msg::PointerRelease
+            | Msg::DockDragHover(..)
+            | Msg::DockDragLeave
+            | Msg::DockDragCancel
             | Msg::Tick
             | Msg::UsageRefresh
             | Msg::HoverTop(_)
@@ -2929,6 +3001,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     find_dock::remember(state, &msg);
     let task = update_inner(state, msg);
     state.sync_modals();
+    update_panels::reconcile_panel_layout(state);
     // «Aggiorna risultati automaticamente»: l'elenco segue il testo senza
     // spostare il cursore.
     if typed && state.find_open && state.find.auto_refresh {
@@ -3303,7 +3376,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::StartResizeSplit => state.resizing = Some(ResizeKind::Split),
         Msg::PointerRelease => {
             state.tab_reorder = None;
-            state.dock_drag = None;
             rest_panel::pointer_release(state);
             pq_panel::pointer_release(state);
             if let Some(dialog) = &mut state.toolbar_dialog {
@@ -3326,12 +3398,21 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             if matches!(state.resizing, Some(ResizeKind::PreviewBottom)) {
                 let _ = state.settings.save();
             }
+            // Resize area (step 4): una sola persistenza al rilascio,
+            // come `PreviewBottom` ma sul layout canonico.
+            if matches!(state.resizing, Some(ResizeKind::Area(_))) {
+                state.panels.sync_legacy();
+                state.save_workspace();
+            }
             state.resizing = None;
             if let Some(drag) = state.outline_drag.take() {
                 return finish_outline_drag(state, drag);
             }
             if let Some(drag) = state.tab_drag.take() {
                 return finish_tab_drag(state, drag);
+            }
+            if let Some(drag) = state.dock_drag.take() {
+                return finish_dock_drag(state, drag);
             }
             if was_preview_resize && let Some(tab) = state.active() {
                 let page = state.pdf_views.get(&tab).map_or(0, |(page, _)| *page);
@@ -3360,27 +3441,18 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
             let resizing = state.resizing;
+            // Drag titolo pannello TRANSAto (step 5): solo la soglia.
+            // Nessuna mutazione, nessun `move_dock`, nessun salvataggio
+            // durante il movimento: target dagli `on_enter`, commit al
+            // rilascio (`finish_dock_drag`), annullo da snapshot.
             if resizing.is_none()
-                && let Some(mut drag) = state.dock_drag.clone()
+                && let Some(drag) = &mut state.dock_drag
             {
-                let mirrored = state.settings.left_panel_on_right();
-                let side_right = app::layout::dock_side(state, drag.dock);
-                if position.x < state.window_size.0 * 0.35 && side_right {
-                    state.panels.set_dock_side(drag.dock, mirrored);
-                    drag.origin.0 = position.x;
-                } else if position.x > state.window_size.0 * 0.65 && !side_right {
-                    state.panels.set_dock_side(drag.dock, !mirrored);
-                    drag.origin.0 = position.x;
-                }
+                let dx = position.x - drag.origin.0;
                 let dy = position.y - drag.origin.1;
-                let steps = (dy.abs() / DOCK_DRAG_STEP).floor() as isize;
-                if steps > 0 {
-                    let delta = if dy > 0.0 { steps } else { -steps };
-                    if app::layout::move_dock(state, drag.dock, delta) {
-                        drag.origin.1 = position.y;
-                    }
+                if dx * dx + dy * dy >= TAB_DRAG_THRESHOLD * TAB_DRAG_THRESHOLD {
+                    drag.moved = true;
                 }
-                state.dock_drag = Some(drag);
             }
             match state.resizing {
                 Some(ResizeKind::Left) => {
@@ -3431,6 +3503,36 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     let width = state.window_size.0 - position.x;
                     let max = (state.window_size.0 * 0.7).max(240.0);
                     state.panels.right_width = width.clamp(240.0, max) as u16;
+                }
+                Some(ResizeKind::Area(area)) => {
+                    // Dimensione canonica dell'area; lo specchio
+                    // (`left_panel_on_right`) è applicato al render.
+                    let (window_w, window_h) = state.window_size;
+                    let mirrored = state.settings.left_panel_on_right();
+                    let (raw, extent) = match area {
+                        DockArea::Left => (
+                            if mirrored {
+                                window_w - position.x
+                            } else {
+                                position.x
+                            },
+                            window_w,
+                        ),
+                        DockArea::Right => (
+                            if mirrored {
+                                position.x
+                            } else {
+                                window_w - position.x
+                            },
+                            window_w,
+                        ),
+                        DockArea::Top => (position.y - toolbars::editor_top(state), window_h),
+                        DockArea::Bottom => (window_h - position.y, window_h),
+                    };
+                    let max = (extent * 0.7).max(120.0);
+                    state.panels.dock_layout.areas[area.index()].size =
+                        raw.clamp(120.0, max) as u16;
+                    state.panels.sync_legacy();
                 }
                 Some(ResizeKind::Split) => {
                     let size = state.window_size;
@@ -4354,6 +4456,210 @@ fn tab_edge_overlay(state: &State) -> Element<'_, Msg> {
             ]
             .height(middle),
             strip(TabDragTarget::EdgeBottom, Length::Fill, side),
+        ]
+        .height(Length::Fill),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
+}
+
+/// Area che contiene il gruppo `group`, se esiste nel layout corrente.
+pub(crate) fn dock_area_of_group(panels: &Panels, group: u32) -> Option<DockArea> {
+    DockArea::ALL.into_iter().find(|area| {
+        panels.dock_layout.areas[area.index()]
+            .groups
+            .iter()
+            .any(|entry| entry.id == group)
+    })
+}
+
+/// Annulla un drag titolo/tab in corso: per il dock ripristina lo
+/// snapshot (nessuna mutazione è avvenuta durante il movimento, ma lo
+/// snapshot resta la garanzia transata), chiude menu contestuali.
+/// Ritorna `true` se c'era un drag da annullare.
+pub(crate) fn cancel_dock_drag(state: &mut State) -> bool {
+    let dock = state.dock_drag.take();
+    let tab = state.tab_drag.take();
+    if dock.is_none() && tab.is_none() {
+        return false;
+    }
+    state.menus_generation = state.menus_generation.wrapping_add(1);
+    if let Some(drag) = &dock
+        && drag.moved
+    {
+        state.panels = drag.snapshot.clone();
+    }
+    state.popup_menu = None;
+    state.context_menu = None;
+    true
+}
+
+/// Conclusione di un drag titolo pannello al rilascio (step 5, transato):
+/// applica UNA volta la destinazione registrata, poi salva una volta.
+/// Senza movimento o senza destinazione non succede nulla.
+fn finish_dock_drag(state: &mut State, drag: DockDrag) -> Task<Msg> {
+    state.menus_generation = state.menus_generation.wrapping_add(1);
+    if !drag.moved {
+        return Task::none();
+    }
+    let Some(target) = drag.target else {
+        return Task::none();
+    };
+    let panel = drag.panel;
+    let area = match target {
+        DockDropTarget::Tab { group, index } => {
+            let Some(area) = dock_area_of_group(&state.panels, group) else {
+                return Task::none();
+            };
+            state.panels.move_panel(panel, area, Some(group), index);
+            area
+        }
+        DockDropTarget::Group { group } => {
+            let Some(area) = dock_area_of_group(&state.panels, group) else {
+                return Task::none();
+            };
+            state
+                .panels
+                .move_panel(panel, area, Some(group), usize::MAX);
+            area
+        }
+        DockDropTarget::NewGroup { area, at_start } => {
+            // `move_panel(None)` crea il gruppo in coda all'area.
+            state.panels.move_panel(panel, area, None, usize::MAX);
+            if at_start
+                && let Some((_, group_index, _)) = state.panels.panel_location(panel)
+                && group_index > 0
+            {
+                let groups = &mut state.panels.dock_layout.areas[area.index()].groups;
+                let created = groups.remove(group_index);
+                groups.insert(0, created);
+            }
+            area
+        }
+    };
+    state.panels.sync_legacy();
+    state.save_workspace();
+    state.status = format!(
+        "Pannello agganciato: {}",
+        match area {
+            DockArea::Left => "sinistra",
+            DockArea::Right => "destra",
+            DockArea::Top => "sopra",
+            DockArea::Bottom => "sotto",
+        }
+    );
+    Task::none()
+}
+
+/// Strisce di drop ai bordi durante un drag titolo pannello mosso
+/// (step 5): quattro strisce ai bordi dell'area editor + centro.
+/// Le strisce di bordo registrano `NewGroup{area, at_start}`; il centro
+/// si limita a evidenziare quando la destinazione registrata è una
+/// scheda/gruppo (le coperture tab/corpo le manda `app::layout` con
+/// `DockDragHover`). Sopra le strisce, come `tab_edge_overlay`, per non
+/// coprire la striscia delle schede.
+pub(crate) fn dock_drop_overlay(state: &State) -> Element<'_, Msg> {
+    let Some(drag) = state.dock_drag.as_ref().filter(|drag| drag.moved) else {
+        return Space::new().width(Length::Fill).height(Length::Fill).into();
+    };
+    let target = drag.target;
+    let edge = state.settings.tiling_edge_percent() as u16;
+    enum Edge {
+        Left,
+        Right,
+        Top,
+        Bottom,
+    }
+    let strip = |which: Edge, width: Length, height: Length| {
+        let (area, at_start, active) = match which {
+            Edge::Left => (
+                DockArea::Left,
+                true,
+                target
+                    == Some(DockDropTarget::NewGroup {
+                        area: DockArea::Left,
+                        at_start: true,
+                    }),
+            ),
+            Edge::Right => (
+                DockArea::Right,
+                false,
+                target
+                    == Some(DockDropTarget::NewGroup {
+                        area: DockArea::Right,
+                        at_start: false,
+                    }),
+            ),
+            Edge::Top => (
+                DockArea::Top,
+                true,
+                target
+                    == Some(DockDropTarget::NewGroup {
+                        area: DockArea::Top,
+                        at_start: true,
+                    }),
+            ),
+            Edge::Bottom => (
+                DockArea::Bottom,
+                false,
+                target
+                    == Some(DockDropTarget::NewGroup {
+                        area: DockArea::Bottom,
+                        at_start: false,
+                    }),
+            ),
+        };
+        mouse_area(
+            container(Space::new().width(Length::Fill).height(Length::Fill))
+                .width(width)
+                .height(height)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(if active {
+                        Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35)
+                    } else {
+                        Color::TRANSPARENT
+                    })),
+                    ..Default::default()
+                }),
+        )
+        .on_enter(Msg::DockDragHover(DockDropTarget::NewGroup {
+            area,
+            at_start,
+        }))
+        .interaction(if area.vertical() {
+            iced::mouse::Interaction::ResizingHorizontally
+        } else {
+            iced::mouse::Interaction::ResizingVertically
+        })
+    };
+    let side = Length::FillPortion(edge);
+    let middle = Length::FillPortion(100 - 2 * edge);
+    let centre_active = matches!(
+        target,
+        Some(DockDropTarget::Tab { .. } | DockDropTarget::Group { .. })
+    );
+    column![
+        Space::new().height(Length::Fixed(toolbars::editor_top(state))),
+        column![
+            strip(Edge::Top, Length::Fill, side),
+            row![
+                strip(Edge::Left, side, Length::Fill),
+                container(Space::new().width(Length::Fill).height(Length::Fill))
+                    .width(middle)
+                    .height(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(if centre_active {
+                            Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35)
+                        } else {
+                            Color::TRANSPARENT
+                        })),
+                        ..Default::default()
+                    }),
+                strip(Edge::Right, side, Length::Fill),
+            ]
+            .height(middle),
+            strip(Edge::Bottom, Length::Fill, side),
         ]
         .height(Length::Fill),
     ]

@@ -16,9 +16,9 @@
 
 - [ ] DOCX/ODT fallback: embed local images (alt text is kept today).
 - [ ] PDF viewer: `/PageLabels` (text selection is done).
-- [ ] Panels: top/bottom dock areas and tabbed stacking (drag-to-merge).
-      Moving left/right and reordering up/down already works by dragging the
-      panel title or with the arrows in its header.
+- [x] Panels: top/bottom dock areas and tabbed stacking (drag-to-merge) —
+      see `docs/docking.md`. Floating windows remain deferred (needs the
+      multi-window `daemon()` conversion).
 
 ### 3. Editor and plugins
 

@@ -7109,42 +7109,59 @@ fn docking_drag_reorders_and_moves_a_panel_to_the_other_side() {
     let (mut state, _rt) = fresh(&env, 1602, Doc::Tex);
     state.panels.set_dock(6, true);
     state.panels.set_dock_side(6, false);
-    let before = state.settings.dock_order();
-    let position = before.iter().position(|dock| *dock == 6).unwrap();
+    let (start_area, _, _) = state.panels.panel_location(6).expect("Git agganciato");
 
-    // Trascinamento verso il basso: il pannello scende di una posizione.
+    // Drag transato: il movimento supera la soglia ma NON muta nulla.
     state.pointer_pos = (120.0, 400.0);
-    state.dock_drag = Some(DockDrag {
-        dock: 6,
-        origin: (120.0, 400.0),
-    });
+    let _ = update(&mut state, Msg::DockDragStart(6));
+    assert!(state.dock_drag.is_some());
+    let _ = update(&mut state, Msg::Pointer(iced::Point::new(120.0, 440.0)));
+    assert!(state.dock_drag.as_ref().is_some_and(|drag| drag.moved));
+    assert_eq!(
+        state.panels.panel_location(6).map(|(area, _, _)| area),
+        Some(start_area),
+        "il movimento non deve mutare il layout"
+    );
+
+    // Destinazione registrata dall'hover, commit solo al rilascio.
     let _ = update(
         &mut state,
-        Msg::Pointer(iced::Point::new(120.0, 400.0 + DOCK_DRAG_STEP + 1.0)),
+        Msg::DockDragHover(DockDropTarget::NewGroup {
+            area: DockArea::Right,
+            at_start: false,
+        }),
     );
-    let after = state.settings.dock_order();
-    assert!(
-        after.iter().position(|dock| *dock == 6).unwrap() > position,
-        "il trascinamento non ha riordinato: {before:?} -> {after:?}"
+    assert_eq!(
+        state.panels.panel_location(6).map(|(area, _, _)| area),
+        Some(start_area),
+        "la destinazione non deve applicarsi prima del rilascio"
     );
-
-    // Trascinamento oltre la soglia destra: cambia lato.
-    let right_before = app::layout::dock_side(&state, 6);
-    state.pointer_pos = (120.0, 400.0);
-    state.dock_drag = Some(DockDrag {
-        dock: 6,
-        origin: (120.0, 400.0),
-    });
-    let right_x = state.window_size.0 * 0.9;
-    let _ = update(&mut state, Msg::Pointer(iced::Point::new(right_x, 400.0)));
-    assert_ne!(
-        app::layout::dock_side(&state, 6),
-        right_before,
-        "il trascinamento non ha cambiato lato"
-    );
-
     let _ = update(&mut state, Msg::PointerRelease);
     assert!(state.dock_drag.is_none(), "drag non azzerato al rilascio");
+    assert_eq!(
+        state.panels.panel_location(6).map(|(area, _, _)| area),
+        Some(DockArea::Right),
+        "al rilascio il pannello deve stare a destra"
+    );
+
+    // Annullo: snapshot ripristinato, nessuna mutazione.
+    state.pointer_pos = (120.0, 400.0);
+    let _ = update(&mut state, Msg::DockDragStart(6));
+    let _ = update(&mut state, Msg::Pointer(iced::Point::new(120.0, 440.0)));
+    let _ = update(
+        &mut state,
+        Msg::DockDragHover(DockDropTarget::NewGroup {
+            area: DockArea::Top,
+            at_start: true,
+        }),
+    );
+    let _ = update(&mut state, Msg::DockDragCancel);
+    assert!(state.dock_drag.is_none());
+    assert_eq!(
+        state.panels.panel_location(6).map(|(area, _, _)| area),
+        Some(DockArea::Right),
+        "l'annullo deve ripristinare lo snapshot"
+    );
     let _ = fs::remove_dir_all(&env.root);
 }
 
