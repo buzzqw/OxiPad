@@ -200,6 +200,7 @@ pub const KEYS: &[KeySpec] = &[
     s("preview/external_viewer_command", ""),
     b("preview/mermaid", false),
     b("preview/continuous", true),
+    s("preview/renderer", "hayro"),
     b("preview/crop_enabled", false),
     i("preview/crop_top", 0),
     i("preview/crop_bottom", 0),

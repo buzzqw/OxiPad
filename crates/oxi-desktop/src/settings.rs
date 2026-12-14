@@ -1597,6 +1597,43 @@ impl AppSettings {
             .set("view/preview_height", SettingValue::Int(value));
     }
 
+    /// Motore di rendering dell'anteprima PDF: `hayro` (interno) o
+    /// `pdftoppm` (Poppler esterno, se disponibile).
+    #[must_use]
+    pub fn preview_renderer(&self) -> String {
+        match self
+            .file
+            .get_str("preview/renderer")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "pdftoppm" => "pdftoppm".to_string(),
+            _ => "hayro".to_string(),
+        }
+    }
+
+    pub fn set_preview_renderer(&mut self, value: &str) -> bool {
+        let normalized = if value == "pdftoppm" {
+            "pdftoppm"
+        } else {
+            "hayro"
+        };
+        if self.preview_renderer() == normalized {
+            return false;
+        }
+        self.set(
+            "preview/renderer",
+            SettingValue::String(normalized.to_string()),
+        )
+    }
+
+    pub fn toggle_preview_renderer(&mut self) -> bool {
+        let value = self.preview_renderer() != "pdftoppm";
+        self.set_preview_renderer(if value { "pdftoppm" } else { "hayro" }) && value
+    }
+
     pub fn preview_continuous(&self) -> bool {
         self.file.get_bool("preview/continuous").unwrap_or(true)
     }
@@ -2298,6 +2335,25 @@ mod tests {
         assert_eq!(filled[0], 5);
         assert_eq!(filled.len(), count);
         assert_eq!(filled.iter().filter(|index| **index == 5).count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn preview_renderer_round_trips_and_normalizes() {
+        let dir = temp_dir("preview-renderer");
+        let path = dir.join("settings.toml");
+        let mut settings = AppSettings::load_from(path.clone(), None);
+        assert_eq!(settings.preview_renderer(), "hayro");
+        assert!(settings.toggle_preview_renderer());
+        assert_eq!(settings.preview_renderer(), "pdftoppm");
+        let mut again = AppSettings::load_from(path.clone(), None);
+        assert_eq!(again.preview_renderer(), "pdftoppm");
+        assert!(!again.toggle_preview_renderer());
+        assert_eq!(again.preview_renderer(), "hayro");
+        // Valori ignoti ricadono su hayro.
+        assert!(again.set_preview_renderer("pdftoppm"));
+        assert!(again.set_preview_renderer("sconosciuto"));
+        assert_eq!(again.preview_renderer(), "hayro");
         fs::remove_dir_all(dir).unwrap();
     }
 

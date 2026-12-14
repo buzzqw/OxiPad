@@ -2294,6 +2294,7 @@ strings:
   "Ultimi n caratteri da destra\nEs: =RIGHT(A1,4)": "Ostatnie n znaków od prawej\nNp.: =RIGHT(A1,4)"
   "Unifica diagnostiche LSP e di build": "Ujednolić diagnostykę LSP i kompilacji"
   "Unisce due o più stringhe\nEs: =CONCAT(A1,\" \",B1)": "Łączy dwa lub więcej tekstów\nNp.: =CONCAT(A1,\" \",B1)"
+  "Usa Poppler (pdftoppm) per l'anteprima PDF": "Używaj Poppler (pdftoppm) do podglądu PDF"
   "Usa spazi invece di tab": "Używaj spacji zamiast tabulatorów"
   "Vai a definizione": "Przejdź do definicji"
   "Vai a file, riga o simbolo per nome": "Przejdź do pliku, wiersza lub symbolu według nazwy"

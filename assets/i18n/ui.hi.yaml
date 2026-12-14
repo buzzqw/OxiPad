@@ -5,6 +5,7 @@ strings:
   "Le impostazioni dell'editor di riferimento 2.x trovate sul disco vengono importate automaticamente all'avvio.": "डिस्क पर मिली संदर्भ संपादक 2.x सेटिंग्स स्टार्टअप पर स्वचालित रूप से आयात की जाती हैं।"
   "Lista delle funzioni": "फ़ंक्शन सूची"
   "Nessun file corrisponde al filtro": "फ़िल्टर से कोई फ़ाइल मेल नहीं खाती"
+  "Usa Poppler (pdftoppm) per l'anteprima PDF": "PDF पूर्वावलोकन के लिए Poppler (pdftoppm) का उपयोग करें"
   "ambiente": "पर्यावरण"
   "capitolo": "अध्याय"
   "chiave": "कुंजी"

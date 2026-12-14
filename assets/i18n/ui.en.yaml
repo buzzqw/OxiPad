@@ -1460,6 +1460,7 @@ strings:
   "Un elemento con questo nome esiste già": "An item with this name already exists"
   "Unità:": "Unit:"
   "Unpublished — non pubblicato": "Unpublished"
+  "Usa Poppler (pdftoppm) per l'anteprima PDF": "Use Poppler (pdftoppm) for the PDF preview"
   "Usa booktabs": "Use booktabs"
   "Usa il dialog Modifica tabella": "Use the Edit table dialog"
   "Usa tabulazioni": "Use tabs"

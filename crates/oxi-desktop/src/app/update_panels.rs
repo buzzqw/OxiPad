@@ -259,6 +259,13 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::PreviewMermaid => {
                     state.settings.toggle_preview_mermaid();
                 }
+                SettingKind::PreviewRenderer => {
+                    state.settings.toggle_preview_renderer();
+                    // La pagina corrente va ridisegnata col nuovo motore.
+                    if let Some(tab) = state.active() {
+                        state.pdf_previews.remove(&tab);
+                    }
+                }
                 SettingKind::VimMode => {
                     state.settings.toggle_vim_mode_enabled();
                 }
@@ -379,6 +386,10 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::PreviewMermaid => on_off(
                     "Rendering diagrammi Mermaid",
                     state.settings.preview_mermaid(),
+                ),
+                SettingKind::PreviewRenderer => on_off(
+                    "Motore PDF esterno (Poppler)",
+                    state.settings.preview_renderer() == "pdftoppm",
                 ),
                 SettingKind::VimMode => on_off("Modalità Vim", state.settings.vim_mode_enabled()),
                 SettingKind::LatexProjectParser => on_off(

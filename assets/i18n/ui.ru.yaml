@@ -5,6 +5,7 @@ strings:
   "Le impostazioni dell'editor di riferimento 2.x trovate sul disco vengono importate automaticamente all'avvio.": "Настройки эталонного редактора 2.x, найденные на диске, импортируются автоматически при запуске."
   "Lista delle funzioni": "Список функций"
   "Nessun file corrisponde al filtro": "Нет файлов, соответствующих фильтру"
+  "Usa Poppler (pdftoppm) per l'anteprima PDF": "Использовать Poppler (pdftoppm) для предпросмотра PDF"
   "ambiente": "окружение"
   "capitolo": "глава"
   "chiave": "ключ"

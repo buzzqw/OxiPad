@@ -5,6 +5,7 @@ strings:
   "Le impostazioni dell'editor di riferimento 2.x trovate sul disco vengono importate automaticamente all'avvio.": "在磁盘上找到的参考编辑器 2.x 设置将在启动时自动导入。"
   "Lista delle funzioni": "函数列表"
   "Nessun file corrisponde al filtro": "没有与筛选条件匹配的文件"
+  "Usa Poppler (pdftoppm) per l'anteprima PDF": "对 PDF 预览使用 Poppler (pdftoppm)"
   "ambiente": "环境"
   "capitolo": "章节"
   "chiave": "键"

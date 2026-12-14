@@ -201,6 +201,12 @@ pub(crate) fn request_pdf_preview(state: &mut State) -> Task<Msg> {
     }
     state.pdf_pending.insert(tab);
     state.status = "Rendering anteprima PDF...".to_string();
+    // Scelta backend (ambiente vince sull'impostazione), fuori dal task.
+    let use_poppler_renderer = match std::env::var_os("OXIPAD_PDF_RENDERER") {
+        Some(value) if value == "hayro" => false,
+        Some(value) if value == "pdftoppm" => true,
+        _ => state.settings.preview_renderer() == "pdftoppm",
+    } && oxi_pdf::pdftoppm_available();
     Task::perform(
         async move {
             // Documento parsato in cache tra le finestre (re-parse a
@@ -250,9 +256,7 @@ pub(crate) fn request_pdf_preview(state: &mut State) -> Task<Msg> {
             // condivisi decodificati una volta sola). In alternativa,
             // su richiesta, Poppler via pdftoppm (stessa interfaccia);
             // in caso di errore si ripiega su hayro.
-            let use_poppler = std::env::var_os("OXIPAD_PDF_RENDERER")
-                .is_some_and(|value| value == "pdftoppm")
-                && oxi_pdf::pdftoppm_available();
+            let use_poppler = use_poppler_renderer;
             let window = if use_poppler {
                 match doc.render_window_pdftoppm(&pdf, &indices, eff_zoom, crop, crop_enabled) {
                     Ok(window) => window,

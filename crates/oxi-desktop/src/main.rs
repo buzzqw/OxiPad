@@ -1599,6 +1599,7 @@ enum SettingKind {
     UnifiedErrors,
     PreviewSyncCursor,
     PreviewMermaid,
+    PreviewRenderer,
     VimMode,
     LatexProjectParser,
     AutoIndent,

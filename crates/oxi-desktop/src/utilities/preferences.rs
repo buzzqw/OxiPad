@@ -662,6 +662,12 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         settings.preview_mermaid(),
                         SettingKind::PreviewMermaid
                     ),
+                    settings_toggle_row(
+                        c,
+                        "Usa Poppler (pdftoppm) per l'anteprima PDF",
+                        settings.preview_renderer() == "pdftoppm",
+                        SettingKind::PreviewRenderer
+                    ),
                     combo_row(
                         c,
                         "Visualizzatore PDF esterno",
