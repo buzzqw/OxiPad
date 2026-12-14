@@ -7,7 +7,7 @@
 
 ## Contesto
 
-Il piano v1 (`docs/storico/miraggio-v1.md`) sceglie il linguaggio al §2, con una
+Il piano v1 sceglie il linguaggio al §2, con una
 tabella comparativa Rust/Go, e arriva ai requisiti veri solo al §8. Di quei
 requisiti, solo "veloce" è definito con numeri e una condizione di misura;
 "sicura" non è definita affatto, "leggera" lo è senza condizioni, "completa" è
@@ -32,7 +32,7 @@ serve, è una scelta registrata con motivazione e costo di cambio.
 
 ## Conseguenze
 
-- `docs/requisiti.md` è il primo documento da leggere e da approvare.
+- I requisiti sono il primo documento da leggere e da approvare.
 - Ogni soglia ha una condizione di misura e una macchina di riferimento.
 - Il linguaggio (Rust) resta la scelta, ma argomentata con l'ecosistema che
   soddisfa i requisiti, non con una tabella di stelle.

@@ -56,7 +56,6 @@ Apache-2.0.
 - `CONTRIBUTING.md` richiede `Signed-off-by` (DCO): senza tracciamento dei
   diritti non sarebbero possibili né un futuro cambio di licenza né un dual
   licensing commerciale.
-- I documenti storici in `docs/storico/` non vengono riscritti: sono snapshot.
 - Le release 2.x già pubblicate restano EUPL-1.2 per chi le ha scaricate.
 
 ## Verifica

@@ -3,8 +3,7 @@
 OxiPad is a pure-Rust workspace (`crates/oxi-*`) plus the iced
 desktop application. The former Python 2.3.0 application is gone;
 its behaviour is captured by fixtures under `fixtures/` and by the
-Rust test suite. Historical design documents are archived in
-[`storico/`](storico/); recorded decisions live in [`adr/`](adr/).
+Rust test suite. Recorded decisions live in [`adr/`](adr/).
 
 ## Workspace map
 
@@ -31,8 +30,7 @@ and `assets/i18n/ui.en.yaml`. See
 
 The legacy PyO3 oracle crates (`oxi-*-py`) were removed once parity
 closed: the 2.3.0 tree is preserved at tag `v2.3.0-oracle`, and the
-differential fixtures under `fixtures/` remain as data (see
-`docs/storico/migrazione-python.md`).
+differential fixtures under `fixtures/` remain as data.
 
 ## Data flow (editor path)
 

@@ -2,8 +2,7 @@
 
 > Updated: **2026-12-11**. State: [`status.md`](status.md).
 > Remaining work: [`todo.md`](todo.md). Product overview:
-> [`../README.md`](../README.md). Full history (Italian, archived):
-> [`storico/`](storico/).
+> [`../README.md`](../README.md).
 
 ## First steps on a new machine
 
@@ -44,7 +43,7 @@ those paths where TeX Live exists before releasing.
 | Build profiles/diagnostics | `crates/oxi-build/src/profiles.rs`, `diagnostics.rs` |
 | Preview/SyncTeX | `crates/oxi-desktop/src/main.rs` (`preview_view`), `crates/oxi-pdf` |
 | Plugins | `crates/oxi-plugin`, example in `samples/hello-plugin/` |
-| Benchmarks | `docs/bench/lexer.md`, `docs/storico/bench/` |
+| Benchmarks | `docs/bench/lexer.md` |
 
 ## Known limits (see status.md)
 

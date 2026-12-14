@@ -41,7 +41,7 @@ una migrazione documentata e irreversibile solo allora.
 
 - Più lavoro ora (importatore e scrittore fedeli), meno rischio di perdita dati.
 - Il formato TOML non è un requisito: è un dettaglio interno rimandabile.
-- Il dizionario i18n resta in JSON (`decisioni.md`, D-11): stessa logica.
+- Il dizionario i18n resta in JSON (D-11): stessa logica.
 
 ## Verifica
 

@@ -4,12 +4,11 @@
 - **Data**: 2026-12-09
 - **Decisori**: maintainer
 - **Requisiti toccati**: `T1`, `T2`, `T3`, `P1`, `P2`, `P8`, `A1`–`A4`
-- **Supera**: `ADR-0006` (gpui-kit/GPUI)
 - **Chiude**: `D-04` (toolkit UI desktop)
 
 ## Contesto
 
-ADR-0006 aveva scelto `gpui-kit 0.13.0` su `gpui-pre 0.3.16`. In fase di
+La scelta iniziale era `gpui-kit 0.13.0` su `gpui-pre 0.3.16`. In fase di
 spike è emerso che:
 
 1. `gpui-pre 0.3.16` usa `std::mem::DropGuard`, API **instabile** della

@@ -4736,11 +4736,11 @@ dependencies = [
 
 [[package]]
 name = "oxi-bibtex"
-version = "1.0.2"
+version = "1.0.3"
 
 [[package]]
 name = "oxi-build"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "nix 0.29.0",
  "oxi-odf",
@@ -4754,7 +4754,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-config"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
@@ -4762,7 +4762,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-crypto"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",
@@ -4778,14 +4778,14 @@ dependencies = [
 
 [[package]]
 name = "oxi-cwl"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "oxi-db"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "mysql",
  "postgres",
@@ -4795,7 +4795,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-desktop"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "alacritty_terminal",
  "arboard",
@@ -4855,7 +4855,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-editor"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "iced",
  "oxi-latex-lexer",
@@ -4866,7 +4866,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-editor-view"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "iced",
  "memchr",
@@ -4875,7 +4875,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-encoding"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -4883,18 +4883,18 @@ dependencies = [
 
 [[package]]
 name = "oxi-fuzzy"
-version = "1.0.2"
+version = "1.0.3"
 
 [[package]]
 name = "oxi-http"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "ureq",
 ]
 
 [[package]]
 name = "oxi-latex"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "fancy-regex 0.14.0",
  "oxi-bibtex",
@@ -4904,11 +4904,11 @@ dependencies = [
 
 [[package]]
 name = "oxi-latex-commands"
-version = "1.0.2"
+version = "1.0.3"
 
 [[package]]
 name = "oxi-latex-lexer"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "oxi-latex-commands",
  "proptest",
@@ -4916,7 +4916,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-latex-project"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "oxi-latex",
  "regex",
@@ -4924,7 +4924,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-lsp"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -4932,7 +4932,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-odf"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "calamine",
  "quick-xml",
@@ -4941,7 +4941,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-pdf"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "fontdb 0.16.2",
  "hayro",
@@ -4953,7 +4953,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-plugin"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "base64 0.22.1",
  "futures",
@@ -4977,7 +4977,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-regex"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "fancy-regex 0.14.0",
  "proptest",
@@ -4987,7 +4987,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-remote"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "base64 0.22.1",
  "russh",
@@ -5001,7 +5001,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-rest"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "base64 0.22.1",
  "rustls",
@@ -5012,7 +5012,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-search"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "globset",
  "grep-searcher",
@@ -5024,7 +5024,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-session"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -5032,7 +5032,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-spreadsheet"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "calamine",
  "rust_xlsxwriter",
@@ -5041,7 +5041,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-synctex"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "flate2",
  "oxi-build",
@@ -5049,7 +5049,7 @@ dependencies = [
 
 [[package]]
 name = "oxi-syntax"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "oxi-regex",
  "regex",
@@ -5059,21 +5059,21 @@ dependencies = [
 
 [[package]]
 name = "oxi-syntect"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "syntect",
 ]
 
 [[package]]
 name = "oxi-text"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "memmap2",
 ]
 
 [[package]]
 name = "oxi-ui-model"
-version = "1.0.2"
+version = "1.0.3"
 
 [[package]]
 name = "oxmaid"

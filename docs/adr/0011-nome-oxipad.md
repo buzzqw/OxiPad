@@ -21,4 +21,4 @@ porting, non del prodotto desktop.
 ## Verifica
 
 - La finestra `oxi-desktop` mostra `OxiPad`.
-- `docs/stato.md` e README del desktop usano OxiPad per il prodotto nuovo.
+- Il README del desktop usa OxiPad per il prodotto nuovo.

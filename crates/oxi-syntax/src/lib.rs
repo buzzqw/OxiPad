@@ -2,8 +2,7 @@
 //!
 //! The editor talks to Scintilla through numeric style IDs; themes map those
 //! IDs to token keys.  Those two contracts are stable and live here.  The
-//! lexer engine itself will be added in later units (see
-//! `docs/storico/analisi/syntax-highlight.md`).
+//! lexer engine itself will be added in later units.
 
 #![forbid(unsafe_code)]
 

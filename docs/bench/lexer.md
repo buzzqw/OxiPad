@@ -17,7 +17,7 @@ cargo run --release --example bench -p oxi-latex-lexer -- samples/SADE.tex
 | `samples/OBSSv2.tex` | 3.0 MB | **11.5–11.6 ms** | ~261 MB/s |
 | `samples/SADE.tex` (denser markup) | 3.0 MB (padded) | **18.7 ms** | ~160 MB/s |
 
-Historical reference points (2026-12-10 session, `docs/storico/stato-2026-12-11.md`):
+Historical reference points (2026-12-10 session):
 Rust core 7.1 ms / binding 8.5 ms per 3 MB on the i7-1355U;
 the frozen C++ lexer 5.3 ms; the Python reference implementation
 operates at ~5 MB/s on the same class of input (≈600 ms per 3 MB).
@@ -31,8 +31,7 @@ operates at ~5 MB/s on the same class of input (≈600 ms per 3 MB).
 - The lexer is already at reference-class throughput; no further
   optimization was applied in this round because the remaining
   variance is input-dependent (markup density), not allocator-bound.
-- Typing-latency end-to-end measures live in
-  `docs/storico/bench/typing-latency.md` (2.4 ms p50 key→draw on an
+- Typing-latency end-to-end measures: 2.4 ms p50 key→draw on an
   Intel i7-1355U under Xvfb; re-measured 2026-12-11 on an Intel N97
   under software rendering, where tiny-skia rasterization dominates
-  and application-side update+view is ~6 ms p50).
+  and application-side update+view is ~6 ms p50.

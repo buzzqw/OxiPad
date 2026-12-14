@@ -18,9 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LEDGER = ROOT / "docs" / "ledger.toml"
-REQUISITI = ROOT / "docs" / "storico" / "requisiti.md"
 DIVERGENZE = ROOT / "docs" / "divergences.md"
-DECISIONI = ROOT / "docs" / "storico" / "decisioni.md"
 CRATES = ROOT / "crates"
 
 STATES = {"todo", "spec", "test", "port", "review", "done", "cut"}
@@ -36,13 +34,6 @@ PLANNED_CRATES = {
     "oxi-http", "oxi-remote", "oxi-ai", "oxi-dap", "oxi-synctex",
     "oxi-latex-tools", "oxi-math", "oxi-docs", "oxi-secrets", "oxi-workspace",
 }
-
-
-def req_ids() -> set[str]:
-    if not REQUISITI.exists():
-        return set()
-    text = REQUISITI.read_text(encoding="utf-8")
-    return set(re.findall(r"\|\s*\*\*([A-Z]\d+[a-z]?)\*\*\s*\|", text))
 
 
 def divergence_ids() -> set[str]:
@@ -67,7 +58,6 @@ def main() -> int:
     historical = ("core/", "editor/", "ui/", "plugins/", "tests/", "native/", "config/", "test_security_hardening.py", "test_core_reliability.py", "main.py")
     seen: set[str] = set()
 
-    valid_reqs = req_ids()
     valid_divs = divergence_ids()
 
     for f in features:
@@ -86,10 +76,6 @@ def main() -> int:
         state = f.get("state")
         if state not in STATES:
             errors.append(f"{fid}: stato '{state}' non ammesso")
-
-        for r in f.get("requirements", []):
-            if r not in valid_reqs:
-                errors.append(f"{fid}: requisito '{r}' non esiste in requisiti.md")
 
         tests = f.get("tests", [])
         if state in {"test", "port", "review", "done"}:
@@ -118,9 +104,6 @@ def main() -> int:
         for d in f.get("divergences", []):
             if d not in valid_divs:
                 errors.append(f"{fid}: divergenza '{d}' non esiste in divergenze.md")
-
-        if state == "cut" and "cut" not in DECISIONI.read_text(encoding="utf-8").lower():
-            errors.append(f"{fid}: stato 'cut' senza sezione dei tagli in decisioni.md")
 
     for w in warnings:
         print(f"ATTENZIONE: {w}")

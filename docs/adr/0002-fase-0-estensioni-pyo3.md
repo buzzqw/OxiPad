@@ -48,7 +48,7 @@ Regole:
 
 - In 3–4 mesi la 2.x smette di scattare su editing, checker e ricerca.
 - **Non** migliorano avvio, RAM, dimensione del binario, CPU a riposo, TUI/WASM:
-  quelli richiedono la riscrittura (vedi `requisiti.md` §11).
+  quelli richiedono la riscrittura (vedi i requisiti §11).
 - I kernel scritti ora sono i crate `pq-*` del core futuro: quando arriva il
   frontend nativo si rimuove il binding, non il codice.
 - Il repo ospita due toolchain (setuptools per il C++ congelato, maturin per il

@@ -1,10 +1,7 @@
 # Project status
 
-> Updated: **2026-12-12**. This page replaces the former
-> `docs/stato.md` session log (archived in
-> [`storico/stato-2026-12-11.md`](storico/stato-2026-12-11.md)).
-> Operational plan: [`todo.md`](todo.md). Resume guide:
-> [`handoff.md`](handoff.md).
+> Updated: **2026-12-12**. Operational plan: [`todo.md`](todo.md).
+> Resume guide: [`handoff.md`](handoff.md).
 
 ## Objective
 
@@ -83,8 +80,8 @@ machine with TeX Live before releasing.
 - Typing latency (Xvfb, software rendering, Intel N97): key→draw
   p50 65.6 ms in release, dominated by tiny-skia rasterization on
   this hardware; the same harness measured 2.4 ms key→geometry on an
-  Intel i7-1355U (see `storico/bench/typing-latency.md`). The
-  application-side work (update+view+geometry) is ~6 ms p50 here.
+  Intel i7-1355U. The application-side work (update+view+geometry)
+  is ~6 ms p50 here.
 
 ## Known limitations
 
@@ -135,4 +132,3 @@ machine with TeX Live before releasing.
 - Decision records: [`adr/`](adr/) (0013 menu model, 0012 plugin ABI).
 - Divergences from 2.3.0: [`divergences.md`](divergences.md).
 - TeXstudio-class LaTeX audit: [`latex-parity.md`](latex-parity.md).
-- Archived session logs and analyses: [`storico/`](storico/).

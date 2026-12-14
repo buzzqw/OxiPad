@@ -2,8 +2,7 @@
 
 > Updated: **2026-12-12**. Current state: [`status.md`](status.md).
 > Resume on another machine: [`handoff.md`](handoff.md).
-> Truth sources: `docs/ledger.toml`, `fixtures/ui/parity.tsv`,
-> archived history in [`storico/`](storico/).
+> Truth sources: `docs/ledger.toml`, `fixtures/ui/parity.tsv`.
 > Last verification (2026-12-11): full release workspace green,
 > clippy/fmt green, ledger 67 entries / 0 errors, menubar parity
 > 460/464 (4 not applicable, 0 missing).

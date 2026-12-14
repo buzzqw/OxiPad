@@ -17,7 +17,6 @@ captured in fixtures and differential tests).
 4. [`docs/architecture.md`](docs/architecture.md) — workspace map
 5. [`docs/handoff.md`](docs/handoff.md) — resume on another machine
 6. [`docs/adr/`](docs/adr/) — recorded decisions (do not relitigate silently)
-7. [`docs/storico/`](docs/storico/) — archived history (Italian, pre-2026-12-11)
 
 ## Rules
 
@@ -26,8 +25,7 @@ captured in fixtures and differential tests).
    functions — verify against `fixtures/ui/menubar.json` +
    `fixtures/ui/parity.tsv` and the upstream sources when needed.
 2. All new code is Rust. Prefer well-made crates with
-   Apache-2.0-compatible licences (see `docs/storico/analisi/crates-esterni.md`)
-   over hand-rolled implementations.
+   Apache-2.0-compatible licences over hand-rolled implementations.
 3. Do not rewrite working code. One change at a time, with targeted tests.
 4. Accumulate related fixes into batches; run the test suite only at
    milestones (compile times are high), but never claim "done"
@@ -59,7 +57,7 @@ Executables: `target/debug/oxipad`, `target/fast/oxipad`,
 crates/     Rust kernel and desktop (oxi-*)
 assets/     icons, desktop files, i18n YAML tables (assets/i18n/)
 fixtures/   test data and generated tables
-docs/       current documentation (English); docs/storico/ is archive
+docs/       current documentation (English)
 samples/    sample documents and the example plugin (samples/hello-plugin/)
 tools/      development and verification scripts
 legacy/     frozen historical native code

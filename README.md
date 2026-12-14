@@ -58,10 +58,9 @@ iced frontend with a Qt-Fusion-style menu bar.
   `docs/bench/lexer.md`. The Python reference implementation needs
   ~600 ms for the same input class.
 - Incremental highlighting restyles only visible lines; typing
-  latency instrumentation (`OXIPAD_UI_BENCH=1`) is documented in
-  `docs/storico/bench/typing-latency.md` (2.4 ms p50 key→draw on an
-  Intel i7-1355U under Xvfb; re-measured 2026-12-11 on an Intel N97
-  under software rendering, where rasterization dominates).
+  latency instrumentation (`OXIPAD_UI_BENCH=1`) measured 2.4 ms p50
+  key→draw on an Intel i7-1355U under Xvfb (re-measured 2026-12-11 on
+  an Intel N97 under software rendering, where rasterization dominates).
 
 ## Build & run
 
@@ -110,7 +109,6 @@ Then follow the sign/install steps in `samples/hello-plugin/README.md`.
 | [`docs/adr/`](docs/adr/) | architecture decision records |
 | [`docs/manuali/MANUAL_EN.md`](docs/manuali/MANUAL_EN.md) | user manual (LaTeX companion: `MANUAL_LATEX_EN.md`) |
 | [`docs/bench/`](docs/bench/) | benchmarks (lexer, typing latency) |
-| [`docs/storico/`](docs/storico/) | archived project history (pre-2026-12-11 documents, in Italian) |
 
 Developer rules and commands live in [`AGENTS.md`](AGENTS.md);
 contributions are described in
