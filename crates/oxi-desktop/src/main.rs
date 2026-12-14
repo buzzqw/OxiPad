@@ -96,6 +96,7 @@ mod pq_panel;
 mod print;
 mod profiles_panel;
 mod project;
+mod registry;
 mod rest_panel;
 mod settings;
 mod sheet_tab;
@@ -806,6 +807,9 @@ enum Msg {
     /// Parte precedente/successiva dell'anteprima di un Markdown grande.
     MarkdownPart(i32),
     Key(keyboard::Event),
+    /// Esc catturato da un widget (un campo di testo con il fuoco): vale
+    /// per palette e dialoghi, che altrimenti chiedevano un secondo Esc.
+    EscapeCaptured(keyboard::Event),
     PaletteInput(String),
     PaletteSubmit,
     PaletteRun(Action),
@@ -1400,6 +1404,11 @@ struct ProfilesUi {
     message: String,
 }
 
+/// Comandi tradotti con il contesto e la lingua da cui nascono.
+type CommandsCache = (menu::Context, String, Arc<Vec<menu::Menu>>);
+/// Registro legato ai comandi da cui è costruito.
+type RegistryCache = (Arc<Vec<menu::Menu>>, Arc<registry::Registry>);
+
 /// Menu contestuale dell'editor aperto (le voci sono in `popup`).
 struct EditorContextMenu;
 
@@ -1786,7 +1795,11 @@ struct State {
     /// Cache dei menu per ciclo di update (vedi `menus()`).
     menus_generation: u64,
     menus_cache: RefCell<Option<(u64, Arc<Vec<menu::Menu>>)>>,
-    commands_cache: RefCell<Option<(u64, Arc<Vec<menu::Menu>>)>>,
+    /// Comandi per contesto e lingua: si ricostruiscono solo quando cambia
+    /// qualcosa che i menu mostrano (A-05).
+    commands_cache: RefCell<Option<CommandsCache>>,
+    /// Registro dei comandi (A-05), legato alla `Arc` di `commands_cache`.
+    registry_cache: RefCell<Option<RegistryCache>>,
     status_counts: RefCell<Option<StatusCounts>>,
     /// Cache radice→PDF per tab: evita resolve_project_root (letture FS)
     /// a ogni frame; chiave (documento, mtime su disco).
@@ -2770,7 +2783,15 @@ fn main() -> iced::Result {
                 keyboard::listen().map(Msg::Key),
                 single_instance::subscription(),
                 iced::window::close_requests().map(Msg::RequestClose),
-                iced::event::listen_raw(|event, _status, _window| match event {
+                iced::event::listen_raw(|event, status, _window| match event {
+                    // `keyboard::listen` riceve solo i tasti non catturati: Esc
+                    // in un campo di testo toglieva il fuoco e basta.
+                    iced::Event::Keyboard(
+                        key @ keyboard::Event::KeyPressed {
+                            key: keyboard::Key::Named(Named::Escape),
+                            ..
+                        },
+                    ) if status == iced::event::Status::Captured => Some(Msg::EscapeCaptured(key)),
                     iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
                         oxi_editor::bench::mouse_event();
                         Some(Msg::Pointer(position))
@@ -3670,7 +3691,9 @@ fn open_editor_context_menu(state: &mut State, panel: Option<usize>, x: f32, y: 
 }
 
 /// Un menu contestuale è un menu a comparsa nel punto del clic.
-fn open_context_popup(state: &mut State, items: Vec<menu::Entry>) {
+fn open_context_popup(state: &mut State, mut items: Vec<menu::Entry>) {
+    // Scorciatoie dal registro (A-05): le stesse del menu principale.
+    state.registry().decorate(&mut items);
     state.close_menus();
     let (x, y) = state.pointer_pos;
     state.popup = Some(Popup { items, x, y });

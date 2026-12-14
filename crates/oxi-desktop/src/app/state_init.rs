@@ -224,6 +224,7 @@ impl State {
             menus_generation: 0,
             menus_cache: RefCell::new(None),
             commands_cache: RefCell::new(None),
+            registry_cache: RefCell::new(None),
             status_counts: RefCell::new(None),
             pdf_root_cache: RefCell::new(None),
             build_profile_cache: RefCell::new(None),

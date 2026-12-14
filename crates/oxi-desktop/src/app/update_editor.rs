@@ -14,6 +14,7 @@ pub(crate) fn update_editor_handles(msg: &Msg) -> bool {
             | Msg::CloseTab(..)
             | Msg::Editor(..)
             | Msg::Key(..)
+            | Msg::EscapeCaptured(..)
             | Msg::MarkdownPart(..)
             | Msg::OpenExternalUrl(..)
             | Msg::OpenWikilink(..)
@@ -423,6 +424,17 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             state.ensure_git();
             state.update_editor_diagnostics();
+        }
+        Msg::EscapeCaptured(event) => {
+            // Solo dove Esc deve chiudere qualcosa: nell'editor un widget
+            // che cattura Esc (modo Vim) lo tiene per sé.
+            let overlay = state.palette_open
+                || state.goto_open
+                || state.goto_anything_open
+                || state.top_modal().is_some();
+            if overlay {
+                return update_editor(state, Msg::Key(event));
+            }
         }
         Msg::Key(event) => {
             if let keyboard::Event::ModifiersChanged(modifiers) = &event {

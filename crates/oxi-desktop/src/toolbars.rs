@@ -24,7 +24,6 @@ const MAIN_ICON: f32 = 20.0;
 pub(crate) struct ToolItem {
     pub key: &'static str,
     pub label: &'static str,
-    pub tip: &'static str,
     pub action: Action,
 }
 
@@ -34,67 +33,56 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
         ToolItem {
             key: "new",
             label: "Nuovo",
-            tip: "Nuovo (Ctrl+N)",
             action: Action::New,
         },
         ToolItem {
             key: "open",
             label: "Apri",
-            tip: "Apri… (Ctrl+O)",
             action: Action::Open,
         },
         ToolItem {
             key: "save",
             label: "Salva",
-            tip: "Salva (Ctrl+S)",
             action: Action::Save,
         },
         ToolItem {
             key: "save_all",
             label: "Tutti",
-            tip: "Salva tutto (Ctrl+Shift+S)",
             action: Action::SaveAll,
         },
         ToolItem {
             key: "find",
             label: "Trova",
-            tip: "Trova (Ctrl+F)",
             action: Action::Find,
         },
         ToolItem {
             key: "replace",
             label: "Sostituisci",
-            tip: "Sostituisci (Ctrl+H)",
             action: Action::Replace,
         },
         ToolItem {
             key: "undo",
             label: "Annulla",
-            tip: "Annulla (Ctrl+Z)",
             action: Action::Undo,
         },
         ToolItem {
             key: "redo",
             label: "Ripeti",
-            tip: "Ripeti (Ctrl+Y)",
             action: Action::Redo,
         },
         ToolItem {
             key: "build",
             label: "Compila",
-            tip: "Compila (F6)",
             action: Action::Build,
         },
         ToolItem {
             key: "run",
             label: "Esegui",
-            tip: "Esegui (F5)",
             action: Action::Run,
         },
         ToolItem {
             key: "preview",
             label: "Anteprima",
-            tip: "Anteprima (F12)",
             action: Action::Preview,
         },
         // Catalogo esteso per il dialogo Personalizza (upstream: tutte le
@@ -103,91 +91,76 @@ pub(crate) fn toolbar_items() -> Vec<ToolItem> {
         ToolItem {
             key: "cut",
             label: "Taglia",
-            tip: "Taglia (Ctrl+X)",
             action: Action::Cut,
         },
         ToolItem {
             key: "copy",
             label: "Copia",
-            tip: "Copia (Ctrl+C)",
             action: Action::Copy,
         },
         ToolItem {
             key: "paste",
             label: "Incolla",
-            tip: "Incolla (Ctrl+V)",
             action: Action::Paste,
         },
         ToolItem {
             key: "save_as",
             label: "Salva con nome",
-            tip: "Salva con nome…",
             action: Action::SaveAs,
         },
         ToolItem {
             key: "close",
             label: "Chiudi",
-            tip: "Chiudi (Ctrl+W)",
             action: Action::Close,
         },
         ToolItem {
             key: "print",
             label: "Stampa",
-            tip: "Stampa… (Ctrl+P)",
             action: Action::Print,
         },
         ToolItem {
             key: "preferences",
             label: "Preferenze",
-            tip: "Preferenze (Ctrl+Alt+P)",
             action: Action::Preferences,
         },
         ToolItem {
             key: "find_next",
             label: "Trova successivo",
-            tip: "Trova successivo (F3)",
             action: Action::FindNext,
         },
         ToolItem {
             key: "find_previous",
             label: "Trova precedente",
-            tip: "Trova precedente (Shift+F3)",
             action: Action::FindPrevious,
         },
         ToolItem {
             key: "goto_line",
             label: "Vai alla riga",
-            tip: "Vai alla riga… (Ctrl+G)",
             action: Action::GotoLine,
         },
         ToolItem {
             key: "zoom_in",
             label: "Aumenta zoom",
-            tip: "Aumenta zoom (Ctrl++)",
             action: Action::ZoomIn,
         },
         ToolItem {
             key: "zoom_out",
             label: "Riduci zoom",
-            tip: "Riduci zoom (Ctrl+-)",
             action: Action::ZoomOut,
         },
         ToolItem {
             key: "focus_mode",
             label: "Focus",
-            tip: "Focus Mode (F11)",
             action: Action::ToggleFocusMode,
         },
         ToolItem {
             key: "outline_panel",
             label: "Struttura",
-            tip: "Pannello Struttura",
             action: Action::LeftPanel(1),
         },
         ToolItem {
             key: "project_panel",
             label: "Progetto",
-            tip: "Pannello Progetto",
             action: Action::ToggleProjectManager,
         },
     ]
@@ -507,7 +480,7 @@ fn main_tool<'a>(
     id: u16,
     hovered: bool,
     dark: bool,
-    on_press: Msg,
+    on_press: Option<Msg>,
     tip: &str,
     c: Chrome,
 ) -> Element<'a, Msg> {
@@ -529,8 +502,11 @@ fn main_tool<'a>(
             },
             ..Default::default()
         });
-    let area = mouse_area(face)
-        .on_press(on_press)
+    let mut area = mouse_area(face);
+    if let Some(message) = on_press {
+        area = area.on_press(message);
+    }
+    let area = area
         .on_enter(Msg::ToolHover(id))
         .on_exit(Msg::ToolLeave(id));
     if tip.is_empty() {
@@ -648,7 +624,10 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
     let dark = state.settings.is_dark();
     // Ordine e separatori come salvati (`"|"` in lista = separatore);
     // le chiavi sconosciute (import upstream) sono ignorate.
-    let catalog = crate::customize_toolbar::catalog(&state.commands());
+    // Catalogo e suggerimenti dal registro (A-05): niente più ricostruzione
+    // a ogni ridisegno, e la scorciatoia è quella effettiva.
+    let registry = state.registry();
+    let catalog = registry.toolbar();
     let mut bar = row![].spacing(1).align_y(iced::alignment::Vertical::Center);
     let mut shown_any = false;
     let mut last_was_separator = true;
@@ -668,15 +647,19 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
         index += 1;
         shown_any = true;
         last_was_separator = false;
+        // Un comando che il menu mostra disabilitato lo è anche qui, come
+        // le `QAction` condivise di NotePadPQ.
+        let enabled = registry.enabled(&item.action);
+        let ink = if enabled { c.text } else { c.text_dim };
         let content: Element<'_, Msg> = icons::for_action(&item.action)
-            .and_then(|name| icons::view(name, MAIN_ICON, c.text))
-            .unwrap_or_else(|| text(item.label.clone()).size(12).color(c.text).into());
+            .and_then(|name| icons::view(name, MAIN_ICON, ink))
+            .unwrap_or_else(|| text(item.label.clone()).size(12).color(ink).into());
         bar = bar.push(main_tool(
             content,
             id,
-            state.tool_hover == Some(id),
+            enabled && state.tool_hover == Some(id),
             dark,
-            Msg::Activate(item.action.clone()),
+            enabled.then(|| Msg::Activate(item.action.clone())),
             &item.tip,
             c,
         ));
@@ -780,6 +763,7 @@ pub(crate) fn lang_toolbar_view(state: &State) -> Option<Element<'_, Msg>> {
     // Le ascisse servono ad ancorare i menu a tendina sotto il pulsante.
     let mut x = 4.0;
     let popup_y = lang_toolbar_top(state) + LANG_TOOLBAR_H;
+    let registry = state.registry();
     for (index, tool) in tools.into_iter().enumerate() {
         let id = 100 + 2 * index as u16;
         let (face, tip, action, checked, split) = match tool {
@@ -799,6 +783,8 @@ pub(crate) fn lang_toolbar_view(state: &State) -> Option<Element<'_, Msg>> {
             } => (face, tip, action, false, true),
         };
         let (face, face_width) = tool_face(c, &face);
+        // Suggerimento tradotto e scorciatoia effettiva dal registro (A-05).
+        let tip = registry.with_shortcut(&crate::i18n::tr(tip), &action);
         bar = bar.push(flat(
             face,
             id,
@@ -807,7 +793,7 @@ pub(crate) fn lang_toolbar_view(state: &State) -> Option<Element<'_, Msg>> {
             LANG_TOOLBAR_H,
             Msg::Activate(action),
             // Con un dialogo aperto il suggerimento gli finirebbe sopra.
-            if state.dialog_open() { "" } else { tip },
+            if state.dialog_open() { "" } else { &tip },
             c,
         ));
         let arrow_x = x;

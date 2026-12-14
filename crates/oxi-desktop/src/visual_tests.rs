@@ -1586,3 +1586,35 @@ fn preferences_buttons_are_visible_on_every_tab_at_the_default_size() {
         }
     }
 }
+
+#[test]
+fn escape_closes_the_command_palette() {
+    isolate_network();
+    let env = Env::new("vista-palette");
+    let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
+    let task = update(&mut state, Msg::Activate(Action::Palette));
+    crate::menu_audit::drive(&mut state, task, &mut rt);
+    assert!(state.palette_open);
+    ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);
+    assert!(!state.palette_open, "Esc non chiude la palette");
+    // Con il fuoco nel campo il widget cattura Esc: arriva come
+    // `EscapeCaptured`, e basta lo stesso un tasto solo.
+    let task = update(&mut state, Msg::Activate(Action::Palette));
+    crate::menu_audit::drive(&mut state, task, &mut rt);
+    let key = keyboard::Key::Named(keyboard::key::Named::Escape);
+    let event = keyboard::Event::KeyPressed {
+        key: key.clone(),
+        modified_key: key,
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        modifiers: keyboard::Modifiers::empty(),
+        text: None,
+        repeat: false,
+    };
+    let _ = update(&mut state, Msg::EscapeCaptured(event.clone()));
+    assert!(!state.palette_open, "Esc catturato non chiude la palette");
+    // Senza niente da chiudere l'Esc catturato non tocca l'editor.
+    let _ = update(&mut state, Msg::EscapeCaptured(event));
+}

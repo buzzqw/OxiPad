@@ -434,34 +434,25 @@ pub(crate) fn confirm_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
 /// il filtro richiede tutte le parole della ricerca, in qualsiasi ordine.
 pub(crate) fn filtered_actions(state: &State) -> Vec<(String, Action, String)> {
     let words: Vec<&str> = state.palette_query.split_whitespace().collect();
-    let menus = state.commands();
-    // Un comando nascosto può ripetere una voce della barra: una volta sola.
-    let mut seen = Vec::new();
-    let mut scored: Vec<(i32, String, Action, String)> = menu::leaves(&menus)
-        .into_iter()
-        .filter(|(_, entry)| match entry {
-            Entry::Item { action, .. } if !seen.contains(&action) => {
-                seen.push(action);
-                true
+    // Dal registro dei comandi (A-05): un'azione una volta sola, con la
+    // prima voce di menu che la contiene, come prima.
+    let registry = state.registry();
+    let mut scored: Vec<(i32, String, Action, String)> = registry
+        .iter()
+        .filter(|command| command.enabled)
+        .filter_map(|command| {
+            // Fuzzy per parola (sottosequenza con bonus di confine):
+            // «salvat» trova «Salva tutto», «mn» trova «main».
+            let mut total = 0i32;
+            for word in &words {
+                total += oxi_fuzzy::score(word, &command.path)?.0;
             }
-            _ => false,
-        })
-        .filter_map(|(path, entry)| match entry {
-            Entry::Item {
-                action,
-                shortcut,
-                enabled: true,
-                ..
-            } => {
-                // Fuzzy per parola (sottosequenza con bonus di confine):
-                // «salvat» trova «Salva tutto», «mn» trova «main».
-                let mut total = 0i32;
-                for word in &words {
-                    total += oxi_fuzzy::score(word, &path)?.0;
-                }
-                Some((total, path, action.clone(), shortcut.to_string()))
-            }
-            _ => None,
+            Some((
+                total,
+                command.path.clone(),
+                command.action.clone(),
+                command.shortcut.clone(),
+            ))
         })
         .collect();
     // Stabile: a pari punteggio resta l'ordine dei menu.
@@ -491,6 +482,7 @@ pub(crate) fn palette_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
     let entries = filtered_actions(state);
+    let registry = state.registry();
     let mut list = column![].spacing(1);
     for (index, (path, action, shortcut)) in entries.iter().enumerate() {
         let selected = index == state.palette_selection;
@@ -508,7 +500,15 @@ pub(crate) fn palette_overlay(state: &State) -> Element<'_, Msg> {
         } else {
             c.text
         };
+        // Icona del comando dal registro, la stessa di menu e barra.
+        let icon: Element<'_, Msg> = registry
+            .get(action)
+            .and_then(|command| command.icon)
+            .and_then(|name| icons::view(name, 14.0, fg))
+            .unwrap_or_else(|| Space::new().width(Length::Fixed(14.0)).into());
         let row = row![
+            icon,
+            Space::new().width(Length::Fixed(8.0)),
             text(path.clone()).size(13).color(fg),
             Space::new().width(Length::Fill),
             text(shortcut.clone())

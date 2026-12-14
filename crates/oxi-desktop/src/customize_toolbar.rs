@@ -33,15 +33,20 @@ fn normalized(path: &str) -> String {
 /// Tutte le azioni del programma, con le chiavi di NotePadPQ dove esistono,
 /// ordinate per chiave.
 pub(crate) fn catalog(menus: &[menu::Menu]) -> Vec<Choice> {
-    let keys: HashMap<String, &str> = UPSTREAM
-        .lines()
-        .filter_map(|line| {
-            let mut columns = line.split('\t');
-            let path = columns.next()?;
-            let key = columns.next().filter(|key| !key.is_empty())?;
-            Some((normalized(path), key))
-        })
-        .collect();
+    // Letta una volta: prima la tabella si rileggeva a ogni chiamata.
+    static KEYS: std::sync::LazyLock<HashMap<String, &'static str>> =
+        std::sync::LazyLock::new(|| {
+            UPSTREAM
+                .lines()
+                .filter_map(|line| {
+                    let mut columns = line.split('\t');
+                    let path = columns.next()?;
+                    let key = columns.next().filter(|key| !key.is_empty())?;
+                    Some((normalized(path), key))
+                })
+                .collect()
+        });
+    let keys = &*KEYS;
     let mut found: BTreeMap<String, Choice> = BTreeMap::new();
     for item in crate::toolbars::toolbar_items() {
         found.insert(
@@ -49,7 +54,7 @@ pub(crate) fn catalog(menus: &[menu::Menu]) -> Vec<Choice> {
             Choice {
                 key: item.key.to_string(),
                 label: item.label.to_string(),
-                tip: item.tip.to_string(),
+                tip: item.label.to_string(),
                 action: item.action,
             },
         );
@@ -230,7 +235,9 @@ pub(crate) fn overlay(state: &State) -> Element<'_, Msg> {
     };
     let c = crate::chrome(state);
     let dark = state.settings.is_dark();
-    let choices = catalog(&state.commands());
+    // Dal registro (A-05): chiavi uguali in ogni lingua, etichette tradotte.
+    let registry = state.registry();
+    let choices = registry.toolbar();
     let row_of = move |label: Element<'static, Msg>, selected: bool| {
         container(label)
             .width(Length::Fill)
@@ -260,7 +267,7 @@ pub(crate) fn overlay(state: &State) -> Element<'_, Msg> {
 
     let query = dialog.query.trim().to_lowercase();
     let mut available = column![];
-    for choice in &choices {
+    for choice in choices {
         if dialog.items.contains(&choice.key) || !choice.label.to_lowercase().contains(&query) {
             continue;
         }

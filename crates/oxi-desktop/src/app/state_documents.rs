@@ -604,23 +604,45 @@ impl State {
     /// Menu e comandi nascosti, tradotti: per palette, scorciatoie e
     /// catalogo della barra degli strumenti.
     pub(crate) fn commands(&self) -> Arc<Vec<menu::Menu>> {
-        // Come `menus()`: una ricostruzione per ciclo di update. Prima la
-        // barra principale lo ricostruiva a ogni ridisegno (~0,2 ms, un
-        // quinto di `view`) e il dispatcher a ogni scorciatoia.
-        let generation = self.menus_generation;
-        if let Some((cached_generation, menus)) = self.commands_cache.borrow().as_ref()
-            && *cached_generation == generation
+        // Ricostruiti solo quando cambia il contesto dei menu o la lingua
+        // (A-05). Prima una volta per ciclo di update, cioè quasi a ogni
+        // ridisegno: in iced ogni messaggio, anche il passaggio del mouse,
+        // porta un `view`.
+        let context = self.menu_context();
+        let lang = i18n::effective_language(&self.settings);
+        if let Some((cached_context, cached_lang, menus)) = self.commands_cache.borrow().as_ref()
+            && *cached_context == context
+            && *cached_lang == lang
         {
             return menus.clone();
         }
-        let mut menus = menu::commands(&self.menu_context());
-        let lang = i18n::effective_language(&self.settings);
+        let mut menus = menu::commands(&context);
         if lang != "it" {
             i18n::translate_menus(&mut menus, &lang);
         }
         let menus = Arc::new(menus);
-        *self.commands_cache.borrow_mut() = Some((generation, Arc::clone(&menus)));
+        *self.commands_cache.borrow_mut() = Some((context, lang, Arc::clone(&menus)));
         menus
+    }
+
+    /// Registro unico dei comandi (A-05): etichette, scorciatoie
+    /// effettive, icone e stato per barra, menu a comparsa e palette.
+    pub(crate) fn registry(&self) -> Arc<registry::Registry> {
+        let commands = self.commands();
+        if let Some((cached_commands, registry)) = self.registry_cache.borrow().as_ref()
+            && Arc::ptr_eq(cached_commands, &commands)
+        {
+            return registry.clone();
+        }
+        let lang = i18n::effective_language(&self.settings);
+        let registry = if lang == "it" {
+            registry::Registry::new(&commands, &commands)
+        } else {
+            registry::Registry::new(&commands, &menu::commands(&self.menu_context()))
+        };
+        let registry = Arc::new(registry);
+        *self.registry_cache.borrow_mut() = Some((commands, Arc::clone(&registry)));
+        registry
     }
 
     pub(crate) fn menus(&self) -> Arc<Vec<menu::Menu>> {

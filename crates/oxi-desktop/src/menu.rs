@@ -966,7 +966,7 @@ pub struct Menu {
 }
 
 /// Plugin e comandi mostrati nel menu Plugin.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PluginMenu {
     pub name: String,
     pub commands: Vec<(String, String, String)>,
@@ -1011,7 +1011,7 @@ impl PreviewPosition {
 }
 
 /// Stato dell'applicazione rilevante per il menu.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Context {
     pub has_doc: bool,
     pub has_path: bool,
