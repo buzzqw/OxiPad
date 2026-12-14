@@ -2378,6 +2378,8 @@ struct State {
     bar_dialog: Option<bar_dialogs::BarDialog>,
     /// Menu popup contestuale generico aperto.
     popup_menu: Option<PopupMenu>,
+    /// Dialoghi modali in ordine di apertura (A-03, `app/modals.rs`).
+    modal_order: Vec<Modal>,
     /// Target delle operazioni da prompt del file browser (crea/rinomina).
     file_op_target: Option<PathBuf>,
     /// Immagine dagli appunti in attesa del nome file (smart-paste LaTeX).
@@ -3384,6 +3386,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     let typed = matches!(msg, Msg::Editor(EditorMsg::Key(_)));
     find_dock::remember(state, &msg);
     let task = update_inner(state, msg);
+    state.sync_modals();
     // «Aggiorna risultati automaticamente»: l'elenco segue il testo senza
     // spostare il cursore.
     if typed && state.find_open && state.find.auto_refresh {

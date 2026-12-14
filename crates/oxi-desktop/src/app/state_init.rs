@@ -268,6 +268,7 @@ impl State {
             bar_env: "center".to_string(),
             bar_dialog: None,
             popup_menu: None,
+            modal_order: Vec::new(),
             file_op_target: None,
             pending_clipboard_image: None,
             lsp_code_actions: Vec::new(),

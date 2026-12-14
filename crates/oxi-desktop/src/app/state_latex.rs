@@ -111,55 +111,7 @@ impl State {
 
     /// C'è un dialogo modale aperto (ricerca e palette non lo sono).
     pub(crate) fn dialog_open(&self) -> bool {
-        self.print.is_some()
-            || self.bar_dialog.is_some()
-            || self.history.is_some()
-            || self.settings_open
-            || self.column_dialog.is_some()
-            || self.spell_review.is_some()
-            || self.sort_dialog
-            || self.refcheck_open
-            || self.ai_open
-            || self.lt_open
-            || self.fmt_open
-            || self.th_editor_open
-            || self.toolbar_dialog.is_some()
-            || self.confirm_replace
-            || self.confirm_reload
-            || self.pending_quit
-            || self.prompt.is_some()
-            || self.crypto.is_some()
-            || self.help.is_some()
-            || self.info.is_some()
-            || self.chooser.is_some()
-            || self.bib_wizard.is_some()
-            || self.color_picker.is_some()
-            || self.regex_tester.is_some()
-            || self.number_converter.is_some()
-            || self.lorem.is_some()
-            || self.text_converter.is_some()
-            || self.column_stats.is_some()
-            || self.compare.is_some()
-            || self.keybinding.is_some()
-            || self.profiles_ui.is_some()
-            || self.table_dialog.is_some()
-            || self.git_commit.is_some()
-            || self.build_ai.is_some()
-            || self.git_credentials.is_some()
-            || self.git_discard.is_some()
-            || self.pending_plugin.is_some()
-            || self.pending_odt_save.is_some()
-            || self.pending_spreadsheet_save.is_some()
-            || self.pending_window_close.is_some()
-            || self.confirm_close.is_some()
-            || self.plugin_manager.is_some()
-            || self.web_search_settings.is_some()
-            || self.ai_settings.is_some()
-            || self.ftp_profile.is_some()
-            || self.db_dialog.is_some()
-            || self.rest.dialog.is_some()
-            || self.bib_editor.is_some()
-            || self.csv_ask.is_some()
+        Modal::ALL.iter().any(|modal| self.modal_is_open(*modal))
     }
 
     /// La struttura è a video: scheda laterale, o anteprima di un `.tex`

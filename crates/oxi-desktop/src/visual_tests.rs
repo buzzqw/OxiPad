@@ -74,6 +74,43 @@ fn preferences_are_drawn_in_english() {
     crate::i18n::set_language("it");
 }
 
+/// A-03: Esc chiude solo il dialogo in cima; l'ordine è quello di
+/// apertura, non quello fisso di disegno (Ordina era sotto Stampa).
+#[test]
+fn escape_closes_only_the_top_dialog() {
+    isolate_network();
+    let env = Env::new("vista-pila");
+    let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
+    // Come dal menu: il messaggio passa da `update`, che registra l'ordine.
+    let task = update(&mut state, Msg::Activate(Action::Print));
+    crate::menu_audit::drive(&mut state, task, &mut rt);
+    state.sort_dialog = true;
+    let _ = update(&mut state, Msg::Nothing);
+    assert_eq!(state.open_modals(), vec![Modal::Print, Modal::Sort]);
+    assert_eq!(state.top_modal(), Some(Modal::Sort));
+    ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);
+    assert!(!state.sort_dialog, "Esc non chiude il dialogo in cima");
+    assert!(state.print.is_some(), "Esc ha chiuso anche Stampa, sotto");
+    ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);
+    assert!(state.print.is_none());
+    assert!(state.open_modals().is_empty());
+    // Prima Esc non chiudeva i dialoghi di Git.
+    state.git_discard = Some("a.txt".into());
+    ensure_key(&mut state, &mut rt, keyboard::key::Named::Escape);
+    assert!(
+        state.git_discard.is_none(),
+        "Esc non chiude Scarta modifiche"
+    );
+}
+
+#[test]
+fn every_modal_is_listed_once() {
+    let mut seen = std::collections::HashSet::new();
+    for modal in Modal::ALL {
+        assert!(seen.insert(modal), "{modal:?} due volte");
+    }
+}
+
 #[test]
 fn escape_closes_print_and_page_setup() {
     isolate_network();

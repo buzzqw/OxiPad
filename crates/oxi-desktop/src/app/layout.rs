@@ -356,157 +356,17 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
     if state.goto_open {
         root = root.push(goto_overlay(state));
     }
-    if state.sort_dialog {
-        root = root.push(sort_dialog_overlay(state));
-    }
-    if state.prompt.is_some() {
-        root = root.push(prompt_overlay(state));
-    }
-    if state.crypto.is_some() {
-        root = root.push(crypto_overlay(state));
-    }
-    if state.help.is_some() {
-        root = root.push(help_overlay(state));
-    }
-    if state.info.is_some() {
-        root = root.push(info_overlay(state));
-    }
-    if state.settings_open {
-        root = root.push(settings_overlay(state));
-    }
-    // Il chooser deve stare sopra le Preferenze: "Scegli lingua…"
-    // lo apriva dietro il pannello impostazioni (invisibile).
-    if state.chooser.is_some() {
-        root = root.push(chooser_overlay(state));
-    }
-    if state.color_picker.is_some() {
-        root = root.push(color_picker_overlay(state));
-    }
-    if state.regex_tester.is_some() {
-        root = root.push(regex_tester_overlay(state));
-    }
-    if state.csv_ask.is_some() {
-        root = root.push(sheet_tab::csv_overlay(state));
-    }
-    if state.ftp_profile.is_some() {
-        root = root.push(ftp_panel::profile_overlay(state));
-    }
-    if state.rest.dialog.is_some() {
-        root = root.push(rest_panel::dialog_overlay(state));
-    }
-    if state.bib_editor.is_some() {
-        root = root.push(bib_editor::overlay(state));
-    }
-    if state.db_dialog.is_some() {
-        root = root.push(db_tab::dialog_overlay(state));
-    }
-    if state.ai_settings.is_some() {
-        root = root.push(ai_panel::settings_overlay(state));
-    }
-    if state.web_search_settings.is_some() {
-        root = root.push(web_search::settings_overlay(state));
-    }
-    if state.plugin_manager.is_some() {
-        root = root.push(plugin_manager::overlay(state));
-    }
-    if state.number_converter.is_some() {
-        root = root.push(number_converter_overlay(state));
-    }
-    if state.lorem.is_some() {
-        root = root.push(lorem_overlay(state));
-    }
-    if state.text_converter.is_some() {
-        root = root.push(text_converter_overlay(state));
-    }
-    if state.column_stats.is_some() {
-        root = root.push(column_stats_overlay(state));
-    }
-    if state.compare.is_some() {
-        root = root.push(compare_view::overlay(state));
-    }
-    if state.keybinding.is_some() {
-        root = root.push(keybinding_overlay(state));
-    }
-    if state.refcheck_open {
-        root = root.push(refcheck_overlay(state));
-    }
-    if state.ai_open {
-        root = root.push(ai_overlay(state));
-    }
-    if state.lt_open {
-        root = root.push(languagetool_overlay(state));
-    }
-    if state.fmt_open {
-        root = root.push(formatter_overlay(state));
-    }
-    if state.th_editor_open {
-        root = root.push(theme_editor_overlay(state));
-    }
-    if state.profiles_ui.is_some() {
-        root = root.push(profiles_overlay(state));
-    }
     if state.math_preview.is_some() {
         root = root.push(math_preview_overlay(state));
-    }
-    if state.table_dialog.is_some() {
-        root = root.push(table_editor_overlay(state));
-    }
-    if state.git_commit.is_some() {
-        root = root.push(git_panel::commit_overlay(state));
-    }
-    if state.build_ai.is_some() {
-        root = root.push(build_panel::ai_overlay(state));
-    }
-    if state.git_credentials.is_some() {
-        root = root.push(git_panel::credentials_overlay(state));
-    }
-    if state.git_discard.is_some() {
-        root = root.push(git_panel::discard_overlay(state));
-    }
-    if state.toolbar_dialog.is_some() {
-        root = root.push(customize_toolbar::overlay(state));
-    }
-    if state.pending_plugin.is_some() {
-        root = root.push(password_overlay(state));
     }
     if state.completion_open {
         root = root.push(completion_overlay(state));
     }
-    if state.pending_spreadsheet_save.is_some() {
-        root = root.push(spreadsheet_save_overlay(state));
-    }
-    if state.pending_odt_save.is_some() {
-        root = root.push(odt_save_overlay(state));
-    }
-    if state.pending_quit || state.pending_window_close.is_some() {
-        root = root.push(window_close_overlay(
-            chrome(state),
-            state.settings.is_dark(),
-        ));
-    }
-    if state.confirm_replace {
-        root = root.push(replace_overlay(state));
-    }
-    if state.confirm_close.is_some() {
-        root = root.push(confirm_overlay(chrome(state), state.settings.is_dark()));
-    }
-    if state.confirm_reload {
-        root = root.push(reload_overlay(chrome(state), state.settings.is_dark()));
-    }
-    if state.spell_review.is_some() {
-        root = root.push(spell::overlay(state));
-    }
-    if state.column_dialog.is_some() {
-        root = root.push(column_dialog::overlay(state));
-    }
-    if state.bar_dialog.is_some() {
-        root = root.push(bar_dialogs::overlay(state));
-    }
-    if state.print.is_some() {
-        root = root.push(print::overlay(state));
-    }
-    if state.history.is_some() {
-        root = root.push(local_history::view(state));
+    // A-03: i dialoghi nell'ordine in cui sono stati aperti, l'ultimo
+    // sopra (il selettore di «Scegli lingua…» sopra le Preferenze, un
+    // dialogo aperto da un altro sopra di lui).
+    for modal in state.open_modals() {
+        root = root.push(state.modal_view(modal));
     }
     if state.open_top.is_some() || state.popup.is_some() {
         root = root.push(menu_overlay(state));

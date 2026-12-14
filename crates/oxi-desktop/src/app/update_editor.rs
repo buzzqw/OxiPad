@@ -436,31 +436,25 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 ..
             } = event
             {
-                if let Some(keybinding) = state.keybinding.as_mut() {
-                    if keybinding.capturing {
-                        if matches!(key, keyboard::Key::Named(Named::Escape)) {
-                            keybinding.capturing = false;
-                            keybinding.conflict = "Cattura annullata".to_string();
-                        } else if let Some(chord) = capture_chord(&key, modifiers) {
-                            keybinding.draft = chord_label(&chord);
-                            keybinding.capturing = false;
-                            keybinding.conflict.clear();
-                        }
-                        return Task::none();
-                    }
+                if let Some(keybinding) = state.keybinding.as_mut()
+                    && keybinding.capturing
+                {
                     if matches!(key, keyboard::Key::Named(Named::Escape)) {
-                        let keybinding = state.keybinding.take().expect("keybinding presente");
-                        keybinding.restore(&mut state.settings);
-                        state.set_editor_keyboard(true);
-                        return Task::none();
+                        keybinding.capturing = false;
+                        keybinding.conflict = "Cattura annullata".to_string();
+                    } else if let Some(chord) = capture_chord(&key, modifiers) {
+                        keybinding.draft = chord_label(&chord);
+                        keybinding.capturing = false;
+                        keybinding.conflict.clear();
                     }
+                    return Task::none();
                 }
                 if (state.open_top.is_some() || state.popup.is_some())
                     && let Some(task) = menu_view::menu_key(state, &key)
                 {
                     return task;
                 }
-                if state.compare.is_some()
+                if state.top_modal() == Some(Modal::Compare)
                     && state.open_top.is_none()
                     && state.popup.is_none()
                     && let Some(task) = compare_view::key(state, &key, modifiers)
@@ -594,13 +588,6 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.set_editor_keyboard(true);
                     return Task::none();
                 }
-                if state.table_dialog.is_some()
-                    && matches!(key, keyboard::Key::Named(Named::Escape))
-                {
-                    state.table_dialog = None;
-                    state.set_editor_keyboard(true);
-                    return Task::none();
-                }
                 if state.outline_drag.is_some()
                     && matches!(key, keyboard::Key::Named(Named::Escape))
                 {
@@ -617,9 +604,11 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.close_menus();
                     return Task::none();
                 }
-                if state.info.is_some() && matches!(key, keyboard::Key::Named(Named::Escape)) {
-                    state.info = None;
-                    return Task::none();
+                // A-03: Esc chiude solo il dialogo in cima alla pila.
+                if matches!(key, keyboard::Key::Named(Named::Escape))
+                    && let Some(top) = state.top_modal()
+                {
+                    return state.close_modal(top);
                 }
                 if state.goto_anything_open {
                     match &key {
@@ -659,21 +648,9 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.set_editor_keyboard(true);
                     return Task::none();
                 }
-                if state.settings_open && matches!(key, keyboard::Key::Named(Named::Escape)) {
-                    cancel_preferences(state);
-                    return Task::none();
-                }
-                if state.toolbar_dialog.is_some()
-                    && matches!(key, keyboard::Key::Named(Named::Escape))
-                {
-                    state.toolbar_dialog = None;
-                    state.set_editor_keyboard(true);
-                    return Task::none();
-                }
                 if matches!(key, keyboard::Key::Named(Named::Escape)) {
-                    // Chiudi qualsiasi dialogo modale aperto e restituisci
-                    // la tastiera all'editor (pattern esistente per gli
-                    // altri overlay; senza, l'editor restava muto).
+                    // I dialoghi modali li ha già chiusi la pila (A-03):
+                    // qui restano barre e pannelli non modali.
                     let mut closed = false;
                     macro_rules! close_flag {
                         ($field:ident) => {
@@ -691,57 +668,11 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                             }
                         };
                     }
-                    close_opt!(print);
-                    close_opt!(bar_dialog);
-                    close_opt!(confirm_close);
-                    close_flag!(sort_dialog);
-                    close_flag!(th_editor_open);
-                    close_flag!(lt_open);
-                    close_flag!(ai_open);
-                    close_flag!(fmt_open);
-                    close_flag!(refcheck_open);
                     close_flag!(search_replace_open);
-                    close_flag!(settings_open);
-                    close_opt!(column_dialog);
-                    close_opt!(history);
-                    close_opt!(spell_review);
                     close_flag!(palette_open);
                     close_flag!(goto_open);
                     close_flag!(goto_anything_open);
-                    close_opt!(prompt);
-                    close_opt!(crypto);
-                    close_opt!(help);
-                    close_opt!(chooser);
-                    close_opt!(bib_wizard);
-                    close_opt!(color_picker);
-                    close_opt!(regex_tester);
-                    close_opt!(number_converter);
-                    close_opt!(plugin_manager);
-                    close_opt!(web_search_settings);
-                    close_opt!(ai_settings);
-                    close_opt!(ftp_profile);
-                    close_opt!(db_dialog);
-                    if state.rest.dialog.is_some() {
-                        let _ = rest_panel::update(state, rest_panel::Edit::Close);
-                        closed = true;
-                    }
-                    if let Some(bib) = &state.bib_editor {
-                        let answer = if bib.confirm_close {
-                            bib_editor::Edit::CloseAnswer(2)
-                        } else {
-                            bib_editor::Edit::Close
-                        };
-                        let _ = bib_editor::update(state, answer);
-                        closed = true;
-                    }
-                    close_opt!(csv_ask);
-                    close_opt!(lorem);
-                    close_opt!(text_converter);
-                    close_opt!(column_stats);
-                    close_opt!(compare);
-                    close_opt!(profiles_ui);
                     close_opt!(pending_compare);
-                    close_opt!(info);
                     if closed {
                         state.set_editor_keyboard(true);
                         return Task::none();
@@ -750,27 +681,6 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                         incremental::close(state);
                         return Task::none();
                     }
-                }
-                if state.pending_plugin.is_some()
-                    && matches!(key, keyboard::Key::Named(Named::Escape))
-                {
-                    state.pending_plugin = None;
-                    state.set_editor_keyboard(true);
-                    return Task::none();
-                }
-                if state.pending_odt_save.is_some()
-                    && matches!(key, keyboard::Key::Named(Named::Escape))
-                {
-                    state.pending_odt_save = None;
-                    state.set_editor_keyboard(true);
-                    return Task::none();
-                }
-                if state.pending_spreadsheet_save.is_some()
-                    && matches!(key, keyboard::Key::Named(Named::Escape))
-                {
-                    state.pending_spreadsheet_save = None;
-                    state.set_editor_keyboard(true);
-                    return Task::none();
                 }
                 if matches!(key, keyboard::Key::Named(Named::Tab))
                     && !state.completion_open
@@ -789,22 +699,6 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 if state.completion_open && matches!(key, keyboard::Key::Named(Named::Escape)) {
                     state.close_local_completion(true);
                     state.set_editor_keyboard(true);
-                    return Task::none();
-                }
-                if state.confirm_replace && matches!(key, keyboard::Key::Named(Named::Escape)) {
-                    state.confirm_replace = false;
-                    return Task::none();
-                }
-                if state.confirm_reload && matches!(key, keyboard::Key::Named(Named::Escape)) {
-                    state.confirm_reload = false;
-                    state.set_editor_keyboard(true);
-                    return Task::none();
-                }
-                if (state.pending_quit || state.pending_window_close.is_some())
-                    && matches!(key, keyboard::Key::Named(Named::Escape))
-                {
-                    state.pending_window_close = None;
-                    state.pending_quit = false;
                     return Task::none();
                 }
                 // Esc collassa il multi-cursore, ma solo se nessun overlay
