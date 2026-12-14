@@ -1878,7 +1878,7 @@ strings:
   plugin.search_results.ctx_replace_all: ✏ Remplacer toutes les occurrences
   plugin.search_results.ctx_replace_sel: ✏ Remplacer cette occurrence
   plugin.search_results.current_file: fichier actuel
-  plugin.search_results.dock_title: Recherche PQ
+  plugin.search_results.dock_title: Recherche avancée
   plugin.search_results.file_label: 📄 {fname}  ({count})
   plugin.search_results.filter_mode_grep: Grep (AND/NOT)
   plugin.search_results.filter_mode_like: LIKE (SQL)
@@ -1895,7 +1895,7 @@ strings:
   plugin.search_results.filter_tooltip: "Filtre rapide sur les résultats déjà trouvés (en direct, pendant la saisie).\n\nMode grep (défaut) :\n  Mots séparés par des espaces = AND (tous doivent être présents)\n  -mot ou !mot = NOT (exclut les lignes avec ce mot)\n  Ex. : 'error -warning' → lignes avec 'error' mais sans 'warning'\n  Ex. : 'foo bar' → lignes contenant à la fois 'foo' et 'bar'\n\nMode .* (regexp Python) :\n  Utilise les expressions régulières Python standard\n  Ex. : '^def ' trouve les lignes commençant par 'def '\n\nMode %LIKE% (SQL LIKE) :\n  % = toute séquence, _ = un caractère\n  Ex. : '%Error%' trouve tout ce qui contient 'Error'"
   plugin.search_results.history_clear: Effacer l'historique
   plugin.search_results.history_empty: (vide)
-  plugin.search_results.menu: Recherche PQ
+  plugin.search_results.menu: Recherche avancée
   plugin.search_results.msg_multiple_files_needed: Cette action nécessite des résultats de plusieurs fichiers.
   plugin.search_results.msg_no_files_matched: Aucun fichier trouvé dans {path} avec le glob '{glob}'.
   plugin.search_results.msg_no_path: Entrez d'abord un chemin de répertoire.

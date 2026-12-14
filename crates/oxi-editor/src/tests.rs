@@ -1228,6 +1228,71 @@ fn vim_normal_insert_visual_e_operatori() {
 }
 
 #[test]
+fn vim_counts_and_colon_commands() {
+    let mut e = Editor::from_text("a\nb\nc\nd\ne\nf\n");
+    e.set_vim_mode(true);
+    let press = |e: &mut Editor, c: &str| {
+        e.handle(Message::Key(KeyInput::text(c.to_string())));
+    };
+    let enter = |e: &mut Editor| {
+        e.handle(Message::Key(KeyInput::new(Key::Enter)));
+    };
+
+    // `5G` va alla riga 5 (indice 4), `gg` torna alla prima.
+    press(&mut e, "5");
+    press(&mut e, "G");
+    assert_eq!(e.cursor_position(), (4, 0));
+    press(&mut e, "g");
+    press(&mut e, "g");
+    assert_eq!(e.cursor_position(), (0, 0));
+
+    // `3j` scende di tre righe; `2dd` elimina due righe.
+    press(&mut e, "3");
+    press(&mut e, "j");
+    assert_eq!(e.cursor_position(), (3, 0));
+    press(&mut e, "2");
+    press(&mut e, "d");
+    press(&mut e, "d");
+    assert_eq!(e.text(), "a\nb\nc\nf\n");
+    assert_eq!(e.cursor_position(), (3, 0));
+
+    // `2x` cancella due caratteri (anche il newline finale).
+    press(&mut e, "2");
+    press(&mut e, "x");
+    assert_eq!(e.text(), "a\nb\nc\n");
+
+    // `:1` va alla prima riga, `:s/a/A/` sostituisce sulla riga corrente.
+    press(&mut e, ":");
+    press(&mut e, "1");
+    enter(&mut e);
+    assert_eq!(e.cursor_position(), (0, 0));
+    for part in [":", "s", "/", "a", "/", "A", "/"] {
+        press(&mut e, part);
+    }
+    enter(&mut e);
+    assert_eq!(e.text(), "A\nb\nc\n");
+
+    // `:%s/b/B/g` su tutto il documento.
+    for part in [":", "%", "s", "/", "b", "/", "B", "/", "g"] {
+        press(&mut e, part);
+    }
+    enter(&mut e);
+    assert_eq!(e.text(), "A\nB\nc\n");
+
+    // `:9` oltre l'ultima riga si ferma in fondo; `:noh` è innocuo.
+    press(&mut e, ":");
+    press(&mut e, "9");
+    enter(&mut e);
+    assert_eq!(e.cursor_position(), (2, 0));
+    for part in [":", "n", "o", "h"] {
+        press(&mut e, part);
+    }
+    enter(&mut e);
+    assert_eq!(e.vim_label(), "NORMAL");
+    assert_eq!(e.text(), "A\nB\nc\n");
+}
+
+#[test]
 fn vim_disabled_ritorna_al_comportamento_normale() {
     let mut e = Editor::from_text("abc\n");
     e.set_vim_mode(true);

@@ -1524,6 +1524,40 @@ impl AppSettings {
         self.set("view/left_side", SettingValue::String(value.to_string()))
     }
 
+    /// Ordine verticale dei pannelli laterali (indici di `menu::LEFT_TABS`).
+    /// Le voci mancanti o duplicate si completano nell'ordine naturale.
+    pub fn dock_order(&self) -> Vec<usize> {
+        let count = crate::menu::LEFT_TABS.len();
+        let raw = self.file.get_str("view/dock_order").unwrap_or_default();
+        let mut order = Vec::with_capacity(count);
+        for part in raw.split(',') {
+            if let Ok(index) = part.trim().parse::<usize>()
+                && index < count
+                && !order.contains(&index)
+            {
+                order.push(index);
+            }
+        }
+        for index in 0..count {
+            if !order.contains(&index) {
+                order.push(index);
+            }
+        }
+        order
+    }
+
+    pub fn set_dock_order(&mut self, order: &[usize]) -> bool {
+        let text = order
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        if self.file.get_str("view/dock_order").as_deref() == Some(text.as_str()) {
+            return false;
+        }
+        self.set("view/dock_order", SettingValue::String(text))
+    }
+
     pub fn preview_position(&self) -> String {
         let raw = self
             .file
@@ -2243,6 +2277,28 @@ mod tests {
             (4, "rltb".into())
         );
         assert!(!again.smart_highlight());
+    }
+
+    #[test]
+    fn dock_order_round_trips_and_completes_missing_entries() {
+        let dir = temp_dir("dock-order");
+        let path = dir.join("settings.toml");
+        let count = crate::menu::LEFT_TABS.len();
+        let mut settings = AppSettings::load_from(path.clone(), None);
+        let order: Vec<usize> = (0..count).rev().collect();
+        assert!(settings.set_dock_order(&order));
+        let again = AppSettings::load_from(path.clone(), None);
+        assert_eq!(again.dock_order(), order);
+
+        // File parziale o con duplicati: si completa nell'ordine naturale.
+        let mut settings = AppSettings::load_from(path.clone(), None);
+        settings.set_dock_order(&[5, 5]);
+        let again = AppSettings::load_from(path, None);
+        let filled = again.dock_order();
+        assert_eq!(filled[0], 5);
+        assert_eq!(filled.len(), count);
+        assert_eq!(filled.iter().filter(|index| **index == 5).count(), 1);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

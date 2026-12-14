@@ -427,6 +427,22 @@ pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.status = "Apri foglio: scegli il file…".to_string();
             return Task::perform(open_sheet_dialog(), Msg::SheetPicked);
         }
+        Action::SpreadsheetNew => {
+            let events = state.model.apply(Command::NewUntitled);
+            state.handle_events(events);
+            let Some(tab) = state.active() else {
+                return Task::none();
+            };
+            state.documents.remove(&tab);
+            let sheet = sheet_tab::SheetTab::blank();
+            state.doc_stats.insert(tab, (sheet.rows.len() as u64, 0));
+            state.sheet_tabs.insert(tab, sheet);
+            state.model.apply(Command::SetModified {
+                tab,
+                modified: false,
+            });
+            state.status = "Nuovo foglio".to_string();
+        }
         Action::EncryptText => return update(state, Msg::Crypto(crypto_dialog::Edit::Open(false))),
         Action::DecryptText => return update(state, Msg::Crypto(crypto_dialog::Edit::Open(true))),
         Action::FormatDocument => {

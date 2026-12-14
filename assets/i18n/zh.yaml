@@ -2014,7 +2014,7 @@ strings:
   plugin.search_results.ctx_replace_all: ✏ Replace all occurrences
   plugin.search_results.ctx_replace_sel: ✏ Replace this occurrence
   plugin.search_results.current_file: current file
-  plugin.search_results.dock_title: Search PQ
+  plugin.search_results.dock_title: 高级搜索
   plugin.search_results.file_label: 📄 {fname}  ({count})
   plugin.search_results.filter_mode_grep: Grep (AND/NOT)
   plugin.search_results.filter_mode_like: LIKE (SQL)
@@ -2031,7 +2031,7 @@ strings:
   plugin.search_results.filter_tooltip: "Quick filter on results already found (live, as you type).\n\ngrep mode (default):\n  Space-separated words = AND (all must be present)\n  -word or !word = NOT (excludes lines with that word)\n  Ex: 'error -warning' → lines with 'error' but without 'warning'\n  Ex: 'foo bar' → lines containing both 'foo' and 'bar'\n\n.* mode (Python regexp):\n  Use standard Python regular expressions\n  Ex: '^def ' finds lines starting with 'def '\n\n%LIKE% mode (SQL LIKE):\n  % = any sequence, _ = one character\n  Ex: '%Error%' finds everything containing 'Error'"
   plugin.search_results.history_clear: Clear history
   plugin.search_results.history_empty: (empty)
-  plugin.search_results.menu: Search PQ
+  plugin.search_results.menu: 高级搜索
   plugin.search_results.msg_multiple_files_needed: 'This action requires results from multiple files.
 
     Use ''Search in files'' first.'

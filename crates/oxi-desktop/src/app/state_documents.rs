@@ -601,6 +601,22 @@ impl State {
         }
     }
 
+    /// Contesto dei menu memoizzato per ciclo di update: `menus_generation`
+    /// cresce a ogni messaggio non-flood, e i flood (mouse, tick) non
+    /// cambiano il contesto. Senza questa cache il contesto — con le letture
+    /// dei profili di progetto — veniva ricostruito più volte a ogni frame.
+    fn menu_context_cached(&self) -> menu::Context {
+        let generation = self.menus_generation;
+        if let Some((cached_generation, context)) = self.context_cache.borrow().as_ref()
+            && *cached_generation == generation
+        {
+            return context.clone();
+        }
+        let context = self.menu_context();
+        *self.context_cache.borrow_mut() = Some((generation, context.clone()));
+        context
+    }
+
     /// Menu e comandi nascosti, tradotti: per palette, scorciatoie e
     /// catalogo della barra degli strumenti.
     pub(crate) fn commands(&self) -> Arc<Vec<menu::Menu>> {
@@ -608,7 +624,7 @@ impl State {
         // (A-05). Prima una volta per ciclo di update, cioè quasi a ogni
         // ridisegno: in iced ogni messaggio, anche il passaggio del mouse,
         // porta un `view`.
-        let context = self.menu_context();
+        let context = self.menu_context_cached();
         let lang = i18n::effective_language(&self.settings);
         if let Some((cached_context, cached_lang, menus)) = self.commands_cache.borrow().as_ref()
             && *cached_context == context
@@ -638,7 +654,7 @@ impl State {
         let registry = if lang == "it" {
             registry::Registry::new(&commands, &commands)
         } else {
-            registry::Registry::new(&commands, &menu::commands(&self.menu_context()))
+            registry::Registry::new(&commands, &menu::commands(&self.menu_context_cached()))
         };
         let registry = Arc::new(registry);
         *self.registry_cache.borrow_mut() = Some((commands, Arc::clone(&registry)));
@@ -646,25 +662,26 @@ impl State {
     }
 
     pub(crate) fn menus(&self) -> Arc<Vec<menu::Menu>> {
-        // Una ricostruzione per ciclo di update (`menus_generation`
-        // cresce a ogni `update`): le chiamate successive nello
-        // stesso frame (menubar + tendina + dispatcher) clonano la
-        // cache invece di ricostruire e ritradurre ~600 voci.
-        let generation = self.menus_generation;
-        if let Some((cached_generation, menus)) = self.menus_cache.borrow().as_ref()
-            && *cached_generation == generation
+        // Ricostruiti solo quando cambia il contesto o la lingua. Un click
+        // su un altro menu di primo livello (`ToggleTop`) non tocca il
+        // contesto: le ~600 voci restano in cache invece di essere
+        // ricostruite e ritradotte a ogni apertura.
+        let context = self.menu_context_cached();
+        let lang = i18n::effective_language(&self.settings);
+        if let Some((cached_context, cached_lang, menus)) = self.menus_cache.borrow().as_ref()
+            && *cached_context == context
+            && *cached_lang == lang
         {
             return menus.clone();
         }
         let started = oxi_editor::bench::menus_begin();
-        let mut menus = menu::build(&self.menu_context());
-        let lang = i18n::effective_language(&self.settings);
+        let mut menus = menu::build(&context);
         if lang != "it" {
             i18n::translate_menus(&mut menus, &lang);
         }
         oxi_editor::bench::menus_built(started);
         let menus = Arc::new(menus);
-        *self.menus_cache.borrow_mut() = Some((generation, Arc::clone(&menus)));
+        *self.menus_cache.borrow_mut() = Some((context, lang, Arc::clone(&menus)));
         menus
     }
 

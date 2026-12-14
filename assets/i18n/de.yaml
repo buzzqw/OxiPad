@@ -1878,7 +1878,7 @@ strings:
   plugin.search_results.ctx_replace_all: ✏ Alle Vorkommen ersetzen
   plugin.search_results.ctx_replace_sel: ✏ Dieses Vorkommen ersetzen
   plugin.search_results.current_file: aktuelle Datei
-  plugin.search_results.dock_title: Suche PQ
+  plugin.search_results.dock_title: Erweiterte Suche
   plugin.search_results.file_label: 📄 {fname}  ({count})
   plugin.search_results.filter_mode_grep: Grep (AND/NOT)
   plugin.search_results.filter_mode_like: LIKE (SQL)
@@ -1895,7 +1895,7 @@ strings:
   plugin.search_results.filter_tooltip: "Schnellfilter auf bereits gefundene Ergebnisse (live, beim Tippen).\n\ngrep-Modus (Standard):\n  Leerzeichen-getrennte Wörter = AND (alle müssen vorhanden sein)\n  -wort oder !wort = NOT (schließt Zeilen mit diesem Wort aus)\n  Bsp: 'error -warning' → Zeilen mit 'error', aber ohne 'warning'\n  Bsp: 'foo bar' → Zeilen, die sowohl 'foo' als auch 'bar' enthalten\n\n.* Modus (Python-Regex):\n  Standard-Python-Regulärausdrücke verwenden\n  Bsp: '^def ' findet Zeilen, die mit 'def ' beginnen\n\n%LIKE% Modus (SQL LIKE):\n  % = beliebige Zeichenfolge, _ = ein Zeichen\n  Bsp: '%Error%' findet alles, was 'Error' enthält"
   plugin.search_results.history_clear: Verlauf löschen
   plugin.search_results.history_empty: (leer)
-  plugin.search_results.menu: Suche PQ
+  plugin.search_results.menu: Erweiterte Suche
   plugin.search_results.msg_multiple_files_needed: Diese Aktion erfordert Ergebnisse aus mehreren Dateien.
   plugin.search_results.msg_no_files_matched: Keine Dateien in {path} mit Glob '{glob}' gefunden.
   plugin.search_results.msg_no_path: Zuerst einen Verzeichnispfad eingeben.

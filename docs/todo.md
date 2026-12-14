@@ -8,26 +8,26 @@
 
 ### 1. LaTeX
 
-- [ ] SyncTeX: check Tectonic output (Tectonic not installed on the test box).
-- [ ] Full build/LSP run on a machine with TeX Live and `texlab`; re-run the
-      three tests that skip without them.
+- [ ] SyncTeX: check Tectonic output (Tectonic is not installed on the test box).
+- [x] Full build/LSP run with TeX Live and `texlab`: menu collaudo 642/642,
+      `cargo test --workspace` green (0 skipped for missing tools).
 
 ### 2. Documents and preview
 
 - [ ] DOCX/ODT fallback: embed local images (alt text is kept today).
-- [ ] Typst incremental reparse (`Source::edit`): today ~29 ms per edit on a
-      265 KB file.
-- [ ] PDF viewer: `/PageLabels` and text selection.
-- [ ] Markdown books: rendered preview for documents above 600 blocks.
+- [ ] PDF viewer: `/PageLabels` (text selection is done).
+- [ ] Panels: top/bottom dock areas and tabbed stacking (drag-to-merge).
+      Moving left/right and reordering up/down already works by dragging the
+      panel title or with the arrows in its header.
 
 ### 3. Editor and plugins
 
-- [ ] Legacy crypto readers: AES-CBC/128-CBC, 3DES-CBC and DES-CBC.
-- [ ] Plugin depth: AI, DB connections, FTP/SFTP/SMB, hex, compare,
-      spreadsheet features, REST, web-search settings.
-- [ ] Full UI i18n: every dialog, not only menus and tooltips.
-- [ ] Vim engine: counts and `:` commands.
-- [ ] Tabular editor: creation wizard from an empty grid.
+- [ ] Plugin depth: AI, DB drivers beyond SQLite, FTP upload/SFTP/SMB command
+      parity, hex, compare, spreadsheet features, REST, web-search settings.
+- [ ] Full UI i18n: Russian, Chinese and Hindi still fall back to English
+      outside menus/tooltips.
+- [ ] Windows/macOS builds and a full link/run check.
+- [ ] Real-GPU measurement (wgpu backend) of typing latency.
 
 ### 4. Platform and accessibility
 

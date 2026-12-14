@@ -310,8 +310,11 @@ pub struct Highlighter {
     latex_far_states: BTreeMap<usize, LatexState>,
     markdown_fences: BTreeMap<usize, bool>,
     code: Option<CodeState>,
-    /// Classi per byte del documento Typst, valide fino al prossimo edit.
-    typst: Option<Vec<HighlightClass>>,
+    /// Sorgente Typst con l'albero sintattico: `Source::replace` ri-analizza
+    /// solo la parte modificata invece dell'intero documento.
+    typst: Option<typst_syntax::Source>,
+    /// Il testo è cambiato dopo l'ultimo `Source::replace`.
+    typst_dirty: bool,
     /// Punti di ripresa della scansione delle parentesi colorate (LaTeX).
     bracket_checkpoints: BTreeMap<usize, BracketScan>,
     /// Primo byte modificato dall'ultimo calcolo Markdown: gli stati dei
@@ -329,6 +332,7 @@ impl Highlighter {
             markdown_fences: BTreeMap::new(),
             code: None,
             typst: None,
+            typst_dirty: false,
             bracket_checkpoints: BTreeMap::new(),
             markdown_dirty_from: None,
         };
@@ -352,6 +356,7 @@ impl Highlighter {
         self.markdown_fences.clear();
         self.code = None;
         self.typst = None;
+        self.typst_dirty = false;
         self.bracket_checkpoints.clear();
         self.configure();
     }
@@ -382,7 +387,13 @@ impl Highlighter {
 
     /// Il testo è cambiato: gli stati a valle non sono più validi.
     pub fn invalidate(&mut self) {
-        self.typst = None;
+        // Typst conserva l'albero e ri-analizza solo la modifica; gli altri
+        // modi ripartono da zero.
+        if self.mode == HighlightMode::Typst {
+            self.typst_dirty = true;
+        } else {
+            self.typst = None;
+        }
         self.bracket_checkpoints.clear();
         self.latex_far_states.clear();
         self.latex_window = None;
@@ -410,6 +421,10 @@ impl Highlighter {
                 self.markdown_dirty_from
                     .map_or(offset, |dirty| dirty.min(offset)),
             );
+            return;
+        }
+        if self.mode == HighlightMode::Typst {
+            self.typst_dirty = true;
             return;
         }
         if self.mode != HighlightMode::Latex {
@@ -455,9 +470,18 @@ impl Highlighter {
             HighlightMode::Latex => self.latex_lines(text, line_starts, first, last),
             HighlightMode::Markdown => self.markdown_lines(text, line_starts, first, last),
             HighlightMode::Typst => {
-                // Analisi una volta per revisione del testo, non per fotogramma.
-                let classes = self.typst.get_or_insert_with(|| typst_classes(text));
-                typst_lines(classes, text, line_starts, first, last)
+                // `Source::replace` ri-analizza solo la modifica; le classi
+                // si calcolano solo per la finestra visibile.
+                if self.typst.is_none() {
+                    self.typst = Some(typst_syntax::Source::detached(text));
+                    self.typst_dirty = false;
+                } else if self.typst_dirty {
+                    if let Some(source) = self.typst.as_mut() {
+                        source.replace(text);
+                    }
+                    self.typst_dirty = false;
+                }
+                typst_visible_lines(&self.typst, text, line_starts, first, last)
             }
             HighlightMode::Code(_) => self.code_lines(text, line_starts, first, last),
         }
@@ -898,45 +922,62 @@ fn typst_class(kind: SyntaxKind) -> HighlightClass {
     }
 }
 
-/// Classe di ogni byte del documento Typst. `LinkedNode` porta con sé
-/// l'offset di ogni nodo: prima la posizione era cercata ripartendo dalla
-/// radice per ogni nodo (costo quadratico, 40 s per un file da 265 KB).
-fn typst_classes(text: &str) -> Vec<HighlightClass> {
-    let root = typst_syntax::parse(text);
-    let mut classes = vec![HighlightClass::Default; text.len()];
-    typst_visit(&LinkedNode::new(&root), &mut classes);
-    classes
+/// Classi dei soli byte visibili. `LinkedNode` porta con sé l'offset di ogni
+/// nodo: si scende solo nei rami che intersecano `[start, end)`, quindi il
+/// costo dipende dalla finestra, non dal documento.
+fn typst_visible_lines(
+    source: &Option<typst_syntax::Source>,
+    text: &str,
+    line_starts: &[usize],
+    first: usize,
+    last: usize,
+) -> Vec<Vec<HighlightSpan>> {
+    let start = line_starts[first];
+    let text_end = line_starts.get(last + 1).copied().unwrap_or(text.len());
+    let end = text_end.min(text.len());
+    if start >= end {
+        return vec![Vec::new(); last - first + 1];
+    }
+    let mut classes = vec![HighlightClass::Default; end - start];
+    if let Some(source) = source {
+        typst_visit(&LinkedNode::new(source.root()), start, end, &mut classes);
+    }
+    (first..=last)
+        .map(|line| {
+            let line_start = line_starts[line].saturating_sub(start).min(classes.len());
+            let line_end = line_content_end(text, line_starts, line)
+                .saturating_sub(start)
+                .min(classes.len());
+            if line_start >= line_end {
+                Vec::new()
+            } else {
+                compress_spans(&classes[line_start..line_end])
+            }
+        })
+        .collect()
 }
 
-fn typst_visit(node: &LinkedNode<'_>, classes: &mut [HighlightClass]) {
+fn typst_visit(node: &LinkedNode<'_>, base: usize, end: usize, classes: &mut [HighlightClass]) {
     let range = node.range();
+    if range.end <= base || range.start >= end {
+        return;
+    }
     let class = typst_class(node.kind());
-    if class != HighlightClass::Default && range.start < range.end && range.end <= classes.len() {
-        for slot in &mut classes[range] {
+    if class != HighlightClass::Default && range.start < range.end {
+        let low = range.start.max(base) - base;
+        let high = range.end.min(end) - base;
+        for slot in &mut classes[low..high] {
             if *slot == HighlightClass::Default {
                 *slot = class;
             }
         }
     }
     for child in node.children() {
-        typst_visit(&child, classes);
+        if child.range().start >= end {
+            break;
+        }
+        typst_visit(&child, base, end, classes);
     }
-}
-
-fn typst_lines(
-    classes: &[HighlightClass],
-    text: &str,
-    line_starts: &[usize],
-    first: usize,
-    last: usize,
-) -> Vec<Vec<HighlightSpan>> {
-    (first..=last)
-        .map(|line| {
-            let start = line_starts[line];
-            let end = line_content_end(text, line_starts, line);
-            compress_spans(&classes[start..end])
-        })
-        .collect()
 }
 
 fn compress_spans(classes: &[HighlightClass]) -> Vec<HighlightSpan> {
@@ -1319,6 +1360,32 @@ mod tests {
         assert!(classes[1].contains(&HighlightClass::CommentLine));
         assert!(classes[2].contains(&HighlightClass::Keyword));
         assert!(classes[3].contains(&HighlightClass::Math));
+    }
+
+    #[test]
+    fn typst_incremental_reparse_keeps_highlighting_after_edit() {
+        let mut editor = Editor::from_text("= Titolo\n\n// commento\n#let x = 1\n");
+        editor.set_highlight_mode(HighlightMode::Typst);
+        let before = editor.highlight_lines(0, 3);
+        assert!(expand(editor.line_text(0), &before[0]).contains(&HighlightClass::Heading));
+
+        // Modifica in fondo: `Source::replace` deve ri-analizzare e la
+        // finestra successiva deve vedere la nuova formula e i nodi vecchi.
+        let end = editor.text().len() as u64;
+        editor.set_selection(crate::Selection::caret(crate::ByteOffset(end)));
+        assert!(editor.insert("$ x^2 $\n"));
+
+        let after = editor.highlight_lines(0, 4);
+        assert!(expand(editor.line_text(0), &after[0]).contains(&HighlightClass::Heading));
+        assert!(expand(editor.line_text(2), &after[2]).contains(&HighlightClass::CommentLine));
+        assert!(expand(editor.line_text(4), &after[4]).contains(&HighlightClass::Math));
+
+        // Anche una modifica in testa non perde la coda.
+        editor.set_selection(crate::Selection::caret(crate::ByteOffset(0)));
+        assert!(editor.insert("= Nuovo\n"));
+        let moved = editor.highlight_lines(0, 5);
+        assert!(expand(editor.line_text(0), &moved[0]).contains(&HighlightClass::Heading));
+        assert!(expand(editor.line_text(5), &moved[5]).contains(&HighlightClass::Math));
     }
 
     #[test]

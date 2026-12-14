@@ -40,6 +40,8 @@ pub struct Panel {
     /// Cartella scelta con 📂 (altrimenti quella del file attivo).
     pub root_override: Option<PathBuf>,
     pub selected: Option<String>,
+    /// Filtro sull'elenco dei file modificati.
+    pub filter: String,
     pub log: Vec<gitview::LogEntry>,
     pub diff_staged: bool,
     /// (ambito, testo) dell'ultimo diff.
@@ -83,6 +85,7 @@ pub enum Edit {
     Stage(String, bool),
     Done(String, Result<String, String>),
     Select(String),
+    Filter(String),
     OpenFile(String),
     LogLoaded(Result<Vec<gitview::LogEntry>, String>),
     ShowCommit(String),
@@ -282,6 +285,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             return Task::batch([update_main(state, Msg::GitRefresh), refresh_tab(state)]);
         }
         Edit::Select(path) => state.git_panel.selected = Some(path),
+        Edit::Filter(value) => state.git_panel.filter = value,
         Edit::OpenFile(path) => {
             if let Some(root) = root(state) {
                 return update_main(state, Msg::ProjectOpen(root.join(path)));
@@ -651,26 +655,52 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+fn visible_entries<'a>(
+    entries: &'a [gitview::RepoEntry],
+    filter: &str,
+) -> Vec<&'a gitview::RepoEntry> {
+    let needle = filter.trim().to_ascii_lowercase();
+    entries
+        .iter()
+        .filter(|entry| needle.is_empty() || entry.path.to_ascii_lowercase().contains(&needle))
+        .collect()
+}
+
 fn status_view<'a>(
     state: &'a State,
     entries: &'a [gitview::RepoEntry],
     c: Chrome,
 ) -> Element<'a, Msg> {
-    let buttons = row![
-        dynamic_button(c, "Stage all", Msg::Git(Edit::StageAll)),
-        dynamic_button(c, "Unstage all", Msg::Git(Edit::UnstageAll)),
+    let visible = visible_entries(entries, &state.git_panel.filter);
+    let filter = text_input("Filtra file…", &state.git_panel.filter)
+        .on_input(|value| Msg::Git(Edit::Filter(value)))
+        .padding(Padding::from([3.0, 6.0]))
+        .size(11);
+    let buttons = column![
+        container(filter)
+            .padding(Padding::from([0.0, 6.0]))
+            .width(Length::Fill),
+        row![
+            dynamic_button(c, "Stage all", Msg::Git(Edit::StageAll)),
+            dynamic_button(c, "Unstage all", Msg::Git(Edit::UnstageAll)),
+        ]
+        .spacing(4)
+        .padding(Padding::from([0.0, 6.0])),
     ]
-    .spacing(4)
-    .padding(Padding::from([0.0, 6.0]));
+    .spacing(2);
     let mut list = column![].spacing(0);
-    if entries.is_empty() {
+    if visible.is_empty() {
+        let message = if entries.is_empty() {
+            "Nessuna modifica"
+        } else {
+            "Nessun file corrisponde al filtro"
+        };
         list = list.push(
-            container(text("Nessuna modifica").size(11).color(c.text_dim))
-                .padding(Padding::from([4.0, 8.0])),
+            container(text(message).size(11).color(c.text_dim)).padding(Padding::from([4.0, 8.0])),
         );
     }
     let selected = state.git_panel.selected.as_deref();
-    for entry in entries {
+    for entry in &visible {
         let staged = is_staged(entry);
         let (icon, color, label) = describe(entry);
         let path = entry.path.clone();
@@ -733,18 +763,23 @@ fn status_view<'a>(
             ])),
         );
     }
-    let staged_count = entries.iter().filter(|entry| is_staged(entry)).count();
+    let staged_count = visible.iter().filter(|entry| is_staged(entry)).count();
+    let summary = if state.git_panel.filter.trim().is_empty() {
+        format!(
+            "{} file modificati · {staged_count} in stage",
+            visible.len()
+        )
+    } else {
+        format!(
+            "{} di {} file · {staged_count} in stage",
+            visible.len(),
+            entries.len()
+        )
+    };
     column![
         buttons,
         scrollable(list).height(Length::Fill),
-        container(small(
-            format!(
-                "{} file modificati · {staged_count} in stage",
-                entries.len()
-            ),
-            c
-        ))
-        .padding(Padding::from([0.0, 8.0])),
+        container(small(summary, c)).padding(Padding::from([0.0, 8.0])),
     ]
     .spacing(4)
     .into()
@@ -1070,6 +1105,29 @@ mod tests {
             Some("https://gitlab.com/x/y/blob/dev/f")
         );
         assert_eq!(gitview::web_url("/srv/repo.git", "m", "f"), None);
+    }
+
+    #[test]
+    fn status_filter_matches_path_case_insensitively() {
+        let entries = vec![
+            gitview::RepoEntry {
+                path: "src/main.rs".into(),
+                orig_path: None,
+                staged: ' ',
+                unstaged: 'M',
+            },
+            gitview::RepoEntry {
+                path: "docs/readme.md".into(),
+                orig_path: None,
+                staged: '?',
+                unstaged: '?',
+            },
+        ];
+        let visible = visible_entries(&entries, "MAIN");
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].path, "src/main.rs");
+        assert_eq!(visible_entries(&entries, "  ").len(), 2);
+        assert!(visible_entries(&entries, "assente").is_empty());
     }
 
     #[test]

@@ -732,7 +732,7 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
         };
     let header = if state.pq.loaded || state.panels.bottom_tab == pq_panel::TAB {
         header.push(panel_tab(
-            "PQ",
+            "Ricerca",
             state.panels.bottom_tab == pq_panel::TAB,
             Msg::BottomTab(pq_panel::TAB),
             c,

@@ -6,7 +6,7 @@ mod actions;
 mod build_run;
 mod canvas_widgets;
 mod dialogs;
-mod layout;
+pub(crate) mod layout;
 mod lsp;
 mod modals;
 mod panels;

@@ -316,7 +316,11 @@ fn menu_icons_match_upstream() {
         }
         let mut parts = path.split(" › ");
         let menu = norm(parts.next().unwrap());
-        let label = norm(path.rsplit(" › ").next().unwrap()).replace("notepadpq", "oxipad");
+        let mut label = norm(path.rsplit(" › ").next().unwrap()).replace("notepadpq", "oxipad");
+        // Voce upstream rinominata in OxiPad (niente «PQ» nell'interfaccia).
+        if label == "cerca pq" {
+            label = "ricerca avanzata".to_string();
+        }
         let found = have.get(&(menu, label));
         if NOT_YET.iter().any(|prefix| path.starts_with(prefix)) {
             if found.is_some_and(|found| *found == Some(icon)) {
@@ -391,7 +395,18 @@ fn npq_containers() -> Containers {
     let mut out = Containers::new();
     for row in NPQ_MENU.lines().filter(|line| !line.starts_with('#')) {
         let cells: Vec<&str> = row.split('\t').collect();
-        let parts: Vec<String> = cells[0].split(" › ").map(norm).collect();
+        let parts: Vec<String> = cells[0]
+            .split(" › ")
+            .map(norm)
+            .map(|part| {
+                // Voce upstream rinominata in OxiPad (niente «PQ»).
+                if part == "cerca pq" {
+                    "ricerca avanzata".to_string()
+                } else {
+                    part
+                }
+            })
+            .collect();
         let (label, parent) = parts.split_last().unwrap();
         let shortcut = cells.get(3).map_or_else(String::new, |s| norm_shortcut(s));
         out.entry(parent.join(" › "))
@@ -1053,6 +1068,10 @@ fn dragging_a_tab_over_another_reorders_them() {
     state.pointer_pos = (200.0, 100.0);
     let _ = update(&mut state, Msg::TabDragStart(first));
     let _ = update(&mut state, Msg::Pointer(iced::Point::new(260.0, 140.0)));
+    assert!(
+        state.tab_drag.as_ref().is_some_and(|drag| drag.moved),
+        "il trascinamento non ha superato la soglia"
+    );
     let _ = update(&mut state, Msg::TabHover(last));
     assert_eq!(order(&state).last(), Some(&first));
     let _ = update(&mut state, Msg::PointerRelease);

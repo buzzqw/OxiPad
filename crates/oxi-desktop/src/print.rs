@@ -270,6 +270,10 @@ pub enum Edit {
 
 /// Stampanti di CUPS, con quella predefinita per prima.
 fn printers() -> Vec<String> {
+    // Nei test non si interroga CUPS: l'elenco dipende dall'host.
+    if std::env::var_os("OXIPAD_NO_PRINT").is_some() {
+        return Vec::new();
+    }
     let run = |argument: &str| {
         std::process::Command::new("lpstat")
             .arg(argument)

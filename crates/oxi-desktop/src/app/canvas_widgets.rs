@@ -231,6 +231,8 @@ pub(crate) struct PdfClickProgram {
     pub(crate) marker: Option<(f32, f32)>,
     /// Link cliccabili in frazioni dell'immagine (overlay upstream).
     pub(crate) links: Vec<PdfLinkHit>,
+    /// Evidenzia i link; il clic funziona anche quando è spento.
+    pub(crate) highlight_links: bool,
 }
 
 impl canvas::Program<Msg> for PdfClickProgram {
@@ -284,11 +286,12 @@ impl canvas::Program<Msg> for PdfClickProgram {
         // Niente da disegnare: nessun Frame (allocazione+blit di un
         // pixmap a pagina intera per pagina, a ogni frame, era il
         // collo principale della preview continua a CPU 100%).
-        if self.links.is_empty() && self.marker.is_none() {
+        let draw_links = self.highlight_links && !self.links.is_empty();
+        if !draw_links && self.marker.is_none() {
             return Vec::new();
         }
         let mut frame = Frame::new(renderer, bounds.size());
-        if !self.links.is_empty() {
+        if draw_links {
             // Un solo path per tutti i rettangoli: prima un fill+stroke
             // per link (centinaia per pagina-indice) costava ~0.7s/frame.
             let path = canvas::Path::new(|builder| {

@@ -2007,7 +2007,7 @@ strings:
   plugin.search_results.ctx_replace_all: ✏ Sostituisci tutte le occorrenze
   plugin.search_results.ctx_replace_sel: ✏ Sostituisci questa occorrenza
   plugin.search_results.current_file: file corrente
-  plugin.search_results.dock_title: Cerca PQ
+  plugin.search_results.dock_title: Ricerca avanzata
   plugin.search_results.file_label: 📄 {fname}  ({count})
   plugin.search_results.filter_mode_grep: Grep (AND/NOT)
   plugin.search_results.filter_mode_like: LIKE (SQL)
@@ -2024,7 +2024,7 @@ strings:
   plugin.search_results.filter_tooltip: "Filtro rapido sui risultati già trovati (live, mentre digiti).\n\nModalità grep (default):\n  Parole separate da spazio = AND (tutte devono essere presenti)\n  -parola o !parola = NOT (esclude le righe con quella parola)\n  Es: 'error -warning' → righe con 'error' ma senza 'warning'\n  Es: 'foo bar' → righe che contengono sia 'foo' che 'bar'\n\nModalità .* (regexp Python):\n  Usa espressioni regolari Python standard\n  Es: '^def ' trova righe che iniziano con 'def '\n\nModalità %LIKE% (SQL LIKE):\n  % = qualsiasi sequenza, _ = un carattere\n  Es: '%Error%' trova tutto ciò che contiene 'Error'"
   plugin.search_results.history_clear: Pulisci cronologia
   plugin.search_results.history_empty: (vuoto)
-  plugin.search_results.menu: Cerca PQ
+  plugin.search_results.menu: Ricerca avanzata
   plugin.search_results.msg_multiple_files_needed: 'Questa azione richiede risultati da più file.
 
     Usa ''Cerca nei file'' prima.'

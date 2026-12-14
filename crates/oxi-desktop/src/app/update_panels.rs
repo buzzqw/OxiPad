@@ -21,6 +21,8 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::ClipboardClearHistory
             | Msg::ClipboardRemove(..)
             | Msg::CloseDock(..)
+            | Msg::DockMove(..)
+            | Msg::DockDragStart(..)
             | Msg::Compare(..)
             | Msg::CopyText(..)
             | Msg::CsvOpen(..)
@@ -363,6 +365,19 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             state.panels.set_dock_side(index, right);
             state.popup_menu = None;
             state.set_editor_keyboard(true);
+        }
+        Msg::DockMove(index, delta) => {
+            if super::layout::move_dock(state, index, delta) {
+                state.popup_menu = None;
+                state.set_editor_keyboard(true);
+            }
+        }
+        Msg::DockDragStart(index) => {
+            state.dock_drag = Some(DockDrag {
+                dock: index,
+                origin: state.pointer_pos,
+            });
+            state.popup_menu = None;
         }
         Msg::BottomTab(index) => {
             // Terminale unificato (upstream 2.3.1): la shell prende il

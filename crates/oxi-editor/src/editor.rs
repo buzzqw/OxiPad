@@ -676,6 +676,10 @@ pub struct Editor {
     vim_pending: Option<char>,
     vim_register: String,
     vim_register_linewise: bool,
+    /// Prefisso numerico del comando Vim (`3dw`).
+    vim_count: u32,
+    /// Riga di comando Vim (`:`), accumulata tasto per tasto.
+    vim_command: Option<String>,
     /// Invio mantiene il rientro della riga corrente.
     auto_indent: bool,
     /// Coppie `()[]{}""''` automatiche.
@@ -762,6 +766,8 @@ impl Editor {
             vim_pending: None,
             vim_register: String::new(),
             vim_register_linewise: false,
+            vim_count: 0,
+            vim_command: None,
             auto_indent: true,
             auto_close: true,
             use_tabs: false,
@@ -897,11 +903,16 @@ impl Editor {
 
     /// Nome del modo Vim in corso; vuoto se il motore è spento.
     pub fn vim_label(&self) -> &'static str {
-        match (self.vim_enabled, self.vim_mode) {
-            (false, _) => "",
-            (true, VimMode::Normal) => "NORMAL",
-            (true, VimMode::Insert) => "INSERT",
-            (true, VimMode::Visual) => "VISUAL",
+        if !self.vim_enabled {
+            return "";
+        }
+        if self.vim_command.is_some() {
+            return "COMMAND";
+        }
+        match self.vim_mode {
+            VimMode::Normal => "NORMAL",
+            VimMode::Insert => "INSERT",
+            VimMode::Visual => "VISUAL",
         }
     }
 
@@ -2110,9 +2121,10 @@ impl Editor {
     // identico al normale (salvo Esc -> Normal, intercettato nel
     // widget). Normal/Visual intercettano i tasti lettera in
     // `handle`; le frecce/Home/End passano alla logica esistente con
-    // shift = estensione visiva. Copertura v1: motion hjkl/freccie,
+    // shift = estensione visiva. Copertura: motion hjkl/freccie,
     // 0/^/$, w/b/e, gg/G, operatori d/y (dd/yy/dw/de/db/d$/d0),
-    // x, i/a/A/I/o/O, v, p/P, u. Conteggio ripetizioni e `:` fuori scope.
+    // x, i/a/A/I/o/O, v, p/P, u, prefissi numerici e comandi `:`
+    // (riga, `s`/`%s`, `noh`).
 
     pub fn set_vim_mode(&mut self, enabled: bool) {
         self.vim_enabled = enabled;
@@ -2120,6 +2132,8 @@ impl Editor {
             self.vim_mode = VimMode::Normal;
         }
         self.vim_pending = None;
+        self.vim_count = 0;
+        self.vim_command = None;
     }
 
     pub fn vim_enabled(&self) -> bool {
@@ -2237,6 +2251,8 @@ impl Editor {
     fn vim_action(&mut self, input: KeyInput) -> bool {
         let KeyInput { key, shift, ctrl } = input;
         if matches!(key, Key::Escape) {
+            self.vim_command = None;
+            self.vim_count = 0;
             if self.vim_mode == VimMode::Insert {
                 self.vim_mode = VimMode::Normal;
                 return true;
@@ -2253,25 +2269,75 @@ impl Editor {
         if ctrl {
             return false;
         }
+
+        // Riga di comando `:`: ogni tasto modifica il testo del comando.
+        if let Some(mut command) = self.vim_command.take() {
+            match &key {
+                Key::Enter => {
+                    self.vim_exec(&command);
+                    return true;
+                }
+                Key::Backspace => {
+                    command.pop();
+                    self.vim_command = Some(command);
+                    return true;
+                }
+                Key::Text(text) => {
+                    if text.chars().all(|c| !c.is_control()) {
+                        command.push_str(text);
+                    }
+                    self.vim_command = Some(command);
+                    return true;
+                }
+                _ => {
+                    self.vim_command = Some(command);
+                    return true;
+                }
+            }
+        }
+
         let extend = self.vim_extend();
         let head = self.selection.head.0 as usize;
+        // Prefisso numerico; `0` senza conteggio resta il motion inizio riga.
+        if let Key::Text(text) = &key
+            && text.chars().count() == 1
+        {
+            let c = text.chars().next().unwrap();
+            if c.is_ascii_digit() && (self.vim_count > 0 || c != '0') {
+                self.vim_count = self
+                    .vim_count
+                    .saturating_mul(10)
+                    .saturating_add(u32::from(c) - u32::from('0'));
+                return true;
+            }
+            if c == ':' && self.vim_mode == VimMode::Normal {
+                self.vim_command = Some(String::new());
+                self.vim_count = 0;
+                return true;
+            }
+        }
+        let count = (self.vim_count > 0).then_some(self.vim_count as usize);
+        self.vim_count = 0;
         // Operatore in attesa (d/y/g).
         if let Some(pending) = self.vim_pending.take() {
-            return self.vim_operator(pending, &key);
+            return self.vim_operator(pending, &key, count);
         }
         match &key {
             Key::Text(text) if text.chars().count() == 1 => {
                 let c = text.chars().next().unwrap();
-                self.vim_letter_inner(c, head, extend)
+                self.vim_letter_inner(c, head, extend, count)
             }
             Key::Enter => {
-                // CR in Normal: prima colonna non-blank della riga successiva.
+                let n = count.unwrap_or(1) as u64;
                 let (line, _) = self.cursor_position();
-                let next = self.clamp_line(line + 1);
+                let next = self.clamp_line(line + n);
                 self.vim_move(self.vim_first_nonblank(next))
             }
             Key::Backspace => {
-                let at = self.vim_word_backward(self.selection.head.0 as usize);
+                let mut at = self.selection.head.0 as usize;
+                for _ in 0..count.unwrap_or(1) {
+                    at = self.vim_word_backward(at);
+                }
                 self.vim_move(at)
             }
             Key::Up
@@ -2281,11 +2347,17 @@ impl Editor {
             | Key::Home
             | Key::End
             | Key::PageUp
-            | Key::PageDown => self.key(KeyInput {
-                key,
-                shift: shift || extend,
-                ctrl: false,
-            }),
+            | Key::PageDown => {
+                let mut changed = false;
+                for _ in 0..count.unwrap_or(1) {
+                    changed |= self.key(KeyInput {
+                        key: key.clone(),
+                        shift: shift || extend,
+                        ctrl: false,
+                    });
+                }
+                changed
+            }
             Key::Delete => {
                 if extend {
                     self.vim_delete_visual()
@@ -2297,39 +2369,149 @@ impl Editor {
         }
     }
 
-    fn vim_letter_inner(&mut self, c: char, head: usize, visual: bool) -> bool {
+    /// Esegue un comando `:` (riga, `s/…/…/`, `%s/…/…/`, `noh`).
+    fn vim_exec(&mut self, command: &str) -> bool {
+        let command = command.trim();
+        if command.is_empty() || command == "noh" || command == "nohlsearch" {
+            return true;
+        }
+        let last_line = if self.text.is_empty() {
+            0
+        } else {
+            self.line_of(self.text.len() - 1) as u64
+        };
+        if command == "$" {
+            return self.vim_move(self.vim_first_nonblank(last_line as usize));
+        }
+        if let Ok(number) = command.parse::<u64>() {
+            let line = number.saturating_sub(1).min(last_line);
+            return self.vim_move(self.vim_first_nonblank(line as usize));
+        }
+        let (whole, rest) = match command.strip_prefix('%') {
+            Some(rest) => (true, rest),
+            None => (false, command),
+        };
+        let Some(rest) = rest.strip_prefix('s') else {
+            return true;
+        };
+        let Some(delimiter) = rest.chars().next() else {
+            return true;
+        };
+        let body = &rest[delimiter.len_utf8()..];
+        let mut parts = body.splitn(3, delimiter);
+        let (Some(old), Some(new)) = (parts.next(), parts.next()) else {
+            return true;
+        };
+        let global = parts.next().is_some_and(|flags| flags.contains('g'));
+        self.vim_substitute(whole, old, new, global)
+    }
+
+    fn vim_substitute(&mut self, whole: bool, old: &str, new: &str, global: bool) -> bool {
+        if old.is_empty() {
+            return true;
+        }
+        let (start, end) = if whole {
+            (0, self.text.len())
+        } else {
+            let (line, _) = self.cursor_position();
+            (
+                self.vim_line_start(line as usize),
+                self.line_end(line as usize),
+            )
+        };
+        if start >= end {
+            return true;
+        }
+        let slice = &self.text[start..end];
+        let replaced = if global {
+            slice.replace(old, new)
+        } else {
+            slice.replacen(old, new, 1)
+        };
+        if replaced == slice {
+            return true;
+        }
+        let updated = format!("{}{}{}", &self.text[..start], replaced, &self.text[end..]);
+        let changed = self.replace(0, self.text.len(), &updated);
+        self.set_selection(Selection::caret(ByteOffset(start as u64)));
+        changed
+    }
+
+    fn vim_letter_inner(
+        &mut self,
+        c: char,
+        head: usize,
+        visual: bool,
+        count: Option<usize>,
+    ) -> bool {
         let _ = visual;
+        let n = count.unwrap_or(1);
         match c {
             'h' => {
-                let to = self.text[..head.min(self.text.len())]
-                    .char_indices()
-                    .last()
-                    .map(|(index, _)| index)
-                    .unwrap_or(head);
+                let mut to = head;
+                for _ in 0..n {
+                    to = self.text[..to.min(self.text.len())]
+                        .char_indices()
+                        .last()
+                        .map(|(index, _)| index)
+                        .unwrap_or(to);
+                }
                 self.vim_move(to)
             }
             'l' => {
-                let line_end = self.line_end(self.line_of(self.clamp_offset(head)));
-                let to = if head < line_end {
-                    head + self.text[head..].chars().next().map_or(1, char::len_utf8)
-                } else {
-                    head
-                };
-                self.vim_move(to.min(line_end))
+                let mut to = head;
+                for _ in 0..n {
+                    let line_end = self.line_end(self.line_of(self.clamp_offset(to)));
+                    if to < line_end {
+                        to += self.text[to..].chars().next().map_or(1, char::len_utf8);
+                    }
+                    to = to.min(line_end);
+                }
+                self.vim_move(to)
             }
-            'j' => self.key(KeyInput {
-                key: Key::Down,
-                shift: visual,
-                ctrl: false,
-            }),
-            'k' => self.key(KeyInput {
-                key: Key::Up,
-                shift: visual,
-                ctrl: false,
-            }),
-            'w' => self.vim_move(self.vim_word_forward(head)),
-            'b' => self.vim_move(self.vim_word_backward(head)),
-            'e' => self.vim_move(self.vim_word_end(head)),
+            'j' => {
+                let mut changed = false;
+                for _ in 0..n {
+                    changed |= self.key(KeyInput {
+                        key: Key::Down,
+                        shift: visual,
+                        ctrl: false,
+                    });
+                }
+                changed
+            }
+            'k' => {
+                let mut changed = false;
+                for _ in 0..n {
+                    changed |= self.key(KeyInput {
+                        key: Key::Up,
+                        shift: visual,
+                        ctrl: false,
+                    });
+                }
+                changed
+            }
+            'w' => {
+                let mut at = self.selection.head.0 as usize;
+                for _ in 0..n {
+                    at = self.vim_word_forward(at);
+                }
+                self.vim_move(at)
+            }
+            'b' => {
+                let mut at = self.selection.head.0 as usize;
+                for _ in 0..n {
+                    at = self.vim_word_backward(at);
+                }
+                self.vim_move(at)
+            }
+            'e' => {
+                let mut at = self.selection.head.0 as usize;
+                for _ in 0..n {
+                    at = self.vim_word_end(at);
+                }
+                self.vim_move(at)
+            }
             '0' => {
                 let (line, _) = self.cursor_position();
                 self.vim_move(self.vim_line_start(line as usize))
@@ -2343,16 +2525,24 @@ impl Editor {
                 self.vim_move(self.line_end(line as usize))
             }
             'G' => {
-                // Ultima riga di contenuto (non l'eventuale riga vuota
-                // dopo il newline finale).
-                let last = if self.text.is_empty() {
-                    0
-                } else {
-                    self.line_of(self.text.len() - 1)
+                // Con conteggio `NG` va alla riga N; senza, all'ultima.
+                let (line, _) = self.cursor_position();
+                let target = match count {
+                    Some(number) => self.clamp_line(number.saturating_sub(1) as u64),
+                    None => {
+                        if self.text.is_empty() {
+                            0
+                        } else {
+                            self.line_of(self.text.len() - 1)
+                        }
+                    }
                 };
-                self.vim_move(self.vim_first_nonblank(last))
+                let _ = line;
+                self.vim_move(self.vim_first_nonblank(target))
             }
             'g' => {
+                // Il conteggio arriva al secondo `g`: `5gg` = riga 5.
+                self.vim_count = count.unwrap_or(0) as u32;
                 self.vim_pending = Some('g');
                 true
             }
@@ -2399,16 +2589,31 @@ impl Editor {
                 if visual {
                     self.vim_delete_visual()
                 } else {
-                    self.key(KeyInput::new(Key::Delete))
+                    let start = self.selection.head.0 as usize;
+                    let mut end = start;
+                    for _ in 0..n {
+                        if end >= self.text.len() {
+                            break;
+                        }
+                        end += self.text[end..].chars().next().map_or(1, char::len_utf8);
+                    }
+                    if end > start {
+                        let register = self.text[start..end].to_string();
+                        self.vim_delete_range(start, end, register, false)
+                    } else {
+                        true
+                    }
                 }
             }
             'd' if visual => self.vim_delete_visual(),
             'y' if visual => self.vim_yank_visual(),
             'd' => {
+                self.vim_count = count.unwrap_or(0) as u32;
                 self.vim_pending = Some('d');
                 true
             }
             'y' => {
+                self.vim_count = count.unwrap_or(0) as u32;
                 self.vim_pending = Some('y');
                 true
             }
@@ -2423,47 +2628,83 @@ impl Editor {
                 }
                 true
             }
-            'u' if !visual => self.undo(),
-            'p' if !visual => self.vim_paste(true),
-            'P' if !visual => self.vim_paste(false),
+            'u' if !visual => {
+                let mut changed = false;
+                for _ in 0..n {
+                    changed |= self.undo();
+                }
+                changed
+            }
+            'p' if !visual => {
+                let mut changed = false;
+                for _ in 0..n {
+                    changed |= self.vim_paste(true);
+                }
+                changed
+            }
+            'P' if !visual => {
+                let mut changed = false;
+                for _ in 0..n {
+                    changed |= self.vim_paste(false);
+                }
+                changed
+            }
             _ => true,
         }
     }
 
-    fn vim_operator(&mut self, pending: char, key: &Key) -> bool {
+    fn vim_operator(&mut self, pending: char, key: &Key, count: Option<usize>) -> bool {
         let head = self.selection.head.0 as usize;
+        let n = count.unwrap_or(1);
         if pending == 'g' {
             if matches!(key, Key::Text(text) if text == "g") {
-                return self.vim_move(self.vim_first_nonblank(0));
+                let target = if self.text.is_empty() {
+                    0
+                } else {
+                    let last = self.line_of(self.text.len() - 1) as u64;
+                    (n as u64).saturating_sub(1).min(last)
+                };
+                return self.vim_move(self.vim_first_nonblank(target as usize));
             }
             return true;
         }
         let delete = pending == 'd';
         let target: Option<(usize, usize, bool)> = match key {
             Key::Text(text) if text.as_str() == "d" || text.as_str() == "y" => {
-                // dd / yy: intera riga (con newline se presente).
+                // dd / yy: `n` righe (con newline se presente).
                 let line = self.line_of(self.clamp_offset(head));
-                let start = self.vim_line_start(line);
+                let last = self.clamp_line(line as u64 + n as u64 - 1);
+                let mut start = self.vim_line_start(line);
+                let mut end = self.line_end(last);
                 let bytes = self.text.as_bytes();
-                let mut end = self.line_end(line);
                 if end < bytes.len() && bytes[end] == b'\n' {
                     end += 1;
                 } else if start > 0 && end == bytes.len() {
                     // Ultima riga senza newline: includi il \n precedente.
-                    return self.vim_operator_line_fallback(delete, line);
+                    start -= 1;
                 }
                 Some((start, end, true))
             }
             Key::Text(text) if text.as_str() == "w" => {
-                Some((head, self.vim_word_forward(head), false))
+                let mut end = head;
+                for _ in 0..n {
+                    end = self.vim_word_forward(end);
+                }
+                Some((head, end, false))
             }
-            Key::Text(text) if text.as_str() == "e" => Some((
-                head,
-                (self.vim_word_end(head) + 1).min(self.text.len()),
-                false,
-            )),
+            Key::Text(text) if text.as_str() == "e" => {
+                let mut end = head;
+                for _ in 0..n {
+                    end = self.vim_word_end(end);
+                }
+                Some((head, (end + 1).min(self.text.len()), false))
+            }
             Key::Text(text) if text.as_str() == "b" => {
-                Some((self.vim_word_backward(head), head, false))
+                let mut start = head;
+                for _ in 0..n {
+                    start = self.vim_word_backward(start);
+                }
+                Some((start, head, false))
             }
             Key::Text(text) if text.as_str() == "$" => {
                 let (line, _) = self.cursor_position();
@@ -2493,21 +2734,6 @@ impl Editor {
             if !linewise && start < head {
                 self.move_head(start, false);
             }
-            true
-        }
-    }
-
-    fn vim_operator_line_fallback(&mut self, delete: bool, line: usize) -> bool {
-        // Ultima riga senza newline finale: rimuovi linea + newline prima.
-        let start = self.vim_line_start(line);
-        let start = if start > 0 { start - 1 } else { start };
-        let end = self.text.len();
-        let register = self.text[start..end].to_string();
-        if delete {
-            self.vim_delete_range(start, end, register, true)
-        } else {
-            self.vim_register = register;
-            self.vim_register_linewise = true;
             true
         }
     }

@@ -371,11 +371,18 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
             // ogni movimento: l'offset assoluto segnalato dallo
             // scrollable è stale e ricalcolerebbe l'ancora a vuoto
             // (salti a fine documento). Lo scroll di riproiezione
-            // in Msg::Pointer tiene la pagina àncora.
+            // in Msg::Pointer tiene la pagina àncora. Lo stesso vale
+            // subito dopo il rilascio e mentre un dialogo copre la vista.
             if matches!(
                 state.resizing,
-                Some(ResizeKind::PreviewLeft) | Some(ResizeKind::Right)
-            ) {
+                Some(ResizeKind::PreviewLeft)
+                    | Some(ResizeKind::Right)
+                    | Some(ResizeKind::PreviewBottom)
+            ) || state.dialog_open()
+                || state
+                    .pdf_scroll_guard
+                    .is_some_and(|until| Instant::now() < until)
+            {
                 return Task::none();
             }
             let (current, zoom) = state.pdf_views.get(&tab).copied().unwrap_or((0, 1.5));
@@ -429,7 +436,11 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                     .get(&tab)
                     .map_or(oxi_pdf::DEFAULT_SCALE, |(_, zoom)| *zoom);
                 state.pdf_views.insert(tab, (dest, zoom));
-                return request_pdf_preview(state);
+                let request = request_pdf_preview(state);
+                return match pdf_page_scroll_task(state, tab, dest) {
+                    Some(scroll) => Task::batch([request, scroll]),
+                    None => request,
+                };
             }
         }
         Msg::PdfZoom(delta) => {

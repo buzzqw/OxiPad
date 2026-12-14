@@ -143,7 +143,6 @@ pub(crate) fn request_pdf_preview(state: &mut State) -> Task<Msg> {
     let display_w = (preview_panel_width(state) - 28.0).max(120.0);
     let continuous = state.settings.preview_continuous();
     let crop_enabled = state.settings.preview_crop_enabled();
-    let show_links_flag = state.settings.preview_links_highlight();
     let crop = if crop_enabled {
         state.settings.preview_crop_margins()
     } else {
@@ -233,16 +232,12 @@ pub(crate) fn request_pdf_preview(state: &mut State) -> Task<Msg> {
             let mut rendered = Vec::with_capacity(window.len());
             let mut links_pending = false;
             for (index, page, eff) in window {
-                // I link arrivano dopo, se lopdf sta ancora caricando: le
-                // pagine non aspettano (prima 83 ms in più per PDF nuovo).
-                let links = if show_links_flag {
-                    doc.page_links_if_ready(index).unwrap_or_else(|| {
-                        links_pending = true;
-                        Vec::new()
-                    })
-                } else {
+                // I link servono anche solo per il clic: l'impostazione
+                // «Link» controlla l'evidenziazione, non l'estrazione.
+                let links = doc.page_links_if_ready(index).unwrap_or_else(|| {
+                    links_pending = true;
                     Vec::new()
-                };
+                });
                 let handle = image::Handle::from_rgba(page.width, page.height, page.pixels);
                 rendered.push((index, handle, eff, links));
             }
@@ -686,9 +681,6 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                 })
             };
             let link_hits = |index: usize| -> Vec<PdfLinkHit> {
-                if !state.settings.preview_links_highlight() {
-                    return Vec::new();
-                }
                 let slot = index;
                 let Some(page_links) = preview.links.get(slot) else {
                     return Vec::new();
@@ -757,6 +749,7 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                                 page: index,
                                 marker: marker_for(index),
                                 links: link_hits(index),
+                                highlight_links: state.settings.preview_links_highlight(),
                             })
                             .width(Length::Fixed(page_w))
                             .height(Length::Fixed(page_h));
@@ -827,6 +820,7 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                             page,
                             marker: marker_for(page),
                             links: link_hits(page),
+                            highlight_links: state.settings.preview_links_highlight(),
                         })
                         .width(Length::Fill)
                         .height(Length::Fill);

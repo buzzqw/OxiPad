@@ -244,6 +244,7 @@ pub const KEYS: &[KeySpec] = &[
     b("view/tiling_file_browser_only", false),
     KeySpec { key: "view/left_panels", kind: Kind::StringList, default: Default::EmptyList },
     s("view/left_side", "left"),
+    s("view/dock_order", ""),
     s("view/preview_position", "right"),
     i("view/preview_height", 280),
     // toolbar
@@ -291,7 +292,7 @@ pub const KEYS: &[KeySpec] = &[
     // segreti: quelli stanno nel segreto `rest/secrets`).
     s("rest/data", ""),
     s("rest/secrets", ""),
-    // Cerca PQ: cronologia e opzioni (JSON).
+    // Ricerca avanzata: cronologia e opzioni (JSON).
     s("pq/state", ""),
     s("ai/model", ""),
     // plugin

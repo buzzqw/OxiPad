@@ -333,6 +333,17 @@ struct TabDrag {
 /// Distanza (px) oltre la quale un clic su una scheda è un trascinamento.
 const TAB_DRAG_THRESHOLD: f32 = 6.0;
 
+/// Trascinamento del titolo di un pannello laterale: a sinistra/destra
+/// cambia lato, in alto/basso riordina.
+#[derive(Debug, Clone)]
+struct DockDrag {
+    dock: usize,
+    origin: (f32, f32),
+}
+
+/// Passo verticale (px) per spostare un pannello durante il trascinamento.
+const DOCK_DRAG_STEP: f32 = 36.0;
+
 /// Trascinamento di una voce dell'outline in corso (fase 1b:
 /// stesso file, documento attivo). `target` è l'indice di riga
 /// attualmente sotto il puntatore; None/sorgente = semplice click.
@@ -895,6 +906,10 @@ enum Msg {
     CloseDock(usize),
     /// `(dock, a destra)`.
     DockSide(usize, bool),
+    /// Sposta il pannello su/giù tra quelli dello stesso lato.
+    DockMove(usize, isize),
+    /// Inizio del trascinamento del titolo di un pannello.
+    DockDragStart(usize),
     StartResizeDocks,
     StartResizeFind,
     ToggleBottomPanel,
@@ -1741,6 +1756,8 @@ struct State {
     outline_cache: HashMap<TabId, OutlineCache>,
     outline_drag: Option<OutlineDrag>,
     tab_drag: Option<TabDrag>,
+    /// Titolo di un pannello laterale trascinato col mouse.
+    dock_drag: Option<DockDrag>,
     /// Scheda presa col mouse e non ancora rilasciata.
     tab_reorder: Option<TabId>,
     table_dialog: Option<TableDialogState>,
@@ -1764,6 +1781,10 @@ struct State {
     pdf_page_text: String,
     /// Generazione del debounce render-finestra (scroll continuo).
     pdf_window_generation: u64,
+    /// Ignora gli eventi di scroll dell'anteprima durante un dialogo o
+    /// subito dopo un resize: la geometria è provvisoria e azzererebbero
+    /// l'ancora a pagina 1.
+    pdf_scroll_guard: Option<Instant>,
     /// Tab con un rendering PDF in volo (anti-spawn multipli).
     pdf_pending: HashSet<TabId>,
     pdf_views: HashMap<TabId, (usize, f32)>,
@@ -1794,7 +1815,12 @@ struct State {
     build_log_follow: bool,
     /// Cache dei menu per ciclo di update (vedi `menus()`).
     menus_generation: u64,
-    menus_cache: RefCell<Option<(u64, Arc<Vec<menu::Menu>>)>>,
+    /// Contesto dei menu, calcolato una volta per ciclo di update: le
+    /// letture dei profili di progetto non devono avvenire a ogni frame.
+    context_cache: RefCell<Option<(u64, menu::Context)>>,
+    /// Menu della barra per contesto e lingua: un click su un menu non
+    /// ricostruisce le ~600 voci se il contesto non è cambiato.
+    menus_cache: RefCell<Option<CommandsCache>>,
     /// Comandi per contesto e lingua: si ricostruiscono solo quando cambia
     /// qualcosa che i menu mostrano (A-05).
     commands_cache: RefCell<Option<CommandsCache>>,
@@ -3265,6 +3291,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::StartResizeSplit => state.resizing = Some(ResizeKind::Split),
         Msg::PointerRelease => {
             state.tab_reorder = None;
+            state.dock_drag = None;
             rest_panel::pointer_release(state);
             pq_panel::pointer_release(state);
             if let Some(dialog) = &mut state.toolbar_dialog {
@@ -3274,6 +3301,16 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.resizing,
                 Some(ResizeKind::PreviewLeft) | Some(ResizeKind::Right)
             );
+            // La geometria definitiva arriva dopo il rilascio: ignora gli
+            // eventi di scroll immediatamente successivi.
+            if matches!(
+                state.resizing,
+                Some(ResizeKind::PreviewLeft)
+                    | Some(ResizeKind::Right)
+                    | Some(ResizeKind::PreviewBottom)
+            ) {
+                state.pdf_scroll_guard = Some(Instant::now() + Duration::from_millis(300));
+            }
             if matches!(state.resizing, Some(ResizeKind::PreviewBottom)) {
                 let _ = state.settings.save();
             }
@@ -3311,6 +3348,28 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
             let resizing = state.resizing;
+            if resizing.is_none()
+                && let Some(mut drag) = state.dock_drag.clone()
+            {
+                let mirrored = state.settings.left_panel_on_right();
+                let side_right = app::layout::dock_side(state, drag.dock);
+                if position.x < state.window_size.0 * 0.35 && side_right {
+                    state.panels.set_dock_side(drag.dock, mirrored);
+                    drag.origin.0 = position.x;
+                } else if position.x > state.window_size.0 * 0.65 && !side_right {
+                    state.panels.set_dock_side(drag.dock, !mirrored);
+                    drag.origin.0 = position.x;
+                }
+                let dy = position.y - drag.origin.1;
+                let steps = (dy.abs() / DOCK_DRAG_STEP).floor() as isize;
+                if steps > 0 {
+                    let delta = if dy > 0.0 { steps } else { -steps };
+                    if app::layout::move_dock(state, drag.dock, delta) {
+                        drag.origin.1 = position.y;
+                    }
+                }
+                state.dock_drag = Some(drag);
+            }
             match state.resizing {
                 Some(ResizeKind::Left) => {
                     let max = (state.window_size.0 * 0.6).max(160.0);
@@ -6591,20 +6650,10 @@ fn latex_log_diagnostics(
 }
 
 fn refresh_find(state: &mut State) {
-    state.find_matches.clear();
-    state.find_index = 0;
-    state.find_error = None;
-    let Some(tab) = state.active() else { return };
-    let Some(editor) = state.documents.get(&tab) else {
+    if !recompute_find_matches(state) {
         return;
-    };
-    match find_matches_for_state(state, editor) {
-        Ok(matches) => state.find_matches = matches,
-        Err(error) => {
-            state.find_error = Some(error);
-            return;
-        }
     }
+    let Some(tab) = state.active() else { return };
     if let Some((start, end)) = state.find_matches.first().copied()
         && let Some(editor) = state.documents.get_mut(&tab)
     {
@@ -6612,6 +6661,28 @@ fn refresh_find(state: &mut State) {
             anchor: oxi_editor::ByteOffset(start),
             head: oxi_editor::ByteOffset(end),
         });
+    }
+}
+
+/// Ricalcola le occorrenze senza spostare la selezione. `false` in caso di
+/// errore (già registrato in `find_error`).
+fn recompute_find_matches(state: &mut State) -> bool {
+    state.find_matches.clear();
+    state.find_index = 0;
+    state.find_error = None;
+    let matches = state
+        .active_editor()
+        .map(|editor| find_matches_for_state(state, editor));
+    match matches {
+        Some(Ok(matches)) => {
+            state.find_matches = matches;
+            true
+        }
+        Some(Err(error)) => {
+            state.find_error = Some(error);
+            false
+        }
+        None => true,
     }
 }
 
@@ -6641,7 +6712,9 @@ fn find_step(state: &mut State, forward: bool) {
         state.find_index.saturating_sub(1)
     };
     let index = state.find_index;
-    let (start, end) = state.find_matches[index];
+    let Some(&(start, end)) = state.find_matches.get(index) else {
+        return;
+    };
     if let Some(tab) = state.active()
         && let Some(editor) = state.documents.get_mut(&tab)
     {
@@ -7338,15 +7411,28 @@ fn replacement_for_match(state: &State, matched: &str) -> Result<String, String>
 }
 
 fn replace_current(state: &mut State) {
+    if !find_matches_are_current(state) {
+        recompute_find_matches(state);
+    }
     if state.find_matches.is_empty() {
         state.status = "Nessuna occorrenza da sostituire".to_string();
         return;
     }
-    let (start, end) = state.find_matches[state.find_index];
-    let Some(editor) = state.active_editor() else {
-        return;
+    let index = state.find_index.min(state.find_matches.len() - 1);
+    state.find_index = index;
+    let (start, end) = state.find_matches[index];
+    let matched = {
+        let Some(editor) = state.active_editor() else {
+            return;
+        };
+        let Some(slice) = editor.text().get(start as usize..end as usize) else {
+            // Offset non più validi (documento cambiato sotto): riallinea.
+            recompute_find_matches(state);
+            state.status = "Occorrenze aggiornate: sostituisci di nuovo".to_string();
+            return;
+        };
+        slice.to_string()
     };
-    let matched = editor.text()[start as usize..end as usize].to_string();
     let replacement = match replacement_for_match(state, &matched) {
         Ok(replacement) => replacement,
         Err(error) => {

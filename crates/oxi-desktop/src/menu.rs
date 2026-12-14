@@ -278,7 +278,7 @@ pub enum Action {
     FtpBrowser,
     /// «Plugin › REST Client» (Ctrl+Alt+R): scheda REST del pannello in basso.
     RestClient,
-    /// «Plugin › Cerca PQ» (Ctrl+Alt+F): scheda PQ del pannello in basso.
+    /// «Plugin › Ricerca avanzata» (Ctrl+Alt+F): scheda del pannello in basso.
     CercaPq,
     /// «Plugin › Confronta e unisci…» (F9).
     CompareMerge,
@@ -292,6 +292,8 @@ pub enum Action {
     LtCheck,
     /// Foglio di calcolo: apri un file.
     SpreadsheetOpen,
+    /// Foglio di calcolo: crea una griglia vuota.
+    SpreadsheetNew,
     /// Database: nuova connessione, connessioni salvate, driver.
     DbNewConnection,
     DbSavedConnections,
@@ -3423,7 +3425,7 @@ const UPSTREAM_PLUGIN_ORDER: &[&str] = &[
     "Visualizzatore PDF",
     "REST Client",
     "Editor Rich Text",
-    "Cerca PQ",
+    "Ricerca avanzata",
     "Foglio di calcolo",
     "Ricerca Web",
 ];
@@ -3469,7 +3471,10 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
                 items.push(action_item("Controlla documento corrente", Action::LtCheck));
                 items.push(action_item("Impostazioni...", Action::LtSettings));
             }
-            "Foglio di calcolo" => items.push(action_item("Apri foglio…", Action::SpreadsheetOpen)),
+            "Foglio di calcolo" => {
+                items.push(action_item("Apri foglio…", Action::SpreadsheetOpen));
+                items.push(action_item("Nuovo foglio…", Action::SpreadsheetNew));
+            }
             // Upstream: le tre voci del plugin Database.
             "Database" => {
                 entries.push((
@@ -3515,7 +3520,7 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
                 continue;
             }
             // Upstream: una voce sola che mostra/nasconde il dock.
-            "Cerca PQ" => {
+            "Ricerca avanzata" => {
                 entries.push((
                     plugin.name.clone(),
                     Entry::Item {

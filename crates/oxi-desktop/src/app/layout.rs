@@ -424,6 +424,42 @@ pub(crate) fn docks_on(state: &State, right: bool) -> bool {
         .any(|dock| state.panels.dock_open(dock) && dock_side(state, dock) == right)
 }
 
+/// Sposta un pannello su/giù tra quelli dello stesso lato. `delta` può
+/// essere più di un passo: durante il trascinamento si chiama a ripetizione.
+pub(crate) fn move_dock(state: &mut State, dock: usize, delta: isize) -> bool {
+    if delta == 0 {
+        return false;
+    }
+    let side = dock_side(state, dock);
+    let mut order = state.settings.dock_order();
+    let Some(position) = order.iter().position(|entry| *entry == dock) else {
+        return false;
+    };
+    let step = delta.signum();
+    let mut moved = false;
+    let mut position = position;
+    for _ in 0..delta.unsigned_abs() {
+        let neighbour = if step < 0 {
+            (0..position)
+                .rev()
+                .find(|at| dock_side(state, order[*at]) == side)
+        } else {
+            (position + 1..order.len()).find(|at| dock_side(state, order[*at]) == side)
+        };
+        let Some(neighbour) = neighbour else {
+            break;
+        };
+        order.swap(position, neighbour);
+        position = neighbour;
+        moved = true;
+    }
+    if moved {
+        let _ = state.settings.set_dock_order(&order);
+        let _ = state.settings.save();
+    }
+    moved
+}
+
 /// Apre un dock e ne aggiorna il contenuto.
 pub(crate) fn open_dock(state: &mut State, dock: usize) -> Task<Msg> {
     let dock = dock.min(menu::LEFT_TABS.len() - 1);
@@ -490,7 +526,7 @@ pub(crate) fn open_dock(state: &mut State, dock: usize) -> Task<Msg> {
 pub(crate) fn dock_column(state: &State, right: bool, width: Length) -> Element<'_, Msg> {
     let c = chrome(state);
     let mut column = column![].spacing(2);
-    for dock in 0..menu::LEFT_TABS.len() {
+    for dock in state.settings.dock_order() {
         if !state.panels.dock_open(dock) || dock_side(state, dock) != right {
             continue;
         }
@@ -498,13 +534,30 @@ pub(crate) fn dock_column(state: &State, right: bool, width: Length) -> Element<
             container(text("×").size(13).color(c.text_dim)).padding(Padding::from([2.0, 8.0])),
         )
         .on_press(Msg::CloseDock(dock));
-        // Tasto destro sul titolo: sposta o chiudi (in Qt si trascina).
         let mirrored = state.settings.left_panel_on_right();
+        // Frecce sempre visibili: spostamento immediato senza tasto destro.
+        let move_button = |glyph: &'static str, message: Msg| -> Element<'static, Msg> {
+            mouse_area(
+                container(text(glyph).size(10).color(c.text_dim))
+                    .padding(Padding::from([2.0, 4.0])),
+            )
+            .on_press(message)
+            .into()
+        };
+        // Tasto destro sul titolo: sposta o chiudi; trascinamento col mouse.
+        let dragging = state
+            .dock_drag
+            .as_ref()
+            .is_some_and(|drag| drag.dock == dock);
         let title = mouse_area(
             container(
                 row![
                     text(menu::LEFT_TABS[dock]).size(12).color(c.text),
                     Space::new().width(Length::Fill),
+                    move_button("▲", Msg::DockMove(dock, -1)),
+                    move_button("▼", Msg::DockMove(dock, 1)),
+                    move_button("◀", Msg::DockSide(dock, mirrored)),
+                    move_button("▶", Msg::DockSide(dock, !mirrored)),
                     close,
                 ]
                 .align_y(iced::alignment::Vertical::Center),
@@ -512,10 +565,15 @@ pub(crate) fn dock_column(state: &State, right: bool, width: Length) -> Element<
             .padding(Padding::from([2.0, 8.0]))
             .width(Length::Fill)
             .style(move |_| container::Style {
-                background: Some(Background::Color(c.bar)),
+                background: Some(Background::Color(if dragging {
+                    c.tab_active
+                } else {
+                    c.bar
+                })),
                 ..Default::default()
             }),
         )
+        .on_press(Msg::DockDragStart(dock))
         .on_right_press(Msg::PopupOpen(vec![
             PopupItem::Item(
                 if right {
@@ -526,6 +584,10 @@ pub(crate) fn dock_column(state: &State, right: bool, width: Length) -> Element<
                 .to_string(),
                 Msg::DockSide(dock, !right != mirrored),
             ),
+            PopupItem::Sep,
+            PopupItem::Item("Sposta su".to_string(), Msg::DockMove(dock, -1)),
+            PopupItem::Item("Sposta giù".to_string(), Msg::DockMove(dock, 1)),
+            PopupItem::Sep,
             PopupItem::Item("Chiudi".to_string(), Msg::CloseDock(dock)),
         ]));
         let body: Element<'_, Msg> = match dock {

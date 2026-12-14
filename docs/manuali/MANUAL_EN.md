@@ -30,7 +30,7 @@
 21. [AI Assistant](#21-ai-assistant)
 22. [Spreadsheet](#22-spreadsheet)
 23. [Rich Text Editor](#23-rich-text-editor)
-24. [Search PQ](#24-search-pq)
+24. [Advanced search](#24-advanced-search)
 25. [Terminal](#25-terminal)
 26. [Vim Mode](#26-vim-mode)
 
@@ -790,7 +790,7 @@ All plugins show Lucide icons in the Plugins menu (same style as the main toolba
 | **Hex Viewer** | `Ctrl+Alt+H` | View the current file in hexadecimal format |
 | **PDF Viewer** | — | View PDF files in a dedicated tab |
 | **REST Client** | `Ctrl+Alt+R` | HTTP request editor with wizard, collections and variable environments |
-| **Search PQ** | `Ctrl+Alt+F` | Advanced search and replace in the document: TEXT/REGEXP/LIKE modes, result queue, inline filter, replacement (see [section 24](#24-search-pq)) |
+| **Advanced search** | `Ctrl+Alt+F` | Advanced search and replace in the document: TEXT/REGEXP/LIKE modes, result queue, inline filter, replacement (see [section 24](#24-advanced-search)) |
 | **AI Assistant** | `Ctrl+Alt+A` | Integrated AI assistant in a dock panel |
 | **Terminal** | `Ctrl+Alt+T` | xterm.js terminal with native PTY as an independent dock panel (see [section 25](#25-terminal)) |
 | **Web Search** | — | Web and Wikipedia search on selected text from the context menu |
@@ -1773,9 +1773,9 @@ Install pandoc with: `sudo pacman -S pandoc` / `sudo apt install pandoc` / `sudo
 
 ---
 
-## 24. Search PQ
+## 24. Advanced search
 
-The **Search PQ** plugin (`Ctrl+Alt+F`, or **Plugins → Search PQ**) opens a dedicated dock panel for advanced search and replace in the current document. The panel does not open automatically during a normal search: it must be activated explicitly.
+The **Advanced search** plugin (`Ctrl+Alt+F`, or **Plugins → Advanced search**) opens a dedicated dock panel for advanced search and replace in the current document. The panel does not open automatically during a normal search: it must be activated explicitly.
 
 ### Search Modes
 

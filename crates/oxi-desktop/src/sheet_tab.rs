@@ -250,6 +250,19 @@ impl SheetTab {
         Ok(sheet)
     }
 
+    /// Griglia vuota per «Nuovo foglio…»: intestazioni A…H e 20 righe
+    /// modificabili, così non serve un file di partenza.
+    pub fn blank() -> Self {
+        let mut sheet = Self::empty(PathBuf::new());
+        let columns = 8usize;
+        let header: Vec<String> = (0..columns).map(formula::column_name).collect();
+        let mut all = vec![header];
+        all.extend((0..20).map(|_| vec![String::new(); columns]));
+        sheet.set_table(all);
+        sheet.status = "Nuovo foglio: scrivi nelle celle, poi «Salva come…»".into();
+        sheet
+    }
+
     fn load_text(&mut self, text: String) -> Result<(), String> {
         let text = text
             .strip_prefix('\u{feff}')
@@ -1188,7 +1201,7 @@ pub fn update(state: &mut State, tab: TabId, edit: Edit) -> Task<Msg> {
             }
         }
         Edit::Save => {
-            if sheet.read_only {
+            if sheet.read_only || sheet.path.as_os_str().is_empty() {
                 return update(state, tab, Edit::SaveAs);
             }
             let path = sheet.path.clone();
@@ -2136,6 +2149,25 @@ mod tests {
         assert_eq!(sheet.header, vec!["nome", "voto"]);
         assert_eq!(sheet.rows[0], vec!["Rossi; M", "28"]);
         assert_eq!(split_line("a|\"b|c\"|d", '|'), vec!["a", "b|c", "d"]);
+    }
+
+    #[test]
+    fn blank_sheet_is_an_editable_grid_and_saves_as_csv() {
+        let mut sheet = SheetTab::blank();
+        let expected: Vec<String> = (0..8).map(formula::column_name).collect();
+        assert_eq!(sheet.header, expected);
+        assert_eq!(sheet.rows.len(), 20);
+        assert!(sheet.rows.iter().all(|row| row.len() == 8));
+        assert!(sheet.rows.iter().flatten().all(String::is_empty));
+        sheet.rows[0][0] = "ciao".into();
+        let dir = std::env::temp_dir().join(format!("oxipad-blank-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("nuovo.csv");
+        write(&sheet, &path).unwrap();
+        let table = oxi_spreadsheet::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(table.rows[0][0], "A");
+        assert_eq!(table.rows[1][0], "ciao");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -182,6 +182,7 @@ impl State {
             outline_cache: HashMap::new(),
             outline_drag: None,
             tab_drag: None,
+            dock_drag: None,
             tab_reorder: None,
             table_dialog: None,
             math_preview: None,
@@ -200,6 +201,7 @@ impl State {
             pdf_previews: HashMap::new(),
             pdf_pending: HashSet::new(),
             pdf_window_generation: 0,
+            pdf_scroll_guard: None,
             pdf_page_text: "1".to_string(),
             pdf_views: HashMap::new(),
             search_query: String::new(),
@@ -222,6 +224,7 @@ impl State {
             build_output_lines: 0,
             build_log_follow: true,
             menus_generation: 0,
+            context_cache: RefCell::new(None),
             menus_cache: RefCell::new(None),
             commands_cache: RefCell::new(None),
             registry_cache: RefCell::new(None),
@@ -353,12 +356,34 @@ impl State {
             panel_refresh_generation: 0,
         };
         let from_cli_paths = !paths.is_empty();
-        if paths.is_empty() {
-            let mut restored = false;
-            if let Some(workspace) = &workspace
-                && !workspace.tabs.is_empty()
-            {
-                let files: Vec<PathBuf> = workspace
+        // Con un file da «Apri con OxiPad» la sessione si ripristina comunque:
+        // il file richiesto si aggiunge dopo le schede salvate e diventa
+        // attivo. Così non si perde il lavoro già aperto.
+        let mut restored = false;
+        if let Some(workspace) = &workspace
+            && !workspace.tabs.is_empty()
+        {
+            let files: Vec<PathBuf> = workspace
+                .tabs
+                .iter()
+                .map(|tab| tab.path.clone())
+                .filter(|path| path.is_file())
+                .collect();
+            if !files.is_empty() {
+                let events = state.model.apply(Command::OpenPaths(files));
+                state.handle_events(events);
+                let snapshot = state.model.snapshot();
+                if let Some(tab) = snapshot.tabs.get(workspace.active) {
+                    state.model.apply(Command::ActivateTab(tab.id));
+                }
+                state.status = "Sessione OxiPad ripristinata".to_string();
+                restored = true;
+            }
+        }
+        if !restored {
+            let session = load_default_session();
+            if let Some(session) = &session {
+                let files: Vec<PathBuf> = session
                     .tabs
                     .iter()
                     .map(|tab| tab.path.clone())
@@ -368,44 +393,26 @@ impl State {
                     let events = state.model.apply(Command::OpenPaths(files));
                     state.handle_events(events);
                     let snapshot = state.model.snapshot();
-                    if let Some(tab) = snapshot.tabs.get(workspace.active) {
+                    if let Some(tab) = snapshot.tabs.get(session.current_index as usize) {
                         state.model.apply(Command::ActivateTab(tab.id));
                     }
-                    state.status = "Sessione OxiPad ripristinata".to_string();
-                    restored = true;
+                    state.status = "Sessione 2.3.0 importata".to_string();
                 }
             }
-            if !restored {
-                let session = load_default_session();
-                if let Some(session) = &session {
-                    let files: Vec<PathBuf> = session
-                        .tabs
-                        .iter()
-                        .map(|tab| tab.path.clone())
-                        .filter(|path| path.is_file())
-                        .collect();
-                    if !files.is_empty() {
-                        let events = state.model.apply(Command::OpenPaths(files));
-                        state.handle_events(events);
-                        let snapshot = state.model.snapshot();
-                        if let Some(tab) = snapshot.tabs.get(session.current_index as usize) {
-                            state.model.apply(Command::ActivateTab(tab.id));
-                        }
-                        state.status = "Sessione 2.3.0 importata".to_string();
-                    }
-                }
-            }
-            if state.documents.is_empty() {
-                state.model.apply(Command::NewUntitled);
-                state.insert_empty_tab();
-            }
-        } else {
+        }
+        // Il file esplicito arriva dopo il ripristino e diventa la scheda
+        // attiva (`OpenPaths` attiva l'ultimo percorso).
+        if from_cli_paths {
             let events = state.model.apply(Command::OpenPaths(paths));
             state.handle_events(events);
         }
-        // Il differimento vale solo per i tab ripristinati dalla sessione
-        // (non per quelli passati da CLI/test, che devono caricarsi subito).
-        if !from_cli_paths && workspace.as_ref().is_some_and(|w| !w.tabs.is_empty()) {
+        if state.documents.is_empty() {
+            state.model.apply(Command::NewUntitled);
+            state.insert_empty_tab();
+        }
+        // Il differimento non tocca la scheda attiva (il file da CLI) e vale
+        // solo per i tab ripristinati dalla sessione.
+        if workspace.as_ref().is_some_and(|w| !w.tabs.is_empty()) {
             state.defer_restored_tabs();
         }
         state.restore_cursors(workspace.as_ref());

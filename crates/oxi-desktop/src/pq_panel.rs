@@ -1,5 +1,6 @@
-//! «Cerca PQ» (P-14), come `plugins/search_results_plugin.py` di
-//! upstream: scheda «PQ» del pannello in basso (Plugin › Cerca PQ) con
+//! «Ricerca avanzata» (P-14), come `plugins/search_results_plugin.py` di
+//! upstream: scheda «Ricerca» del pannello in basso (Plugin › Ricerca
+//! avanzata) con
 //! ricerca nel documento (Testo smart AND/NOT, Regex, LIKE SQL; Aa, \b,
 //! «+ Accoda», Ricerca auto, Aggiorna risultati automaticamente, Nella
 //! selezione; cronologia delle ultime 20; validazione della regex mentre
@@ -934,7 +935,7 @@ fn replace_files(state: &mut State) -> Task<Msg> {
 
 // ── Aggiornamento ────────────────────────────────────────────────────────
 
-/// Plugin › Cerca PQ: apre (o chiude) la scheda nel pannello in basso.
+/// Plugin › Ricerca avanzata: apre (o chiude) la scheda nel pannello in basso.
 pub fn toggle(state: &mut State) -> Task<Msg> {
     if state.panels.bottom_open && state.panels.bottom_tab == TAB {
         state.panels.bottom_open = false;
@@ -1503,7 +1504,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let pq = &state.pq;
     if !pq.loaded {
-        return container(small(c, "Apri Cerca PQ", Some(Msg::Pq(Edit::Open))))
+        return container(small(c, "Apri ricerca avanzata", Some(Msg::Pq(Edit::Open))))
             .center(Length::Fill)
             .into();
     }

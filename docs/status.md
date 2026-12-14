@@ -12,9 +12,9 @@ in doubt.
 
 ## Current state
 
-- **Desktop:** `cargo test --profile fast -p oxi-desktop` green (286 tests);
-  `every_menu_item_works` executes 625 entries (20 skipped for missing
-  external programs).
+- **Desktop:** `cargo test --profile fast -p oxi-desktop` green (379 tests);
+  `every_menu_item_works` executes 642 entries (0 skipped: TeX Live, `texlab`,
+  `latexmk`, `synctex` and `pandoc` are installed here).
 - **Workspace:** `cargo test --profile fast --workspace` green; clippy
   `-D warnings` and `fmt --check` green.
 - **Exports:** DOCX/ODT open in LibreOffice (headings, lists, tables, quotes,
@@ -49,10 +49,10 @@ nine-language interface (it/en/de/es/fr/pl/ru/zh/hi).
   executed with real effects (latexmk, synctex, texlab, git, rustfmt where
   present).
 
-Environment caveat: this machine has no TeX Live (`latexmk`, `pdflatex`,
-`texlab` absent), so build/LSP items are **skipped explicitly** by the
-collaudo here (`missing_tool`) and the three tests that need them skip with a
-printed notice. Re-verify on a machine with TeX Live before releasing.
+Environment note: TeX Live, `latexmk`, `pdflatex`, `texlab`, `synctex` and
+`pandoc` are installed on this machine. The full menu collaudo (`642/642`)
+and `cargo test --workspace` run them with **zero skips**; SyncTeX with
+Tectonic is still unverified (Tectonic is not installed).
 
 ## Performance
 
@@ -69,14 +69,20 @@ printed notice. Re-verify on a machine with TeX Live before releasing.
   fallbacks are used and tested, but the pandoc/TeX paths still need a run on
   a machine that has them. DOCX/ODT fallback embeds structure but not images
   (alt text is kept); Markdown PDF does embed local PNG/JPEG.
-- Legacy crypto readers for AES-CBC/128-CBC, 3DES-CBC and DES-CBC are not in
-  Rust yet (modern and legacy GCM/ChaCha, XOR and Caesar are).
-- Large Markdown documents (>600 blocks) use the virtualized source preview
-  instead of a rendered preview; this is the main remaining rendering gap.
-- The PDF viewer is a tab (no `/PageLabels` or text selection yet); i18n
-  covers menus/tooltips, not every dialog. The Git panel supports tabs,
-  per-file commit, discard and tokens; SVN is out of scope. The Build panel
-  hosts a real VT terminal (alacritty_terminal).
+- Legacy crypto readers (AES-256/128-CBC, 3DES-CBC, DES-CBC) are implemented
+  and covered by the upstream vectors.
+- Markdown books above 600 lines are split into rendered parts with ◀ ▶;
+  Typst highlighting reparses incrementally (`Source::replace`) and styles
+  only the visible window.
+- The PDF viewer is a tab with text selection and link clicks (external links
+  and internal destinations); `/PageLabels` is still missing. i18n covers
+  menus, tooltips, dialogs and panels in en/de/es/fr/pl; ru/zh/hi fall back to
+  English outside menus. The Git panel supports tabs, per-file commit,
+  discard, a status filter, fetch/stash-pop and tokens; SVN is out of scope.
+  The Build panel hosts a real VT terminal (alacritty_terminal).
+- Side panels can be moved left/right and reordered up/down by dragging their
+  title (or with ▲▼◀▶ in the header); the order persists. Top/bottom dock
+  areas and true Qt-style tabbed stacks are not there yet.
 - Terminal builds keep piped stdout (`/dev/null` stdin); the terminal panel
   itself is a persistent PTY shell with interactive stdin. PDF links are
   clickable and margin crop includes auto-crop to content bounds.

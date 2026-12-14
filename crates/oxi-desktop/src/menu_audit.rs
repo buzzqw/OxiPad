@@ -2081,10 +2081,13 @@ fn check(
         Action::CercaPq => {
             ensure!(
                 state.panels.bottom_open && state.panels.bottom_tab == crate::pq_panel::TAB,
-                "scheda Cerca PQ non aperta"
+                "scheda Ricerca avanzata non aperta"
             );
             let _ = run_action(state, Action::CercaPq);
-            ensure!(!state.panels.bottom_open, "scheda Cerca PQ non chiusa");
+            ensure!(
+                !state.panels.bottom_open,
+                "scheda Ricerca avanzata non chiusa"
+            );
         }
         Action::RestClient => {
             ensure!(
@@ -2165,6 +2168,18 @@ fn check(
                 "«Apri foglio…» non apre il foglio: {}",
                 state.status
             );
+        }
+        Action::SpreadsheetNew => {
+            ensure!(tab_count(state) == before.tabs + 1, "nessun tab nuovo");
+            let created = state
+                .active()
+                .is_some_and(|tab| state.sheet_tabs.contains_key(&tab));
+            ensure!(created, "«Nuovo foglio…» non crea la griglia");
+            let rows = state
+                .active()
+                .and_then(|tab| state.sheet_tabs.get(&tab))
+                .map_or(0, |sheet| sheet.rows.len());
+            ensure!(rows >= 20, "griglia nuova con {rows} righe");
         }
         Action::InsertDateTime => {
             let added = &now[before.text.len()..];
@@ -6482,6 +6497,67 @@ fn preview_controls_fit_zoom_and_toggles() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// L'anteprima non deve tornare a pagina 1 quando si esegue un plugin o si
+/// ridimensiona il pannello: la pagina àncora vive in `pdf_views`.
+#[test]
+fn plugin_and_preview_resize_keep_the_pdf_page() {
+    isolate_network();
+    let env = Env::new("preview-pagina-plugin");
+    let (mut state, mut rt) = fresh(&env, 1511, Doc::Tex);
+    let tab = state.active().unwrap();
+    state.panels.right_open = true;
+    state.pdf_views.insert(tab, (5, 1.5));
+
+    let task = update(
+        &mut state,
+        Msg::RunPlugin("oxipad.hex".into(), "hex_dump".into()),
+    );
+    drive(&mut state, task, &mut rt);
+    assert_eq!(
+        state.pdf_views.get(&tab).copied().unwrap().0,
+        5,
+        "un plugin ha riportato l'anteprima a pagina 1"
+    );
+
+    let _ = update(&mut state, Msg::StartResizeRight);
+    let _ = update(&mut state, Msg::Pointer(iced::Point::new(640.0, 300.0)));
+    let _ = update(&mut state, Msg::PointerRelease);
+    assert_eq!(
+        state.pdf_views.get(&tab).copied().unwrap().0,
+        5,
+        "il resize laterale ha perso la pagina"
+    );
+
+    let _ = update(&mut state, Msg::StartResizePreviewBottom);
+    let _ = update(&mut state, Msg::Pointer(iced::Point::new(640.0, 420.0)));
+    let _ = update(&mut state, Msg::PointerRelease);
+    assert_eq!(
+        state.pdf_views.get(&tab).copied().unwrap().0,
+        5,
+        "il resize inferiore ha perso la pagina"
+    );
+
+    // Un dialogo aperto (es. output di un plugin) non deve azzerare
+    // l'ancora tramite gli eventi di scroll della vista sottostante.
+    state.settings.set_preview_continuous(true);
+    state.info = Some(("Plugin".into(), "output".into()));
+    let _ = update(&mut state, Msg::PdfVisiblePage(0));
+    assert_eq!(
+        state.pdf_views.get(&tab).copied().unwrap().0,
+        5,
+        "lo scroll durante un dialogo ha perso la pagina"
+    );
+    state.info = None;
+    // Subito dopo il rilascio del resize la guardia resta attiva.
+    let _ = update(&mut state, Msg::PdfVisiblePage(0));
+    assert_eq!(
+        state.pdf_views.get(&tab).copied().unwrap().0,
+        5,
+        "lo scroll immediato dopo il resize ha perso la pagina"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// L'editor temi salva una copia personalizzata e l'attiva.
 #[test]
 fn theme_editor_saves_custom_copy_and_applies() {
@@ -6668,7 +6744,7 @@ fn plugin_arguments_include_document_path() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
-/// I pannelli dichiarativi: gli input del pannello Search PQ arrivano
+/// I pannelli dichiarativi: gli input del pannello Ricerca avanzata arrivano
 /// al comando come `params` (find conta le occorrenze della query del
 /// pannello; replace sostituisce alla lettera nel documento).
 #[test]
@@ -6989,5 +7065,159 @@ fn git_blame_loads_at_startup_and_from_file_browser() {
         "blame non caricato dal file browser"
     );
 
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn find_and_replace_follow_the_active_tab_without_stale_offsets() {
+    isolate_network();
+    let env = Env::new("find-tab-crash");
+    let (mut state, _rt) = fresh(&env, 1601, Doc::Tex);
+    state.find_open = true;
+    state.find_query = "\\documentclass".into();
+    refresh_find(&mut state);
+    assert!(
+        !state.find_matches.is_empty(),
+        "occorrenze attese nel documento LaTeX"
+    );
+
+    // Passa alla scheda Markdown: i match del .tex non devono restare
+    // (offset oltre la fine del nuovo testo).
+    let md = tab_of(&state, &env.file("note.md")).expect("scheda Markdown");
+    let _ = update(&mut state, Msg::Tab(md));
+    let len = state.active_editor().unwrap().text().len() as u64;
+    assert!(
+        state
+            .find_matches
+            .iter()
+            .all(|(start, end)| *start <= *end && *end <= len),
+        "offset non validi dopo il cambio scheda: {:?}",
+        state.find_matches
+    );
+
+    // Anche forzando offset stantii, «Sostituisci» non deve andare in panic.
+    state.find_matches = vec![(len + 50, len + 60)];
+    state.find_index = 0;
+    let _ = update(&mut state, Msg::ReplaceOne);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn docking_drag_reorders_and_moves_a_panel_to_the_other_side() {
+    isolate_network();
+    let env = Env::new("dock-drag");
+    let (mut state, _rt) = fresh(&env, 1602, Doc::Tex);
+    state.panels.set_dock(6, true);
+    state.panels.set_dock_side(6, false);
+    let before = state.settings.dock_order();
+    let position = before.iter().position(|dock| *dock == 6).unwrap();
+
+    // Trascinamento verso il basso: il pannello scende di una posizione.
+    state.pointer_pos = (120.0, 400.0);
+    state.dock_drag = Some(DockDrag {
+        dock: 6,
+        origin: (120.0, 400.0),
+    });
+    let _ = update(
+        &mut state,
+        Msg::Pointer(iced::Point::new(120.0, 400.0 + DOCK_DRAG_STEP + 1.0)),
+    );
+    let after = state.settings.dock_order();
+    assert!(
+        after.iter().position(|dock| *dock == 6).unwrap() > position,
+        "il trascinamento non ha riordinato: {before:?} -> {after:?}"
+    );
+
+    // Trascinamento oltre la soglia destra: cambia lato.
+    let right_before = app::layout::dock_side(&state, 6);
+    state.pointer_pos = (120.0, 400.0);
+    state.dock_drag = Some(DockDrag {
+        dock: 6,
+        origin: (120.0, 400.0),
+    });
+    let right_x = state.window_size.0 * 0.9;
+    let _ = update(&mut state, Msg::Pointer(iced::Point::new(right_x, 400.0)));
+    assert_ne!(
+        app::layout::dock_side(&state, 6),
+        right_before,
+        "il trascinamento non ha cambiato lato"
+    );
+
+    let _ = update(&mut state, Msg::PointerRelease);
+    assert!(state.dock_drag.is_none(), "drag non azzerato al rilascio");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn opening_a_file_from_the_file_manager_restores_the_previous_session() {
+    isolate_network();
+    let env = Env::new("cli-sessione");
+    env.reset_files();
+    let old = env.file("doc.tex");
+    let new = env.file("note.md");
+    let config = env.root.join("cfg-cli-sessione");
+    let settings = AppSettings::load_from(config.join("settings.toml"), None);
+    let workspace = Workspace {
+        schema: WORKSPACE_SCHEMA,
+        active: 0,
+        tabs: vec![WorkspaceTab::new(old.clone())],
+        panels: Panels::default(),
+        unsaved: vec![UnsavedContent {
+            content: "contenuto non salvato".into(),
+            path: Some(old.clone()),
+            spreadsheet_source: None,
+            odt_source: None,
+            line: 1,
+            col: 0,
+        }],
+    };
+    let (mut state, task) = State::create(settings, Some(workspace), vec![new.clone()], false);
+    let mut rt = Runtime::default();
+    drive(&mut state, task, &mut rt);
+
+    let paths: Vec<PathBuf> = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .filter_map(|tab| tab.path.clone())
+        .collect();
+    assert!(
+        paths.contains(&old),
+        "sessione precedente non ripristinata: {paths:?}"
+    );
+    assert!(
+        paths.contains(&new),
+        "file passato da «Apri con OxiPad» assente: {paths:?}"
+    );
+    assert_eq!(paths.len(), 2, "schede inattese: {paths:?}");
+    let active = state.active().and_then(|tab| {
+        state
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|entry| entry.id == tab)
+            .and_then(|entry| entry.path.clone())
+    });
+    assert_eq!(
+        active.as_ref(),
+        Some(&new),
+        "il file da CLI deve essere la scheda attiva"
+    );
+    // Anche il buffer non salvato della sessione torna con il suo contenuto.
+    let old_tab = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .find(|tab| tab.path.as_ref() == Some(&old))
+        .map(|tab| tab.id)
+        .unwrap();
+    assert_eq!(
+        state.documents[&old_tab].text(),
+        "contenuto non salvato",
+        "buffer non salvato perso"
+    );
     let _ = fs::remove_dir_all(&env.root);
 }

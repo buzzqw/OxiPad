@@ -2744,7 +2744,7 @@ impl BuiltinPlugin for RichTextPlugin {
     }
 }
 
-/// Search PQ: ricerca avanzata nel documento (TEXT/REGEXP/LIKE),
+/// Ricerca avanzata: ricerca nel documento (TEXT/REGEXP/LIKE),
 /// come il plugin omonimo della 2.3.0. Opera sul testo ricevuto
 /// (selezione o documento, deciso dal desktop).
 pub struct SearchPlugin {
@@ -2768,7 +2768,7 @@ impl SearchPlugin {
         Self {
             manifest: Manifest::builtin(
                 "oxipad.search",
-                "Cerca PQ",
+                "Ricerca avanzata",
                 vec![
                     command("find", "Trova nel documento"),
                     command("replace", "Sostituisci nel documento"),
@@ -2777,7 +2777,7 @@ impl SearchPlugin {
             )
             .with_panels(vec![panel(
                 "search",
-                "Search PQ",
+                "Ricerca avanzata",
                 vec![
                     lbl("Modalità: text (default), regexp, like (% = qualunque sequenza, _ = un carattere). La sostituzione REGEXP accetta $1, $2…"),
                     inp("query", "Testo da cercare"),
@@ -2901,7 +2901,8 @@ impl BuiltinPlugin for SearchPlugin {
             "replace" => {
                 let replacement = param_string_raw(args, "replacement").ok_or_else(|| {
                     PluginError::Protocol(
-                        "testo di sostituzione mancante: indicalo nel pannello Search PQ".into(),
+                        "testo di sostituzione mancante: indicalo nel pannello Ricerca avanzata"
+                            .into(),
                     )
                 })?;
                 let re = search_regex(&query, &mode, case_sensitive)?;

@@ -84,7 +84,9 @@ fn builtin_description(id: &str) -> &'static str {
         }
         "oxipad.ftp" => "Navigazione e trasferimento file FTP.",
         "oxipad.richtext" => "Editor di documenti rich text (ODT/HTML).",
-        "oxipad.search" => "Ricerca nei file con risultati raggruppati e anteprima (Cerca PQ).",
+        "oxipad.search" => {
+            "Ricerca nei file con risultati raggruppati e anteprima (ricerca avanzata)."
+        }
         CLIPBOARD_ID => {
             "Cronologia appunti: mantiene gli ultimi 50 testi copiati con anteprima, ricerca e incolla rapido nell'editor."
         }

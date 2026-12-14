@@ -527,7 +527,7 @@ pub(crate) fn for_submenu(items: &[Entry]) -> Option<&'static str> {
     Some(match first {
         Action::EncryptText | Action::DecryptText => "lock",
         Action::PdfViewerOpen => "file-text",
-        Action::SpreadsheetOpen => "table",
+        Action::SpreadsheetOpen | Action::SpreadsheetNew => "table",
         Action::DbNewConnection => "database",
         Action::SplitSideBySide => "columns-2",
         Action::SetIndentTabs(_) => "sliders",

@@ -69,6 +69,12 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             state.ensure_git();
             state.update_bracket_match();
             state.update_editor_diagnostics();
+            // Cerca/Sostituisci segue il documento attivo: i match della
+            // scheda precedente non devono restare (offset non validi sul
+            // nuovo testo).
+            if state.find_open {
+                recompute_find_matches(state);
+            }
         }
         Msg::PanelEditor(panel, action) => {
             state.focus_panel_tab(panel);
