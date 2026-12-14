@@ -118,6 +118,30 @@ Si sceglie l'opzione **B**.
   schede e pulsanti in tedesco, testi solo OxiPad in inglese.
 - **Suite complete:** 1 004 test verdi in locale e sul 134.
 
+## Aggiornamento 2026-12-14: tabelle de/es/fr/pl
+
+- **Tabelle per lingua:** `ui.de.yaml`, `ui.es.yaml`, `ui.fr.yaml` e
+  `ui.pl.yaml` hanno le stesse chiavi di `ui.en.yaml` (il test lo
+  verifica, insieme ai segnaposto). In più hanno i testi che le tabelle
+  di upstream lasciano in inglese, o in italiano, in quella lingua.
+- **Ordine delle fonti** per una lingua diversa da it/en:
+  1. traduzioni vere di upstream;
+  2. tabella OxiPad della lingua;
+  3. `ui.en.yaml`;
+  4. voci di upstream identiche all'inglese.
+
+  Una voce di upstream che coincide con il valore inglese della stessa
+  chiave non conta come traduzione.
+- **Più chiavi per lo stesso testo italiano:** vince la chiave tradotta
+  davvero. Per i menu (`label_map`) si guardano prima le chiavi `menu.` e
+  `action.`. Prima vinceva la prima chiave in ordine lessicale: il menu
+  francese diceva «Text» perché `find_result_panel.col_text` era rimasta
+  in inglese.
+- **ru/zh/hi:** restano con i testi di upstream e `ui.en.yaml` di riserva.
+- **Test:** `interface_texts_follow_the_language` copre de/es/fr/pl/ru.
+  `menu_titles_prefer_translated_keys` verifica che «Testo» dia «Texte»
+  in francese e «Text» in inglese.
+
 ## Come si annulla
 
 Basta far tornare `text` e `text_input` agli import di iced e togliere le

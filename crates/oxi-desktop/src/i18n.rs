@@ -51,19 +51,37 @@ fn yaml_for(lang: &str) -> Option<&'static str> {
 }
 
 const YAML_UI_EN: &str = include_str!("../../../assets/i18n/ui.en.yaml");
+const YAML_UI_DE: &str = include_str!("../../../assets/i18n/ui.de.yaml");
+const YAML_UI_ES: &str = include_str!("../../../assets/i18n/ui.es.yaml");
+const YAML_UI_FR: &str = include_str!("../../../assets/i18n/ui.fr.yaml");
+const YAML_UI_PL: &str = include_str!("../../../assets/i18n/ui.pl.yaml");
 
-/// Tabella dell'interfaccia OxiPad (testo italiano → traduzione) per
-/// lingua; le lingue senza file proprio ripiegano sull'inglese.
+/// Tabelle dell'interfaccia OxiPad (testo italiano → traduzione).
+const UI_TABLES: [(&str, &str); 5] = [
+    ("en", YAML_UI_EN),
+    ("de", YAML_UI_DE),
+    ("es", YAML_UI_ES),
+    ("fr", YAML_UI_FR),
+    ("pl", YAML_UI_PL),
+];
+
+/// Tabella dell'interfaccia OxiPad della lingua, se ne ha una propria.
 fn ui_yaml_for(lang: &str) -> Option<&'static str> {
-    match lang {
-        "it" => None,
-        _ => Some(YAML_UI_EN),
-    }
+    UI_TABLES
+        .iter()
+        .find(|(code, _)| *code == lang)
+        .map(|(_, yaml)| *yaml)
+}
+
+fn ui_pairs(yaml: Option<&str>) -> Vec<(String, String)> {
+    yaml.and_then(|yaml| serde_yaml::from_str::<UiFile>(yaml).ok())
+        .map(|file| file.strings.into_iter().collect())
+        .unwrap_or_default()
 }
 
 #[derive(Deserialize)]
 struct UiFile {
-    #[allow(dead_code)]
+    #[cfg_attr(not(test), allow(dead_code))]
     language: String,
     strings: HashMap<String, String>,
 }
@@ -125,20 +143,29 @@ fn label_map(lang: &str) -> Option<Arc<StringMap>> {
             continue;
         }
         // Valori italiani su più chiavi (es. "Nuovo" in action.* e
-        // button.*): se le traduzioni coincidono si usa quella, se
-        // divergono si prende la prima chiave in ordine lessicale
-        // (deterministico; di solito è la voce di menu).
-        keys.sort_unstable();
+        // button.*): prima le chiavi di menu e azione, poi le altre in
+        // ordine lessicale (deterministico); vince la prima tradotta
+        // davvero, e solo in mancanza una rimasta in inglese.
+        keys.sort_unstable_by_key(|key| {
+            (
+                !(key.starts_with("menu.") || key.starts_with("action.")),
+                *key,
+            )
+        });
         let mut chosen: Option<&String> = None;
+        let mut fallback: Option<&String> = None;
         for key in &keys {
-            if let Some(candidate) = target
-                .get(*key)
-                .or_else(|| english.as_ref().and_then(|en| en.get(*key)))
-            {
+            let english_value = english.as_ref().and_then(|en| en.get(*key));
+            let Some(candidate) = target.get(*key).or(english_value) else {
+                continue;
+            };
+            if lang == "en" || english_value != Some(candidate) {
                 chosen = Some(candidate);
                 break;
             }
+            fallback.get_or_insert(candidate);
         }
+        let chosen = chosen.or(fallback);
         if let Some(translated) = chosen {
             map.insert(italian_value.to_string(), translated.clone());
         }
@@ -373,19 +400,41 @@ impl UiLang {
         //    «Annulla» di un dialogo è «Cancel», non l'«Undo» del menu.
         //    In inglese la tabella OxiPad viene prima (corregge le voci
         //    ambigue); nelle altre lingue è la riserva.
-        let ui: Vec<(String, String)> = ui_yaml_for(lang)
-            .and_then(|yaml| serde_yaml::from_str::<UiFile>(yaml).ok())
-            .map(|file| file.strings.into_iter().collect())
-            .unwrap_or_default();
+        //    Poi la tabella OxiPad della lingua e, per i testi che
+        //    mancano ancora (lingue senza tabella propria), l'inglese.
+        if lang == "it" {
+            return Self::from_pairs(pairs);
+        }
         let upstream = interface_pairs(lang);
-        let (first, second) = if lang == "en" {
-            (ui, upstream)
+        let own = ui_pairs(ui_yaml_for(lang));
+        let sources = if lang == "en" {
+            vec![own, upstream]
         } else {
-            (upstream, ui)
+            // Ordine: traduzioni vere di upstream, tabella OxiPad della
+            // lingua, tabella OxiPad inglese e solo per ultime le voci che
+            // upstream ha lasciato in inglese (uguali alla tabella inglese).
+            let english_upstream = interface_pairs("en");
+            let english: HashMap<&str, &str> = english_upstream
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            let (translated, untranslated): (Vec<_>, Vec<_>) = upstream
+                .into_iter()
+                .partition(|(k, v)| english.get(k.as_str()) != Some(&v.as_str()));
+            vec![translated, own, ui_pairs(Some(YAML_UI_EN)), untranslated]
         };
-        let known: HashSet<String> = first.iter().map(|(k, _)| k.clone()).collect();
-        pairs.extend(first);
-        pairs.extend(second.into_iter().filter(|(k, _)| !known.contains(k)));
+        let mut known: HashSet<String> = HashSet::new();
+        for source in sources {
+            for (k, v) in source {
+                if known.insert(k.clone()) {
+                    pairs.push((k, v));
+                }
+            }
+        }
+        Self::from_pairs(pairs)
+    }
+
+    fn from_pairs(pairs: Vec<(String, String)>) -> Self {
         let mut exact = HashMap::new();
         let mut templates = Vec::new();
         for (source, target) in pairs {
@@ -486,19 +535,21 @@ fn interface_pairs(lang: &str) -> Vec<(String, String)> {
     let (Some(target), english) = (lang_map(lang), lang_map("en")) else {
         return Vec::new();
     };
-    let mut best: HashMap<&str, (u8, &str)> = HashMap::new();
+    // A parità di testo italiano vince la chiave tradotta davvero: una
+    // voce rimasta in inglese nella tabella di destinazione cede il posto
+    // a un'altra chiave con lo stesso testo che upstream ha tradotto.
+    let mut best: HashMap<&str, ((bool, u8), &str)> = HashMap::new();
     let italian = italian_map();
     for (key, value) in italian.iter() {
         if value.trim().is_empty() {
             continue;
         }
-        let Some(translated) = target
-            .get(key)
-            .or_else(|| english.as_ref().and_then(|en| en.get(key)))
-        else {
+        let english_value = english.as_ref().and_then(|en| en.get(key));
+        let Some(translated) = target.get(key).or(english_value) else {
             continue;
         };
-        let candidate = (rank(key), translated.as_str());
+        let untranslated = lang != "en" && english_value == Some(translated);
+        let candidate = ((untranslated, rank(key)), translated.as_str());
         best.entry(value.as_str())
             .and_modify(|current| {
                 if candidate.0 < current.0 {
@@ -686,6 +737,16 @@ mod tests {
     /// inglese passano sia i testi fissi sia i messaggi formattati; il
     /// tedesco usa le chiavi di upstream e ripiega sull'inglese.
     #[test]
+    fn menu_titles_prefer_translated_keys() {
+        // «Testo» ha più chiavi upstream: la prima in ordine lessicale è
+        // rimasta in inglese nel francese, la voce di menu no.
+        let map = label_map("fr").unwrap();
+        assert_eq!(map.get("Testo").map(String::as_str), Some("Texte"));
+        let map = label_map("en").unwrap();
+        assert_eq!(map.get("Testo").map(String::as_str), Some("Text"));
+    }
+
+    #[test]
     fn interface_texts_follow_the_language() {
         set_language("it");
         assert_eq!(tr("Nessun documento aperto"), "Nessun documento aperto");
@@ -718,7 +779,37 @@ mod tests {
         let save = tr("Salva tutto");
         assert_ne!(save, "Salva tutto");
         assert_ne!(save, "Save all", "il tedesco di upstream viene prima");
-        assert_eq!(tr("Nessun documento aperto"), "No document open");
+        // Testi solo di OxiPad: dalla tabella della lingua, non più inglesi.
+        assert_eq!(tr("Nessun documento aperto"), "Kein Dokument geöffnet");
+        assert_eq!(tr("Pagina 3 di 12"), "Seite 3 von 12");
+        assert_eq!(
+            tr("Annulla"),
+            "Abbrechen",
+            "nei dialoghi non è «Rückgängig»"
+        );
+        // Voce che il tedesco di upstream lasciava in inglese.
+        assert_eq!(tr("Statistiche colonna"), "Spaltenstatistik");
+        set_language("es");
+        assert_eq!(tr("Nessun documento aperto"), "Ningún documento abierto");
+        assert_eq!(tr("Riga 4, Col 7"), "Línea 4, Col 7");
+        set_language("fr");
+        // Upstream francese non ha la chiave; un'altra con lo stesso
+        // testo italiano è tradotta solo in alcune voci.
+        assert_eq!(
+            tr("Aggiorna risultati automaticamente"),
+            "Actualiser les résultats automatiquement"
+        );
+        assert_eq!(tr("A capo automatico"), "Retour à la ligne automatique");
+        assert_eq!(tr("Nessun documento aperto"), "Aucun document ouvert");
+        assert_eq!(
+            tr("(selezione: 6 caratteri, 2 righe)"),
+            "(sélection : 6 caractères, 2 lignes)"
+        );
+        set_language("pl");
+        assert_eq!(tr("Nessun documento aperto"), "Brak otwartego dokumentu");
+        // Lingue senza tabella propria (russo): ripiegano sull'inglese.
+        set_language("ru");
+        assert_eq!(tr("Pagina 3 di 12"), "Page 3 of 12");
         set_language("it");
         assert_eq!(tr("Pagina 3 di 12"), "Pagina 3 di 12");
     }
@@ -763,20 +854,38 @@ mod tests {
                 .collect();
             assert!(empty.is_empty(), "{lang}: {empty:?}");
         }
-        let ui: UiFile = serde_yaml::from_str(YAML_UI_EN).expect("ui.en.yaml");
-        assert!(
-            ui.strings
-                .iter()
-                .all(|(k, v)| !k.trim().is_empty() && !v.trim().is_empty())
-        );
+        for (lang, yaml) in UI_TABLES {
+            let ui: UiFile = serde_yaml::from_str(yaml).expect("ui.*.yaml");
+            assert_eq!(ui.language, lang);
+            assert!(
+                ui.strings
+                    .iter()
+                    .all(|(k, v)| !k.trim().is_empty() && !v.trim().is_empty()),
+                "{lang}"
+            );
+        }
     }
 
     /// Ogni voce della tabella conserva i segnaposto: un messaggio
     /// tradotto non perde mai un valore.
     #[test]
     fn ui_table_keeps_every_placeholder() {
-        let file: UiFile = serde_yaml::from_str(YAML_UI_EN).expect("ui.en.yaml");
-        assert!(file.strings.len() > 1500, "{}", file.strings.len());
+        let english: UiFile = serde_yaml::from_str(YAML_UI_EN).expect("ui.en.yaml");
+        for (lang, yaml) in UI_TABLES {
+            let file: UiFile = serde_yaml::from_str(yaml).expect("ui.*.yaml");
+            assert!(file.strings.len() > 1500, "{lang}: {}", file.strings.len());
+            // Stesse chiavi dell'inglese: un testo nuovo va tradotto ovunque.
+            let missing: Vec<&String> = english
+                .strings
+                .keys()
+                .filter(|key| !file.strings.contains_key(*key))
+                .collect();
+            assert!(missing.is_empty(), "{lang}: mancano {missing:?}");
+            check_placeholders(lang, &file);
+        }
+    }
+
+    fn check_placeholders(lang: &str, file: &UiFile) {
         for (source, target) in &file.strings {
             let holes = |text: &str| {
                 let mut names: Vec<String> = parse_template(text)
@@ -789,7 +898,11 @@ mod tests {
                 names.sort();
                 names
             };
-            assert_eq!(holes(source), holes(target), "{source:?} → {target:?}");
+            assert_eq!(
+                holes(source),
+                holes(target),
+                "{lang}: {source:?} → {target:?}"
+            );
         }
     }
 
