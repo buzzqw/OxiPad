@@ -288,6 +288,8 @@ pub enum Action {
     LtToggle,
     /// LanguageTool: impostazioni.
     LtSettings,
+    /// LanguageTool: «Controlla documento corrente».
+    LtCheck,
     /// Foglio di calcolo: apri un file.
     SpreadsheetOpen,
     /// Database: nuova connessione, connessioni salvate, driver.
@@ -1060,6 +1062,8 @@ pub struct Context {
     pub encoding: &'static str,
     pub use_tabs: bool,
     pub spell_check: bool,
+    /// «Attiva controllo LanguageTool» spuntata.
+    pub languagetool: bool,
     /// «ChkTeX automatico al salvataggio» (`latex/chktex_background`).
     pub chktex_on_save: bool,
     pub dictionary: String,
@@ -1312,7 +1316,12 @@ pub fn submenu_tooltip_key(label: &str) -> Option<&'static str> {
     ];
     PREFIXES
         .iter()
-        .find(|(prefix, _)| label.starts_with(prefix))
+        // Parola intera: «Language» non deve valere per «LanguageTool».
+        .find(|(prefix, _)| {
+            label
+                .strip_prefix(prefix)
+                .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+        })
         .map(|(_, key)| *key)
 }
 
@@ -3448,15 +3457,16 @@ fn plugin_menu(ctx: &Context) -> Vec<Entry> {
         let mut items: Vec<Entry> = Vec::new();
         match plugin.name.as_str() {
             "LanguageTool locale" => {
-                items.push(action_item(
-                    "Attiva controllo LanguageTool",
-                    Action::LtToggle,
-                ));
-                items.push(command(
-                    "oxipad.languagetool",
-                    "check",
-                    "Controlla documento corrente",
-                ));
+                // Voce a spunta, come la QAction checkable di upstream.
+                items.push(Entry::Item {
+                    label: "Attiva controllo LanguageTool".into(),
+                    action: Action::LtToggle,
+                    shortcut: "".into(),
+                    check: Some(ctx.languagetool),
+                    enabled: true,
+                    radio: false,
+                });
+                items.push(action_item("Controlla documento corrente", Action::LtCheck));
                 items.push(action_item("Impostazioni...", Action::LtSettings));
             }
             "Foglio di calcolo" => items.push(action_item("Apri foglio…", Action::SpreadsheetOpen)),
@@ -3935,6 +3945,7 @@ mod tests {
             encoding: "UTF-8",
             use_tabs: false,
             spell_check: false,
+            languagetool: false,
             chktex_on_save: false,
             dictionary: "it".to_string(),
             build_profiles: vec!["LaTeX (pdflatex)".to_string()],
@@ -4062,6 +4073,24 @@ mod tests {
                 assert!(!path.contains(bad), "{path}");
             }
         }
+    }
+
+    #[test]
+    fn submenu_tooltips_match_whole_words() {
+        assert_eq!(
+            submenu_tooltip_key("Linguaggio"),
+            Some("oxipad.tooltip.set_language")
+        );
+        assert_eq!(
+            submenu_tooltip_key("Language"),
+            Some("oxipad.tooltip.set_language")
+        );
+        assert_eq!(submenu_tooltip_key("LanguageTool"), None);
+        assert_eq!(submenu_tooltip_key("LanguageTool locale"), None);
+        assert_eq!(
+            submenu_tooltip_key("File recenti"),
+            Some("oxipad.tooltip.open_recent")
+        );
     }
 
     #[test]

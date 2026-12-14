@@ -150,6 +150,7 @@ fn paint_editor_overlays(
             crate::DiagKind::Error => Color::from_rgb(0.9, 0.25, 0.25),
             crate::DiagKind::Warning => Color::from_rgb(0.95, 0.65, 0.15),
             crate::DiagKind::Info => Color::from_rgb(0.3, 0.6, 0.95),
+            crate::DiagKind::Grammar => Color::from_rgb8(220, 160, 40),
         };
         let mut x = x1;
         let mut phase = 0usize;

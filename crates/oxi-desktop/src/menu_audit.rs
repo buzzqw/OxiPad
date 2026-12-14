@@ -838,6 +838,18 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             let len = text(state).len();
             select(state, len, len);
         }
+        Action::LtCheck => {
+            // Porta chiusa e niente avvio del server: nessun server reale.
+            state.settings.set_languagetool(
+                "http://127.0.0.1:9/v2/check",
+                "languagetool",
+                "it",
+                100_000,
+            );
+            if state.settings.languagetool_auto_start() {
+                state.settings.toggle_languagetool_auto_start();
+            }
+        }
         Action::BibEditor => {
             let path = env.file("editor.bib");
             let _ = fs::write(&path, IMPORTED_BIB);
@@ -2112,6 +2124,22 @@ fn check(
         Action::LtSettings => {
             ensure!(state.lt_open, "impostazioni LanguageTool non aperte");
             state.lt_open = false;
+        }
+        Action::LtCheck => {
+            ensure!(
+                state.settings.languagetool_enabled(),
+                "controllo LanguageTool non attivato"
+            );
+            ensure!(
+                state.panels.bottom_open && state.panels.bottom_tab == crate::lt_panel::TAB,
+                "scheda LanguageTool non aperta"
+            );
+            state.settings.toggle_languagetool_enabled();
+            let _ = crate::lt_panel::after_update(state);
+            ensure!(
+                !state.panels.bottom_open,
+                "scheda LanguageTool non chiusa alla disattivazione"
+            );
         }
         Action::SpreadsheetOpen => {
             ensure!(

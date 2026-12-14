@@ -1599,61 +1599,6 @@ fn char_byte_offset(text: &str, char_index: usize) -> usize {
         .map_or(text.len(), |(byte, _)| byte)
 }
 
-fn on_path(program: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    std::env::split_paths(&path_var)
-        .map(|dir| dir.join(program))
-        .find(|candidate| candidate.is_file())
-}
-
-fn languagetool_port(endpoint: &str) -> Option<u16> {
-    let after_scheme = endpoint.split("://").nth(1).unwrap_or(endpoint);
-    let authority = after_scheme.split('/').next().unwrap_or("");
-    authority.rsplit_once(':').and_then(|(_, p)| p.parse().ok())
-}
-
-/// Se il server locale (porta 8081) non risponde e il binario
-/// `languagetool` è nel PATH, lo avvia in background e attende che
-/// accetti connessioni (come il plugin 2.3.0). Best effort: ritorna
-/// `false` se non parte, l'errore principale resta esplicito.
-fn try_start_languagetool(endpoint: &str) -> bool {
-    if languagetool_port(endpoint) != Some(8081) {
-        return false;
-    }
-    // Distro diverse, due forme: `languagetool --http --port 8081`
-    // (pacchetto Arch/Debian) e `languagetool-server --port 8081`.
-    let candidates: Vec<(PathBuf, Vec<&str>)> = [
-        on_path("languagetool").map(|p| (p, vec!["--http", "--port", "8081"])),
-        on_path("languagetool-server").map(|p| (p, vec!["--port", "8081"])),
-        on_path("languagetool-http-server").map(|p| (p, vec!["--port", "8081"])),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    for (program, argv) in &candidates {
-        let spawned = std::process::Command::new(program)
-            .args(argv)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-        if spawned.is_ok() {
-            break;
-        }
-    }
-    if candidates.is_empty() {
-        return false;
-    }
-    // L'avvio Java può richiedere decine di secondi.
-    for _ in 0..75 {
-        if std::net::TcpStream::connect(("127.0.0.1", 8081)).is_ok() {
-            return true;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(400));
-    }
-    false
-}
-
 #[cfg(test)]
 fn parse_languagetool(body: &str) -> Result<String, PluginError> {
     parse_languagetool_in(body, "")
@@ -1783,7 +1728,11 @@ impl BuiltinPlugin for LanguageToolPlugin {
                     .get("languagetool_auto_start")
                     .and_then(Value::as_bool)
                     .unwrap_or(true);
-                if auto_start && try_start_languagetool(&endpoint) {
+                let command = args
+                    .get("languagetool_command")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if auto_start && crate::languagetool::start_server(&endpoint, command) {
                     post(&endpoint).map_err(|retry| {
                         PluginError::Protocol(format!(
                             "LanguageTool: {retry} (server avviato in locale, endpoint {endpoint})"

@@ -81,6 +81,7 @@ mod langbar;
 mod latex_tools;
 mod latex_tooltips;
 mod local_history;
+mod lt_panel;
 mod menu;
 #[cfg(test)]
 mod menu_audit;
@@ -1079,6 +1080,7 @@ enum Msg {
     Rest(rest_panel::Edit),
     Pq(pq_panel::Edit),
     BibEditor(bib_editor::Edit),
+    Lt(lt_panel::Edit),
     Sheet(TabId, sheet_tab::Edit),
     SheetPicked(Option<PathBuf>),
     CsvOpen(u8),
@@ -2111,6 +2113,7 @@ struct State {
     /// Voce BibTeX in costruzione (campi richiesti uno alla volta).
     bib_wizard: Option<latex_tools::BibWizardDraft>,
     bib_editor: Option<bib_editor::BibEditor>,
+    lt: lt_panel::Lt,
     /// Macro: registrazione in corso e passi (ultima registrazione caricata).
     macro_recording: bool,
     macro_steps: Vec<MacroStep>,
@@ -3263,6 +3266,7 @@ impl State {
             citation_keys: Vec::new(),
             bib_wizard: None,
             bib_editor: None,
+            lt: lt_panel::Lt::default(),
             macro_recording: false,
             macro_steps: Vec::new(),
             follow_mtimes: HashMap::new(),
@@ -4812,6 +4816,11 @@ impl State {
     fn update_editor_diagnostics(&mut self) {
         let Some(tab) = self.active() else { return };
         let Some(active_path) = active_path(self) else {
+            // Documento senza nome: solo i suggerimenti LanguageTool.
+            let grammar = lt_grammar(lt_panel::current(self, tab));
+            if let Some(editor) = self.documents.get_mut(&tab) {
+                editor.set_diagnostics(grammar);
+            }
             return;
         };
         // Un `canonicalize` per file distinto e uno per il documento attivo:
@@ -4957,6 +4966,7 @@ impl State {
                 }
             }
         }
+        diags.extend(lt_grammar(lt_panel::current(self, tab)));
         if let Some(editor) = self.documents.get_mut(&tab) {
             editor.set_diagnostics(diags);
         }
@@ -6281,6 +6291,7 @@ impl State {
             encoding,
             use_tabs: self.settings.use_tabs(),
             spell_check: self.settings.spell_check(),
+            languagetool: self.settings.languagetool_enabled(),
             chktex_on_save: self.settings.chktex_on_save(),
             dictionary: self.settings.dictionary_language(),
             build_profiles: self
@@ -7041,7 +7052,7 @@ fn main() -> iced::Result {
     if single_instance::hand_over(&cli_args) {
         return Ok(());
     }
-    iced::application(State::new, update, view)
+    let result = iced::application(State::new, update, view)
         .title(window_title)
         .theme(theme)
         // Sotto ~870 px la barra dei menu sborda e le ultime voci (Finestre,
@@ -7104,7 +7115,10 @@ fn main() -> iced::Result {
                 },
             ])
         })
-        .run()
+        .run();
+    // Come upstream: il server LanguageTool avviato da OxiPad si ferma.
+    oxi_plugin::languagetool::stop_server();
+    result
 }
 
 fn theme(state: &State) -> Theme {
@@ -7221,6 +7235,12 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     let task = match follow {
         Some(follow) => Task::batch([task, follow]),
         None => task,
+    };
+    // LanguageTool: controllo 900 ms dopo l'ultima modifica.
+    let task = if flood_msg && !editor_msg {
+        task
+    } else {
+        Task::batch([task, lt_panel::after_update(state)])
     };
     // Cronologia appunti cambiata: salvataggio cifrato raggruppato.
     let task = if state.clip.dirty {
@@ -9931,6 +9951,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.lt_open = false;
             state.set_editor_keyboard(true);
             state.status = "Impostazioni LanguageTool salvate".to_string();
+            lt_panel::settings_changed(state);
         }
         Msg::AiOpen => {
             state.ai_endpoint = state.settings.ai_endpoint();
@@ -10450,7 +10471,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.panels.bottom_tab = if index == 2 {
                 0
             } else {
-                index.min(pq_panel::TAB)
+                index.min(lt_panel::TAB)
             };
             state.panels.bottom_open = true;
             resize_terminal_pty(state);
@@ -10637,6 +10658,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Rest(edit) => return rest_panel::update(state, edit),
         Msg::Pq(edit) => return pq_panel::update(state, edit),
         Msg::BibEditor(edit) => return bib_editor::update(state, edit),
+        Msg::Lt(edit) => return lt_panel::update(state, edit),
         Msg::Sheet(tab, edit) => return sheet_tab::update(state, tab, edit),
         Msg::CsvOpen(choice) => return sheet_tab::csv_answer(state, choice),
         Msg::CsvRemember(on) => {
@@ -13691,6 +13713,18 @@ fn is_image_url_simple(value: &str) -> bool {
     .any(|ext| path.ends_with(ext))
 }
 
+/// Suggerimenti LanguageTool come ondulate ambra.
+fn lt_grammar(diags: &[lt_panel::Diag]) -> Vec<oxi_editor::Diagnostic> {
+    diags
+        .iter()
+        .map(|d| oxi_editor::Diagnostic {
+            start: d.start as u64,
+            end: d.end as u64,
+            kind: oxi_editor::DiagKind::Grammar,
+        })
+        .collect()
+}
+
 /// Voci LanguageTool dell'ultimo controllo che toccano il cursore:
 /// `(inizio byte, fine byte, messaggio, suggerimenti)`. Il formato è
 /// quello di `parse_languagetool_in` nel plugin: `offset N (+L) [regola]
@@ -14679,7 +14713,10 @@ fn editor_context_info(state: &State, clicked: Option<usize>) -> context_menu::I
         wikilink: (mode == HighlightMode::Markdown)
             .then(|| wikilink_at_cursor(editor))
             .flatten(),
-        language_tool: languagetool_entries_at(&state.plugin_output, text, at),
+        language_tool: state
+            .active()
+            .and_then(|tab| lt_panel::entries_at(state, tab, at))
+            .unwrap_or_else(|| languagetool_entries_at(&state.plugin_output, text, at)),
         engines: Some(web_search::engines(&state.settings)),
     }
 }
@@ -17214,6 +17251,17 @@ fn bottom_panel(state: &State) -> Element<'_, Msg> {
     } else {
         header
     };
+    let header =
+        if state.settings.languagetool_enabled() || state.panels.bottom_tab == lt_panel::TAB {
+            header.push(panel_tab(
+                "LanguageTool",
+                state.panels.bottom_tab == lt_panel::TAB,
+                Msg::BottomTab(lt_panel::TAB),
+                c,
+            ))
+        } else {
+            header
+        };
     let header = if state.pq.loaded || state.panels.bottom_tab == pq_panel::TAB {
         header.push(panel_tab(
             "PQ",
@@ -17235,6 +17283,7 @@ fn bottom_panel(state: &State) -> Element<'_, Msg> {
         4 => spreadsheet_view(state),
         rest_panel::TAB => rest_panel::view(state),
         pq_panel::TAB => pq_panel::view(state),
+        lt_panel::TAB => lt_panel::view(state),
         _ => build_panel::view(state),
     };
     container(column![header, body].height(Length::Fill))
@@ -17311,6 +17360,7 @@ fn build_diagnostics_panel(state: &State) -> Element<'_, Msg> {
             oxi_editor::DiagKind::Error => "Errore",
             oxi_editor::DiagKind::Warning => "Avviso",
             oxi_editor::DiagKind::Info => "Info",
+            oxi_editor::DiagKind::Grammar => "LanguageTool",
         };
         let label = format!("{kind}  riga {line}:{column}");
         let row: Element<'_, Msg> = match path.clone() {
@@ -20342,8 +20392,14 @@ fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             return web_search::update(state, web_search::Edit::SettingsOpen);
         }
         Action::LtToggle => {
-            return update(state, Msg::SettingToggle(SettingKind::LanguageToolEnabled));
+            let task = update(state, Msg::SettingToggle(SettingKind::LanguageToolEnabled));
+            // Come il dock di upstream: compare all'attivazione.
+            if state.settings.languagetool_enabled() {
+                lt_panel::show(state);
+            }
+            return task;
         }
+        Action::LtCheck => return lt_panel::check_now(state),
         Action::LtSettings => return update(state, Msg::LtOpen),
         Action::SpreadsheetOpen => {
             state.status = "Apri foglio: scegli il file…".to_string();

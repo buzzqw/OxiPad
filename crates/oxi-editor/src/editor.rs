@@ -182,6 +182,8 @@ pub enum DiagKind {
     Error,
     Warning,
     Info,
+    /// Suggerimento LanguageTool (ondulata ambra, come upstream).
+    Grammar,
 }
 
 /// Intervallo inline evidenziato (riferimenti non definiti, duplicati,

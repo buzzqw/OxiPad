@@ -37,6 +37,7 @@
 #![forbid(unsafe_code)]
 
 pub mod builtin;
+pub mod languagetool;
 pub mod manifest;
 pub mod runtime;
 pub mod signature;
