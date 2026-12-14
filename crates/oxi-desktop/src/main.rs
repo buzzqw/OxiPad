@@ -16,8 +16,7 @@ use iced::keyboard::key::Named;
 use iced::widget::canvas;
 use iced::widget::canvas::{Canvas, Frame, Geometry};
 use iced::widget::{
-    Space, column, container, image, markdown, mouse_area, operation, row, scrollable, stack, text,
-    text_input,
+    Space, column, container, image, markdown, mouse_area, operation, row, scrollable, stack,
 };
 use iced::{
     Background, Border, Color, Element, Font, Length, Padding, Pixels, Point, Rectangle, Renderer,
@@ -110,6 +109,23 @@ mod themes;
 mod tools;
 mod web_search;
 use app::*;
+
+/// `iced::widget::text` con la traduzione dell'interfaccia (ADR 0019):
+/// tutto il crate usa questa, così ogni testo italiano mostrato passa
+/// da `i18n::tr` senza toccare i punti di chiamata.
+fn text<'a>(
+    content: impl iced::widget::text::IntoFragment<'a>,
+) -> iced::widget::Text<'a, Theme, Renderer> {
+    iced::widget::text(i18n::tr(content.into_fragment()))
+}
+
+/// `iced::widget::text_input` con il segnaposto tradotto (ADR 0019).
+fn text_input<'a, M: Clone>(
+    placeholder: &str,
+    value: &str,
+) -> iced::widget::TextInput<'a, M, Theme, Renderer> {
+    iced::widget::text_input(&i18n::tr(placeholder), value)
+}
 use textops::LineOp;
 mod toolbars;
 mod usage;
@@ -3334,6 +3350,9 @@ fn window_title(state: &State) -> String {
 }
 
 fn update(state: &mut State, msg: Msg) -> Task<Msg> {
+    // La lingua può cambiare da Preferenze, menu o file ricaricato:
+    // la vista che segue la usa già (un confronto se non cambia).
+    i18n::set_language(&i18n::effective_language(&state.settings));
     // La cache dei menu si invalida solo per messaggi che possono
     // cambiare il `menu::Context` (selezione, impostazioni, pannelli,
     // profilo attivo...). I flood di eventi mouse (Pointer a ogni

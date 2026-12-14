@@ -2,7 +2,7 @@
 //! `ui/table_grid_picker.py` e `ui/latex_insert_image_dialog.py`.
 //! Qui stanno i modelli, la generazione del codice e l'interfaccia.
 
-use iced::widget::{column, mouse_area, row, text, text_input};
+use iced::widget::{column, mouse_area, row};
 
 use super::*;
 use crate::langbar::{self, BarCmd, Snippet};
@@ -959,7 +959,7 @@ fn labelled<'a>(c: Chrome, label: &'static str, control: Element<'a, Msg>) -> El
 
 fn flag<'a>(c: Chrome, label: &'static str, on: bool, which: Flag) -> Element<'a, Msg> {
     iced::widget::Checkbox::new(on)
-        .label(label)
+        .label(crate::i18n::tr(label))
         .on_toggle(move |on| Msg::Bar(BarMsg::Flag(which, on)))
         .size(16.0)
         .text_size(13.0)

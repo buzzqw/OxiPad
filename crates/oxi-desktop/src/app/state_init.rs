@@ -12,6 +12,7 @@ impl State {
             && paths::legacy_settings_path().is_none_or(|p| !p.is_file())
             && !paths::session_path().is_file();
         let settings = AppSettings::load();
+        crate::i18n::set_language(&crate::i18n::effective_language(&settings));
         let workspace = if settings.restore_session() {
             Workspace::load_or_default(paths::session_path()).ok()
         } else {

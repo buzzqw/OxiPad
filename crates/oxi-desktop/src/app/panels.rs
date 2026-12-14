@@ -295,7 +295,7 @@ pub(crate) fn plugin_panel_rows<'a>(
                     rows.push(
                         container(
                             iced::widget::Checkbox::new(value)
-                                .label(label.clone())
+                                .label(crate::i18n::tr(label.clone()))
                                 .on_toggle(move |checked| {
                                     Msg::PluginPanelCheck(
                                         plugin_id.to_string(),

@@ -1353,7 +1353,7 @@ fn small<'a>(c: Chrome, label: impl Into<String>, msg: Option<Msg>) -> Element<'
 
 fn check<'a>(label: &'static str, on: bool, msg: fn(bool) -> Edit) -> Element<'a, Msg> {
     iced::widget::checkbox(on)
-        .label(label)
+        .label(crate::i18n::tr(label))
         .on_toggle(move |v| Msg::Pq(msg(v)))
         .size(14)
         .text_size(12)

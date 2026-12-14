@@ -149,7 +149,7 @@ pub(crate) fn settings_toggle_row(
 ) -> Element<'static, Msg> {
     // Checkbox built-in iced (equivalente Qt): stati hover/disabled dal widget.
     iced::widget::Checkbox::new(value)
-        .label(label.to_string())
+        .label(crate::i18n::tr(label.to_string()))
         .on_toggle(move |_| Msg::SettingToggle(kind))
         .size(16.0)
         .text_size(14.0)
@@ -209,6 +209,27 @@ pub(crate) fn settings_group<'a>(
 }
 
 /// Riga PickList Qt-like: label fissa + tendina built-in.
+/// Voce di una scelta: il valore resta quello salvato, l'etichetta è
+/// tradotta (ADR 0019).
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Shown {
+    pub(crate) value: String,
+    label: String,
+}
+
+impl Shown {
+    fn new(value: String) -> Self {
+        let label = crate::i18n::tr(value.as_str()).into_owned();
+        Self { value, label }
+    }
+}
+
+impl std::fmt::Display for Shown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
 pub(crate) fn choice_row(
     c: Chrome,
     label: &str,
@@ -221,21 +242,25 @@ pub(crate) fn choice_row(
             .size(14)
             .color(c.text)
             .width(Length::Fixed(220.0)),
-        iced::widget::PickList::new(options, Some(current), on_select)
-            .width(Length::Fill)
-            .padding(Padding::from([5.0, 10.0]))
-            .text_size(13.0)
-            .style(move |_, _status| iced::widget::pick_list::Style {
-                text_color: c.text,
-                placeholder_color: c.text_dim,
-                handle_color: c.text_dim,
-                background: Background::Color(c.panel),
-                border: Border {
-                    color: c.border,
-                    width: 1.0,
-                    radius: 4.0.into(),
-                },
-            }),
+        iced::widget::PickList::new(
+            options.into_iter().map(Shown::new).collect::<Vec<_>>(),
+            Some(Shown::new(current)),
+            move |shown: Shown| on_select(shown.value),
+        )
+        .width(Length::Fill)
+        .padding(Padding::from([5.0, 10.0]))
+        .text_size(13.0)
+        .style(move |_, _status| iced::widget::pick_list::Style {
+            text_color: c.text,
+            placeholder_color: c.text_dim,
+            handle_color: c.text_dim,
+            background: Background::Color(c.panel),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: 4.0.into(),
+            },
+        }),
     ]
     .spacing(8)
     .align_y(iced::Alignment::Center)
@@ -1262,7 +1287,7 @@ pub(crate) fn settings_overlay(state: &State) -> Element<'_, Msg> {
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
-            text("I menu seguono la lingua scelta; il resto dell'interfaccia resta in italiano finché la traduzione non è completa.")
+            text("Menu e interfaccia seguono la lingua scelta; dove una lingua non ha ancora un testo compare quello inglese.")
                 .size(11)
                 .color(c.text_dim),
             settings_divider(c),

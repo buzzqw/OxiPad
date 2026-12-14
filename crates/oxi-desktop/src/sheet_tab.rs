@@ -650,7 +650,7 @@ pub fn csv_overlay(state: &State) -> Element<'_, Msg> {
             .size(13)
             .color(c.text),
         iced::widget::checkbox(*remember)
-            .label("Ricorda la scelta")
+            .label(crate::i18n::tr("Ricorda la scelta"))
             .on_toggle(Msg::CsvRemember)
             .size(14)
             .text_size(12),
@@ -1707,7 +1707,7 @@ pub fn view<'a>(state: &'a State, tab: TabId, sheet: &'a SheetTab) -> Element<'a
             )
             .push(
                 iced::widget::checkbox(sheet.has_header)
-                    .label("Prima riga come intestazione colonne")
+                    .label(crate::i18n::tr("Prima riga come intestazione colonne"))
                     .on_toggle(move |on| Msg::Sheet(tab, Edit::Header(on)))
                     .size(13)
                     .text_size(12),
@@ -1863,7 +1863,10 @@ pub fn view<'a>(state: &'a State, tab: TabId, sheet: &'a SheetTab) -> Element<'a
         if sheet.sheets.len() > 1 && ask.kind != Export::Pdf {
             form = form.push(
                 iced::widget::checkbox(ask.all_sheets)
-                    .label(format!("Tutti i fogli ({})", sheet.sheets.len()))
+                    .label(crate::i18n::tr(format!(
+                        "Tutti i fogli ({})",
+                        sheet.sheets.len()
+                    )))
                     .on_toggle(move |on| Msg::Sheet(tab, Edit::ExportAll(on)))
                     .size(14)
                     .text_size(12),

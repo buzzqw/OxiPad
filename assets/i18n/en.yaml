@@ -420,7 +420,7 @@ strings:
   button.add: Add
   button.apply: Apply
   button.browse: Browse...
-  button.cancel: Undo
+  button.cancel: Cancel
   button.clear: Clear
   button.close: Close
   button.copy: Copy
@@ -2118,7 +2118,7 @@ strings:
   plugin.search_results.shortcut: Ctrl+Alt+F
   plugin.search_results.summary: 🔍 "{query}" — {total} occurrence{s} in {n_files} file{fs}
   plugin.search_results.summary_single: 🔍 "{query}" — {total} occurrence in {n_files} file
-  plugin.spreadsheet.csv_open_cancel: Undo
+  plugin.spreadsheet.csv_open_cancel: Cancel
   plugin.spreadsheet.csv_open_plugin: Use spreadsheet plugin
   plugin.spreadsheet.csv_open_prompt: How do you want to open «{name}»?
   plugin.spreadsheet.csv_open_text: Open as plain text
@@ -2495,7 +2495,7 @@ strings:
   split_view.panel_n: Panel {n}
   spreadsheet.add_rows_hint: (at the end if no row is selected)
   spreadsheet.all_zero: All values are zero
-  spreadsheet.btn_cancel: Undo
+  spreadsheet.btn_cancel: Cancel
   spreadsheet.btn_close: Close
   spreadsheet.btn_del_rows: − Del. rows
   spreadsheet.btn_filter_clear: ✗ Clear
@@ -2623,7 +2623,7 @@ strings:
   table_grid_picker.num_rows: Number of rows
   table_grid_picker.right_border_last: 'Right border (last column):'
   table_grid_picker.row_label: 'Row:'
-  table_grid_picker.rows_group: Lines
+  table_grid_picker.rows_group: Rows
   table_grid_picker.top_border: Top border
   table_grid_picker.use_booktabs: Use booktabs  (\toprule / \midrule / \bottomrule)
   table_grid_picker.use_booktabs_tip: "Replaces \\hline with booktabs commands:\n  row 0 → \\toprule\n  middle rows → \\midrule\n  last row → \\bottomrule\nRequires \\usepackage{booktabs}"
@@ -2999,7 +2999,7 @@ strings:
   tooltip.preview_prev: Previous page  [PgUp]
   tooltip.preview_sync_toggle: Enable/disable PDF ↔ TeX navigation sync
   tooltip.preview_synctex: 'SyncTeX active: click the PDF to go to the source line'
-  tooltip.preview_synctex_continuous: ''
+  tooltip.preview_synctex_continuous: 'SyncTeX active (continuous scroll): click the PDF to go to the source line'
   tooltip.preview_zoom_custom: Custom zoom (percentage)
   tooltip.preview_zoom_in: Zoom in  [Ctrl++]
   tooltip.preview_zoom_out: Zoom out  [Ctrl+-]

@@ -3,8 +3,8 @@
 //! separatori, ripristino, OK/Annulla.
 
 use crate::menu::{self, Action};
-use crate::{Msg, State};
-use iced::widget::{Space, column, container, mouse_area, row, scrollable, text, text_input};
+use crate::{Msg, State, text, text_input};
+use iced::widget::{Space, column, container, mouse_area, row, scrollable};
 use iced::{Background, Border, Element, Length, Padding};
 use std::collections::{BTreeMap, HashMap};
 

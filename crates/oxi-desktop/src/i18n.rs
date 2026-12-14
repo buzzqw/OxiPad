@@ -7,7 +7,8 @@
 //! lingua → inglese → italiano. Le mappe sono parsate una volta
 //! e cachate (`Arc`): nessun costo per frame oltre ai lookup.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::Deserialize;
@@ -47,6 +48,24 @@ fn yaml_for(lang: &str) -> Option<&'static str> {
         "hi" => Some(YAML_HI),
         _ => None,
     }
+}
+
+const YAML_UI_EN: &str = include_str!("../../../assets/i18n/ui.en.yaml");
+
+/// Tabella dell'interfaccia OxiPad (testo italiano → traduzione) per
+/// lingua; le lingue senza file proprio ripiegano sull'inglese.
+fn ui_yaml_for(lang: &str) -> Option<&'static str> {
+    match lang {
+        "it" => None,
+        _ => Some(YAML_UI_EN),
+    }
+}
+
+#[derive(Deserialize)]
+struct UiFile {
+    #[allow(dead_code)]
+    language: String,
+    strings: HashMap<String, String>,
 }
 
 /// Lingue con tabella disponibile.
@@ -151,6 +170,11 @@ pub fn effective_language(settings: &AppSettings) -> String {
     {
         return lang;
     }
+    // Nei test la lingua di sistema non conta: i controlli sui testi
+    // restano gli stessi su ogni macchina.
+    if cfg!(test) {
+        return "it".to_string();
+    }
     let env = std::env::var("LC_ALL")
         .or_else(|_| std::env::var("LANG"))
         .unwrap_or_default();
@@ -184,6 +208,381 @@ pub fn translate_key(lang: &str, key: &str) -> String {
         .get(key)
         .cloned()
         .unwrap_or_else(|| key.to_string())
+}
+
+// ---------------------------------------------------------------
+// Traduzione dell'interfaccia (ADR 0019)
+// ---------------------------------------------------------------
+
+/// Un pezzo di un modello: testo fisso o segnaposto (`{}`, `{nome}`,
+/// `{:.1}`, `{nome:?}`). I segnaposto senza nome sono numerati in
+/// ordine di comparsa.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Piece {
+    Lit(String),
+    Hole(String),
+}
+
+fn parse_template(source: &str) -> Vec<Piece> {
+    let mut pieces = Vec::new();
+    let mut literal = String::new();
+    let mut positional = 0usize;
+    let mut chars = source.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+                literal.push('{');
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+                literal.push('}');
+            }
+            '{' => {
+                let mut inner = String::new();
+                for d in chars.by_ref() {
+                    if d == '}' {
+                        break;
+                    }
+                    inner.push(d);
+                }
+                let name = inner.split(':').next().unwrap_or_default();
+                let name = if name.is_empty() {
+                    positional += 1;
+                    format!("#{}", positional - 1)
+                } else {
+                    name.to_string()
+                };
+                if !literal.is_empty() {
+                    pieces.push(Piece::Lit(std::mem::take(&mut literal)));
+                }
+                pieces.push(Piece::Hole(name));
+            }
+            _ => literal.push(c),
+        }
+    }
+    if !literal.is_empty() {
+        pieces.push(Piece::Lit(literal));
+    }
+    pieces
+}
+
+/// Messaggio formattato traducibile: sorgente italiana e traduzione
+/// divise in pezzi.
+struct Template {
+    source: Vec<Piece>,
+    target: Vec<Piece>,
+}
+
+impl Template {
+    /// Utile solo se il testo fisso dice qualcosa (almeno tre lettere)
+    /// e se due segnaposto non sono attaccati: «{}{}» non si può
+    /// dividere senza ambiguità.
+    fn new(source: &str, target: &str) -> Option<Self> {
+        let source = parse_template(source);
+        let letters: usize = source
+            .iter()
+            .map(|piece| match piece {
+                Piece::Lit(text) => text.chars().filter(|c| c.is_alphabetic()).count(),
+                Piece::Hole(_) => 0,
+            })
+            .sum();
+        let adjacent = source
+            .windows(2)
+            .any(|pair| matches!(pair, [Piece::Hole(_), Piece::Hole(_)]));
+        if letters < 3 || adjacent || !source.iter().any(|p| matches!(p, Piece::Hole(_))) {
+            return None;
+        }
+        Some(Self {
+            source,
+            target: parse_template(target),
+        })
+    }
+
+    /// Valori dei segnaposto se `text` è un'istanza del modello.
+    fn captures<'t>(&self, text: &'t str) -> Option<Vec<(&str, &'t str)>> {
+        let mut rest = text;
+        let mut values = Vec::new();
+        let mut open: Option<&str> = None;
+        let count = self.source.len();
+        for (index, piece) in self.source.iter().enumerate() {
+            match piece {
+                Piece::Lit(literal) => {
+                    if let Some(name) = open.take() {
+                        // L'ultimo testo fisso chiude la stringa; gli
+                        // altri si cercano alla prima occorrenza.
+                        let at = if index + 1 == count {
+                            rest.strip_suffix(literal.as_str()).map(str::len)?
+                        } else {
+                            rest.find(literal.as_str())?
+                        };
+                        values.push((name, &rest[..at]));
+                        rest = &rest[at + literal.len()..];
+                    } else {
+                        rest = rest.strip_prefix(literal.as_str())?;
+                    }
+                }
+                Piece::Hole(name) => open = Some(name.as_str()),
+            }
+        }
+        if let Some(name) = open {
+            values.push((name, rest));
+            rest = "";
+        }
+        rest.is_empty().then_some(values)
+    }
+
+    /// Compone la traduzione; `inner` traduce i valori, che possono
+    /// essere a loro volta messaggi («6 caratteri» dentro «selezione:»).
+    fn render(&self, values: &[(&str, &str)], inner: &dyn Fn(&str) -> Option<String>) -> String {
+        let mut out = String::new();
+        for piece in &self.target {
+            match piece {
+                Piece::Lit(text) => out.push_str(text),
+                Piece::Hole(name) => {
+                    if let Some((_, value)) = values.iter().find(|(n, _)| n == name) {
+                        match inner(value) {
+                            Some(translated) => out.push_str(&translated),
+                            None => out.push_str(value),
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Tabelle pronte di una lingua: testi esatti e modelli indicizzati
+/// per il primo carattere del testo fisso iniziale.
+struct UiLang {
+    exact: HashMap<&'static str, &'static str>,
+    templates: Vec<Template>,
+    by_first: HashMap<char, Vec<usize>>,
+    leading_hole: Vec<usize>,
+}
+
+impl UiLang {
+    fn build(lang: &str) -> Self {
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        // 1. Le traduzioni upstream della lingua, per valore italiano.
+        //    Per l'interfaccia vincono le chiavi di pulsanti e dialoghi:
+        //    «Annulla» di un dialogo è «Cancel», non l'«Undo» del menu.
+        //    In inglese la tabella OxiPad viene prima (corregge le voci
+        //    ambigue); nelle altre lingue è la riserva.
+        let ui: Vec<(String, String)> = ui_yaml_for(lang)
+            .and_then(|yaml| serde_yaml::from_str::<UiFile>(yaml).ok())
+            .map(|file| file.strings.into_iter().collect())
+            .unwrap_or_default();
+        let upstream = interface_pairs(lang);
+        let (first, second) = if lang == "en" {
+            (ui, upstream)
+        } else {
+            (upstream, ui)
+        };
+        let known: HashSet<String> = first.iter().map(|(k, _)| k.clone()).collect();
+        pairs.extend(first);
+        pairs.extend(second.into_iter().filter(|(k, _)| !known.contains(k)));
+        let mut exact = HashMap::new();
+        let mut templates = Vec::new();
+        for (source, target) in pairs {
+            if source == target {
+                continue;
+            }
+            if source.contains('{')
+                && let Some(template) = Template::new(&source, &target)
+            {
+                templates.push(template);
+            }
+            // Le chiavi restano anche esatte: un modello usato senza
+            // `format!` si mostra così com'è.
+            let source: &'static str = Box::leak(source.into_boxed_str());
+            let target: &'static str = Box::leak(target.into_boxed_str());
+            exact.insert(source, target);
+        }
+        // I modelli più specifici (più testo fisso) prima.
+        templates.sort_by_key(|t: &Template| {
+            std::cmp::Reverse(
+                t.source
+                    .iter()
+                    .map(|p| match p {
+                        Piece::Lit(text) => text.len(),
+                        Piece::Hole(_) => 0,
+                    })
+                    .sum::<usize>(),
+            )
+        });
+        let mut by_first: HashMap<char, Vec<usize>> = HashMap::new();
+        let mut leading_hole = Vec::new();
+        for (index, template) in templates.iter().enumerate() {
+            match template.source.first() {
+                Some(Piece::Lit(text)) => by_first
+                    .entry(text.chars().next().unwrap_or_default())
+                    .or_default()
+                    .push(index),
+                _ => leading_hole.push(index),
+            }
+        }
+        Self {
+            exact,
+            templates,
+            by_first,
+            leading_hole,
+        }
+    }
+
+    fn translate(&self, text: &str) -> Option<Cow<'static, str>> {
+        self.translate_at(text, 0)
+    }
+
+    fn translate_at(&self, text: &str, depth: usize) -> Option<Cow<'static, str>> {
+        if let Some(found) = self.exact.get(text) {
+            return Some(Cow::Borrowed(found));
+        }
+        let first = text.chars().next()?;
+        let candidates = self
+            .by_first
+            .get(&first)
+            .into_iter()
+            .flatten()
+            .chain(&self.leading_hole);
+        for &index in candidates {
+            let template = &self.templates[index];
+            if let Some(values) = template.captures(text) {
+                let inner = |value: &str| {
+                    (depth == 0)
+                        .then(|| self.translate_at(value, depth + 1))
+                        .flatten()
+                        .map(Cow::into_owned)
+                };
+                return Some(Cow::Owned(template.render(&values, &inner)));
+            }
+        }
+        None
+    }
+}
+
+/// Coppie italiano → lingua da upstream per l'interfaccia. Un valore
+/// italiano su più chiavi prende la chiave della famiglia più adatta a
+/// un testo mostrato fuori dai menu; le «&&» di Qt tornano «&».
+fn interface_pairs(lang: &str) -> Vec<(String, String)> {
+    fn rank(key: &str) -> u8 {
+        const ORDER: [&str; 6] = ["button.", "dialog.", "label.", "msg.", "pref.", "tooltip."];
+        ORDER
+            .iter()
+            .position(|prefix| key.starts_with(prefix))
+            .map_or(
+                if key.starts_with("action.") || key.starts_with("menu.") {
+                    8
+                } else {
+                    7
+                },
+                |i| u8::try_from(i).unwrap_or(7),
+            )
+    }
+    let (Some(target), english) = (lang_map(lang), lang_map("en")) else {
+        return Vec::new();
+    };
+    let mut best: HashMap<&str, (u8, &str)> = HashMap::new();
+    let italian = italian_map();
+    for (key, value) in italian.iter() {
+        let Some(translated) = target
+            .get(key)
+            .or_else(|| english.as_ref().and_then(|en| en.get(key)))
+        else {
+            continue;
+        };
+        let candidate = (rank(key), translated.as_str());
+        best.entry(value.as_str())
+            .and_modify(|current| {
+                if candidate.0 < current.0 {
+                    *current = candidate;
+                }
+            })
+            .or_insert(candidate);
+    }
+    best.into_iter()
+        .map(|(source, (_, translated))| (source.to_string(), translated.replace("&&", "&")))
+        .collect()
+}
+
+fn ui_cache() -> &'static Mutex<HashMap<String, Arc<UiLang>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<UiLang>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+thread_local! {
+    /// Lingua dell'interfaccia del thread che disegna (`None` =
+    /// italiano, nessun lavoro). Per thread: i test in parallelo non si
+    /// disturbano.
+    static CURRENT: std::cell::RefCell<(String, Option<Arc<UiLang>>)> =
+        std::cell::RefCell::new(("it".to_string(), None));
+    /// Esiti dei modelli (e dei testi senza traduzione) già calcolati:
+    /// la vista ridisegna gli stessi testi a ogni messaggio. Limitata,
+    /// si svuota quando cresce troppo (contatori, percentuali…).
+    static MEMO: std::cell::RefCell<HashMap<String, Option<String>>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+const MEMO_MAX: usize = 2048;
+
+/// Imposta la lingua dell'interfaccia; costa un confronto se non
+/// cambia.
+pub fn set_language(lang: &str) {
+    CURRENT.with(|current| {
+        let mut current = current.borrow_mut();
+        if current.0 == lang {
+            return;
+        }
+        let tables = (lang != "it" && supported(lang)).then(|| {
+            ui_cache()
+                .lock()
+                .unwrap()
+                .entry(lang.to_string())
+                .or_insert_with(|| Arc::new(UiLang::build(lang)))
+                .clone()
+        });
+        *current = (lang.to_string(), tables);
+        MEMO.with(|memo| memo.borrow_mut().clear());
+    });
+}
+
+/// Traduce un testo dell'interfaccia scritto in italiano. I testi
+/// lunghi o su più righe oltre i 400 caratteri (contenuti, non
+/// etichette) e quelli senza traduzione restano come sono.
+#[must_use]
+pub fn tr<'a>(text: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
+    let text = text.into();
+    if text.len() > 400 {
+        return text;
+    }
+    CURRENT.with(|current| {
+        let current = current.borrow();
+        let Some(tables) = current.1.as_ref() else {
+            return text;
+        };
+        if let Some(found) = tables.exact.get(text.as_ref()) {
+            return Cow::Borrowed(*found);
+        }
+        MEMO.with(|memo| {
+            if let Some(known) = memo.borrow().get(text.as_ref()) {
+                return match known {
+                    Some(translated) => Cow::Owned(translated.clone()),
+                    None => text,
+                };
+            }
+            let result = tables.translate(&text).map(Cow::into_owned);
+            let mut memo = memo.borrow_mut();
+            if memo.len() >= MEMO_MAX {
+                memo.clear();
+            }
+            memo.insert(text.to_string(), result.clone());
+            match result {
+                Some(translated) => Cow::Owned(translated),
+                None => text,
+            }
+        })
+    })
 }
 
 /// Traduce un'etichetta; un prefisso decorativo (emoji come «🖊  » o
@@ -262,6 +661,106 @@ pub fn tooltip_for_title(lang: &str, title: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR 0019: l'italiano non costa nulla e resta identico; in
+    /// inglese passano sia i testi fissi sia i messaggi formattati; il
+    /// tedesco usa le chiavi di upstream e ripiega sull'inglese.
+    #[test]
+    fn interface_texts_follow_the_language() {
+        set_language("it");
+        assert_eq!(tr("Nessun documento aperto"), "Nessun documento aperto");
+        set_language("en");
+        assert_eq!(tr("Nessun documento aperto"), "No document open");
+        assert_eq!(
+            tr("PDF non trovato per tesi.tex"),
+            "PDF not found for tesi.tex"
+        );
+        assert_eq!(tr("Pagina 3 di 12"), "Page 3 of 12");
+        assert_eq!(tr("Riga 4, Col 7"), "Line 4, Col 7");
+        assert_eq!(
+            tr("Testo copiato negli appunti (42 caratteri)"),
+            "Text copied to the clipboard (42 characters)"
+        );
+        assert_eq!(tr("Annulla"), "Cancel", "nei dialoghi è «Cancel»");
+        assert_eq!(
+            tr("(selezione: 6 caratteri, 2 righe)"),
+            "(selection: 6 characters, 2 lines)"
+        );
+        // Testo dell'utente: resta com'è.
+        assert_eq!(tr("capitolo 3 della tesi"), "capitolo 3 della tesi");
+        set_language("de");
+        let save = tr("Salva tutto");
+        assert_ne!(save, "Salva tutto");
+        assert_ne!(save, "Save all", "il tedesco di upstream viene prima");
+        assert_eq!(tr("Nessun documento aperto"), "No document open");
+        set_language("it");
+        assert_eq!(tr("Pagina 3 di 12"), "Pagina 3 di 12");
+    }
+
+    /// Costo per testo disegnato: una vista ha qualche centinaio di
+    /// testi, quindi anche il caso peggiore (modello o nessuna
+    /// corrispondenza) deve stare ben sotto il microsecondo per voce.
+    #[test]
+    fn translation_is_cheap() {
+        set_language("en");
+        let samples = [
+            "Nessun documento aperto",
+            "Pagina 3 di 12",
+            "(selezione: 6 caratteri, 2 righe)",
+            "capitolo 3 della tesi",
+            "main.rs",
+        ];
+        let _ = tr(samples[0]);
+        let start = std::time::Instant::now();
+        let mut total = 0usize;
+        for _ in 0..2_000 {
+            for sample in samples {
+                total += tr(sample).len();
+            }
+        }
+        let elapsed = start.elapsed();
+        eprintln!("10000 traduzioni: {elapsed:?} ({total} byte)");
+        set_language("it");
+        assert!(elapsed.as_millis() < 20, "{elapsed:?}");
+    }
+
+    /// Ogni voce della tabella conserva i segnaposto: un messaggio
+    /// tradotto non perde mai un valore.
+    #[test]
+    fn ui_table_keeps_every_placeholder() {
+        let file: UiFile = serde_yaml::from_str(YAML_UI_EN).expect("ui.en.yaml");
+        assert!(file.strings.len() > 1500, "{}", file.strings.len());
+        for (source, target) in &file.strings {
+            let holes = |text: &str| {
+                let mut names: Vec<String> = parse_template(text)
+                    .into_iter()
+                    .filter_map(|piece| match piece {
+                        Piece::Hole(name) => Some(name),
+                        Piece::Lit(_) => None,
+                    })
+                    .collect();
+                names.sort();
+                names
+            };
+            assert_eq!(holes(source), holes(target), "{source:?} → {target:?}");
+        }
+    }
+
+    #[test]
+    fn templates_split_on_their_literals() {
+        let template = Template::new("{} «{}»  ({} occorrenze in {} file)", "x").expect("ok");
+        let values = template
+            .captures("Trova «a b»  (3 occorrenze in 2 file)")
+            .expect("match");
+        assert_eq!(
+            values,
+            vec![("#0", "Trova"), ("#1", "a b"), ("#2", "3"), ("#3", "2")]
+        );
+        assert!(template.captures("Trova «a b»").is_none());
+        // Senza testo fisso significativo non è un modello.
+        assert!(Template::new("{}: {error}", "{}: {error}").is_none());
+        assert!(Template::new("{}{}", "{}{}").is_none());
+    }
 
     #[test]
     fn decorative_prefix_is_kept_and_the_rest_translated() {

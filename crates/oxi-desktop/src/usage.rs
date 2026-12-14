@@ -115,7 +115,7 @@ const GIORNI: [&str; 7] = [
 #[must_use]
 pub fn clock_text(now: chrono::DateTime<chrono::Local>) -> String {
     use chrono::Datelike;
-    let raw = GIORNI[now.weekday().num_days_from_monday() as usize];
+    let raw = crate::i18n::tr(GIORNI[now.weekday().num_days_from_monday() as usize]);
     // NotePadPQ mostra il giorno con l'iniziale maiuscola (QLocale).
     let mut chars = raw.chars();
     let day = chars

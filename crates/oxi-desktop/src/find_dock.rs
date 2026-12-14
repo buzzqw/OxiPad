@@ -444,7 +444,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
 
 fn check<'a>(c: Chrome, label: &'a str, on: bool, message: Msg) -> Element<'a, Msg> {
     iced::widget::Checkbox::new(on)
-        .label(label)
+        .label(crate::i18n::tr(label))
         .on_toggle(move |_| message.clone())
         .size(15.0)
         .text_size(12.0)

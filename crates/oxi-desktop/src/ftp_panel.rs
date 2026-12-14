@@ -794,7 +794,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             .size(11)
             .style(qt_line_edit_style(c)),
         iced::widget::checkbox(ftp.remember)
-            .label("Ricorda")
+            .label(crate::i18n::tr("Ricorda"))
             .on_toggle(|on| Msg::Ftp(Edit::Remember(on)))
             .size(13)
             .text_size(11),
@@ -1013,7 +1013,9 @@ pub fn profile_overlay(state: &State) -> Element<'_, Msg> {
     if p.protocol == Protocol::Ftp {
         form = form.push(
             iced::widget::checkbox(p.allow_insecure_ftp)
-                .label("Consenti FTP non sicuro (credenziali e file in chiaro)")
+                .label(crate::i18n::tr(
+                    "Consenti FTP non sicuro (credenziali e file in chiaro)",
+                ))
                 .on_toggle(|on| Msg::Ftp(Edit::Insecure(on)))
                 .size(14)
                 .text_size(12),

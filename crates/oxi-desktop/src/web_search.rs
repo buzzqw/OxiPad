@@ -564,7 +564,7 @@ pub fn settings_overlay(state: &State) -> Element<'_, Msg> {
     for (index, (_, name, _)) in BUILTIN.iter().enumerate() {
         builtin = builtin.push(
             iced::widget::checkbox(ui.enabled[index])
-                .label(*name)
+                .label(crate::i18n::tr(*name))
                 .on_toggle(move |_| Msg::WebSearch(Edit::Toggle(index)))
                 .size(14)
                 .text_size(12),

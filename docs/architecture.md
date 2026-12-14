@@ -23,6 +23,12 @@ and the dispatch; the rest is split by function under `src/app/`
 `impl State` blocks and the six `update_*` message groups). See
 [ADR 0018](adr/0018-spezzare-main-rs.md).
 
+The interface is translated at draw time: the crate-level `text()` and
+`text_input()` wrappers pass every string through `i18n::tr`, which
+looks up the Italian text (or a `{}` template) in the upstream tables
+and `assets/i18n/ui.en.yaml`. See
+[ADR 0019](adr/0019-interfaccia-tradotta-per-testo-italiano.md).
+
 The legacy PyO3 oracle crates (`oxi-*-py`) were removed once parity
 closed: the 2.3.0 tree is preserved at tag `v2.3.0-oracle`, and the
 differential fixtures under `fixtures/` remain as data (see

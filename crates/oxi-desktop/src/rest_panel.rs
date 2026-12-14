@@ -1817,7 +1817,7 @@ fn request_area(state: &State) -> Element<'_, Msg> {
                         .text_size(12),
                     Space::new().width(Length::Fill),
                     iced::widget::checkbox(rest.show_secret)
-                        .label("Mostra valore")
+                        .label(crate::i18n::tr("Mostra valore"))
                         .on_toggle(|on| Msg::Rest(Edit::ShowSecret(on)))
                         .size(14)
                         .text_size(12),
@@ -2088,7 +2088,7 @@ fn response_area(state: &State) -> Element<'_, Msg> {
         ),
         Space::new().width(Length::Fill),
         iced::widget::checkbox(rest.pretty)
-            .label("Pretty")
+            .label(crate::i18n::tr("Pretty"))
             .on_toggle(|on| Msg::Rest(Edit::Pretty(on)))
             .size(14)
             .text_size(12),
@@ -2259,12 +2259,12 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         input(c, "30", &rest.timeout, Edit::Timeout).width(Length::Fixed(50.0)),
         label(c, "s"),
         iced::widget::checkbox(r.verify_ssl)
-            .label("SSL verify")
+            .label(crate::i18n::tr("SSL verify"))
             .on_toggle(|on| Msg::Rest(Edit::Ssl(on)))
             .size(14)
             .text_size(12),
         iced::widget::checkbox(r.allow_redirects)
-            .label("Redirect")
+            .label(crate::i18n::tr("Redirect"))
             .on_toggle(|on| Msg::Rest(Edit::Redirect(on)))
             .size(14)
             .text_size(12),

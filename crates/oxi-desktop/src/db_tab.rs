@@ -2024,7 +2024,7 @@ fn export_overlay<'a>(state: &'a State, tab: TabId, ui: &'a ExportUi) -> Element
     }
     form = form.push(
         iced::widget::checkbox(ui.header)
-            .label("Includi riga di intestazione")
+            .label(crate::i18n::tr("Includi riga di intestazione"))
             .on_toggle(move |on| Msg::Db(tab, Edit::ExportHeader(on)))
             .size(14)
             .text_size(12),
@@ -2033,7 +2033,7 @@ fn export_overlay<'a>(state: &'a State, tab: TabId, ui: &'a ExportUi) -> Element
     if ui.table.is_none() {
         form = form.push(
             iced::widget::radio(
-                format!("Pagina corrente  ({rows_count} righe)"),
+                crate::i18n::tr(format!("Pagina corrente  ({rows_count} righe)")).into_owned(),
                 Rows::Page,
                 Some(ui.rows),
                 move |r| Msg::Db(tab, Edit::ExportRows(r)),
@@ -2045,11 +2045,12 @@ fn export_overlay<'a>(state: &'a State, tab: TabId, ui: &'a ExportUi) -> Element
     form = form
         .push(
             iced::widget::radio(
-                if ui.table.is_some() {
+                crate::i18n::tr(if ui.table.is_some() {
                     "Tutte le righe della tabella"
                 } else {
                     "Tutte le righe (ri-esegue la query senza limite)"
-                },
+                })
+                .into_owned(),
                 Rows::All,
                 Some(ui.rows),
                 move |r| Msg::Db(tab, Edit::ExportRows(r)),
@@ -2059,9 +2060,12 @@ fn export_overlay<'a>(state: &'a State, tab: TabId, ui: &'a ExportUi) -> Element
         )
         .push(
             row![
-                iced::widget::radio("Prime N righe:", Rows::First, Some(ui.rows), move |r| {
-                    Msg::Db(tab, Edit::ExportRows(r))
-                },)
+                iced::widget::radio(
+                    crate::i18n::tr("Prime N righe:").into_owned(),
+                    Rows::First,
+                    Some(ui.rows),
+                    move |r| { Msg::Db(tab, Edit::ExportRows(r)) },
+                )
                 .size(14)
                 .text_size(12),
                 text_input("1000", &ui.limit)

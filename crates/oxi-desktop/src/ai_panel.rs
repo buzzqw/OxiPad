@@ -1704,7 +1704,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     if thinking_supported(ai) {
         options = options.push(
             iced::widget::checkbox(ai.thinking)
-                .label("Extended Thinking")
+                .label(crate::i18n::tr("Extended Thinking"))
                 .on_toggle(|on| Msg::Ai(Edit::Thinking(on)))
                 .size(13)
                 .text_size(11),
@@ -1712,7 +1712,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     }
     options = options.push(
         iced::widget::checkbox(ai.inline)
-            .label("✏ Inline edit")
+            .label(crate::i18n::tr("✏ Inline edit"))
             .on_toggle(|on| Msg::Ai(Edit::Inline(on)))
             .size(13)
             .text_size(11),

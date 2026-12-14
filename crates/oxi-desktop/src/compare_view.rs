@@ -997,7 +997,7 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
         iced::widget::pick_list(Ws::ALL, Some(ui.ws), |ws| Msg::Compare(Edit::Ws(ws)))
             .text_size(12),
         iced::widget::checkbox(ui.three_way)
-            .label("A 3 vie")
+            .label(crate::i18n::tr("A 3 vie"))
             .on_toggle(|on| Msg::Compare(Edit::ThreeWay(on)))
             .size(14)
             .text_size(12),
@@ -1097,7 +1097,7 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
     });
     let bottom = row![
         iced::widget::checkbox(ui.edit_mode)
-            .label("Modifica inline")
+            .label(crate::i18n::tr("Modifica inline"))
             .on_toggle(|on| Msg::Compare(Edit::InlineMode(on)))
             .size(14)
             .text_size(12),
