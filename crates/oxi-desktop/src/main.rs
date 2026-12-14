@@ -107,8 +107,10 @@ mod terminal_emu;
 mod textops;
 mod themes;
 mod tools;
+mod utilities;
 mod web_search;
 use app::*;
+use utilities::*;
 
 /// `iced::widget::text` con la traduzione dell'interfaccia (ADR 0019):
 /// tutto il crate usa questa, così ogni testo italiano mostrato passa
@@ -733,6 +735,12 @@ const EXPORT_FORMATS: &[ExportFormat] = &[
 
 #[derive(Debug, Clone)]
 enum Msg {
+    /// Dialogo `sort_dialog` (A-04 fase 2).
+    Sort(sort_dialog::Edit),
+    /// Dialogo `crypto_dialog` (A-04 fase 2).
+    Crypto(crypto_dialog::Edit),
+    /// Dialogo `keybinding_editor` (A-04 fase 2).
+    Keybinding(keybinding_editor::Edit),
     /// Rapporto di «Verifica toolchain», calcolato fuori dalla UI.
     ToolchainReady(String),
     ToggleTop(usize),
@@ -769,19 +777,8 @@ enum Msg {
     GotoAnythingSubmit,
     GotoAnythingRun(usize),
     GotoAnythingClose,
-    SortPick(SortChoice),
-    SortSubmit,
-    SortClose,
     PromptInput(String),
     PromptStep(i64),
-    CryptoOpen(bool),
-    CryptoClose,
-    CryptoAlgorithm(usize),
-    CryptoPassword(String),
-    CryptoToggleShow,
-    CryptoToggleLegacy,
-    CryptoShift(String),
-    CryptoSubmit,
     HelpOpen,
     HelpClose,
     HelpQuery(String),
@@ -833,44 +830,18 @@ enum Msg {
     GeneratePdfPicked(Option<PathBuf>),
     TabContextMenu(TabId),
     TabContextRun(Action, TabId),
-    ColorInput(String),
-    ColorInsert(String),
-    ColorCopy(String),
-    ColorClose,
-    RegexTesterInput(String),
-    RegexTesterReplace(String),
-    RegexTesterToggleFlag(u8, bool),
-    RegexTesterText(iced::widget::text_editor::Action),
-    RegexTesterCopy,
-    RegexTesterClear,
-    RegexTesterClose,
-    NumberConverterInput(u8, String),
-    NumberConverterClear,
-    NumberConverterClose,
-    LoremAdjust(u8, i8),
-    LoremSeparator(u8),
-    LoremClassic(bool),
-    LoremGenerate,
-    LoremInsert,
-    LoremClose,
-    TextConverterKind(u8),
-    TextConverterText(iced::widget::text_editor::Action),
-    TextConverterRun(bool),
-    TextConverterSwap,
-    TextConverterCopy,
-    TextConverterClose,
-    ColumnStatsCopy,
-    ColumnStatsClose,
-    KeybindingFilter(String),
-    KeybindingSelect(usize),
-    KeybindingDraft(String),
-    KeybindingCapture,
-    KeybindingAssign,
-    KeybindingRemove,
-    KeybindingResetOne,
-    KeybindingResetAll,
-    KeybindingOk,
-    KeybindingCancel,
+    /// Dialogo `color_picker` (A-04 fase 2).
+    ColorPicker(color_picker::Edit),
+    /// Dialogo `regex_tester` (A-04 fase 2).
+    RegexTester(regex_tester::Edit),
+    /// Dialogo `number_converter` (A-04 fase 2).
+    NumberConverter(number_converter::Edit),
+    /// Dialogo `lorem` (A-04 fase 2).
+    Lorem(lorem::Edit),
+    /// Dialogo `text_converter` (A-04 fase 2).
+    TextConverter(text_converter::Edit),
+    /// Dialogo `column_stats` (A-04 fase 2).
+    ColumnStats(column_stats::Edit),
     LtOpen,
     LtClose,
     AiOpen,
@@ -1294,47 +1265,6 @@ impl SplitView {
     }
 }
 
-/// Criterio del dialogo «Ordina righe…» (NotePadPQ `action_sort_lines_dialog`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum SortChoice {
-    #[default]
-    Asc,
-    Desc,
-    LengthAsc,
-    LengthDesc,
-    Random,
-}
-
-impl SortChoice {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Asc => "Alfabetico crescente (A→Z)",
-            Self::Desc => "Alfabetico decrescente (Z→A)",
-            Self::LengthAsc => "Per lunghezza crescente",
-            Self::LengthDesc => "Per lunghezza decrescente",
-            Self::Random => "Casuale",
-        }
-    }
-
-    fn op(self) -> LineOp {
-        match self {
-            Self::Asc => LineOp::SortAsc,
-            Self::Desc => LineOp::SortDesc,
-            Self::LengthAsc => LineOp::SortLengthAsc,
-            Self::LengthDesc => LineOp::SortLengthDesc,
-            Self::Random => LineOp::SortRandom,
-        }
-    }
-}
-
-const SORT_CHOICES: [SortChoice; 5] = [
-    SortChoice::Asc,
-    SortChoice::Desc,
-    SortChoice::LengthAsc,
-    SortChoice::LengthDesc,
-    SortChoice::Random,
-];
-
 /// Richiesta di un valore prima di eseguire un comando.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Prompt {
@@ -1358,51 +1288,6 @@ struct HelpEntry {
 struct HelpDialog {
     query: String,
     entries: Vec<HelpEntry>,
-}
-
-#[derive(Debug, Clone)]
-struct CryptoDialog {
-    decrypt: bool,
-    algorithm: usize,
-    password: String,
-    show: bool,
-    legacy: bool,
-    shift: String,
-}
-
-impl CryptoDialog {
-    fn new(decrypt: bool) -> Self {
-        Self {
-            decrypt,
-            algorithm: 0,
-            password: String::new(),
-            show: false,
-            legacy: false,
-            shift: "13".to_string(),
-        }
-    }
-
-    fn algorithms(&self) -> Vec<&'static str> {
-        let mut out = vec!["AES-256-GCM", "ChaCha20-Poly1305"];
-        if self.decrypt && self.legacy {
-            // Ordine di `_set_algorithms` di upstream.
-            out.extend([
-                "Legacy AES-256-GCM",
-                "Legacy ChaCha20-Poly1305",
-                "Legacy AES-256-CBC",
-                "Legacy AES-128-CBC",
-                "Legacy 3DES-CBC",
-                "Legacy DES-CBC",
-                "Legacy XOR",
-                "Legacy Caesar cipher",
-            ]);
-        }
-        out
-    }
-
-    fn caesar(&self) -> bool {
-        self.algorithms().get(self.algorithm) == Some(&"Legacy Caesar cipher")
-    }
 }
 
 /// Voce di un menu popup contestuale generico (outline, file browser,
@@ -1541,384 +1426,6 @@ struct ProfilesUi {
 
 /// Menu contestuale dell'editor aperto (le voci sono in `popup`).
 struct EditorContextMenu;
-
-/// Stato del selettore colore (traduttore upstream).
-struct ColorPickerState {
-    input: String,
-}
-
-/// Riga dell'editor scorciatoie: percorso stabile (non tradotto), azione,
-/// default immutabile e chord effettivo.
-struct KeybindingRow {
-    path: String,
-    label: String,
-    default: String,
-    current: String,
-}
-
-/// Editor scorciatoie a tabella come `ui/keybinding.py`: filtro, colonna
-/// default, conflitti, assegna/rimuovi/ripristina e OK/Annulla.
-struct KeybindingState {
-    rows: Vec<KeybindingRow>,
-    filtered: Vec<usize>,
-    filter: String,
-    selected: Option<usize>,
-    draft: String,
-    conflict: String,
-    capturing: bool,
-    /// Override al momento dell'apertura, per Annulla.
-    initial: std::collections::BTreeMap<String, String>,
-}
-
-impl KeybindingState {
-    fn new(state: &State) -> Self {
-        let mut ctx = state.menu_context();
-        ctx.shortcut_overrides.clear();
-        let menus = menu::commands(&ctx);
-        let defaults = state.default_shortcuts();
-        let overrides = state.settings.shortcut_overrides();
-        let mut rows = Vec::new();
-        for (path, entry) in menu::leaves(&menus) {
-            let menu::Entry::Item { label, .. } = entry else {
-                continue;
-            };
-            let default = defaults.get(&path).cloned().unwrap_or_default();
-            let current = overrides
-                .get(&path)
-                .cloned()
-                .unwrap_or_else(|| default.clone());
-            rows.push(KeybindingRow {
-                path,
-                label: label.clone(),
-                default,
-                current,
-            });
-        }
-        rows.sort_by(|a, b| {
-            a.path
-                .to_lowercase()
-                .cmp(&b.path.to_lowercase())
-                .then_with(|| a.path.cmp(&b.path))
-        });
-        let filtered = (0..rows.len()).collect();
-        Self {
-            rows,
-            filtered,
-            filter: String::new(),
-            selected: None,
-            draft: String::new(),
-            conflict: String::new(),
-            capturing: false,
-            initial: state.settings.shortcut_overrides(),
-        }
-    }
-
-    fn refilter(&mut self) {
-        let needle = self.filter.to_lowercase();
-        self.filtered = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| {
-                needle.is_empty()
-                    || row.path.to_lowercase().contains(&needle)
-                    || row.current.to_lowercase().contains(&needle)
-            })
-            .map(|(index, _)| index)
-            .collect();
-        if self
-            .selected
-            .is_some_and(|selected| !self.filtered.contains(&selected))
-        {
-            self.selected = None;
-            self.draft.clear();
-        }
-    }
-
-    fn select(&mut self, index: usize) {
-        if let Some(row) = self.rows.get(index) {
-            self.selected = Some(index);
-            self.draft = row.current.clone();
-            self.conflict.clear();
-            self.capturing = false;
-        }
-    }
-
-    fn assign(&mut self, settings: &mut AppSettings) {
-        let Some(index) = self.selected else {
-            return;
-        };
-        let Some(row) = self.rows.get(index) else {
-            return;
-        };
-        let path = row.path.clone();
-        let default = row.default.clone();
-        let draft = self.draft.trim().to_string();
-        if draft.is_empty() {
-            self.conflict = "Scorciatoia vuota: usa Rimuovi o Ripristina".to_string();
-            return;
-        }
-        if menu::Chord::parse(&draft).is_none() {
-            self.conflict = format!("Combinazione non valida: {draft}");
-            return;
-        }
-        let conflict = self
-            .rows
-            .iter()
-            .enumerate()
-            .find(|(other, candidate)| {
-                *other != index
-                    && !candidate.current.is_empty()
-                    && candidate.current.eq_ignore_ascii_case(&draft)
-            })
-            .map(|(_, candidate)| candidate.path.clone());
-        if let Some(other) = conflict {
-            self.conflict = format!("Conflitto con: {other}");
-            return;
-        }
-        if draft == default {
-            settings.clear_shortcut_override(&path);
-        } else {
-            settings.set_shortcut_override(&path, &draft);
-        }
-        if let Some(row) = self.rows.get_mut(index) {
-            row.current = draft;
-        }
-        self.conflict.clear();
-    }
-
-    fn remove(&mut self, settings: &mut AppSettings) {
-        let Some(index) = self.selected else {
-            return;
-        };
-        let Some(path) = self.rows.get(index).map(|row| row.path.clone()) else {
-            return;
-        };
-        settings.set_shortcut_override(&path, "");
-        if let Some(row) = self.rows.get_mut(index) {
-            row.current.clear();
-        }
-        self.draft.clear();
-        self.conflict.clear();
-    }
-
-    fn reset_one(&mut self, settings: &mut AppSettings) {
-        let Some(index) = self.selected else {
-            return;
-        };
-        let Some(path) = self.rows.get(index).map(|row| row.path.clone()) else {
-            return;
-        };
-        settings.clear_shortcut_override(&path);
-        if let Some(row) = self.rows.get_mut(index) {
-            row.current = row.default.clone();
-            self.draft = row.current.clone();
-        }
-        self.conflict.clear();
-    }
-
-    fn reset_all(&mut self, settings: &mut AppSettings) {
-        settings.clear_shortcut_overrides();
-        for row in &mut self.rows {
-            row.current = row.default.clone();
-        }
-        if let Some(index) = self.selected
-            && let Some(row) = self.rows.get(index)
-        {
-            self.draft = row.current.clone();
-        }
-        self.conflict.clear();
-    }
-
-    fn restore(&self, settings: &mut AppSettings) {
-        let current = settings.shortcut_overrides();
-        for path in current.keys() {
-            if !self.initial.contains_key(path) {
-                settings.clear_shortcut_override(path);
-            }
-        }
-        for (path, chord) in &self.initial {
-            if settings.shortcut_overrides().get(path) != Some(chord) {
-                if chord.is_empty() {
-                    settings.set_shortcut_override(path, "");
-                } else {
-                    settings.set_shortcut_override(path, chord);
-                }
-            }
-        }
-    }
-}
-
-/// Statistiche di colonna in tabella, come `ColumnStatsDialog` upstream.
-struct ColumnStatsState {
-    scope: String,
-    stats: tools::ColumnStats,
-}
-
-/// Convertitore di testo con le cinque schede dell'oracle (ROT13, URL,
-/// Base64, HTML entities, Hex): input, output, encode/decode, scambia e copia.
-struct TextConverterState {
-    kind: usize,
-    input: iced::widget::text_editor::Content,
-    output: String,
-    status: String,
-}
-
-impl TextConverterState {
-    fn new(initial: &str) -> Self {
-        Self {
-            kind: 0,
-            input: iced::widget::text_editor::Content::with_text(initial),
-            output: String::new(),
-            status: String::new(),
-        }
-    }
-
-    fn apply(&mut self, encode: bool) {
-        let text = self.input.text();
-        let result = match (self.kind, encode) {
-            (0, _) => tools::rot13(&text),
-            (1, true) => tools::url_encode(&text),
-            (1, false) => tools::url_decode(&text),
-            (2, true) => tools::base64_encode(&text),
-            (2, false) => tools::base64_decode(&text),
-            (3, true) => tools::html_escape(&text),
-            (3, false) => tools::html_unescape(&text),
-            (_, false) => tools::hex_decode(&text),
-            (_, true) => tools::hex_encode(&text),
-        };
-        match result {
-            Ok(output) => {
-                self.output = output;
-                self.status.clear();
-            }
-            Err(error) => {
-                self.output.clear();
-                self.status = format!("Errore: {error}");
-            }
-        }
-    }
-}
-
-/// Generatore di testo segnaposto con le opzioni del dialogo upstream:
-/// paragrafi, frasi, separatore, primo paragrafo classico e anteprima.
-struct LoremState {
-    paragraphs: usize,
-    sentences: usize,
-    /// 0 = riga vuota, 1 = a capo singolo, 2 = nessuno.
-    separator: usize,
-    classic_first: bool,
-    preview: String,
-    seed: u64,
-}
-
-impl LoremState {
-    fn new() -> Self {
-        let mut state = Self {
-            paragraphs: 3,
-            sentences: 4,
-            separator: 0,
-            classic_first: true,
-            preview: String::new(),
-            seed: 1,
-        };
-        state.generate();
-        state
-    }
-
-    fn separator_text(&self) -> &'static str {
-        match self.separator {
-            0 => "\n\n",
-            1 => "\n",
-            _ => "",
-        }
-    }
-
-    fn generate(&mut self) {
-        self.preview = tools::lorem_with(
-            self.paragraphs,
-            self.sentences,
-            self.classic_first,
-            self.separator_text(),
-            self.seed,
-        );
-    }
-}
-
-/// Convertitore numerico con i quattro campi sincronizzati dell'oracle
-/// (decimale, esadecimale, binario, ottale).
-struct NumberConverterState {
-    fields: [String; 4],
-}
-
-impl NumberConverterState {
-    fn from_text(text: &str) -> Self {
-        let fields = tools::parse_integer(text).map_or_else(
-            || std::array::from_fn(|_| String::new()),
-            tools::number_fields,
-        );
-        Self { fields }
-    }
-
-    fn set_field(&mut self, index: usize, text: String) {
-        if index >= self.fields.len() {
-            return;
-        }
-        self.fields[index] = text;
-        let radix = [10, 16, 2, 8].get(index).copied().unwrap_or(10);
-        if let Some(value) = tools::parse_number_base(&self.fields[index], radix) {
-            let formatted = tools::number_fields(value);
-            for (position, slot) in self.fields.iter_mut().enumerate() {
-                if position != index {
-                    *slot = formatted[position].clone();
-                }
-            }
-        } else {
-            for (position, slot) in self.fields.iter_mut().enumerate() {
-                if position != index {
-                    slot.clear();
-                }
-            }
-        }
-    }
-
-    fn clear(&mut self) {
-        self.fields = std::array::from_fn(|_| String::new());
-    }
-}
-
-/// Stato del tester regex con anteprima live, come il dialogo upstream:
-/// pattern, quattro flag, testo di prova, sostituzione con backreference.
-struct RegexTesterState {
-    pattern: String,
-    replacement: String,
-    flags: tools::RegexTestFlags,
-    text: iced::widget::text_editor::Content,
-    report: tools::RegexTestReport,
-}
-
-impl RegexTesterState {
-    fn new() -> Self {
-        let mut state = Self {
-            pattern: String::new(),
-            replacement: String::new(),
-            flags: tools::RegexTestFlags::default(),
-            text: iced::widget::text_editor::Content::with_text(""),
-            report: tools::RegexTestReport::default(),
-        };
-        state.refresh();
-        state
-    }
-
-    fn refresh(&mut self) {
-        self.report = tools::regex_test(
-            &self.pattern,
-            &self.replacement,
-            &self.text.text(),
-            self.flags,
-        );
-    }
-}
 
 /// Build preparata da un profilo: comandi già espansi ed environment.
 struct PreparedBuild {
@@ -6903,128 +6410,6 @@ fn pick_help(state: &mut State, index: usize) {
     state.status = format!("Manuale: {}", entry.label.trim());
 }
 
-/// Applica cifratura o decifratura al testo selezionato (o all'intero
-/// documento, come il plugin Encrypt di NotePadPQ). Gli algoritmi
-/// moderni e i formati legacy autenticati, XOR e Cesare passano da
-/// [`oxi_crypto`], compatibile byte per byte con l'originale.
-fn submit_crypto(state: &mut State) -> Task<Msg> {
-    use oxi_crypto::Algorithm;
-    let Some(dialog) = state.crypto.take() else {
-        return Task::none();
-    };
-    state.set_editor_keyboard(true);
-    let Some(editor) = state.active_editor_mut() else {
-        state.status = "Nessun documento attivo".to_string();
-        return Task::none();
-    };
-    let selected = editor.selected_text().to_string();
-    let (text, whole) = if selected.is_empty() {
-        (editor.text().to_string(), true)
-    } else {
-        (selected, false)
-    };
-    if text.is_empty() {
-        state.status = "Cifra/Decifra: nessun testo".to_string();
-        return Task::none();
-    }
-    let algorithms = dialog.algorithms();
-    let Some(algorithm) = algorithms.get(dialog.algorithm).copied() else {
-        state.status = "Cifra/Decifra: algoritmo non valido".to_string();
-        return Task::none();
-    };
-    let caesar = dialog.caesar();
-    if !caesar && dialog.password.is_empty() {
-        state.info = Some((
-            if dialog.decrypt { "Decifra" } else { "Cifra" }.to_string(),
-            "Password richiesta".to_string(),
-        ));
-        return Task::none();
-    }
-    let result: Result<String, String> = if dialog.decrypt {
-        match algorithm {
-            "AES-256-GCM" => oxi_crypto::decrypt(Algorithm::AesGcm, &text, &dialog.password)
-                .map_err(|error| error.to_string()),
-            "ChaCha20-Poly1305" => {
-                oxi_crypto::decrypt(Algorithm::ChaCha20, &text, &dialog.password)
-                    .map_err(|error| error.to_string())
-            }
-            "Legacy AES-256-GCM" => {
-                oxi_crypto::legacy_decrypt(Algorithm::AesGcm, &text, &dialog.password)
-                    .map_err(|error| error.to_string())
-            }
-            "Legacy ChaCha20-Poly1305" => {
-                oxi_crypto::legacy_decrypt(Algorithm::ChaCha20, &text, &dialog.password)
-                    .map_err(|error| error.to_string())
-            }
-            "Legacy AES-256-CBC" | "Legacy AES-128-CBC" | "Legacy 3DES-CBC" | "Legacy DES-CBC" => {
-                let format = match algorithm {
-                    "Legacy AES-256-CBC" => oxi_crypto::LegacyCbc::Aes256,
-                    "Legacy AES-128-CBC" => oxi_crypto::LegacyCbc::Aes128,
-                    "Legacy 3DES-CBC" => oxi_crypto::LegacyCbc::TripleDes,
-                    _ => oxi_crypto::LegacyCbc::Des,
-                };
-                oxi_crypto::legacy_cbc_decrypt(format, &text, &dialog.password)
-                    .map_err(|error| error.to_string())
-            }
-            "Legacy XOR" => {
-                oxi_crypto::xor_decrypt(&text, &dialog.password).map_err(|error| error.to_string())
-            }
-            "Legacy Caesar cipher" => {
-                let shift = dialog
-                    .shift
-                    .trim()
-                    .parse::<i32>()
-                    .unwrap_or(13)
-                    .clamp(1, 25);
-                Ok(oxi_crypto::caesar_decrypt(&text, shift))
-            }
-            other => Err(format!("algoritmo non supportato: {other}")),
-        }
-    } else {
-        match algorithm {
-            "AES-256-GCM" => Ok(oxi_crypto::encrypt(
-                Algorithm::AesGcm,
-                &text,
-                &dialog.password,
-            )),
-            "ChaCha20-Poly1305" => Ok(oxi_crypto::encrypt(
-                Algorithm::ChaCha20,
-                &text,
-                &dialog.password,
-            )),
-            other => Err(format!("algoritmo non supportato: {other}")),
-        }
-    };
-    match result {
-        Ok(output) => {
-            if whole && let Some(editor) = state.active_editor_mut() {
-                let length = editor.buffer().len_bytes();
-                editor.set_selection(Selection {
-                    anchor: oxi_editor::ByteOffset(0),
-                    head: oxi_editor::ByteOffset(length),
-                });
-            }
-            match state.replace_active_selection(&output) {
-                Ok(()) => {
-                    state.status = if dialog.decrypt {
-                        format!("Testo decifrato con {algorithm}")
-                    } else {
-                        format!("Testo cifrato con {algorithm}")
-                    };
-                }
-                Err(error) => state.status = format!("Cifra/Decifra non applicato: {error}"),
-            }
-        }
-        Err(error) => {
-            state.info = Some((
-                if dialog.decrypt { "Decifra" } else { "Cifra" }.to_string(),
-                error,
-            ));
-        }
-    }
-    Task::none()
-}
-
 /// «Format Document» / «Format Selection» del plugin formatter.
 ///
 /// Usa il comando `format` del plugin: risolve il comando configurato
@@ -8483,16 +7868,16 @@ mod tests {
         let (mut state, _) = fresh(&env, 1, Doc::Tex);
         set_text(&mut state, "ciao mondo");
         select(&mut state, 0, 10);
-        let _ = update(&mut state, Msg::CryptoOpen(false));
+        let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Open(false)));
         state.crypto.as_mut().unwrap().password = "segreta".to_string();
-        let _ = update(&mut state, Msg::CryptoSubmit);
+        let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Submit));
         let encrypted = text(&state);
         assert!(encrypted.starts_with("NPQ1:AGCM:"), "{encrypted}");
         assert!(!encrypted.contains("ciao mondo"));
         select(&mut state, 0, encrypted.len());
-        let _ = update(&mut state, Msg::CryptoOpen(true));
+        let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Open(true)));
         state.crypto.as_mut().unwrap().password = "segreta".to_string();
-        let _ = update(&mut state, Msg::CryptoSubmit);
+        let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Submit));
         assert_eq!(text(&state), "ciao mondo");
         // Legacy 3DES-CBC di upstream (vettore di `cryptography`).
         let vectors: serde_json::Value =
@@ -8501,7 +7886,7 @@ mod tests {
         let blob = vectors["legacy_3des_cbc"].as_str().unwrap();
         set_text(&mut state, blob);
         select(&mut state, 0, blob.len());
-        let _ = update(&mut state, Msg::CryptoOpen(true));
+        let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Open(true)));
         let dialog = state.crypto.as_mut().unwrap();
         dialog.legacy = true;
         dialog.algorithm = dialog
@@ -8510,7 +7895,7 @@ mod tests {
             .position(|name| *name == "Legacy 3DES-CBC")
             .expect("voce 3DES nel dialogo");
         dialog.password = vectors["password"].as_str().unwrap().to_string();
-        let _ = update(&mut state, Msg::CryptoSubmit);
+        let _ = update(&mut state, Msg::Crypto(crypto_dialog::Edit::Submit));
         assert_eq!(text(&state), vectors["plaintext"].as_str().unwrap());
     }
 

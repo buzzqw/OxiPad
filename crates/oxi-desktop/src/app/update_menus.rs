@@ -10,20 +10,14 @@ use crate::*;
 pub(crate) fn update_menus_handles(msg: &Msg) -> bool {
     matches!(
         msg,
-        Msg::Activate(..)
+        Msg::Sort(..)
+            | Msg::Crypto(..)
+            | Msg::Activate(..)
             | Msg::BarLeave(..)
             | Msg::BibImportPicked(..)
             | Msg::ChooserClose
             | Msg::ChooserPick(..)
             | Msg::ColumnDialog(..)
-            | Msg::CryptoAlgorithm(..)
-            | Msg::CryptoClose
-            | Msg::CryptoOpen(..)
-            | Msg::CryptoPassword(..)
-            | Msg::CryptoShift(..)
-            | Msg::CryptoSubmit
-            | Msg::CryptoToggleLegacy
-            | Msg::CryptoToggleShow
             | Msg::FileDropped(..)
             | Msg::GotoAnythingClose
             | Msg::GotoAnythingInput(..)
@@ -52,9 +46,6 @@ pub(crate) fn update_menus_handles(msg: &Msg) -> bool {
             | Msg::ReplaceAll
             | Msg::ReplaceInput(..)
             | Msg::ReplaceOne
-            | Msg::SortClose
-            | Msg::SortPick(..)
-            | Msg::SortSubmit
             | Msg::Tick
             | Msg::ToastAction
             | Msg::ToastDismiss
@@ -73,6 +64,8 @@ pub(crate) fn update_menus_handles(msg: &Msg) -> bool {
 #[allow(clippy::too_many_lines)]
 pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
     match msg {
+        Msg::Sort(edit) => return sort_dialog::update(state, edit),
+        Msg::Crypto(edit) => return crypto_dialog::update(state, edit),
         Msg::ToggleTop(index) => {
             if state.open_top == Some(index) {
                 if state.menu_hover_switch {
@@ -284,18 +277,6 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
             state.goto_anything_open = false;
             state.set_editor_keyboard(true);
         }
-        Msg::SortPick(choice) => state.sort_choice = choice,
-        Msg::SortSubmit => {
-            state.sort_dialog = false;
-            let tab_width = state.active_tab_width();
-            let op = state.sort_choice.op();
-            state.edit_with(|text, sel| textops::line_op(text, sel, op, tab_width));
-            state.set_editor_keyboard(true);
-        }
-        Msg::SortClose => {
-            state.sort_dialog = false;
-            state.set_editor_keyboard(true);
-        }
         Msg::PromptInput(value) => {
             if let Some(prompt) = &mut state.prompt {
                 prompt.value = if prompt.kind.integer() {
@@ -318,45 +299,6 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                 prompt.value = (current + delta).clamp(0, 100_000).to_string();
             }
         }
-        Msg::CryptoOpen(decrypt) => {
-            state.crypto = Some(CryptoDialog::new(decrypt));
-            state.info = None;
-            state.chooser = None;
-            state.set_editor_keyboard(false);
-            return operation::focus(CRYPTO_PASSWORD_INPUT);
-        }
-        Msg::CryptoClose => {
-            state.crypto = None;
-            state.set_editor_keyboard(true);
-        }
-        Msg::CryptoAlgorithm(index) => {
-            if let Some(dialog) = &mut state.crypto {
-                dialog.algorithm = index;
-            }
-        }
-        Msg::CryptoPassword(value) => {
-            if let Some(dialog) = &mut state.crypto {
-                dialog.password = value;
-            }
-        }
-        Msg::CryptoToggleShow => {
-            if let Some(dialog) = &mut state.crypto {
-                dialog.show = !dialog.show;
-            }
-        }
-        Msg::CryptoToggleLegacy => {
-            if let Some(dialog) = &mut state.crypto {
-                dialog.legacy = !dialog.legacy;
-                let count = dialog.algorithms().len();
-                dialog.algorithm = dialog.algorithm.min(count.saturating_sub(1));
-            }
-        }
-        Msg::CryptoShift(value) => {
-            if let Some(dialog) = &mut state.crypto {
-                dialog.shift = value.chars().filter(char::is_ascii_digit).collect();
-            }
-        }
-        Msg::CryptoSubmit => return submit_crypto(state),
         Msg::HelpOpen => {
             let query = help_query_from_cursor(state);
             state.help = Some(HelpDialog {

@@ -1380,11 +1380,11 @@ fn check(
         }
         Action::SortLinesDialog => {
             ensure!(state.sort_dialog, "dialogo non aperto");
-            for choice in SORT_CHOICES {
+            for choice in sort_dialog::SORT_CHOICES {
                 set_text(state, LINES);
                 select_all(state);
-                let _ = update(state, Msg::SortPick(choice));
-                let _ = update(state, Msg::SortSubmit);
+                let _ = update(state, Msg::Sort(sort_dialog::Edit::Pick(choice)));
+                let _ = update(state, Msg::Sort(sort_dialog::Edit::Submit));
                 ensure!(!state.sort_dialog, "dialogo non chiuso");
                 let now = text(state);
                 ensure!(
@@ -1438,15 +1438,21 @@ fn check(
         }
         Action::ToolsColorPicker => {
             ensure!(state.color_picker.is_some(), "selettore colore non aperto");
-            let _ = update(state, Msg::ColorInput("#abc".to_string()));
-            let _ = update(state, Msg::ColorInsert("#AABBCC".to_string()));
+            let _ = update(
+                state,
+                Msg::ColorPicker(color_picker::Edit::Input("#abc".to_string())),
+            );
+            let _ = update(
+                state,
+                Msg::ColorPicker(color_picker::Edit::Insert("#AABBCC".to_string())),
+            );
             ensure!(
                 text(state).contains("#AABBCC"),
                 "colore non inserito: {:?}",
                 text(state)
             );
             ensure!(undo_once(state) == TEX, "non annullabile in un passo");
-            let _ = update(state, Msg::ColorClose);
+            let _ = update(state, Msg::ColorPicker(color_picker::Edit::Close));
             ensure!(state.color_picker.is_none(), "selettore non chiuso");
         }
         Action::ToolsRegexTester => {
@@ -1454,7 +1460,10 @@ fn check(
             if let Some(tester) = state.regex_tester.as_mut() {
                 tester.text = iced::widget::text_editor::Content::with_text("foo bar\nfoo");
             }
-            let _ = update(state, Msg::RegexTesterInput(r"\bfoo\b".to_string()));
+            let _ = update(
+                state,
+                Msg::RegexTester(regex_tester::Edit::Input(r"\bfoo\b".to_string())),
+            );
             let report = state
                 .regex_tester
                 .as_ref()
@@ -1470,12 +1479,15 @@ fn check(
                 "{}",
                 report.count_label()
             );
-            let _ = update(state, Msg::RegexTesterClose);
+            let _ = update(state, Msg::RegexTester(regex_tester::Edit::Close));
             ensure!(state.regex_tester.is_none(), "tester non chiuso");
         }
         Action::ToolsNumberConverter => {
             ensure!(state.number_converter.is_some(), "convertitore non aperto");
-            let _ = update(state, Msg::NumberConverterInput(0, "255".to_string()));
+            let _ = update(
+                state,
+                Msg::NumberConverter(number_converter::Edit::Input(0, "255".to_string())),
+            );
             let converter = state
                 .number_converter
                 .as_ref()
@@ -1485,7 +1497,7 @@ fn check(
                 "basi non sincronizzate: {:?}",
                 converter.fields
             );
-            let _ = update(state, Msg::NumberConverterClose);
+            let _ = update(state, Msg::NumberConverter(number_converter::Edit::Close));
             ensure!(state.number_converter.is_none(), "convertitore non chiuso");
         }
         Action::ToolsColumnStats => {
@@ -1501,12 +1513,12 @@ fn check(
             };
             ensure!(value("Media") == Some("2"), "{:?}", column_stats.stats);
             ensure!(value("Mediana") == Some("2"), "{:?}", column_stats.stats);
-            let _ = update(state, Msg::ColumnStatsClose);
+            let _ = update(state, Msg::ColumnStats(column_stats::Edit::Close));
             ensure!(state.column_stats.is_none(), "tabella non chiusa");
         }
         Action::ToolsLoremIpsum => {
             ensure!(state.lorem.is_some(), "generatore non aperto");
-            let _ = update(state, Msg::LoremAdjust(0, 1));
+            let _ = update(state, Msg::Lorem(lorem::Edit::Adjust(0, 1)));
             let preview = state
                 .lorem
                 .as_ref()
@@ -1516,7 +1528,7 @@ fn check(
                 preview.matches('.').count() >= 4 && preview.starts_with("Lorem ipsum"),
                 "testo non generato: {preview:?}"
             );
-            let _ = update(state, Msg::LoremInsert);
+            let _ = update(state, Msg::Lorem(lorem::Edit::Insert));
             ensure!(state.lorem.is_none(), "generatore non chiuso");
             let now = text(state);
             ensure!(
@@ -1530,21 +1542,21 @@ fn check(
                 state.text_converter.is_some(),
                 "convertitore testo non aperto"
             );
-            let _ = update(state, Msg::TextConverterKind(0));
-            let _ = update(state, Msg::TextConverterRun(true));
+            let _ = update(state, Msg::TextConverter(text_converter::Edit::Kind(0)));
+            let _ = update(state, Msg::TextConverter(text_converter::Edit::Run(true)));
             let output = state
                 .text_converter
                 .as_ref()
                 .map(|converter| converter.output.clone())
                 .ok_or("convertitore sparito")?;
             ensure!(output == "uryyb", "ROT13 errato: {output:?}");
-            let _ = update(state, Msg::TextConverterSwap);
+            let _ = update(state, Msg::TextConverter(text_converter::Edit::Swap));
             let converter = state
                 .text_converter
                 .as_ref()
                 .ok_or("convertitore sparito")?;
             ensure!(converter.input.text() == "uryyb", "scambio non riuscito");
-            let _ = update(state, Msg::TextConverterClose);
+            let _ = update(state, Msg::TextConverter(text_converter::Edit::Close));
             ensure!(state.text_converter.is_none(), "convertitore non chiuso");
         }
         Action::ToolsShortcutEditor => {
@@ -1556,15 +1568,18 @@ fn check(
                     .is_some_and(|kb| kb.rows.len() > 10),
                 "tabella scorciatoie vuota"
             );
-            let _ = update(state, Msg::KeybindingSelect(0));
+            let _ = update(state, Msg::Keybinding(keybinding_editor::Edit::Select(0)));
             let target = state
                 .keybinding
                 .as_ref()
                 .and_then(|kb| kb.rows.first())
                 .map(|row| row.path.clone())
                 .ok_or("prima voce mancante")?;
-            let _ = update(state, Msg::KeybindingDraft("Ctrl+Alt+9".to_string()));
-            let _ = update(state, Msg::KeybindingAssign);
+            let _ = update(
+                state,
+                Msg::Keybinding(keybinding_editor::Edit::Draft("Ctrl+Alt+9".to_string())),
+            );
+            let _ = update(state, Msg::Keybinding(keybinding_editor::Edit::Assign));
             let overrides = state.settings.shortcut_overrides();
             ensure!(
                 overrides.get(&target).map(String::as_str) == Some("Ctrl+Alt+9"),
@@ -1579,12 +1594,12 @@ fn check(
                 shortcut.as_ref() == "Ctrl+Alt+9",
                 "menu non aggiornato: {shortcut}"
             );
-            let _ = update(state, Msg::KeybindingResetAll);
+            let _ = update(state, Msg::Keybinding(keybinding_editor::Edit::ResetAll));
             ensure!(
                 state.settings.shortcut_overrides().is_empty(),
                 "ripristino totale non riuscito"
             );
-            let _ = update(state, Msg::KeybindingCancel);
+            let _ = update(state, Msg::Keybinding(keybinding_editor::Edit::Cancel));
             ensure!(state.keybinding.is_none(), "editor non chiuso");
         }
         Action::ToolsReloadConfig => {

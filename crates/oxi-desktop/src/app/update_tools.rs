@@ -10,17 +10,18 @@ use crate::*;
 pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
     matches!(
         msg,
-        Msg::AiClose
+        Msg::Keybinding(..)
+            | Msg::AiClose
+            | Msg::ColorPicker(..)
+            | Msg::RegexTester(..)
+            | Msg::NumberConverter(..)
+            | Msg::Lorem(..)
+            | Msg::TextConverter(..)
+            | Msg::ColumnStats(..)
             | Msg::AiInput(..)
             | Msg::AiOpen
             | Msg::AiSave
             | Msg::Bar(..)
-            | Msg::ColorClose
-            | Msg::ColorCopy(..)
-            | Msg::ColorInput(..)
-            | Msg::ColorInsert(..)
-            | Msg::ColumnStatsClose
-            | Msg::ColumnStatsCopy
             | Msg::CompareClipboard(..)
             | Msg::ComparePicked(..)
             | Msg::ExportCancel
@@ -45,31 +46,12 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::FmtToggleOnSave
             | Msg::FunctionListToggleKind(..)
             | Msg::GeneratePdfPicked(..)
-            | Msg::KeybindingAssign
-            | Msg::KeybindingCancel
-            | Msg::KeybindingCapture
-            | Msg::KeybindingDraft(..)
-            | Msg::KeybindingFilter(..)
-            | Msg::KeybindingOk
-            | Msg::KeybindingRemove
-            | Msg::KeybindingResetAll
-            | Msg::KeybindingResetOne
-            | Msg::KeybindingSelect(..)
             | Msg::LanguageChoose
-            | Msg::LoremAdjust(..)
-            | Msg::LoremClassic(..)
-            | Msg::LoremClose
-            | Msg::LoremGenerate
-            | Msg::LoremInsert
-            | Msg::LoremSeparator(..)
             | Msg::LtClose
             | Msg::LtInput(..)
             | Msg::LtOpen
             | Msg::LtSave
             | Msg::MacroPicked(..)
-            | Msg::NumberConverterClear
-            | Msg::NumberConverterClose
-            | Msg::NumberConverterInput(..)
             | Msg::OpenPicked(..)
             | Msg::PluginPanelButton(..)
             | Msg::PluginPanelCheck(..)
@@ -82,13 +64,6 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::QuickSearchInput(..)
             | Msg::QuickSearchStep(..)
             | Msg::QuickSearchSubmit
-            | Msg::RegexTesterClear
-            | Msg::RegexTesterClose
-            | Msg::RegexTesterCopy
-            | Msg::RegexTesterInput(..)
-            | Msg::RegexTesterReplace(..)
-            | Msg::RegexTesterText(..)
-            | Msg::RegexTesterToggleFlag(..)
             | Msg::RunPlugin(..)
             | Msg::SettingsApply
             | Msg::SettingsAutobackupDirPrompt
@@ -116,12 +91,6 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::SettingsTimeout(..)
             | Msg::SettingsTypewriterDeadzone(..)
             | Msg::TaskDone(..)
-            | Msg::TextConverterClose
-            | Msg::TextConverterCopy
-            | Msg::TextConverterKind(..)
-            | Msg::TextConverterRun(..)
-            | Msg::TextConverterSwap
-            | Msg::TextConverterText(..)
             | Msg::ThemeChoose
             | Msg::ThemeEditorClose
             | Msg::ThemeEditorInput(..)
@@ -142,6 +111,7 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
 #[allow(clippy::too_many_lines)]
 pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
     match msg {
+        Msg::Keybinding(edit) => return keybinding_editor::update(state, edit),
         Msg::FindInput(query) => {
             state.find_query = query;
             refresh_find(state);
@@ -566,228 +536,12 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
             state.settings.set_font_family(Some(family));
             state.apply_settings();
         }
-        Msg::ColorInput(value) => {
-            if let Some(picker) = state.color_picker.as_mut() {
-                picker.input = value;
-            }
-        }
-        Msg::ColorInsert(text) => {
-            state.edit_with(|source, sel| Some(textops::insert(source, sel, &text, None)));
-            state.status = format!("Inserito: {text}");
-        }
-        Msg::ColorCopy(text) => {
-            return iced::clipboard::write(text);
-        }
-        Msg::ColorClose => {
-            state.color_picker = None;
-            state.set_editor_keyboard(true);
-        }
-        Msg::RegexTesterInput(pattern) => {
-            if let Some(tester) = state.regex_tester.as_mut() {
-                tester.pattern = pattern;
-                tester.refresh();
-            }
-        }
-        Msg::RegexTesterReplace(replacement) => {
-            if let Some(tester) = state.regex_tester.as_mut() {
-                tester.replacement = replacement;
-                tester.refresh();
-            }
-        }
-        Msg::RegexTesterToggleFlag(index, value) => {
-            if let Some(tester) = state.regex_tester.as_mut() {
-                match index {
-                    0 => tester.flags.ignore_case = value,
-                    1 => tester.flags.multiline = value,
-                    2 => tester.flags.dot_all = value,
-                    3 => tester.flags.verbose = value,
-                    _ => {}
-                }
-                tester.refresh();
-            }
-        }
-        Msg::RegexTesterText(action) => {
-            if let Some(tester) = state.regex_tester.as_mut() {
-                let edited = action.is_edit();
-                tester.text.perform(action);
-                if edited {
-                    tester.refresh();
-                }
-            }
-        }
-        Msg::RegexTesterCopy => {
-            if let Some(tester) = &state.regex_tester {
-                return iced::clipboard::write(tester.pattern.clone());
-            }
-        }
-        Msg::RegexTesterClear => {
-            if let Some(tester) = state.regex_tester.as_mut() {
-                tester.pattern.clear();
-                tester.replacement.clear();
-                tester.flags = tools::RegexTestFlags::default();
-                tester.text = iced::widget::text_editor::Content::with_text("");
-                tester.refresh();
-            }
-        }
-        Msg::RegexTesterClose => {
-            state.regex_tester = None;
-            state.set_editor_keyboard(true);
-        }
-        Msg::NumberConverterInput(index, text) => {
-            if let Some(converter) = state.number_converter.as_mut() {
-                converter.set_field(index as usize, text);
-            }
-        }
-        Msg::NumberConverterClear => {
-            if let Some(converter) = state.number_converter.as_mut() {
-                converter.clear();
-            }
-        }
-        Msg::NumberConverterClose => {
-            state.number_converter = None;
-            state.set_editor_keyboard(true);
-        }
-        Msg::LoremAdjust(which, delta) => {
-            if let Some(lorem) = state.lorem.as_mut() {
-                if which == 0 {
-                    lorem.paragraphs =
-                        (lorem.paragraphs as i64 + i64::from(delta)).clamp(1, 20) as usize;
-                } else {
-                    lorem.sentences =
-                        (lorem.sentences as i64 + i64::from(delta)).clamp(1, 12) as usize;
-                }
-                lorem.generate();
-            }
-        }
-        Msg::LoremSeparator(separator) => {
-            if let Some(lorem) = state.lorem.as_mut() {
-                lorem.separator = separator as usize;
-                lorem.generate();
-            }
-        }
-        Msg::LoremClassic(value) => {
-            if let Some(lorem) = state.lorem.as_mut() {
-                lorem.classic_first = value;
-                lorem.generate();
-            }
-        }
-        Msg::LoremGenerate => {
-            if let Some(lorem) = state.lorem.as_mut() {
-                lorem.seed = lorem.seed.wrapping_add(1);
-                lorem.generate();
-            }
-        }
-        Msg::LoremInsert => {
-            if let Some(lorem) = state.lorem.as_mut() {
-                let text = lorem.preview.clone();
-                state.edit_with(|source, sel| Some(textops::insert(source, sel, &text, None)));
-                state.lorem = None;
-                state.set_editor_keyboard(true);
-                state.status = "Inserito testo segnaposto".to_string();
-            }
-        }
-        Msg::LoremClose => {
-            state.lorem = None;
-            state.set_editor_keyboard(true);
-        }
-        Msg::TextConverterKind(kind) => {
-            if let Some(converter) = state.text_converter.as_mut() {
-                converter.kind = (kind as usize).min(4);
-                converter.status.clear();
-            }
-        }
-        Msg::TextConverterText(action) => {
-            if let Some(converter) = state.text_converter.as_mut() {
-                converter.input.perform(action);
-            }
-        }
-        Msg::TextConverterRun(encode) => {
-            if let Some(converter) = state.text_converter.as_mut() {
-                converter.apply(encode);
-            }
-        }
-        Msg::TextConverterSwap => {
-            if let Some(converter) = state.text_converter.as_mut() {
-                let input = converter.input.text();
-                let output = converter.output.clone();
-                converter.input = iced::widget::text_editor::Content::with_text(&output);
-                converter.output = input;
-                converter.status.clear();
-            }
-        }
-        Msg::TextConverterCopy => {
-            if let Some(converter) = &state.text_converter {
-                return iced::clipboard::write(converter.output.clone());
-            }
-        }
-        Msg::TextConverterClose => {
-            state.text_converter = None;
-            state.set_editor_keyboard(true);
-        }
-        Msg::ColumnStatsCopy => {
-            if let Some(column_stats) = &state.column_stats {
-                let text = column_stats.stats.to_clipboard_text();
-                state.status = "Statistiche copiate negli appunti".to_string();
-                return iced::clipboard::write(text);
-            }
-        }
-        Msg::ColumnStatsClose => {
-            state.column_stats = None;
-            state.set_editor_keyboard(true);
-        }
-        Msg::KeybindingFilter(filter) => {
-            if let Some(keybinding) = state.keybinding.as_mut() {
-                keybinding.filter = filter;
-                keybinding.refilter();
-            }
-        }
-        Msg::KeybindingSelect(index) => {
-            if let Some(keybinding) = state.keybinding.as_mut() {
-                keybinding.select(index);
-            }
-        }
-        Msg::KeybindingDraft(draft) => {
-            if let Some(keybinding) = state.keybinding.as_mut() {
-                keybinding.draft = draft;
-                keybinding.conflict.clear();
-            }
-        }
-        Msg::KeybindingCapture => {
-            if let Some(keybinding) = state.keybinding.as_mut() {
-                keybinding.capturing = true;
-                keybinding.conflict = "Premi la combinazione (Esc annulla la cattura)".to_string();
-            }
-        }
-        Msg::KeybindingAssign => {
-            if let Some(keybinding) = state.keybinding.as_mut() {
-                keybinding.assign(&mut state.settings);
-            }
-        }
-        Msg::KeybindingRemove => {
-            if let Some(keybinding) = state.keybinding.as_mut() {
-                keybinding.remove(&mut state.settings);
-            }
-        }
-        Msg::KeybindingResetOne => {
-            if let Some(keybinding) = state.keybinding.as_mut() {
-                keybinding.reset_one(&mut state.settings);
-            }
-        }
-        Msg::KeybindingResetAll => {
-            if let Some(keybinding) = state.keybinding.as_mut() {
-                keybinding.reset_all(&mut state.settings);
-            }
-        }
-        Msg::KeybindingOk => {
-            state.keybinding = None;
-            state.set_editor_keyboard(true);
-        }
-        Msg::KeybindingCancel => {
-            if let Some(keybinding) = state.keybinding.take() {
-                keybinding.restore(&mut state.settings);
-            }
-            state.set_editor_keyboard(true);
-        }
+        Msg::ColorPicker(edit) => return color_picker::update(state, edit),
+        Msg::RegexTester(edit) => return regex_tester::update(state, edit),
+        Msg::NumberConverter(edit) => return number_converter::update(state, edit),
+        Msg::Lorem(edit) => return lorem::update(state, edit),
+        Msg::TextConverter(edit) => return text_converter::update(state, edit),
+        Msg::ColumnStats(edit) => return column_stats::update(state, edit),
         Msg::LtOpen => {
             state.lt_endpoint = state.settings.languagetool_endpoint();
             state.lt_command = state.settings.languagetool_command();

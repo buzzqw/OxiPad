@@ -401,7 +401,7 @@ impl State {
 
     pub(crate) fn modal_view(&self, modal: Modal) -> Element<'_, Msg> {
         match modal {
-            Modal::Sort => sort_dialog_overlay(self),
+            Modal::Sort => sort_dialog::view(self),
             Modal::Prompt => {
                 if self.prompt.is_some() {
                     prompt_overlay(self)
@@ -409,13 +409,13 @@ impl State {
                     Space::new().into()
                 }
             }
-            Modal::Crypto => crypto_overlay(self),
+            Modal::Crypto => crypto_dialog::view(self),
             Modal::Help => help_overlay(self),
             Modal::Info => info_overlay(self),
             Modal::Settings => settings_overlay(self),
             Modal::Chooser => chooser_overlay(self),
-            Modal::ColorPicker => color_picker_overlay(self),
-            Modal::RegexTester => regex_tester_overlay(self),
+            Modal::ColorPicker => color_picker::view(self),
+            Modal::RegexTester => regex_tester::view(self),
             Modal::CsvAsk => sheet_tab::csv_overlay(self),
             Modal::FtpProfile => ftp_panel::profile_overlay(self),
             Modal::RestDialog => rest_panel::dialog_overlay(self),
@@ -424,12 +424,12 @@ impl State {
             Modal::AiSettings => ai_panel::settings_overlay(self),
             Modal::WebSearchSettings => web_search::settings_overlay(self),
             Modal::PluginManager => plugin_manager::overlay(self),
-            Modal::NumberConverter => number_converter_overlay(self),
-            Modal::Lorem => lorem_overlay(self),
-            Modal::TextConverter => text_converter_overlay(self),
-            Modal::ColumnStats => column_stats_overlay(self),
+            Modal::NumberConverter => number_converter::view(self),
+            Modal::Lorem => lorem::view(self),
+            Modal::TextConverter => text_converter::view(self),
+            Modal::ColumnStats => column_stats::view(self),
             Modal::Compare => compare_view::overlay(self),
-            Modal::Keybinding => keybinding_overlay(self),
+            Modal::Keybinding => keybinding_editor::view(self),
             Modal::RefCheck => refcheck_overlay(self),
             Modal::Ai => ai_overlay(self),
             Modal::LanguageTool => languagetool_overlay(self),

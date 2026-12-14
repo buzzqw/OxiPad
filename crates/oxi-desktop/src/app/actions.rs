@@ -427,8 +427,8 @@ pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {
             state.status = "Apri foglio: scegli il file…".to_string();
             return Task::perform(open_sheet_dialog(), Msg::SheetPicked);
         }
-        Action::EncryptText => return update(state, Msg::CryptoOpen(false)),
-        Action::DecryptText => return update(state, Msg::CryptoOpen(true)),
+        Action::EncryptText => return update(state, Msg::Crypto(crypto_dialog::Edit::Open(false))),
+        Action::DecryptText => return update(state, Msg::Crypto(crypto_dialog::Edit::Open(true))),
         Action::FormatDocument => {
             let detected = state
                 .active_editor()
