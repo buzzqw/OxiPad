@@ -74,6 +74,18 @@ pub(crate) fn project_pdf_path_uncached(state: &State, path: &Path) -> Option<Pa
 }
 
 pub(crate) fn preview_panel_width(state: &State) -> f32 {
+    // Col layout ad aree la larghezza vera è quella dell'area che
+    // contiene l'anteprima; i campi legacy restano solo di riserva.
+    if state.panels.has_dock_layout()
+        && let Some((area, _, _)) = state.panels.panel_location(oxi_session::PANEL_PREVIEW)
+    {
+        return match area {
+            DockArea::Left | DockArea::Right => {
+                f32::from(state.panels.dock_layout.areas[area.index()].size_or(area))
+            }
+            DockArea::Top | DockArea::Bottom => state.window_size.0,
+        };
+    }
     if state.settings.preview_position() == "bottom" {
         state.window_size.0
     } else {
@@ -93,6 +105,16 @@ pub(crate) fn pdf_page_metrics(preview: &PdfPreview, panel_w: f32) -> (f32, f32)
 }
 
 pub(crate) fn preview_panel_height(state: &State) -> f32 {
+    if state.panels.has_dock_layout()
+        && let Some((area, _, _)) = state.panels.panel_location(oxi_session::PANEL_PREVIEW)
+    {
+        return match area {
+            DockArea::Top | DockArea::Bottom => {
+                f32::from(state.panels.dock_layout.areas[area.index()].size_or(area))
+            }
+            DockArea::Left | DockArea::Right => (state.window_size.1 - 170.0).max(200.0),
+        };
+    }
     if state.settings.preview_position() == "bottom" {
         f32::from(state.settings.preview_height())
     } else {

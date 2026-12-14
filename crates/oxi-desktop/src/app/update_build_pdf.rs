@@ -297,9 +297,18 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.pdf_views.insert(tab, (anchored, zoom));
                     state.pdf_page_text = (anchored + 1).to_string();
                     state.status = format!("Anteprima PDF: pagina {} di {pages}", anchored + 1);
-                    if let Some(task) = links_task {
-                        return task;
-                    }
+                    // Nuova geometria (zoom/resize): l'offset assoluto
+                    // dello scrollable punta altrove o negli spacer —
+                    // riporta la vista alla pagina ancora, altrimenti
+                    // l'anteprima resta vuota finché non si scorre.
+                    let scroll = pdf_page_scroll_task(state, tab, anchored);
+                    let task = match (links_task, scroll) {
+                        (Some(links), Some(scroll)) => Task::batch([links, scroll]),
+                        (Some(links), None) => links,
+                        (None, Some(scroll)) => scroll,
+                        (None, None) => Task::none(),
+                    };
+                    return task;
                 }
                 Err(error) => state.status = format!("Anteprima PDF: {error}"),
             }
@@ -378,6 +387,7 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                 Some(ResizeKind::PreviewLeft)
                     | Some(ResizeKind::Right)
                     | Some(ResizeKind::PreviewBottom)
+                    | Some(ResizeKind::Area(_))
             ) || state.dialog_open()
                 || state
                     .pdf_scroll_guard

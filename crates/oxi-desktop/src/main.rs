@@ -3383,7 +3383,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             let was_preview_resize = matches!(
                 state.resizing,
-                Some(ResizeKind::PreviewLeft) | Some(ResizeKind::Right)
+                Some(ResizeKind::PreviewLeft) | Some(ResizeKind::Right) | Some(ResizeKind::Area(_))
             );
             // La geometria definitiva arriva dopo il rilascio: ignora gli
             // eventi di scroll immediatamente successivi.
@@ -3392,6 +3392,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 Some(ResizeKind::PreviewLeft)
                     | Some(ResizeKind::Right)
                     | Some(ResizeKind::PreviewBottom)
+                    | Some(ResizeKind::Area(_))
             ) {
                 state.pdf_scroll_guard = Some(Instant::now() + Duration::from_millis(300));
             }
@@ -3560,7 +3561,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             // il resize non "butta" a fine documento.
             if matches!(
                 resizing,
-                Some(ResizeKind::PreviewLeft) | Some(ResizeKind::Right)
+                Some(ResizeKind::PreviewLeft) | Some(ResizeKind::Right) | Some(ResizeKind::Area(_))
             ) && let Some(tab) = state.active()
             {
                 let page = state.pdf_views.get(&tab).map_or(0, |(page, _)| *page);

@@ -6480,7 +6480,11 @@ fn preview_controls_fit_zoom_and_toggles() {
         },
     );
     state.pdf_views.insert(tab, (0, 1.5));
-    let expected_fit = (f32::from(state.panels.right_width.max(240)) / 595.0).clamp(0.1, 4.0);
+    // Il fit usa la larghezza effettiva del pannello (area del layout).
+    let expected_fit = (f32::from(
+        state.panels.dock_layout.areas[DockArea::Right.index()].size_or(DockArea::Right),
+    ) / 595.0)
+        .clamp(0.1, 4.0);
     let _ = update(&mut state, Msg::PdfFitWidth);
     let zoom = state.pdf_views.get(&tab).copied().unwrap().1;
     assert!(
@@ -7161,6 +7165,54 @@ fn docking_drag_reorders_and_moves_a_panel_to_the_other_side() {
         state.panels.panel_location(6).map(|(area, _, _)| area),
         Some(DockArea::Right),
         "l'annullo deve ripristinare lo snapshot"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn pdf_visible_page_ignored_during_area_resize_and_after_release() {
+    isolate_network();
+    let env = Env::new("pdf-resize-ancora");
+    let (mut state, _rt) = fresh(&env, 1702, Doc::Tex);
+    let tab = state.active().unwrap();
+    state.settings.set_preview_continuous(true);
+    state.pdf_views.insert(tab, (3, 1.0));
+
+    // Durante il resize dell'area la geometria è provvisoria: lo scroll
+    // segnalato non deve azzerare l'ancora (anteprima vuota).
+    let _ = update(&mut state, Msg::StartResizeArea(DockArea::Right));
+    let _ = update(&mut state, Msg::PdfVisiblePage(0));
+    assert_eq!(state.pdf_views.get(&tab).copied().unwrap().0, 3);
+    let _ = update(&mut state, Msg::PointerRelease);
+    let _ = update(&mut state, Msg::PdfVisiblePage(0));
+    assert_eq!(
+        state.pdf_views.get(&tab).copied().unwrap().0,
+        3,
+        "lo scroll subito dopo il resize deve essere ignorato (guardia)"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn pdf_zoom_reset_rerenders_at_100_percent() {
+    isolate_network();
+    let env = Env::new("pdf-zoom100");
+    let (mut state, mut rt) = fresh(&env, 1703, Doc::Tex);
+    fs::write(env.file("doc.pdf"), oxi_pdf::text_pdf("pagina di prova")).unwrap();
+    let tab = state.active().unwrap();
+    state.panels.right_open = true;
+    state.pdf_views.insert(tab, (0, 0.5));
+
+    let task = update(&mut state, Msg::PdfZoomReset);
+    drive(&mut state, task, &mut rt);
+    let preview = state
+        .pdf_previews
+        .get(&tab)
+        .expect("anteprima dopo zoom 100% assente");
+    assert!((preview.zoom - 1.0).abs() < 0.001, "zoom {}", preview.zoom);
+    assert!(
+        preview.handles.first().is_some_and(|slot| slot.is_some()),
+        "nessuna pagina renderizzata dopo lo zoom"
     );
     let _ = fs::remove_dir_all(&env.root);
 }
