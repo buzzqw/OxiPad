@@ -2165,6 +2165,11 @@ impl Editor {
         }
         self.word_wrap = enabled;
         self.mark_wrap_all();
+        if enabled {
+            // Con il wrap non c'è scroll orizzontale: un `left_column`
+            // ereditato tagliava l'inizio di ogni riga visuale.
+            self.left_column = 0;
+        }
         if !enabled {
             self.wrap_width.set(0);
         } else {
@@ -4782,7 +4787,10 @@ impl Editor {
         let row_start = self.visual_row_start(line, row) as usize;
         let row_end = self.visual_row_content_end(line, row) as usize;
         let start = left.max(row_start);
-        let end = left.saturating_add(columns).min(row_end);
+        // Finestra relativa alla riga visuale (come `styled_runs_for_row`):
+        // con `left + columns` le continuazioni di una riga a capo venivano
+        // troncate alla colonna assoluta della larghezza dello schermo.
+        let end = start.saturating_add(columns).min(row_end);
         self.visible_segment_abs(line, start, end)
     }
 

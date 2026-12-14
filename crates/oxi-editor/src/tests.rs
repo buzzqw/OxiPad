@@ -417,7 +417,7 @@ fn word_wrap_index_maps_logical_lines_to_visual_rows() {
     assert_eq!(editor.line_at_visual_row(1), (0, 1));
     assert_eq!(editor.line_at_visual_row(2), (1, 0));
     assert_eq!(editor.visible_segment_for_row(0, 0, 0, 5), "abcd");
-    assert_eq!(editor.visible_segment_for_row(0, 1, 0, 5), "e");
+    assert_eq!(editor.visible_segment_for_row(0, 1, 0, 5), "ef");
 }
 
 #[test]
@@ -2153,4 +2153,47 @@ fn larghezza_massima_conta_ultima_riga_sopra_soglia() {
     let buffer = oxi_text::TextBuffer::from_bytes(text.as_bytes()).unwrap();
     let e = Editor::with_mapped_snapshot_min(buffer, 1);
     assert!(e.max_columns() >= 500, "{}", e.max_columns());
+}
+
+/// Regressione: Canc a fine riga con il word wrap attivo unisce due
+/// righe in una che va a capo; la continuazione (testo senza
+/// evidenziazione) va disegnata intera, non troncata alla colonna
+/// assoluta della larghezza dello schermo.
+#[test]
+fn wrap_continuazione_disegnata_intera_dopo_unione_righe() {
+    let l1 = "quello che vorrei chiederti e' una disamina onesta e completa di oxipad e raffrontarlo con notepad++ e ultraedit, due degli editor che reputo migliori. vorrei che creassi un documento ";
+    let l2 = "/home/andres/ oxi-note.md dove elenchi dettagliatamente e criticamente su cosa deve migliorare oxipad, vuoi a livelli di funzionalita', usabilita' , prestazioni.";
+    let mut editor = Editor::from_text(&format!("{l1}\n{l2}\n"));
+    editor.set_viewport(10, 205);
+    editor.set_word_wrap(true);
+    let _ = key(&mut editor, Key::End);
+    assert!(key(&mut editor, Key::Delete));
+    assert_eq!(editor.text(), format!("{l1}{l2}\n"));
+    assert_eq!(
+        wrap_geometry(&editor),
+        fresh_wrap_geometry(editor.text(), 205)
+    );
+    let rows = editor.visual_row_for_line(1);
+    let drawn: String = (0..rows)
+        .map(|row| editor.visible_segment_for_row(0, row, 0, 206))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(drawn, format!("{l1}{l2}").trim_end());
+}
+
+/// Riattivare il wrap dopo uno scroll orizzontale non deve lasciare
+/// `left_column` a tagliare l'inizio delle righe visuali.
+#[test]
+fn riattivare_wrap_azzera_lo_scroll_orizzontale() {
+    let mut editor = Editor::from_text(&"parola ".repeat(80));
+    editor.set_viewport(10, 40);
+    assert!(key(&mut editor, Key::End));
+    assert!(editor.left_column() > 0);
+    editor.set_word_wrap(true);
+    assert_eq!(editor.left_column(), 0);
+    assert!(
+        editor
+            .visible_segment_for_row(0, 0, editor.left_column() as usize, 41)
+            .starts_with("parola")
+    );
 }
