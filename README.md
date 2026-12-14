@@ -59,6 +59,11 @@ Typing latency is instrumented with `OXIPAD_UI_BENCH=1` (~2.4 ms p50 key→draw 
 Intel i7-1355U under Xvfb; under software rendering the rasterizer dominates, hence
 the GPU-first renderer with tiny-skia fallback).
 
+A same-machine comparison of startup, 3 MB file opening, memory and idle CPU
+against Geany, Gedit, Mousepad and Zed is in
+[`docs/bench/editors.md`](docs/bench/editors.md) (reproduce it with
+`python3 tools/bench_editors.py`).
+
 ## Documentation
 
 | Document | What's inside |
@@ -71,7 +76,7 @@ the GPU-first renderer with tiny-skia fallback).
 | [`docs/plugin-format.md`](docs/plugin-format.md) | Plugin manifest, ABI and signing |
 | [`docs/ledger.md`](docs/ledger.md) | Feature ledger and its validation |
 | [`docs/manuali/MANUAL_EN.md`](docs/manuali/MANUAL_EN.md) | User manual (with the [LaTeX companion](docs/manuali/MANUAL_LATEX_EN.md)) |
-| [`docs/bench/`](docs/bench/) | Benchmarks (lexer) |
+| [`docs/bench/`](docs/bench/) | Benchmarks (lexer, cross-editor comparison) |
 
 ## Development
 
@@ -80,6 +85,13 @@ plus a full menu audit ("collaudo") that executes every menu entry.
 The version in [`VERSION`](VERSION) grows by one patch per commit via the
 pre-commit hook; releases are cut with [`./versiona.sh`](versiona.sh).
 Contributors start from [`AGENTS.md`](AGENTS.md).
+
+## Support
+
+If OxiPad is useful to you, you can support development through
+[PayPal](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=azanzani@gmail.com&item_name=Support+OxiPad+Project).
+
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/buzzqw)
 
 ## License
 
