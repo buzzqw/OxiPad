@@ -166,9 +166,9 @@ fn palette(_c: Chrome, dark: bool) -> Palette {
             border: Color::from_rgb8(0x76, 0x76, 0x76),
             separator: Color::from_rgb8(0x8a, 0x8a, 0x8a),
             // Blu più scuro di Fusion: il bianco sopra `#308cc6`
-            // è 3,7:1 (sotto AA); `#1f6fa8` arriva a ~5,4:1 senza
-            // diventare un blocco troppo scuro a schermo.
-            highlight: Color::from_rgb8(0x1f, 0x6f, 0xa8),
+            // è 3,7:1 (sotto AA); `#277bb0` arriva a ~4,6:1 restando
+            // vicino alla tinta originale, senza blocchi troppo scuri.
+            highlight: Color::from_rgb8(0x27, 0x7b, 0xb0),
             on_highlight: Color::WHITE,
             // Nero su superficie chiara: col rendering GPU i grigi
             // del tema si schiariscono e le voci risultano sbiadite.
