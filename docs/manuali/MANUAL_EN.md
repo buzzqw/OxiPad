@@ -50,7 +50,22 @@ oxipad file1.py file2.md  # opens the specified files
 
 (The binary is built by `./install.sh` to `~/.local/bin/oxipad`; the development builds are `target/fast/oxipad` and `target/release/oxipad`.)
 
-If OxiPad is already open, files are sent to the existing session without opening a second one; see [section 16](#16-single-instance).
+Command-line options (`oxipad --help` prints this list):
+
+| Option | Effect |
+|---|---|
+| `--version`, `-V` | Print the version and exit. |
+| `--help`, `-h` | Show the help text and exit. |
+| `-g`, `--goto FILE:LINE[:COL]` | Open the file at the given line/column; repeatable, and `-gFILE` / `--goto=FILE` work too. |
+| `-r`, `--reuse-window` | Reuse the open window (already the default). |
+| `-a`, `--add` | Add `FILE` to the open window (already the default). |
+| `--no-session` | Start without restoring or saving the session; the existing session file is left untouched, and named sessions opened via the dialog are unaffected. |
+| `--no-plugins` | Do not load signed external plugins; built-in plugins are unaffected. |
+| `--` | Everything after it is treated as a file path. |
+
+If OxiPad is already open, files are sent to the existing session without opening a second one; see [section 16](#16-single-instance). A launch forwarded to the running instance ignores `--no-session` and `--no-plugins`, which only affect a fresh start. There is intentionally no `-n`/`--new-window` option: run a parallel instance under a separate `OXIPAD_HOME` instead.
+
+A directory argument opens as the file-browser root rather than a tab. A plain `file:12` positional argument is not a goto — use `-g` for that. Unknown options are treated as file paths (legacy behaviour), so use `--` for files whose names start with a dash.
 
 ![The main window editing a LaTeX document, with syntax highlighting, folding and the status bar](img/main-window.png)
 
@@ -407,6 +422,10 @@ Navigate with `↑`/`↓`, confirm with `Enter`, close with `Esc`.
 The Find/Replace UI is a dock panel with 4 tabs (“Find”, “Replace”, “Find and Replace in Directory”, “Find and Replace in Open Documents”), shared find/replace histories, and — via its header buttons — a **floating mode** (`find/floating`) with an optional **transparent** mode (`find/transparent_enabled`, `find/opacity` 20–100 %, default 70; the docked panel ignores transparency, and hovering the floating panel makes it opaque). At most 500 occurrence rows are shown per list. Like every dock panel it can be dragged to any area, tabbed with the others, detached into its own window, or switched to the in-window floating mode described above.
 
 ![The Find panel docked at the bottom, with one match found and listed](img/find-panel.png)
+
+The same panel in floating mode, dragged over the editor (enable it with the **Floating** checkbox in its footer; **Transparent** makes it see-through when the pointer is outside):
+
+![The Find panel in floating mode over the editor](img/find-floating.png)
 
 #### Tab "Find"
 
@@ -1217,6 +1236,10 @@ This section is a summary. See the dedicated [complete LaTeX manual](MANUAL_LATE
 for the full build, preview, multi-file, SyncTeX and troubleshooting reference.
 
 OxiPad has comprehensive LaTeX support. The editor, checkers, PDF viewer and SyncTeX parsing are built in (Rust); the **external tools** (a TeX distribution, `synctex`, `texlab`, ChkTeX, …) are optional system programs — features that need them degrade to the built-in fallbacks when they are absent, and the missing entries are reported as skipped (see [Known limitations](#30-known-limitations)). `./install.sh --deps` can install the system libraries.
+
+![A LaTeX source with the live PDF preview open on the right](img/pdf-preview.png)
+
+*The built-in PDF preview next to the source: page navigation, zoom, crop, continuous/single-page modes, SyncTeX follow and the TeX↔PDF jumps.*
 
 ### Features Always Available (no extra dependencies)
 - **Full LaTeX syntax highlighting**

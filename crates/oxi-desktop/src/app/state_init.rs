@@ -13,16 +13,24 @@ impl State {
             && !paths::session_path().is_file();
         let settings = AppSettings::load();
         crate::i18n::set_language(&crate::i18n::effective_language(&settings));
-        let workspace = if settings.restore_session() {
+        let cli = crate::cli_args();
+        let workspace = if !cli.no_session && settings.restore_session() {
             Workspace::load_or_default(paths::session_path()).ok()
         } else {
             None
         };
-        let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+        let paths: Vec<PathBuf> = cli.paths.clone();
         // Prima di aprire i documenti: il loro linguaggio automatico può
         // essere uno dell'utente.
         let languages = user_languages::load_from(&user_languages::dir());
-        let (mut state, task) = Self::create(settings, workspace, paths, true);
+        let (mut state, task) = Self::create(
+            settings,
+            workspace,
+            paths,
+            !cli.no_plugins,
+            &cli.gotos,
+            cli.no_session,
+        );
         if !languages.errors.is_empty() {
             state.status = format!(
                 "Linguaggi utente con errori: {}",
@@ -32,10 +40,10 @@ impl State {
         // Solo nel processo vero (non in `create`, usato dai test): un
         // `recovery.json` rimasto vuol dire che l'ultima uscita non è stata
         // regolare.
-        if state.settings.crash_recovery() {
+        if !cli.no_session && state.settings.crash_recovery() {
             state.offer_recovery(recovery::pending());
         }
-        if first_run && std::env::args_os().len() <= 1 && state.recovery_offer.is_none() {
+        if first_run && !cli.any_token && state.recovery_offer.is_none() {
             state.welcome = true;
         }
         // Il campione dell'avvio è preso prima di aprire i documenti e
@@ -57,7 +65,13 @@ impl State {
         workspace: Option<Workspace>,
         paths: Vec<PathBuf>,
         external_plugins: bool,
+        gotos: &[crate::cli::GotoSpec],
+        no_session: bool,
     ) -> (Self, Task<Msg>) {
+        // `--no-session`: la sessione passata non si ripristina (né con i
+        // cursori/buffer non salvati, né con il differimento dei tab) e il
+        // suo salvataggio all'uscita è disattivato (vedi `save_workspace`).
+        let workspace = if no_session { None } else { workspace };
         let initial_note = settings.note.clone();
         let focus_mode = settings.focus_mode();
         // Migrazione una tantum del vecchio `build/engine` verso un override
@@ -338,6 +352,8 @@ impl State {
             panel_zoom: false,
             toast: None,
             welcome: false,
+            no_session,
+            external_plugins_enabled: external_plugins,
             spell_diags: Vec::new(),
             spell_last_run: None,
             pending_update: None,
@@ -411,7 +427,21 @@ impl State {
             pending_quit: false,
             panel_refresh_generation: 0,
         };
-        let from_cli_paths = !paths.is_empty();
+        // Le directory tra gli argomenti posizionali non sono documenti:
+        // la prima diventa la radice del file browser (sotto), le altre
+        // si ignorano; il resto va ad `OpenPaths` come prima.
+        let mut first_dir: Option<PathBuf> = None;
+        let mut open_paths: Vec<PathBuf> = Vec::new();
+        for path in paths {
+            if path.is_dir() {
+                if first_dir.is_none() {
+                    first_dir = Some(path);
+                }
+            } else {
+                open_paths.push(path);
+            }
+        }
+        let from_cli_paths = !open_paths.is_empty();
         // Con un file da «Apri con OxiPad» la sessione si ripristina comunque:
         // il file richiesto si aggiunge dopo le schede salvate e diventa
         // attivo. Così non si perde il lavoro già aperto.
@@ -436,7 +466,7 @@ impl State {
                 restored = true;
             }
         }
-        if !restored {
+        if !restored && !no_session {
             let session = load_default_session();
             if let Some(session) = &session {
                 let files: Vec<PathBuf> = session
@@ -459,7 +489,7 @@ impl State {
         // Il file esplicito arriva dopo il ripristino e diventa la scheda
         // attiva (`OpenPaths` attiva l'ultimo percorso).
         if from_cli_paths {
-            let events = state.model.apply(Command::OpenPaths(paths));
+            let events = state.model.apply(Command::OpenPaths(open_paths));
             state.handle_events(events);
         }
         if state.documents.is_empty() {
@@ -473,6 +503,11 @@ impl State {
         }
         state.restore_cursors(workspace.as_ref());
         state.restore_unsaved(workspace.as_ref());
+        // Gli specificatori `file:riga:colonna` arrivano per ultimi: il
+        // cursore richiesto vince su quello ripristinato dalla sessione.
+        for spec in gotos {
+            state.apply_goto_spec(spec);
+        }
         if state.panels.split_open && state.split.is_none() {
             let orientation = if state.panels.split_top_bottom {
                 SplitOrientation::TopBottom
@@ -484,6 +519,10 @@ impl State {
             }
         }
         state.sync_file_browser_root();
+        if let Some(dir) = first_dir {
+            state.file_browser_root = dir;
+            state.expanded_dirs.clear();
+        }
         state.refresh_file_browser();
         state.refresh_outline();
         state.refresh_markdown();
@@ -668,6 +707,9 @@ impl State {
     }
 
     pub(crate) fn load_external_plugins(&mut self) {
+        if !self.external_plugins_enabled {
+            return;
+        }
         let dir = paths::plugins_dir();
         let Ok(verifier) = Verifier::official() else {
             self.plugin_note = "Plugin esterni: chiave pubblica non configurata".to_string();

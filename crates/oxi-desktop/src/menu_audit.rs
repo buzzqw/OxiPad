@@ -262,7 +262,7 @@ pub(crate) fn fresh(env: &Env, index: usize, active: Doc) -> (State, Runtime) {
         env.file("altro.txt"),
         env.file("prova.rs"),
     ];
-    let (mut state, task) = State::create(settings, None, files, false);
+    let (mut state, task) = State::create(settings, None, files, false, &[], false);
     let mut rt = Runtime::default();
     drive(&mut state, task, &mut rt);
     let name = match active {
@@ -7710,7 +7710,7 @@ fn git_blame_loads_at_startup_and_from_file_browser() {
     let mut settings = AppSettings::load_from(config.join("settings.toml"), None);
     settings.toggle_git_blame_inline();
     let files = vec![env.file("doc.tex")];
-    let (mut state, task) = State::create(settings, None, files, false);
+    let (mut state, task) = State::create(settings, None, files, false, &[], false);
     let mut rt = Runtime::default();
     drive(&mut state, task, &mut rt);
     assert_eq!(
@@ -8155,7 +8155,14 @@ fn opening_a_file_from_the_file_manager_restores_the_previous_session() {
             col: 0,
         }],
     };
-    let (mut state, task) = State::create(settings, Some(workspace), vec![new.clone()], false);
+    let (mut state, task) = State::create(
+        settings,
+        Some(workspace),
+        vec![new.clone()],
+        false,
+        &[],
+        false,
+    );
     let mut rt = Runtime::default();
     drive(&mut state, task, &mut rt);
 
@@ -8809,6 +8816,99 @@ fn reimported_theme_with_the_same_name_takes_effect_at_once() {
         theme_palette(&state.settings).background,
         Color::from_rgb8(0x40, 0x50, 0x60),
         "tema vecchio rimasto in cache"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Una directory tra gli argomenti posizionali diventa la radice del file
+/// browser, senza aprire una scheda.
+#[test]
+fn cli_directory_becomes_file_browser_root() {
+    isolate_network();
+    let env = Env::new("cli-dir");
+    env.reset_files();
+    let dir = env.root.join("docs");
+    let config = env.root.join("cfg-cli-dir");
+    let settings = AppSettings::load_from(config.join("settings.toml"), None);
+    let (mut state, task) = State::create(settings, None, vec![dir.clone()], false, &[], false);
+    let mut rt = Runtime::default();
+    drive(&mut state, task, &mut rt);
+    assert_eq!(state.file_browser_root, dir, "radice del file browser");
+    assert!(
+        state
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .all(|tab| tab.path.as_ref() != Some(&dir)),
+        "la directory non deve aprire una scheda"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Uno specificatore `file:riga:colonna` apre il file e piazza il cursore
+/// sulla riga richiesta.
+#[test]
+fn cli_goto_spec_places_caret_on_requested_line() {
+    isolate_network();
+    let env = Env::new("cli-goto");
+    env.reset_files();
+    let file = env.file("doc.tex");
+    let config = env.root.join("cfg-cli-goto");
+    let settings = AppSettings::load_from(config.join("settings.toml"), None);
+    let gotos = [crate::cli::GotoSpec {
+        path: file.clone(),
+        line: 2,
+        col: 1,
+    }];
+    let (mut state, task) = State::create(settings, None, Vec::new(), false, &gotos, false);
+    let mut rt = Runtime::default();
+    drive(&mut state, task, &mut rt);
+    assert!(
+        tab_of(&state, &file).is_some(),
+        "il file dello specificatore deve essere aperto"
+    );
+    let (line, _col) = state
+        .active_editor()
+        .expect("editore attivo")
+        .cursor_position();
+    assert_eq!(line, 1, "cursore sulla seconda riga (0-based)");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Con `--no-session` il salvataggio all'uscita non tocca `session.json`:
+/// né lo riscrive, né lo cancella quando il ripristino è spento nelle
+/// impostazioni.
+#[test]
+fn no_session_keeps_existing_session_file() {
+    isolate_network();
+    let env = Env::new("cli-no-session");
+    env.reset_files();
+    // Home isolata di questo test: la sessione non è condivisa con gli altri.
+    paths::set_test_home(Some(env.root.join("home-no-session")));
+    let file = env.file("doc.tex");
+    let config = env.root.join("cfg-no-session-1");
+    let settings = AppSettings::load_from(config.join("settings.toml"), None);
+    let (state, _task) = State::create(settings, None, vec![file.clone()], false, &[], false);
+    state.save_workspace();
+    let session = paths::session_path();
+    let before = fs::read(&session).expect("session.json scritto");
+    assert!(!before.is_empty(), "session.json vuoto");
+
+    let config2 = env.root.join("cfg-no-session-2");
+    fs::create_dir_all(&config2).unwrap();
+    let mut settings2 = AppSettings::load_from(config2.join("settings.toml"), None);
+    settings2.toggle_restore_session();
+    assert!(
+        !settings2.restore_session(),
+        "ripristino spento per il test"
+    );
+    let (state2, _task2) = State::create(settings2, None, vec![file], false, &[], true);
+    state2.save_workspace();
+    assert_eq!(
+        fs::read(&session).expect("session.json cancellato"),
+        before,
+        "session.json modificato con --no-session"
     );
     let _ = fs::remove_dir_all(&env.root);
 }

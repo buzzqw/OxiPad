@@ -102,7 +102,42 @@ impl State {
         self.refresh_markdown();
     }
 
+    /// Apre (o attiva) il file di uno specificatore `file:riga:colonna` da
+    /// riga di comando e vi piazza il cursore. Per un file inesistente
+    /// `open_path_at` non apre nulla: si segue allora lo stesso flusso di
+    /// `create` (`OpenPaths` + gestione eventi), che crea comunque la scheda.
+    pub(crate) fn apply_goto_spec(&mut self, spec: &crate::cli::GotoSpec) {
+        if self.open_path_at(spec.path.clone(), spec.line, spec.col) {
+            return;
+        }
+        let events = self
+            .model
+            .apply(Command::OpenPaths(vec![spec.path.clone()]));
+        self.handle_events(events);
+        let tab = self
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .find(|tab| {
+                tab.path
+                    .as_deref()
+                    .is_some_and(|open| same_file_path(open, &spec.path))
+            })
+            .map(|tab| tab.id);
+        let Some(tab) = tab else { return };
+        self.model.apply(Command::ActivateTab(tab));
+        self.load_deferred_tab(tab);
+        if let Some(editor) = self.documents.get_mut(&tab) {
+            let at = editor.offset_for(spec.line.saturating_sub(1), spec.col.saturating_sub(1));
+            editor.set_selection(Selection::caret(at));
+        }
+    }
+
     pub(crate) fn save_workspace(&self) {
+        if self.no_session {
+            return;
+        }
         if !self.settings.restore_session() {
             // Niente sessione stantia: un file vecchio non deve risorgere
             // quando il ripristino viene riabilitato.

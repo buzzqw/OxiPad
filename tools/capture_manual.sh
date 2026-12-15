@@ -60,7 +60,7 @@ cleanup() {
 trap cleanup EXIT
 
 if [ ! -S "/tmp/.X11-unix/X$DISPLAY_NUM" ]; then
-    Xvfb "$DISPLAY_NAME" -screen 0 1400x900x24 -nolisten tcp >"$HOME_DIR/xvfb.log" 2>&1 &
+    Xvfb "$DISPLAY_NAME" -screen 0 1600x950x24 -nolisten tcp >"$HOME_DIR/xvfb.log" 2>&1 &
     XVFB_PID=$!
     sleep 1
 fi
@@ -75,7 +75,7 @@ for _ in $(seq 1 60); do
 done
 [ -n "$WINDOW" ] || { echo "finestra non trovata (log: $HOME_DIR/app.log)" >&2; exit 1; }
 xdotool windowfocus "$WINDOW" || true
-xdotool windowsize "$WINDOW" 1400 900 2>/dev/null || true
+xdotool windowsize "$WINDOW" 1600 950 2>/dev/null || true
 sleep 2.5
 # Click preliminare: con Xvfb il focus iniziale può mancare e i tasti
 # seguenti andrebbero persi (verificato: shot Cerca identico alla main).
@@ -88,14 +88,33 @@ shot() {
 
 shot main-window
 
+# Anteprima PDF (F12 nel harness smoke): compila il documento così
+# la preview mostra la pagina renderizzata, non solo la struttura.
+( cd "$HOME_DIR" && pdflatex -interaction=nonstopmode esempio.tex >/dev/null 2>&1 ) || true
+xdotool key F12
+sleep 1.2
+shot pdf-preview
+xdotool key F12
+sleep 0.3
+
 # Pannello Cerca/Sostituisci agganciato, con query attiva.
 xdotool key ctrl+shift+f
 sleep 0.6
 xdotool type --delay 60 "Section"
 sleep 0.8
 shot find-panel
+# Focus nell'editor, poi Esc chiude il pannello Cerca (da input non chiude).
+xdotool mousemove 400 300 click 1 2>/dev/null || true
+sleep 0.3
 xdotool key Escape
 sleep 0.3
+
+# Modalità flottante del Cerca: riapre il pannello e spunta "Floating".
+xdotool key ctrl+shift+f
+sleep 0.6
+xdotool mousemove 18 910 click 1 2>/dev/null || true
+sleep 0.8
+shot find-floating
 
 if grep -qiE 'panic|thread .* panicked' "$HOME_DIR/app.log"; then
     echo "panic nel log: $HOME_DIR/app.log" >&2

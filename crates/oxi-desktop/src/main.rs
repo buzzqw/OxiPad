@@ -52,6 +52,7 @@ mod bar_dialogs;
 mod bib_editor;
 mod build_panel;
 mod character_panel;
+mod cli;
 mod clip_history;
 mod column_dialog;
 mod compare_view;
@@ -1173,7 +1174,7 @@ enum Msg {
     FileBrowserSetRoot(PathBuf),
     Project(project::Edit),
     Include(include_list::Edit),
-    Forwarded(Vec<PathBuf>),
+    Forwarded(single_instance::CliDelivery),
     JsonXml(json_xml::Edit),
     Hex(hex_view::Edit),
     Clip(clip_history::Edit),
@@ -2045,6 +2046,11 @@ struct State {
     toast: Option<(String, Instant, Option<Box<Msg>>)>,
     /// Pagina di benvenuto al primissimo avvio (prima di ogni scheda).
     welcome: bool,
+    /// Sessione disattivata in questa esecuzione (`--no-session`): niente
+    /// ripristino all'avvio, niente salvataggio all'uscita.
+    no_session: bool,
+    /// Plugin esterni caricati in questa esecuzione (spenti da `--no-plugins`).
+    external_plugins_enabled: bool,
     /// Diagnostiche ortografiche dell'ultima scansione (throttled).
     spell_diags: Vec<oxi_editor::Diagnostic>,
     spell_last_run: Option<Instant>,
@@ -3093,24 +3099,36 @@ fn ensure_sans_serif_family() {
     }
 }
 
+static CLI_ARGS: std::sync::OnceLock<cli::CliArgs> = std::sync::OnceLock::new();
+
+/// Argomenti della riga di comando di questa istanza (stash in `main`);
+/// prima dell'avvio (test) è il valore predefinito vuoto.
+pub(crate) fn cli_args() -> &'static cli::CliArgs {
+    CLI_ARGS.get_or_init(cli::CliArgs::default)
+}
+
 fn main() -> iced::Result {
     select_gpu_drivers();
-    let cli_args: Vec<String> = std::env::args().skip(1).collect();
-    if cli_args.iter().any(|arg| arg == "--version" || arg == "-V") {
+    let args_os: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let cli = cli::parse(&args_os);
+    let _ = CLI_ARGS.set(cli.clone());
+    if cli.show_version {
         println!("OxiPad {} ({GIT_HASH})", env!("OXIPAD_VERSION"));
         return Ok(());
     }
-    if cli_args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("Uso: oxipad [FILE...]");
-        println!("Opzioni:");
-        println!("  --version, -V    stampa la versione ed esce");
-        println!("  --help, -h       mostra questo aiuto");
+    if cli.show_help {
+        println!("{}", cli::HELP.trim_end());
         return Ok(());
+    }
+    if let Some(error) = &cli.error {
+        eprintln!("Uso: oxipad [OPZIONI] [FILE...]");
+        eprintln!("oxipad: {error}");
+        std::process::exit(2);
     }
     if std::env::var_os("OXIPAD_P2_BENCH").is_some() {
         return run_p2_benchmark();
     }
-    if single_instance::hand_over(&cli_args) {
+    if single_instance::hand_over(&cli) {
         return Ok(());
     }
     ensure_sans_serif_family();

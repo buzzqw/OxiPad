@@ -48,6 +48,27 @@ pub(crate) fn start_build(state: &mut State) -> Task<Msg> {
 /// `build/output_max_lines` (le righe più vecchie cadono).
 /// Porta lo scrollable del log in fondo (l'offset viene clampato
 /// dal widget all'altezza del contenuto corrente).
+/// A ogni avvio di compilazione il pannello Build deve essere
+/// visibile: attivo nel suo gruppo nel layout (o alzato nella sua
+/// finestra se è staccato), specchi legacy allineati e follow-tail
+/// del log riarmato. Restituisce il Task eventuale (focus finestra).
+pub(crate) fn ensure_build_panel(state: &mut State) -> Task<Msg> {
+    state.panels.bottom_open = true;
+    state.panels.bottom_tab = 0;
+    if state.panels.has_dock_layout() {
+        state.panels.activate_panel(13);
+    }
+    state.build_log_follow = true;
+    if let Some((&id, _)) = state
+        .detached_panels
+        .iter()
+        .find(|(_, detached)| **detached == 13)
+    {
+        return iced::window::minimize::<Msg>(id, false).chain(iced::window::gain_focus(id));
+    }
+    Task::none()
+}
+
 pub(crate) fn build_log_bottom_task() -> Task<Msg> {
     operation::scroll_to(
         BUILD_LOG_ID,
@@ -259,11 +280,9 @@ pub(crate) fn finish_build(
         return task;
     }
     state.build_reruns = 0;
-    let mut task = if state.build_log_follow {
-        build_log_bottom_task()
-    } else {
-        Task::none()
-    };
+    // A fine build il log resta sull'ultima riga utile, sempre.
+    state.build_log_follow = true;
+    let mut task = build_log_bottom_task();
     if state.panels.right_open {
         task = Task::batch([task, request_pdf_preview(state)]);
     }
@@ -357,13 +376,7 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
             return Task::none();
         };
         let _ = text;
-        if state.settings.panel_always() {
-            state.panels.bottom_open = true;
-            state.panels.bottom_tab = 0;
-            if state.panels.has_dock_layout() {
-                state.panels.activate_panel(13);
-            }
-        }
+        let panel_task = ensure_build_panel(state);
         state.build_running = true;
         state.build_status =
             build_panel::Status::Running("▶ Compila in corso — typst …".to_string());
@@ -374,14 +387,17 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
         state.build_command_line = plan.display();
         state.build_output_lines = 1;
         state.build_log_follow = true;
-        return Task::perform(
-            async move {
-                run_build_command(plan, dir, timeout, cancel)
-                    .await
-                    .map_err(|error| format!("typst: {error}"))
-            },
-            Msg::BuildDone,
-        );
+        return Task::batch([
+            panel_task,
+            Task::perform(
+                async move {
+                    run_build_command(plan, dir, timeout, cancel)
+                        .await
+                        .map_err(|error| format!("typst: {error}"))
+                },
+                Msg::BuildDone,
+            ),
+        ]);
     }
 
     let action = match mode {
@@ -393,18 +409,15 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
         Ok(prepared) => prepared,
         Err(error) => {
             state.status = error;
-            return Task::none();
+            return ensure_build_panel(state);
         }
     };
     if clean_before {
         aux::clean_aux_files(&prepared.base, keep_synctex);
     }
-    state.panels.bottom_open = true;
-    state.panels.bottom_tab = 0;
-    // Build (13) spostato fuori da Bottom: riapri sul posto.
-    if state.panels.has_dock_layout() {
-        state.panels.activate_panel(13);
-    }
+    // Il pannello Build deve comparire a ogni compilazione, dovunque
+    // sia agganciato (o alzato nella sua finestra se staccato).
+    let panel_task = ensure_build_panel(state);
     state.build_running = true;
     state.build_status = build_panel::Status::Running(format!(
         "▶ {} in corso — profilo: {} …",
@@ -579,7 +592,7 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
         })();
         let _ = sender.unbounded_send(BuildEvent::Done(result));
     });
-    Task::stream(receiver.map(Msg::BuildStream))
+    Task::batch([panel_task, Task::stream(receiver.map(Msg::BuildStream))])
 }
 
 pub(crate) fn append_output(total: &mut ProcessOutput, other: ProcessOutput) {

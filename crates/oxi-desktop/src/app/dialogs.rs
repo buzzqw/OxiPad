@@ -1294,22 +1294,80 @@ pub(crate) fn latex_tooltip_overlay(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
+/// Riga-bottone del selettore: sfondo trasparente, hover evidente,
+/// testo a sinistra su tutta la larghezza (prima era testo nudo in un
+/// `mouse_area`, senza alcun feedback visivo).
+fn chooser_row<'a>(c: Chrome, content: Element<'a, Msg>, on_pick: Msg) -> Element<'a, Msg> {
+    iced::widget::button(
+        container(content)
+            .align_x(iced::alignment::Horizontal::Left)
+            .width(Length::Fill),
+    )
+    .padding(Padding::from([7.0, 10.0]))
+    .width(Length::Fill)
+    .on_press(on_pick)
+    .style(move |_theme, status| {
+        let background = match status {
+            iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed => {
+                Some(Background::Color(c.panel_alt))
+            }
+            _ => None,
+        };
+        iced::widget::button::Style {
+            background,
+            text_color: c.text,
+            border: Border {
+                radius: 6.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    })
+    .into()
+}
+
+/// Descrizione breve per i formati di «Esporta come…» (chiave: estensione).
+fn export_format_hint(extension: &str) -> Option<&'static str> {
+    Some(match extension {
+        "docx" => "Documento Word",
+        "odt" => "Testo OpenDocument",
+        "html" => "Pagina web",
+        "tex" => "Sorgente LaTeX",
+        _ => return None,
+    })
+}
+
 pub(crate) fn chooser_overlay(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
     let Some(chooser) = &state.chooser else {
         return Space::new().into();
     };
-    let mut list = column![text(chooser.title.clone()).size(13).color(c.text)].spacing(4);
+    let is_export = chooser.kind == ChooserKind::ExportFormat;
+    let mut list = column![].spacing(2);
     for (index, label) in chooser.items.iter().enumerate() {
-        list = list.push(
-            mouse_area(
-                container(text(label.clone()).size(12).color(c.text))
-                    .padding(Padding::from([5.0, 8.0]))
-                    .width(Length::Fill),
-            )
-            .on_press(Msg::ChooserPick(index)),
-        );
+        let content: Element<'_, Msg> = if is_export {
+            let ext = chooser.data.get(index).map(String::as_str).unwrap_or("");
+            let head: Element<'_, Msg> = row![
+                text(label.clone()).size(13).color(c.text),
+                Space::new().width(Length::Fill),
+                text(format!(".{ext}"))
+                    .size(11)
+                    .color(c.text_dim)
+                    .font(Font::MONOSPACE),
+            ]
+            .align_y(iced::alignment::Vertical::Center)
+            .into();
+            match export_format_hint(ext) {
+                Some(hint) => column![head, text(hint).size(11).color(c.text_dim)]
+                    .spacing(1)
+                    .into(),
+                None => head,
+            }
+        } else {
+            text(label.clone()).size(12).color(c.text).into()
+        };
+        list = list.push(chooser_row(c, content, Msg::ChooserPick(index)));
     }
     let panel = container(
         column![
@@ -1332,7 +1390,7 @@ pub(crate) fn chooser_overlay(state: &State) -> Element<'_, Msg> {
         ]
         .spacing(10),
     )
-    .width(Length::Fixed(420.0))
+    .width(Length::Fixed(if is_export { 460.0 } else { 420.0 }))
     .padding(Padding::from(16))
     .style(move |_| overlay_style(c, dark));
     modal_layer(panel.into(), dark, Msg::ChooserClose)

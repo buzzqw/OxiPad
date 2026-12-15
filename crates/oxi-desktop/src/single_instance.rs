@@ -9,7 +9,24 @@ use futures::channel::mpsc;
 
 use super::*;
 
-static INBOX: Mutex<Option<mpsc::UnboundedReceiver<Vec<PathBuf>>>> = Mutex::new(None);
+/// Consegna di un secondo avvio: percorsi posizionali e destinazioni `-g`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CliDelivery {
+    pub paths: Vec<PathBuf>,
+    pub gotos: Vec<crate::cli::GotoSpec>,
+}
+
+/// Formato sul socket (v2): il campo `paths` resta quello della v1, così
+/// un payload senza `gotos` si legge ancora.
+#[cfg_attr(not(unix), allow(dead_code))]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Payload {
+    paths: Vec<PathBuf>,
+    #[serde(default)]
+    gotos: Vec<crate::cli::GotoSpec>,
+}
+
+static INBOX: Mutex<Option<mpsc::UnboundedReceiver<CliDelivery>>> = Mutex::new(None);
 
 #[cfg(unix)]
 mod socket {
@@ -19,6 +36,8 @@ mod socket {
     use std::time::Duration;
 
     use futures::channel::mpsc;
+
+    use super::{CliDelivery, Payload};
 
     const MAX_PAYLOAD: u64 = 64 * 1024;
     const TIMEOUT: Duration = Duration::from_secs(2);
@@ -37,14 +56,14 @@ mod socket {
     }
 
     /// `true` se un'istanza aperta ha preso in carico i file.
-    pub fn send(address: &Path, paths: &[PathBuf]) -> bool {
+    pub fn send(address: &Path, payload: &Payload) -> bool {
         let Ok(mut stream) = UnixStream::connect(address) else {
             return false;
         };
         let timeouts = stream
             .set_read_timeout(Some(TIMEOUT))
             .and(stream.set_write_timeout(Some(TIMEOUT)));
-        let Ok(mut payload) = serde_json::to_vec(&serde_json::json!({ "paths": paths })) else {
+        let Ok(mut payload) = serde_json::to_vec(payload) else {
             return false;
         };
         payload.push(b'\n');
@@ -58,11 +77,7 @@ mod socket {
             && ack.trim() == r#"{"ok":true}"#
     }
 
-    fn receive(stream: UnixStream, inbox: &mpsc::UnboundedSender<Vec<PathBuf>>) {
-        #[derive(serde::Deserialize)]
-        struct Payload {
-            paths: Vec<PathBuf>,
-        }
+    fn receive(stream: UnixStream, inbox: &mpsc::UnboundedSender<CliDelivery>) {
         if stream.set_read_timeout(Some(TIMEOUT)).is_err() {
             return;
         }
@@ -77,14 +92,19 @@ mod socket {
             return;
         }
         if let Ok(payload) = serde_json::from_str::<Payload>(&line)
-            && inbox.unbounded_send(payload.paths).is_ok()
+            && inbox
+                .unbounded_send(CliDelivery {
+                    paths: payload.paths,
+                    gotos: payload.gotos,
+                })
+                .is_ok()
         {
             let _ = reply.write_all(b"{\"ok\":true}\n");
         }
     }
 
     /// Avvia l'ascolto, sostituendo un socket rimasto da un arresto brusco.
-    pub fn listen(address: &Path) -> Option<mpsc::UnboundedReceiver<Vec<PathBuf>>> {
+    pub fn listen(address: &Path) -> Option<mpsc::UnboundedReceiver<CliDelivery>> {
         let listener = UnixListener::bind(address).ok().or_else(|| {
             if UnixStream::connect(address).is_ok() {
                 return None;
@@ -104,15 +124,30 @@ mod socket {
 
 /// Da chiamare prima di aprire la finestra: `true` se questo avvio deve
 /// terminare perché i file sono passati all'istanza già aperta.
-pub fn hand_over(args: &[String]) -> bool {
+pub fn hand_over(cli: &crate::cli::CliArgs) -> bool {
     #[cfg(unix)]
     {
-        let paths: Vec<PathBuf> = args
+        let paths: Vec<PathBuf> = cli
+            .paths
             .iter()
-            .filter_map(|arg| std::path::absolute(arg).ok())
+            .filter_map(|path| std::path::absolute(path).ok())
             .collect();
+        let gotos: Vec<crate::cli::GotoSpec> = cli
+            .gotos
+            .iter()
+            .filter_map(|spec| {
+                std::path::absolute(&spec.path)
+                    .ok()
+                    .map(|path| crate::cli::GotoSpec {
+                        path,
+                        line: spec.line,
+                        col: spec.col,
+                    })
+            })
+            .collect();
+        let payload = Payload { paths, gotos };
         let address = socket::address();
-        if socket::send(&address, &paths) {
+        if socket::send(&address, &payload) {
             return true;
         }
         if let Some(parent) = address.parent() {
@@ -125,11 +160,11 @@ pub fn hand_over(args: &[String]) -> bool {
         }
     }
     #[cfg(not(unix))]
-    let _ = args;
+    let _ = cli;
     false
 }
 
-fn inbox() -> futures::stream::BoxStream<'static, Vec<PathBuf>> {
+fn inbox() -> futures::stream::BoxStream<'static, CliDelivery> {
     use futures::StreamExt;
     match INBOX.lock().ok().and_then(|mut slot| slot.take()) {
         Some(inbox) => inbox.boxed(),
@@ -141,12 +176,33 @@ pub fn subscription() -> iced::Subscription<Msg> {
     iced::Subscription::run(inbox).map(Msg::Forwarded)
 }
 
-/// Apre i file ricevuti e porta avanti la finestra.
-pub fn open(state: &mut State, paths: Vec<PathBuf>) -> Task<Msg> {
-    let paths: Vec<PathBuf> = paths.into_iter().filter(|path| path.exists()).collect();
-    if !paths.is_empty() {
-        let events = state.model.apply(Command::OpenPaths(paths));
+/// Apre i file ricevuti e porta avanti la finestra. Le cartelle diventano
+/// la radice del file browser (la prima, se ce ne sono più); i file
+/// esistenti passano da `OpenPaths`; infine ogni `-g` è applicato con
+/// `apply_goto_spec`, che apre il file se non è già aperto: un file
+/// passato solo con `-g` viene quindi aperto comunque.
+pub fn open(state: &mut State, delivery: CliDelivery) -> Task<Msg> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut first_dir: Option<PathBuf> = None;
+    for path in delivery.paths {
+        if path.is_dir() {
+            if first_dir.is_none() {
+                first_dir = Some(path);
+            }
+        } else if path.exists() {
+            files.push(path);
+        }
+    }
+    if let Some(dir) = first_dir {
+        state.file_browser_root = dir;
+        state.expanded_dirs.clear();
+    }
+    if !files.is_empty() {
+        let events = state.model.apply(Command::OpenPaths(files));
         state.handle_events(events);
+    }
+    for spec in &delivery.gotos {
+        state.apply_goto_spec(spec);
     }
     iced::window::latest()
         .and_then(|id| iced::window::minimize::<Msg>(id, false).chain(iced::window::gain_focus(id)))
@@ -160,12 +216,22 @@ mod tests {
     fn a_second_start_hands_its_files_to_the_first() {
         let address = std::env::temp_dir().join(format!("oxipad-si-{}.sock", std::process::id()));
         let paths = vec![PathBuf::from("/tmp/a b.tex")];
+        let payload = Payload {
+            paths: paths.clone(),
+            gotos: Vec::new(),
+        };
         // Nessuno in ascolto, poi un socket orfano: si riparte.
-        assert!(!socket::send(&address, &paths));
+        assert!(!socket::send(&address, &payload));
         std::fs::write(&address, "").unwrap();
         let mut inbox = socket::listen(&address).expect("ascolto");
-        assert!(socket::send(&address, &paths));
-        assert_eq!(inbox.try_recv().ok(), Some(paths));
+        assert!(socket::send(&address, &payload));
+        assert_eq!(
+            inbox.try_recv().ok(),
+            Some(CliDelivery {
+                paths,
+                gotos: Vec::new(),
+            })
+        );
         assert!(
             socket::listen(&address).is_none(),
             "il socket è già servito"

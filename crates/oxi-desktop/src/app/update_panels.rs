@@ -1003,7 +1003,7 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::Project(edit) => return project::update(state, edit),
         Msg::Include(edit) => return include_list::update(state, edit),
-        Msg::Forwarded(paths) => return single_instance::open(state, paths),
+        Msg::Forwarded(delivery) => return single_instance::open(state, delivery),
         Msg::JsonXml(edit) => return json_xml::update(state, edit),
         Msg::Hex(edit) => return hex_view::update(state, edit),
         Msg::Clip(edit) => return clip_history::update(state, edit),

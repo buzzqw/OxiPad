@@ -118,12 +118,17 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::BuildDone(result) => return finish_build(state, result, false),
         Msg::BuildStream(BuildEvent::Partial(chunk)) => {
             append_build_output(state, &chunk);
-            if state.build_log_follow {
-                return build_log_bottom_task();
-            }
+            // Durante una build il log segue sempre la coda: l'ultima
+            // riga utile resta visibile a ogni chunk in arrivo.
+            state.build_log_follow = true;
+            return build_log_bottom_task();
         }
         Msg::BuildLogScrolled(at_bottom) => {
-            state.build_log_follow = at_bottom;
+            // Durante una build gli scroll programmatici non devono
+            // spegnere il follow-tail (generano eventi a metà corsa).
+            if !state.build_running {
+                state.build_log_follow = at_bottom;
+            }
         }
         Msg::BuildStream(BuildEvent::Done(result)) => {
             return finish_build(state, result, true);
