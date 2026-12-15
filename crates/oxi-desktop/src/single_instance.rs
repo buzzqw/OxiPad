@@ -9,11 +9,13 @@ use futures::channel::mpsc;
 
 use super::*;
 
-/// Consegna di un secondo avvio: percorsi posizionali e destinazioni `-g`.
+/// Consegna di un secondo avvio: percorsi posizionali, destinazioni `-g`
+/// e coppia `-d/--diff`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliDelivery {
     pub paths: Vec<PathBuf>,
     pub gotos: Vec<crate::cli::GotoSpec>,
+    pub diff: Option<(PathBuf, PathBuf)>,
 }
 
 /// Formato sul socket (v2): il campo `paths` resta quello della v1, così
@@ -24,6 +26,8 @@ struct Payload {
     paths: Vec<PathBuf>,
     #[serde(default)]
     gotos: Vec<crate::cli::GotoSpec>,
+    #[serde(default)]
+    diff: Option<(PathBuf, PathBuf)>,
 }
 
 static INBOX: Mutex<Option<mpsc::UnboundedReceiver<CliDelivery>>> = Mutex::new(None);
@@ -49,6 +53,8 @@ mod socket {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         let config = crate::paths::config_dir();
         config.hash(&mut hasher);
+        // Istanza isolata (`-n`): socket proprio, mai quello principale.
+        crate::paths::instance_suffix().hash(&mut hasher);
         std::env::current_exe().ok().hash(&mut hasher);
         std::env::var_os("XDG_RUNTIME_DIR")
             .map_or(config, PathBuf::from)
@@ -96,6 +102,7 @@ mod socket {
                 .unbounded_send(CliDelivery {
                     paths: payload.paths,
                     gotos: payload.gotos,
+                    diff: payload.diff,
                 })
                 .is_ok()
         {
@@ -145,7 +152,13 @@ pub fn hand_over(cli: &crate::cli::CliArgs) -> bool {
                     })
             })
             .collect();
-        let payload = Payload { paths, gotos };
+        let diff = cli.diff.as_ref().and_then(|(a, b)| {
+            match (std::path::absolute(a), std::path::absolute(b)) {
+                (Ok(a), Ok(b)) => Some((a, b)),
+                _ => None,
+            }
+        });
+        let payload = Payload { paths, gotos, diff };
         let address = socket::address();
         if socket::send(&address, &payload) {
             return true;
@@ -204,8 +217,25 @@ pub fn open(state: &mut State, delivery: CliDelivery) -> Task<Msg> {
     for spec in &delivery.gotos {
         state.apply_goto_spec(spec);
     }
+    // `-d A B`: A diventa la scheda attiva (sorgente A del confronto),
+    // B è letta da file; il task di scroll del confronto va in coda.
+    let mut scroll: Task<Msg> = Task::none();
+    if let Some((a, b)) = delivery.diff {
+        state.apply_goto_spec(&crate::cli::GotoSpec {
+            path: a,
+            line: 1,
+            col: 1,
+        });
+        match compare_view::file_source(&b) {
+            Ok(src) => {
+                scroll = compare_view::open(state, Some(src));
+            }
+            Err(e) => state.status = e,
+        }
+    }
     iced::window::latest()
         .and_then(|id| iced::window::minimize::<Msg>(id, false).chain(iced::window::gain_focus(id)))
+        .chain(scroll)
 }
 
 #[cfg(all(test, unix))]
@@ -219,6 +249,7 @@ mod tests {
         let payload = Payload {
             paths: paths.clone(),
             gotos: Vec::new(),
+            diff: None,
         };
         // Nessuno in ascolto, poi un socket orfano: si riparte.
         assert!(!socket::send(&address, &payload));
@@ -230,6 +261,7 @@ mod tests {
             Some(CliDelivery {
                 paths,
                 gotos: Vec::new(),
+                diff: None,
             })
         );
         assert!(

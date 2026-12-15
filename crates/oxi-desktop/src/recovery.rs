@@ -27,11 +27,21 @@ use crate::{State, paths};
 pub(crate) const INTERVAL: Duration = Duration::from_secs(30);
 
 pub(crate) fn path() -> PathBuf {
-    paths::data_dir().join("recovery.json")
+    match paths::instance_suffix() {
+        Some(suffix) => {
+            paths::data_dir().join(format!("recovery-{}.json", suffix.to_string_lossy()))
+        }
+        None => paths::data_dir().join("recovery.json"),
+    }
 }
 
 fn previous_path() -> PathBuf {
-    paths::data_dir().join("recovery.prev.json")
+    match paths::instance_suffix() {
+        Some(suffix) => {
+            paths::data_dir().join(format!("recovery-{}.prev.json", suffix.to_string_lossy()))
+        }
+        None => paths::data_dir().join("recovery.prev.json"),
+    }
 }
 
 /// Buffer da offrire all'avvio: quelli lasciati da un'esecuzione finita

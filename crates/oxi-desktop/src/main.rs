@@ -3108,10 +3108,30 @@ pub(crate) fn cli_args() -> &'static cli::CliArgs {
 }
 
 fn main() -> iced::Result {
-    select_gpu_drivers();
     let args_os: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let cli = cli::parse(&args_os);
     let _ = CLI_ARGS.set(cli.clone());
+    // Effetti collaterali delle opzioni, prima di qualunque uscita: un
+    // flag esplicito vince sull'ambiente già impostato. Nessun thread è
+    // ancora partito (parse e stash sono puri), quindi `set_var` è sicuro.
+    // SAFETY: vedi sopra; vale anche per `select_gpu_drivers` più sotto.
+    unsafe {
+        if let Some(dir) = &cli.user_data_dir {
+            std::env::set_var("OXIPAD_HOME", dir);
+        }
+        if let Some(dir) = &cli.plugins_dir {
+            std::env::set_var("OXIPAD_PLUGINS_DIR", dir);
+        }
+        if cli.disable_gpu {
+            std::env::set_var("OXIPAD_GPU_PROBE_ALL", "1");
+            if std::env::var_os("WGPU_BACKEND").is_none() {
+                std::env::set_var("WGPU_BACKEND", "gl");
+            }
+        }
+        if cli.new_window {
+            std::env::set_var("OXIPAD_INSTANCE_SUFFIX", format!("{}", std::process::id()));
+        }
+    }
     if cli.show_version {
         println!("OxiPad {} ({GIT_HASH})", env!("OXIPAD_VERSION"));
         return Ok(());
@@ -3125,10 +3145,85 @@ fn main() -> iced::Result {
         eprintln!("oxipad: {error}");
         std::process::exit(2);
     }
+    if cli.status {
+        println!("OxiPad {} ({GIT_HASH})", env!("OXIPAD_VERSION"));
+        println!("config: {}", paths::config_dir().display());
+        println!("data: {}", paths::data_dir().display());
+        let session = paths::session_path();
+        println!(
+            "session: {} ({})",
+            session.display(),
+            if session.exists() {
+                "esiste"
+            } else {
+                "assente"
+            }
+        );
+        let settings = paths::settings_path();
+        println!(
+            "settings: {} ({})",
+            settings.display(),
+            if settings.exists() {
+                "esiste"
+            } else {
+                "assente"
+            }
+        );
+        let plugins = paths::plugins_dir();
+        let external = std::fs::read_dir(&plugins)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| {
+                        entry.path().is_dir() && entry.path().join("plugin.toml").is_file()
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
+        println!("plugins: {} ({external} plugin esterni)", plugins.display());
+        return Ok(());
+    }
+    if cli.list_plugins {
+        match cli::list_plugins(&paths::plugins_dir()) {
+            Ok(text) => {
+                if !text.is_empty() {
+                    println!("{text}");
+                }
+            }
+            Err(error) => {
+                eprintln!("oxipad: {error}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    if let Some(dir) = &cli.install_plugin {
+        match cli::install_plugin(dir, &paths::plugins_dir()) {
+            Ok(dest) => println!("installato: {dest}"),
+            Err(error) => {
+                eprintln!("oxipad: {error}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    if let Some(id) = &cli.uninstall_plugin {
+        match cli::uninstall_plugin(id, &paths::plugins_dir()) {
+            Ok(dest) => println!("rimosso: {dest}"),
+            Err(error) => {
+                eprintln!("oxipad: {error}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    // Dopo `--disable-gpu`: con `OXIPAD_GPU_PROBE_ALL` impostato la
+    // selezione dei driver esce subito, senza sovrascrivere `gl`.
+    select_gpu_drivers();
     if std::env::var_os("OXIPAD_P2_BENCH").is_some() {
         return run_p2_benchmark();
     }
-    if single_instance::hand_over(&cli) {
+    if !cli.new_window && single_instance::hand_over(&cli) {
         return Ok(());
     }
     ensure_sans_serif_family();

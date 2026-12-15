@@ -46,6 +46,24 @@ impl State {
         if first_run && !cli.any_token && state.recovery_offer.is_none() {
             state.welcome = true;
         }
+        // `--diff A B`: solo nel processo vero (lo stash CLI non esiste nei
+        // test di `create`). Dopo i `goto` applicati in `create`: A diventa
+        // la scheda attiva e `compare_view::open` la usa come sorgente A,
+        // con B letta da file; il task di ritorno (scroll) è scartato perché
+        // il widget non esiste ancora al primo disegno.
+        if let Some((a, b)) = &cli.diff {
+            state.apply_goto_spec(&crate::cli::GotoSpec {
+                path: a.clone(),
+                line: 1,
+                col: 1,
+            });
+            match compare_view::file_source(b) {
+                Ok(src) => {
+                    let _task = compare_view::open(&mut state, Some(src));
+                }
+                Err(e) => state.status = e,
+            }
+        }
         // Il campione dell'avvio è preso prima di aprire i documenti e
         // disegnare la finestra (25 MB contro 82 reali su OBSS); con un
         // documento grande il tick successivo arriva dopo un minuto. Si

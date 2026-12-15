@@ -44,8 +44,11 @@
 ## 1. Startup and Interface
 
 ```bash
-oxipad                    # opens with previous session or empty tab
-oxipad file1.py file2.md  # opens the specified files
+oxipad                         # opens with previous session or empty tab
+oxipad file1.py file2.md       # opens the specified files
+oxipad -g notes.txt:12:5       # opens notes.txt at line 12, column 5
+oxipad -n scratch.txt          # opens in a new, separate window
+oxipad -d before.txt after.txt # compares the two files
 ```
 
 (The binary is built by `./install.sh` to `~/.local/bin/oxipad`; the development builds are `target/fast/oxipad` and `target/release/oxipad`.)
@@ -56,14 +59,24 @@ Command-line options (`oxipad --help` prints this list):
 |---|---|
 | `--version`, `-V` | Print the version and exit. |
 | `--help`, `-h` | Show the help text and exit. |
-| `-g`, `--goto FILE:LINE[:COL]` | Open the file at the given line/column; repeatable, and `-gFILE` / `--goto=FILE` work too. |
-| `-r`, `--reuse-window` | Reuse the open window (already the default). |
-| `-a`, `--add` | Add `FILE` to the open window (already the default). |
+| `-g`, `--goto FILE:LINE[:COL]` | Open `FILE` at the given line/column (`file:line:col` grammar; the column may be omitted). Repeatable; `-gFILE` and `--goto=FILE` work too. |
+| `-n<line>` | Notepad++-style attached line number (digits attached to `-n`, e.g. `-n12 notes.txt`): open the next file at that line. |
+| `-n`, `--new-window` | Start a separate instance/window with an isolated session, recovery data and single-instance socket (via an instance suffix). The settings file is still shared, so with several instances the last writer wins. |
+| `-r`, `--reuse-window` | Reuse the open window (already the default; accepted for compatibility). |
+| `-a`, `--add` | Add `FILE` to the open window (already the default; accepted for compatibility). |
+| `-d`, `--diff FILE FILE` | Compare two files. |
+| `--user-data-dir DIR` | Use `DIR` as the home for this launch (config/data/sessions below it), like `OXIPAD_HOME`. |
+| `--plugins-dir DIR` | Use `DIR` as the folder of signed external plugins, like `OXIPAD_PLUGINS_DIR`. |
+| `--disable-gpu` | Software rendering (no GPU). |
+| `--status` | Print status information and exit (headless). |
+| `--list-plugins` | List the installed signed external plugins and exit (headless). |
+| `--install-plugin DIR` | Install a plugin from the folder `DIR` and exit (headless). |
+| `--uninstall-plugin ID` | Remove the installed plugin with id `ID` and exit (headless). |
 | `--no-session` | Start without restoring or saving the session; the existing session file is left untouched, and named sessions opened via the dialog are unaffected. |
 | `--no-plugins` | Do not load signed external plugins; built-in plugins are unaffected. |
 | `--` | Everything after it is treated as a file path. |
 
-If OxiPad is already open, files are sent to the existing session without opening a second one; see [section 16](#16-single-instance). A launch forwarded to the running instance ignores `--no-session` and `--no-plugins`, which only affect a fresh start. There is intentionally no `-n`/`--new-window` option: run a parallel instance under a separate `OXIPAD_HOME` instead.
+If OxiPad is already open, files are sent to the existing session without opening a second one; see [section 16](#16-single-instance). A launch forwarded to the running instance ignores `--no-session` and `--no-plugins`, which only affect a fresh start. Use `-n`/`--new-window` for a genuinely separate instance instead: it gets its own session/recovery/socket namespace via an instance suffix, while the settings file remains shared (last writer wins).
 
 A directory argument opens as the file-browser root rather than a tab. A plain `file:12` positional argument is not a goto — use `-g` for that. Unknown options are treated as file paths (legacy behaviour), so use `--` for files whose names start with a dash.
 
@@ -89,6 +102,8 @@ OxiPad reads a small set of `OXIPAD_*` environment variables. They are optional 
 | Variable | Effect |
 |---|---|
 | `OXIPAD_HOME` | Roots configuration, data, sessions and plugins under one directory (`config/` and `data/` below it). It also namespaces the single-instance socket, so a different home can run a separate instance. |
+| `OXIPAD_PLUGINS_DIR` | Overrides the folder of signed external plugins (like `--plugins-dir` for this launch). |
+| `OXIPAD_INSTANCE_SUFFIX` | Appends a suffix to the single-instance socket and the session/recovery namespace, so a parallel instance can run under the same home and settings (like `-n`/`--new-window`). |
 | `OXIPAD_MANUAL` | First candidate path for the built-in manual opened by **Help → Manual**. |
 | `OXIPAD_PLUGIN_PUBKEY` | Build-time variable: embeds the official plugin-catalog public key in the binary. At runtime it is only a development fallback when no key is embedded. |
 

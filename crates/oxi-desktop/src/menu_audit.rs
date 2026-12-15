@@ -8912,3 +8912,22 @@ fn no_session_keeps_existing_session_file() {
     );
     let _ = fs::remove_dir_all(&env.root);
 }
+
+/// `--diff A B` (simulato come in `State::new`, che legge lo stash CLI):
+/// A aperta con `apply_goto_spec`, B come sorgente file di
+/// `compare_view::open`, la vista compare si apre.
+#[test]
+fn cli_diff_opens_compare_view() {
+    isolate_network();
+    let env = Env::new("cli-diff");
+    let (mut state, _rt) = fresh(&env, 964, Doc::Tex);
+    state.apply_goto_spec(&crate::cli::GotoSpec {
+        path: env.file("doc.tex"),
+        line: 1,
+        col: 1,
+    });
+    let source = compare_view::file_source(&env.file("note.md")).expect("sorgente B leggibile");
+    let _task = compare_view::open(&mut state, Some(source));
+    assert!(state.compare.is_some(), "vista compare aperta dal diff CLI");
+    let _ = fs::remove_dir_all(&env.root);
+}

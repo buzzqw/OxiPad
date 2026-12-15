@@ -67,11 +67,24 @@ pub fn settings_path() -> PathBuf {
     config_dir().join("settings.toml")
 }
 
+/// Suffisso dell'istanza isolata (`-n/--new-window`, impostato da `main`
+/// in `OXIPAD_INSTANCE_SUFFIX`): distingue sessione e ripristino della
+/// finestra separata da quelli dell'istanza principale.
+pub(crate) fn instance_suffix() -> Option<std::ffi::OsString> {
+    std::env::var_os("OXIPAD_INSTANCE_SUFFIX").filter(|suffix| !suffix.is_empty())
+}
+
 pub fn session_path() -> PathBuf {
-    data_dir().join("session.json")
+    match instance_suffix() {
+        Some(suffix) => data_dir().join(format!("session-{}.json", suffix.to_string_lossy())),
+        None => data_dir().join("session.json"),
+    }
 }
 
 pub fn plugins_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("OXIPAD_PLUGINS_DIR").filter(|dir| !dir.is_empty()) {
+        return PathBuf::from(dir);
+    }
     data_dir().join("plugins")
 }
 
