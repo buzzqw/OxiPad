@@ -39,22 +39,27 @@ printing, Poppler, Typst), and keeps the latest build also at `./oxipad`.
 |---|---|
 | **LaTeX workflow** | Project root and included files, incremental index, outline, labels, citations, BibTeX wizard, table editing, ChkTeX/lacheck/latexindent, makeindex/glossaries/nomencl, SyncTeX in both directions, full build profiles (LaTeX engines, Python, C/C++, Rust, Go, Make, Bash, JavaScript) with user/project profiles and `% !TEX program` overrides |
 | **Live preview** | PDF rendered in Rust (hayro) with an optional Poppler (`pdftoppm`) backend — continuous or single page, fit/zoom, margin crop, clickable links, SyncTeX follow. Markdown renders natively; Typst via the `typst` CLI |
-| **Editor core** | Piece-table buffer over a memory-mapped file, multi-cursor, word wrap, folding, minimap, bracket matching (multi-gigabyte files open by mapping — viewing/navigating stays lazy, the first edit materializes a copy; see [`docs/bench/stress.md`](docs/bench/stress.md)) |
+| **Editor core** | Piece-table buffer over a memory-mapped file, multi-cursor, word wrap, folding, minimap, bracket matching (multi-gigabyte files open by mapping — viewing and navigating stay lazy, edits go into a piece table over the mapping without copying the file, and the status bar says which features are off; see [`docs/bench/stress.md`](docs/bench/stress.md)). Vim mode, recordable macros (actions + Rhai), user-defined languages (TOML) and a byte-level hex editor with atomic save |
 | **Highlighting** | Incremental, visible-lines-only styling for LaTeX, Markdown, Typst and 30+ code languages, plus partial reStructuredText |
 | **Workspace** | Panels dock to any side and stack into tabbed groups; drag titles to rearrange, layouts persist in the session. File browser, outline/Function List, Find in Files with global replace, build log with clickable diagnostics, VT terminal, Git (status/log/diff/branches/stash), spreadsheet grid (create, edit, chart, export), clipboard history, project manager |
-| **Plugins** | Signed (Ed25519) sandboxed WASM plugins (ABI 1 + 2, fuel and memory caps, capability declarations), 15 built-in Rust plugins — text tools, encryption, Git, hex, compare, formatter, REST, LanguageTool, AI, database, FTP/SFTP/SMB, rich text — and a starter in [`samples/hello-plugin/`](samples/hello-plugin/) |
+| **Plugins** | Signed (Ed25519) sandboxed WASM plugins (ABI 1 + 2, fuel and memory caps, capability declarations) installable from a signed catalog in the Plugin Manager, 15 built-in Rust plugins — text tools, encryption, Git, hex, compare, formatter, REST, LanguageTool, AI, database, FTP/SFTP/SMB, rich text — and a starter in [`samples/hello-plugin/`](samples/hello-plugin/) |
 | **Languages & themes** | Menus and tooltips in 9 languages (it/en/de/es/fr/pl/ru/zh/hi), full dialog translations in all of them (ru/zh/hi machine-translated), 17 built-in themes plus importable user themes |
-| **Sessions** | Versioned TOML settings (one-time import of 2.x), session restore including unsaved buffers, atomic saves preserving encoding, permissions and line endings |
+| **Sessions** | Versioned TOML settings (one-time import of 2.x), session restore including unsaved buffers, crash recovery (unsaved buffers every 30 s, offered at the next start), atomic saves preserving encoding, permissions and line endings |
+| **Accessibility** | Full keyboard access (F10, Alt+letter menus, letter jumps, command palette), interface text at WCAG AA in every theme plus an opt-in minimum-contrast mode for the editor, interface zoom 80–200 %. Screen readers wait on iced's AccessKit support — see [`docs/accessibility.md`](docs/accessibility.md) |
 
 ## Measured performance
 
 | Metric | Value |
 |---|---|
 | LaTeX lexer, 3 MB (`samples/OBSSv2.tex`) | **11.5 ms** (261 MB/s) — see [`docs/bench/lexer.md`](docs/bench/lexer.md) |
-| Startup to mapped window (Intel i7-1355U, live display) | **~0.03 s** |
-| Idle memory (PSS, empty profile / with the 3 MB document) | **83 MB / 106 MB** |
+| Startup to mapped window, no file / 3 MB document (Intel N97 mini PC, Xvfb, 2026-12-15) | **0.12 s / 0.26 s** |
+| Idle memory (PSS, no file / 3 MB document, same run) | **49 MB / 73 MB** |
+| Idle memory on the real display (N97, GPU) | **69 MB** |
+| Typing latency key→draw, 1 MB LaTeX (N97, real display) | **p50 6.0 ms, p95 11.7 ms** |
 
-Same-machine live comparison (medians of 3; PSS = proportional memory):
+"Mapped window" is when the window appears, before its first frame is
+fully painted. Earlier live comparison on an Intel i7-1355U, before the
+memory work of December 2026 (medians of 3; PSS = proportional memory):
 
 | Editor | Startup | Open 3 MB `.tex` | PSS idle, no file / 3 MB |
 |---|---:|---:|---:|
@@ -70,9 +75,8 @@ GTK library pages across the running desktop) are in
 [`docs/bench/editors.md`](docs/bench/editors.md); reproduce with
 `python3 tools/bench_editors.py --real-display`.
 
-Typing latency is instrumented with `OXIPAD_UI_BENCH=1` (~2.4 ms p50 key→draw on an
-Intel i7-1355U under Xvfb; under software rendering the rasterizer dominates, hence
-the GPU-first renderer with tiny-skia fallback).
+Typing latency is instrumented with `OXIPAD_UI_BENCH=1` and measured with
+`tools/bench/bench_ui_latency.py` (N97 under Xvfb: p50 3.2 ms, p99 5.0 ms).
 
 ## Documentation
 

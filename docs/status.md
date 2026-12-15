@@ -1,6 +1,6 @@
 # Project status
 
-> Updated: **2026-12-14**, OxiPad 1.0.x. Operational plan:
+> Updated: **2026-12-15**, OxiPad 1.0.x. Operational plan:
 > [`todo.md`](todo.md). Resume guide: [`handoff.md`](handoff.md).
 
 ## Objective
@@ -12,11 +12,15 @@ in doubt.
 
 ## Current state
 
-- **Desktop:** `cargo test --profile fast -p oxi-desktop` green (379 tests);
-  `every_menu_item_works` executes 642 entries (0 skipped: TeX Live, `texlab`,
-  `latexmk`, `synctex` and `pandoc` are installed here).
-- **Workspace:** `cargo test --profile fast --workspace` green; clippy
-  `-D warnings` and `fmt --check` green.
+- **Desktop:** `cargo test --profile fast -p oxi-desktop` green (437 tests,
+  1 ignored). `every_menu_item_works` on the development mini PC (Intel N97,
+  no TeX Live / pandoc / hunspell): **626 entries run, 0 failed, 20 skipped**
+  for missing programs. The 642/642 zero-skip run was on the retired test PC
+  that had TeX Live, `latexmk`, `texlab`, `synctex` and `pandoc`.
+- **Per-crate suites** (`-p oxi-editor`, `oxi-config`, `oxi-plugin`,
+  `oxi-syntax`) green after every change. Full workspace, clippy and LTO runs
+  are not repeated on the mini PC at every step (compile time); `fmt --check`
+  runs at every commit.
 - **Exports:** DOCX/ODT open in LibreOffice (headings, lists, tables, quotes,
   code); Markdown PDF contains embedded images. Checked by
   `tools/export_validate.sh`; DOCX/ODT parts are parsed by a unit test.
@@ -24,10 +28,13 @@ in doubt.
   legacy envelopes).
 - **LaTeX:** manual search, 339-command hover tooltips, formatter, PDF viewer,
   build tabs, commit/push/pull/stash in the Git panel.
-- **Performance (Xvfb, software rendering, Intel N97):** startup **121 ms**;
-  RSS **63 MB** (small document) and **124 MB** (`OBSSv2.tex`, 3 MB); idle CPU
-  **0.37 %** (small) and **0.00 %** (3 MB). Method: window-up time (median of
-  5), `VmRSS`, `utime+stime` deltas from `/proc`.
+- **Performance (Xvfb, software rendering, Intel N97, `fast` profile,
+  2026-12-15):** startup to mapped window **118 ms** (no file) and **259 ms**
+  (`OBSSv2.tex`, 3 MB); PSS at rest **49 MB** and **73 MB**; idle CPU **0
+  ticks in 4 s** in both cases. Method: median of 5, fresh `OXIPAD_HOME`,
+  `xdotool` poll for the window, `Pss` from `smaps_rollup` after 3 s, `/proc`
+  `utime+stime`. "Mapped window" is not the first painted frame. On the real
+  display: idle PSS 69 MB and typing p50/p95 6.0/11.7 ms (point 7).
 - **Idle tick:** adaptive (20 s under 1 MB, 60 s for large documents or when
   the status bar is hidden), so huge files do not redraw the whole window.
 
@@ -41,18 +48,19 @@ nine-language interface (it/en/de/es/fr/pl/ru/zh/hi).
 
 ## Verified
 
-- `cargo test --release --workspace`: all green.
-- `cargo clippy --workspace --all-targets -- -D warnings`: green.
+- Per-crate `cargo test --profile fast -p …`: green (see above). Last full
+  `--workspace` / clippy run: before points 7–13; to repeat on a faster
+  machine before a release.
 - `cargo fmt --all -- --check`: green.
 - `python3 tools/ledger_check.py --strict`: 75 entries, 0 errors.
 - Full menu collaudo (`every_menu_item_works`): green — every menu leaf is
   executed with real effects (latexmk, synctex, texlab, git, rustfmt where
-  present).
+  present); entries whose program is missing are reported as skipped.
 
-Environment note: TeX Live, `latexmk`, `pdflatex`, `texlab`, `synctex` and
-`pandoc` are installed on this machine. The full menu collaudo (`642/642`)
-and `cargo test --workspace` run them with **zero skips**; SyncTeX with
-Tectonic is still unverified (Tectonic is not installed).
+Environment note: the current development machine (Intel N97 mini PC) has
+no TeX Live, `latexmk`, `texlab`, `pandoc` or hunspell, so 20 menu entries
+are skipped there. The zero-skip run (`642/642`) dates from the retired test
+PC that had them; SyncTeX with Tectonic has never been verified.
 
 ## Performance
 
@@ -243,7 +251,7 @@ Tectonic is still unverified (Tectonic is not installed).
 
 ## Known limitations
 
-- This machine has **no pandoc, no TeX Live and no hunspell**: the Rust
+- The development mini PC has **no pandoc, no TeX Live and no hunspell**: the Rust
   fallbacks are used and tested, but the pandoc/TeX paths still need a run on
   a machine that has them. DOCX/ODT fallback embeds structure but not images
   (alt text is kept); Markdown PDF does embed local PNG/JPEG.
