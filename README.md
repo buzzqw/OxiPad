@@ -17,7 +17,7 @@ Git, hunspell, Typst, instead of replacing them.
 
 </div>
 
-![OxiPad editing a LaTeX document in the light theme](assets/screenshot.png)
+![OxiPad editing LaTeX with the PDF preview and Find panel open](assets/screenshot.png)
 
 ## Try it in 30 seconds
 
