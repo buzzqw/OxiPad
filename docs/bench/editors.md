@@ -77,6 +77,33 @@ Other findings from the audit, left as-is deliberately:
 - The glibc heap is ~5 MB on the real session (~24 MB in the Xvfb
   profile): startup transients, not a leak — RSS is flat at idle.
 
+## Update (point 7): only the GPU's own Vulkan driver
+
+A second `smaps` audit (real display, Intel N97, idle, fresh home) found
+**libLLVM at 33–47 MB PSS** in a process that renders on the Intel GPU:
+the Vulkan loader opens every installed driver to enumerate devices
+(nouveau and lavapipe pull in LLVM) and wgpu also enumerates OpenGL
+through EGL (Gallium). `select_gpu_drivers()` in `main.rs` now asks, when
+a known GPU vendor (Intel, AMD, NVIDIA) and its Vulkan driver are present,
+for Vulkan only (`WGPU_BACKEND=vulkan`) and for that vendor's drivers only
+(`VK_LOADER_DRIVERS_SELECT`). It does nothing when the user set any of
+those variables or `OXIPAD_GPU_PROBE_ALL`, or when no known GPU exists.
+
+| Measure (N97) | Before | After |
+|---|---:|---:|
+| PSS idle, real display | 131.5 MB | **69.4 MB** |
+| RSS with the 1 MB document, Xvfb bench | 236 MB | **76 MB** |
+| Typing latency p50 / p95, real display | 9.4 / 12.7 ms | **6.0 / 11.7 ms** |
+| Typing latency p50 / p99, Xvfb | 4.0 / 6.0 ms | **3.2 / 5.0 ms** |
+| CPU while typing, Xvfb | 315 % | **104 %** |
+
+Already lazy (checked by thread and mapping lists at idle): LSP,
+terminal, PDF, the database plugin (Limbo), spell dictionaries and the
+translation tables load on first use. What remains at idle is the
+binary's own pages (~18–31 MB, `fast` profile without LTO), the Vulkan
+driver (~9 MB) and the Rust heap (~38 MB: iced, fonts, settings). The
+<60 MB target is not reached yet in the `fast` profile.
+
 ## Notes and limits
 
 - **PSS on the live desktop favours the GTK editors**: pages of

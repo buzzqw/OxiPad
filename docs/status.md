@@ -81,6 +81,14 @@ Tectonic is still unverified (Tectonic is not installed).
   - Partial redraw was not needed: iced 0.14 has no damage regions, and
     the editor draw is 0.4–1 ms; the rest of a frame is vsync wait.
 
+## Memory (point 7)
+
+- Only the GPU's own Vulkan driver is loaded (`select_gpu_drivers`, see
+  `docs/bench/editors.md`): PSS idle on the real display 131.5 → 69.4 MB,
+  Xvfb bench RSS 236 → 76 MB, typing latency better on both. Opt-out:
+  `OXIPAD_GPU_PROBE_ALL=1`. LSP, terminal, PDF, database, dictionaries
+  and translations were already loaded on first use.
+
 ## Huge files: editing without copying
 
 - Files ≥ 64 MB (`MAPPED_SNAPSHOT_MIN_BYTES`) open on the mapping as

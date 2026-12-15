@@ -70,9 +70,16 @@ fn extension(alias: &str) -> Option<&'static str> {
     })
 }
 
+/// Syntax set predefinito, caricato una volta sola (decompressione e
+/// parsing costano decine di ms e diversi MB a ogni caricamento).
+fn syntax_set() -> &'static SyntaxSet {
+    static SET: std::sync::OnceLock<SyntaxSet> = std::sync::OnceLock::new();
+    SET.get_or_init(SyntaxSet::load_defaults_newlines)
+}
+
 /// Linguaggi della 2.3.0 effettivamente presenti nel syntax set di syntect.
 pub fn available_languages() -> Vec<&'static str> {
-    let set = SyntaxSet::load_defaults_newlines();
+    let set = syntax_set();
     [
         "go", "rust", "php", "swift", "kotlin", "scala", "dart", "r", "haskell", "elixir", "julia",
         "toml",
@@ -135,7 +142,7 @@ fn classify(scope: &str) -> Style {
 pub fn style_bytes(alias: &str, text: &str) -> Result<Vec<u8>, SyntectError> {
     let extension =
         extension(alias).ok_or_else(|| SyntectError::UnknownLanguage(alias.to_string()))?;
-    let set = SyntaxSet::load_defaults_newlines();
+    let set = syntax_set();
     let syntax = set
         .find_syntax_by_extension(extension)
         .ok_or_else(|| SyntectError::UnknownLanguage(alias.to_string()))?;

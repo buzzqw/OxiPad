@@ -2889,8 +2889,85 @@ fn mimalloc_purge_immediately() {
     }
 }
 
+/// Driver Vulkan di sistema da caricare: solo quelli delle GPU presenti.
+///
+/// Il loader Vulkan apre **tutti** i driver installati per elencare le
+/// GPU, e wgpu enumera anche OpenGL: su questo N97 (Intel) venivano caricati
+/// nouveau e lavapipe, che tirano dentro libLLVM (47 MB di PSS su 131), più
+/// il driver Gallium per EGL. Con una GPU riconosciuta e il suo driver
+/// installato si chiede a wgpu il solo Vulkan e al loader i soli driver
+/// del produttore: 131 → 84 MB a riposo. Nessun effetto se l'utente ha già
+/// impostato una di queste variabili o `OXIPAD_GPU_PROBE_ALL`; senza GPU
+/// riconosciuta (Xvfb, macchine virtuali) tutto resta com'era.
+fn gpu_driver_selection(vendors: &[String], icd_files: &[String]) -> Option<String> {
+    let mut patterns: Vec<&str> = Vec::new();
+    for vendor in vendors {
+        let wanted: &[&str] = match vendor.trim() {
+            "0x8086" => &["intel_icd", "intel_hasvk_icd"],
+            "0x1002" => &["radeon_icd"],
+            "0x10de" => &["nvidia_icd", "nouveau_icd"],
+            _ => return None,
+        };
+        for name in wanted {
+            if icd_files.iter().any(|file| file.starts_with(name)) && !patterns.contains(name) {
+                patterns.push(name);
+            }
+        }
+    }
+    if patterns.is_empty() {
+        return None;
+    }
+    Some(
+        patterns
+            .iter()
+            .map(|name| format!("*{name}*"))
+            .collect::<Vec<_>>()
+            .join(","),
+    )
+}
+
+fn select_gpu_drivers() {
+    const USER_VARS: &[&str] = &[
+        "OXIPAD_GPU_PROBE_ALL",
+        "WGPU_BACKEND",
+        "VK_LOADER_DRIVERS_SELECT",
+        "VK_LOADER_DRIVERS_DISABLE",
+        "VK_DRIVER_FILES",
+        "VK_ICD_FILENAMES",
+    ];
+    if USER_VARS
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+    {
+        return;
+    }
+    let vendors: Vec<String> = std::fs::read_dir("/sys/class/drm")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
+        .filter_map(|entry| std::fs::read_to_string(entry.path().join("device/vendor")).ok())
+        .collect();
+    if vendors.is_empty() {
+        return;
+    }
+    let icd_files: Vec<String> = ["/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d"]
+        .iter()
+        .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    if let Some(selection) = gpu_driver_selection(&vendors, &icd_files) {
+        // SAFETY: prima riga utile di `main`, nessun altro thread ancora.
+        unsafe {
+            std::env::set_var("VK_LOADER_DRIVERS_SELECT", selection);
+            std::env::set_var("WGPU_BACKEND", "vulkan");
+        }
+    }
+}
+
 fn main() -> iced::Result {
     mimalloc_purge_immediately();
+    select_gpu_drivers();
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
     if cli_args.iter().any(|arg| arg == "--version" || arg == "-V") {
         println!("OxiPad {} ({GIT_HASH})", env!("OXIPAD_VERSION"));
@@ -8550,5 +8627,40 @@ mod tests {
         assert_eq!(pasted, "uno\n    due");
         // A metà riga il testo non viene toccato.
         assert_eq!(reindent_paste("abc", 1, "x\ny"), "x\ny");
+    }
+}
+
+#[cfg(test)]
+mod gpu_selection_tests {
+    use super::gpu_driver_selection;
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_string()).collect()
+    }
+
+    #[test]
+    fn only_the_present_vendor_drivers_are_selected() {
+        let icd = strings(&[
+            "intel_icd.json",
+            "intel_hasvk_icd.json",
+            "lvp_icd.json",
+            "nouveau_icd.json",
+            "radeon_icd.json",
+        ]);
+        assert_eq!(
+            gpu_driver_selection(&strings(&["0x8086\n"]), &icd).as_deref(),
+            Some("*intel_icd*,*intel_hasvk_icd*")
+        );
+        // Ibrido Intel + AMD: entrambi.
+        assert_eq!(
+            gpu_driver_selection(&strings(&["0x8086", "0x1002"]), &icd).as_deref(),
+            Some("*intel_icd*,*intel_hasvk_icd*,*radeon_icd*")
+        );
+        // GPU sconosciuta (virtio, VM) o driver non installato: nessuna scelta.
+        assert_eq!(gpu_driver_selection(&strings(&["0x1af4"]), &icd), None);
+        assert_eq!(
+            gpu_driver_selection(&strings(&["0x10de"]), &strings(&["lvp_icd.json"])),
+            None
+        );
     }
 }
