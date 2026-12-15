@@ -8913,6 +8913,67 @@ fn no_session_keeps_existing_session_file() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// Pannelli flottanti generici: toggle, trascinamento dalla
+/// intestazione con salvataggio al rilascio, ritorno al dock e
+/// chiusura. E la barra Ctrl+F: trascinabile con posizione salvata.
+#[test]
+fn floating_panels_toggle_drag_and_incremental_bar_moves() {
+    isolate_network();
+    let env = Env::new("floating-panels");
+    let (mut state, _rt) = fresh(&env, 966, Doc::Tex);
+    // Build flottante a metà schermo.
+    let _ = update(&mut state, Msg::FloatPanel(13));
+    assert!(state.floating_panels.contains_key(&13));
+    assert!(state.panels.panel_open(13));
+    assert_eq!(
+        state
+            .settings
+            .floating_panels()
+            .iter()
+            .map(|&(p, _)| p)
+            .collect::<Vec<_>>(),
+        [13]
+    );
+    let origin = state.floating_panels[&13];
+    // Trascinamento: puntatore, presa, movimento, rilascio.
+    let _ = update(&mut state, Msg::Pointer(iced::Point::new(700.0, 400.0)));
+    let _ = update(&mut state, Msg::FloatPanelDragStart(13));
+    assert_eq!(state.floating_drag.map(|drag| drag.panel), Some(13));
+    let _ = update(&mut state, Msg::Pointer(iced::Point::new(800.0, 500.0)));
+    let moved = state.floating_panels[&13];
+    assert_ne!(moved, origin);
+    let _ = update(&mut state, Msg::PointerRelease);
+    assert!(state.floating_drag.is_none());
+    assert_eq!(state.settings.floating_panels(), [(13, moved)]);
+    // Toggle: torna nel dock, resta aperto.
+    let _ = update(&mut state, Msg::FloatPanel(13));
+    assert!(!state.floating_panels.contains_key(&13));
+    assert!(state.panels.panel_open(13));
+    // «×» del flottante: fuori dal flottante e chiuso.
+    let _ = update(&mut state, Msg::FloatPanel(13));
+    let _ = update(&mut state, Msg::FloatPanelClose(13));
+    assert!(!state.floating_panels.contains_key(&13));
+    assert!(!state.panels.panel_open(13));
+    // Barra Ctrl+F: si apre, si trascina dalla maniglia, la posizione
+    // si salva al rilascio nelle impostazioni.
+    let _ = incremental::open(&mut state);
+    assert!(state.incremental.is_some());
+    let _ = update(&mut state, Msg::Pointer(iced::Point::new(400.0, 200.0)));
+    let _ = update(&mut state, Msg::Incremental(incremental::Edit::DragStart));
+    assert!(
+        state
+            .incremental
+            .as_ref()
+            .is_some_and(|bar| bar.float_drag.is_some())
+    );
+    let _ = update(&mut state, Msg::Pointer(iced::Point::new(600.0, 350.0)));
+    let bar_pos = state.incremental.as_ref().and_then(|bar| bar.float_pos);
+    assert_eq!(bar_pos, Some((410.0, 234.0)));
+    let _ = update(&mut state, Msg::PointerRelease);
+    assert_eq!(state.settings.incremental_pos(), bar_pos);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// `--diff A B` (simulato come in `State::new`, che legge lo stash CLI):
 /// A aperta con `apply_goto_spec`, B come sorgente file di
 /// `compare_view::open`, la vista compare si apre.

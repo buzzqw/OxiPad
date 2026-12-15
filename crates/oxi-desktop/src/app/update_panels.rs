@@ -52,6 +52,9 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::FileBrowserSort
             | Msg::FileBrowserToggle(..)
             | Msg::FileBrowserUp
+            | Msg::FloatPanel(..)
+            | Msg::FloatPanelClose(..)
+            | Msg::FloatPanelDragStart(..)
             | Msg::Forwarded(..)
             | Msg::Ftp(..)
             | Msg::GlobalRefs(..)
@@ -684,6 +687,55 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             state.popup_menu = None;
             state.set_editor_keyboard(true);
         }
+        Msg::FloatPanel(panel) => {
+            // Il Cerca ha il suo sistema flottante (impostazione
+            // `find/floating` + barra e trasparenza proprie): qui no.
+            if panel == oxi_session::PANEL_FIND {
+                return Task::none();
+            }
+            // Già in finestra OS: alza quella, non duplicare.
+            if let Some((&id, _)) = state
+                .detached_panels
+                .iter()
+                .find(|&(_, &detached)| detached == panel)
+            {
+                state.popup_menu = None;
+                return iced::window::minimize::<Msg>(id, false)
+                    .chain(iced::window::gain_focus(id));
+            }
+            if state.floating_panels.remove(&panel).is_none() {
+                // Legacy: si migra ad aree prima di attivare (come
+                // `DockActivate`), poi il pannello va in overlay.
+                ensure_dock_layout(state);
+                state.panels.activate_panel(panel);
+                let origin = default_float_origin(state, panel);
+                state.floating_panels.insert(panel, origin);
+            }
+            state.persist_floating_panels();
+            state.popup_menu = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::FloatPanelClose(panel) => {
+            state.floating_panels.remove(&panel);
+            state.persist_floating_panels();
+            if panel < 12 {
+                state.panels.set_dock(usize::from(panel), false);
+            }
+            state.panels.set_panel(panel, false);
+            state.popup_menu = None;
+            state.set_editor_keyboard(true);
+        }
+        Msg::FloatPanelDragStart(panel) => {
+            if let Some(&stored) = state.floating_panels.get(&panel) {
+                let origin = clamp_float_origin(state, stored);
+                let pointer = state.pointer_pos;
+                state.floating_drag = Some(FloatPanelDrag {
+                    panel,
+                    grab: (pointer.0 - origin.0, pointer.1 - origin.1),
+                    start: origin,
+                });
+            }
+        }
         Msg::DetachPanel(panel) => {
             // Già staccato: alza la finestra esistente invece di
             // aprirne una seconda (pattern `single_instance::open`).
@@ -706,6 +758,10 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             });
             state.detached_panels.insert(id, panel);
             state.persist_detached_panels();
+            // Staccato in finestra OS: niente più overlay flottante.
+            if state.floating_panels.remove(&panel).is_some() {
+                state.persist_floating_panels();
+            }
             if panel == oxi_session::PANEL_FIND {
                 state.find_open = false;
             }

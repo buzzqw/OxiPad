@@ -120,6 +120,8 @@ impl State {
         let formatter_settings = load_formatter_settings();
         let saved_project = project::Project::from_list(settings.project_files_persisted());
         let initial_usage = usage::sample(None);
+        let floating_panels: HashMap<u8, (f32, f32)> =
+            settings.floating_panels().into_iter().collect();
         let mut state = Self {
             open_top: None,
             open_path: Vec::new(),
@@ -441,6 +443,8 @@ impl State {
             main_window: None,
             detached_panels: std::collections::HashMap::new(),
             focused_window: None,
+            floating_panels,
+            floating_drag: None,
             main_closed: false,
             pending_window_close: None,
             pending_quit: false,

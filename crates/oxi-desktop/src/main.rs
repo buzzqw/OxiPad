@@ -1313,6 +1313,14 @@ enum Msg {
     /// Riaggancia il pannello della finestra separata indicata
     /// (gestita in `app/update_panels.rs`).
     ReattachPanel(iced::window::Id),
+    /// Rende il pannello flottante nella finestra principale (o lo
+    /// riaggancia al dock se già flottante).
+    FloatPanel(u8),
+    /// Chiude il pannello togliendolo anche dal flottante.
+    FloatPanelClose(u8),
+    /// Inizio del trascinamento dell'intestazione flottante (il
+    /// puntatore corrente sta in `State::pointer_pos`).
+    FloatPanelDragStart(u8),
     RequestClose(iced::window::Id),
     ConfirmWindowClose,
     CancelWindowClose,
@@ -2159,6 +2167,11 @@ struct State {
     /// Finestra con focus: mentre una staccata ha il focus, tasti ed
     /// eventi globali di drag sono ignorati (gate in `update`).
     focused_window: Option<iced::window::Id>,
+    /// Pannelli flottanti nella finestra principale: pannello ->
+    /// angolo in coordinate di finestra (overlay sopra l'editor).
+    floating_panels: std::collections::HashMap<u8, (f32, f32)>,
+    /// Trascinamento in corso dell'intestazione di un pannello flottante.
+    floating_drag: Option<FloatPanelDrag>,
     /// La finestra principale è stata chiusa (il daemon continua finché
     /// restano finestre staccate; si esce quando si chiude l'ultima).
     main_closed: bool,
@@ -3551,6 +3564,8 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     let before = state.status.clone();
     let typed = matches!(msg, Msg::Editor(EditorMsg::Key(_)));
     find_dock::remember(state, &msg);
+    float_remember(state, &msg);
+    incremental::remember(state, &msg);
     macros::record_find_msg(state, &msg);
     // Arma il watch di rinomina ambiente col nome PRE-modifica: senza,
     // la prima battuta con cursore già nel nome perderebbe il baseline.

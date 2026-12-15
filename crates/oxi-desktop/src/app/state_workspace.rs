@@ -147,6 +147,23 @@ impl State {
         let _ = self.settings.set_detached_panels(&panels);
     }
 
+    /// Salva nelle impostazioni pannelli flottanti e posizioni
+    /// (solo quelli aperti: un chiuso non deve resuscitare flottante).
+    /// Con `--no-session` non si scrive nulla, come per la sessione.
+    pub(crate) fn persist_floating_panels(&mut self) {
+        if self.no_session {
+            return;
+        }
+        let mut panels: Vec<(u8, (f32, f32))> = self
+            .floating_panels
+            .iter()
+            .filter(|(panel, _)| self.panels.panel_open(**panel))
+            .map(|(&panel, &pos)| (panel, pos))
+            .collect();
+        panels.sort_by_key(|&(panel, _)| panel);
+        let _ = self.settings.set_floating_panels(&panels);
+    }
+
     pub(crate) fn save_workspace(&self) {
         if self.no_session {
             return;

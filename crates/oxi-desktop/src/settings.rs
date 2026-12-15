@@ -1662,6 +1662,63 @@ impl AppSettings {
         self.set("view/detached_panels", SettingValue::String(text))
     }
 
+    /// Pannelli flottanti nella finestra principale con la loro
+    /// posizione (`view/floating_panels`, voci `pannello@x@y`).
+    pub fn floating_panels(&self) -> Vec<(u8, (f32, f32))> {
+        let raw = self
+            .file
+            .get_str("view/floating_panels")
+            .unwrap_or_default();
+        let mut panels = Vec::new();
+        for part in raw.split(',') {
+            let mut fields = part.split('@');
+            let (Some(panel), Some(x), Some(y)) = (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            if let (Ok(panel), Ok(x), Ok(y)) = (
+                panel.trim().parse::<u8>(),
+                x.trim().parse::<f32>(),
+                y.trim().parse::<f32>(),
+            ) && panel <= 23
+                && x.is_finite()
+                && y.is_finite()
+                && !panels.iter().any(|&(p, _)| p == panel)
+            {
+                panels.push((panel, (x, y)));
+            }
+        }
+        panels
+    }
+
+    pub fn set_floating_panels(&mut self, panels: &[(u8, (f32, f32))]) -> bool {
+        let text = panels
+            .iter()
+            .map(|(panel, (x, y))| format!("{panel}@{:.0}@{:.0}", x.round(), y.round()))
+            .collect::<Vec<_>>()
+            .join(",");
+        if self.file.get_str("view/floating_panels").as_deref() == Some(text.as_str()) {
+            return false;
+        }
+        self.set("view/floating_panels", SettingValue::String(text))
+    }
+
+    /// Posizione dell'angolo della barra di ricerca incrementale
+    /// (Ctrl+F) quando è stata trascinata fuori dal suo ancoraggio.
+    pub fn incremental_pos(&self) -> Option<(f32, f32)> {
+        let raw = self
+            .file
+            .get_str("search/incremental_pos")
+            .unwrap_or_default();
+        let (x, y) = raw.split_once(',')?;
+        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+    }
+
+    pub fn set_incremental_pos(&mut self, pos: (f32, f32)) {
+        let text = format!("{:.0},{:.0}", pos.0.round(), pos.1.round());
+        let _ = self.set("search/incremental_pos", SettingValue::String(text));
+    }
+
     pub fn preview_position(&self) -> String {
         let raw = self
             .file
@@ -2497,6 +2554,29 @@ mod tests {
         assert_eq!(filled[0], 5);
         assert_eq!(filled.len(), count);
         assert_eq!(filled.iter().filter(|index| **index == 5).count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn floating_panels_and_incremental_pos_round_trip() {
+        let dir = temp_dir("floating-panels");
+        let path = dir.join("settings.toml");
+        let mut settings = AppSettings::load_from(path.clone(), None);
+        assert!(settings.floating_panels().is_empty());
+        assert!(settings.incremental_pos().is_none());
+        assert!(settings.set_floating_panels(&[(21, (100.0, 80.0)), (13, (250.0, 90.0))]));
+        settings.set_incremental_pos((450.0, 234.0));
+        let again = AppSettings::load_from(path.clone(), None);
+        assert_eq!(
+            again.floating_panels(),
+            [(21, (100.0, 80.0)), (13, (250.0, 90.0))]
+        );
+        assert_eq!(again.incremental_pos(), Some((450.0, 234.0)));
+        // Voci rotte, fuori intervallo o duplicate: ignorate.
+        let mut settings = AppSettings::load_from(path.clone(), None);
+        settings.set_string("view/floating_panels", "99@1@2,13@x@y,13@10@20");
+        let again = AppSettings::load_from(path, None);
+        assert_eq!(again.floating_panels(), [(13, (10.0, 20.0))]);
         fs::remove_dir_all(dir).unwrap();
     }
 

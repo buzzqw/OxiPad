@@ -251,6 +251,8 @@ pub const KEYS: &[KeySpec] = &[
     s("view/left_side", "left"),
     s("view/dock_order", ""),
     s("view/detached_panels", ""),
+    s("view/floating_panels", ""),
+    s("search/incremental_pos", ""),
     s("view/preview_position", "right"),
     b("view/latex_menu_compact", false),
     i("view/preview_height", 280),

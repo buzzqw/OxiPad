@@ -758,10 +758,12 @@ pub(crate) fn panel_name(panel: u8) -> &'static str {
 pub(crate) fn panel_tab_visible(state: &State, panel: u8, is_active: bool) -> bool {
     // Pannello staccato in una finestra separata: non compare tra le
     // schede del gruppo (e il gruppo ripiega su un altro pannello).
+    // Flottante: idem, vive nell'overlay sopra l'editor.
     if state
         .detached_panels
         .values()
         .any(|&detached| detached == panel)
+        || state.floating_panels.contains_key(&panel)
     {
         return false;
     }
@@ -792,10 +794,12 @@ pub(crate) fn panel_tab_visible(state: &State, panel: u8, is_active: bool) -> bo
 pub(crate) fn dock_body(state: &State, panel: u8) -> Element<'_, Msg> {
     // Pannello staccato: nella finestra principale non si rende (lo
     // mostra solo la sua finestra, via `detached_dock_body`).
+    // Flottante: idem, sta nell'overlay sopra l'editor.
     if state
         .detached_panels
         .values()
         .any(|&detached| detached == panel)
+        || state.floating_panels.contains_key(&panel)
     {
         return Space::new().into();
     }
@@ -806,6 +810,143 @@ pub(crate) fn dock_body(state: &State, panel: u8) -> Element<'_, Msg> {
 /// `dock_body` senza la guardia anti-duplicazione. Per Cerca il
 /// corpo si rende anche da fluttuante, perché qui sostituisce
 /// l'overlay fluttuante (che il layout non mostra più, da staccato).
+/// Trascinamento dell'intestazione di un pannello flottante: `grab` è
+/// lo scarto fra puntatore e angolo alla pressione, `start` l'angolo
+/// di partenza (ripristinato all'annullo, come il Cerca fluttuante).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FloatPanelDrag {
+    pub panel: u8,
+    pub grab: (f32, f32),
+    pub start: (f32, f32),
+}
+
+/// Dimensioni predefinite dell'overlay flottante di un pannello.
+pub(crate) const FLOAT_PANEL_W: f32 = 620.0;
+pub(crate) const FLOAT_PANEL_H: f32 = 440.0;
+
+/// Angolo del flottante tenuto dentro la finestra principale.
+pub(crate) fn clamp_float_origin(state: &State, pos: (f32, f32)) -> (f32, f32) {
+    (
+        pos.0
+            .clamp(0.0, (state.window_size.0 - FLOAT_PANEL_W).max(0.0)),
+        pos.1
+            .clamp(0.0, (state.window_size.1 - FLOAT_PANEL_H).max(0.0)),
+    )
+}
+
+/// Origine predefinita al primo "flottante": centrata sullo schermo,
+/// con un piccolo sfasamento per pannello così non si sovrappongono
+/// tutti allo stesso punto.
+pub(crate) fn default_float_origin(state: &State, panel: u8) -> (f32, f32) {
+    let shift = f32::from(panel % 4) * 28.0;
+    clamp_float_origin(
+        state,
+        (
+            ((state.window_size.0 - FLOAT_PANEL_W) / 2.0).max(0.0) + shift,
+            ((state.window_size.1 - FLOAT_PANEL_H) / 2.0).max(0.0) + shift,
+        ),
+    )
+}
+
+/// Segue il trascinamento dei flottanti dai `Msg::Pointer` globali
+/// (come `find_dock::remember` per il Cerca): rilascio = fine e
+/// salvataggio, perdita di fuoco = annullo alla posizione di partenza.
+pub(crate) fn float_remember(state: &mut State, msg: &Msg) {
+    match msg {
+        Msg::Pointer(at) => {
+            if let Some(drag) = state.floating_drag {
+                let target = clamp_float_origin(state, (at.x - drag.grab.0, at.y - drag.grab.1));
+                if let Some(pos) = state.floating_panels.get_mut(&drag.panel) {
+                    *pos = target;
+                }
+            }
+        }
+        Msg::PointerRelease => {
+            if state.floating_drag.take().is_some() {
+                state.persist_floating_panels();
+            }
+        }
+        Msg::WindowUnfocused(_) => {
+            if let Some(drag) = state.floating_drag.take()
+                && let Some(pos) = state.floating_panels.get_mut(&drag.panel)
+            {
+                *pos = drag.start;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Vista di un pannello flottante: intestazione trascinabile (tutto lo
+/// spazio vuoto è la maniglia, come i titoli dei dock), corpo del
+/// pannello, «Aggancia» per tornare al dock e «×» per chiuderlo.
+/// Sta sopra l'editor nello stack del layout, sotto menu e dialoghi.
+pub(crate) fn floating_panel_view(state: &State, panel: u8) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let Some(&stored) = state.floating_panels.get(&panel) else {
+        return Space::new().into();
+    };
+    let origin = clamp_float_origin(state, stored);
+    let grip = mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+        .on_press(Msg::FloatPanelDragStart(panel));
+    let header = stack![
+        grip,
+        row![
+            container(text(panel_name(panel)).size(12).color(c.text))
+                .padding(Padding::from([3.0, 8.0])),
+            Space::new().width(Length::Fill),
+            dynamic_button(c, "Aggancia", Msg::FloatPanel(panel)),
+            dynamic_button(c, "✕", Msg::FloatPanelClose(panel)),
+        ]
+        .spacing(4)
+        .align_y(iced::Alignment::Center),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fixed(28.0));
+    let header = container(header)
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.bar)),
+            border: Border {
+                color: c.border,
+                width: 0.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        });
+    let panel_box = container(column![
+        header,
+        container(dock_body_render(state, panel))
+            .width(Length::Fill)
+            .height(Length::Fill),
+    ])
+    .width(Length::Fixed(FLOAT_PANEL_W))
+    .height(Length::Fixed(FLOAT_PANEL_H))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(c.panel)),
+        border: Border {
+            color: c.border,
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    });
+    // I clic sul pannello non arrivano all'editor sotto (come il Cerca).
+    let hover = mouse_area(panel_box).on_press(Msg::Nothing);
+    container(hover)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Left)
+        .align_y(iced::alignment::Vertical::Top)
+        .padding(Padding {
+            top: origin.1,
+            right: 0.0,
+            bottom: 0.0,
+            left: origin.0,
+        })
+        .into()
+}
+
 pub(crate) fn detached_dock_body(state: &State, panel: u8) -> Element<'_, Msg> {
     if panel == oxi_session::PANEL_FIND {
         find_dock::view(state)
@@ -905,6 +1046,17 @@ fn legacy_bottom_tab_popup_items(state: &State, panel: u8) -> Vec<PopupItem> {
             "Stacca in finestra".to_string(),
             Msg::DetachPanel(panel),
         ));
+        if panel != oxi_session::PANEL_FIND {
+            items.push(PopupItem::Item(
+                if state.floating_panels.contains_key(&panel) {
+                    "Aggancia nel dock"
+                } else {
+                    "Flottante"
+                }
+                .to_string(),
+                Msg::FloatPanel(panel),
+            ));
+        }
     }
     items.push(PopupItem::Sep);
     items.push(PopupItem::Item(
@@ -1194,6 +1346,7 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
                 .detached_panels
                 .values()
                 .any(|&detached| detached == panel)
+                || state.floating_panels.contains_key(&panel)
         }) {
         Space::new().into()
     } else {
@@ -1230,10 +1383,14 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
 
 pub(crate) fn right_panel(state: &State, vertical: bool) -> Element<'_, Msg> {
     // Anteprima staccata in una finestra separata: niente duplicato.
+    // Flottante: idem, sta nell'overlay.
     if state
         .detached_panels
         .values()
         .any(|&detached| detached == oxi_session::PANEL_PREVIEW)
+        || state
+            .floating_panels
+            .contains_key(&oxi_session::PANEL_PREVIEW)
     {
         return Space::new().into();
     }
@@ -1317,6 +1474,18 @@ pub(crate) fn right_panel(state: &State, vertical: bool) -> Element<'_, Msg> {
         popup_items.push(PopupItem::Item(
             "Stacca in finestra".to_string(),
             Msg::DetachPanel(oxi_session::PANEL_PREVIEW),
+        ));
+        popup_items.push(PopupItem::Item(
+            if state
+                .floating_panels
+                .contains_key(&oxi_session::PANEL_PREVIEW)
+            {
+                "Aggancia nel dock"
+            } else {
+                "Flottante"
+            }
+            .to_string(),
+            Msg::FloatPanel(oxi_session::PANEL_PREVIEW),
         ));
     }
     popup_items.push(PopupItem::Sep);

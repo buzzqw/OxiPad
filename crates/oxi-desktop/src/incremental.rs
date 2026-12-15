@@ -20,6 +20,76 @@ pub struct Bar {
     pub invalid: bool,
     /// Documento e testo per cui valgono i risultati.
     seen: (Option<TabId>, u64),
+    /// Angolo della barra flottante (trascinata dall'utente); `None`
+    /// = ancoraggio predefinito centrato in alto.
+    pub float_pos: Option<(f32, f32)>,
+    /// Trascinamento in corso dalla maniglia (🔍 o spazio vuoto).
+    pub float_drag: Option<IncDrag>,
+}
+
+/// Trascinamento della barra: scarto puntatore-angolo e partenza.
+#[derive(Debug, Clone, Copy)]
+pub struct IncDrag {
+    pub grab: (f32, f32),
+    pub start: (f32, f32),
+}
+
+/// Dimensioni e ancoraggio predefinito della barra flottante.
+pub const BAR_W: f32 = 780.0;
+pub const BAR_H: f32 = 38.0;
+const BAR_TOP: f32 = 84.0;
+
+fn clamp_bar(window: (f32, f32), pos: (f32, f32)) -> (f32, f32) {
+    (
+        pos.0.clamp(0.0, (window.0 - BAR_W).max(0.0)),
+        pos.1.clamp(0.0, (window.1 - BAR_H).max(0.0)),
+    )
+}
+
+fn float_origin(state: &State) -> (f32, f32) {
+    let default = (((state.window_size.0 - BAR_W) / 2.0).max(0.0), BAR_TOP);
+    let raw = state
+        .incremental
+        .as_ref()
+        .and_then(|bar| bar.float_pos)
+        .unwrap_or(default);
+    clamp_bar(state.window_size, raw)
+}
+
+/// Segue il trascinamento dai `Msg::Pointer` globali (come gli altri
+/// flottanti): rilascio = fine e salvataggio posizione nelle
+/// impostazioni, perdita di fuoco = annullo alla partenza.
+pub fn remember(state: &mut State, msg: &Msg) {
+    match msg {
+        Msg::Pointer(at) => {
+            if let Some(bar) = &mut state.incremental
+                && let Some(drag) = &bar.float_drag
+            {
+                let target = (at.x - drag.grab.0, at.y - drag.grab.1);
+                bar.float_pos = Some(clamp_bar(state.window_size, target));
+            }
+        }
+        Msg::PointerRelease => {
+            let save = state.incremental.as_mut().and_then(|bar| {
+                if bar.float_drag.take().is_some() {
+                    bar.float_pos
+                } else {
+                    None
+                }
+            });
+            if let Some(pos) = save {
+                state.settings.set_incremental_pos(pos);
+            }
+        }
+        Msg::WindowUnfocused(_) => {
+            if let Some(bar) = &mut state.incremental
+                && let Some(drag) = bar.float_drag.take()
+            {
+                bar.float_pos = Some(drag.start);
+            }
+        }
+        _ => {}
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -31,6 +101,9 @@ pub enum Edit {
     Next,
     Previous,
     Close,
+    /// Pressione sulla maniglia: inizia il trascinamento (il punto
+    /// si prende da `State::pointer_pos`).
+    DragStart,
 }
 
 /// Le occorrenze secondo le tre opzioni della barra.
@@ -139,6 +212,9 @@ pub fn open(state: &mut State) -> Task<Msg> {
         .map(|editor| editor.selected_text().to_string())
         .filter(|text| !text.is_empty() && !text.contains('\n'));
     let bar = state.incremental.get_or_insert_with(Bar::default);
+    if bar.float_pos.is_none() {
+        bar.float_pos = state.settings.incremental_pos();
+    }
     if let Some(selected) = selected {
         bar.query = selected;
     }
@@ -226,6 +302,17 @@ pub fn update(state: &mut State, edit: Edit) {
             close(state);
             return;
         }
+        Edit::DragStart => {
+            let default = (((state.window_size.0 - BAR_W) / 2.0).max(0.0), BAR_TOP);
+            let origin = clamp_bar(state.window_size, bar.float_pos.unwrap_or(default));
+            bar.float_pos = Some(origin);
+            let pointer = state.pointer_pos;
+            bar.float_drag = Some(IncDrag {
+                grab: (pointer.0 - origin.0, pointer.1 - origin.1),
+                start: origin,
+            });
+            return;
+        }
     }
     search(state);
     jump(state);
@@ -270,9 +357,17 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         format!("{} / {}", bar.current + 1, bar.matches.len())
     };
     let wrong = bar.invalid || (!bar.query.is_empty() && bar.matches.is_empty());
-    container(
+    let bar_box = container(
         row![
-            text("🔍").size(12),
+            tip(
+                c,
+                mouse_area(
+                    container(text("🔍").size(12)).padding(Padding::from([3.0, 6.0])),
+                )
+                .on_press(Msg::Incremental(Edit::DragStart))
+                .into(),
+                "Trascina per spostare la barra di ricerca dove vuoi sullo schermo; la posizione viene ricordata.",
+            ),
             tip(
                 c,
                 text_input(
@@ -329,17 +424,40 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                 dynamic_button(c, "✕", Msg::Incremental(Edit::Close)),
                 "Nasconde la barra, rimuove le evidenziazioni delle occorrenze e restituisce il focus all'editor, lasciando la selezione sull'ultima occorrenza raggiunta. Scorciatoia: Esc.",
             ),
+            // Spazio vuoto a destra della «✕»: altra maniglia di trascinamento.
+            mouse_area(Space::new().width(Length::Fill).height(Length::Fixed(20.0)))
+                .on_press(Msg::Incremental(Edit::DragStart)),
         ]
         .spacing(6)
         .align_y(iced::Alignment::Center),
     )
     .padding(Padding::from([3.0, 6.0]))
-    .width(Length::Fill)
+    .width(Length::Fixed(BAR_W))
     .style(move |_| container::Style {
         background: Some(Background::Color(c.panel_alt)),
+        border: Border {
+            color: c.border,
+            width: 1.0,
+            radius: 6.0.into(),
+        },
         ..Default::default()
-    })
-    .into()
+    });
+    // Overlay flottante sopra l'editor (niente più striscia ancorata in
+    // colonna): i clic sulla barra non arrivano all'editor sotto.
+    let hover = mouse_area(bar_box).on_press(Msg::Nothing);
+    let (fx, fy) = float_origin(state);
+    container(hover)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Left)
+        .align_y(iced::alignment::Vertical::Top)
+        .padding(Padding {
+            top: fy,
+            right: 0.0,
+            bottom: 0.0,
+            left: fx,
+        })
+        .into()
 }
 
 #[cfg(test)]

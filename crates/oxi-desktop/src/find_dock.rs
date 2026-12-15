@@ -251,6 +251,9 @@ pub enum Edit {
     Floating,
     /// Pressione sulla barra del pannello fluttuante (coordinate di finestra).
     FloatDragStart(Point),
+    /// Pressione sulla maniglia sotto l'intestazione: il punto si
+    /// prende da `State::pointer_pos` (il canvas da solo non bastava).
+    FloatDragStartPointer,
     /// Movimento del puntatore durante il trascinamento.
     FloatDragMove(Point),
     /// Rilascio del pulsante durante il trascinamento.
@@ -554,6 +557,16 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 let origin = float_origin(state);
                 state.find.float_drag = Some(FloatDrag {
                     grab: (at.x - origin.0, at.y - origin.1),
+                    start: origin,
+                });
+            }
+        }
+        Edit::FloatDragStartPointer => {
+            if state.settings.find_floating() {
+                let origin = float_origin(state);
+                let pointer = state.pointer_pos;
+                state.find.float_drag = Some(FloatDrag {
+                    grab: (pointer.0 - origin.0, pointer.1 - origin.1),
                     start: origin,
                 });
             }
@@ -1291,6 +1304,11 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     // trascinamento: il canvas sta sotto, schede e «×» sopra.
     let header: Element<'_, Msg> = if floating {
         stack![
+            // Maniglia vera: tutta la barra (sotto schede e «×», che
+            // prendono i loro clic) avvia il trascinamento; il punto
+            // viene da `pointer_pos`, non dal canvas.
+            mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+                .on_press(Msg::FindDock(Edit::FloatDragStartPointer)),
             Canvas::new(FloatDragProgram {
                 dragging: state.find.float_drag.is_some(),
                 grip: c.text_dim,

@@ -131,6 +131,7 @@ strings:
   "AI: risposta scritta nel file (Ctrl+Z annulla)": "AI: उत्तर फ़ाइल में लिखा गया (Ctrl+Z पूर्ववत करता है)"
   "API key da console.anthropic.com (separata dall'abbonamento Claude Pro)": "console.anthropic.com से API कुंजी (Claude Pro सदस्यता से अलग)"
   "Abilita modalità Vim": "Vim मोड सक्षम करें"
+  "Aggancia nel dock": "Return to dock"
   "Aggiorna struttura": "संरचना ताज़ा करें"
   "Aggiornamenti verificati": "अपडेट जाँचे गए"
   "Aggiornamento annullato": "अपडेट रद्द किया गया"
@@ -2337,4 +2338,5 @@ strings:
   "il reconcile ha riaperto Data dai mirror legacy": "the reconcile reopened Data from the legacy mirrors"
   "la striscia inferiore non ha più pannelli aperti in basso": "the bottom strip no longer has open panels at the bottom"
   "resta aperto solo 14, in basso": "only 14 stays open, at the bottom"
+  "Trascina per spostare la barra di ricerca dove vuoi sullo schermo; la posizione viene ricordata.": "Drag to move the search bar anywhere on screen; the position is remembered."
   "{} parametri di connessione": "{} connection parameters"

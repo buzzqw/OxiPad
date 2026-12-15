@@ -343,9 +343,8 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
                 }),
         );
     }
-    if state.incremental.is_some() {
-        base = base.push(incremental::view(state));
-    }
+    // La barra Ctrl+F non sta più nella colonna: è un overlay
+    // flottante trascinabile (vedi sotto, nello stack).
     if state.settings.statusbar() && !state.focus_mode {
         base = base.push(status_view(state));
     }
@@ -361,6 +360,30 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
             .any(|&detached| detached == oxi_session::PANEL_FIND)
     {
         root = root.push(find_dock::view(state));
+    }
+    // Pannelli flottanti generici: sopra l'editor, sotto menu e
+    // dialoghi; ordine stabile per id (gli ultimi agganciati sopra
+    // quelli prima non conta: coprono aree diverse o si spostano).
+    let mut floating: Vec<u8> = state
+        .floating_panels
+        .keys()
+        .copied()
+        .filter(|&panel| {
+            panel != oxi_session::PANEL_FIND
+                && state.panels.panel_open(panel)
+                && !state
+                    .detached_panels
+                    .values()
+                    .any(|&detached| detached == panel)
+        })
+        .collect();
+    floating.sort_unstable();
+    for panel in floating {
+        root = root.push(floating_panel_view(state, panel));
+    }
+    // Barra di ricerca incrementale (Ctrl+F): flottante e trascinabile.
+    if state.incremental.is_some() {
+        root = root.push(incremental::view(state));
     }
     if state.inline_math.is_some()
         && !state.dialog_open()
@@ -683,6 +706,15 @@ fn dock_title(state: &State, dock: usize, _right: bool) -> Element<'_, Msg> {
             "Stacca in finestra".to_string(),
             Msg::DetachPanel(dock as u8),
         ));
+        popup_items.push(PopupItem::Item(
+            if state.floating_panels.contains_key(&(dock as u8)) {
+                "Aggancia nel dock"
+            } else {
+                "Flottante"
+            }
+            .to_string(),
+            Msg::FloatPanel(dock as u8),
+        ));
     }
     popup_items.push(PopupItem::Sep);
     popup_items.push(PopupItem::Item("Chiudi".to_string(), Msg::CloseDock(dock)));
@@ -792,6 +824,17 @@ pub(crate) fn dock_group_view<'a>(
                     "Stacca in finestra".to_string(),
                     Msg::DetachPanel(active_panel),
                 ));
+                if active_panel != oxi_session::PANEL_FIND {
+                    popup_items.push(PopupItem::Item(
+                        if state.floating_panels.contains_key(&active_panel) {
+                            "Aggancia nel dock"
+                        } else {
+                            "Flottante"
+                        }
+                        .to_string(),
+                        Msg::FloatPanel(active_panel),
+                    ));
+                }
             }
             popup_items.push(PopupItem::Sep);
             popup_items.push(PopupItem::Item(
@@ -859,6 +902,17 @@ pub(crate) fn dock_group_view<'a>(
                     "Stacca in finestra".to_string(),
                     Msg::DetachPanel(panel),
                 ));
+                if panel != oxi_session::PANEL_FIND {
+                    tab_popup_items.push(PopupItem::Item(
+                        if state.floating_panels.contains_key(&panel) {
+                            "Aggancia nel dock"
+                        } else {
+                            "Flottante"
+                        }
+                        .to_string(),
+                        Msg::FloatPanel(panel),
+                    ));
+                }
             }
             tab_popup_items.push(PopupItem::Sep);
             tab_popup_items.push(PopupItem::Item(
@@ -1078,22 +1132,36 @@ pub(crate) fn dock_column(state: &State, right: bool, width: Length) -> Element<
                 "Stacca in finestra".to_string(),
                 Msg::DetachPanel(dock as u8),
             ),
+            PopupItem::Item(
+                if state.floating_panels.contains_key(&(dock as u8)) {
+                    "Aggancia nel dock"
+                } else {
+                    "Flottante"
+                }
+                .to_string(),
+                Msg::FloatPanel(dock as u8),
+            ),
             PopupItem::Sep,
             PopupItem::Item("Chiudi".to_string(), Msg::CloseDock(dock)),
         ]));
-        let body: Element<'_, Msg> = match dock {
-            1 => outline_view(state),
-            2 => plugins_view(state),
-            3 => search_view(state),
-            4 => project::view(state),
-            5 => include_list::view(state),
-            7 => json_xml::view(state),
-            8 => hex_view::view(state),
-            9 => web_search::view(state),
-            10 => ai_panel::view(state),
-            11 => ftp_panel::view(state),
-            6 => git_panel::view(state),
-            _ => file_browser::view(state),
+        // Flottante: il corpo sta nell'overlay, qui resta vuoto.
+        let body: Element<'_, Msg> = if state.floating_panels.contains_key(&(dock as u8)) {
+            Space::new().into()
+        } else {
+            match dock {
+                1 => outline_view(state),
+                2 => plugins_view(state),
+                3 => search_view(state),
+                4 => project::view(state),
+                5 => include_list::view(state),
+                7 => json_xml::view(state),
+                8 => hex_view::view(state),
+                9 => web_search::view(state),
+                10 => ai_panel::view(state),
+                11 => ftp_panel::view(state),
+                6 => git_panel::view(state),
+                _ => file_browser::view(state),
+            }
         };
         column = column.push(
             container(column![title, body].height(Length::Fill)).height(Length::FillPortion(1)),
