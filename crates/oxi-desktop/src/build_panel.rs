@@ -107,6 +107,8 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             state.build_output.clear();
             state.build_output_lines = 0;
             state.build_status = Status::Ready;
+            state.build_diagnostics.clear();
+            state.build_task.output.clear();
         }
         Edit::Terminal => {
             state.build_terminal = !state.build_terminal;

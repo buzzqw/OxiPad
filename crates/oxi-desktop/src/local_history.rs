@@ -218,7 +218,7 @@ fn restore(state: &mut State) {
             state.settings.autobackup_max_per_file(),
             state.settings.autobackup_max_total(),
         )?;
-        std::fs::write(&history.source, bytes)
+        crate::write_atomic(&history.source, &bytes)
     });
     match restored {
         Ok(()) => {

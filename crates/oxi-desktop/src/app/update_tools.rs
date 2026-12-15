@@ -66,6 +66,7 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::QuickSearchStep(..)
             | Msg::QuickSearchSubmit
             | Msg::RunPlugin(..)
+            | Msg::FormatterDone { .. }
             | Msg::RunAuxDone { .. }
             | Msg::TaskDone(..)
             | Msg::ThemeChoose
@@ -124,18 +125,38 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.handle_events(events);
             }
         }
-        Msg::ComparePicked(path) => {
-            let Some(path) = path else {
+        Msg::ComparePicked(paths) => {
+            if paths.is_empty() {
                 state.status = "Confronto annullato".to_string();
                 return Task::none();
-            };
-            return match compare_view::file_source(&path) {
-                Ok(source) => compare_view::open(state, Some(source)),
+            }
+            if paths.len() >= 2 {
+                let left = match compare_view::file_source(&paths[0]) {
+                    Ok(source) => source,
+                    Err(error) => {
+                        state.status = error;
+                        return Task::none();
+                    }
+                };
+                let right = match compare_view::file_source(&paths[1]) {
+                    Ok(source) => source,
+                    Err(error) => {
+                        state.status = error;
+                        return Task::none();
+                    }
+                };
+                state.compare = Some(compare_view::CompareUi::new(vec![left, right], 0, 1));
+                state.set_editor_keyboard(false);
+                state.status = "Confronto aperto".to_string();
+                return Task::none();
+            }
+            match compare_view::file_source(&paths[0]) {
+                Ok(source) => return compare_view::open(state, Some(source)),
                 Err(error) => {
                     state.status = error;
-                    Task::none()
                 }
-            };
+            }
+            return Task::none();
         }
         Msg::MacroScriptPicked(path) => {
             return match path {
@@ -189,10 +210,14 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                 return Task::none();
             };
             let bytes = page_pdf_for(&state.settings, editor.text());
-            match fs::write(&path, bytes) {
+            match crate::write_atomic(&path, &bytes) {
                 Ok(()) => {
-                    open_url(&path.to_string_lossy());
-                    state.status = format!("PDF generato in {}", path.display());
+                    let opened = open_url(&path.to_string_lossy());
+                    state.status = if opened.starts_with("Impossibile") {
+                        format!("PDF generato in {} (avviso: {opened})", path.display())
+                    } else {
+                        format!("PDF generato in {}", path.display())
+                    };
                 }
                 Err(error) => state.status = format!("Generazione PDF non riuscita: {error}"),
             }
@@ -554,6 +579,41 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                 format!("Function List: {kind} mostrato")
             };
         }
+        Msg::FormatterDone {
+            tab,
+            start,
+            end,
+            revision,
+            result,
+        } => match result {
+            Ok(replacement) => {
+                let current = state.documents.get(&tab).map(Editor::revision);
+                if current != Some(revision) {
+                    state.status = "Formatter: documento cambiato, risultato scartato".to_string();
+                    return Task::none();
+                }
+                let len = replacement.len();
+                let applied = state.edit_tab(tab, |_, _| {
+                    Some(textops::Edit {
+                        start,
+                        end,
+                        text: replacement,
+                        selection: (start + len, start + len),
+                    })
+                });
+                if applied && state.status == "Nessuna modifica" {
+                    state.status = "Formatter: invariato".to_string();
+                } else if applied {
+                    state.status = "Formatter: applicato".to_string();
+                }
+            }
+            Err(error) => {
+                state.status = format!("Formatter: {error}");
+                state.plugin_output = error.clone();
+                state.info = Some(("oxipad.formatter: format".to_string(), error));
+                state.set_editor_keyboard(false);
+            }
+        },
         Msg::RunAuxDone {
             title,
             body,

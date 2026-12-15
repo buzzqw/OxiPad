@@ -139,9 +139,18 @@ pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             }
         }
         Edit::Capture => {
-            return Task::perform(async { capture_screen() }, |result| {
-                Msg::ColorPicker(Edit::Captured(result))
-            });
+            return Task::perform(
+                async {
+                    let (sender, receiver) = futures::channel::oneshot::channel();
+                    std::thread::spawn(move || {
+                        let _ = sender.send(capture_screen());
+                    });
+                    receiver
+                        .await
+                        .unwrap_or_else(|_| Err("cattura dello schermo interrotta".to_string()))
+                },
+                |result| Msg::ColorPicker(Edit::Captured(result)),
+            );
         }
         Edit::Captured(result) => {
             if let Some(picker) = state.color_picker.as_mut() {

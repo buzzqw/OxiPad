@@ -191,7 +191,7 @@ pub(crate) fn outline_view(state: &State) -> Element<'_, Msg> {
                 )
                 .on_press(Msg::OutlineDragStart(index))
                 .on_right_press(Msg::PopupOpen(vec![
-                    PopupItem::Item("Vai alla riga".to_string(), Msg::OutlineDragStart(index)),
+                    PopupItem::Item("Vai alla riga".to_string(), Msg::OutlineJumpTo(index)),
                     PopupItem::Item("Copia nome".to_string(), Msg::CopyText(item.name.clone())),
                     PopupItem::Item("Aggiorna struttura".to_string(), Msg::OutlineRefresh),
                 ]))

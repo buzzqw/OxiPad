@@ -60,6 +60,11 @@ pub(crate) fn reload(state: &mut State) {
     let loaded = load_from(&dir());
     let snapshot = state.model.snapshot();
     for tab in snapshot.tabs.iter() {
+        // Una scelta manuale di linguaggio non viene sovrascritta dal
+        // ricaricamento dei linguaggi utente.
+        if state.language_auto.get(&tab.id) == Some(&false) {
+            continue;
+        }
         let (Some(path), Some(editor)) = (&tab.path, state.documents.get_mut(&tab.id)) else {
             continue;
         };

@@ -730,6 +730,38 @@ fn expand(
     Ok(out)
 }
 
+/// Espande un template di sostituzione (`\1`, `\g<nome>`) con i gruppi
+/// catturati di una occorrenza (`Match::groups`).
+pub fn expand_template(
+    pattern: &str,
+    replacement: &str,
+    groups: &[Option<String>],
+    flags: Flags,
+) -> Result<String, RegexError> {
+    let template = parse_replacement(replacement)?;
+    let compiled = CompiledRegex::new(pattern, flags)?;
+    let names: HashMap<String, usize> = compiled
+        .compiled
+        .capture_names()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, name)| name.map(|n| (n.to_string(), index)))
+        .collect();
+    let captures_len = compiled.compiled.captures_len();
+    for part in &template {
+        match part {
+            TemplatePart::Group(GroupRef::Number(index)) if *index >= captures_len => {
+                return Err(RegexError::MissingGroup(index.to_string()));
+            }
+            TemplatePart::Group(GroupRef::Name(name)) if !names.contains_key(name) => {
+                return Err(RegexError::MissingGroup(name.clone()));
+            }
+            _ => {}
+        }
+    }
+    expand(&template, groups, &names)
+}
+
 /// Replace every match, like Python `re.sub` with a template.
 pub fn sub(
     pattern: &str,

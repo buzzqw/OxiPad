@@ -7,12 +7,12 @@ strings:
   action.about_qt: À propos de Qt...
   action.ai_ask_file_btn: 📄 Demander sur le fichier
   action.ai_ask_sel_btn: ✏ Demander sur la sélection
-  action.ai_docstring: Docstring
+  "action.ai_docstring": "Docstring"
   action.ai_explain: Expliquer
   action.ai_fix_bug: Corriger bug
   action.ai_more: Plus ▾
   action.ai_optimize: Optimiser
-  action.ai_refactor: Refactoring
+  "action.ai_refactor": "Refactorisation"
   action.ai_review: Revue de code
   action.ai_translate_comments: Traduire les commentaires
   action.ai_unit_tests: Tests unitaires
@@ -32,7 +32,7 @@ strings:
   action.build_next_error: Erreur suivante
   action.build_prev_error: Erreur précédente
   action.build_profiles: Profils de génération...
-  action.build_terminal: Terminal
+  "action.build_terminal": "Terminal"
   action.build_trigger_on_edit: Compiler pendant la saisie
   action.build_trigger_on_file_change: Compiler lorsque les fichiers du projet changent
   action.build_trigger_on_save: Compiler à la sauvegarde
@@ -61,8 +61,8 @@ strings:
   action.context_ai_ask_sel: Demander sur la sélection
   action.context_help: Aide contextuelle
   action.convert_table: Convertir en tableau
-  action.convert_table_md: Markdown
-  action.convert_table_tex: LaTeX tabularx
+  "action.convert_table_md": "Réduction"
+  "action.convert_table_tex": "Tabulaire LaTeXx"
   action.copy: Copier
   action.copy_filename: Copier le nom du fichier
   action.copy_path: Copier le chemin du fichier
@@ -113,8 +113,8 @@ strings:
   action.lang_toolbar_export_html: Exporter en HTML
   action.lang_toolbar_export_pdf: Exporter en PDF formaté
   action.lang_toolbar_heading: Titre
-  action.lang_toolbar_image: Image
-  action.lang_toolbar_image_alt: image
+  "action.lang_toolbar_image": "Image"
+  "action.lang_toolbar_image_alt": "image"
   action.lang_toolbar_image_alt_label: 'Texte alt :'
   action.lang_toolbar_image_filter: Images (*.png *.jpg *.jpeg *.gif *.svg *.webp);;Tous les fichiers (*)
   action.lang_toolbar_image_height: 'Hauteur :'
@@ -130,7 +130,7 @@ strings:
   action.lang_toolbar_link_text: 'Texte du lien :'
   action.lang_toolbar_ref_key: 'Clé de référence :'
   action.lang_toolbar_select_image: Sélectionner une image
-  action.lang_toolbar_structure: Structure
+  "action.lang_toolbar_structure": "Structure"
   action.lang_toolbar_table: Tableau
   action.lang_toolbar_url: 'URL :'
   action.latex_insert_table: Insérer un tableau…
@@ -284,7 +284,7 @@ strings:
   action.view_function_list: Liste des fonctions
   action.view_git_blame_inline: Git Blame Inline (auteur par ligne)
   action.view_git_gutter: Modifications Git en marge (gutter)
-  action.view_include_list: Include List
+  "action.view_include_list": "Liste des inclusions"
   action.view_json_xml_panel: Structure JSON/XML
   action.view_lang_toolbar: Barre d'outils langue (LaTeX/Markdown)
   action.view_line_numbers: Numéros de ligne
@@ -349,7 +349,7 @@ strings:
   build_panel.close_unsaved_msg: Il y a des modifications non enregistrées dans le profil actuel. Fermer sans enregistrer?
   build_panel.close_unsaved_title: Modifications non enregistrées
   build_panel.cmd_placeholder_empty: vide = non applicable
-  build_panel.delete_confirm: Delete profile «{name}»?
+  "build_panel.delete_confirm": "Supprimer le profil «{name}» ?"
   build_panel.delete_title: Supprimer le profil
   build_panel.error_regex_label: 'Regex d''erreurs:'
   build_panel.extensions_label: 'Extensions de fichier:'
@@ -361,25 +361,25 @@ strings:
   build_panel.no_compile_cmd: (aucune commande de compilation pour ce profil)
   build_panel.no_errors: Aucune erreur de compilation.
   build_panel.no_file_banner: (aucun fichier ouvert — profil non déterminé)
-  build_panel.no_pdf: '✗  PDF not found  — profile: {profile}'
+  "build_panel.no_pdf": "✗  PDF introuvable  — profil : {profile}"
   build_panel.no_profile: '  (aucun profil)  '
   build_panel.no_run_cmd: (aucune commande d'exécution pour ce profil)
-  build_panel.no_task: (no task found in {dir})
-  build_panel.open_pdf_tooltip: 'Open: {name}'
+  "build_panel.no_task": "(aucune tâche trouvée dans {dir})"
+  "build_panel.open_pdf_tooltip": "Ouvrir : {name}"
   build_panel.override_label: '  Remplacer: '
   build_panel.profile_config_title: Configuration du profil
   build_panel.profile_label: '  Profil: '
   build_panel.profile_name_label: 'Nom du profil:'
-  build_panel.save_name_error: ✗  Enter a name for the profile
+  "build_panel.save_name_error": "✗  Saisissez un nom pour le profil"
   build_panel.save_ok: ✓  Profil enregistré
   build_panel.save_override_ok: ✓  Remplacement enregistré (remplace le built-in)
-  build_panel.save_prompt: Press Save to apply.
+  "build_panel.save_prompt": "Appuyez sur Enregistrer pour appliquer."
   build_panel.task_cmd_placeholder: Commande à exécuter (ex. make test, npm run build, pytest)
   build_panel.task_done_fail: Échoué
-  build_panel.task_done_ok: OK
+  "build_panel.task_done_ok": "D'ACCORD"
   build_panel.task_open_file: (ouvrir un fichier pour découvrir les tâches du projet)
   build_panel.task_run_btn: ▶ Exécuter
-  build_panel.task_stop_btn: ■ Stop
+  "build_panel.task_stop_btn": "■ Arrêter"
   build_panel.unsaved_changes: ⚠  Modifications non enregistrées
   build_panel.var_basefile_desc: chemin complet sans extension
   build_panel.var_basename_desc: nom de fichier sans extension
@@ -411,7 +411,7 @@ strings:
   button.install: Installer
   button.mark_all: Tout marquer
   button.no: Non
-  button.ok: OK
+  "button.ok": "D'ACCORD"
   button.remove: Supprimer
   button.replace: Remplacer
   button.replace_all: Remplacer tout
@@ -430,31 +430,31 @@ strings:
   button.uninstall: Désinstaller
   button.up: Haut
   button.yes: Oui
-  character_panel.cat_arabic: Arabic
+  "character_panel.cat_arabic": "Arabe"
   character_panel.cat_arrows: Flèches
-  character_panel.cat_cjk: CJK (common)
+  "character_panel.cat_cjk": "CJK (courants)"
   character_panel.cat_currency: Symboles monétaires
-  character_panel.cat_cyrillic: Cyrillic
-  character_panel.cat_diacritics: Diacritics
-  character_panel.cat_dingbats: Dingbats
-  character_panel.cat_emoji: Common emoji
-  character_panel.cat_emoji_people: Face/people emoji
-  character_panel.cat_greek: Greek and Coptic
-  character_panel.cat_hebrew: Hebrew
-  character_panel.cat_ipa: IPA / Phonetics
-  character_panel.cat_latin_basic: Basic Latin
-  character_panel.cat_latin_ext_a: Latin Extended-A
-  character_panel.cat_latin_ext_b: Latin Extended-B
-  character_panel.cat_letterlike: Letterlike symbols
+  "character_panel.cat_cyrillic": "Cyrillique"
+  "character_panel.cat_diacritics": "Diacritiques"
+  "character_panel.cat_dingbats": "Symboles"
+  "character_panel.cat_emoji": "Emoji courants"
+  "character_panel.cat_emoji_people": "Emoji visages/personnes"
+  "character_panel.cat_greek": "Grec et copte"
+  "character_panel.cat_hebrew": "Hébreu"
+  "character_panel.cat_ipa": "API / Phonétique"
+  "character_panel.cat_latin_basic": "Latin de base"
+  "character_panel.cat_latin_ext_a": "Latin étendu-A"
+  "character_panel.cat_latin_ext_b": "Latin étendu-B"
+  "character_panel.cat_letterlike": "Symboles de type lettre"
   character_panel.cat_math: Opérateurs mathématiques
-  character_panel.cat_misc: Miscellaneous symbols
-  character_panel.cat_punctuation: General punctuation
-  character_panel.cat_technical: Miscellaneous technical
+  "character_panel.cat_misc": "Symboles divers"
+  "character_panel.cat_punctuation": "Ponctuation générale"
+  "character_panel.cat_technical": "Techniques divers"
   character_panel.dock_title: Panneau de caractères
-  character_panel.placeholder_search: Search (e.g. 'arrow', 'euro', U+20AC)…
+  "character_panel.placeholder_search": "Rechercher (ex. 'flèche', 'euro', U+20AC)…"
   color.blue: Bleu
   color.green: Vert
-  color.orange: Orange
+  "color.orange": "Orange"
   color.purple: Violet
   color.red: Rouge
   color_translator.btn_apply: Appliquer
@@ -462,48 +462,48 @@ strings:
   color_translator.btn_copy: Copier
   color_translator.btn_insert: Insérer
   color_translator.btn_pick: Choisir une couleur…
-  color_translator.label_css_name: 'HTML/CSS name:'
-  color_translator.label_hex_lower: 'Hex lower:'
-  color_translator.label_hex_upper: 'Hex UPPER:'
-  color_translator.label_hsl: 'HSL:'
+  "color_translator.label_css_name": "Nom HTML/CSS :"
+  "color_translator.label_hex_lower": "Hex min :"
+  "color_translator.label_hex_upper": "Hex MAJ :"
+  "color_translator.label_hsl": "HSL :"
   color_translator.label_input: 'Saisir une couleur:'
-  color_translator.label_rgb: 'RGB decimal:'
-  color_translator.label_rgbp: 'RGB %:'
+  "color_translator.label_rgb": "RGB décimal :"
+  "color_translator.label_rgbp": "RGB % :"
   color_translator.pick_title: Sélectionner une couleur
-  color_translator.placeholder_input: 'e.g.  red   #FF5500   255,85,0   rgb(0,128,255)   hsl(200,80%,50%)'
+  "color_translator.placeholder_input": "ex.  red   #FF5500   255,85,0   rgb(0,128,255)   hsl(200,80%,50%)"
   color_translator.title: Traducteur de couleurs
-  column_editor.grp_mode: Mode
-  column_editor.grp_num_options: Number options
-  column_editor.grp_text_options: Text options
+  "column_editor.grp_mode": "Mode"
+  "column_editor.grp_num_options": "Options numériques"
+  "column_editor.grp_text_options": "Options de texte"
   column_editor.item_binary: Binaire
   column_editor.item_decimal: Décimal
   column_editor.item_hex: Hexadécimal
-  column_editor.item_octal: Octal
-  column_editor.label_format: 'Format:'
+  "column_editor.item_octal": "Octal"
+  "column_editor.label_format": "Format:"
   column_editor.label_initial: 'Valeur initiale:'
   column_editor.label_preview: 'Aperçu (5 premières lignes):'
   column_editor.label_text: 'Texte:'
-  column_editor.placeholder_text: Text to insert on each line…
+  "column_editor.placeholder_text": "Texte à insérer sur chaque ligne…"
   column_stats.btn_copy_all: 📋 Tout copier
   column_stats.col_statistic: Statistique
-  column_stats.col_value: Value
+  "column_stats.col_value": "Valeur"
   column_stats.no_numbers: Aucun nombre trouvé
   column_stats.numbers_found: '{n} nombres trouvés'
   column_stats.sel_info: 'Sélection: {n} caractères'
   column_stats.stat_count: Nombre
-  column_stats.stat_max: Maximum
+  "column_stats.stat_max": "Maximum"
   column_stats.stat_mean: Moyenne
   column_stats.stat_median: Médiane
-  column_stats.stat_min: Minimum
-  column_stats.stat_mode: Mode
-  column_stats.stat_range: Range
+  "column_stats.stat_min": "Minimum"
+  "column_stats.stat_mode": "Mode"
+  "column_stats.stat_range": "Plage"
   column_stats.stat_std: Écart-type
   column_stats.stat_sum: Somme
-  column_stats.stat_var: Variance
-  column_stats.title: 📊 Column Statistics
+  "column_stats.stat_var": "Variance"
+  "column_stats.title": "📊 Statistiques de colonne"
   column_stats.title_copied: 📊 Column Statistics  (copié)
   column_stats.whole_doc: Document entier
-  command_palette.placeholder: Search command…
+  "command_palette.placeholder": "Rechercher une commande…"
   compare.btn_apply: ✅ Apply changes and Close
   compare.btn_close: Fermer
   compare.btn_copy_left: ⬅ Copy to Left
@@ -514,10 +514,10 @@ strings:
   customize_toolbar.btn_remove: Supprimer
   customize_toolbar.btn_reset: Restaurer les valeurs par défaut
   customize_toolbar.btn_separator: + Séparateur
-  customize_toolbar.placeholder_search: Search…
-  customize_toolbar.separator_label: ─────── Separator ───────
-  customize_toolbar.tooltip_add: Add to toolbar
-  customize_toolbar.tooltip_remove: Remove from toolbar
+  "customize_toolbar.placeholder_search": "Rechercher…"
+  "customize_toolbar.separator_label": "─────── Séparateur ───────"
+  "customize_toolbar.tooltip_add": "Ajouter à la barre d'outils"
+  "customize_toolbar.tooltip_remove": "Retirer de la barre d'outils"
   db.confirm_delete: Supprimer la connexion "{name}" ?
   db.conn_details: Détails de la connexion
   db.conn_name: 'Nom de la connexion :'
@@ -543,11 +543,11 @@ strings:
   db.test_conn: Tester la connexion
   db.username: 'Utilisateur :'
   db_widget.ai_generating: Génération…
-  db_widget.ai_placeholder: E.g. «Show the 10 customers with most orders in the last month»
-  db_widget.btn_ai_gen: ✨ Generate SQL
-  db_widget.btn_cancel: ✕ Cancel
-  db_widget.btn_clear: ⌫ Clear
-  db_widget.btn_export: ⬇ Export…
+  "db_widget.ai_placeholder": "Ex. «Montre les 10 clients avec le plus de commandes le mois dernier»"
+  "db_widget.btn_ai_gen": "✨ Générer du SQL"
+  "db_widget.btn_cancel": "✕ Annuler"
+  "db_widget.btn_clear": "⌫ Effacer"
+  "db_widget.btn_export": "⬇ Exporter…"
   db_widget.btn_history: Historique
   db_widget.btn_run: Exécuter
   db_widget.cancelled: Annulé.
@@ -557,7 +557,7 @@ strings:
   db_widget.ctx_gen_drop: Générer DROP TABLE
   db_widget.ctx_gen_insert: Générer INSERT
   db_widget.ctx_select_all: SELECT * (tout)
-  db_widget.ctx_select_limit: SELECT * … LIMIT 100
+  "db_widget.ctx_select_limit": "SÉLECTIONNER * … LIMITE 100"
   db_widget.ctx_structure: Afficher la structure
   db_widget.edit_enabled_hint: 'Double-cliquez sur une cellule pour la modifier : un UPDATE sera généré et appliqué.'
   db_widget.error: Erreur
@@ -572,7 +572,7 @@ strings:
   db_widget.export_encoding: Encodage
   db_widget.export_error: Erreur d'export
   db_widget.export_first_n: 'Premières N lignes :'
-  db_widget.export_format: Format
+  "db_widget.export_format": "Format"
   db_widget.export_header: Inclure la ligne d'en-tête
   db_widget.export_no_rows: Aucun résultat à exporter. Exécutez d'abord une requête qui renvoie des lignes.
   db_widget.export_page: Page actuelle
@@ -582,12 +582,12 @@ strings:
   db_widget.export_title: Exporter les résultats
   db_widget.history_clear: Effacer l'historique
   db_widget.history_empty: (aucune requête récente)
-  db_widget.new_conn_prompt: Enter a name for the connection.
-  db_widget.placeholder_filter: 🔍  Filter objects…
+  "db_widget.new_conn_prompt": "Saisissez un nom pour la connexion."
+  "db_widget.placeholder_filter": "🔍  Filtrer les objets…"
   db_widget.row_updated: Ligne mise à jour
   db_widget.run_hint: F5 = exécuter  |  Ctrl+Entrée = exécuter la sélection
   db_widget.tooltip_history: Requêtes récentes
-  db_widget.tooltip_new_query: Open a new query tab
+  "db_widget.tooltip_new_query": "Ouvrir un nouvel onglet de requête"
   db_widget.tooltip_refresh_schema: Actualiser le schéma
   db_widget.tooltip_run: Exécuter (F5)
   db_widget.update_ambiguous: L'UPDATE aurait modifié {n} lignes (1 attendue) ; annulé.
@@ -597,15 +597,15 @@ strings:
   dialog.all_files: Tous les fichiers (*)
   dialog.error: Erreur
   dialog.image_filter_save: Images PNG (*.png);;JPEG (*.jpg *.jpeg);;Tous les fichiers (*)
-  dialog.info: Info
+  "dialog.info": "Informations"
   dialog.lsp_refs: Références
   dialog.lsp_rename: Renommer
-  dialog.ok: OK
+  "dialog.ok": "D'ACCORD"
   dialog.preferences: Préférences
   dialog.save_clipboard_image: Enregistrer l'image du presse-papier
   dialog.spell_check_title: Révision Orthographique
   dock.build_errors: Erreurs de compilation
-  dock.diagnostics: Diagnostics
+  "dock.diagnostics": "Diagnostic"
   dock.file_browser: Navigateur de fichiers
   dock.json_xml: Structure JSON/XML
   dock.latex_references: Références LaTeX
@@ -618,36 +618,36 @@ strings:
   file_browser.act_new_folder: Nouveau dossier…
   file_browser.act_open: Ouvrir
   file_browser.act_rename: Renommer…
-  file_browser.act_set_root: Set as root folder
+  "file_browser.act_set_root": "Définir comme dossier racine"
   file_browser.delete_confirm: 'Delete {kind} ''{name}''?
 
     This operation cannot be undone.'
-  file_browser.delete_confirm_title: Confirm deletion
+  "file_browser.delete_confirm_title": "Confirmer la suppression"
   file_browser.delete_file_confirm: Déplacer le fichier '{name}' dans la corbeille ?
   file_browser.delete_folder_confirm: Déplacer le dossier '{name}' et tout son contenu dans la corbeille ?
   file_browser.delete_permanently: La corbeille n'est pas disponible. L'élément sélectionné sera supprimé définitivement.
   file_browser.delete_to_trash: Il peut être restauré depuis la corbeille.
   file_browser.error_title: Erreur
-  file_browser.file_exists_error: File '{name}' already exists.
-  file_browser.folder_exists_error: Folder '{name}' already exists.
-  file_browser.new_file_prompt: 'File name:'
-  file_browser.new_file_title: New file
-  file_browser.new_folder_prompt: 'Folder name:'
-  file_browser.new_folder_title: New folder
-  file_browser.rename_prompt: 'New name:'
-  file_browser.rename_title: Rename
+  "file_browser.file_exists_error": "Le fichier '{name}' existe déjà."
+  "file_browser.folder_exists_error": "Le dossier '{name}' existe déjà."
+  "file_browser.new_file_prompt": "Nom du fichier :"
+  "file_browser.new_file_title": "Nouveau fichier"
+  "file_browser.new_folder_prompt": "Nom du dossier :"
+  "file_browser.new_folder_title": "Nouveau dossier"
+  "file_browser.rename_prompt": "Nouveau nom :"
+  "file_browser.rename_title": "Renommer"
   file_properties.btn_copy_path: Copier le chemin
   file_properties.label_created: 'Créé:'
   file_properties.label_modified: 'Modifié:'
   file_properties.label_size: 'Taille:'
   find_result_panel.btn_clear: 🗑 Effacer
-  find_result_panel.clear_all: 🗑 Clear all results
-  find_result_panel.col_position: Position
-  find_result_panel.col_text: Text
-  find_result_panel.copy_all: 📋 Copy all results
-  find_result_panel.copy_line: 📋 Copy line text
+  "find_result_panel.clear_all": "🗑 Effacer tous les résultats"
+  "find_result_panel.col_position": "Position"
+  "find_result_panel.col_text": "Texte"
+  "find_result_panel.copy_all": "📋 Copier tous les résultats"
+  "find_result_panel.copy_line": "📋 Copier le texte de la ligne"
   find_result_panel.no_search: Aucune recherche effectuée.
-  find_result_panel.summary: 'Search: "{query}" — {total} occurrence{suffix}  in {file_count} file{file_suffix}'
+  "find_result_panel.summary": "Recherche : \"{query}\" — {total} occurrence{suffix}  dans {file_count} fichier{file_suffix}"
   find_result_panel.tooltip_next: Résultat suivant
   find_result_panel.tooltip_prev: Résultat précédent
   function_list.copy_name: Copier le nom
@@ -655,46 +655,46 @@ strings:
   function_list.no_functions: Aucune fonction trouvée
   function_list.placeholder_filter: Filtrer les fonctions…
   function_list.preset_disabled: (désactivé)
-  function_list.symbols_found: '{count} symbols found  {lang}'
+  "function_list.symbols_found": "{count} symboles trouvés  {lang}"
   goto_anything.label_goto_line: Saisir un numéro de ligne
-  goto_anything.placeholder: Search open file… (>command  :line  @symbol)
+  "goto_anything.placeholder": "Rechercher un fichier ouvert… (>commande  :ligne  @symbole)"
   hex_viewer.dock_title: Visionneuse Hex
   hex_viewer.menu: Visionneuse Hex
-  include_list.choose_folder: Choose comparison folder
-  include_list.ctx_goto: Go to line
-  include_list.ctx_insert_bib: Insert \bibliography{…}
-  include_list.ctx_insert_image: Insert image…
-  include_list.ctx_insert_link: Insert link
-  include_list.ctx_insert_tex: Insert file…
-  include_list.ctx_open: Open file
-  include_list.ctx_refresh: Refresh
-  include_list.no_editor: No editor open
-  include_list.no_includes: No includes found
-  include_list.no_ref_folder: No folder set
-  include_list.not_included: Not included from folder
-  include_list.placeholder_filter: Filter…
-  include_list.tooltip_clear_folder: Remove folder
-  include_list.tooltip_refresh: Refresh list
-  include_list.tooltip_set_folder: Set comparison folder
-  include_list.unsupported: (LaTeX and Markdown only)
+  "include_list.choose_folder": "Choisir le dossier de comparaison"
+  "include_list.ctx_goto": "Aller à la ligne"
+  "include_list.ctx_insert_bib": "Insérer \\bibliography{…}"
+  "include_list.ctx_insert_image": "Insérer une image…"
+  "include_list.ctx_insert_link": "Insérer un lien"
+  "include_list.ctx_insert_tex": "Insérer un fichier…"
+  "include_list.ctx_open": "Ouvrir un fichier"
+  "include_list.ctx_refresh": "Actualiser"
+  "include_list.no_editor": "Aucun éditeur ouvert"
+  "include_list.no_includes": "Aucune inclusion trouvée"
+  "include_list.no_ref_folder": "Aucun dossier défini"
+  "include_list.not_included": "Non inclus depuis le dossier"
+  "include_list.placeholder_filter": "Filtrer…"
+  "include_list.tooltip_clear_folder": "Supprimer le dossier"
+  "include_list.tooltip_refresh": "Actualiser la liste"
+  "include_list.tooltip_set_folder": "Définir le dossier de comparaison"
+  "include_list.unsupported": "(LaTeX et Markdown uniquement)"
   keybinding.btn_assign: Assigner
   keybinding.btn_remove: Supprimer
   keybinding.btn_reset_action: Réinitialiser l'action
   keybinding.btn_reset_all: Tout réinitialiser
-  keybinding.col_action: Action
-  keybinding.col_default: Default
+  "keybinding.col_action": "Action"
+  "keybinding.col_default": "Défaut"
   keybinding.col_shortcut: Raccourci
   keybinding.conflict_msg: '⚠ Conflit avec: {action}'
   keybinding.label_filter: 'Filtrer:'
-  keybinding.label_new_shortcut: 'New shortcut:'
-  keybinding.placeholder_capture: Press the key combination...
-  keybinding.placeholder_search: Search action...
+  "keybinding.label_new_shortcut": "Nouveau raccourci :"
+  "keybinding.placeholder_capture": "Appuyez sur la combinaison de touches..."
+  "keybinding.placeholder_search": "Rechercher une action..."
   keybinding.reset_confirm: Réinitialiser tous les raccourcis aux valeurs par défaut?
   label.ai_instruction: 'Instruction :'
   label.ai_model: 'Modèle :'
   label.ai_provider: 'Fournisseur :'
   label.ai_role_user: Vous
-  label.auto: Auto
+  "label.auto": "Auto"
   label.auto_indent: Indentation automatique
   label.build_log_preview: 'Aperçu du journal :'
   label.build_output: Sortie de génération
@@ -704,7 +704,7 @@ strings:
   label.col_file_line: Fichier / Ligne
   label.col_line: Ligne
   label.col_text: Texte
-  label.column: Col
+  "label.column": "Col."
   label.command: Commande
   label.direction_backward: Vers le haut
   label.direction_forward: Vers le bas
@@ -718,29 +718,29 @@ strings:
   label.font: Police
   label.font_size: Taille
   label.in_selection: Dans la sélection
-  label.insert_mode: INS
+  "label.insert_mode": "INS"
   label.language: Langue
   label.left: Gauche
   label.line: Lg
   label.line_ending: Fin de ligne
   label.lines_total: lignes
   label.match_case: Respecter la casse
-  label.message: Message
+  "label.message": "Message"
   label.modified: modifié
   label.new_name_prompt: 'Nouveau nom :'
   label.no_preview: Aucun aperçu disponible pour ce type de fichier.
   label.output: Sortie
   label.overwrite_mode: RFP
-  label.pdf_auto: Auto
+  "label.pdf_auto": "Auto"
   label.pdf_fit_page: Page entière
   label.pdf_fit_width: Largeur de page
   label.pdf_link_page: Aller à la page {n}
   label.pdf_no_results: Aucun résultat
-  label.pdf_pages: '{n} pages'
+  "label.pdf_pages": "{n} pages"
   label.plugin_author: Auteur
   label.plugin_enabled: Activé
   label.plugin_name: Extension
-  label.plugin_version: Version
+  "label.plugin_version": "Version"
   label.preview_auto: Activer automatiquement
   label.preview_delay: Délai de mise à jour (ms)
   label.preview_panel: Aperçu
@@ -751,7 +751,7 @@ strings:
   label.replace_with: 'Remplacer par :'
   label.right: Droite
   label.selection: sélection
-  label.shell: Shell
+  "label.shell": "Coquille"
   label.smart_search: Recherche intelligente
   label.spell_add_dict: Ajouter au dictionnaire
   label.spell_complete: Vérification orthographique terminée.
@@ -764,13 +764,13 @@ strings:
   label.spell_on: Correcteur orthographique activé
   label.spell_remaining: 'Erreurs restantes : {count}'
   label.spell_replace_with: Remplacer par
-  label.spell_suggestions: Suggestions
+  "label.spell_suggestions": "Suggestions"
   label.subdirectories: Sous-dossiers
   label.system_info: Informations système
   label.tab_size: Taille de la tabulation
   label.tab_size_prompt: 'Taille tab :'
   label.theme: Thème
-  label.transparent: Transparent
+  "label.transparent": "Transparent"
   label.untitled: sans_titre
   label.use_spaces: Utiliser des espaces au lieu des tabulations
   label.warnings: Avertissements
@@ -829,7 +829,7 @@ strings:
   latex_menu.ref_prev: Insérer référence à l'étiquette précédente
   latex_menu.sectioning: Sectionnement
   latex_menu.table_envs: Environnements de tableau
-  latex_menu.title: La&TeX
+  "latex_menu.title": "Latex"
   latex_menu.toggle_math: Basculer les délimiteurs mathématiques
   latex_menu.vspace: Espace vertical
   latex_menu.wrap_label: Environnement
@@ -837,7 +837,7 @@ strings:
   latex_toolbar.chapter: chapitre
   latex_toolbar.paragraph: paragraphe
   latex_toolbar.part: partie
-  latex_toolbar.section: section
+  "latex_toolbar.section": "section"
   latex_toolbar.size_small: petite
   latex_toolbar.subparagraph: sous-paragraphe
   latex_toolbar.subsection: sous-section
@@ -849,11 +849,11 @@ strings:
   latex_wizard.btn_gen_table: Générer le code du tableau
   latex_wizard.btn_insert: Insérer dans l'éditeur
   latex_wizard.chk_booktabs: Utiliser booktabs (\toprule, \midrule, \bottomrule)
-  latex_wizard.default_col_header: Col {n}
+  "latex_wizard.default_col_header": "Col {n}"
   latex_wizard.formula_align_nonum: align* (multiligne non numéroté)
   latex_wizard.formula_align_num: align (multiligne numéroté)
-  latex_wizard.formula_display: display \[...\]
-  latex_wizard.formula_inline: inline $...$
+  "latex_wizard.formula_display": "afficher \\[...\\]"
+  "latex_wizard.formula_inline": "en ligne $...$"
   latex_wizard.formula_numbered: equation (numérotée)
   latex_wizard.formula_unnumbered: equation* (non numérotée)
   latex_wizard.grp_generated_code: Code généré
@@ -887,25 +887,25 @@ strings:
   lorem_ipsum.btn_generate: Générer
   lorem_ipsum.btn_insert: Insérer dans le document
   lorem_ipsum.chk_classic: Premier paragraphe classique
-  lorem_ipsum.grp_options: Options
+  "lorem_ipsum.grp_options": "Possibilités"
   lorem_ipsum.label_paragraphs: 'Paragraphes:'
   lorem_ipsum.label_sentences: 'Phrases par paragraphe:'
   lorem_ipsum.label_separator: 'Séparateur:'
-  lorem_ipsum.sep_double_newline: Blank line (\n\n)
+  "lorem_ipsum.sep_double_newline": "Ligne vide (\\n\\n)"
   lorem_ipsum.sep_none: Aucun
-  lorem_ipsum.sep_single_newline: Single line (\n)
+  "lorem_ipsum.sep_single_newline": "Ligne simple (\\n)"
   lorem_ipsum.title: Générateur de texte fictif
   lsp_panel.no_problems: Aucun problème détecté
   lsp_panel.other_files: … {n} problèmes dans d'autres fichiers de l'espace de travail (masqués)
   menu.build: Compilation/Exécution
-  menu.document: Document
+  "menu.document": "Document"
   menu.edit: Édition
   menu.file: Fichier
   menu.format: Formater le Texte
   menu.help: Aide
   menu.line: Lignes
   menu.line_operations: Opérations sur les lignes
-  menu.macro: Macro
+  "menu.macro": "Macro"
   menu.multicursor: Multi-curseur
   menu.plugins: Extensions
   menu.search: Rechercher
@@ -1026,7 +1026,7 @@ strings:
 
     Veuillez en configurer un dans Préférences → Build.'
   msg.no_updates: OxiPad est à jour.
-  msg.occurrences_n: ✓ {count} occurrences
+  "msg.occurrences_n": "✓ {count} occurrences"
   msg.ollama_unreachable: ⚠ ollama inaccessible
   msg.pandoc_not_found: Pandoc introuvable. Installez-le pour activer la conversion de documents.
   msg.plugin_disabled: Extension "{name}" désactivée.
@@ -1098,580 +1098,580 @@ strings:
   number_converter.label_bin: 'Binaire:'
   number_converter.label_dec: 'Décimal:'
   number_converter.label_hex: 'Hexadécimal:'
-  number_converter.label_oct: 'Octal:'
-  number_converter.placeholder_bin: e.g. 11111111
-  number_converter.placeholder_dec: e.g. 255
-  number_converter.placeholder_hex: e.g. FF
-  number_converter.placeholder_oct: e.g. 377
+  "number_converter.label_oct": "Octal :"
+  "number_converter.placeholder_bin": "ex. 11111111"
+  "number_converter.placeholder_dec": "ex. 255"
+  "number_converter.placeholder_hex": "ex. FF"
+  "number_converter.placeholder_oct": "ex. 377"
   number_converter.title: Convertisseur de nombres
-  oxipad.label.0: '% !BIB program = biber'
-  oxipad.label.1: '% !BIB program = bibtex'
-  oxipad.label.10: '% !arara: lualatex'
-  oxipad.label.100: Insert Markdown wikilink…
-  oxipad.label.101: Stop build
-  oxipad.label.102: JSON
-  oxipad.label.103: Java
-  oxipad.label.104: JavaScript
-  oxipad.label.105: Julia
-  oxipad.label.106: KOI8-R
-  oxipad.label.107: Kotlin
-  oxipad.label.108: LF (Unix)
-  oxipad.label.109: LaTeX (article)
-  oxipad.label.11: '% !arara: pdflatex'
-  oxipad.label.110: LaTeX (beamer)
-  oxipad.label.111: LaTeX (report)
-  oxipad.label.112: Indent width…
-  oxipad.label.113: Lua
-  oxipad.label.114: Makefile
-  oxipad.label.115: Folding margin
-  oxipad.label.116: Draft mode (no PDF)
-  oxipad.label.117: Typewriter mode
-  oxipad.label.118: Distraction-free mode
-  oxipad.label.119: Show bottom panel
-  oxipad.label.12: '% !arara: xelatex'
-  oxipad.label.120: Show whitespace
-  oxipad.label.121: Writing goal…
-  oxipad.label.122: Sort by year (descending)
-  oxipad.label.123: Sort lines…
-  oxipad.label.124: PHP
-  oxipad.label.125: Command palette…
-  oxipad.label.126: LaTeX symbol palette…
-  oxipad.label.127: Plugins panel
-  oxipad.label.128: Preferences…
-  oxipad.label.129: Build profiles…
-  oxipad.label.13: '@article'
-  oxipad.label.130: Project Manager
-  oxipad.label.131: Clean auxiliaries after build
-  oxipad.label.132: Clean auxiliaries now
-  oxipad.label.133: Clean auxiliaries before build
-  oxipad.label.134: Python
+  "oxipad.label.0": "% !BIB programme = biber"
+  "oxipad.label.1": "% !BIB programme = bibtex"
+  "oxipad.label.10": "% !arara: lualatex"
+  "oxipad.label.100": "Insérer un wikilien Markdown…"
+  "oxipad.label.101": "Arrêter la compilation"
+  "oxipad.label.102": "JSON"
+  "oxipad.label.103": "Java"
+  "oxipad.label.104": "Javascript"
+  "oxipad.label.105": "Julie"
+  "oxipad.label.106": "KOI8-R"
+  "oxipad.label.107": "Kotlin"
+  "oxipad.label.108": "LF (Unix)"
+  "oxipad.label.109": "LaTeX (article)"
+  "oxipad.label.11": "% !arara: pdflatex"
+  "oxipad.label.110": "LaTeX (projecteur)"
+  "oxipad.label.111": "LaTeX (rapport)"
+  "oxipad.label.112": "Largeur d'indentation…"
+  "oxipad.label.113": "Lua"
+  "oxipad.label.114": "Makefile"
+  "oxipad.label.115": "Marge de repli"
+  "oxipad.label.116": "Mode brouillon (sans PDF)"
+  "oxipad.label.117": "Mode machine à écrire"
+  "oxipad.label.118": "Mode sans distraction"
+  "oxipad.label.119": "Afficher le panneau inférieur"
+  "oxipad.label.12": "% !arara: xelatex"
+  "oxipad.label.120": "Afficher les espaces"
+  "oxipad.label.121": "Objectif d'écriture…"
+  "oxipad.label.122": "Trier par année (décroissant)"
+  "oxipad.label.123": "Trier les lignes…"
+  "oxipad.label.124": "PHP"
+  "oxipad.label.125": "Palette de commandes…"
+  "oxipad.label.126": "Palette de symboles LaTeX…"
+  "oxipad.label.127": "Panneau des plugins"
+  "oxipad.label.128": "Préférences…"
+  "oxipad.label.129": "Profils de compilation…"
+  "oxipad.label.13": "@article"
+  "oxipad.label.130": "Gestionnaire de projet"
+  "oxipad.label.131": "Nettoyer les auxiliaires après la compilation"
+  "oxipad.label.132": "Nettoyer les auxiliaires maintenant"
+  "oxipad.label.133": "Nettoyer les auxiliaires avant la compilation"
+  "oxipad.label.134": "Python"
   oxipad.label.135: R
-  oxipad.label.136: Spell review…
-  oxipad.label.137: Build recipes…
-  oxipad.label.138: Riduci rientro
-  oxipad.label.139: Riduci zoom
-  oxipad.label.14: '@book'
-  oxipad.label.140: Rientro automatico
-  oxipad.label.141: Rientro intelligente
-  oxipad.label.142: Global references
-  oxipad.label.143: Remove every Nth line…
-  oxipad.label.144: Remove all bookmarks
-  oxipad.label.145: Ruby
-  oxipad.label.146: Ruota vista divisa
-  oxipad.label.147: Rust
-  oxipad.label.148: SQL
-  oxipad.label.149: Save as…
-  oxipad.label.15: '@incollection'
-  oxipad.label.150: Save macro…
-  oxipad.label.151: Scala
-  oxipad.label.152: Choose citation…
-  oxipad.label.153: Previous bookmark
-  oxipad.label.154: Next bookmark
-  oxipad.label.155: Follow file (tail -f)
-  oxipad.label.156: Color picker…
-  oxipad.label.157: Named sessions…
-  oxipad.label.158: Support the project (PayPal)…
-  oxipad.label.159: Replace in files…
-  oxipad.label.16: '@inproceedings'
-  oxipad.label.160: Replace…
-  oxipad.label.161: Spaces → tabs (indent)
-  oxipad.label.162: Print…
-  oxipad.label.163: Column statistics
-  oxipad.label.164: Swift
-  oxipad.label.165: TOML
-  oxipad.label.166: Tab size (Tab)
-  oxipad.label.167: Quick table…
-  oxipad.label.168: Tabs → spaces
-  oxipad.label.169: Regular expression tester…
-  oxipad.label.17: '@misc'
-  oxipad.label.170: Plain text
-  oxipad.label.171: Plain text (no syntax)
-  oxipad.label.172: Find references
-  oxipad.label.173: Find…
-  oxipad.label.174: TypeScript
-  oxipad.label.175: UTF-16 BE
-  oxipad.label.176: UTF-16 LE
-  oxipad.label.177: UTF-8
-  oxipad.label.178: UTF-8 BOM
-  oxipad.label.179: Use spaces instead of tabs
-  oxipad.label.18: '@phdthesis'
-  oxipad.label.180: Go to definition
-  oxipad.label.181: Go to matching bracket/environment
-  oxipad.label.182: Go to line…
-  oxipad.label.183: Go to… (file, line, symbol)
-  oxipad.label.184: Git changes in the gutter
-  oxipad.label.185: Check toolchain…
-  oxipad.label.186: Windows-1252
-  oxipad.label.187: XML
-  oxipad.label.188: YAML
-  oxipad.label.189: \ (spazio forzato)
-  oxipad.label.19: '@techreport'
-  oxipad.label.190: \"{}  — dieresi (ä ë)
-  oxipad.label.191: \'{} — acuto (á é)
-  oxipad.label.192: \,  (spazio sottile)
-  oxipad.label.193: \.{} — punto (ḃ ċ)
-  oxipad.label.194: '\:  (spazio medio)'
-  oxipad.label.195: \;  (spazio spesso)
-  oxipad.label.196: \={} — macron (ā ē)
-  oxipad.label.197: \Huge
-  oxipad.label.198: \H{} — doppio acuto (ő)
-  oxipad.label.199: \LARGE
-  oxipad.label.2: '% !TEX encoding = UTF-8'
-  oxipad.label.20: '@unpublished'
-  oxipad.label.200: \Large
-  oxipad.label.201: \\ (a capo)
-  oxipad.label.202: \\[] (a capo con spazio)
-  oxipad.label.203: \^{} — circonflesso (â ê)
-  oxipad.label.204: \`{} — grave (à è)
-  oxipad.label.205: \added{}
-  oxipad.label.206: \author{}
-  oxipad.label.207: \begin{abstract}
-  oxipad.label.208: \begin{align*}
-  oxipad.label.209: \begin{align}
-  oxipad.label.21: Wrap lines/block…
-  oxipad.label.210: \begin{array}
-  oxipad.label.211: \begin{center}
-  oxipad.label.212: \begin{description}
-  oxipad.label.213: \begin{document}
-  oxipad.label.214: \begin{enumerate}
-  oxipad.label.215: \begin{equation}
-  oxipad.label.216: \begin{figure}
-  oxipad.label.217: \begin{flushleft}
-  oxipad.label.218: \begin{flushright}
-  oxipad.label.219: \begin{itemize}
-  oxipad.label.22: ASCII
-  oxipad.label.220: \begin{longtable}
-  oxipad.label.221: \begin{minipage}
-  oxipad.label.222: \begin{quotation}
-  oxipad.label.223: \begin{quote}
-  oxipad.label.224: \begin{table}
-  oxipad.label.225: \begin{tabularx}
-  oxipad.label.226: \begin{tabular}
-  oxipad.label.227: \begin{tblr}
-  oxipad.label.228: \begin{verbatim*}
-  oxipad.label.229: \begin{verbatim}
-  oxipad.label.23: Align table
-  oxipad.label.230: \begin{verse}
-  oxipad.label.231: \begin{xltabular}
-  oxipad.label.232: \bibliographystyle{}
-  oxipad.label.233: \bibliography{}
-  oxipad.label.234: \bigskip
-  oxipad.label.235: \b{} — barra sotto (ḇ)
-  oxipad.label.236: \chapter*{}
-  oxipad.label.237: \chapter{}
-  oxipad.label.238: \cite[]{}
-  oxipad.label.239: \cite{}
-  oxipad.label.24: Preview (PDF/Markdown)
-  oxipad.label.240: \cleardoublepage
-  oxipad.label.241: \clearpage
-  oxipad.label.242: \comment{}
-  oxipad.label.243: \c{} — cediglia (ç)
-  oxipad.label.244: \date{}
-  oxipad.label.245: \deleted{}
-  oxipad.label.246: \documentclass
-  oxipad.label.247: \dotfill
-  oxipad.label.248: \d{} — punto sotto (ạ)
-  oxipad.label.249: \emph{}
-  oxipad.label.25: Minimap hover preview
-  oxipad.label.250: \endnote{}
-  oxipad.label.251: \enspace
-  oxipad.label.252: \eqref{}
-  oxipad.label.253: \fbox{}
-  oxipad.label.254: \footnotesize
-  oxipad.label.255: \footnote{}
-  oxipad.label.256: \framebox[]{}
-  oxipad.label.257: \hfill
-  oxipad.label.258: \hrulefill
-  oxipad.label.259: \hspace*{}
-  oxipad.label.26: Open recent file…
-  oxipad.label.260: \hspace{}
-  oxipad.label.261: \huge
-  oxipad.label.262: \includeonly{}
-  oxipad.label.263: \include{}
-  oxipad.label.264: \indent
-  oxipad.label.265: \input{}
-  oxipad.label.266: \item
-  oxipad.label.267: \item[]
-  oxipad.label.268: \label{}
-  oxipad.label.269: \large
-  oxipad.label.27: Open…
-  oxipad.label.270: \makebox[]{}
-  oxipad.label.271: \makeglossaries
-  oxipad.label.272: \makeindex
-  oxipad.label.273: \makenomenclature
-  oxipad.label.274: \maketitle
-  oxipad.label.275: \mbox{}
-  oxipad.label.276: \medskip
-  oxipad.label.277: \newline
-  oxipad.label.278: \newpage
-  oxipad.label.279: \nocite{}
-  oxipad.label.28: Tables/equations/environments wizard…
-  oxipad.label.280: \noindent
-  oxipad.label.281: \normalsize
-  oxipad.label.282: \pageref{}
-  oxipad.label.283: \paragraph{}
-  oxipad.label.284: \parbox{}{}
-  oxipad.label.285: \part*{}
-  oxipad.label.286: \part{}
-  oxipad.label.287: \qquad
-  oxipad.label.288: \quad
-  oxipad.label.289: \raisebox{}{}
-  oxipad.label.29: Toggle bookmark
-  oxipad.label.290: \ref{}
-  oxipad.label.291: \replaced{}{}
-  oxipad.label.292: \rule{}{}
-  oxipad.label.293: \scriptsize
-  oxipad.label.294: \section*{}
-  oxipad.label.295: \section{}
-  oxipad.label.296: \small
-  oxipad.label.297: \smallskip
-  oxipad.label.298: \subparagraph{}
-  oxipad.label.299: \subsection*{}
-  oxipad.label.3: '% !TEX program = lualatex'
-  oxipad.label.30: Attività (Markdown)
-  oxipad.label.300: \subsection{}
-  oxipad.label.301: \subsubsection*{}
-  oxipad.label.302: \subsubsection{}
-  oxipad.label.303: \tableofcontents
-  oxipad.label.304: \textbf{}
-  oxipad.label.305: \textit{}
-  oxipad.label.306: \textnormal{}
-  oxipad.label.307: \textrm{}
-  oxipad.label.308: \textsc{}
-  oxipad.label.309: \textsf{}
-  oxipad.label.31: Aumenta rientro
-  oxipad.label.310: \textsl{}
-  oxipad.label.311: \texttt{}
-  oxipad.label.312: \tiny
-  oxipad.label.313: \title{}
-  oxipad.label.314: \underline{}
-  oxipad.label.315: \usepackage[final]{changes}
-  oxipad.label.316: \usepackage{}
-  oxipad.label.317: \u{} — breve (ă ĕ)
-  oxipad.label.318: \vfill
-  oxipad.label.319: \vspace*{}
-  oxipad.label.32: Aumenta zoom
-  oxipad.label.320: \vspace{}
-  oxipad.label.321: \v{} — caron (č š)
-  oxipad.label.322: \~{} — tilde (ã ñ)
-  oxipad.label.323: align
-  oxipad.label.324: center
-  oxipad.label.325: enumerate
-  oxipad.label.326: equation
-  oxipad.label.327: figure
-  oxipad.label.328: INVERT CASE
-  oxipad.label.329: itemize
-  oxipad.label.33: Auto-pulisci ausiliari obsoleti e riprova
-  oxipad.label.330: quote
-  oxipad.label.331: table
-  oxipad.label.332: verbatim
-  oxipad.label.34: Automatic
-  oxipad.label.35: Wrap in environment…
-  oxipad.label.36: LaTeX/Markdown toolbar
-  oxipad.label.37: Bash
-  oxipad.label.38: BibTeX Wizard…
-  oxipad.label.39: Big5
-  oxipad.label.4: '% !TEX program = pdflatex'
-  oxipad.label.40: C#
-  oxipad.label.41: C++
-  oxipad.label.42: C/C++
-  oxipad.label.43: CMake
-  oxipad.label.44: CR (Mac)
-  oxipad.label.45: CRLF (Windows)
-  oxipad.label.46: CSS
-  oxipad.label.47: Load macro…
-  oxipad.label.48: Search in open documents…
-  oxipad.label.49: Close all
-  oxipad.label.5: '% !TEX program = tectonic'
-  oxipad.label.50: Close split view
-  oxipad.label.51: Auto-close brackets/quotes
-  oxipad.label.52: ChkTeX / lacheck / latexindent / tex-fmt…
-  oxipad.label.53: Comment lines
-  oxipad.label.54: Comment/uncomment
-  oxipad.label.55: Build when project files change
-  oxipad.label.56: Compare with saved file
-  oxipad.label.57: Compare files…
-  oxipad.label.58: Keep .synctex.gz
-  oxipad.label.59: Check for updates…
-  oxipad.label.6: '% !TEX program = xelatex'
-  oxipad.label.60: Spell check
-  oxipad.label.61: Number converter…
-  oxipad.label.62: Copy file name
-  oxipad.label.63: Copy file path
-  oxipad.label.64: Dart
-  oxipad.label.65: Project dashboard…
-  oxipad.label.66: Demote section
-  oxipad.label.67: Uncomment lines
-  oxipad.label.68: LSP diagnostics
-  oxipad.label.69: Diff
-  oxipad.label.7: '% !TEX root ='
-  oxipad.label.70: Column editor…
-  oxipad.label.71: Shortcut editor…
-  oxipad.label.72: Elixir
-  oxipad.label.73: English
-  oxipad.label.74: Run macro N times…
-  oxipad.label.75: Run makeglossaries
-  oxipad.label.76: Run makeindex
-  oxipad.label.77: Run nomencl
-  oxipad.label.78: Run auxiliary tools automatically
-  oxipad.label.79: Stop macro recording
-  oxipad.label.8: '% !TEX spellcheck = en_US'
-  oxipad.label.80: File recenti» è dinamico
-  oxipad.label.81: Word frequency…
-  oxipad.label.82: GB2312
-  oxipad.label.83: GBK
-  oxipad.label.84: Git Blame per riga
-  oxipad.label.85: Go
-  oxipad.label.86: HTML
-  oxipad.label.87: Haskell
-  oxipad.label.88: INI
-  oxipad.label.89: ISO-8859-1 (Latin-1)
-  oxipad.label.9: '% !TEX spellcheck = it_IT'
-  oxipad.label.90: ISO-8859-15
-  oxipad.label.91: Import BibTeX file…
-  oxipad.label.92: Page setup…
-  oxipad.label.93: Hover information (LSP)
-  oxipad.label.94: About OxiPad
-  oxipad.label.95: Start macro recording
-  oxipad.label.96: Capitalize Initials
-  oxipad.label.97: Insert line break
-  oxipad.label.98: Insert column to the right
-  oxipad.label.99: Insert column to the left
-  oxipad.tooltip.about: Version and license information
-  oxipad.tooltip.activate_tab: Activate the chosen document
-  oxipad.tooltip.add_cursor_above: Add a cursor on the line above
-  oxipad.tooltip.add_cursor_below: Add a cursor on the line below
-  oxipad.tooltip.align_table: Align the table columns
-  oxipad.tooltip.bib_duplicates: Report duplicate bibliography keys
-  oxipad.tooltip.bib_format: Format the .bib bibliography
-  oxipad.tooltip.bib_import: Open a .bib file in a new tab
-  oxipad.tooltip.bib_sort: Sort the bibliography entries
-  oxipad.tooltip.bib_wizard: Create a bibliography entry with a wizard
-  oxipad.tooltip.build: Build the document
-  oxipad.tooltip.build_and_view: Build and show the preview right away
-  oxipad.tooltip.build_profiles: Manage build profiles
-  oxipad.tooltip.build_recipes: Choose the recipe (profile) for this document
-  oxipad.tooltip.case: Change the case of the selection
+  "oxipad.label.136": "Revue orthographique…"
+  "oxipad.label.137": "Recettes de compilation…"
+  "oxipad.label.138": "Riduci rientro"
+  "oxipad.label.139": "Zoom arrière"
+  "oxipad.label.14": "@livre"
+  "oxipad.label.140": "Indentation automatique"
+  "oxipad.label.141": "Indentation intelligente"
+  "oxipad.label.142": "Références globales"
+  "oxipad.label.143": "Supprimer une ligne sur N…"
+  "oxipad.label.144": "Supprimer tous les signets"
+  "oxipad.label.145": "Rubis"
+  "oxipad.label.146": "Pivoter la vue partagée"
+  "oxipad.label.147": "Rouiller"
+  "oxipad.label.148": "SQL"
+  "oxipad.label.149": "Enregistrer sous…"
+  "oxipad.label.15": "@incollection"
+  "oxipad.label.150": "Enregistrer la macro…"
+  "oxipad.label.151": "Échelle"
+  "oxipad.label.152": "Choisir une citation…"
+  "oxipad.label.153": "Signet précédent"
+  "oxipad.label.154": "Signet suivant"
+  "oxipad.label.155": "Suivre le fichier (tail -f)"
+  "oxipad.label.156": "Sélecteur de couleur…"
+  "oxipad.label.157": "Sessions nommées…"
+  "oxipad.label.158": "Soutenir le projet (PayPal)…"
+  "oxipad.label.159": "Remplacer dans les fichiers…"
+  "oxipad.label.16": "@inproceedings"
+  "oxipad.label.160": "Remplacer…"
+  "oxipad.label.161": "Espaces → tabulations (indentation)"
+  "oxipad.label.162": "Imprimer…"
+  "oxipad.label.163": "Statistiques de la colonne"
+  "oxipad.label.164": "Rapide"
+  "oxipad.label.165": "TOML"
+  "oxipad.label.166": "Taille de tabulation (Tab)"
+  "oxipad.label.167": "Tableau rapide…"
+  "oxipad.label.168": "Tabulations → espaces"
+  "oxipad.label.169": "Testeur d'expressions régulières…"
+  "oxipad.label.17": "@misc"
+  "oxipad.label.170": "Texte brut"
+  "oxipad.label.171": "Texte brut (sans syntaxe)"
+  "oxipad.label.172": "Rechercher les références"
+  "oxipad.label.173": "Rechercher…"
+  "oxipad.label.174": "Manuscrit"
+  "oxipad.label.175": "UTF-16 BE"
+  "oxipad.label.176": "UTF-16 LE"
+  "oxipad.label.177": "UTF-8"
+  "oxipad.label.178": "Nomenclature UTF-8"
+  "oxipad.label.179": "Utiliser des espaces au lieu de tabulations"
+  "oxipad.label.18": "@phdthesis"
+  "oxipad.label.180": "Aller à la définition"
+  "oxipad.label.181": "Aller à la parenthèse/l'environnement correspondant"
+  "oxipad.label.182": "Aller à la ligne…"
+  "oxipad.label.183": "Aller à… (fichier, ligne, symbole)"
+  "oxipad.label.184": "Modifications Git dans la marge"
+  "oxipad.label.185": "Vérifier la chaîne d'outils…"
+  "oxipad.label.186": "Windows-1252"
+  "oxipad.label.187": "XML"
+  "oxipad.label.188": "YAML"
+  "oxipad.label.189": "\\ (espace forcée)"
+  "oxipad.label.19": "@techreport"
+  "oxipad.label.190": "\\\"{}  — tréma (ä ë)"
+  "oxipad.label.191": "\\'{} — aigu (á é)"
+  "oxipad.label.192": "\\,  (espace fine)"
+  "oxipad.label.193": "\\.{} — point en chef (ḃ ċ)"
+  "oxipad.label.194": "\\:  (espace moyenne)"
+  "oxipad.label.195": "\\;  (espace large)"
+  "oxipad.label.196": "\\={} — macron (à ē)"
+  "oxipad.label.197": "\\Huge"
+  "oxipad.label.198": "\\H{} — double aigu (ő)"
+  "oxipad.label.199": "\\LARGE"
+  "oxipad.label.2": "% Encodage !TEX = UTF-8"
+  "oxipad.label.20": "@inédit"
+  "oxipad.label.200": "\\Large"
+  "oxipad.label.201": "\\\\ (saut de ligne)"
+  "oxipad.label.202": "\\\\[] (saut de ligne avec espace)"
+  "oxipad.label.203": "\\^{} — circonflesso (â ê)"
+  "oxipad.label.204": "\\`{} — grave (à è)"
+  "oxipad.label.205": "\\added{}"
+  "oxipad.label.206": "\\author{}"
+  "oxipad.label.207": "\\begin{abstract}"
+  "oxipad.label.208": "\\begin{align*}"
+  "oxipad.label.209": "\\begin{align}"
+  "oxipad.label.21": "Couper les lignes/le bloc…"
+  "oxipad.label.210": "\\begin{array}"
+  "oxipad.label.211": "\\begin{center}"
+  "oxipad.label.212": "\\begin{description}"
+  "oxipad.label.213": "\\begin{document}"
+  "oxipad.label.214": "\\begin{enumerate}"
+  "oxipad.label.215": "\\begin{equation}"
+  "oxipad.label.216": "\\begin{figure}"
+  "oxipad.label.217": "\\begin{flushleft}"
+  "oxipad.label.218": "\\begin{flushright}"
+  "oxipad.label.219": "\\begin{itemize}"
+  "oxipad.label.22": "ASCII"
+  "oxipad.label.220": "\\begin{longtable}"
+  "oxipad.label.221": "\\begin{minipage}"
+  "oxipad.label.222": "\\begin{quotation}"
+  "oxipad.label.223": "\\begin{quote}"
+  "oxipad.label.224": "\\begin{table}"
+  "oxipad.label.225": "\\begin{tabularx}"
+  "oxipad.label.226": "\\begin{tabular}"
+  "oxipad.label.227": "\\begin{tblr}"
+  "oxipad.label.228": "\\begin{verbatim*}"
+  "oxipad.label.229": "\\begin{verbatim}"
+  "oxipad.label.23": "Aligner le tableau"
+  "oxipad.label.230": "\\begin{verse}"
+  "oxipad.label.231": "\\begin{xltabular}"
+  "oxipad.label.232": "\\bibliographystyle{}"
+  "oxipad.label.233": "\\bibliography{}"
+  "oxipad.label.234": "\\bigskip"
+  "oxipad.label.235": "\\b{} — barre souscrite (ḇ)"
+  "oxipad.label.236": "\\chapter*{}"
+  "oxipad.label.237": "\\chapter{}"
+  "oxipad.label.238": "\\cite[]{}"
+  "oxipad.label.239": "\\cite{}"
+  "oxipad.label.24": "Aperçu (PDF/Markdown)"
+  "oxipad.label.240": "\\cleardoublepage"
+  "oxipad.label.241": "\\clearpage"
+  "oxipad.label.242": "\\comment{}"
+  "oxipad.label.243": "\\c{} — cediglia (ç)"
+  "oxipad.label.244": "\\date{}"
+  "oxipad.label.245": "\\deleted{}"
+  "oxipad.label.246": "\\documentclass"
+  "oxipad.label.247": "\\dotfill"
+  "oxipad.label.248": "\\d{} — point souscrit (ạ)"
+  "oxipad.label.249": "\\emph{}"
+  "oxipad.label.25": "Aperçu de la minicarte au survol"
+  "oxipad.label.250": "\\endnote{}"
+  "oxipad.label.251": "\\enspace"
+  "oxipad.label.252": "\\eqref{}"
+  "oxipad.label.253": "\\fbox{}"
+  "oxipad.label.254": "\\footnotesize"
+  "oxipad.label.255": "\\footnote{}"
+  "oxipad.label.256": "\\framebox[]{}"
+  "oxipad.label.257": "\\hfill"
+  "oxipad.label.258": "\\hrulefill"
+  "oxipad.label.259": "\\hspace*{}"
+  "oxipad.label.26": "Ouvrir un fichier récent…"
+  "oxipad.label.260": "\\hspace{}"
+  "oxipad.label.261": "\\huge"
+  "oxipad.label.262": "\\includeonly{}"
+  "oxipad.label.263": "\\include{}"
+  "oxipad.label.264": "\\indent"
+  "oxipad.label.265": "\\input{}"
+  "oxipad.label.266": "\\item"
+  "oxipad.label.267": "\\item[]"
+  "oxipad.label.268": "\\label{}"
+  "oxipad.label.269": "\\large"
+  "oxipad.label.27": "Ouvrir…"
+  "oxipad.label.270": "\\makebox[]{}"
+  "oxipad.label.271": "\\makeglossaries"
+  "oxipad.label.272": "\\makeindex"
+  "oxipad.label.273": "\\makenomenclature"
+  "oxipad.label.274": "\\maketitle"
+  "oxipad.label.275": "\\mbox{}"
+  "oxipad.label.276": "\\medskip"
+  "oxipad.label.277": "\\newline"
+  "oxipad.label.278": "\\newpage"
+  "oxipad.label.279": "\\nocite{}"
+  "oxipad.label.28": "Assistant tableaux/équations/environnements…"
+  "oxipad.label.280": "\\noindent"
+  "oxipad.label.281": "\\normalsize"
+  "oxipad.label.282": "\\pageref{}"
+  "oxipad.label.283": "\\paragraph{}"
+  "oxipad.label.284": "\\parbox{}{}"
+  "oxipad.label.285": "\\part*{}"
+  "oxipad.label.286": "\\part{}"
+  "oxipad.label.287": "\\qquad"
+  "oxipad.label.288": "\\quad"
+  "oxipad.label.289": "\\raisebox{}{}"
+  "oxipad.label.29": "Basculer le signet"
+  "oxipad.label.290": "\\ref{}"
+  "oxipad.label.291": "\\replaced{}{}"
+  "oxipad.label.292": "\\rule{}{}"
+  "oxipad.label.293": "\\scriptsize"
+  "oxipad.label.294": "\\section*{}"
+  "oxipad.label.295": "\\section{}"
+  "oxipad.label.296": "\\small"
+  "oxipad.label.297": "\\smallskip"
+  "oxipad.label.298": "\\subparagraph{}"
+  "oxipad.label.299": "\\subsection*{}"
+  "oxipad.label.3": "% Programme !TEX = lualatex"
+  "oxipad.label.30": "Tâches (Markdown)"
+  "oxipad.label.300": "\\subsection{}"
+  "oxipad.label.301": "\\subsubsection*{}"
+  "oxipad.label.302": "\\subsubsection{}"
+  "oxipad.label.303": "\\tableofcontents"
+  "oxipad.label.304": "\\textbf{}"
+  "oxipad.label.305": "\\textit{}"
+  "oxipad.label.306": "\\textnormal{}"
+  "oxipad.label.307": "\\textrm{}"
+  "oxipad.label.308": "\\textsc{}"
+  "oxipad.label.309": "\\textsf{}"
+  "oxipad.label.31": "Aumenta rientro"
+  "oxipad.label.310": "\\textsl{}"
+  "oxipad.label.311": "\\texttt{}"
+  "oxipad.label.312": "\\tiny"
+  "oxipad.label.313": "\\title{}"
+  "oxipad.label.314": "\\underline{}"
+  "oxipad.label.315": "\\usepackage[final]{changes}"
+  "oxipad.label.316": "\\usepackage{}"
+  "oxipad.label.317": "\\u{} — brève (ă ĕ)"
+  "oxipad.label.318": "\\vfill"
+  "oxipad.label.319": "\\vspace*{}"
+  "oxipad.label.32": "Zoom avant"
+  "oxipad.label.320": "\\vspace{}"
+  "oxipad.label.321": "\\v{} — caron (čš)"
+  "oxipad.label.322": "\\~{} — tilde (ã ñ)"
+  "oxipad.label.323": "aligner"
+  "oxipad.label.324": "centre"
+  "oxipad.label.325": "énumérer"
+  "oxipad.label.326": "équation"
+  "oxipad.label.327": "chiffre"
+  "oxipad.label.328": "INVERSER LA CASSE"
+  "oxipad.label.329": "détailler"
+  "oxipad.label.33": "Nettoyer automatiquement les auxiliaires obsolètes et réessayer"
+  "oxipad.label.330": "citation"
+  "oxipad.label.331": "tableau"
+  "oxipad.label.332": "textuellement"
+  "oxipad.label.34": "Automatique"
+  "oxipad.label.35": "Envelopper dans un environnement…"
+  "oxipad.label.36": "Barre LaTeX/Markdown"
+  "oxipad.label.37": "Frapper"
+  "oxipad.label.38": "Assistant BibTeX…"
+  "oxipad.label.39": "Grand5"
+  "oxipad.label.4": "% !TEX programme = pdflatex"
+  "oxipad.label.40": "C#"
+  "oxipad.label.41": "C++"
+  "oxipad.label.42": "C/C++"
+  "oxipad.label.43": "CMake"
+  "oxipad.label.44": "CR (Mac)"
+  "oxipad.label.45": "CRLF (Windows)"
+  "oxipad.label.46": "CSS"
+  "oxipad.label.47": "Charger une macro…"
+  "oxipad.label.48": "Rechercher dans les documents ouverts…"
+  "oxipad.label.49": "Tout fermer"
+  "oxipad.label.5": "% Programme !TEX = tectonique"
+  "oxipad.label.50": "Fermer la vue partagée"
+  "oxipad.label.51": "Fermeture automatique parenthèses/guillemets"
+  "oxipad.label.52": "ChkTeX / lacheck / latexindent / tex-fmt…"
+  "oxipad.label.53": "Commenter les lignes"
+  "oxipad.label.54": "Commenter/décommenter"
+  "oxipad.label.55": "Compiler quand les fichiers du projet changent"
+  "oxipad.label.56": "Comparer avec le fichier enregistré"
+  "oxipad.label.57": "Comparer des fichiers…"
+  "oxipad.label.58": "Conserver .synctex.gz"
+  "oxipad.label.59": "Rechercher des mises à jour…"
+  "oxipad.label.6": "% Programme !TEX = xelatex"
+  "oxipad.label.60": "Vérification orthographique"
+  "oxipad.label.61": "Convertisseur de nombres…"
+  "oxipad.label.62": "Copier le nom du fichier"
+  "oxipad.label.63": "Copier le chemin du fichier"
+  "oxipad.label.64": "Dard"
+  "oxipad.label.65": "Tableau de bord du projet…"
+  "oxipad.label.66": "Abaisser la section"
+  "oxipad.label.67": "Décommenter les lignes"
+  "oxipad.label.68": "Diagnostics LSP"
+  "oxipad.label.69": "Différence"
+  "oxipad.label.7": "% !TEX racine ="
+  "oxipad.label.70": "Éditeur de colonnes…"
+  "oxipad.label.71": "Éditeur de raccourcis…"
+  "oxipad.label.72": "Élixir"
+  "oxipad.label.73": "Anglais"
+  "oxipad.label.74": "Exécuter la macro N fois…"
+  "oxipad.label.75": "Exécuter makeglossaries"
+  "oxipad.label.76": "Exécuter makeindex"
+  "oxipad.label.77": "Exécuter nomencl"
+  "oxipad.label.78": "Exécuter les outils auxiliaires automatiquement"
+  "oxipad.label.79": "Arrêter l'enregistrement de la macro"
+  "oxipad.label.8": "% Vérification orthographique !TEX = en_US"
+  "oxipad.label.80": "Fichier récent» est dynamique"
+  "oxipad.label.81": "Fréquence des mots…"
+  "oxipad.label.82": "GB2312"
+  "oxipad.label.83": "GBK"
+  "oxipad.label.84": "Git blame par ligne"
+  "oxipad.label.85": "Aller"
+  "oxipad.label.86": "HTML"
+  "oxipad.label.87": "Haskell"
+  "oxipad.label.88": "INI"
+  "oxipad.label.89": "ISO-8859-1 (Latin-1)"
+  "oxipad.label.9": "% Vérification orthographique !TEX = it_IT"
+  "oxipad.label.90": "ISO-8859-15"
+  "oxipad.label.91": "Importer un fichier BibTeX…"
+  "oxipad.label.92": "Mise en page…"
+  "oxipad.label.93": "Informations au survol (LSP)"
+  "oxipad.label.94": "À propos d'OxiPad"
+  "oxipad.label.95": "Démarrer l'enregistrement de la macro"
+  "oxipad.label.96": "Initiales En Majuscules"
+  "oxipad.label.97": "Insérer un saut de ligne"
+  "oxipad.label.98": "Insérer une colonne à droite"
+  "oxipad.label.99": "Insérer une colonne à gauche"
+  "oxipad.tooltip.about": "Informations de version et de licence"
+  "oxipad.tooltip.activate_tab": "Activer le document choisi"
+  "oxipad.tooltip.add_cursor_above": "Ajouter un curseur sur la ligne au-dessus"
+  "oxipad.tooltip.add_cursor_below": "Ajouter un curseur sur la ligne en dessous"
+  "oxipad.tooltip.align_table": "Aligner les colonnes du tableau"
+  "oxipad.tooltip.bib_duplicates": "Signaler les clés bibliographiques en double"
+  "oxipad.tooltip.bib_format": "Formater la bibliographie .bib"
+  "oxipad.tooltip.bib_import": "Ouvrir un fichier .bib dans un nouvel onglet"
+  "oxipad.tooltip.bib_sort": "Trier les entrées de la bibliographie"
+  "oxipad.tooltip.bib_wizard": "Créer une entrée bibliographique avec un assistant"
+  "oxipad.tooltip.build": "Compiler le document"
+  "oxipad.tooltip.build_and_view": "Compiler et afficher l'aperçu tout de suite"
+  "oxipad.tooltip.build_profiles": "Gérer les profils de compilation"
+  "oxipad.tooltip.build_recipes": "Choisir la recette (profil) pour ce document"
+  "oxipad.tooltip.case": "Changer la casse de la sélection"
   oxipad.tooltip.character_panel: Afficher le caractère sous le curseur (point de code et octets UTF-8) ; se met à jour pendant vos déplacements
-  oxipad.tooltip.check_updates: Show how to get updates
-  oxipad.tooltip.choose_citation: Choose a citation from the bibliography
-  oxipad.tooltip.clean_aux_now: Remove build auxiliary files now
-  oxipad.tooltip.clear_bookmarks: Remove all document bookmarks
-  oxipad.tooltip.clear_marks: Remove all color marks
-  oxipad.tooltip.clear_recent: Clear the recent files list
-  oxipad.tooltip.clipboard_history: Show the clipboard history
-  oxipad.tooltip.clone_document: Duplicate the document in a new tab
-  oxipad.tooltip.close: Close the current document
-  oxipad.tooltip.close_all: Close all open documents
-  oxipad.tooltip.close_others: Close all documents except this one
-  oxipad.tooltip.close_panel: Close the side panel
-  oxipad.tooltip.close_split_view: Close the split view
-  oxipad.tooltip.column_editor: Edit text in columns
-  oxipad.tooltip.comment_lines: Comment the selected lines
-  oxipad.tooltip.convert_table_latex: Convert the selection to a LaTeX table
-  oxipad.tooltip.convert_table_markdown: Convert the selection to a Markdown table
-  oxipad.tooltip.copy: Copy the selection to the clipboard
-  oxipad.tooltip.copy_name: Copy only the file name
-  oxipad.tooltip.copy_path: Copy the full file path
-  oxipad.tooltip.customize_toolbar: Choose which buttons the toolbar shows
-  oxipad.tooltip.cut: Cut the selection to the clipboard
-  oxipad.tooltip.delete_selection: Delete the selection (or next character)
-  oxipad.tooltip.demote_section: Demote the current heading by one level
-  oxipad.tooltip.diff_saved: Show differences from the on-disk version
-  oxipad.tooltip.env: Insert the chosen LaTeX environment
-  oxipad.tooltip.export_as: Export to DOCX, ODT, HTML or LaTeX
-  oxipad.tooltip.external_tools: Run external tools on the document
-  oxipad.tooltip.file_properties: Show path, size, encoding and statistics
-  oxipad.tooltip.find: Search text in the current document
-  oxipad.tooltip.find_in_files: Search text in folder files
-  oxipad.tooltip.find_next: Go to the next occurrence
-  oxipad.tooltip.find_open_documents: Search/replace in all open documents
-  oxipad.tooltip.find_previous: Go to the previous occurrence
-  oxipad.tooltip.fold_all: Fold all document regions
-  oxipad.tooltip.format_document: Format the whole document
-  oxipad.tooltip.generate_pdf: Print the current document to a PDF file
-  oxipad.tooltip.global_latex_references: List all LaTeX project references
-  oxipad.tooltip.goto_anything: Go to file, line or symbol by name
-  oxipad.tooltip.goto_line: Go to a specific document line
-  oxipad.tooltip.goto_match: Go to the matching bracket or environment
-  oxipad.tooltip.indent_width: Set the indent width
-  oxipad.tooltip.insert: Insert the chosen text/subtemplate
-  oxipad.tooltip.insert_date_time: Insert the current date and time
-  oxipad.tooltip.insert_image: Insert an image as a LaTeX figure
-  oxipad.tooltip.insert_incremental_numbers: Number the selected lines incrementally
-  oxipad.tooltip.insert_line_break: Insert a line break at the cursor
-  oxipad.tooltip.latex_wizard: Guided wizard for tables/equations/environments
-  oxipad.tooltip.lines: Line operations (sort, dedupe, remove)
-  oxipad.tooltip.lsp_complete: Request LSP completions at the cursor
-  oxipad.tooltip.lsp_definition: Go to the symbol definition
-  oxipad.tooltip.lsp_diagnostics: Request document LSP diagnostics
-  oxipad.tooltip.lsp_format: Format the document with the LSP server
-  oxipad.tooltip.lsp_hover: Show LSP hover information at the cursor
-  oxipad.tooltip.lsp_references: Find references to the symbol
-  oxipad.tooltip.lsp_rename: Rename the symbol everywhere (LSP)
-  oxipad.tooltip.magic_comment: Insert a magic comment (% !TEX …)
-  oxipad.tooltip.manual: Open the OxiPad manual
-  oxipad.tooltip.mark_with_color: Mark selection or word with this color
-  oxipad.tooltip.markdown_backlinks: Show Markdown backlinks to the document
-  oxipad.tooltip.markdown_toc: Generate the Markdown table of contents
-  oxipad.tooltip.markdown_wikilink: Insert a Markdown wikilink
-  oxipad.tooltip.markup: Apply markup formatting to the selection
-  oxipad.tooltip.menu_build: 'Build: build, profiles, errors and LSP'
-  oxipad.tooltip.menu_document: 'Document: language, encoding, indent and options'
-  oxipad.tooltip.menu_edit: 'Edit: undo, clipboard, selection and cursors'
-  oxipad.tooltip.menu_file: 'File: create, open, save, print and export'
-  oxipad.tooltip.menu_help: 'Help: manual, shortcuts and about'
-  oxipad.tooltip.menu_latex: 'LaTeX: inserts, references and project tools'
-  oxipad.tooltip.menu_lines: 'Lines: sort, dedupe and remove lines'
-  oxipad.tooltip.menu_markdown: 'Markdown: formatting and document structure'
-  oxipad.tooltip.menu_plugins: 'Plugins: loaded plugin commands'
-  oxipad.tooltip.menu_search: 'Search: find, replace, bookmarks and marks'
-  oxipad.tooltip.menu_text: 'Text: case, comments, tables and format'
-  oxipad.tooltip.menu_tools: 'Tools: macros, sessions, compare and converters'
-  oxipad.tooltip.menu_view: 'View: panels, bars, zoom and split'
-  oxipad.tooltip.menu_windows: 'Windows: open documents to activate'
-  oxipad.tooltip.move_tab_to_other_panel: Move the active tab to the other panel
-  oxipad.tooltip.new: Create a new empty document
-  oxipad.tooltip.new_from_template: Create a new document from a template
-  oxipad.tooltip.next_bookmark: Go to the next bookmark
-  oxipad.tooltip.next_error: Go to the next diagnostic
-  oxipad.tooltip.next_language: Cycle to the next highlighting language
-  oxipad.tooltip.next_tab: Switch to the next document (MRU)
-  oxipad.tooltip.open: Open a file from disk
-  oxipad.tooltip.open_recent: Reopen a recently used file
-  oxipad.tooltip.open_selected_file: Open the file whose path is in the selection
-  oxipad.tooltip.page_setup: Set paper size and print margins
-  oxipad.tooltip.palette: Open the command palette
-  oxipad.tooltip.paste: Paste the clipboard contents
-  oxipad.tooltip.plugin: Run the chosen plugin command
-  oxipad.tooltip.preferences: Open OxiPad settings
-  oxipad.tooltip.preview: Show or hide the PDF/Markdown preview
-  oxipad.tooltip.previous_bookmark: Go to the previous bookmark
-  oxipad.tooltip.previous_error: Go to the previous diagnostic
-  oxipad.tooltip.print: Print the current document
-  oxipad.tooltip.print_preview: Open the paginated print preview
-  oxipad.tooltip.project_dashboard: Show the LaTeX project overview
-  oxipad.tooltip.project_tasks: Run a task discovered in the project
-  oxipad.tooltip.promote_section: Promote the current heading by one level
+  "oxipad.tooltip.check_updates": "Montrer comment obtenir les mises à jour"
+  "oxipad.tooltip.choose_citation": "Choisir une citation dans la bibliographie"
+  "oxipad.tooltip.clean_aux_now": "Supprimer maintenant les fichiers auxiliaires de compilation"
+  "oxipad.tooltip.clear_bookmarks": "Supprimer tous les signets du document"
+  "oxipad.tooltip.clear_marks": "Supprimer toutes les marques de couleur"
+  "oxipad.tooltip.clear_recent": "Vider la liste des fichiers récents"
+  "oxipad.tooltip.clipboard_history": "Afficher l'historique du presse-papiers"
+  "oxipad.tooltip.clone_document": "Dupliquer le document dans un nouvel onglet"
+  "oxipad.tooltip.close": "Fermer le document actuel"
+  "oxipad.tooltip.close_all": "Fermer tous les documents ouverts"
+  "oxipad.tooltip.close_others": "Fermer tous les documents sauf celui-ci"
+  "oxipad.tooltip.close_panel": "Fermer le panneau latéral"
+  "oxipad.tooltip.close_split_view": "Fermer la vue partagée"
+  "oxipad.tooltip.column_editor": "Modifier le texte en colonnes"
+  "oxipad.tooltip.comment_lines": "Commenter les lignes sélectionnées"
+  "oxipad.tooltip.convert_table_latex": "Convertir la sélection en tableau LaTeX"
+  "oxipad.tooltip.convert_table_markdown": "Convertir la sélection en tableau Markdown"
+  "oxipad.tooltip.copy": "Copier la sélection dans le presse-papiers"
+  "oxipad.tooltip.copy_name": "Copier uniquement le nom du fichier"
+  "oxipad.tooltip.copy_path": "Copier le chemin complet du fichier"
+  "oxipad.tooltip.customize_toolbar": "Choisir les boutons affichés par la barre d'outils"
+  "oxipad.tooltip.cut": "Couper la sélection dans le presse-papiers"
+  "oxipad.tooltip.delete_selection": "Supprimer la sélection (ou le caractère suivant)"
+  "oxipad.tooltip.demote_section": "Abaisser le titre actuel d'un niveau"
+  "oxipad.tooltip.diff_saved": "Afficher les différences avec la version sur disque"
+  "oxipad.tooltip.env": "Insérer l'environnement LaTeX choisi"
+  "oxipad.tooltip.export_as": "Exporter en DOCX, ODT, HTML ou LaTeX"
+  "oxipad.tooltip.external_tools": "Exécuter des outils externes sur le document"
+  "oxipad.tooltip.file_properties": "Afficher le chemin, la taille, l'encodage et les statistiques"
+  "oxipad.tooltip.find": "Rechercher du texte dans le document actuel"
+  "oxipad.tooltip.find_in_files": "Rechercher du texte dans les fichiers du dossier"
+  "oxipad.tooltip.find_next": "Aller à l'occurrence suivante"
+  "oxipad.tooltip.find_open_documents": "Rechercher/remplacer dans tous les documents ouverts"
+  "oxipad.tooltip.find_previous": "Aller à l'occurrence précédente"
+  "oxipad.tooltip.fold_all": "Replier toutes les régions du document"
+  "oxipad.tooltip.format_document": "Formater tout le document"
+  "oxipad.tooltip.generate_pdf": "Imprimer le document actuel dans un fichier PDF"
+  "oxipad.tooltip.global_latex_references": "Lister toutes les références du projet LaTeX"
+  "oxipad.tooltip.goto_anything": "Aller à un fichier, une ligne ou un symbole par nom"
+  "oxipad.tooltip.goto_line": "Aller à une ligne précise du document"
+  "oxipad.tooltip.goto_match": "Aller à la parenthèse ou l'environnement correspondant"
+  "oxipad.tooltip.indent_width": "Définir la largeur d'indentation"
+  "oxipad.tooltip.insert": "Insérer le texte/sous-modèle choisi"
+  "oxipad.tooltip.insert_date_time": "Insérer la date et l'heure actuelles"
+  "oxipad.tooltip.insert_image": "Insérer une image comme figure LaTeX"
+  "oxipad.tooltip.insert_incremental_numbers": "Numéroter les lignes sélectionnées de façon croissante"
+  "oxipad.tooltip.insert_line_break": "Insérer un saut de ligne au curseur"
+  "oxipad.tooltip.latex_wizard": "Assistant guidé pour tableaux/équations/environnements"
+  "oxipad.tooltip.lines": "Opérations sur les lignes (trier, dédoublonner, supprimer)"
+  "oxipad.tooltip.lsp_complete": "Demander la complétion LSP au curseur"
+  "oxipad.tooltip.lsp_definition": "Aller à la définition du symbole"
+  "oxipad.tooltip.lsp_diagnostics": "Demander les diagnostics LSP du document"
+  "oxipad.tooltip.lsp_format": "Formater le document avec le serveur LSP"
+  "oxipad.tooltip.lsp_hover": "Afficher les informations LSP au curseur"
+  "oxipad.tooltip.lsp_references": "Rechercher les références au symbole"
+  "oxipad.tooltip.lsp_rename": "Renommer le symbole partout (LSP)"
+  "oxipad.tooltip.magic_comment": "Insérer un commentaire magique (% !TEX …)"
+  "oxipad.tooltip.manual": "Ouvrir le manuel d'OxiPad"
+  "oxipad.tooltip.mark_with_color": "Marquer la sélection ou le mot avec cette couleur"
+  "oxipad.tooltip.markdown_backlinks": "Afficher les rétroliens Markdown vers le document"
+  "oxipad.tooltip.markdown_toc": "Générer la table des matières Markdown"
+  "oxipad.tooltip.markdown_wikilink": "Insérer un wikilien Markdown"
+  "oxipad.tooltip.markup": "Appliquer une mise en forme de balisage à la sélection"
+  "oxipad.tooltip.menu_build": "Compilation : compilation, profils, erreurs et LSP"
+  "oxipad.tooltip.menu_document": "Document : langage, encodage, indentation et options"
+  "oxipad.tooltip.menu_edit": "Édition : annuler, presse-papiers, sélection et curseurs"
+  "oxipad.tooltip.menu_file": "Fichier : créer, ouvrir, enregistrer, imprimer et exporter"
+  "oxipad.tooltip.menu_help": "Aide : manuel, raccourcis et à propos"
+  "oxipad.tooltip.menu_latex": "LaTeX : insertions, références et outils de projet"
+  "oxipad.tooltip.menu_lines": "Lignes : trier, dédoublonner et supprimer des lignes"
+  "oxipad.tooltip.menu_markdown": "Markdown : mise en forme et structure du document"
+  "oxipad.tooltip.menu_plugins": "Plugins : commandes des plugins chargés"
+  "oxipad.tooltip.menu_search": "Rechercher : rechercher, remplacer, signets et marques"
+  "oxipad.tooltip.menu_text": "Texte : casse, commentaires, tableaux et format"
+  "oxipad.tooltip.menu_tools": "Outils : macros, sessions, comparaison et convertisseurs"
+  "oxipad.tooltip.menu_view": "Affichage : panneaux, barres, zoom et division"
+  "oxipad.tooltip.menu_windows": "Fenêtres : documents ouverts à activer"
+  "oxipad.tooltip.move_tab_to_other_panel": "Déplacer l'onglet actif vers l'autre panneau"
+  "oxipad.tooltip.new": "Créer un nouveau document vide"
+  "oxipad.tooltip.new_from_template": "Créer un nouveau document depuis un modèle"
+  "oxipad.tooltip.next_bookmark": "Aller au signet suivant"
+  "oxipad.tooltip.next_error": "Aller au diagnostic suivant"
+  "oxipad.tooltip.next_language": "Passer au langage de coloration suivant"
+  "oxipad.tooltip.next_tab": "Passer au document suivant (MRU)"
+  "oxipad.tooltip.open": "Ouvrir un fichier depuis le disque"
+  "oxipad.tooltip.open_recent": "Rouvrir un fichier utilisé récemment"
+  "oxipad.tooltip.open_selected_file": "Ouvrir le fichier dont le chemin est dans la sélection"
+  "oxipad.tooltip.page_setup": "Définir le format du papier et les marges d'impression"
+  "oxipad.tooltip.palette": "Ouvrir la palette de commandes"
+  "oxipad.tooltip.paste": "Coller le contenu du presse-papiers"
+  "oxipad.tooltip.plugin": "Exécuter la commande de plugin choisie"
+  "oxipad.tooltip.preferences": "Ouvrir les paramètres d'OxiPad"
+  "oxipad.tooltip.preview": "Afficher ou masquer l'aperçu PDF/Markdown"
+  "oxipad.tooltip.previous_bookmark": "Aller au signet précédent"
+  "oxipad.tooltip.previous_error": "Aller au diagnostic précédent"
+  "oxipad.tooltip.print": "Imprimer le document actuel"
+  "oxipad.tooltip.print_preview": "Ouvrir l'aperçu avant impression paginé"
+  "oxipad.tooltip.project_dashboard": "Afficher la vue d'ensemble du projet LaTeX"
+  "oxipad.tooltip.project_tasks": "Exécuter une tâche trouvée dans le projet"
+  "oxipad.tooltip.promote_section": "Remonter le titre actuel d'un niveau"
   oxipad.tooltip.quit: Quit OxiPad
-  oxipad.tooltip.redo: Redo the last undone change
-  oxipad.tooltip.ref_label: Convert a \ref to \label (and back)
-  oxipad.tooltip.reload: Reload the file from disk, discarding changes
-  oxipad.tooltip.remove_errors: Hide the current build diagnostics
-  oxipad.tooltip.remove_every_nth_dialog: Remove every Nth line via dialog
-  oxipad.tooltip.remove_extra_cursors: Remove all extra cursors, keeping the main one
+  "oxipad.tooltip.redo": "Rétablir la dernière modification annulée"
+  "oxipad.tooltip.ref_label": "Convertir un \\ref en \\label (et inversement)"
+  "oxipad.tooltip.reload": "Recharger le fichier depuis le disque en abandonnant les modifications"
+  "oxipad.tooltip.remove_errors": "Masquer les diagnostics de la compilation actuelle"
+  "oxipad.tooltip.remove_every_nth_dialog": "Supprimer une ligne sur N via un dialogue"
+  "oxipad.tooltip.remove_extra_cursors": "Supprimer tous les curseurs supplémentaires et garder le principal"
   oxipad.tooltip.remove_markers: Remove highlight markers
-  oxipad.tooltip.replace: Find and replace in the document
-  oxipad.tooltip.replace_in_files: Replace text in multiple files
-  oxipad.tooltip.restore_recent_pick: 'Restore as: reload a recent version'
-  oxipad.tooltip.rotate_split: Rotate the split view orientation
-  oxipad.tooltip.run: Run the compiled document
-  oxipad.tooltip.run_aux: Run the chosen auxiliary tool
-  oxipad.tooltip.save: Save the current document
-  oxipad.tooltip.save_all: Save all modified documents
-  oxipad.tooltip.save_as: Save the document under a new name
-  oxipad.tooltip.select_all: Select the whole document
-  oxipad.tooltip.select_all_occurrences: Select all occurrences of the word
-  oxipad.tooltip.select_next_occurrence: Add the next occurrence to the selection
-  oxipad.tooltip.set_dictionary: Choose the spell-check dictionary
-  oxipad.tooltip.set_encoding: Set the save encoding
-  oxipad.tooltip.set_indent_tabs: Choose tabs or spaces for indenting
-  oxipad.tooltip.set_language: Set the file highlighting language
-  oxipad.tooltip.set_language_auto: Detect the file language automatically
-  oxipad.tooltip.set_line_ending: Convert the document line endings
-  oxipad.tooltip.shortcuts: List all keyboard shortcuts
-  oxipad.tooltip.smart_indent: Apply smart indent to the selection
-  oxipad.tooltip.sort_lines_dialog: Open the sort lines dialog
-  oxipad.tooltip.spell_review: Review spelling errors one by one
-  oxipad.tooltip.split_side_by_side: Split the view side by side
-  oxipad.tooltip.split_top_bottom: Split the view top and bottom
-  oxipad.tooltip.stop_build: Stop the running build
-  oxipad.tooltip.support_project: Donate via PayPal to support the project
-  oxipad.tooltip.surround_env: Surround the selection with the chosen environment
-  oxipad.tooltip.symbol_palette: Open the LaTeX symbol palette
-  oxipad.tooltip.sync_tex_forward: Show the cursor position in the PDF
-  oxipad.tooltip.table: Edit the LaTeX table at the cursor
-  oxipad.tooltip.toggle_auto_clean_retry: On stale-aux failure, clean and retry
-  oxipad.tooltip.toggle_auto_close: Auto-close brackets and quotes
-  oxipad.tooltip.toggle_auto_indent: Toggle auto-indent
-  oxipad.tooltip.toggle_auto_indent_paste: Re-indent pasted text
-  oxipad.tooltip.toggle_auxiliary_auto: Run makeindex/glossaries automatically
-  oxipad.tooltip.toggle_bom: Write or remove the Unicode BOM
-  oxipad.tooltip.toggle_bookmark: Toggle a bookmark on this line
-  oxipad.tooltip.toggle_bottom_panel: Show or hide the bottom panel
-  oxipad.tooltip.toggle_build_on_edit: Build while editing (after a pause)
-  oxipad.tooltip.toggle_build_on_file_change: Rebuild when project files change
-  oxipad.tooltip.toggle_build_on_save: Build automatically on every save
-  oxipad.tooltip.toggle_chktex_on_save: Run ChkTeX automatically on every save
-  oxipad.tooltip.toggle_clean_aux_after: Clean auxiliaries after every build
-  oxipad.tooltip.toggle_clean_aux_before: Clean auxiliaries before every build
-  oxipad.tooltip.toggle_comment: Comment or uncomment the selection
-  oxipad.tooltip.toggle_draft_mode: Build in draft mode, no final PDF
-  oxipad.tooltip.toggle_focus_mode: Enable distraction-free mode
-  oxipad.tooltip.toggle_fold_margin: Show or hide the folding margin
-  oxipad.tooltip.toggle_follow_file: Follow appends at the end of the file (tail -f)
-  oxipad.tooltip.toggle_git_blame: Show inline Git blame per line
-  oxipad.tooltip.toggle_git_gutter: Show Git changes in the gutter
-  oxipad.tooltip.toggle_keep_synctex: Keep .synctex.gz between builds
-  oxipad.tooltip.toggle_lang_toolbar: Show or hide the LaTeX/Markdown toolbar
-  oxipad.tooltip.toggle_left_panel: Show or hide the side panel
-  oxipad.tooltip.toggle_line_numbers: Show or hide line numbers
-  oxipad.tooltip.toggle_math: Toggle math delimiters
-  oxipad.tooltip.toggle_minimap: Show or hide the minimap
-  oxipad.tooltip.toggle_minimap_hover: Show minimap preview on mouse hover
-  oxipad.tooltip.toggle_paragraph_focus: Highlight the cursor paragraph
-  oxipad.tooltip.toggle_plain_text_mode: Turn off syntax highlighting
-  oxipad.tooltip.toggle_project_manager: Open the project manager
-  oxipad.tooltip.toggle_quick_search: Show or hide the quick search bar
-  oxipad.tooltip.toggle_read_only: Lock/unlock document editing
-  oxipad.tooltip.toggle_right_panel: Show or hide the preview panel
-  oxipad.tooltip.toggle_show_eol: Show end-of-line symbols
-  oxipad.tooltip.toggle_show_whitespace: Make spaces and tabs visible
-  oxipad.tooltip.toggle_smart_typography: Apply smart typography replacements
-  oxipad.tooltip.toggle_spell_check: Toggle spell checking
-  oxipad.tooltip.toggle_statusbar: Show or hide the status bar
-  oxipad.tooltip.toggle_sync_cursor: Sync cursor position across panels
-  oxipad.tooltip.toggle_sync_zoom: Sync zoom across panels
-  oxipad.tooltip.toggle_task: Toggle the current line as a Markdown task
-  oxipad.tooltip.toggle_theme: Toggle light and dark theme
-  oxipad.tooltip.toggle_toolbar: Show or hide the toolbar
-  oxipad.tooltip.toggle_typewriter_mode: Keep the cursor line centered
-  oxipad.tooltip.toggle_unified_errors: Unify LSP and build diagnostics
-  oxipad.tooltip.toggle_word_wrap: Toggle word wrap
-  oxipad.tooltip.toolchain: Check tool presence and versions
-  oxipad.tooltip.tools_color_picker: Convert colors between formats and insert them
-  oxipad.tooltip.tools_column_stats: Compute column statistics (mean, median…)
-  oxipad.tooltip.tools_compare_files: Compare two files line by line
-  oxipad.tooltip.tools_lorem_ipsum: Generate placeholder paragraphs
-  oxipad.tooltip.tools_macro_load: Load a saved macro
+  "oxipad.tooltip.replace": "Rechercher et remplacer dans le document"
+  "oxipad.tooltip.replace_in_files": "Remplacer du texte dans plusieurs fichiers"
+  "oxipad.tooltip.restore_recent_pick": "Restaurer comme : recharger une version récente"
+  "oxipad.tooltip.rotate_split": "Pivoter l'orientation de la vue partagée"
+  "oxipad.tooltip.run": "Exécuter le document compilé"
+  "oxipad.tooltip.run_aux": "Exécuter l'outil auxiliaire choisi"
+  "oxipad.tooltip.save": "Enregistrer le document actuel"
+  "oxipad.tooltip.save_all": "Enregistrer tous les documents modifiés"
+  "oxipad.tooltip.save_as": "Enregistrer le document sous un nouveau nom"
+  "oxipad.tooltip.select_all": "Sélectionner tout le document"
+  "oxipad.tooltip.select_all_occurrences": "Sélectionner toutes les occurrences du mot"
+  "oxipad.tooltip.select_next_occurrence": "Ajouter l'occurrence suivante à la sélection"
+  "oxipad.tooltip.set_dictionary": "Choisir le dictionnaire de la vérification orthographique"
+  "oxipad.tooltip.set_encoding": "Définir l'encodage d'enregistrement"
+  "oxipad.tooltip.set_indent_tabs": "Choisir tabulations ou espaces pour l'indentation"
+  "oxipad.tooltip.set_language": "Définir le langage de coloration du fichier"
+  "oxipad.tooltip.set_language_auto": "Détecter automatiquement le langage du fichier"
+  "oxipad.tooltip.set_line_ending": "Convertir les fins de ligne du document"
+  "oxipad.tooltip.shortcuts": "Lister tous les raccourcis clavier"
+  "oxipad.tooltip.smart_indent": "Appliquer l'indentation intelligente à la sélection"
+  "oxipad.tooltip.sort_lines_dialog": "Ouvrir le dialogue de tri des lignes"
+  "oxipad.tooltip.spell_review": "Revoir les fautes d'orthographe une par une"
+  "oxipad.tooltip.split_side_by_side": "Diviser la vue côte à côte"
+  "oxipad.tooltip.split_top_bottom": "Diviser la vue en haut et en bas"
+  "oxipad.tooltip.stop_build": "Arrêter la compilation en cours"
+  "oxipad.tooltip.support_project": "Faire un don via PayPal pour soutenir le projet"
+  "oxipad.tooltip.surround_env": "Entourer la sélection de l'environnement choisi"
+  "oxipad.tooltip.symbol_palette": "Ouvrir la palette de symboles LaTeX"
+  "oxipad.tooltip.sync_tex_forward": "Afficher la position du curseur dans le PDF"
+  "oxipad.tooltip.table": "Modifier le tableau LaTeX au curseur"
+  "oxipad.tooltip.toggle_auto_clean_retry": "En cas d'échec dû aux auxiliaires obsolètes, nettoyer et réessayer"
+  "oxipad.tooltip.toggle_auto_close": "Fermer automatiquement parenthèses et guillemets"
+  "oxipad.tooltip.toggle_auto_indent": "Activer/désactiver l'indentation automatique"
+  "oxipad.tooltip.toggle_auto_indent_paste": "Réindenter le texte collé"
+  "oxipad.tooltip.toggle_auxiliary_auto": "Exécuter makeindex/glossaries automatiquement"
+  "oxipad.tooltip.toggle_bom": "Écrire ou supprimer le BOM Unicode"
+  "oxipad.tooltip.toggle_bookmark": "Basculer un signet sur cette ligne"
+  "oxipad.tooltip.toggle_bottom_panel": "Afficher ou masquer le panneau inférieur"
+  "oxipad.tooltip.toggle_build_on_edit": "Compiler pendant l'édition (après une pause)"
+  "oxipad.tooltip.toggle_build_on_file_change": "Recompiler quand les fichiers du projet changent"
+  "oxipad.tooltip.toggle_build_on_save": "Compiler automatiquement à chaque enregistrement"
+  "oxipad.tooltip.toggle_chktex_on_save": "Exécuter ChkTeX automatiquement à chaque enregistrement"
+  "oxipad.tooltip.toggle_clean_aux_after": "Nettoyer les auxiliaires après chaque compilation"
+  "oxipad.tooltip.toggle_clean_aux_before": "Nettoyer les auxiliaires avant chaque compilation"
+  "oxipad.tooltip.toggle_comment": "Commenter ou décommenter la sélection"
+  "oxipad.tooltip.toggle_draft_mode": "Compiler en mode brouillon, sans PDF final"
+  "oxipad.tooltip.toggle_focus_mode": "Activer le mode sans distraction"
+  "oxipad.tooltip.toggle_fold_margin": "Afficher ou masquer la marge de repli"
+  "oxipad.tooltip.toggle_follow_file": "Suivre les ajouts en fin de fichier (tail -f)"
+  "oxipad.tooltip.toggle_git_blame": "Afficher le Git blame en ligne pour chaque ligne"
+  "oxipad.tooltip.toggle_git_gutter": "Afficher les modifications Git dans la marge"
+  "oxipad.tooltip.toggle_keep_synctex": "Conserver .synctex.gz entre les compilations"
+  "oxipad.tooltip.toggle_lang_toolbar": "Afficher ou masquer la barre LaTeX/Markdown"
+  "oxipad.tooltip.toggle_left_panel": "Afficher ou masquer le panneau latéral"
+  "oxipad.tooltip.toggle_line_numbers": "Afficher ou masquer les numéros de ligne"
+  "oxipad.tooltip.toggle_math": "Activer/désactiver les délimiteurs mathématiques"
+  "oxipad.tooltip.toggle_minimap": "Afficher ou masquer la minicarte"
+  "oxipad.tooltip.toggle_minimap_hover": "Afficher l'aperçu de la minicarte au survol de la souris"
+  "oxipad.tooltip.toggle_paragraph_focus": "Mettre en évidence le paragraphe du curseur"
+  "oxipad.tooltip.toggle_plain_text_mode": "Désactiver la coloration syntaxique"
+  "oxipad.tooltip.toggle_project_manager": "Ouvrir le gestionnaire de projet"
+  "oxipad.tooltip.toggle_quick_search": "Afficher ou masquer la barre de recherche rapide"
+  "oxipad.tooltip.toggle_read_only": "Verrouiller/déverrouiller la modification du document"
+  "oxipad.tooltip.toggle_right_panel": "Afficher ou masquer le panneau d'aperçu"
+  "oxipad.tooltip.toggle_show_eol": "Afficher les symboles de fin de ligne"
+  "oxipad.tooltip.toggle_show_whitespace": "Rendre visibles les espaces et tabulations"
+  "oxipad.tooltip.toggle_smart_typography": "Appliquer les remplacements typographiques intelligents"
+  "oxipad.tooltip.toggle_spell_check": "Activer/désactiver la vérification orthographique"
+  "oxipad.tooltip.toggle_statusbar": "Afficher ou masquer la barre d'état"
+  "oxipad.tooltip.toggle_sync_cursor": "Synchroniser la position du curseur entre les panneaux"
+  "oxipad.tooltip.toggle_sync_zoom": "Synchroniser le zoom entre les panneaux"
+  "oxipad.tooltip.toggle_task": "Basculer la ligne actuelle en tâche Markdown"
+  "oxipad.tooltip.toggle_theme": "Basculer entre thème clair et sombre"
+  "oxipad.tooltip.toggle_toolbar": "Afficher ou masquer la barre d'outils"
+  "oxipad.tooltip.toggle_typewriter_mode": "Garder la ligne du curseur centrée"
+  "oxipad.tooltip.toggle_unified_errors": "Unifier les diagnostics LSP et de compilation"
+  "oxipad.tooltip.toggle_word_wrap": "Activer/désactiver le retour à la ligne automatique"
+  "oxipad.tooltip.toolchain": "Vérifier la présence et les versions des outils"
+  "oxipad.tooltip.tools_color_picker": "Convertir les couleurs entre formats et les insérer"
+  "oxipad.tooltip.tools_column_stats": "Calculer les statistiques de la colonne (moyenne, médiane…)"
+  "oxipad.tooltip.tools_compare_files": "Comparer deux fichiers ligne par ligne"
+  "oxipad.tooltip.tools_lorem_ipsum": "Générer des paragraphes de remplissage"
+  "oxipad.tooltip.tools_macro_load": "Charger une macro enregistrée"
   oxipad.tooltip.tools_macro_play_to_end: "Répète la macro tant que le curseur avance, jusqu'à la fin du fichier"
   oxipad.tooltip.tools_macro_script: "Exécute un script Rhai sur le document (texte, lignes, commandes de menu, recherche)"
   oxipad.tooltip.user_language_new: "Crée un langage avec mots-clés, commentaires et chaînes (fichier TOML dans le dossier languages) et l'ouvre"
   oxipad.tooltip.user_language_reload: "Relit les langages utilisateur et met à jour les couleurs des documents ouverts"
   oxipad.tooltip.tools_macro_run: "Exécute la macro ou le script enregistré dans le dossier macros/"
-  oxipad.tooltip.tools_macro_play: Play the recorded macro
-  oxipad.tooltip.tools_macro_play_n: Play the macro N times
-  oxipad.tooltip.tools_macro_record: Start recording actions into a macro
-  oxipad.tooltip.tools_macro_save: Save the recorded macro to disk
-  oxipad.tooltip.tools_macro_stop: Stop macro recording
-  oxipad.tooltip.tools_number_converter: Convert a number between decimal, hex and binary
-  oxipad.tooltip.tools_open_terminal: Open the terminal in the document folder
-  oxipad.tooltip.tools_regex_tester: Test a regex on the selection or document
-  oxipad.tooltip.tools_reload_config: Reload settings from file
-  oxipad.tooltip.tools_session_manager: Save, load or delete named sessions
-  oxipad.tooltip.tools_shortcut_editor: Edit keyboard shortcuts
-  oxipad.tooltip.tools_text_converter: Convert text (ROT13, Base64, URL…)
-  oxipad.tooltip.uncomment_lines: Uncomment the selected lines
-  oxipad.tooltip.undo: Undo the last change
-  oxipad.tooltip.unfold_all: Unfold all document regions
-  oxipad.tooltip.word_count: Count document words and characters
-  oxipad.tooltip.word_frequency: Show word frequencies
-  oxipad.tooltip.wrap_environment: Wrap the selection in a LaTeX environment
-  oxipad.tooltip.wrap_lines: Wrap the block to the given width
-  oxipad.tooltip.writing_goal: Set a word goal for the session
-  oxipad.tooltip.zoom_in: Zoom the editor in
-  oxipad.tooltip.zoom_out: Zoom the editor out
-  oxipad.tooltip.zoom_reset: Reset zoom to 100%
+  "oxipad.tooltip.tools_macro_play": "Rejouer la macro enregistrée"
+  "oxipad.tooltip.tools_macro_play_n": "Rejouer la macro N fois"
+  "oxipad.tooltip.tools_macro_record": "Commencer à enregistrer les actions dans une macro"
+  "oxipad.tooltip.tools_macro_save": "Enregistrer la macro sur le disque"
+  "oxipad.tooltip.tools_macro_stop": "Arrêter l'enregistrement de la macro"
+  "oxipad.tooltip.tools_number_converter": "Convertir un nombre entre décimal, hex et binaire"
+  "oxipad.tooltip.tools_open_terminal": "Ouvrir le terminal dans le dossier du document"
+  "oxipad.tooltip.tools_regex_tester": "Tester une regex sur la sélection ou le document"
+  "oxipad.tooltip.tools_reload_config": "Recharger les paramètres depuis le fichier"
+  "oxipad.tooltip.tools_session_manager": "Enregistrer, charger ou supprimer des sessions nommées"
+  "oxipad.tooltip.tools_shortcut_editor": "Modifier les raccourcis clavier"
+  "oxipad.tooltip.tools_text_converter": "Convertir le texte (ROT13, Base64, URL…)"
+  "oxipad.tooltip.uncomment_lines": "Décommenter les lignes sélectionnées"
+  "oxipad.tooltip.undo": "Annuler la dernière modification"
+  "oxipad.tooltip.unfold_all": "Déplier toutes les régions du document"
+  "oxipad.tooltip.word_count": "Compter les mots et caractères du document"
+  "oxipad.tooltip.word_frequency": "Afficher la fréquence des mots"
+  "oxipad.tooltip.wrap_environment": "Envelopper la sélection dans un environnement LaTeX"
+  "oxipad.tooltip.wrap_lines": "Couper le bloc à la largeur indiquée"
+  "oxipad.tooltip.writing_goal": "Définir un objectif de mots pour la session"
+  "oxipad.tooltip.zoom_in": "Zoom avant dans l'éditeur"
+  "oxipad.tooltip.zoom_out": "Zoom arrière dans l'éditeur"
+  "oxipad.tooltip.zoom_reset": "Réinitialiser le zoom à 100%"
   plugin.clipboard_history.description: 'Historique du presse-papier : conserve les 50 derniers textes copiés avec aperçu, recherche et collage rapide.'
   plugin.clipboard_history.dock_title: Historique du presse-papier
   plugin.clipboard_history.menu: Historique du presse-papier
@@ -1714,7 +1714,7 @@ strings:
     Installer avec: pip install cryptography'
   plugin.encrypt.password_required: Veuillez entrer un mot de passe.
   plugin.encrypt.show_password: Afficher le mot de passe
-  plugin.ftp_browser.col_date: Date
+  "plugin.ftp_browser.col_date": "Date"
   plugin.ftp_browser.col_name: Nom
   plugin.ftp_browser.col_size: Taille
   plugin.ftp_browser.connect_btn: Connecter
@@ -1778,7 +1778,7 @@ strings:
 
 
     Vous pouvez ouvrir les fichiers directement depuis cet emplacement.'
-  plugin.ftp_browser.smb_already_mounted_title: SMB
+  "plugin.ftp_browser.smb_already_mounted_title": "PME"
   plugin.ftp_browser.smb_cifs_missing: 'mount.cifs introuvable.
 
     Installez : sudo apt install cifs-utils'
@@ -1890,10 +1890,10 @@ strings:
   plugin.search_results.ctx_replace_sel: ✏ Remplacer cette occurrence
   plugin.search_results.current_file: fichier actuel
   plugin.search_results.dock_title: Recherche avancée
-  plugin.search_results.file_label: 📄 {fname}  ({count})
-  plugin.search_results.filter_mode_grep: Grep (AND/NOT)
-  plugin.search_results.filter_mode_like: LIKE (SQL)
-  plugin.search_results.filter_mode_regex: Regex
+  "plugin.search_results.file_label": "📄 {fname} ({count})"
+  "plugin.search_results.filter_mode_grep": "Grep (ET/NON)"
+  "plugin.search_results.filter_mode_like": "COMME (SQL)"
+  "plugin.search_results.filter_mode_regex": "Expression régulière"
   plugin.search_results.filter_mode_tooltip: 'Mode de filtre pour les résultats :
 
     • grep — AND/NOT avec des mots séparés par des espaces (-mot = NOT)
@@ -1944,7 +1944,7 @@ strings:
   plugin.search_results.replace_tooltip: Remplace la requête trouvée dans le résultat sélectionné par le texte du champ ci-dessus
   plugin.search_results.root_label: 🔍 "{query}"  ({total} occurrences dans {n_files} fichiers)
   plugin.search_results.row_label: '  ligne {line:>5}  col {col}'
-  plugin.search_results.search_case: Aa
+  "plugin.search_results.search_case": "Aa"
   plugin.search_results.search_case_tooltip: 'Recherche sensible à la casse (case sensitive).
 
     Lorsqu''actif : ''Foo'' et ''foo'' sont traités comme des mots différents.'
@@ -1952,7 +1952,7 @@ strings:
   plugin.search_results.search_doc_tooltip: "Saisissez le texte à rechercher dans le document actuellement ouvert.\n\nEn mode TEXT la recherche est intelligente (AND/NOT) :\n  jira prob        → lignes avec LES DEUX mots (AND)\n  jira -prob       → lignes avec 'jira' mais PAS 'prob' (-mot ou !mot = NOT)\n  java error null  → lignes contenant les 3 mots\n\nNote : utilisez .* pour chercher des littéraux comme '-v' ou '!important'\n\nAutres modes (menu déroulant) :\n• .* — expression régulière Python (ex. : \\bfoo\\b, [A-Z]+, foo.*bar)\n• %LIKE% — syntaxe SQL LIKE (% = toute séquence, _ = un caractère)\n\nOptions :\n• Aa — sensible à la casse\n• \\b — mots entiers seulement\n\nAppuyez sur Entrée ou 'Rechercher' pour lancer."
   plugin.search_results.search_files_browse_title: Sélectionner le répertoire
   plugin.search_results.search_files_browse_tooltip: Parcourir un répertoire
-  plugin.search_results.search_files_glob_placeholder: '*.py'
+  "plugin.search_results.search_files_glob_placeholder": "*.py"
   plugin.search_results.search_files_glob_tooltip: Motif glob pour filtrer les fichiers (ex. *.py, **/*.txt).
   plugin.search_results.search_files_hidden: Cachés
   plugin.search_results.search_files_hidden_tooltip: Inclure les fichiers et dossiers cachés.
@@ -1963,13 +1963,13 @@ strings:
   plugin.search_results.search_history_tooltip: Recherches récentes
   plugin.search_results.search_in_selection: Dans la sélection
   plugin.search_results.search_in_selection_tooltip: Rechercher uniquement dans le texte sélectionné.
-  plugin.search_results.search_mode_like: LIKE (SQL)
-  plugin.search_results.search_mode_regex: Regex
+  "plugin.search_results.search_mode_like": "COMME (SQL)"
+  "plugin.search_results.search_mode_regex": "Expression régulière"
   plugin.search_results.search_mode_text: Texte (smart)
   plugin.search_results.search_mode_tooltip: "Mode de recherche dans le document :\n• text — recherche multi-mots intelligente :\n   espace = AND (tous les mots doivent être présents)\n   -mot ou !mot = NOT (le mot NE doit PAS être présent)\n   Ex. : 'jira prob' → lignes avec jira ET prob\n   Ex. : 'jira -prob' → lignes avec jira mais PAS prob\n   (utilisez .* pour les littéraux comme '-v' ou '!important')\n• .* — expression régulière Python\n   Ex. : \\bdef\\s+\\w+ trouve toutes les définitions de fonctions\n• %LIKE% — syntaxe SQL LIKE\n   % = toute séquence de caractères\n   _ = exactement un caractère\n   Ex. : %Error% trouve tout ce qui contient 'Error'"
   plugin.search_results.search_placeholder: 🔍 Rechercher dans les résultats…
   plugin.search_results.search_regex_tooltip: Rechercher avec une expression régulière (regexp Python)
-  plugin.search_results.search_whole_word: \b
+  "plugin.search_results.search_whole_word": "\\b"
   plugin.search_results.search_whole_word_tooltip: 'Rechercher uniquement les mots entiers (frontière de mot).
 
     Ex. : ''foo'' ne trouve ni ''foobar'' ni ''barfoo'', uniquement ''foo'' comme mot isolé.'
@@ -1989,7 +1989,7 @@ strings:
     Appuyez sur Entrée ou sur le bouton ''Rechercher'' pour lancer.'
   plugin.search_results.section_search_files: 📂 Rechercher dans les fichiers
   plugin.search_results.section_search_files_tooltip: Rechercher dans plusieurs fichiers d'un répertoire.
-  plugin.search_results.shortcut: Ctrl+Alt+F
+  "plugin.search_results.shortcut": "Ctrl+Alt+F"
   plugin.search_results.summary: 🔍 "{query}" — {total} occurrence{s} dans {n_files} fichier{fs}
   plugin.search_results.summary_single: 🔍 "{query}" — 1 occurrence dans 1 fichier
   plugin.spreadsheet.menu: Feuille de calcul
@@ -2004,8 +2004,8 @@ strings:
   plugin.spreadsheet.select_sheet_title: Sélectionner une feuille
   plugin.spreadsheet.title: Feuille de calcul
   plugin.terminal.description: Panneau ancrable avec terminal intégré (xterm.js + shell).
-  plugin.terminal.dock_title: Terminal
-  plugin.terminal.menu: Terminal
+  "plugin.terminal.dock_title": "Terminal"
+  "plugin.terminal.menu": "Terminal"
   plugin.terminal.no_gl: 'Terminal indisponible : échec d''initialisation OpenGL (GLX/EGL).
 
     Définir LIBGL_ALWAYS_SOFTWARE=1 avant le lancement si les pilotes GPU manquent.'
@@ -2041,7 +2041,7 @@ strings:
   pref.default_line_ending: Fin de ligne par défaut
   pref.editor.auto_indent: Indentation automatique
   pref.editor.edge_col_label: 'Colonne (0 = désactivée) :'
-  pref.editor.edge_col_suffix: ' col'
+  "pref.editor.edge_col_suffix": "col"
   pref.editor.edge_disabled: Désactivée
   pref.editor.edge_group: Ligne guide verticale
   pref.editor.eol: Afficher les fins de ligne
@@ -2049,9 +2049,9 @@ strings:
   pref.editor.font: Police
   pref.editor.font_family: 'Famille :'
   pref.editor.font_size: 'Taille :'
-  pref.editor.git_blame: Git Blame inline
+  "pref.editor.git_blame": "Git blame en ligne"
   pref.editor.git_gutter: Afficher les modifications Git dans la marge
-  pref.editor.indent: Indentation
+  "pref.editor.indent": "Échancrure"
   pref.editor.line_numbers: Numéros de ligne
   pref.editor.minimap: Minicarte
   pref.editor.minimap_hover: 'Minimap: aperçu au survol'
@@ -2073,7 +2073,7 @@ strings:
   pref.file.autobackup_enabled: Activer la sauvegarde automatique périodique
   pref.file.autobackup_group: Sauvegarde automatique
   pref.file.autobackup_interval_label: 'Intervalle :'
-  pref.file.autobackup_interval_suffix: ' minutes'
+  "pref.file.autobackup_interval_suffix": "minutes"
   pref.file.autoreload: Recharger automatiquement les fichiers modifiés en externe (sans demander)
   pref.file.autosave_focus_loss: Enregistrer automatiquement quand la fenêtre perd le focus
   pref.file.autosave_group: Enregistrement automatique
@@ -2093,14 +2093,14 @@ strings:
   pref.fl.kinds_group: Motifs visibles
   pref.fl.latex_chapter: Chapitre
   pref.fl.latex_chapter_star: Chapitre *
-  pref.fl.latex_command: \newcommand
-  pref.fl.latex_environment: \newenvironment
+  "pref.fl.latex_command": "\\newcommand"
+  "pref.fl.latex_environment": "\\newenvironment"
   pref.fl.latex_group: LaTeX — éléments visibles
   pref.fl.latex_part: Partie
   pref.fl.latex_part_star: Partie *
   pref.fl.latex_project_parser: 'Projets LaTeX multi-fichiers : utiliser l''analyseur du projet'
-  pref.fl.latex_section: Section
-  pref.fl.latex_section_star: Section *
+  "pref.fl.latex_section": "Section"
+  "pref.fl.latex_section_star": "Section *"
   pref.fl.latex_subsection: Sous-section
   pref.fl.latex_subsection_star: Sous-section *
   pref.fl.latex_subsubsection: Sous-sous-section
@@ -2170,69 +2170,69 @@ strings:
   print_options.preset_page_only: Page uniquement
   print_options.preset_path_left_time_right: Chemin à gauche | Heure à droite
   print_options.title: Options d'impression
-  print_options.token_date: Date
+  "print_options.token_date": "Date"
   print_options.token_file: Nom du fichier
   print_options.token_page: Numéro de page
   print_options.token_pages: Nombre total de pages
   print_options.token_path: Chemin complet
   print_options.token_time: Heure
-  project_manager.add_file_no_group: First create a group with the '+Group' button.
-  project_manager.add_file_title: Add file to project
-  project_manager.add_group_prompt: 'Group name:'
-  project_manager.add_group_title: Add group
-  project_manager.btn_add_file: +File
-  project_manager.btn_add_group: +Group
+  "project_manager.add_file_no_group": "Créez d'abord un groupe avec le bouton '+Groupe'."
+  "project_manager.add_file_title": "Ajouter un fichier au projet"
+  "project_manager.add_group_prompt": "Nom du groupe :"
+  "project_manager.add_group_title": "Ajouter un groupe"
+  "project_manager.btn_add_file": "+Fichier"
+  "project_manager.btn_add_group": "+Groupe"
   project_manager.btn_new: Nouveau
   project_manager.btn_open: Ouvrir
   project_manager.btn_remove: Supprimer
   project_manager.btn_save: Enregistrer
-  project_manager.ctx_add_file: Add file…
-  project_manager.ctx_add_group: Add group…
-  project_manager.ctx_open_file: Open file
-  project_manager.ctx_remove: Remove
+  "project_manager.ctx_add_file": "Ajouter un fichier…"
+  "project_manager.ctx_add_group": "Ajouter un groupe…"
+  "project_manager.ctx_open_file": "Ouvrir un fichier"
+  "project_manager.ctx_remove": "Supprimer"
   project_manager.error_title: Erreur
-  project_manager.new_project_prompt: 'Project name:'
-  project_manager.new_project_title: New project
-  project_manager.no_group_title: Add file
+  "project_manager.new_project_prompt": "Nom du projet :"
+  "project_manager.new_project_title": "Nouveau projet"
+  "project_manager.no_group_title": "Ajouter un fichier"
   project_manager.open_error: 'Cannot open project:
 
     {error}'
-  project_manager.open_title: Open project
+  "project_manager.open_title": "Ouvrir un projet"
   project_manager.save_error: 'Cannot save:
 
     {error}'
-  project_manager.save_title: Save project
-  project_manager.save_unsaved_msg: The project has unsaved changes. Save?
-  project_manager.save_unsaved_title: Save project
-  project_manager.tooltip_add_file: Add file…
-  project_manager.tooltip_add_group: Add group…
-  project_manager.tooltip_new: New project
-  project_manager.tooltip_open: Open project…
-  project_manager.tooltip_remove: Remove selected
-  project_manager.tooltip_save: Save project
+  "project_manager.save_title": "Enregistrer le projet"
+  "project_manager.save_unsaved_msg": "Le projet contient des modifications non enregistrées. Enregistrer ?"
+  "project_manager.save_unsaved_title": "Enregistrer le projet"
+  "project_manager.tooltip_add_file": "Ajouter un fichier…"
+  "project_manager.tooltip_add_group": "Ajouter un groupe…"
+  "project_manager.tooltip_new": "Nouveau projet"
+  "project_manager.tooltip_open": "Ouvrir un projet…"
+  "project_manager.tooltip_remove": "Supprimer la sélection"
+  "project_manager.tooltip_save": "Enregistrer le projet"
   regex_tester.btn_clear_all: Tout effacer
   regex_tester.btn_copy_pattern: Copier le motif
   regex_tester.chk_dotall: Point = tout (s)
   regex_tester.chk_ignorecase: Ignorer la casse (i)
   regex_tester.chk_multiline: Multiligne (m)
   regex_tester.chk_verbose: Verbeux (x)
-  regex_tester.col_end: End
-  regex_tester.col_match_num: 'Match #'
+  "regex_tester.col_end": "Fin"
+  "regex_tester.col_match_num": "Correspondance #"
   regex_tester.col_match_text: Texte complet
-  regex_tester.col_start: Start
+  "regex_tester.col_start": "Début"
   regex_tester.error_replace: 'Erreur de remplacement: {error}'
-  regex_tester.group_label: group {n}
-  regex_tester.grp_pattern: Pattern
+  "regex_tester.group_label": "groupe {n}"
+  "regex_tester.grp_pattern": "Motif"
   regex_tester.grp_replace: Remplacement (référence arrière)
-  regex_tester.label_regex: 'Regex:'
-  regex_tester.label_replace: 'Replace:'
+  "regex_tester.label_regex": "Expression régulière :"
+  "regex_tester.label_replace": "Remplacer :"
   regex_tester.label_result: 'Résultat du remplacement:'
   regex_tester.match_count: '{n} correspondances'
   regex_tester.match_count_one: 1 correspondance
   regex_tester.match_count_zero: 0 correspondance
-  regex_tester.placeholder_regex: e.g. (\w+)\s+(\d+)
-  regex_tester.placeholder_replace: e.g. \1 - \2  or  \g<name>
-  regex_tester.placeholder_test: Paste here the text to test the regex against...
+  "regex_tester.placeholder_regex": "ex. (\\w+)\\s+(\\d+)"
+  "regex_tester.placeholder_replace": "ex. \\1 - \\2  ou  \\g<name>"
+  "regex_tester.placeholder_test": "Collez ici le texte sur lequel tester la regex..."
   regex_tester.syntax_reference: 'BASIC CHARACTERS
 
     .       Any character (except \n)
@@ -2346,16 +2346,16 @@ strings:
   split_view.panel1: ① Panneau 1
   split_view.panel2: ② Panneau 2
   split_view.panel_n: Panneau {n}
-  spreadsheet.add_rows_hint: (at the end if no row is selected)
-  spreadsheet.all_zero: All values are zero
+  "spreadsheet.add_rows_hint": "(à la fin si aucune ligne n'est sélectionnée)"
+  "spreadsheet.all_zero": "Toutes les valeurs sont nulles"
   spreadsheet.btn_cancel: Annuler
   spreadsheet.btn_close: Fermer
-  spreadsheet.btn_del_rows: − Del. rows
-  spreadsheet.btn_filter_clear: ✗ Clear
+  "spreadsheet.btn_del_rows": "− Suppr. lignes"
+  "spreadsheet.btn_filter_clear": "✗ Effacer"
   spreadsheet.btn_import: Importer
   spreadsheet.btn_save: 💾 Enregistrer
-  spreadsheet.btn_save_as: 📤 Export/Save as…
-  spreadsheet.btn_save_image: 💾 Save image…
+  "spreadsheet.btn_save_as": "📤 Exporter/Enregistrer sous…"
+  "spreadsheet.btn_save_image": "💾 Enregistrer l'image…"
   spreadsheet.chart_title: Créer un graphique
   spreadsheet.export_pdf_empty: 'PDF seems empty or not created:
 
@@ -2363,8 +2363,8 @@ strings:
   spreadsheet.export_pdf_ok: 'PDF exported:
 
     {path}'
-  spreadsheet.export_pdf_title: Export as PDF
-  spreadsheet.filter_label: '🔍 Filter:'
+  "spreadsheet.export_pdf_title": "Exporter en PDF"
+  "spreadsheet.filter_label": "🔍 Filtre :"
   spreadsheet.func_abs_desc: 'Absolute value
 
     Ex: =ABS(A1)'
@@ -2377,7 +2377,7 @@ strings:
   spreadsheet.func_count_desc: 'Count cells with numeric value
 
     Ex: =COUNT(A1:A50)'
-  spreadsheet.func_if_desc: If cond is true returns true_val, otherwise false_val
+  "spreadsheet.func_if_desc": "Si cond est vraie, renvoie true_val, sinon false_val"
   spreadsheet.func_left_desc: 'First n characters from left
 
     Ex: =LEFT(A1,3)'
@@ -2399,13 +2399,13 @@ strings:
   spreadsheet.func_sum_desc: 'Sum all values in range
 
     Ex: =SUM(A1:A10)'
-  spreadsheet.grp_delimiter: Column delimiter
-  spreadsheet.grp_options: Additional options
-  spreadsheet.grp_raw_preview: Raw text preview (first 15 rows)
-  spreadsheet.grp_table_preview: Table preview (first 10 data rows)
-  spreadsheet.import_title: 'Import: {name}'
-  spreadsheet.label_chart_type: 'Type:'
-  spreadsheet.load_error: Sheet load error
+  "spreadsheet.grp_delimiter": "Délimiteur de colonnes"
+  "spreadsheet.grp_options": "Options supplémentaires"
+  "spreadsheet.grp_raw_preview": "Aperçu du texte brut (15 premières lignes)"
+  "spreadsheet.grp_table_preview": "Aperçu du tableau (10 premières lignes de données)"
+  "spreadsheet.import_title": "Importer : {name}"
+  "spreadsheet.label_chart_type": "Type :"
+  "spreadsheet.load_error": "Erreur de chargement de la feuille"
   spreadsheet.multisheets_warning_xls: 'Only the first sheet was loaded: «{sheet}».
 
     Multi-sheet support is not yet available.'
@@ -2413,28 +2413,28 @@ strings:
 
     Multi-sheet support is not yet available.'
   spreadsheet.no_data: Aucune donnée
-  spreadsheet.no_numeric_data: No numeric data in selection
-  spreadsheet.no_sheet_found: No sheet found
-  spreadsheet.rename_col_act: Rename column…
-  spreadsheet.rename_col_prompt: 'New name:'
-  spreadsheet.rename_col_title: Rename column
-  spreadsheet.save_as_title: Save sheet as…
-  spreadsheet.save_chart_title: Save chart
-  spreadsheet.save_error_title: Save error
-  spreadsheet.selection_info: 'Selection: {rows}r × {cols}c ({cells} cells)'
-  spreadsheet.stat_mean: 'Mean: {val}'
-  spreadsheet.stat_sum: 'Sum: {val}'
-  spreadsheet.tooltip_chart_hint: Create a chart from the current selection
-  spreadsheet.tooltip_del_rows: Delete selected rows
-  spreadsheet.tooltip_export_pdf: Export current sheet as PDF
+  "spreadsheet.no_numeric_data": "Aucune donnée numérique dans la sélection"
+  "spreadsheet.no_sheet_found": "Aucune feuille trouvée"
+  "spreadsheet.rename_col_act": "Renommer la colonne…"
+  "spreadsheet.rename_col_prompt": "Nouveau nom :"
+  "spreadsheet.rename_col_title": "Renommer la colonne"
+  "spreadsheet.save_as_title": "Enregistrer la feuille sous…"
+  "spreadsheet.save_chart_title": "Enregistrer le graphique"
+  "spreadsheet.save_error_title": "Erreur d'enregistrement"
+  "spreadsheet.selection_info": "Sélection : {rows}l × {cols}c ({cells} cellules)"
+  "spreadsheet.stat_mean": "Moyenne : {val}"
+  "spreadsheet.stat_sum": "Somme : {val}"
+  "spreadsheet.tooltip_chart_hint": "Créer un graphique depuis la sélection actuelle"
+  "spreadsheet.tooltip_del_rows": "Supprimer les lignes sélectionnées"
+  "spreadsheet.tooltip_export_pdf": "Exporter la feuille actuelle en PDF"
   spreadsheet.tooltip_fx: 'Insert function…
 
     Shows the list of available functions'
-  spreadsheet.tooltip_save: Save sheet to disk (Ctrl+S)
-  spreadsheet.tooltip_save_as: Save the sheet to a new file choosing the format
-  spreadsheet.tooltip_to_markdown: Convert sheet to Markdown table
+  "spreadsheet.tooltip_save": "Enregistrer la feuille sur le disque (Ctrl+S)"
+  "spreadsheet.tooltip_save_as": "Enregistrer la feuille dans un nouveau fichier en choisissant le format"
+  "spreadsheet.tooltip_to_markdown": "Convertir la feuille en tableau Markdown"
   statusbar.default_cursor: Ligne 1, Col 1
-  statusbar.zoom: Zoom {level}
+  "statusbar.zoom": "Zoom {level}"
   tab_manager.save_before_close: 'Sheet ''{name}'' has unsaved changes.
 
     Save before closing?'
@@ -2453,7 +2453,7 @@ strings:
   table_grid_picker.apply_all_cols: Appliquer à toutes les colonnes
   table_grid_picker.apply_all_rows: Appliquer à toutes les lignes
   table_grid_picker.booktabs_pad: Ajouter une marge verticale par ligne
-  table_grid_picker.border_double: '||  —  double'
+  "table_grid_picker.border_double": "||  -  double"
   table_grid_picker.border_none: aucun
   table_grid_picker.border_single: '|  —  simple'
   table_grid_picker.bottom_border: Bordure inférieure (dernière ligne)
@@ -2467,8 +2467,8 @@ strings:
   table_grid_picker.env_xltabular_desc: xltabular  —  multipage + largeur fixe
   table_grid_picker.label_hint: Déplacer la souris sur la grille
   table_grid_picker.label_label: 'Label :'
-  table_grid_picker.label_latex: LaTeX tabular
-  table_grid_picker.label_markdown: Markdown table
+  "table_grid_picker.label_latex": "Tableau LaTeX"
+  "table_grid_picker.label_markdown": "Tableau Markdown"
   table_grid_picker.latex_dialog_title: Tableau rapide
   table_grid_picker.left_border: 'Bordure gauche :'
   table_grid_picker.merge_cols: 'Fusionner les colonnes :'
@@ -2486,21 +2486,21 @@ strings:
   text_converter.error_prefix: 'Erreur: {error}'
   text_converter.label_input: 'Entrée:'
   text_converter.label_output: 'Sortie:'
-  text_converter.placeholder_input: Input text…
-  text_converter.placeholder_output: Result…
+  "text_converter.placeholder_input": "Texte d'entrée…"
+  "text_converter.placeholder_output": "Résultat…"
   text_converter.title: Convertir le texte
   theme_editor.btn_apply_font: Appliquer la police
   theme_editor.btn_import: Importer les couleurs de...
   theme_editor.btn_preview: Aperçu
-  theme_editor.import_prompt: 'From which theme:'
+  "theme_editor.import_prompt": "À partir du thème :"
   theme_editor.import_title: Importer les couleurs
   theme_editor.new_theme_title: Nouveau thème
   theme_editor.pick_color_title: Choisir une couleur
-  theme_editor.token_attr_value: Attribute value
-  theme_editor.token_entity: Entity
+  "theme_editor.token_attr_value": "Valeur de l'attribut"
+  "theme_editor.token_entity": "Entité"
   theme_editor.token_error: Erreur
-  theme_editor.token_fold_fg: Folding symbols
-  theme_editor.token_type: Type
+  "theme_editor.token_fold_fg": "Symboles de repli"
+  "theme_editor.token_type": "Taper"
   tooltip.ai_add_context: 'Ajoute le texte sélectionné (ou le fichier entier si rien n''est sélectionné)
 
     directement à la position du curseur dans le champ de saisie.
@@ -2798,7 +2798,7 @@ strings:
   tooltip.preview_synctex_continuous: "SyncTeX actif (défilement continu) : cliquez sur le PDF pour aller à la ligne source"
   tooltip.preview_zoom_in: Zoom avant  [Ctrl++]
   tooltip.preview_zoom_out: Zoom arrière  [Ctrl+-]
-  tooltip.preview_zoom_reset: Zoom 100%
+  "tooltip.preview_zoom_reset": "Zoomer à 100 %"
   tooltip.replace_all: Remplacer toutes les occurrences dans le document
   tooltip.replace_edit: Texte de remplacement. Utilisez \1, \2… pour les références de groupes regex.
   tooltip.replace_one: Remplacer la prochaine occurrence trouvée
@@ -2839,10 +2839,10 @@ strings:
     Exemple: https://example.com/search?q={query}'
   websearch.del_engine: Supprimer
   websearch.engine_name: Nom
-  websearch.engine_url: URL ({query})
+  "websearch.engine_url": "URL ({query})"
   websearch.error_title: Erreur
   websearch.loading: Chargement…
-  websearch.menu_action: Web Search
+  "websearch.menu_action": "Recherche web"
   websearch.not_found: Page introuvable sur Wikipédia
   websearch.open_browser: Ouvrir dans le navigateur
   websearch.panel_title: Recherche Web
@@ -2851,213 +2851,234 @@ strings:
   websearch.settings_action: Paramètres de recherche Web…
   websearch.settings_title: Paramètres de recherche Web
   websearch.submenu_title: Recherche Web
-  oxipad.tooltip.toggle_left_panel_side: Move the side panel to the right (or left) side
-  oxipad.tooltip.set_preview_position: Choose where the preview panel appears
-  oxipad.tooltip.splitter_resize: Drag to resize the panel
-  oxipad.tooltip.preview_refresh: Refresh the preview by reloading the PDF
-  oxipad.tooltip.preview_compile: Build the current LaTeX document
-  oxipad.tooltip.latex_ref_check: List undefined references/citations, duplicate or unused labels
-  "build.draft_mode_active": "⚡ Draft mode: fast compilation with PDF output"
-  "build.draft_sty_missing": "Draft style file not found: {path}"
-  "build.draft_wrapper_failed": "Draft wrapper creation failed: {error}"
-  "build.latex_aux_retry": "Stale LaTeX auxiliary files removed ({files}); retrying compilation..."
-  "build.pipeline_complete": "Pipeline completed successfully"
-  "build.pipeline_failed": "Pipeline: stopped due to error"
-  "build.pipeline_started": "Pipeline: [{step}/{total}] {name} started"
+  "oxipad.tooltip.toggle_left_panel_side": "Déplacer le panneau latéral à droite (ou à gauche)"
+  "oxipad.tooltip.set_preview_position": "Choisir où apparaît le panneau d'aperçu"
+  "oxipad.tooltip.splitter_resize": "Faites glisser pour redimensionner le panneau"
+  "oxipad.tooltip.preview_refresh": "Actualiser l'aperçu en rechargeant le PDF"
+  "oxipad.tooltip.preview_compile": "Compiler le document LaTeX actuel"
+  "oxipad.tooltip.latex_ref_check": "Lister les références/citations non définies et les étiquettes en double ou inutilisées"
+  "build.draft_mode_active": "⚡ Mode brouillon : compilation rapide avec sortie PDF"
+  "build.draft_sty_missing": "Fichier de style Draft introuvable : {path}"
+  "build.draft_wrapper_failed": "Échec de la création du wrapper Draft : {error}"
+  "build.latex_aux_retry": "Fichiers auxiliaires LaTeX obsolètes supprimés ({files}) ; nouvelle compilation..."
+  "build.pipeline_complete": "Pipeline terminée avec succès"
+  "build.pipeline_failed": "Pipeline : arrêtée sur erreur"
+  "build.pipeline_started": "Pipeline : [{step}/{total}] {name} démarré"
   "build.pipeline_step": "[{num}/{name}]"
-  "build.pipeline_step_failed": "Pipeline step failed: {name}"
-  "build.pipeline_success": "Pipeline: all steps passed"
-  "build.post_hook": "Post-hook: {cmd}"
-  "build.pre_hook": "Pre-hook: {cmd}"
-  "build.pre_hook_failed": "Pre-hook failed"
-  "build_panel.draft_mode": "⚡ Draft"
-  "build_panel.env_group": "Environment Variables"
-  "build_panel.env_hint": "Format: KEY=value, one per line. Empty line = ignore."
-  "build_panel.hooks_group": "Pre/Post Build Hooks"
-  "build_panel.pipeline_group": "Pipeline (multi-step)"
-  "build_panel.pipeline_hint": "If configured, pipeline replaces compile/run/build.\nOne step per line: name | command | stop_on_error (true/false)"
-  "build_panel.post_hook": "Post-hook:"
+  "build.pipeline_step_failed": "Échec de l'étape de pipeline : {name}"
+  "build.pipeline_success": "Pipeline : toutes les étapes réussies"
+  "build.post_hook": "Post-hook : {cmd}"
+  "build.pre_hook": "Pré-hook : {cmd}"
+  "build.pre_hook_failed": "Échec du pré-hook"
+  "build_panel.draft_mode": "⚡ Brouillon"
+  "build_panel.env_group": "Variables d'environnement"
+  "build_panel.env_hint": "Format : CLÉ=valeur, une par ligne. Ligne vide = ignorer."
+  "build_panel.hooks_group": "Hooks pré/post compilation"
+  "build_panel.pipeline_group": "Pipeline (plusieurs étapes)"
+  "build_panel.pipeline_hint": "Si elle est configurée, la pipeline remplace compile/run/build.\nUne étape par ligne : nom | commande | stop_on_error (true/false)"
+  "build_panel.post_hook": "Post-hook :"
   "build_panel.post_hook_placeholder": "./cleanup.sh"
-  "build_panel.pre_hook": "Pre-hook:"
-  "build_panel.pre_hook_placeholder": "source venv/bin/activate"
-  "build_panel.quick_fix": "Apply fix"
-  "build_panel.regex_capture_note": "Capture groups must match file path and line number."
-  "build_panel.regex_file_group": "File group:"
-  "build_panel.regex_group": "Error Regex Groups"
-  "build_panel.regex_line_group": "Line group:"
-  "build_panel.task_input_placeholder": "Write input for the process..."
-  "button.send": "Send"
-  "compare.btn_compare": "Compare"
-  "compare.btn_next": "Next"
-  "compare.btn_prev": "Prev"
-  "compare.file_a_label": "File A (Left / Original)"
-  "compare.select_file_dialog": "Select file"
-  "compare.title": "Compare"
-  "file_browser.choose_folder": "Choose folder"
-  "file_browser.delete_error": "Delete error"
-  "file_browser.rename_error": "Rename error"
-  "file_browser.reveal_in_fm": "Show in file manager"
-  "git.branch_creating": "Creating branch {branch}…"
-  "git.checkout": "Checkout"
-  "git.checkout_confirm": "Switch to branch “{branch}”?"
-  "git.checkout_started": "Checking out {branch}…"
-  "git.choose_repo_title": "Choose a Git folder"
-  "git.commit_dialog_info": "Branch: <b>{branch}</b> — {count} changed files"
-  "git.commit_files": "Files to include:"
-  "git.commit_message": "Commit message:"
-  "git.commit_message_placeholder": "Describe the change (required)…"
-  "git.commit_started": "Committing {count} files…"
-  "git.discard_confirm": "Discard changes to “{file}”?\nThis cannot be undone."
-  "git.discard_file": "Discard changes…"
-  "git.discarded": "Changes discarded: {file}"
-  "git.file": "File"
-  "git.init_question": "This folder is not a Git repository.\nInitialize one here?\n\n{folder}"
-  "git.new_branch": "New branch"
-  "git.new_branch_prompt": "Branch name:"
-  "git.no_changes": "No changes"
-  "git.no_diff": "(no differences)"
-  "git.no_files_selected": "Select at least one file to include in the commit."
-  "git.no_repo": "No repository"
-  "git.no_repo_hint": "Open a file inside a Git repository or choose a folder."
-  "git.nothing_to_commit": "There are no changes to commit."
-  "git.open_editor": "Open in editor"
-  "git.open_remote": "Open on GitHub/GitLab"
-  "git.open_repo_folder": "📂  Open repository folder"
-  "git.open_repo_hint": "No repository open. Use 📂 to choose one."
-  "git.refresh_diff": "Refresh diff"
-  "git.repo_opened": "Repository: {folder}"
-  "git.select_branch": "Select a branch from the list."
-  "git.show_diff": "Show diff"
-  "git.stage_all": "Stage all"
-  "git.stage_all_done": "All changes staged"
-  "git.stage_all_failed": "Staging all changes failed"
-  "git.stage_column_tooltip": "Check the files to include in the next commit"
-  "git.stage_failed": "Staging failed: {file}"
-  "git.stage_file": "Stage file"
-  "git.staged": "Staged: {file}"
-  "git.state": "State"
-  "git.status_summary": "{total} changed files · {staged} staged"
-  "git.status_tooltip": "Checked = staged. Double-click = open the file."
-  "git.unstage_all": "Unstage all"
-  "git.unstage_all_done": "Stage cleared"
-  "git.unstage_all_failed": "Clearing the stage failed"
-  "git.unstage_file": "Unstage file"
-  "git.unstaged": "Unstaged: {file}"
-  "git.whole_repo": "whole repository"
-  "label.auto_refresh_results": "Auto-refresh results"
-  "label.file_label": "File"
-  "label.line_label": "Line"
+  "build_panel.pre_hook": "Pré-hook :"
+  "build_panel.pre_hook_placeholder": "source venv/bin/activer"
+  "build_panel.quick_fix": "Appliquer la correction"
+  "build_panel.regex_capture_note": "Les groupes de capture doivent correspondre au chemin du fichier et au numéro de ligne."
+  "build_panel.regex_file_group": "Groupe fichier :"
+  "build_panel.regex_group": "Groupes de la regex d'erreurs"
+  "build_panel.regex_line_group": "Groupe ligne :"
+  "build_panel.task_input_placeholder": "Saisissez l'entrée du processus..."
+  "button.send": "Envoyer"
+  "compare.btn_compare": "Comparer"
+  "compare.btn_next": "Suivant"
+  "compare.btn_prev": "Précédent"
+  "compare.file_a_label": "Fichier A (Gauche / Original)"
+  "compare.select_file_dialog": "Sélectionner un fichier"
+  "compare.title": "Comparer"
+  "file_browser.choose_folder": "Choisir un dossier"
+  "file_browser.delete_error": "Supprimer l'erreur"
+  "file_browser.rename_error": "Erreur de renommage"
+  "file_browser.reveal_in_fm": "Afficher dans le gestionnaire de fichiers"
+  "git.branch_creating": "Création de la branche {branch}…"
+  "git.checkout": "Vérifier"
+  "git.checkout_confirm": "Passer à la branche «{branch}» ?"
+  "git.checkout_started": "Passage à {branch}…"
+  "git.choose_repo_title": "Choisir un dossier Git"
+  "git.commit_dialog_info": "Branche : <b>{branch}</b> — {count} fichiers modifiés"
+  "git.commit_files": "Fichiers à inclure :"
+  "git.commit_message": "Message de commit :"
+  "git.commit_message_placeholder": "Décrivez la modification (obligatoire)…"
+  "git.commit_started": "Commit de {count} fichiers en cours…"
+  "git.discard_confirm": "Abandonner les modifications de «{file}» ?\nCette opération est irréversible."
+  "git.discard_file": "Abandonner les modifications…"
+  "git.discarded": "Modifications abandonnées : {file}"
+  "git.file": "Déposer"
+  "git.init_question": "Ce dossier n'est pas un dépôt Git.\nEn initialiser un ici ?\n\n{folder}"
+  "git.new_branch": "Nouvelle branche"
+  "git.new_branch_prompt": "Nom de la branche :"
+  "git.no_changes": "Aucune modification"
+  "git.no_diff": "(aucune différence)"
+  "git.no_files_selected": "Sélectionnez au moins un fichier à inclure dans le commit."
+  "git.no_repo": "Aucun dépôt"
+  "git.no_repo_hint": "Ouvrez un fichier d'un dépôt Git ou choisissez un dossier."
+  "git.nothing_to_commit": "Aucune modification à committer."
+  "git.open_editor": "Ouvrir dans l'éditeur"
+  "git.open_remote": "Ouvrir sur GitHub/GitLab"
+  "git.open_repo_folder": "📂  Ouvrir le dossier du dépôt"
+  "git.open_repo_hint": "Aucun dépôt ouvert. Utilisez 📂 pour en choisir un."
+  "git.refresh_diff": "Actualiser le diff"
+  "git.repo_opened": "Dépôt : {folder}"
+  "git.select_branch": "Sélectionnez une branche dans la liste."
+  "git.show_diff": "Afficher le diff"
+  "git.stage_all": "Tout ajouter au stage"
+  "git.stage_all_done": "Toutes les modifications ajoutées au stage"
+  "git.stage_all_failed": "Échec de l'ajout de toutes les modifications au stage"
+  "git.stage_column_tooltip": "Cochez les fichiers à inclure dans le prochain commit"
+  "git.stage_failed": "Échec du stage : {file}"
+  "git.stage_file": "Ajouter au stage"
+  "git.staged": "Ajouté au stage : {file}"
+  "git.state": "État"
+  "git.status_summary": "{total} fichiers modifiés · {staged} dans le stage"
+  "git.status_tooltip": "Coché = dans le stage. Double-clic = ouvrir le fichier."
+  "git.unstage_all": "Tout retirer du stage"
+  "git.unstage_all_done": "Stage vidé"
+  "git.unstage_all_failed": "Échec du vidage du stage"
+  "git.unstage_file": "Retirer du stage"
+  "git.unstaged": "Retiré du stage : {file}"
+  "git.whole_repo": "dépôt entier"
+  "label.auto_refresh_results": "Actualiser les résultats automatiquement"
+  "label.file_label": "Déposer"
+  "label.line_label": "Doubler"
   "label.message_label": "Message"
   "label.source": "Source"
-  "oxipad.tooltip.lsp_code_actions": "LSP quick actions (quickfix and refactor)"
-  "oxipad.tooltip.toggle_breadcrumbs": "Show or hide breadcrumbs"
-  "oxipad.tooltip.toggle_panel_zoom": "Zoom the side or bottom panel to fill the window"
-  "plugin.compare.all_files": "All (*)"
-  "plugin.compare.apply": "✅ Apply changes to editors"
+  "oxipad.tooltip.lsp_code_actions": "Actions rapides LSP (quickfix et refactorisation)"
+  "oxipad.tooltip.toggle_breadcrumbs": "Afficher ou masquer le fil d'Ariane"
+  "oxipad.tooltip.toggle_panel_zoom": "Agrandir le panneau latéral ou inférieur à toute la fenêtre"
+  "plugin.compare.all_files": "Tous (*)"
+  "plugin.compare.apply": "✅ Appliquer les modifications aux éditeurs"
   "plugin.compare.base": "Base"
-  "plugin.compare.clipboard_empty": "Clipboard contains no text."
-  "plugin.compare.clipboard_empty_title": "Empty clipboard"
-  "plugin.compare.clipboard_name": "[Clipboard]"
-  "plugin.compare.copy_left": "Copy B ➔ A"
-  "plugin.compare.copy_right": "Copy A ➔ B"
-  "plugin.compare.differences": "Differences"
-  "plugin.compare.edit_mode": "Inline edit"
-  "plugin.compare.error": "Error"
-  "plugin.compare.ignore_ws": "Ignore whitespace"
-  "plugin.compare.merge_done": "Changes applied to {count} tab(s)."
-  "plugin.compare.merge_done_title": "Merge complete"
-  "plugin.compare.next": "Next"
-  "plugin.compare.no_differences": "No differences"
-  "plugin.compare.open_file": "Open file"
-  "plugin.compare.paste_clipboard": "Paste from clipboard"
-  "plugin.compare.pick_file": "Pick file…"
-  "plugin.compare.prev": "Prev"
-  "plugin.compare.read_error": "File read error: {error}"
-  "plugin.compare.refresh": "Refresh"
-  "plugin.compare.run": "⇄ Compare"
-  "plugin.compare.save_a": "Save A to file"
-  "plugin.compare.save_b": "Save B to file"
-  "plugin.compare.save_file": "Save file"
-  "plugin.compare.swap": "Swap A/B"
-  "plugin.compare.three_way": "3-way"
-  "plugin.compare.undo": "Undo"
-  "plugin.compare.write_error": "File write error: {error}"
-  "plugin.compare.ws_all": "All whitespace"
-  "plugin.compare.ws_none": "Don't ignore"
-  "plugin.compare.ws_trailing": "Trailing spaces"
-  "plugin.search_results.auto_refresh_results": "Auto-refresh results"
-  "plugin.search_results.auto_refresh_results_tooltip": "Refresh the result list automatically when the document changes."
-  "plugin.spreadsheet.csv_open_cancel": "Cancel"
-  "plugin.spreadsheet.csv_open_plugin": "Use spreadsheet plugin"
-  "plugin.spreadsheet.csv_open_prompt": "How do you want to open «{name}»?"
-  "plugin.spreadsheet.csv_open_text": "Open as plain text"
-  "plugin.spreadsheet.csv_open_title": "Open CSV file"
-  "pref.build.output_limit": "Max output lines:"
-  "pref.build.trigger_on_save": "Auto-build on file save"
-  "preview.zoom_custom_prompt": "Zoom percentage:"
-  "preview.zoom_custom_title": "Custom Zoom"
-  "richtext.dont_show_again": "Don't show again"
-  "richtext.format_warning_text": "Opening .doc, .docx and .odt files may not preserve all original formatting.\nComplex tables, styles, images and other structures may be altered or lost.\nThe same applies to saving."
-  "richtext.format_warning_title": "Format Warning"
-  "richtext.load_progress": "Processing rich text document…"
-  "richtext.loading": "Loading document…"
-  "richtext.modified": "● Modified"
-  "richtext.save_confirm": "File {name} has been modified. Save?"
-  "richtext.saving": "Saving…"
+  "plugin.compare.clipboard_empty": "Le presse-papiers ne contient pas de texte."
+  "plugin.compare.clipboard_empty_title": "Presse-papiers vide"
+  "plugin.compare.clipboard_name": "[Presse-papiers]"
+  "plugin.compare.copy_left": "Copier B ➔ A"
+  "plugin.compare.copy_right": "Copier A ➔ B"
+  "plugin.compare.differences": "Différences"
+  "plugin.compare.edit_mode": "Modification en ligne"
+  "plugin.compare.error": "Erreur"
+  "plugin.compare.ignore_ws": "Ignorer les espaces"
+  "plugin.compare.merge_done": "Modifications appliquées à {count} onglet(s)."
+  "plugin.compare.merge_done_title": "Merge terminé"
+  "plugin.compare.next": "Suiv."
+  "plugin.compare.no_differences": "Aucune différence"
+  "plugin.compare.open_file": "Ouvrir un fichier"
+  "plugin.compare.paste_clipboard": "Coller depuis le presse-papiers"
+  "plugin.compare.pick_file": "Choisir un fichier…"
+  "plugin.compare.prev": "Préc."
+  "plugin.compare.read_error": "Erreur de lecture du fichier : {error}"
+  "plugin.compare.refresh": "Actualiser"
+  "plugin.compare.run": "⇄ Comparer"
+  "plugin.compare.save_a": "Enregistrer A dans un fichier"
+  "plugin.compare.save_b": "Enregistrer B dans un fichier"
+  "plugin.compare.save_file": "Enregistrer le fichier"
+  "plugin.compare.swap": "Échanger A/B"
+  "plugin.compare.three_way": "3 voies"
+  "plugin.compare.undo": "Défaire"
+  "plugin.compare.write_error": "Erreur d'écriture du fichier : {error}"
+  "plugin.compare.ws_all": "Tous les espaces"
+  "plugin.compare.ws_none": "Ne pas ignorer"
+  "plugin.compare.ws_trailing": "Espaces en fin de ligne"
+  "plugin.search_results.auto_refresh_results": "Actualiser les résultats automatiquement"
+  "plugin.search_results.auto_refresh_results_tooltip": "Actualiser automatiquement la liste des résultats quand le document change."
+  "plugin.spreadsheet.csv_open_cancel": "Annuler"
+  "plugin.spreadsheet.csv_open_plugin": "Utiliser le plugin tableur"
+  "plugin.spreadsheet.csv_open_prompt": "Comment voulez-vous ouvrir «{name}» ?"
+  "plugin.spreadsheet.csv_open_text": "Ouvrir en texte brut"
+  "plugin.spreadsheet.csv_open_title": "Ouvrir un fichier CSV"
+  "pref.build.output_limit": "Lignes de sortie max :"
+  "pref.build.trigger_on_save": "Compiler automatiquement à l'enregistrement"
+  "preview.zoom_custom_prompt": "Pourcentage de zoom :"
+  "preview.zoom_custom_title": "Zoom personnalisé"
+  "richtext.dont_show_again": "Ne plus afficher"
+  "richtext.format_warning_text": "L'ouverture de fichiers .doc, .docx et .odt peut ne pas conserver tout le formatage d'origine.\nLes tableaux, styles, images et autres structures complexes peuvent être modifiés ou perdus.\nIl en va de même pour l’épargne."
+  "richtext.format_warning_title": "Avertissement de format"
+  "richtext.load_progress": "Traitement du document en texte enrichi…"
+  "richtext.loading": "Chargement du document…"
+  "richtext.modified": "● Modifié"
+  "richtext.save_confirm": "Le fichier {name} a été modifié. L'enregistrer ?"
+  "richtext.saving": "Enregistrement…"
   "toolbar_quick_search.content_result": "{name}:{line} — {snippet}"
-  "toolbar_quick_search.line_result": "Go to line {line}"
-  "toolbar_quick_search.placeholder": "Search… (>commands  :line  @symbol)"
-  "toolbar_quick_search.symbol_result": "{symbol} — line {line}"
-  "toolbar_quick_search.tooltip": "Quick search: find open tabs by name or search their text, then press Enter.\nPrefixes: > commands, : line, @ symbols."
-  "toolbar_quick_search.untitled": "Untitled"
-  "tooltip.ai_copy_response": "📋 Copy"
-  "tooltip.ai_response_copied": "✓ Response copied to clipboard"
-  "tooltip.build_interactive": "Interactive mode (PTY) — enables process input"
-  "tooltip.build_regex_file_group": "Capture group number for the file path in the error regex"
-  "tooltip.build_regex_line_group": "Capture group number for the line number in the error regex"
-  "tooltip.filebrowser_follow": "Follow the active file: set the root to the document folder"
-  "tooltip.find_auto_refresh": "Refresh the result list automatically when the document changes"
-  "tooltip.git_checkout": "Switch to the selected branch"
-  "tooltip.git_choose_repo": "Open a Git folder/repository…"
-  "tooltip.git_diff_staged": "Show the difference against the staging area"
-  "tooltip.git_stage_all": "Add every change (including new files) to the staging area"
-  "tooltip.git_unstage_all": "Remove every change from the staging area"
-  "tooltip.include_list_refresh": "Refresh"
-  "tooltip.include_list_sort": "Sort A-Z / by line"
-  "tooltip.pref_ac_api_dict": "Suggests symbols from the built-in API dictionaries for the current file's language."
-  "tooltip.pref_ac_cross_tab": "Includes words found in the other open documents in completion suggestions."
-  "tooltip.pref_ac_enabled": "Enables automatic completion while typing. You can still trigger it manually with Ctrl+Space."
-  "tooltip.pref_ac_lsp": "Uses an installed Language Server for completions, diagnostics and code navigation. Requires a saved file and a compatible server in PATH."
-  "tooltip.pref_ac_snippets": "Suggests snippets defined for the current file's language."
-  "tooltip.pref_ac_threshold": "Minimum number of typed characters before suggestions are shown automatically."
-  "tooltip.pref_active_theme": "Theme applied to the interface and editors. Changes are previewed immediately."
-  "tooltip.pref_auto_indent": "Keeps the previous line's indentation automatically when you press Enter."
-  "tooltip.pref_autobackup_dir": "Folder where copies created by automatic backup are stored."
-  "tooltip.pref_browse_backup_dir": "Choose the folder in which automatic backup copies are stored."
-  "tooltip.pref_build_output_limit": "Maximum number of output lines to keep in the build log (oldest lines are removed)"
-  "tooltip.pref_build_panel_always": "Keeps the output, errors and diagnostics panel visible even when no build is running."
-  "tooltip.pref_build_save_before": "Saves modified documents before starting the build so the command uses the latest version of the file."
-  "tooltip.pref_build_trigger_on_save": "Automatically starts the build profile when the current file is saved."
-  "tooltip.pref_build_unified_errors": "Shows LSP diagnostics and build errors together in the Errors panel."
-  "tooltip.pref_cwl_browse": "Adds a directory of .cwl files for LaTeX completion."
-  "tooltip.pref_cwl_directories": "Additional directories containing .cwl files for LaTeX completion. Separate multiple paths with the system path separator."
-  "tooltip.pref_default_encoding": "Encoding used for new files and as the default when no encoding is detected."
-  "tooltip.pref_default_line_ending": "Line ending used for new files: LF for Unix, CRLF for Windows, CR for legacy systems."
-  "tooltip.pref_edge_column": "Shows a vertical guide at the selected column. Set it to 0 to disable it."
-  "tooltip.pref_edit_theme": "Opens the selected theme editor to change its colors and styles."
-  "tooltip.pref_export_theme": "Exports the selected theme to a reusable JSON file."
-  "tooltip.pref_external_pdf_viewer": "Command to open the PDF in an external viewer. Use {PDF} as the file-path placeholder; leave empty to use the system viewer."
-  "tooltip.pref_font_family": "Font family used in the editor. Choose a fixed-width font or enter the name of an installed font."
-  "tooltip.pref_font_size": "Editor font size in points."
-  "tooltip.pref_function_list_kinds": "Choose which symbol types from the selected preset are shown in the Function List."
-  "tooltip.pref_function_list_presets": "Enables or disables the presets used to extract symbols for the Function List. Select a preset to configure its visible symbol types."
-  "tooltip.pref_import_theme": "Imports a theme from a JSON file and adds it to the available themes."
-  "tooltip.pref_language": "Interface language. The change is applied immediately."
-  "tooltip.pref_preview_delay": "Wait time after the last edit before updating the preview. A larger value reduces load while typing."
-  "tooltip.pref_preview_sync": "Keeps the cursor location in the editor and the location shown in the preview aligned when supported."
-  "tooltip.pref_recent_max": "Maximum number of files kept in the recent-files list."
-  "tooltip.pref_tab_width": "Number of columns occupied by a tab. It also affects automatically created indentation."
-  "tooltip.pref_terminal_combo": "System terminal to open in the current file's folder. Choose Custom to specify a command manually."
-  "tooltip.pref_use_tabs": "Uses tab characters for indentation instead of spaces. Disable it to use spaces according to the project conventions."
-  "tooltip.preview_zoom_custom": "Custom zoom (percentage)"
-  "tooltip.unpin_recent_file": "Unpin this file"
+  "toolbar_quick_search.line_result": "Aller à la ligne {line}"
+  "toolbar_quick_search.placeholder": "Rechercher… (>commandes  :ligne  @symbole)"
+  "toolbar_quick_search.symbol_result": "{symbol} — ligne {line}"
+  "toolbar_quick_search.tooltip": "Recherche rapide : trouvez les onglets ouverts par nom ou cherchez dans leur texte, puis appuyez sur Entrée.\nPréfixes : > commandes, : ligne, @ symboles."
+  "toolbar_quick_search.untitled": "Sans titre"
+  "tooltip.ai_copy_response": "📋 Copier"
+  "tooltip.ai_response_copied": "✓ Réponse copiée dans le presse-papiers"
+  "tooltip.build_interactive": "Mode interactif (PTY) — permet d'envoyer une entrée au processus"
+  "tooltip.build_regex_file_group": "Numéro du groupe de capture pour le chemin du fichier dans la regex d'erreurs"
+  "tooltip.build_regex_line_group": "Numéro du groupe de capture pour le numéro de ligne dans la regex d'erreurs"
+  "tooltip.filebrowser_follow": "Suivre le fichier actif : placer la racine sur le dossier du document"
+  "tooltip.find_auto_refresh": "Actualiser automatiquement la liste des résultats quand le document change"
+  "tooltip.git_checkout": "Passer à la branche sélectionnée"
+  "tooltip.git_choose_repo": "Ouvrir un dossier/dépôt Git…"
+  "tooltip.git_diff_staged": "Afficher la différence avec la zone de stage"
+  "tooltip.git_stage_all": "Ajouter toutes les modifications (y compris les nouveaux fichiers) à la zone de stage"
+  "tooltip.git_unstage_all": "Retirer toutes les modifications de la zone de stage"
+  "tooltip.include_list_refresh": "Actualiser"
+  "tooltip.include_list_sort": "Trier A-Z / par ligne"
+  "tooltip.pref_ac_api_dict": "Propose des symboles des dictionnaires d'API intégrés pour le langage du fichier actuel."
+  "tooltip.pref_ac_cross_tab": "Inclut dans les suggestions les mots présents dans les autres documents ouverts."
+  "tooltip.pref_ac_enabled": "Active la complétion automatique pendant la saisie. Vous pouvez toujours l'appeler manuellement avec Ctrl+Espace."
+  "tooltip.pref_ac_lsp": "Utilise un Language Server installé pour la complétion, les diagnostics et la navigation dans le code. Nécessite un fichier enregistré et un serveur compatible dans le PATH."
+  "tooltip.pref_ac_snippets": "Propose les snippets définis pour le langage du fichier actuel."
+  "tooltip.pref_ac_threshold": "Nombre minimal de caractères saisis avant d'afficher automatiquement les suggestions."
+  "tooltip.pref_active_theme": "Thème appliqué à l'interface et aux éditeurs. Les changements sont prévisualisés immédiatement."
+  "tooltip.pref_auto_indent": "Conserve automatiquement l'indentation de la ligne précédente quand vous appuyez sur Entrée."
+  "tooltip.pref_autobackup_dir": "Dossier où sont enregistrées les copies créées par la sauvegarde automatique."
+  "tooltip.pref_browse_backup_dir": "Choisissez le dossier où enregistrer les copies de sauvegarde automatiques."
+  "tooltip.pref_build_output_limit": "Nombre maximal de lignes de sortie dans le journal de compilation (les plus anciennes sont supprimées)"
+  "tooltip.pref_build_panel_always": "Garde visible le panneau de sortie, d'erreurs et de diagnostics même sans compilation en cours."
+  "tooltip.pref_build_save_before": "Enregistre les documents modifiés avant la compilation pour que la commande utilise la dernière version du fichier."
+  "tooltip.pref_build_trigger_on_save": "Lance automatiquement le profil de compilation à l'enregistrement du fichier actuel."
+  "tooltip.pref_build_unified_errors": "Affiche ensemble dans le panneau Erreurs les diagnostics LSP et les erreurs de compilation."
+  "tooltip.pref_cwl_browse": "Ajoute un répertoire de fichiers .cwl pour la complétion LaTeX."
+  "tooltip.pref_cwl_directories": "Répertoires supplémentaires contenant des fichiers .cwl pour la complétion LaTeX. Séparez plusieurs chemins par le séparateur du système."
+  "tooltip.pref_default_encoding": "Encodage utilisé pour les nouveaux fichiers et par défaut quand aucun n'est détecté."
+  "tooltip.pref_default_line_ending": "Fin de ligne des nouveaux fichiers : LF pour Unix, CRLF pour Windows, CR pour les anciens systèmes."
+  "tooltip.pref_edge_column": "Affiche un guide vertical à la colonne indiquée. Mettez 0 pour le désactiver."
+  "tooltip.pref_edit_theme": "Ouvre l'éditeur du thème sélectionné pour modifier ses couleurs et styles."
+  "tooltip.pref_export_theme": "Exporte le thème sélectionné dans un fichier JSON réutilisable."
+  "tooltip.pref_external_pdf_viewer": "Commande pour ouvrir le PDF dans un visualiseur externe. Utilisez {PDF} pour le chemin du fichier ; laissez vide pour le visualiseur du système."
+  "tooltip.pref_font_family": "Famille de police de l'éditeur. Choisissez une police à chasse fixe ou saisissez le nom d'une police installée."
+  "tooltip.pref_font_size": "Taille de police de l'éditeur en points."
+  "tooltip.pref_function_list_kinds": "Choisissez quels types de symboles du préréglage sélectionné apparaissent dans la Liste des fonctions."
+  "tooltip.pref_function_list_presets": "Active ou désactive les préréglages utilisés pour extraire les symboles de la Liste des fonctions. Sélectionnez un préréglage pour configurer ses types de symboles visibles."
+  "tooltip.pref_import_theme": "Importe un thème depuis un fichier JSON et l'ajoute aux thèmes disponibles."
+  "tooltip.pref_language": "Langue de l'interface. Le changement est appliqué immédiatement."
+  "tooltip.pref_preview_delay": "Délai après la dernière modification avant de mettre à jour l'aperçu. Une valeur plus grande réduit la charge pendant la saisie."
+  "tooltip.pref_preview_sync": "Garde alignées la position du curseur dans l'éditeur et celle affichée dans l'aperçu, si possible."
+  "tooltip.pref_recent_max": "Nombre maximal de fichiers gardés dans la liste des fichiers récents."
+  "tooltip.pref_tab_width": "Nombre de colonnes occupées par une tabulation. Influe aussi sur l'indentation créée automatiquement."
+  "tooltip.pref_terminal_combo": "Terminal du système à ouvrir dans le dossier du fichier actuel. Choisissez Personnalisé pour indiquer une commande manuellement."
+  "tooltip.pref_use_tabs": "Utilise des tabulations pour l'indentation au lieu d'espaces. Désactivez-le pour utiliser des espaces selon les conventions du projet."
+  "tooltip.preview_zoom_custom": "Zoom personnalisé (pourcentage)"
+  "tooltip.unpin_recent_file": "Désépingler ce fichier"
+  "build_panel.builtin_delete_error": "Le profil «{name}» est intégré et ne peut pas être supprimé."
+  "project_manager.open_error": "Impossible d'ouvrir le projet :\n{error}"
+  "project_manager.save_error": "Impossible d'enregistrer :\n{error}"
+  "regex_tester.syntax_reference": "PERSONNAGES DE BASE\n.       N'importe quel caractère (sauf \\n)\n\\d Chiffre [0-9]\n\\D Sans chiffre\n\\w Caractère de mot [a-zA-Z0-9_]\n\\W Caractère autre qu'un mot\n\\s Espaces\n\\S Non-espaces\n\\b Limite de mot\n\\B Non-frontière\n\nQUANTIFICATEURS\n* 0 ou plus (gourmand)\n+ 1 ou plus (gourmand)\n?       0 ou 1 (gourmand)\n*?      0 ou plus (paresseux)\n+?      1 ou plus (paresseux)\n{n} Exactement n fois\n{n,m} Entre n et m fois\n\nANCRAGES\n^ Début de ligne/chaîne\n$ Fin de ligne/chaîne\n\\A Début de chaîne\n\\Z Fin de chaîne\n\nGROUPES\n(...) Groupe de capture\n(?:...) Groupe non capturant\n(?P<n>...) Groupe nommé n\n(?=...) Anticipation positive\n(?!...) Anticipation négative\n(?<=...) Regard positif derrière\n(?<!...) Lookbehind négatif\n\nCOURS DE PERSONNAGE\n[abc] a, b ou c\n[^abc] Pas a, b ou c\n[a-z] De a à z\n[\\d\\w] Chiffres et caractères de mots\n\nREMPLACEMENT\n\\1, \\2 Groupe capturé par numéro\n\\g<n> Groupe capturé par nom n"
+  "spreadsheet.export_pdf_empty": "Le PDF semble vide ou non créé :\n{path}"
+  "spreadsheet.export_pdf_ok": "PDF exporté :\n{path}"
+  "spreadsheet.func_abs_desc": "Valeur absolue\nEx : =ABS(A1)"
+  "spreadsheet.func_avg_desc": "Moyenne arithmétique des valeurs\nEx : = MOYENNE (B1:B5)"
+  "spreadsheet.func_concat_desc": "Joignez deux ou plusieurs chaînes\nEx : =CONCAT(A1,\" \",B1)"
+  "spreadsheet.func_count_desc": "Compter les cellules avec une valeur numérique\nEx : =COMPTE(A1:A50)"
+  "spreadsheet.func_left_desc": "N premiers caractères en partant de la gauche\nEx : =GAUCHE(A1,3)"
+  "spreadsheet.func_len_desc": "Nombre de caractères dans la chaîne\nEx : =LEN(A1)"
+  "spreadsheet.func_max_desc": "Valeur maximale dans la plage\nEx : =MAX(C1:C100)"
+  "spreadsheet.func_mid_desc": "Sous-chaîne : n caractères à partir de la position de début\nEx : =MID(A1,2,5)"
+  "spreadsheet.func_min_desc": "Valeur minimale dans la plage\nEx : =MIN(C1:C100)"
+  "spreadsheet.func_right_desc": "N derniers caractères à partir de la droite\nEx : =DROITE(A1,4)"
+  "spreadsheet.func_sum_desc": "Somme de toutes les valeurs dans la plage\nEx : =SOMME(A1:A10)"
+  "spreadsheet.multisheets_warning_xls": "Seule la première feuille a été chargée : «{sheet}».\nLa prise en charge de plusieurs feuilles n'est pas encore disponible."
+  "spreadsheet.multisheets_warning_xlsx": "Seule la feuille active a été chargée : «{sheet}».\nLa prise en charge de plusieurs feuilles n'est pas encore disponible."
+  "spreadsheet.tooltip_fx": "Insérer une fonction…\nAffiche la liste des fonctions disponibles"
+  "tab_manager.save_before_close": "La feuille « {name} » comporte des modifications non enregistrées.\nEnregistrer avant de fermer ?"

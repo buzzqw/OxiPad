@@ -48,7 +48,7 @@ source = ["crates/oxi-editor/src/highlight.rs"]
 crate = "oxi-editor"
 state = "done"
 tests = ["crates/oxi-editor/src/highlight.rs", "crates/oxi-editor/examples/highlight_bench.rs", "crates/oxi-desktop/src/main.rs"]
-notes = "Finestra visibile soltanto: LaTeX riusa oxi-latex-lexer con checkpoint di stato (math/ambienti mantenuti anche dopo un salto); il codice riusa oxi-syntax partendo dall'ultima riga vuota entro 400 righe/64 KiB. Colori dai temi Dark/Light. OBSSv2 45.177 righe: p99 0,15 ms/frame, cold 6 ms al salto di posizione. Selettore/override lingua per file senza estensione: statusbar cliccabile e Ctrl+Alt+L."
+notes = "Finestra visibile soltanto: LaTeX riusa oxi-latex-lexer con checkpoint di stato (math/ambienti mantenuti anche dopo un salto); il codice riusa oxi-syntax partendo dall'ultima riga vuota entro 400 righe/64 KiB. Colori dai temi Dark/Light. OBSSv2 45.177 righe: p99 0,15 ms/frame, cold 6 ms al salto di posizione. Selettore/override lingua per file senza estensione tramite il menu Documento › Imposta tipo di file (la statusbar non è cliccabile; Ctrl+Alt+L è ToggleTask)."
 
 [[feature]]
 id = "ui.editor-view"

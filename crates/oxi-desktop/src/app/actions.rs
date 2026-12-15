@@ -98,7 +98,11 @@ pub(crate) fn refresh_character_panel(state: &mut State) {
 }
 
 fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
-    state.close_menus();
+    // `Cmd::Popup` legge `popup_menu` (che `close_menus` azzera come
+    // igiene): chiuderlo prima perderebbe la voce scelta.
+    if !matches!(action, Action::Context(context_menu::Cmd::Popup(_))) {
+        state.close_menus();
+    }
     if matches!(
         action,
         Action::New
@@ -197,8 +201,23 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 .filter(|tab| tab.modified && tab.path.is_some())
                 .map(|tab| tab.id)
                 .collect();
+            let mut saved = 0usize;
+            let mut failed = 0usize;
+            let mut first_error = None;
+            let mut uploads = Vec::new();
             for tab in &tabs {
-                state.save_tab(*tab);
+                if state.remote_tabs.contains_key(tab) {
+                    uploads.push(*tab);
+                    continue;
+                }
+                if state.save_tab(*tab) {
+                    saved += 1;
+                } else {
+                    failed += 1;
+                    if first_error.is_none() && !state.status.is_empty() {
+                        first_error = Some(state.status.clone());
+                    }
+                }
             }
             let untitled: Vec<TabId> = state
                 .model
@@ -213,15 +232,31 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 // nome (le altre seguono a un successivo Salva tutto).
                 state.status = format!(
                     "Salvati {} documenti; {} senza nome: salvo il primo con nome",
-                    tabs.len(),
+                    saved,
                     untitled.len()
                 );
                 let _ = update(state, Msg::Tab(first));
                 return save_as_task(state);
             }
-            state.status = format!("Salvati {} documenti", tabs.len());
+            let mut tasks: Vec<Task<Msg>> = Vec::new();
+            for tab in uploads {
+                tasks.push(ftp_panel::upload(state, tab));
+            }
+            if failed > 0 {
+                state.status = format!(
+                    "Salvati {saved} documenti; {failed} non salvati{}",
+                    first_error
+                        .map(|error| format!(": {error}"))
+                        .unwrap_or_default()
+                );
+            } else {
+                state.status = format!("Salvati {saved} documenti");
+            }
             if state.settings.trigger_on_save() {
-                return start_build(state);
+                tasks.push(start_build(state));
+            }
+            if !tasks.is_empty() {
+                return Task::batch(tasks);
             }
         }
         Action::Reload => {
@@ -567,27 +602,9 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                     };
                 }
                 Some(None) => {
-                    // Altri linguaggi: formatter esterno omonimo dal plugin
-                    // (rustfmt, black, gofmt, prettier, latexindent, …).
-                    let mode = state
-                        .active_editor()
-                        .map_or(HighlightMode::Plain, Editor::highlight_mode);
-                    let path = active_path(state).unwrap_or_default();
-                    match formatter_command_for(&mode, &path) {
-                        Some(command) => {
-                            return run_plugin_message(
-                                state,
-                                "oxipad.formatter".to_string(),
-                                command.to_string(),
-                                None,
-                            );
-                        }
-                        None => {
-                            state.status = "Formatta documento: supporta JSON e XML; per \
-                                             gli altri linguaggi usa il plugin di formattazione"
-                                .to_string();
-                        }
-                    }
+                    // Altri linguaggi: formatter configurato dal plugin,
+                    // sempre sull'intero documento (non solo la selezione).
+                    return run_formatter(state, true);
                 }
                 None => state.status = "Nessun documento attivo".to_string(),
             }
@@ -603,12 +620,17 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             return operation::focus(PROMPT_INPUT);
         }
         Action::InsertLineBreak => {
-            // Rispetta il fine riga del documento, come Invio nell'editor:
-            // su un file CRLF non deve nascere una riga LF mista.
-            state.edit_with(|text, sel| {
-                let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
-                Some(textops::insert(text, sel, eol, None))
-            });
+            // Rispetta il fine riga del documento (anche CR o default
+            // CRLF dei file nuovi), come Invio nell'editor.
+            let eol =
+                state
+                    .active_editor()
+                    .map_or("\n", |editor| match editor.line_ending_label() {
+                        "CRLF" => "\r\n",
+                        "CR" => "\r",
+                        _ => "\n",
+                    });
+            state.edit_with(|text, sel| Some(textops::insert(text, sel, eol, None)));
         }
         Action::CommentLines | Action::UncommentLines => {
             let prefix = state
@@ -655,7 +677,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             state.edit_with(|text, sel| Some(textops::insert_env(text, sel, name, options)));
         }
         Action::MagicComment(line) => {
-            state.edit_with(|_, sel| Some(textops::insert_at_top(sel, line)));
+            state.edit_with(|text, sel| textops::insert_magic_comment(text, sel, line));
         }
         Action::SurroundEnv(name) => {
             // upstream `surround_selection`: senza selezione, la riga corrente.
@@ -773,6 +795,16 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             return bar_dialogs::run(state, langbar::BarCmd::AskLatexImage);
         }
         Action::BibFormat | Action::BibSort(_) => {
+            let is_bib = state
+                .active()
+                .and_then(|tab| active_tab_path(state, tab))
+                .and_then(|path| path.extension().map(|ext| ext.to_ascii_lowercase()))
+                .is_some_and(|ext| ext == "bib");
+            if !is_bib {
+                state.status =
+                    crate::i18n::tr("Apri un file .bib per usare questo comando.").into_owned();
+                return Task::none();
+            }
             let mut changed = true;
             state.edit_with(|text, _| {
                 let result = match action {
@@ -794,6 +826,16 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             };
         }
         Action::BibDuplicates => {
+            let is_bib = state
+                .active()
+                .and_then(|tab| active_tab_path(state, tab))
+                .and_then(|path| path.extension().map(|ext| ext.to_ascii_lowercase()))
+                .is_some_and(|ext| ext == "bib");
+            if !is_bib {
+                state.status =
+                    crate::i18n::tr("Apri un file .bib per usare questo comando.").into_owned();
+                return Task::none();
+            }
             if let Some(editor) = state.active_editor() {
                 let duplicates = oxi_bibtex::format::find_duplicate_keys(editor.text());
                 state.info = Some((
@@ -1056,9 +1098,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::ToolsCompareFiles => {
             state.status = "Scegli il file da confrontare...".to_string();
-            return Task::perform(open_dialog(), |paths| {
-                Msg::ComparePicked(paths.into_iter().next())
-            });
+            return Task::perform(open_dialog(), Msg::ComparePicked);
         }
         Action::ToolsColorPicker => {
             state.color_picker = Some(ColorPickerState {
@@ -1110,15 +1150,20 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             state.set_editor_keyboard(false);
         }
         Action::ToolsReloadConfig => {
-            state.settings = AppSettings::load_from(
-                state.settings.path().to_path_buf(),
-                paths::legacy_settings_path(),
-            );
+            let path = state.settings.path().to_path_buf();
+            let existed = path.exists();
+            state.settings = AppSettings::load_from(path.clone(), paths::legacy_settings_path());
             state.apply_settings();
-            state.status = format!(
-                "Configurazione ricaricata da {}",
-                state.settings.path().display()
-            );
+            state.status = if let Some(note) = state.settings.note.clone() {
+                format!("Configurazione ricaricata da {}: {note}", path.display())
+            } else if !existed {
+                format!(
+                    "Configurazione non trovata in {}: usati i valori predefiniti",
+                    path.display()
+                )
+            } else {
+                format!("Configurazione ricaricata da {}", path.display())
+            };
         }
         Action::ToolsOpenTerminal => {
             let external = state.settings.terminal_cmd();
@@ -1189,7 +1234,9 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             if state.find_matches.is_empty() || !find_matches_are_current(state) {
                 refresh_find_from_cursor(state, action == Action::FindNext);
             }
-            if state.find_matches.is_empty() {
+            if let Some(error) = state.find_error.clone() {
+                state.status = error;
+            } else if state.find_matches.is_empty() {
                 state.status = format!("«{}» non trovato", state.find_query);
             } else {
                 find_step(state, action == Action::FindNext);
@@ -1345,6 +1392,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::TogglePanelZoom => {
             state.panel_zoom = !state.panel_zoom;
+            state.settings.set_panel_zoom(state.panel_zoom);
             state.status = on_off("Pannello ingrandito", state.panel_zoom);
         }
         Action::ToggleFoldMargin => {
@@ -1586,9 +1634,16 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::NextLanguage => cycle_highlight(state),
         Action::ToggleReadOnly => {
-            if let Some(editor) = state.active_editor_mut() {
+            if let Some(tab) = state.active()
+                && let Some(editor) = state.documents.get_mut(&tab)
+            {
                 let value = !editor.is_read_only();
                 editor.set_read_only(value);
+                if value {
+                    state.readonly.insert(tab);
+                } else {
+                    state.readonly.remove(&tab);
+                }
                 state.status = if value {
                     "Documento in sola lettura".to_string()
                 } else {
@@ -1691,9 +1746,14 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 _ => None,
             };
             let label = choice.detection_label();
+            let line_ending = state.active_editor().map_or_else(
+                || oxi_encoding::LineEnding::Lf,
+                |editor| oxi_encoding::detect_line_ending(editor.text()),
+            );
             if let Some(detection) = state.detections.get_mut(&tab) {
                 detection.label = label;
                 detection.bom = bom;
+                detection.line_ending = line_ending;
             } else {
                 state.detections.insert(
                     tab,
@@ -1703,7 +1763,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                         confidence: Some(1.0),
                         method: oxi_encoding::Method::Guess,
                         needs_review: false,
-                        line_ending: oxi_encoding::LineEnding::Lf,
+                        line_ending,
                     },
                 );
             }
@@ -1733,6 +1793,8 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             state.status = if enabled {
                 "Controllo ortografico attivo".to_string()
             } else {
+                state.spell_words.clear();
+                state.update_editor_diagnostics();
                 "Controllo ortografico disattivo".to_string()
             };
             if enabled {
@@ -1749,7 +1811,12 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::SetLineEnding(choice) => {
             let sequence = choice.sequence();
-            state.edit_with(|text, _| {
+            let position = state
+                .active()
+                .and_then(|tab| state.documents.get(&tab))
+                .map(Editor::cursor_position);
+            let tab = state.active();
+            let applied = state.edit_with(|text, _| {
                 let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
                 let converted = if sequence == "\n" {
                     normalized
@@ -1763,7 +1830,25 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                     selection: (0, 0),
                 })
             });
-            state.status = format!("Fine riga: {}", choice.label());
+            if applied {
+                if let Some(tab) = tab {
+                    if let Some((line, column)) = position
+                        && let Some(editor) = state.documents.get_mut(&tab)
+                    {
+                        let at = editor.offset_for(line, column);
+                        editor.set_selection(Selection::caret(at));
+                    }
+                    let line_ending = match choice {
+                        menu::LineEndingChoice::Lf => oxi_encoding::LineEnding::Lf,
+                        menu::LineEndingChoice::Crlf => oxi_encoding::LineEnding::CrLf,
+                        menu::LineEndingChoice::Cr => oxi_encoding::LineEnding::Cr,
+                    };
+                    if let Some(detection) = state.detections.get_mut(&tab) {
+                        detection.line_ending = line_ending;
+                    }
+                }
+                state.status = format!("Fine riga: {}", choice.label());
+            }
         }
         Action::ToggleBom => {
             let Some(tab) = state.active() else {
@@ -1780,23 +1865,45 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                         confidence: Some(1.0),
                         method: oxi_encoding::Method::Utf8Strict,
                         needs_review: false,
-                        line_ending: oxi_encoding::LineEnding::Lf,
+                        line_ending: state
+                            .active_editor()
+                            .map_or(oxi_encoding::LineEnding::Lf, |editor| {
+                                oxi_encoding::detect_line_ending(editor.text())
+                            }),
                     });
-            detection.bom = if detection.bom.is_some() {
-                None
-            } else {
-                Some(oxi_encoding::Bom::Utf8)
-            };
-            let enabled = detection.bom.is_some();
+            let enabled = detection.bom.is_none();
             if enabled {
-                // La BOM è solo UTF-8: attivarla commuta la codifica di
-                // salvataggio a UTF-8 BOM anche da un'altra codifica
-                // (prima il flag girava a vuoto e il salvataggio, che
-                // usa la scelta in `encodings`, non scriveva nulla).
-                state.encodings.insert(tab, menu::EncodingChoice::Utf8Bom);
-                detection.label = "UTF-8";
-            } else if state.encodings.get(&tab) == Some(&menu::EncodingChoice::Utf8Bom) {
-                state.encodings.insert(tab, menu::EncodingChoice::Utf8);
+                // La BOM segue la codifica corrente: UTF-16/32 conservano
+                // il loro byte order, le altre commutano a UTF-8 BOM.
+                let choice = state.encodings.get(&tab).copied();
+                match choice {
+                    Some(menu::EncodingChoice::Utf16Le | menu::EncodingChoice::Utf16LeNoBom) => {
+                        detection.bom = Some(oxi_encoding::Bom::Utf16Le);
+                        detection.label = "UTF-16LE";
+                        state.encodings.insert(tab, menu::EncodingChoice::Utf16Le);
+                    }
+                    Some(menu::EncodingChoice::Utf16Be | menu::EncodingChoice::Utf16BeNoBom) => {
+                        detection.bom = Some(oxi_encoding::Bom::Utf16Be);
+                        detection.label = "UTF-16BE";
+                        state.encodings.insert(tab, menu::EncodingChoice::Utf16Be);
+                    }
+                    _ => {
+                        detection.bom = Some(oxi_encoding::Bom::Utf8);
+                        detection.label = "UTF-8";
+                        state.encodings.insert(tab, menu::EncodingChoice::Utf8Bom);
+                    }
+                }
+            } else {
+                detection.bom = None;
+                let next = match state.encodings.get(&tab).copied() {
+                    Some(menu::EncodingChoice::Utf8Bom) => Some(menu::EncodingChoice::Utf8),
+                    Some(menu::EncodingChoice::Utf16Le) => Some(menu::EncodingChoice::Utf16LeNoBom),
+                    Some(menu::EncodingChoice::Utf16Be) => Some(menu::EncodingChoice::Utf16BeNoBom),
+                    _ => None,
+                };
+                if let Some(next) = next {
+                    state.encodings.insert(tab, next);
+                }
             }
             state.detections.insert(tab, detection);
             state.status = format!(
@@ -1872,20 +1979,28 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         Action::RemoveMarkers => {
             state.find_matches.clear();
             state.find_index = 0;
+            if let Some(editor) = state.active_editor_mut() {
+                editor.set_find_highlights(Vec::new());
+            }
             state.status = "Marcatori rimossi".to_string();
         }
         Action::RemoveErrors => {
             state.build_diagnostics.clear();
             state.build_output.clear();
             state.build_output_lines = 0;
+            state.update_editor_diagnostics();
             state.status = "Indicatori di errore rimossi".to_string();
         }
         Action::PageSetup => print::open_setup(state),
         Action::Print => print::open(state, print::Goal::Print),
         Action::RestoreRecentPick => {
-            let items: Vec<String> = state
-                .settings
-                .recent_files()
+            let mut paths = state.settings.pinned_paths();
+            for path in state.settings.recent_files() {
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
+            }
+            let items: Vec<String> = paths
                 .iter()
                 .map(|path| path.display().to_string())
                 .collect();
@@ -2277,4 +2392,15 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         }
     }
     Task::none()
+}
+
+/// Percorso della scheda indicata, se presente.
+fn active_tab_path(state: &State, tab: TabId) -> Option<PathBuf> {
+    state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .find(|entry| entry.id == tab)
+        .and_then(|entry| entry.path.clone())
 }

@@ -162,6 +162,14 @@ pub fn remember(state: &mut State, msg: &Msg) {
     if let Some(replace) = replace {
         push_history(&mut state.find.replace_history, &replace);
     }
+    let find_history = state.find.find_history.clone();
+    let replace_history = state.find.replace_history.clone();
+    state
+        .settings
+        .set_string_list("find/find_history", &find_history);
+    state
+        .settings
+        .set_string_list("find/replace_history", &replace_history);
 }
 
 /// Tooltip sopra l'elemento: il pannello sta in basso e i menu a
@@ -332,6 +340,11 @@ pub fn rows(text: &str, matches: &[(u64, u64)]) -> Vec<(u64, String)> {
 }
 
 pub fn open(state: &mut State, tab: usize) {
+    if tab != 0 {
+        // «Nella selezione» non ha un controllo nelle altre schede:
+        // non deve restare attivo di nascosto.
+        state.find_in_selection = false;
+    }
     state.find.loaded = true;
     state.find_open = true;
     // Pannello dockabile come gli altri (id 21): bit nel layout,
@@ -427,6 +440,8 @@ fn find_all_documents(state: &mut State) {
 
 fn replace_all_documents(state: &mut State) {
     if state.find.all_query.is_empty() {
+        state.find.all_status = "Pattern vuoto".to_string();
+        state.status = state.find.all_status.clone();
         return;
     }
     let pattern = build_search_pattern(&state.find.all_query, state.find.all_regex, false);
@@ -437,37 +452,59 @@ fn replace_all_documents(state: &mut State) {
         dot_all: false,
         verbose: false,
     };
-    let (mut count, mut documents) = (0, 0);
+    if let Err(error) = regex_sub(&pattern, &replacement, "", flags) {
+        state.find.all_status = error.to_string();
+        state.status = state.find.all_status.clone();
+        return;
+    }
+    let mut planned = Vec::new();
+    let mut skipped = 0usize;
     for (tab, _) in open_documents(state) {
         let Some(editor) = state.documents.get(&tab) else {
             continue;
         };
         if editor.is_read_only() {
+            skipped += 1;
             continue;
         }
         let source = editor.text().to_string();
         match regex_sub(&pattern, &replacement, &source, flags) {
             Ok(result) if result.count > 0 && result.text != source => {
-                state.edit_tab(tab, |source, _| {
-                    Some(textops::Edit {
-                        start: 0,
-                        end: source.len(),
-                        text: result.text,
-                        selection: (0, 0),
-                    })
-                });
-                count += result.count;
-                documents += 1;
+                planned.push((tab, result.count, result.text));
             }
             Ok(_) => {}
             Err(error) => {
                 state.find.all_status = error.to_string();
+                state.status = state.find.all_status.clone();
                 return;
             }
         }
     }
+    let (mut count, mut documents, mut failed) = (0, 0, 0);
+    for (tab, replacements, text) in planned {
+        let applied = state.edit_tab(tab, |source, _| {
+            (source != text).then(|| textops::Edit {
+                start: 0,
+                end: source.len(),
+                text: text.clone(),
+                selection: (0, 0),
+            })
+        });
+        if applied {
+            count += replacements;
+            documents += 1;
+        } else {
+            failed += 1;
+        }
+    }
     find_all_documents(state);
-    state.find.all_status = format!("{count} sostituzioni in {documents} documenti");
+    state.find.all_status = if failed == 0 && skipped == 0 {
+        format!("{count} sostituzioni in {documents} documenti")
+    } else {
+        format!(
+            "{count} sostituzioni in {documents} documenti ({skipped} in sola lettura, {failed} non applicati)"
+        )
+    };
     state.status = state.find.all_status.clone();
 }
 
@@ -504,7 +541,19 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         }
         Edit::MarkAll => {
             refresh_find(state);
-            state.status = format!("{} occorrenze segnate", state.find_matches.len());
+            if let Some(error) = &state.find_error {
+                state.status = error.clone();
+            } else {
+                let highlights: Vec<(u64, u64)> = state
+                    .find_matches
+                    .iter()
+                    .map(|&(start, end)| (start, end))
+                    .collect();
+                if let Some(editor) = state.active_editor_mut() {
+                    editor.set_find_highlights(highlights);
+                }
+                state.status = format!("{} occorrenze segnate", state.find_matches.len());
+            }
         }
         Edit::Goto(index) => {
             if index < state.find_matches.len() {

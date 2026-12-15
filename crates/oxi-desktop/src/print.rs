@@ -454,6 +454,7 @@ fn accept(state: &mut State) {
     match dialog {
         Dialog::Setup(mut setup) => match setup.result() {
             Ok((paper, margins)) => {
+                state.settings.note = None;
                 state
                     .settings
                     .set_page_setup(&paper, margins.map(|mm| mm.round() as i64));
@@ -463,8 +464,13 @@ fn accept(state: &mut State) {
                 state
                     .settings
                     .set_pages_per_sheet(setup.per_sheet, setup.order);
-                state.status = format!("Impostazioni pagina salvate: {paper}");
-                close(state);
+                if let Some(note) = state.settings.note.clone() {
+                    setup.error = Some(note);
+                    state.print = Some(Dialog::Setup(setup));
+                } else {
+                    state.status = format!("Impostazioni pagina salvate: {paper}");
+                    close(state);
+                }
             }
             Err(error) => {
                 setup.error = Some(error);

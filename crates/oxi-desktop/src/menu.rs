@@ -674,6 +674,9 @@ pub enum EncodingChoice {
     Utf8Bom,
     Utf16Le,
     Utf16Be,
+    /// UTF-16 senza BOM (file rilevati BOM-less): non compare nel menu.
+    Utf16LeNoBom,
+    Utf16BeNoBom,
     Latin1,
     Latin15,
     Windows1252,
@@ -692,6 +695,8 @@ impl EncodingChoice {
             Self::Utf8Bom => "UTF-8 BOM",
             Self::Utf16Le => "UTF-16 LE",
             Self::Utf16Be => "UTF-16 BE",
+            Self::Utf16LeNoBom => "UTF-16 LE (no BOM)",
+            Self::Utf16BeNoBom => "UTF-16 BE (no BOM)",
             Self::Latin1 => "ISO-8859-1 (Latin-1)",
             Self::Latin15 => "ISO-8859-15",
             Self::Windows1252 => "Windows-1252",
@@ -747,12 +752,12 @@ impl EncodingChoice {
                 out.extend_from_slice(text.as_bytes());
                 Ok(out)
             }
-            Self::Utf16Le | Self::Utf16Be => {
-                let big = self == Self::Utf16Be;
-                let mut out = if big {
-                    vec![0xFE, 0xFF]
-                } else {
-                    vec![0xFF, 0xFE]
+            Self::Utf16Le | Self::Utf16Be | Self::Utf16LeNoBom | Self::Utf16BeNoBom => {
+                let big = matches!(self, Self::Utf16Be | Self::Utf16BeNoBom);
+                let mut out = match self {
+                    Self::Utf16Le => vec![0xFF, 0xFE],
+                    Self::Utf16Be => vec![0xFE, 0xFF],
+                    _ => Vec::new(),
                 };
                 for unit in text.encode_utf16() {
                     let bytes = if big {
@@ -801,35 +806,44 @@ impl EncodingChoice {
     #[must_use]
     pub fn detection_label(self) -> &'static str {
         match self {
+            Self::Utf8 | Self::Utf8Bom => "UTF-8",
+            Self::Utf16Le | Self::Utf16LeNoBom => "UTF-16LE",
+            Self::Utf16Be | Self::Utf16BeNoBom => "UTF-16BE",
             Self::Windows1252 => "windows-1252",
-            // La BOM è gestita da `detection.bom`: l'etichetta resta UTF-8.
-            Self::Utf8Bom => "UTF-8",
+            Self::Latin1 => "ISO-8859-1",
+            Self::Latin15 => "ISO-8859-15",
             Self::Gb2312 | Self::Gbk => "GBK",
             Self::Big5 => "Big5",
             Self::Koi8R => "KOI8-R",
-            other => other.label(),
+            Self::Ascii => "ASCII",
         }
     }
 
     /// Deduce la codifica da un rilevamento (per le radio del menu).
+    /// `None` se il codec rilevato non è tra le scelte del menu: in quel
+    /// caso il salvataggio resta guidato dalla `Detection` originale.
     #[must_use]
-    pub fn from_detection(label: &str, bom: bool) -> Self {
+    pub fn from_detection(label: &str, bom: bool) -> Option<Self> {
         match label {
-            "UTF-8" => {
-                if bom {
-                    Self::Utf8Bom
-                } else {
-                    Self::Utf8
-                }
-            }
-            "UTF-16LE" => Self::Utf16Le,
-            "UTF-16BE" => Self::Utf16Be,
-            "windows-1252" => Self::Windows1252,
-            "GBK" | "gb18030" => Self::Gbk,
-            "Big5" => Self::Big5,
-            "KOI8-R" => Self::Koi8R,
-            "x-mac-cyrillic" | "ASCII" => Self::Ascii,
-            _ => Self::Utf8,
+            "UTF-8" => Some(if bom { Self::Utf8Bom } else { Self::Utf8 }),
+            "UTF-16LE" => Some(if bom {
+                Self::Utf16Le
+            } else {
+                Self::Utf16LeNoBom
+            }),
+            "UTF-16BE" => Some(if bom {
+                Self::Utf16Be
+            } else {
+                Self::Utf16BeNoBom
+            }),
+            "windows-1252" => Some(Self::Windows1252),
+            "ISO-8859-1" => Some(Self::Latin1),
+            "ISO-8859-15" => Some(Self::Latin15),
+            "GBK" | "gb18030" => Some(Self::Gbk),
+            "Big5" => Some(Self::Big5),
+            "KOI8-R" => Some(Self::Koi8R),
+            "x-mac-cyrillic" | "ASCII" => Some(Self::Ascii),
+            _ => None,
         }
     }
 }
@@ -1052,6 +1066,8 @@ pub struct Context {
     pub typewriter_mode: bool,
     pub git_gutter: bool,
     pub git_blame: bool,
+    /// La scheda attiva è un file `.bib` (mostra anche il menu LaTeX).
+    pub bibtex: bool,
     /// Pannello caratteri / riferimenti LaTeX globali aperti (checkable
     /// upstream): derivati dal riquadro informativo corrente in `main.rs`.
     pub character_panel: bool,
@@ -1489,16 +1505,16 @@ pub fn commands(ctx: &Context) -> Vec<Menu> {
         items: window_menu(ctx),
     });
     // Come upstream: LaTeX è il penultimo menu, dopo Windows.
-    match ctx.mode {
-        HighlightMode::Latex if ctx.has_doc => menus.push(Menu {
+    if ctx.has_doc && (ctx.mode == HighlightMode::Latex || ctx.bibtex) {
+        menus.push(Menu {
             title: "LaTeX".to_string(),
             items: latex_menu(ctx),
-        }),
-        HighlightMode::Markdown if ctx.has_doc => menus.push(Menu {
+        });
+    } else if ctx.has_doc && ctx.mode == HighlightMode::Markdown {
+        menus.push(Menu {
             title: "Markdown".to_string(),
             items: markdown_menu(),
-        }),
-        _ => {}
+        });
     }
     menus.push(Menu {
         title: "Aiuto".to_string(),
@@ -2758,7 +2774,7 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
             "",
         )
         .when(
-            writable,
+            doc,
             "Statistiche colonna…",
             Action::ToolsColumnStats,
             "Ctrl+Alt+S",
@@ -2769,7 +2785,7 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
             Action::ToolsLoremIpsum,
             "",
         )
-        .when(writable, "Converti testo…", Action::ToolsTextConverter, "")
+        .when(doc, "Converti testo…", Action::ToolsTextConverter, "")
         .when(
             doc,
             "Editor scorciatoie...",
@@ -4020,6 +4036,7 @@ mod tests {
 
     fn context() -> Context {
         Context {
+            bibtex: false,
             has_doc: true,
             has_path: true,
             has_selection: false,

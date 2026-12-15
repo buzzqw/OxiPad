@@ -65,7 +65,11 @@ pub(crate) fn catalog(menus: &[menu::Menu]) -> Vec<Choice> {
         };
         let upstream = keys.get(&normalized(&path)).copied();
         // Le aggiunte di OxiPad valgono se sono comandi fissi: niente voci
-        // che dipendono da file, schede o plugin del momento.
+        // che dipendono da file, schede o plugin del momento. I plugin
+        // esterni non entrano mai nel catalogo (chiamata dinamica).
+        if matches!(action, Action::Plugin(..)) {
+            continue;
+        }
         if upstream.is_none() && format!("{action:?}").contains('(') {
             continue;
         }
@@ -76,7 +80,13 @@ pub(crate) fn catalog(menus: &[menu::Menu]) -> Vec<Choice> {
             choice.label = label;
             continue;
         }
-        let key = upstream.map_or_else(|| path.clone(), str::to_string);
+        let key = if matches!(action, Action::BuildProfileAuto) {
+            // Il percorso del menu contiene il profilo attivo (cambia a
+            // ogni scelta): la chiave del pulsante deve restare stabile.
+            "oxipad.action.build_profile_auto".to_string()
+        } else {
+            upstream.map_or_else(|| path.clone(), str::to_string)
+        };
         found.entry(key.clone()).or_insert(Choice {
             key,
             tip: label.clone(),

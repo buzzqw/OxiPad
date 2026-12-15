@@ -289,18 +289,24 @@ fn save(state: &mut State) -> bool {
     let count = edited.len() + ed.deleted.len();
     let written = match open_tab(state, &path) {
         Some(tab) => {
-            state.edit_tab(tab, |source, sel| {
-                (source != text).then(|| textops::Edit {
-                    start: 0,
-                    end: source.len(),
-                    text: text.clone(),
-                    selection: (sel.1.min(text.len()), sel.1.min(text.len())),
-                })
-            });
-            state.save_tab(tab);
-            Ok(())
+            let changed = source_changed(state, tab, &text);
+            if changed {
+                state.edit_tab(tab, |source, sel| {
+                    (source != text).then(|| textops::Edit {
+                        start: 0,
+                        end: source.len(),
+                        text: text.clone(),
+                        selection: (sel.1.min(text.len()), sel.1.min(text.len())),
+                    })
+                });
+            }
+            if !changed || state.save_tab(tab) {
+                Ok(())
+            } else {
+                Err(state.status.clone())
+            }
         }
-        None => write_atomic(&path, &text),
+        None => write_atomic(&path, &text).map_err(|error| error.to_string()),
     };
     let Some(ed) = state.bib_editor.as_mut() else {
         return false;
@@ -648,6 +654,14 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
         .spacing(10)
         .height(Length::Fixed(height));
     sheet_tab::dialog(c, dark, content.into(), Msg::BibEditor(Edit::Close), width)
+}
+
+/// Vero se il tab aperto ha un contenuto diverso da `text`.
+fn source_changed(state: &State, tab: TabId, text: &str) -> bool {
+    state
+        .documents
+        .get(&tab)
+        .is_some_and(|editor| editor.text() != text)
 }
 
 #[cfg(test)]

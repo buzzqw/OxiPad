@@ -288,10 +288,11 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 let has_selection = state
                     .active_editor()
                     .is_some_and(|editor| !editor.selected_text().is_empty());
+                let read_only = state.active_editor().is_some_and(Editor::is_read_only);
                 match text.to_lowercase().as_str() {
                     "c" if has_selection => return state.copy_selection(false),
-                    "x" if has_selection => return state.copy_selection(true),
-                    "v" => return iced::clipboard::read().map(Msg::Paste),
+                    "x" if has_selection && !read_only => return state.copy_selection(true),
+                    "v" if !read_only => return iced::clipboard::read().map(Msg::Paste),
                     "s" => return run_action(state, Action::Save),
                     _ => {}
                 }
@@ -883,12 +884,24 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                     Some(path) => {
                         let events = state.model.apply(Command::ActivateTab(tab));
                         state.handle_events(events);
-                        if let Some(editor) = state.documents.get_mut(&tab) {
-                            editor.set_highlight_mode(HighlightMode::for_path(&path));
-                        }
-                        state.model.apply(Command::SetPath { tab, path });
-                        state.save_tab(tab);
-                        if tab_is_modified(state, tab) {
+                        let saved = if state.sheet_tabs.contains_key(&tab) {
+                            let _ = sheet_tab::update(
+                                state,
+                                tab,
+                                sheet_tab::Edit::SaveAsPicked(Some(path.clone())),
+                            );
+                            !tab_is_modified(state, tab)
+                        } else {
+                            if let Some(editor) = state.documents.get_mut(&tab) {
+                                editor.set_highlight_mode(HighlightMode::for_path(&path));
+                            }
+                            let ok = state.save_tab_to(tab, &path);
+                            if ok {
+                                state.model.apply(Command::SetPath { tab, path });
+                            }
+                            ok
+                        };
+                        if !saved || tab_is_modified(state, tab) {
                             let why = state.status.clone();
                             let events = state.model.apply(Command::ResolveClose {
                                 tab,
@@ -916,13 +929,22 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             } else if let Some(path) = path
                 && let Some(tab) = state.active()
             {
+                if state.sheet_tabs.contains_key(&tab) {
+                    let _ =
+                        sheet_tab::update(state, tab, sheet_tab::Edit::SaveAsPicked(Some(path)));
+                    return Task::none();
+                }
                 if let Some(editor) = state.documents.get_mut(&tab) {
                     editor.set_highlight_mode(HighlightMode::for_path(&path));
                 }
-                state.model.apply(Command::SetPath { tab, path });
-                state.save_active();
-                if state.settings.trigger_on_save() {
-                    return start_build(state);
+                // Salva prima sul nuovo percorso: il percorso della scheda
+                // cambia solo a salvataggio riuscito (niente percorso
+                // aggiornato con contenuto non scritto su disco).
+                if state.save_tab_to(tab, &path) {
+                    state.model.apply(Command::SetPath { tab, path });
+                    if state.settings.trigger_on_save() {
+                        return start_build(state);
+                    }
                 }
             }
         }

@@ -270,7 +270,7 @@ fn jump(state: &mut State) {
 
 pub fn close(state: &mut State) {
     state.incremental = None;
-    for editor in state.documents.values_mut() {
+    if let Some(editor) = state.active_editor_mut() {
         editor.set_find_highlights(Vec::new());
     }
     state.set_editor_keyboard(true);

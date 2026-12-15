@@ -313,6 +313,7 @@ impl State {
             .map(|_| text.clone());
         if cut
             && let Some(editor) = self.documents.get_mut(&tab)
+            && !editor.is_read_only()
             && editor.delete_selected()
         {
             self.doc_stats
@@ -331,6 +332,10 @@ impl State {
         let Some(editor) = self.documents.get_mut(&tab) else {
             return;
         };
+        if editor.is_read_only() {
+            self.status = "Documento in sola lettura".to_string();
+            return;
+        }
         // Smart-paste Markdown come upstream: URL incollato su selezione
         // diventa un link; URL immagine senza selezione diventa `![](url)`.
         let smart: Option<String> = if editor.highlight_mode() == HighlightMode::Markdown {

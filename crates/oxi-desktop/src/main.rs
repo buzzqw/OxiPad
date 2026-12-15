@@ -936,7 +936,7 @@ enum Msg {
     FindToggleWrap,
     FindToggleInSelection,
     OpenPicked(Vec<PathBuf>),
-    ComparePicked(Option<PathBuf>),
+    ComparePicked(Vec<PathBuf>),
     MacroPicked(Option<PathBuf>),
     MacroScriptPicked(Option<PathBuf>),
     WikilinkPicked(Option<PathBuf>),
@@ -1038,6 +1038,8 @@ enum Msg {
     ToggleRightPanel,
     BottomTab(usize),
     FileBrowserUp,
+    FileBrowserPathInput(String),
+    FileBrowserPathSubmit,
     FileBrowserSelect(PathBuf),
     FileBrowserHome,
     FileBrowserChoose,
@@ -1111,7 +1113,7 @@ enum Msg {
     LspReferencesDone(Result<Vec<oxi_lsp::LspLocation>, String>),
     LspRenameDone(Result<Vec<(PathBuf, Vec<oxi_lsp::TextEdit>)>, String>),
     LspFormatDone(PathBuf, Result<Vec<oxi_lsp::TextEdit>, String>),
-    SpellDone(Result<String, String>),
+    SpellDone(TabId, Result<String, String>),
     Spell(spell::Edit),
     ExternalChange(ExternalEdit),
     Incremental(incremental::Edit),
@@ -1298,6 +1300,14 @@ enum Msg {
     Paste(Option<String>),
     ClipboardSeed(Option<String>),
     RunPlugin(String, String),
+    /// Esito asincrono del formatter esterno su un intervallo della scheda.
+    FormatterDone {
+        tab: TabId,
+        start: usize,
+        end: usize,
+        revision: u64,
+        result: Result<String, String>,
+    },
     /// Widget pannello plugin: (plugin, pannello, widget, valore).
     PluginPanelInput(String, String, String, String),
     PluginPanelFocus,
@@ -1838,6 +1848,7 @@ struct State {
     split: Option<SplitView>,
     panel_of: HashMap<TabId, usize>,
     file_browser_root: PathBuf,
+    file_browser_input: String,
     file_browser_entries: Vec<FileEntry>,
     expanded_dirs: HashSet<PathBuf>,
     outline_filter: String,
@@ -4412,6 +4423,9 @@ fn cycle_highlight(state: &mut State) {
         editor.set_highlight_mode(next);
         state.status = format!("Evidenziazione: {}", highlight_mode_label(next));
     }
+    if state.outline_visible() {
+        state.refresh_outline();
+    }
 }
 
 fn next_highlight_mode(mode: HighlightMode) -> HighlightMode {
@@ -4481,16 +4495,24 @@ fn start_replace(state: &mut State) -> Task<Msg> {
                 dot_all: false,
                 verbose: false,
             };
+            // La regex si valida prima di scorrere: un errore deve comparire
+            // anche se la cartella è vuota o senza file leggibili.
+            regex_sub(&pattern, &replacement, "", flags).map_err(|error| error.to_string())?;
             let mut files = 0usize;
             let mut replacements = 0usize;
             let mut skipped = 0usize;
+            let mut changes: Vec<(PathBuf, Vec<u8>, String, usize)> = Vec::new();
             for path in Walker::new(root, options) {
                 if dirty.contains(&path) {
                     skipped += 1;
                     continue;
                 }
-                let Ok(bytes) = fs::read(&path) else { continue };
-                let Ok(text) = String::from_utf8(bytes) else {
+                let Ok(bytes) = fs::read(&path) else {
+                    skipped += 1;
+                    continue;
+                };
+                let Ok(text) = std::str::from_utf8(&bytes).map(str::to_owned) else {
+                    skipped += 1;
                     continue;
                 };
                 let outcome = regex_sub(&pattern, &replacement, &text, flags)
@@ -4498,10 +4520,32 @@ fn start_replace(state: &mut State) -> Task<Msg> {
                 if outcome.count == 0 || outcome.text == text {
                     continue;
                 }
-                write_atomic(&path, outcome.text.as_bytes())
-                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                changes.push((path, bytes, outcome.text, outcome.count));
+            }
+            let mut written: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+            for (path, original, text, count) in changes {
+                if let Err(error) = write_atomic(&path, text.as_bytes()) {
+                    let mut rollback_failed = 0usize;
+                    for (done_path, done_original) in written.iter().rev() {
+                        if write_atomic(done_path, done_original).is_err() {
+                            rollback_failed += 1;
+                        }
+                    }
+                    let note = if written.is_empty() {
+                        String::new()
+                    } else if rollback_failed == 0 {
+                        format!(" ({} file già modificati ripristinati)", written.len())
+                    } else {
+                        format!(
+                            " ({} file modificati, {rollback_failed} non ripristinati)",
+                            written.len()
+                        )
+                    };
+                    return Err(format!("{}: {error}{note}", path.display()));
+                }
+                written.push((path, original));
                 files += 1;
-                replacements += outcome.count;
+                replacements += count;
             }
             Ok((files, replacements, skipped))
         },
@@ -4563,6 +4607,8 @@ fn start_search(state: &mut State) -> Task<Msg> {
     if !state.search_history.contains(&query) {
         state.search_history.insert(0, query.clone());
         state.search_history.truncate(20);
+        let history = state.search_history.clone();
+        state.settings.set_string_list("search/history", &history);
     }
     let pattern = build_search_pattern(&query, state.search_regex, state.search_whole_word);
     state.search_running = true;
@@ -4620,6 +4666,10 @@ fn open_preferences(state: &mut State) {
 /// Apre il menu contestuale dell'editor spostando il cursore sul
 /// punto del click se è fuori dalla selezione (come Qt).
 fn open_editor_context_menu(state: &mut State, panel: Option<usize>, x: f32, y: f32) {
+    if state.active_editor().is_none() {
+        state.status = "Nessun documento attivo".to_string();
+        return;
+    }
     let tab = match panel {
         Some(panel) => state.split_panel_tab(panel),
         None => state.active(),
@@ -5865,36 +5915,22 @@ fn follow_file_tick(state: &mut State) {
             }
             continue;
         }
-        let selection = state.documents.get(&tab).map(Editor::selection);
-        match Editor::open(&path) {
-            Ok(mut editor) => {
-                let settings = state.settings.clone();
-                settings.apply(&mut editor);
-                editor.set_keyboard_enabled(state.editor_keyboard);
-                if let Some(selection) = selection {
-                    editor.set_selection(selection);
-                }
-                state
-                    .doc_stats
-                    .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
-                state.documents.insert(tab, editor);
-                state.model.apply(Command::SetModified {
-                    tab,
-                    modified: false,
-                });
-                state.follow_mtimes.insert(tab, stamp);
-                state.external_notices.remove(&tab);
-                if state.active() == Some(tab) {
-                    state.refresh_outline();
-                    state.refresh_markdown();
-                    state.status = format!("Segui file: ricaricato {}", path.display());
-                }
+        state.reload_tab_preserving(tab, &path);
+        if state
+            .follow_mtimes
+            .get(&tab)
+            .is_some_and(|seen| seen.0 >= stamp.0 && seen.1 == stamp.1)
+        {
+            // Il reload è riuscito (ha registrato la nuova impronta) oppure
+            // il file è ancora quello vecchio: conserva la nuova impronta e
+            // togli l'avviso solo se non c'è più un errore attivo per la tab.
+            state.follow_mtimes.insert(tab, stamp);
+            state.external_notices.remove(&tab);
+            if state.active() == Some(tab) && !state.status.contains(": ") {
+                state.status = format!("Segui file: ricaricato {}", path.display());
             }
-            Err(error) => {
-                if state.active() == Some(tab) {
-                    state.status = format!("{}: {error}", path.display());
-                }
-            }
+        } else if state.active() == Some(tab) {
+            state.status = format!("{}: file non ricaricabile", path.display());
         }
     }
 }
@@ -6377,10 +6413,15 @@ fn open_selected_file(state: &mut State) -> Task<Msg> {
             .unwrap_or_else(|| PathBuf::from("."))
             .join(path)
     };
-    if !path.exists() {
-        state.status = format!("File non trovato: {}", path.display());
+    if !path.is_file() {
+        state.status = if path.exists() {
+            format!("Non è un file: {}", path.display())
+        } else {
+            format!("File non trovato: {}", path.display())
+        };
         return Task::none();
     }
+    state.status = format!("Aperto: {}", path.display());
     let events = state.model.apply(Command::OpenPaths(vec![path]));
     state.handle_events(events);
     Task::none()
@@ -6405,7 +6446,10 @@ fn file_properties(state: &mut State) {
         return;
     };
     let metadata = fs::metadata(&path).ok();
-    let size = metadata.as_ref().map_or(0, fs::Metadata::len);
+    let missing = metadata.is_none();
+    let size = metadata
+        .as_ref()
+        .map_or_else(|| "—".to_string(), |meta| meta.len().to_string());
     let modified = metadata.and_then(|meta| meta.modified().ok()).map_or_else(
         || "—".to_string(),
         |time| {
@@ -6413,7 +6457,7 @@ fn file_properties(state: &mut State) {
             datetime.format("%Y-%m-%d %H:%M:%S").to_string()
         },
     );
-    let text = editor.text();
+    let text = editor.text().to_string();
     let encoding = detected_encoding.unwrap_or_else(|| {
         if text.starts_with('\u{feff}') {
             "UTF-8 con BOM".to_string()
@@ -6421,19 +6465,17 @@ fn file_properties(state: &mut State) {
             "UTF-8".to_string()
         }
     });
-    let (words, chars, lines) = textops::word_count(text);
-    let eol = if text.contains("\r\n") {
-        "CRLF"
-    } else if text.contains('\r') {
-        "CR"
-    } else {
-        "LF"
-    };
+    let (words, chars, lines) = textops::word_count(&text);
+    let eol = editor.line_ending_label();
+    if missing {
+        state.status = format!("File non trovato: {}", path.display());
+    }
     state.info = Some((
         format!("Proprietà: {}", path.display()),
         format!(
-            "Percorso: {}\nDimensione: {size} byte\nModificato: {modified}\nRighe: {lines}\nParole: {words}\nCaratteri: {chars}\nCodifica: {encoding}\nFine riga: {eol}",
-            path.display()
+            "Percorso: {}{}\nDimensione: {size} byte\nModificato: {modified}\nRighe: {lines}\nParole: {words}\nCaratteri: {chars}\nCodifica: {encoding}\nFine riga: {eol}",
+            path.display(),
+            if missing { " (non trovato)" } else { "" }
         ),
     ));
 }
@@ -6442,23 +6484,41 @@ fn clone_document(state: &mut State) {
     let Some(source) = state.active() else {
         return;
     };
-    let (text, mode) = {
-        let Some(editor) = state.documents.get(&source) else {
-            return;
-        };
-        (editor.text().to_string(), editor.highlight_mode())
+    let Some(editor) = state.documents.get(&source) else {
+        state.status = "Nessun documento attivo".to_string();
+        return;
     };
+    let text = editor.text().to_string();
+    let mode = editor.highlight_mode();
+    let selection = editor.selection();
+    let language_auto = state.language_auto.get(&source).copied();
+    let encoding = state.encodings.get(&source).copied();
+    let detection = state.detections.get(&source).cloned();
+    let read_only = state.readonly.contains(&source) || editor.is_read_only();
     state.model.apply(Command::NewUntitled);
     state.insert_empty_tab();
-    if let Some(tab) = state.active()
-        && let Some(editor) = state.documents.get_mut(&tab)
-    {
-        editor.set_highlight_mode(mode);
-        editor.insert(&text);
-        editor.set_selection(Selection::caret(ByteOffset(0)));
-        state
-            .doc_stats
-            .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+    if let Some(tab) = state.active() {
+        if let Some(editor) = state.documents.get_mut(&tab) {
+            editor.set_highlight_mode(mode);
+            editor.insert(&text);
+            editor.set_selection(selection);
+            editor.set_read_only(read_only);
+            state
+                .doc_stats
+                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+        }
+        if let Some(auto) = language_auto {
+            state.language_auto.insert(tab, auto);
+        }
+        if let Some(encoding) = encoding {
+            state.encodings.insert(tab, encoding);
+        }
+        if let Some(detection) = detection {
+            state.detections.insert(tab, detection);
+        }
+        if read_only {
+            state.readonly.insert(tab);
+        }
         state.model.apply(Command::SetModified {
             tab,
             modified: true,
@@ -7668,10 +7728,14 @@ fn run_formatter(state: &mut State, whole_document: bool) -> Task<Msg> {
         .active_editor()
         .map_or(HighlightMode::Plain, Editor::highlight_mode);
     let path = active_path(state).unwrap_or_default();
-    if formatter_language(&mode, &path).is_none() {
+    let Some(language) = formatter_language(&mode, &path) else {
         state.status = "Formatter: linguaggio non riconosciuto per questo documento".to_string();
         return Task::none();
-    }
+    };
+    let Some(tab) = state.active() else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
     if whole_document {
         let Some(editor) = state.active_editor_mut() else {
             state.status = "Nessun documento attivo".to_string();
@@ -7689,30 +7753,57 @@ fn run_formatter(state: &mut State, whole_document: bool) -> Task<Msg> {
         state.status = "Formatta selezione: seleziona prima il testo da formattare".to_string();
         return Task::none();
     }
-    run_plugin_message(
-        state,
-        "oxipad.formatter".to_string(),
-        "format".to_string(),
-        None,
+    let Some(editor) = state.documents.get(&tab) else {
+        return Task::none();
+    };
+    let selection = editor.selection();
+    let start = selection.anchor.0.min(selection.head.0) as usize;
+    let end = selection.anchor.0.max(selection.head.0) as usize;
+    let text = editor.selected_text().to_string();
+    let revision = editor.revision();
+    let command = if matches!(language.as_str(), "json" | "xml") {
+        String::new()
+    } else {
+        state
+            .fmt_saved_commands
+            .get(&language)
+            .filter(|command| !command.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| default_formatter_command(&language).to_string())
+    };
+    state.status = "Formatter: …".to_string();
+    let path_text = path.to_string_lossy().into_owned();
+    Task::perform(
+        async move {
+            let plugin = oxi_plugin::FormatterPlugin::new();
+            let args = serde_json::json!({
+                "text": text,
+                "language": language,
+                "formatter_command": command,
+                "path": path_text,
+            });
+            oxi_plugin::BuiltinPlugin::call(&plugin, "format", &args)
+                .map_err(|error| error.to_string())
+                .and_then(|value| {
+                    value
+                        .get("replacement")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .ok_or_else(|| "risposta senza replacement".to_string())
+                })
+        },
+        move |result| Msg::FormatterDone {
+            tab,
+            start,
+            end,
+            revision,
+            result,
+        },
     )
 }
 
 /// Chiave linguaggio del formatter per un documento (come la mappa
 /// lexer upstream più il fallback per estensione).
-/// Comando del plugin formatter per il linguaggio del documento.
-fn formatter_command_for(mode: &HighlightMode, path: &Path) -> Option<&'static str> {
-    match formatter_language(mode, path)?.as_str() {
-        "rust" => Some("rustfmt"),
-        "python" => Some("black"),
-        "go" => Some("gofmt"),
-        "javascript" | "typescript" | "json" => Some("prettier"),
-        "c_cpp" | "cpp" | "c" => Some("clang_format"),
-        "bash" | "sh" | "shell" => Some("shfmt"),
-        "latex" => Some("latexindent"),
-        _ => None,
-    }
-}
-
 fn formatter_language(mode: &HighlightMode, path: &Path) -> Option<String> {
     fn from_alias(alias: &str) -> &str {
         match alias {
@@ -7758,7 +7849,7 @@ fn format_saved_text(
     language: &str,
     text: String,
     path: &Path,
-) -> String {
+) -> (String, Option<String>) {
     let command = if matches!(language, "json" | "xml") {
         String::new()
     } else {
@@ -7769,21 +7860,24 @@ fn format_saved_text(
             .unwrap_or_else(|| default_formatter_command(language).to_string())
     };
     let Some(plugin) = plugins.find("oxipad.formatter") else {
-        return text;
+        return (text, Some("plugin formatter non disponibile".to_string()));
     };
     let args = serde_json::json!({
-        "text": text,
+        "text": text.clone(),
         "language": language,
         "formatter_command": command,
         "path": path.to_string_lossy(),
     });
     match plugin.call("format", &args) {
-        Ok(value) => value
-            .get("replacement")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string)
-            .unwrap_or(text),
-        Err(_) => text,
+        Ok(value) => match value.get("replacement").and_then(serde_json::Value::as_str) {
+            Some(replacement) if replacement != text => (replacement.to_string(), None),
+            Some(_) => (text, None),
+            None => (
+                text,
+                Some("il formatter non ha restituito il testo".to_string()),
+            ),
+        },
+        Err(error) => (text, Some(error.to_string())),
     }
 }
 
@@ -7929,6 +8023,7 @@ fn find_step(state: &mut State, forward: bool) {
             anchor: oxi_editor::ByteOffset(start),
             head: oxi_editor::ByteOffset(end),
         });
+        editor.ensure_cursor_visible();
     }
 }
 
@@ -8509,6 +8604,7 @@ fn replace_current(state: &mut State) {
 
 fn replace_all(state: &mut State) {
     if state.find_query.is_empty() {
+        state.status = "Testo da cercare vuoto".to_string();
         return;
     }
     if !find_matches_are_current(state) {
@@ -8535,7 +8631,7 @@ fn replace_all(state: &mut State) {
         }
     }
     let count = matches.len();
-    state.edit_with(|source, _| {
+    let applied = state.edit_with(|source, _| {
         let mut replaced = source.to_string();
         for ((start, end), replacement) in matches.iter().zip(&replacements).rev() {
             replaced.replace_range(*start as usize..*end as usize, replacement);
@@ -8547,9 +8643,11 @@ fn replace_all(state: &mut State) {
             selection: (0, 0),
         })
     });
-    state.find_matches.clear();
-    state.find_index = 0;
-    state.status = format!("{count} sostituzioni");
+    if applied {
+        state.find_matches.clear();
+        state.find_index = 0;
+        state.status = format!("{count} sostituzioni");
+    }
 }
 
 #[cfg(test)]
@@ -8867,18 +8965,20 @@ mod tests {
             eprintln!("rustfmt assente: test saltato");
             return;
         }
-        use crate::menu_audit::{Doc, Env, fresh, set_text, text};
+        use crate::menu_audit::{Doc, Env, drive, fresh, set_text, text};
         let env = Env::new("formatter-doc");
-        let (mut state, _) = fresh(&env, 1, Doc::Rs);
+        let (mut state, mut rt) = fresh(&env, 1, Doc::Rs);
         set_text(&mut state, "fn  main( ){println!(\"x\");}\n");
         state.status.clear();
-        let _ = update(&mut state, Msg::Activate(Action::FormatExternal));
+        let task = update(&mut state, Msg::Activate(Action::FormatExternal));
+        drive(&mut state, task, &mut rt);
         let formatted = text(&state);
         assert!(formatted.contains("fn main() {"), "{formatted}");
         assert!(!formatted.contains("fn  main"), "{formatted}");
         assert!(state.status.contains("applicato"), "{}", state.status);
         // Idempotenza: una seconda formattazione non cambia più nulla.
-        let _ = update(&mut state, Msg::Activate(Action::FormatExternal));
+        let task = update(&mut state, Msg::Activate(Action::FormatExternal));
+        drive(&mut state, task, &mut rt);
         assert_eq!(
             text(&state),
             formatted,
@@ -8891,15 +8991,16 @@ mod tests {
     /// «sembra non fare nulla».
     #[test]
     fn formatter_failure_is_shown_in_a_dialog() {
-        use crate::menu_audit::{Doc, Env, fresh, set_text, text};
+        use crate::menu_audit::{Doc, Env, drive, fresh, set_text, text};
         let env = Env::new("formatter-errore");
-        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
         set_text(&mut state, "\\begin{document}\nHello\n\\end{document}\n");
         state.fmt_saved_commands.insert(
             "latex".to_string(),
             "programma-inesistente-oxipad".to_string(),
         );
-        let _ = update(&mut state, Msg::Activate(Action::FormatExternal));
+        let task = update(&mut state, Msg::Activate(Action::FormatExternal));
+        drive(&mut state, task, &mut rt);
         let (title, body) = state.info.clone().expect("dialogo di errore formatter");
         assert!(title.contains("oxipad.formatter"), "{title}");
         assert!(body.contains("programma-inesistente-oxipad"), "{body}");

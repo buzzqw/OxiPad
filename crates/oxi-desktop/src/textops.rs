@@ -73,6 +73,7 @@ impl LineOp {
                 | Self::SortLengthDesc
                 | Self::SortRandom
                 | Self::Dedup
+                | Self::DedupOrdered
                 | Self::RemoveUnique
                 | Self::KeepUnique
                 | Self::RemoveEmpty
@@ -662,6 +663,8 @@ pub fn delete_forward(text: &str, sel: (usize, usize)) -> Option<Edit> {
     let (a, b) = (sel.0.min(sel.1), sel.0.max(sel.1));
     let end = if a != b {
         b
+    } else if text[a..].starts_with("\r\n") {
+        a + 2
     } else {
         a + text[a..].chars().next()?.len_utf8()
     };
@@ -772,6 +775,37 @@ pub fn insert_at_top(sel: (usize, usize), line: &str) -> Edit {
         selection: (sel.0 + shift, sel.1 + shift),
         text: inserted,
     }
+}
+
+/// Inserisce un commento magico senza duplicare la stessa direttiva: se
+/// una riga del documento inizia con la stessa chiave (`% !TEX program =`,
+/// `% !TEX root =`, …) viene sostituita invece di accumularne una nuova.
+#[must_use]
+pub fn insert_magic_comment(text: &str, sel: (usize, usize), line: &str) -> Option<Edit> {
+    let directive = if let Some(at) = line.find('=') {
+        line[..=at].trim_end()
+    } else {
+        line.trim_end()
+    };
+    let mut offset = 0usize;
+    for raw in text.split_inclusive('\n') {
+        let content = raw.trim_end_matches(['\n', '\r']);
+        if content.trim_start().starts_with(directive) {
+            if content == line {
+                return None;
+            }
+            let start = offset;
+            let end = start + content.len();
+            return Some(Edit {
+                start,
+                end,
+                text: line.to_string(),
+                selection: (start + line.len(), start + line.len()),
+            });
+        }
+        offset += raw.len();
+    }
+    Some(insert_at_top(sel, line))
 }
 
 /// Offset in byte della colonna `column` (in caratteri) della riga `line`
@@ -1007,8 +1041,11 @@ pub fn format_json(text: &str) -> Result<String, String> {
     let mut out = value
         .pretty()
         .map_err(|error| format!("JSON non serializzabile: {error}"))?;
+    if text.contains("\r\n") {
+        out = out.replace('\n', "\r\n");
+    }
     if text.ends_with('\n') {
-        out.push('\n');
+        out.push_str(if text.contains("\r\n") { "\r\n" } else { "\n" });
     }
     Ok(out)
 }
@@ -1067,6 +1104,9 @@ pub fn format_xml(text: &str) -> Result<String, String> {
             }
             index += end;
         }
+    }
+    if text.contains("\r\n") {
+        out = out.replace('\n', "\r\n");
     }
     Ok(out)
 }
@@ -1261,6 +1301,20 @@ mod tests {
         assert_eq!(e.text, "    x");
         let e = line_op("      x", (0, 7), LineOp::SpacesToTabs, 4).unwrap();
         assert_eq!(e.text, "\t  x");
+    }
+
+    #[test]
+    fn dedup_ordered_without_selection_acts_on_document() {
+        let text = "b\na\nb\nc\na";
+        let edit = line_op(text, (0, 0), LineOp::DedupOrdered, 4).expect("modifica");
+        assert_eq!(apply(text, &edit), "b\na\nc");
+    }
+
+    #[test]
+    fn delete_forward_on_crlf_removes_both_bytes() {
+        let text = "ab\r\ncd";
+        let edit = delete_forward(text, (2, 2)).expect("modifica");
+        assert_eq!(apply(text, &edit), "abcd");
     }
 
     #[test]

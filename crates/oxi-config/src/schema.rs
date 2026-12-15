@@ -185,10 +185,13 @@ pub const KEYS: &[KeySpec] = &[
     // file_browser, search
     b("file_browser/follow_active_file", true),
     b("search/auto_refresh_results", true),
+    KeySpec { key: "search/history", kind: Kind::StringList, default: Default::EmptyList },
     // pannello Cerca/Sostituisci (`find/*` di upstream, più il distacco)
     b("find/floating", false),
     b("find/transparent_enabled", false),
     i("find/opacity", 70),
+    KeySpec { key: "find/find_history", kind: Kind::StringList, default: Default::EmptyList },
+    KeySpec { key: "find/replace_history", kind: Kind::StringList, default: Default::EmptyList },
     // autocomplete
     b("autocomplete/enabled", true),
     i("autocomplete/threshold", 2),
@@ -244,6 +247,9 @@ pub const KEYS: &[KeySpec] = &[
     b("view/statusbar", true),
     b("view/focus_mode", false),
     b("view/split_sync_zoom", false),
+    b("view/split_sync_cursor", false),
+    b("view/panel_zoom", false),
+    i("editor/writing_goal", 0),
     b("view/tiling_enabled", true),
     KeySpec { key: "view/tiling_edge_ratio", kind: Kind::Float, default: Default::Float(0.25) },
     b("view/tiling_file_browser_only", false),

@@ -110,31 +110,42 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
             let case_sensitive = state.search_case;
             let pattern =
                 build_search_pattern(&needle, state.search_regex, state.search_whole_word);
-            let compiled = oxi_regex::python_compat::CompiledRegex::new(
-                &pattern,
-                oxi_regex::python_compat::Flags {
-                    case_insensitive: !case_sensitive,
-                    multiline: false,
-                    dot_all: false,
-                    verbose: false,
-                },
-            )
-            .ok();
-            let find = |haystack: &str| -> Option<(usize, usize)> {
-                if let Some(re) = &compiled {
-                    let mut found = None;
-                    let _ = re.find_iter(haystack, |start, end| {
-                        if found.is_none() {
-                            found = Some((start, end));
-                        }
-                    });
-                    found
+            let flags = oxi_regex::python_compat::Flags {
+                case_insensitive: !case_sensitive,
+                multiline: false,
+                dot_all: false,
+                verbose: false,
+            };
+            if state.search_regex
+                && let Err(error) = oxi_regex::python_compat::CompiledRegex::new(&pattern, flags)
+            {
+                state.status = format!("Espressione regolare non valida: {error}");
+                return Task::none();
+            }
+            let regex_mode = state.search_regex;
+            let find = |haystack: &str| -> Option<(usize, usize, String)> {
+                if regex_mode {
+                    let matches =
+                        oxi_regex::python_compat::find_all(&pattern, haystack, flags).ok()?;
+                    let found = matches.first()?;
+                    let text = oxi_regex::python_compat::expand_template(
+                        &pattern,
+                        &replacement,
+                        &found.groups,
+                        flags,
+                    )
+                    .unwrap_or_else(|error| format!("[sostituzione non valida: {error}]"));
+                    Some((found.start, found.end, text))
                 } else if case_sensitive {
-                    haystack.find(&needle).map(|at| (at, at + needle.len()))
+                    haystack
+                        .find(&needle)
+                        .map(|at| (at, at + needle.len(), replacement.clone()))
                 } else {
                     let lower_h = haystack.to_lowercase();
                     let lower_n = needle.to_lowercase();
-                    lower_h.find(&lower_n).map(|at| (at, at + needle.len()))
+                    lower_h
+                        .find(&lower_n)
+                        .map(|at| (at, at + needle.len(), replacement.clone()))
                 }
             };
             let done = if let Some(tab) = tab_for_path(state, &path)
@@ -149,17 +160,10 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     .find('\n')
                     .map_or(text.len(), |rel| line_start + rel);
                 match find(&text[line_start..line_end]) {
-                    Some((rel_start, rel_end)) => {
+                    Some((rel_start, rel_end, expanded)) => {
                         let start = line_start + rel_start;
                         let end = line_start + rel_end;
-                        apply_edit_to_tab(
-                            state,
-                            tab,
-                            start,
-                            end,
-                            &replacement,
-                            start + replacement.len(),
-                        )
+                        apply_edit_to_tab(state, tab, start, end, &expanded, start + expanded.len())
                     }
                     None => false,
                 }
@@ -174,13 +178,13 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                             .find('\n')
                             .map_or(content.len(), |rel| line_start + rel);
                         match find(&content[line_start..line_end]) {
-                            Some((rel_start, rel_end)) => {
+                            Some((rel_start, rel_end, expanded)) => {
                                 let mut updated = content.clone();
                                 updated.replace_range(
                                     line_start + rel_start..line_start + rel_end,
-                                    &replacement,
+                                    &expanded,
                                 );
-                                fs::write(&path, updated).is_ok()
+                                crate::write_atomic(&path, updated.as_bytes()).is_ok()
                             }
                             None => false,
                         }
@@ -188,11 +192,12 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     Err(_) => false,
                 }
             };
-            state.status = if done {
-                format!("Sostituito in {}:{line}", path.display())
-            } else {
-                format!("Nessuna occorrenza sostituita in {}:{line}", path.display())
-            };
+            if done {
+                state.status = format!("Sostituito in {}:{line}", path.display());
+                state.refresh_open_documents();
+                return start_search(state);
+            }
+            state.status = format!("Nessuna occorrenza sostituita in {}:{line}", path.display());
         }
         Msg::SearchFilterInput(value) => state.search_filter = value,
         Msg::SearchExcludeInput(value) => state.search_exclude = value,
@@ -694,7 +699,12 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
         },
         Msg::Spell(edit) => return spell::update(state, edit),
         Msg::Incremental(edit) => incremental::update(state, edit),
-        Msg::SpellDone(result) => match result {
+        Msg::SpellDone(tab, result) => match result {
+            Ok(words) if state.active() != Some(tab) => {
+                // Risultato di una scheda non più attiva: scartato, non
+                // applicato alla scheda sbagliata.
+                let _ = words;
+            }
             Ok(words) => {
                 // Come upstream: niente acronimi tutti-maiuscoli né parole
                 // corte, e via quelle utente/ignorate in sessione.
@@ -725,7 +735,11 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                 };
                 state.update_editor_diagnostics();
             }
-            Err(error) => state.status = format!("Ortografia: {error}"),
+            Err(error) => {
+                if state.active() == Some(tab) {
+                    state.status = format!("Ortografia: {error}");
+                }
+            }
         },
         Msg::CompletionPick(index) => {
             state.accept_completion(index);

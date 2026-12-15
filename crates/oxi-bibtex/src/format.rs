@@ -219,41 +219,76 @@ pub fn sort_bibtex(text: &str, by: &str) -> String {
         return text.to_string();
     }
     let chars = to_chars(text);
-    let mut non_entry: Vec<String> = Vec::new();
+    let mut items: Vec<(&BibEntry, String)> = Vec::with_capacity(entries.len());
+    let mut preamble = String::new();
     let mut position = 0usize;
-    for entry in &entries {
-        non_entry.push(collect(&chars[position..entry.start]));
+    for (index, entry) in entries.iter().enumerate() {
+        let chunk = collect(&chars[position..entry.start]);
         position = entry.end;
+        if index == 0 {
+            preamble = collapse_newlines(&chunk).trim().to_string();
+            items.push((entry, String::new()));
+        } else {
+            items.push((entry, chunk.trim().to_string()));
+        }
     }
-    non_entry.push(collect(&chars[position..]));
-    let preamble = collapse_newlines(&non_entry.concat()).trim().to_string();
-
-    let mut ordered: Vec<&BibEntry> = entries.iter().collect();
+    let tail = collect(&chars[position..]).trim().to_string();
+    let year_key = |entry: &BibEntry| -> (bool, i64) {
+        let rank = year_rank(entry);
+        if rank == 9999 {
+            (true, 0)
+        } else {
+            (false, -rank)
+        }
+    };
     match by {
-        "year" | "year-desc" => ordered.sort_by(|a, b| {
-            year_rank(a)
-                .cmp(&year_rank(b))
+        "year" => items.sort_by(|(a, _), (b, _)| {
+            let (am, ay) = year_key(a);
+            let (bm, by_) = year_key(b);
+            am.cmp(&bm)
+                .then_with(|| ay.cmp(&by_))
                 .then_with(|| a.key.to_lowercase().cmp(&b.key.to_lowercase()))
         }),
-        "author" => ordered.sort_by(|a, b| {
+        "year-desc" => items.sort_by(|(a, _), (b, _)| {
+            let (am, ay) = year_key(a);
+            let (bm, by_) = year_key(b);
+            am.cmp(&bm)
+                .then_with(|| by_.cmp(&ay))
+                .then_with(|| a.key.to_lowercase().cmp(&b.key.to_lowercase()))
+        }),
+        "author" => items.sort_by(|(a, _), (b, _)| {
             entry_author(a)
                 .cmp(&entry_author(b))
                 .then_with(|| entry_year(a).cmp(&entry_year(b)))
                 .then_with(|| a.key.to_lowercase().cmp(&b.key.to_lowercase()))
         }),
-        _ => ordered.sort_by_key(|a| a.key.to_lowercase()),
+        _ => items.sort_by_key(|(entry, _)| entry.key.to_lowercase()),
     }
-
-    let body = ordered
+    let body = items
         .iter()
-        .map(|entry| collect(&chars[entry.start..entry.end]).trim().to_string())
+        .map(|(entry, chunk)| {
+            let entry_text = collect(&chars[entry.start..entry.end]).trim().to_string();
+            if chunk.is_empty() {
+                entry_text
+            } else {
+                format!("{chunk}\n{entry_text}")
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n\n");
-    if preamble.is_empty() {
-        format!("{body}\n")
-    } else {
-        format!("{preamble}\n\n{body}\n")
+    let mut out = String::new();
+    if !preamble.is_empty() {
+        out.push_str(&preamble);
+        out.push_str("\n\n");
     }
+    out.push_str(&body);
+    out.push('\n');
+    if !tail.is_empty() {
+        out.push('\n');
+        out.push_str(&tail);
+        out.push('\n');
+    }
+    out
 }
 
 /// Return `(key, count)` for keys defined more than once, in first-seen order.
@@ -389,6 +424,16 @@ mod tests {
         let mut sorted = positions.clone();
         sorted.sort_unstable();
         assert_eq!(positions, sorted);
+    }
+
+    #[test]
+    fn sort_keeps_comments_attached_to_entries() {
+        let text = "% nota per alfa\n@article{alfa, author={A}}\n% nota per zeta\n@article{zeta, author={Z}}\n";
+        let ordered = sort_bibtex(text, "key");
+        let comment = ordered.find("% nota per zeta").unwrap();
+        let zeta = ordered.find("@article{zeta").unwrap();
+        assert_eq!(comment, zeta.saturating_sub("% nota per zeta\n".len()));
+        assert!(ordered.starts_with("% nota per alfa\n\n@article{alfa"));
     }
 
     #[test]

@@ -934,7 +934,15 @@ pub fn wikilinks_to(text: &str, stem: &str) -> bool {
 /// Allinea le colonne di una tabella Markdown (`|`), LaTeX (`&`) o a tab.
 #[must_use]
 pub fn align_table(text: &str) -> Option<String> {
-    let lines: Vec<&str> = text.split('\n').collect();
+    let newline = if text.contains("\r\n") {
+        "\r\n"
+    } else if text.contains('\r') {
+        "\r"
+    } else {
+        "\n"
+    };
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = normalized.split('\n').collect();
     let separator = if lines.iter().any(|line| line.contains('|')) {
         '|'
     } else if lines.iter().any(|line| line.contains('&')) {
@@ -1039,58 +1047,110 @@ pub fn align_table(text: &str) -> Option<String> {
         };
         out.push(line);
     }
-    Some(out.join("\n"))
+    Some(out.join(newline))
 }
 
-fn table_rows(text: &str) -> Option<Vec<Vec<String>>> {
+fn table_row_cells(trimmed: &str) -> Option<Vec<String>> {
+    if trimmed.is_empty() {
+        return None;
+    }
+    let cells: Vec<String> = if trimmed.contains('|') {
+        trimmed
+            .trim_start_matches('|')
+            .trim_end_matches('|')
+            .split('|')
+            .map(|cell| cell.trim().to_string())
+            .collect()
+    } else if trimmed.contains('\t') {
+        trimmed
+            .split('\t')
+            .map(|cell| cell.trim().to_string())
+            .collect()
+    } else if trimmed.contains('&') {
+        trimmed
+            .trim_end_matches("\\\\")
+            .trim()
+            .split('&')
+            .map(|cell| cell.trim().to_string())
+            .collect()
+    } else if trimmed.contains(',') {
+        trimmed
+            .split(',')
+            .map(|cell| cell.trim().to_string())
+            .collect()
+    } else {
+        return None;
+    };
+    (cells.len() >= 2).then_some(cells)
+}
+
+/// Primo blocco contiguo di righe-tabella: righe, intervallo byte
+/// (dall'inizio della prima riga alla fine dell'ultima, newline incluso).
+fn table_block(text: &str) -> Option<(Vec<Vec<String>>, usize, usize)> {
     let mut rows = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
+    let mut block_start: Option<usize> = None;
+    let mut block_end = 0usize;
+    let mut offset = 0usize;
+    for raw in text.split_inclusive('\n') {
+        let start = offset;
+        offset += raw.len();
+        let trimmed = raw.trim_end_matches(['\n', '\r']).trim();
         if trimmed.is_empty() {
+            if block_start.is_some() {
+                break;
+            }
             continue;
         }
-        if trimmed.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
+        let separator = trimmed.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
+            && trimmed.chars().any(|c| matches!(c, '|' | '-' | ':'));
+        if separator {
+            if block_start.is_some() {
+                block_end = offset;
+                continue;
+            }
             continue;
         }
-        let cells: Vec<String> = if trimmed.contains('|') {
-            trimmed
-                .trim_start_matches('|')
-                .trim_end_matches('|')
-                .split('|')
-                .map(|cell| cell.trim().to_string())
-                .collect()
-        } else if trimmed.contains('\t') {
-            trimmed
-                .split('\t')
-                .map(|cell| cell.trim().to_string())
-                .collect()
-        } else if trimmed.contains('&') {
-            trimmed
-                .trim_end_matches("\\\\")
-                .trim()
-                .split('&')
-                .map(|cell| cell.trim().to_string())
-                .collect()
-        } else if trimmed.contains(',') {
-            trimmed
-                .split(',')
-                .map(|cell| cell.trim().to_string())
-                .collect()
-        } else {
+        let Some(cells) = table_row_cells(trimmed) else {
+            if block_start.is_some() {
+                break;
+            }
             continue;
         };
-        if cells.len() >= 2 {
-            rows.push(cells);
+        if block_start.is_none() {
+            block_start = Some(start);
         }
+        rows.push(cells);
+        block_end = offset;
     }
-    (!rows.is_empty()).then_some(rows)
+    let start = block_start?;
+    (!rows.is_empty()).then_some((rows, start, block_end))
+}
+
+fn compose_block(text: &str, start: usize, end: usize, replacement: &str) -> String {
+    let eol = if text.contains("\r\n") {
+        "\r\n"
+    } else if text.contains('\r') {
+        "\r"
+    } else {
+        "\n"
+    };
+    let mut out = String::with_capacity(text.len() + replacement.len());
+    out.push_str(&text[..start]);
+    out.push_str(replacement);
+    let suffix = &text[end..];
+    if !suffix.is_empty() || text[..end].ends_with('\n') {
+        out.push_str(eol);
+    }
+    out.push_str(suffix);
+    out
 }
 
 /// Converte una tabella ASCII/Markdown/CSV in una tabella Markdown.
 #[must_use]
 pub fn table_to_markdown(text: &str) -> Option<String> {
-    let rows = table_rows(text)?;
+    let (rows, start, end) = table_block(text)?;
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut out = Vec::new();
     for (index, row) in rows.iter().enumerate() {
         let mut cells = row.clone();
@@ -1100,7 +1160,7 @@ pub fn table_to_markdown(text: &str) -> Option<String> {
             out.push(format!("| {} |", vec!["---"; columns].join(" | ")));
         }
     }
-    Some(out.join("\n"))
+    Some(compose_block(text, start, end, &out.join(eol)))
 }
 
 fn latex_escape(cell: &str) -> String {
@@ -1125,7 +1185,7 @@ fn latex_escape(cell: &str) -> String {
 /// Converte una tabella ASCII/Markdown/CSV in `tabularx`.
 #[must_use]
 pub fn table_to_latex(text: &str) -> Option<String> {
-    let rows = table_rows(text)?;
+    let (rows, start, end) = table_block(text)?;
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let numeric = (0..columns).map(|index| {
         if index == 0 {
@@ -1171,13 +1231,22 @@ pub fn table_to_latex(text: &str) -> Option<String> {
     }
     out.push("\\bottomrule".to_string());
     out.push("\\end{tabularx}".to_string());
-    Some(out.join("\n"))
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    Some(compose_block(text, start, end, &out.join(eol)))
 }
 
 /// Spezza in righe di al massimo `width` colonne, preservando i paragrafi
 /// (righe vuote) e le parole.
 #[must_use]
 pub fn wrap_text(text: &str, width: usize) -> String {
+    let newline = if text.contains("\r\n") {
+        "\r\n"
+    } else if text.contains('\r') {
+        "\r"
+    } else {
+        "\n"
+    };
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let width = width.max(10);
     let mut out: Vec<String> = Vec::new();
     let mut paragraph: Vec<&str> = Vec::new();
@@ -1201,7 +1270,7 @@ pub fn wrap_text(text: &str, width: usize) -> String {
             out.push(line);
         }
     };
-    for line in text.split('\n') {
+    for line in normalized.split('\n') {
         if line.trim().is_empty() {
             flush(&mut paragraph, &mut out);
             out.push(String::new());
@@ -1210,7 +1279,7 @@ pub fn wrap_text(text: &str, width: usize) -> String {
         }
     }
     flush(&mut paragraph, &mut out);
-    out.join("\n")
+    out.join(newline)
 }
 
 /// Vocabolario di `ui/lorem_ipsum.py` (stesse parole, stessa distribuzione).
@@ -1668,6 +1737,18 @@ mod table_tests {
         let tex = table_to_latex("a\tb\n1\t2").unwrap();
         assert!(tex.contains("\\begin{tabularx}{\\linewidth}{lr}"), "{tex}");
         assert!(tex.contains("a & b \\\\"), "{tex}");
+    }
+
+    #[test]
+    fn table_conversion_preserves_surrounding_prose_and_crlf() {
+        let text = "prosa prima\r\na\tb\r\n1\t2\r\nprosa dopo";
+        let md = table_to_markdown(text).expect("tabella");
+        assert_eq!(
+            md,
+            "prosa prima\r\n| a | b |\r\n| --- | --- |\r\n| 1 | 2 |\r\nprosa dopo"
+        );
+        let aligned = align_table("a | b\r\n1 | 22").expect("allineata");
+        assert!(aligned.contains("\r\n") && !aligned.replace("\r\n", "").contains('\n'));
     }
 
     #[test]

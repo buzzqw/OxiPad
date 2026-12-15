@@ -324,13 +324,20 @@ impl TextBuffer {
         // il readahead aggressivo di Sequential non serve più.
         #[cfg(unix)]
         let _ = map.advise(memmap2::Advice::Normal);
-        let len = map.len() as u64;
+        // UTF-8 con BOM: il BOM non fa parte del testo (come upstream);
+        // il desktopp lo registra nel rilevamento e lo riscrive al salvataggio.
+        let start = if map.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            3
+        } else {
+            0
+        };
+        let len = (map.len() - start) as u64;
         Ok(Self {
             original: Original::Mapped(std::sync::Arc::new(map)),
             edit_bytes: Vec::new(),
             pieces: vec![Piece {
                 source: Source::Original,
-                start: 0,
+                start: start as u64,
                 len,
             }],
             piece_ends: vec![len],

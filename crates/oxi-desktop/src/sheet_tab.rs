@@ -342,6 +342,21 @@ impl SheetTab {
         }
     }
 
+    /// Testo CSV/TSV dello stato corrente, per sessione e recovery.
+    pub fn recovery_text(&self) -> String {
+        let delimiter = if self.path.extension().and_then(OsStr::to_str) == Some("tsv") {
+            '\t'
+        } else if self.format == Format::Delimited {
+            self.delimiter
+        } else {
+            ','
+        };
+        let mut rows = Vec::with_capacity(self.rows.len() + 1);
+        rows.push(self.header.clone());
+        rows.extend(self.rows.clone());
+        oxi_spreadsheet::Table { delimiter, rows }.to_delimited()
+    }
+
     /// Ricalcola formule e righe visibili (filtro).
     fn recompute(&mut self) {
         let engine = Engine::new(&self.rows);

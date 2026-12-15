@@ -45,6 +45,7 @@ pub fn delete(state: &mut State, path: &Path) {
 /// Cambio di cartella voluto dall'utente: smette di seguire il file attivo.
 pub fn set_root(state: &mut State, root: PathBuf) {
     state.popup_menu = None;
+    state.file_browser_input.clear();
     if state.settings.follow_active_file() {
         state.settings.set_follow_active_file(false);
     }
@@ -154,12 +155,18 @@ fn tool<'a>(
 pub fn view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let active = active_path(state);
-    let root = state.file_browser_root.display().to_string();
+    let root = if state.file_browser_input.is_empty() {
+        state.file_browser_root.display().to_string()
+    } else {
+        state.file_browser_input.clone()
+    };
     let bar = row![
         text_input("", &root)
             .style(qt_line_edit_style(c))
             .size(11)
-            .padding(Padding::from([3.0, 6.0])),
+            .padding(Padding::from([3.0, 6.0]))
+            .on_input(Msg::FileBrowserPathInput)
+            .on_submit(Msg::FileBrowserPathSubmit),
         tool(c, "🏠", "Cartella home", false, Msg::FileBrowserHome),
         tool(c, "📂", "Scegli cartella", false, Msg::FileBrowserChoose),
         tool(c, "⬆", "Cartella superiore", false, Msg::FileBrowserUp),

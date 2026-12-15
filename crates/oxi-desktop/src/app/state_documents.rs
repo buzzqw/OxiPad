@@ -4,6 +4,51 @@
 
 use crate::*;
 
+/// Apre un file di testo per una scheda: usa il percorso UTF-8 veloce
+/// (mmap, BOM saltato da `oxi-text`) e ricade sulla decodifica completa
+/// per i file non UTF-8. Restituisce anche il rilevamento da registrare
+/// (None per UTF-8 senza BOM) e se il documento va aperto in sola lettura.
+pub(crate) fn open_file_editor(
+    path: &Path,
+) -> Result<(Editor, Option<oxi_encoding::Detection>, bool), String> {
+    let utf8_bom = {
+        use std::io::Read as _;
+        let mut head = [0u8; 3];
+        std::fs::File::open(path)
+            .and_then(|mut file| file.read_exact(&mut head))
+            .is_ok_and(|()| head == [0xEF, 0xBB, 0xBF])
+    };
+    match Editor::open(path) {
+        Ok(mut editor) => {
+            let detection = if utf8_bom {
+                Some(oxi_encoding::Detection {
+                    label: "UTF-8",
+                    bom: Some(oxi_encoding::Bom::Utf8),
+                    confidence: Some(1.0),
+                    method: oxi_encoding::Method::Bom,
+                    needs_review: false,
+                    line_ending: oxi_encoding::detect_line_ending(editor.text()),
+                })
+            } else {
+                None
+            };
+            let _ = &mut editor;
+            Ok((editor, detection, false))
+        }
+        Err(error) => match std::fs::read(path) {
+            Ok(bytes) => {
+                let decoded = oxi_encoding::decode_bytes(&bytes);
+                let mut editor = Editor::from_text(&decoded.text);
+                editor.set_highlight_mode(HighlightMode::for_path(path));
+                let read_only = decoded.detection.read_only();
+                editor.set_read_only(read_only);
+                Ok((editor, Some(decoded.detection), read_only))
+            }
+            Err(_) => Err(error.to_string()),
+        },
+    }
+}
+
 impl State {
     pub(crate) fn apply_settings(&mut self) {
         let settings = self.settings.clone();
@@ -249,57 +294,56 @@ impl State {
                         }
                         continue;
                     }
-                    match Editor::open(&path) {
-                        Ok(mut editor) => {
+                    match open_file_editor(&path) {
+                        Ok((mut editor, detection, read_only)) => {
                             self.settings.apply(&mut editor);
                             editor.set_keyboard_enabled(self.editor_keyboard);
+                            editor.set_read_only(read_only);
+                            if read_only {
+                                self.readonly.insert(tab);
+                            } else {
+                                self.readonly.remove(&tab);
+                            }
+                            let non_utf8 = detection
+                                .as_ref()
+                                .is_some_and(|detection| detection.label != "UTF-8");
+                            let label = detection.as_ref().map(|detection| detection.label);
+                            if let Some(detection) = detection {
+                                if let Some(choice) = menu::EncodingChoice::from_detection(
+                                    detection.label,
+                                    detection.bom.is_some(),
+                                ) {
+                                    self.encodings.insert(tab, choice);
+                                } else {
+                                    self.encodings.remove(&tab);
+                                }
+                                self.detections.insert(tab, detection);
+                            } else {
+                                self.encodings.remove(&tab);
+                                self.detections.remove(&tab);
+                            }
+                            if editor.highlight_mode() == HighlightMode::Plain {
+                                editor.set_highlight_mode(HighlightMode::for_path(&path));
+                            }
                             self.doc_stats
                                 .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
                             self.documents.insert(tab, editor);
                             self.note_external_baseline(tab, &path);
                             self.refresh_file_browser();
-                        }
-                        Err(error) => match std::fs::read(&path) {
-                            Ok(bytes) => {
-                                // UTF-8 mmap failed: detect/decode in Rust and keep
-                                // read-only until encoding-preserving save exists.
-                                let decoded = oxi_encoding::decode_bytes(&bytes);
-                                let mut editor = Editor::from_text(&decoded.text);
-                                editor.set_highlight_mode(HighlightMode::for_path(&path));
-                                self.settings.apply(&mut editor);
-                                editor.set_keyboard_enabled(self.editor_keyboard);
-                                let read_only = decoded.detection.read_only();
-                                editor.set_read_only(read_only);
-                                if read_only {
-                                    self.readonly.insert(tab);
-                                }
-                                self.detections.insert(tab, decoded.detection.clone());
-                                self.encodings.insert(
-                                    tab,
-                                    menu::EncodingChoice::from_detection(
-                                        decoded.detection.label,
-                                        decoded.detection.bom.is_some(),
-                                    ),
-                                );
-                                self.doc_stats.insert(
-                                    tab,
-                                    (editor.line_count(), editor.buffer().len_bytes()),
-                                );
-                                self.documents.insert(tab, editor);
-                                self.note_external_baseline(tab, &path);
+                            if non_utf8 {
                                 self.status = format!(
                                     "{}: {} (encoding non UTF-8)",
                                     path.display(),
-                                    decoded.detection.label
+                                    label.unwrap_or("UTF-8")
                                 );
                             }
-                            Err(_) => {
-                                self.readonly.insert(tab);
-                                self.doc_stats.insert(tab, (0, 0));
-                                self.documents.insert(tab, Editor::from_text(""));
-                                self.status = format!("{}: {error}", path.display());
-                            }
-                        },
+                        }
+                        Err(error) => {
+                            self.readonly.insert(tab);
+                            self.doc_stats.insert(tab, (0, 0));
+                            self.documents.insert(tab, Editor::from_text(""));
+                            self.status = format!("{}: {error}", path.display());
+                        }
                     }
                 }
                 Event::TabClosed { tab } => {
@@ -549,16 +593,12 @@ impl State {
         let encoding = self
             .active()
             .and_then(|tab| {
-                self.encodings.get(&tab).copied().or_else(|| {
-                    self.detections.get(&tab).map(|detection| {
-                        menu::EncodingChoice::from_detection(
-                            detection.label,
-                            detection.bom.is_some(),
-                        )
-                    })
-                })
+                self.encodings
+                    .get(&tab)
+                    .map(|choice| choice.label())
+                    .or_else(|| self.detections.get(&tab).map(|detection| detection.label))
             })
-            .map_or("UTF-8", menu::EncodingChoice::label);
+            .unwrap_or("UTF-8");
         menu::Context {
             has_doc: editor.is_some(),
             has_path: active_path(self).is_some(),
@@ -582,10 +622,10 @@ impl State {
             typewriter_mode: self.settings.typewriter_mode(),
             git_gutter: self.settings.git_gutter(),
             git_blame: self.settings.git_blame_inline(),
-            character_panel: self
-                .info
-                .as_ref()
-                .is_some_and(|(title, _)| title == "Pannello caratteri"),
+            bibtex: active_path(self)
+                .and_then(|path| path.extension().map(|ext| ext.to_ascii_lowercase()))
+                .is_some_and(|ext| ext == "bib"),
+            character_panel: self.panels.panel_open(oxi_session::PANEL_CHARACTER),
             global_refs: self.global_refs.loaded
                 && self.panels.panel_open(global_refs_panel::PANEL),
             word_freq: self.word_freq.loaded && self.panels.panel_open(word_freq_panel::PANEL),
@@ -612,7 +652,7 @@ impl State {
             auto_close: self.settings.auto_close(),
             smart_typography: self.settings.smart_typography(),
             paragraph_focus: self.settings.paragraph_focus(),
-            follow_file: self.settings.follow_file(),
+            follow_file: self.settings.follow_file() || self.settings.autoreload_on_change(),
             smart_highlight: self.settings.smart_highlight(),
             incremental: self.incremental.is_some(),
             eol,
@@ -879,6 +919,7 @@ impl State {
         let mut split = SplitView::new(orientation, source_tab, new_tab, font);
         split.ratio = self.panels.split_ratio.clamp(20, 80);
         split.sync_zoom = self.settings.split_sync_zoom();
+        split.sync_cursor = self.settings.split_sync_cursor();
         self.split = Some(split);
         self.panels.split_open = true;
         self.panels.split_top_bottom = orientation.top_bottom();
@@ -1008,6 +1049,7 @@ impl State {
         };
         split.sync_cursor = !split.sync_cursor;
         let enabled = split.sync_cursor;
+        self.settings.set_split_sync_cursor(enabled);
         if enabled {
             let panel = split.active_panel;
             self.sync_cursor_from(panel);
@@ -1131,39 +1173,45 @@ impl State {
     }
 
     /// Applica un [`textops::Edit`] calcolato sul documento attivo.
+    /// Restituisce `true` se la modifica è stata applicata.
     pub(crate) fn edit_with(
         &mut self,
         op: impl FnOnce(&str, (usize, usize)) -> Option<textops::Edit>,
-    ) {
-        let Some(tab) = self.active() else { return };
-        self.edit_tab(tab, op);
+    ) -> bool {
+        let Some(tab) = self.active() else {
+            return false;
+        };
+        self.edit_tab(tab, op)
     }
 
     pub(crate) fn edit_tab(
         &mut self,
         tab: TabId,
         op: impl FnOnce(&str, (usize, usize)) -> Option<textops::Edit>,
-    ) {
+    ) -> bool {
         let Some(editor) = self.documents.get_mut(&tab) else {
-            return;
+            return false;
         };
         if editor.is_read_only() {
             self.status = "Documento in sola lettura".to_string();
-            return;
+            return false;
         }
         let selection = editor.selection();
         let sel = (selection.anchor.0 as usize, selection.head.0 as usize);
         let Some(edit) = op(editor.text(), sel) else {
             self.status = "Nessuna modifica".to_string();
-            return;
+            return false;
         };
+        // I comandi da menu sono passi undo distinti: non si fondono con
+        // la digitazione precedente (finestra di 300 ms del buffer).
+        editor.break_undo_group();
         editor.set_selection(Selection {
             anchor: ByteOffset(edit.start as u64),
             head: ByteOffset(edit.end as u64),
         });
         if !editor.insert(&edit.text) {
             self.status = "Modifica non applicata".to_string();
-            return;
+            return false;
         }
         editor.set_selection(Selection {
             anchor: ByteOffset(edit.selection.0 as u64),
@@ -1183,14 +1231,61 @@ impl State {
         // Le modifiche via edit_with/find-sostituisci contano come
         // digitazione per la rinomina sincronizzata degli ambienti.
         env_sync::follow(self);
+        true
+    }
+
+    /// Registra il rilevamento/encoding dopo un'apertura o ricarica dal
+    /// disco: BOM UTF-8 presente nel file, altrimenti UTF-8 semplice.
+    fn replace_encoding_for_file(
+        &mut self,
+        tab: TabId,
+        detection: Option<oxi_encoding::Detection>,
+    ) {
+        self.encodings.remove(&tab);
+        self.detections.remove(&tab);
+        if let Some(detection) = detection {
+            if let Some(choice) =
+                menu::EncodingChoice::from_detection(detection.label, detection.bom.is_some())
+            {
+                self.encodings.insert(tab, choice);
+            }
+            self.detections.insert(tab, detection);
+        }
     }
 
     /// Rilegge da disco il documento della scheda.
     pub(crate) fn reload_tab(&mut self, tab: TabId, path: &Path) {
-        match Editor::open(path) {
-            Ok(mut editor) => {
+        if self.sheet_tabs.contains_key(&tab) {
+            match sheet_tab::SheetTab::open(path.to_path_buf()) {
+                Ok(sheet) => {
+                    self.doc_stats.insert(tab, (sheet.rows.len() as u64, 0));
+                    self.sheet_tabs.insert(tab, sheet);
+                    self.model.apply(Command::SetModified {
+                        tab,
+                        modified: false,
+                    });
+                    self.status = format!("Ricaricato {}", path.display());
+                }
+                Err(error) => self.status = format!("{}: {error}", path.display()),
+            }
+            return;
+        }
+        if let std::collections::hash_map::Entry::Occupied(mut entry) = self.pdf_tabs.entry(tab) {
+            entry.insert(pdf_tab::PdfTab::open(path.to_path_buf()));
+            self.status = format!("Ricaricato {}", path.display());
+            return;
+        }
+        match open_file_editor(path) {
+            Ok((mut editor, detection, read_only)) => {
                 self.settings.apply(&mut editor);
                 editor.set_keyboard_enabled(self.editor_keyboard);
+                editor.set_read_only(read_only);
+                if read_only {
+                    self.readonly.insert(tab);
+                } else {
+                    self.readonly.remove(&tab);
+                }
+                self.replace_encoding_for_file(tab, detection);
                 self.doc_stats
                     .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
                 self.documents.insert(tab, editor);
@@ -1198,11 +1293,33 @@ impl State {
                     tab,
                     modified: false,
                 });
+                let _ = self.follow_mtimes.remove(&tab);
+                if let Ok(meta) = fs::metadata(path) {
+                    self.follow_mtimes.insert(
+                        tab,
+                        (
+                            meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                            meta.len(),
+                        ),
+                    );
+                }
+                self.git_cache.remove(&tab);
                 self.refresh_outline();
                 self.refresh_markdown();
                 self.status = format!("Ricaricato {}", path.display());
             }
             Err(error) => self.status = format!("{}: {error}", path.display()),
+        }
+    }
+
+    /// Ricarica la scheda mantenendo la selezione (follow file).
+    pub(crate) fn reload_tab_preserving(&mut self, tab: TabId, path: &Path) {
+        let selection = self.documents.get(&tab).map(Editor::selection);
+        self.reload_tab(tab, path);
+        if let Some(selection) = selection
+            && let Some(editor) = self.documents.get_mut(&tab)
+        {
+            editor.set_selection(selection);
         }
     }
 
@@ -1279,18 +1396,31 @@ impl State {
         self.settings.push_recent(path);
     }
 
-    pub(crate) fn save_tab(&mut self, tab: TabId) {
+    pub(crate) fn save_tab(&mut self, tab: TabId) -> bool {
+        self.save_tab_impl(tab, None)
+    }
+
+    /// Salva la scheda su un percorso esplicito (SaveAs): il modello
+    /// aggiorna il percorso solo se il salvataggio è riuscito.
+    pub(crate) fn save_tab_to(&mut self, tab: TabId, path: &Path) -> bool {
+        self.save_tab_impl(tab, Some(path))
+    }
+
+    fn save_tab_impl(&mut self, tab: TabId, override_path: Option<&Path>) -> bool {
         if self.sheet_tabs.contains_key(&tab) {
             let _ = sheet_tab::update(self, tab, sheet_tab::Edit::Save);
-            return;
+            return self
+                .sheet_tabs
+                .get(&tab)
+                .is_some_and(|sheet| !sheet.modified);
         }
         if self.pdf_tabs.contains_key(&tab) {
             self.status = "PDF: il visualizzatore è in sola lettura".to_string();
-            return;
+            return false;
         }
         if self.readonly.contains(&tab) {
             self.status = "File in sola lettura: salvataggio rifiutato".to_string();
-            return;
+            return false;
         }
         if let Some(source) = self.odt_sources.get(&tab) {
             self.pending_odt_save = Some(tab);
@@ -1298,27 +1428,33 @@ impl State {
                 "{}: salvataggio consentito solo in Markdown",
                 source.display()
             );
-            return;
+            return false;
         }
         if let Some(source) = self.spreadsheet_sources.get(&tab) {
             self.pending_spreadsheet_save = Some(tab);
             self.status = format!("{}: salvataggio consentito solo in CSV", source.display());
-            return;
+            return false;
         }
-        let snapshot = self.model.snapshot();
-        let Some(path) = snapshot
-            .tabs
-            .iter()
-            .find(|entry| entry.id == tab)
-            .and_then(|entry| entry.path.clone())
-        else {
-            self.close_menus();
-            self.status = "Save As non ancora collegato in U3".to_string();
-            return;
+        let path = match override_path {
+            Some(path) => path.to_path_buf(),
+            None => {
+                let snapshot = self.model.snapshot();
+                let Some(path) = snapshot
+                    .tabs
+                    .iter()
+                    .find(|entry| entry.id == tab)
+                    .and_then(|entry| entry.path.clone())
+                else {
+                    self.close_menus();
+                    self.status = "Save As non ancora collegato in U3".to_string();
+                    return false;
+                };
+                path
+            }
         };
         let ec_props = self.editorconfig_props(tab);
         let Some(editor) = self.documents.get(&tab) else {
-            return;
+            return false;
         };
         // Documento enorme letto a pezzi, UTF-8 senza BOM: scrittura diretta
         // dei pezzi, senza copie del testo in memoria.
@@ -1330,7 +1466,10 @@ impl State {
                 .is_none_or(|detection| detection.label == "UTF-8" && detection.bom.is_none())
         {
             self.save_piecewise(tab, &path);
-            return;
+            return self
+                .documents
+                .get(&tab)
+                .is_some_and(|editor| !editor.is_modified());
         }
         // Formattazione al salvataggio (come `apply_save_formatting`
         // upstream): trim degli spazi finali e newline a fine file,
@@ -1354,15 +1493,20 @@ impl State {
             }
             formatted
         };
+        let mut fmt_error = None;
         let formatted = if self.fmt_saved_on_save {
             match formatter_language(&editor.highlight_mode(), &path) {
-                Some(language) => format_saved_text(
-                    &self.plugins,
-                    &self.fmt_saved_commands,
-                    &language,
-                    formatted,
-                    &path,
-                ),
+                Some(language) => {
+                    let (text, error) = format_saved_text(
+                        &self.plugins,
+                        &self.fmt_saved_commands,
+                        &language,
+                        formatted,
+                        &path,
+                    );
+                    fmt_error = error;
+                    text
+                }
                 None => formatted,
             }
         } else {
@@ -1382,7 +1526,7 @@ impl State {
             Ok(bytes) => bytes,
             Err(error) => {
                 self.status = format!("Errore salvando {}: {error}", path.display());
-                return;
+                return false;
             }
         };
         if self.settings.backup_on_save() && path.exists() {
@@ -1391,7 +1535,7 @@ impl State {
             let backup_path = PathBuf::from(backup_os);
             if let Err(error) = fs::copy(&path, &backup_path) {
                 self.status = format!("Backup non riuscito {}: {error}", backup_path.display());
-                return;
+                return false;
             }
         }
         let permissions = std::fs::metadata(&path)
@@ -1409,7 +1553,7 @@ impl State {
         if let Err(error) = result {
             let _ = std::fs::remove_file(&temp);
             self.status = format!("Errore salvando {}: {error}", path.display());
-            return;
+            return false;
         }
         if let Some(editor) = self.documents.get_mut(&tab) {
             editor.mark_saved();
@@ -1424,11 +1568,16 @@ impl State {
         if self.active() == Some(tab) {
             self.ensure_git();
         }
-        self.status = format!("Salvato {}", path.display());
+        self.status = if let Some(error) = fmt_error {
+            format!("Salvato {} (formatter: {error})", path.display())
+        } else {
+            format!("Salvato {}", path.display())
+        };
         self.settings.push_recent(&path);
         local_history::snapshot(self, &path, &bytes);
         chktex_after_save(self, &path);
         user_languages::after_save(self, &path);
+        true
     }
 
     pub(crate) fn undo_active(&mut self, redo: bool) {
@@ -1459,6 +1608,7 @@ impl State {
             self.set_editor_keyboard(true);
         }
         self.popup = None;
+        self.popup_menu = None;
         self.context_menu = None;
         self.tab_context = None;
         self.bar_hover = None;

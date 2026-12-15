@@ -561,6 +561,7 @@ pub(crate) fn spell_task(state: &mut State) -> Task<Msg> {
     // grande le occorrenze sono ~15× le parole uniche), filtro della
     // cache verdetti e scrittura del file temporaneo. Solo la prosa:
     // comandi, chiavi e matematica non si controllano.
+    let tab = state.active().expect("editor attivo");
     let full_text = editor.text().to_string();
     let user_words: std::collections::HashSet<String> =
         state.settings.spell_user_words().into_iter().collect();
@@ -612,7 +613,7 @@ pub(crate) fn spell_task(state: &mut State) -> Task<Msg> {
                 Err(error) => Err(error.to_string()),
             }
         },
-        Msg::SpellDone,
+        move |result| Msg::SpellDone(tab, result),
     )
 }
 

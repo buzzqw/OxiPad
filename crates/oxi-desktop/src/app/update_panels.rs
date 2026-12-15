@@ -46,6 +46,8 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::FileBrowserNewFile(..)
             | Msg::FileBrowserNewFolder(..)
             | Msg::FileBrowserOpen(..)
+            | Msg::FileBrowserPathInput(..)
+            | Msg::FileBrowserPathSubmit
             | Msg::FileBrowserRename(..)
             | Msg::FileBrowserSelect(..)
             | Msg::FileBrowserSetRoot(..)
@@ -295,7 +297,17 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::SettingToggle(kind) => {
             match kind {
                 SettingKind::Theme => {
-                    state.settings.toggle_theme();
+                    if state.settings.follow_system_theme() {
+                        state.settings.toggle_follow_system_theme();
+                        let next = if state.settings.is_dark() {
+                            "Light"
+                        } else {
+                            "Dark"
+                        };
+                        state.settings.set_theme(next);
+                    } else {
+                        state.settings.toggle_theme();
+                    }
                 }
                 SettingKind::LineNumbers => {
                     state.settings.toggle_line_numbers();
@@ -552,6 +564,7 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             };
         }
         Msg::ToggleLeftPanel => {
+            state.focus_mode = false;
             // Chiude tutti i dock; li riapre com'erano (o il file browser).
             if state.panels.docks_open == 0 {
                 state.panels.docks_open = state.docks_last.max(1);
@@ -563,15 +576,25 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.panels.docks_open = 0;
                 state.set_editor_keyboard(true);
             }
+            state.save_workspace();
         }
         Msg::ToggleBottomPanel => {
+            state.focus_mode = false;
             state.panels.bottom_open = !state.panels.bottom_open;
+            state.save_workspace();
         }
         Msg::ToggleRightPanel => {
+            state.focus_mode = false;
             state.panels.right_open = !state.panels.right_open;
+            state.save_workspace();
             if state.panels.right_open {
+                state.refresh_outline();
                 state.refresh_markdown();
-                return request_pdf_preview(state);
+                let request = request_pdf_preview(state);
+                return match pdf_scroll_restore_active_task(state) {
+                    Some(scroll) => Task::batch([request, scroll]),
+                    None => request,
+                };
             }
         }
         Msg::CloseDock(index) => {
@@ -899,6 +922,20 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 && let Some(panel) = oxi_session::panel_of_bottom_tab(state.panels.bottom_tab)
             {
                 state.panels.activate_panel(panel);
+            }
+        }
+        Msg::FileBrowserPathInput(value) => state.file_browser_input = value,
+        Msg::FileBrowserPathSubmit => {
+            let raw = state.file_browser_input.trim().to_string();
+            state.file_browser_input.clear();
+            if raw.is_empty() {
+                return Task::none();
+            }
+            let path = PathBuf::from(&raw);
+            if path.is_dir() {
+                file_browser::set_root(state, path);
+            } else {
+                state.status = format!("Cartella non trovata: {raw}");
             }
         }
         Msg::FileBrowserUp => {

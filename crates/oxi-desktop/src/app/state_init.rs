@@ -92,6 +92,10 @@ impl State {
         let workspace = if no_session { None } else { workspace };
         let initial_note = settings.note.clone();
         let focus_mode = settings.focus_mode();
+        let panel_zoom = settings.panel_zoom();
+        let search_history = settings.string_list("search/history");
+        let find_history = settings.string_list("find/find_history");
+        let replace_history = settings.string_list("find/replace_history");
         // Migrazione una tantum del vecchio `build/engine` verso un override
         // del profilo LaTeX: chi aveva scelto un motore continua a usarlo.
         let mut profile_store = ProfileStore::load(paths::config_dir().join("build_profiles.json"));
@@ -178,7 +182,7 @@ impl State {
             startup_untitled: Vec::new(),
             last_recovery_write: None,
             recovery_fingerprint: None,
-            writing_goal: 0,
+            writing_goal: settings.writing_goal(),
             replace_open: false,
             replace_text: String::new(),
             info: None,
@@ -194,7 +198,11 @@ impl State {
             confirm_close: None,
             confirm_reload: false,
             find_open: false,
-            find: find_dock::Dock::default(),
+            find: find_dock::Dock {
+                find_history,
+                replace_history,
+                ..find_dock::Dock::default()
+            },
             find_query: String::new(),
             find_matches: Vec::new(),
             find_index: 0,
@@ -222,6 +230,7 @@ impl State {
             split: None,
             panel_of: HashMap::new(),
             file_browser_root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            file_browser_input: String::new(),
             file_browser_entries: Vec::new(),
             expanded_dirs: HashSet::new(),
             outline_filter: String::new(),
@@ -290,7 +299,7 @@ impl State {
             search_generation: 0,
             search_regex: false,
             search_whole_word: false,
-            search_history: Vec::new(),
+            search_history,
             search_filter: "*.py;*.txt;*.md;*.tex".to_string(),
             search_exclude: String::new(),
             search_case: false,
@@ -369,7 +378,7 @@ impl State {
             git_commit: None,
             git_credentials: None,
             git_discard: None,
-            panel_zoom: false,
+            panel_zoom,
             toast: None,
             welcome: false,
             no_session,
@@ -674,6 +683,19 @@ impl State {
                 }
                 tab
             };
+            if buffer.sheet {
+                let path = buffer.path.clone().unwrap_or_default();
+                if let Ok(sheet) = sheet_tab::SheetTab::from_csv(path, buffer.content.clone()) {
+                    self.doc_stats.insert(tab, (sheet.rows.len() as u64, 0));
+                    self.sheet_tabs.insert(tab, sheet);
+                    self.model.apply(Command::SetModified {
+                        tab,
+                        modified: true,
+                    });
+                    self.deferred_tabs.remove(&tab);
+                    continue;
+                }
+            }
             let mut editor = Editor::from_text(&buffer.content);
             if let Some(path) = &buffer.path {
                 editor.set_highlight_mode(HighlightMode::for_path(path));

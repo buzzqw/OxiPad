@@ -233,11 +233,18 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
             if let Some(line) = line
                 && let Some(editor) = state.active_editor_mut()
             {
-                let at = textops::offset_of_line(editor.text(), line, column);
+                let total = editor.line_count().max(1) as usize;
+                let clamped = line.clamp(1, total);
+                let at = textops::offset_of_line(editor.text(), clamped, column);
                 editor.set_selection(Selection::caret(ByteOffset(at as u64)));
                 editor.ensure_cursor_visible();
                 state.goto_open = false;
                 state.set_editor_keyboard(true);
+                state.status = if clamped != line {
+                    format!("Riga {line} fuori intervallo: vado alla riga {clamped} di {total}")
+                } else {
+                    format!("Riga {clamped}, colonna {}", column.max(1))
+                };
             } else {
                 state.status = "Numero di riga non valido (es. 120 oppure 120:5)".to_string();
             }
@@ -348,7 +355,7 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                 PromptKind::Bar(ask) => bar_dialogs::answer(state, ask, prompt.value),
                 PromptKind::RemoveEveryNth => match prompt.value.trim().parse::<usize>() {
                     Ok(n) if (2..=100).contains(&n) => {
-                        state.edit_with(|text, sel| {
+                        let applied = state.edit_with(|text, sel| {
                             textops::line_op(
                                 text,
                                 sel,
@@ -356,7 +363,9 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                                 tab_width,
                             )
                         });
-                        state.status = format!("Rimossa ogni {n}ª riga");
+                        if applied {
+                            state.status = format!("Rimossa ogni {n}ª riga");
+                        }
                     }
                     _ => state.status = "N deve essere un intero tra 2 e 100".to_string(),
                 },
@@ -582,6 +591,7 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                 PromptKind::WritingGoal => match prompt.value.trim().parse::<usize>() {
                     Ok(goal) => {
                         state.writing_goal = goal;
+                        state.settings.set_writing_goal(goal);
                         let words = state
                             .active_editor()
                             .map_or(0, |editor| textops::word_count(editor.text()).0);

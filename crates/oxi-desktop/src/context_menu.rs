@@ -477,6 +477,7 @@ pub(crate) fn run(state: &mut State, cmd: Cmd) -> Task<Msg> {
                 .popup_menu
                 .take()
                 .and_then(|menu| menu.items.into_iter().nth(index));
+            state.close_menus();
             match picked {
                 Some(PopupItem::Item(_, message)) => message,
                 _ => return Task::none(),

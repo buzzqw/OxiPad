@@ -367,6 +367,62 @@ impl AppSettings {
         self.set("view/split_sync_zoom", SettingValue::Bool(enabled))
     }
 
+    pub fn split_sync_cursor(&self) -> bool {
+        self.file
+            .get_bool("view/split_sync_cursor")
+            .unwrap_or(false)
+    }
+
+    pub fn set_split_sync_cursor(&mut self, enabled: bool) -> bool {
+        if enabled == self.split_sync_cursor() {
+            return false;
+        }
+        self.set("view/split_sync_cursor", SettingValue::Bool(enabled))
+    }
+
+    pub fn string_list(&self, key: &str) -> Vec<String> {
+        match self.file.get(key) {
+            Some(SettingValue::StringList(list)) => list,
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn set_string_list(&mut self, key: &str, list: &[String]) -> bool {
+        if self.string_list(key) == list {
+            return false;
+        }
+        self.set(key, SettingValue::StringList(list.to_vec()))
+    }
+
+    pub fn writing_goal(&self) -> usize {
+        self.file
+            .get_int("editor/writing_goal")
+            .unwrap_or(0)
+            .max(0)
+            .unsigned_abs() as usize
+    }
+
+    pub fn set_writing_goal(&mut self, goal: usize) -> bool {
+        if goal == self.writing_goal() {
+            return false;
+        }
+        self.set(
+            "editor/writing_goal",
+            SettingValue::Int(i64::try_from(goal).unwrap_or(0)),
+        )
+    }
+
+    pub fn panel_zoom(&self) -> bool {
+        self.file.get_bool("view/panel_zoom").unwrap_or(false)
+    }
+
+    pub fn set_panel_zoom(&mut self, enabled: bool) -> bool {
+        if enabled == self.panel_zoom() {
+            return false;
+        }
+        self.set("view/panel_zoom", SettingValue::Bool(enabled))
+    }
+
     pub fn git_gutter(&self) -> bool {
         self.file.get_bool("editor/git_gutter").unwrap_or(true)
     }
@@ -2380,6 +2436,9 @@ impl AppSettings {
 
     pub fn clear_recent(&mut self) {
         self.set("file/recent_paths", SettingValue::StringList(Vec::new()));
+        // Il menu Recenti mostra fissati + recenti: «Svuota elenco» deve
+        // svuotarlo davvero.
+        self.set("file/pinned_paths", SettingValue::StringList(Vec::new()));
     }
 
     /// File fissati in cima ai recenti (pin dal menu contestuale tab).

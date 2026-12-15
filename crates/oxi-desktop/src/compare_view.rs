@@ -532,6 +532,15 @@ pub fn open(state: &mut State, other: Option<Source>) -> Task<Msg> {
 }
 
 pub fn file_source(path: &Path) -> Result<Source, String> {
+    const MAX_COMPARE_BYTES: u64 = 4 * 1024 * 1024;
+    if let Ok(meta) = fs::metadata(path)
+        && meta.len() > MAX_COMPARE_BYTES
+    {
+        return Err(format!(
+            "File troppo grande per il confronto (max 4 MB): {}",
+            path.display()
+        ));
+    }
     let bytes = fs::read(path).map_err(|error| format!("Errore lettura file: {error}"))?;
     Ok(Source {
         name: format!(

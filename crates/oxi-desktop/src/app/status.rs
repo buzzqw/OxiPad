@@ -17,13 +17,9 @@ pub(crate) fn status_info(state: &State) -> statusbar::Info {
     let editor = tab.and_then(|tab| state.documents.get(&tab));
     let (line, column) = editor.map_or((0, 0), oxi_editor::Editor::cursor_position);
     let detection = tab.and_then(|tab| state.detections.get(&tab));
-    let line_ending = detection.map_or_else(
+    let line_ending = editor.map_or_else(
         || state.settings.default_line_ending_name(),
-        |d| match d.line_ending {
-            oxi_encoding::LineEnding::CrLf => "CRLF",
-            oxi_encoding::LineEnding::Cr => "CR",
-            _ => "LF",
-        },
+        |editor| editor.line_ending_label(),
     );
     let language = editor.map_or("Text", |e| match highlight_mode_label(e.highlight_mode()) {
         "Plain" => "Text",

@@ -24,11 +24,12 @@ impl State {
     }
 
     pub(crate) fn has_modified_documents(&self) -> bool {
-        self.model
-            .snapshot()
-            .tabs
-            .iter()
-            .any(|tab| tab.modified && self.documents.contains_key(&tab.id))
+        self.model.snapshot().tabs.iter().any(|tab| {
+            tab.modified
+                && (self.documents.contains_key(&tab.id)
+                    || self.sheet_tabs.contains_key(&tab.id)
+                    || self.remote_tabs.contains_key(&tab.id))
+        })
     }
 
     pub(crate) fn open_path_at(&mut self, path: PathBuf, line: u64, column: u64) -> bool {
@@ -87,14 +88,31 @@ impl State {
             let Some(path) = tab.path.clone() else {
                 continue;
             };
-            if dirty.contains(&path) || self.pdf_tabs.contains_key(&tab.id) {
+            if dirty.contains(&path)
+                || self.pdf_tabs.contains_key(&tab.id)
+                || self.sheet_tabs.contains_key(&tab.id)
+            {
                 continue;
             }
-            if let Ok(mut editor) = Editor::open(&path) {
+            if let Ok((mut editor, detection, read_only)) =
+                crate::app::state_documents::open_file_editor(&path)
+            {
                 self.settings.apply(&mut editor);
+                editor.set_keyboard_enabled(self.editor_keyboard);
+                editor.set_read_only(read_only);
+                if read_only {
+                    self.readonly.insert(tab.id);
+                } else {
+                    self.readonly.remove(&tab.id);
+                }
                 self.doc_stats
                     .insert(tab.id, (editor.line_count(), editor.buffer().len_bytes()));
                 self.documents.insert(tab.id, editor);
+                if let Some(detection) = detection {
+                    self.detections.insert(tab.id, detection);
+                } else {
+                    self.detections.remove(&tab.id);
+                }
             }
         }
         self.refresh_file_browser();
@@ -228,6 +246,18 @@ impl State {
             if !tab.modified && tab.path.is_some() {
                 continue;
             }
+            if let Some(sheet) = self.sheet_tabs.get(&tab.id) {
+                unsaved.push(UnsavedContent {
+                    content: sheet.recovery_text(),
+                    path: tab.path.clone(),
+                    spreadsheet_source: None,
+                    odt_source: None,
+                    sheet: true,
+                    line: 1,
+                    col: 1,
+                });
+                continue;
+            }
             let Some(editor) = self.documents.get(&tab.id) else {
                 continue;
             };
@@ -240,6 +270,7 @@ impl State {
                 path: tab.path.clone(),
                 spreadsheet_source: self.spreadsheet_sources.get(&tab.id).cloned(),
                 odt_source: self.odt_sources.get(&tab.id).cloned(),
+                sheet: false,
                 line: (line + 1) as u32,
                 col: (column + 1) as u32,
             });

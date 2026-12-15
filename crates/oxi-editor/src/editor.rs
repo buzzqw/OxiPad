@@ -1681,6 +1681,7 @@ impl Editor {
     /// Rimuove i cursori extra (Esc), mantenendo la selezione primaria.
     /// Restituisce `true` se c'era qualcosa da rimuovere.
     pub fn clear_extra_selections(&mut self) -> bool {
+        self.rectangle = None;
         if self.extra_selections.is_empty() {
             return false;
         }
@@ -1701,6 +1702,7 @@ impl Editor {
                 anchor: ByteOffset(start as u64),
                 head: ByteOffset(end as u64),
             };
+            self.rectangle = None;
             self.goal_column = None;
             return true;
         }
@@ -1728,6 +1730,7 @@ impl Editor {
             anchor: ByteOffset(start as u64),
             head: ByteOffset(end as u64),
         });
+        self.rectangle = None;
         self.goal_column = None;
         true
     }
@@ -1763,6 +1766,7 @@ impl Editor {
         }
         let changed = extras != self.extra_selections;
         self.extra_selections = extras;
+        self.rectangle = None;
         self.goal_column = None;
         changed
     }
@@ -1797,6 +1801,7 @@ impl Editor {
             return false;
         }
         let target = self.byte_at_column(target_line, goal);
+        self.rectangle = None;
         if heads.contains(&target) {
             return false;
         }
@@ -3240,6 +3245,7 @@ impl Editor {
     /// Imposta la selezione primaria (gli estremi vengono riportati su
     /// confini validi) e rimuove gli eventuali cursori extra.
     pub fn set_selection(&mut self, selection: Selection) {
+        self.rectangle = None;
         self.extra_selections.clear();
         self.selection = Selection {
             anchor: ByteOffset(self.clamp_offset(selection.anchor.0 as usize) as u64),

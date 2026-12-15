@@ -863,6 +863,12 @@ fn setup(env: &Env, state: &mut State, rt: &mut Runtime, action: &Action) {
             select(state, len, len);
         }
         Action::BibFormat | Action::BibSort(_) | Action::BibDuplicates => {
+            if let Some(tab) = state.active() {
+                state.model.apply(Command::SetPath {
+                    tab,
+                    path: env.file("test.bib"),
+                });
+            }
             set_text(state, BIB);
         }
         Action::ChooseCitation => {
@@ -3375,6 +3381,16 @@ fn check(
                 }
                 menu::EncodingChoice::Utf16Le => bytes.starts_with(&[0xFF, 0xFE]),
                 menu::EncodingChoice::Utf16Be => bytes.starts_with(&[0xFE, 0xFF]),
+                menu::EncodingChoice::Utf16LeNoBom => {
+                    let expected: Vec<u8> =
+                        "Ciao\n".encode_utf16().flat_map(u16::to_le_bytes).collect();
+                    bytes == expected
+                }
+                menu::EncodingChoice::Utf16BeNoBom => {
+                    let expected: Vec<u8> =
+                        "Ciao\n".encode_utf16().flat_map(u16::to_be_bytes).collect();
+                    bytes == expected
+                }
                 menu::EncodingChoice::Latin1 => bytes.ends_with(&[0xE8, 0x0A]),
                 menu::EncodingChoice::Latin15 => bytes.ends_with(&[0xA4, 0x0A]),
                 menu::EncodingChoice::Windows1252 => bytes.ends_with(&[0x80, 0x0A]),
@@ -4633,6 +4649,12 @@ fn every_menu_item_works() {
             let Entry::Item { action, .. } = entry else {
                 continue;
             };
+            // I linguaggi utente sono un registro globale: un test
+            // concorrente può aggiungerli/toglierli a metà collaudo.
+            if matches!(action, Action::SetLanguage(HighlightMode::Code(language)) if language.alias.starts_with("user-"))
+            {
+                continue;
+            }
             if items.iter().any(|(p, _, _)| *p == path) {
                 continue;
             }
@@ -6709,6 +6731,9 @@ fn build_uses_magic_project_root() {
 /// il tab anche se è stato aperto through un symlink.
 #[test]
 fn lsp_rename_matches_canonical_path() {
+    let _lsp_guard = LSP_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     isolate_network();
     if let Some(tool) = missing_tool(&Action::LspRename) {
         eprintln!("SKIP: server LSP assente: {tool}");
@@ -8192,6 +8217,7 @@ fn opening_a_file_from_the_file_manager_restores_the_previous_session() {
             path: Some(old.clone()),
             spreadsheet_source: None,
             odt_source: None,
+            sheet: false,
             line: 1,
             col: 0,
         }],
@@ -9140,8 +9166,14 @@ fn detached_windows_persist_title_and_gate_events() {
 /// Diagnostici LSP su un documento rotto: texlab deve produrre almeno
 /// un diagnostico vero (riferimento indefinito), non solo uno stato.
 /// In errore di server i diagnostici build esistenti restano (fix).
+/// Serializza i test che usano la variabile globale OXIPAD_LSP_COMMAND.
+static LSP_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn lsp_diagnostics_reports_undefined_reference() {
+    let _lsp_guard = LSP_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     isolate_network();
     if let Some(tool) = missing_tool(&Action::LspDiagnostics) {
         eprintln!("SKIP: strumento assente per i diagnostici LSP: {tool}");
@@ -9267,5 +9299,148 @@ fn clean_aux_now_uses_project_root() {
         env.file("chapter.aux").exists(),
         "chapter.aux rimosso: la pulizia deve colpire la radice"
     );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn modified_sheet_blocks_quit_and_enters_unsaved_contents() {
+    isolate_network();
+    let env = Env::new("sheet-quit");
+    let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
+    let task = run_action(&mut state, Action::SpreadsheetNew);
+    drive(&mut state, task, &mut rt);
+    let tab = state.active().expect("scheda foglio");
+    let _ = update(&mut state, Msg::Sheet(tab, sheet_tab::Edit::Click(0, 0)));
+    let _ = update(
+        &mut state,
+        Msg::Sheet(tab, sheet_tab::Edit::Bar("42".into())),
+    );
+    let _ = update(&mut state, Msg::Sheet(tab, sheet_tab::Edit::BarSubmit));
+    assert!(state.has_modified_documents(), "foglio modificato ignorato");
+    let unsaved = state.unsaved_contents(true);
+    assert!(
+        unsaved
+            .iter()
+            .any(|buffer| buffer.sheet && buffer.content.contains("42")),
+        "foglio assente dai buffer non salvati: {unsaved:?}"
+    );
+    let task = run_action(&mut state, Action::Quit);
+    drive(&mut state, task, &mut rt);
+    assert!(
+        state.pending_quit,
+        "Quit non chiede conferma col foglio modificato"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn reload_non_utf8_decodes_updates_detection_and_round_trips() {
+    isolate_network();
+    let env = Env::new("reload-latin1");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    let tab = state.active().unwrap();
+    let path = env.file("doc.tex");
+    // «café» in Latin-1: 63 61 66 E9 0A
+    let latin1 = vec![b'c', b'a', b'f', 0xE9, b'\n'];
+    fs::write(&path, &latin1).unwrap();
+    state.reload_tab(tab, &path);
+    assert_eq!(text(&state), "caf\u{e9}\n");
+    let detection = state.detections.get(&tab).expect("rilevamento");
+    assert_eq!(detection.label, "windows-1252");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn toggle_readonly_syncs_state_and_blocks_clipboard_mutation() {
+    isolate_network();
+    let env = Env::new("readonly-sync");
+    let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
+    let tab = state.active().unwrap();
+    let task = run_action(&mut state, Action::ToggleReadOnly);
+    drive(&mut state, task, &mut rt);
+    assert!(state.readonly.contains(&tab));
+    assert!(state.active_editor().unwrap().is_read_only());
+    let before = text(&state);
+    let at = before.find("foo").unwrap();
+    select(&mut state, at, at + 3);
+    let _ = state.copy_selection(true);
+    assert_eq!(
+        text(&state),
+        before,
+        "Ctrl+X muta un documento in sola lettura"
+    );
+    state.paste_clipboard("X");
+    assert_eq!(
+        text(&state),
+        before,
+        "Ctrl+V muta un documento in sola lettura"
+    );
+    let task = run_action(&mut state, Action::ToggleReadOnly);
+    drive(&mut state, task, &mut rt);
+    assert!(!state.readonly.contains(&tab));
+    assert!(!state.active_editor().unwrap().is_read_only());
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn bib_actions_reject_tex_and_accept_bib() {
+    isolate_network();
+    let env = Env::new("bib-guard");
+    let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
+    let before = text(&state);
+    let task = run_action(&mut state, Action::BibFormat);
+    drive(&mut state, task, &mut rt);
+    assert_eq!(text(&state), before, "BibFormat ha toccato un .tex");
+    assert!(state.status.contains(".bib"), "{}", state.status);
+    let tab = state.active().unwrap();
+    state.model.apply(Command::SetPath {
+        tab,
+        path: env.file("test.bib"),
+    });
+    set_text(&mut state, BIB);
+    let task = run_action(&mut state, Action::BibFormat);
+    drive(&mut state, task, &mut rt);
+    assert!(
+        text(&state).contains("author = {A}"),
+        "BibFormat non ha formattato il .bib: {}",
+        text(&state)
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn spell_done_for_another_tab_is_ignored() {
+    isolate_network();
+    let env = Env::new("spell-tab");
+    let (mut state, _) = fresh(&env, 1, Doc::Tex);
+    let active = state.active().unwrap();
+    let other = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .map(|tab| tab.id)
+        .find(|&id| id != active)
+        .unwrap();
+    state.spell_words = vec!["keep".into()];
+    let _ = update(
+        &mut state,
+        Msg::SpellDone(other, Ok("parola estranea\n".to_string())),
+    );
+    assert_eq!(state.spell_words, ["keep"]);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn magic_comment_replaces_existing_directive() {
+    isolate_network();
+    let env = Env::new("magic-comment");
+    let (mut state, mut rt) = fresh(&env, 1, Doc::Tex);
+    set_text(&mut state, "% !TEX program = pdflatex\nciao\n");
+    let task = run_action(&mut state, Action::MagicComment("% !TEX program = xelatex"));
+    drive(&mut state, task, &mut rt);
+    let now = text(&state);
+    assert_eq!(now.matches("% !TEX program").count(), 1, "{now}");
+    assert!(now.starts_with("% !TEX program = xelatex\n"), "{now}");
     let _ = fs::remove_dir_all(&env.root);
 }

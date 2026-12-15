@@ -1593,7 +1593,7 @@ pub fn dashboard_report(overview: &ProjectOverview) -> String {
         }
         lines.splice(3..3, [format!("File:          {joined}")]);
     }
-    for name in [
+    let names = [
         "latexmk",
         "pdflatex",
         "biber",
@@ -1602,8 +1602,18 @@ pub fn dashboard_report(overview: &ProjectOverview) -> String {
         "makeindex",
         "makeglossaries",
         "nomencl",
-    ] {
-        let status = probe_tool(name);
+    ];
+    let statuses: Vec<ToolStatus> = std::thread::scope(|scope| {
+        let handles: Vec<_> = names
+            .iter()
+            .map(|name| scope.spawn(move || probe_tool(name)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap_or_else(|_| probe_tool("")))
+            .collect()
+    });
+    for (name, status) in names.iter().zip(statuses) {
         lines.push(format!(
             "{:<16} {}",
             name,

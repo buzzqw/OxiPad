@@ -708,6 +708,9 @@ pub struct UnsavedContent {
     /// File ODT da cui è stato estratto il testo Markdown, se presente.
     #[serde(default)]
     pub odt_source: Option<PathBuf>,
+    /// Buffer di una scheda foglio di calcolo (testo CSV/TSV).
+    #[serde(default)]
+    pub sheet: bool,
     #[serde(default)]
     pub line: u32,
     #[serde(default)]
@@ -876,6 +879,7 @@ mod tests {
             path: None,
             spreadsheet_source: None,
             odt_source: None,
+            sheet: false,
             line: 1,
             col: 0,
         });
