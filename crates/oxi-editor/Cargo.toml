@@ -18,6 +18,8 @@ view = ["dep:iced"]
 highlight = ["dep:oxi-latex-lexer", "dep:oxi-syntax"]
 
 [dependencies]
+elsa = "1.11"
+memchr = "2"
 memmap2 = "0.9"
 oxi-text = { path = "../oxi-text" }
 oxi-latex-lexer = { path = "../oxi-latex-lexer", optional = true }

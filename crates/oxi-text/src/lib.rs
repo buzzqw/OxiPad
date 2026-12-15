@@ -214,6 +214,23 @@ fn classify_group(transaction: &Transaction) -> Option<LastGroup> {
     }
 }
 
+/// Append a piece, merging it into the previous one when both are
+/// contiguous in the same source (typing appends to `edit_bytes` one
+/// character at a time: without merging every keystroke is a piece).
+fn push_piece(out: &mut Vec<Piece>, piece: Piece) {
+    if piece.len == 0 {
+        return;
+    }
+    if let Some(last) = out.last_mut()
+        && last.source == piece.source
+        && last.start + last.len == piece.start
+    {
+        last.len += piece.len;
+        return;
+    }
+    out.push(piece);
+}
+
 fn is_pure_insert(edit: &Edit) -> bool {
     edit.start == edit.end && !edit.text.is_empty()
 }
@@ -228,6 +245,9 @@ pub struct TextBuffer {
     original: Original,
     edit_bytes: Vec<u8>,
     pieces: Vec<Piece>,
+    /// End offset (exclusive) of every piece, parallel to `pieces`: binary
+    /// search of the piece holding an offset instead of a linear walk.
+    piece_ends: Vec<u64>,
     byte_len: u64,
     line_starts: Option<Vec<u64>>,
     undo: Vec<Transaction>,
@@ -267,6 +287,7 @@ impl TextBuffer {
                 start: 0,
                 len,
             }],
+            piece_ends: vec![len],
             byte_len: len,
             line_starts: None,
             undo: Vec::new(),
@@ -312,6 +333,7 @@ impl TextBuffer {
                 start: 0,
                 len,
             }],
+            piece_ends: vec![len],
             byte_len: len,
             line_starts: None,
             undo: Vec::new(),
@@ -482,9 +504,10 @@ impl TextBuffer {
             return String::new();
         }
         let mut bytes = Vec::with_capacity((end - start) as usize);
-        let mut position = 0u64;
-        for piece in &self.pieces {
-            let piece_end = position + piece.len;
+        for index in self.piece_index(start)..self.pieces.len() {
+            let piece = self.pieces[index];
+            let position = self.piece_start(index);
+            let piece_end = self.piece_ends[index];
             let from = start.max(position);
             let to = end.min(piece_end);
             if from < to {
@@ -493,8 +516,7 @@ impl TextBuffer {
                 let slice_start = from_in_piece as usize;
                 bytes.extend_from_slice(&source[slice_start..slice_start + (to - from) as usize]);
             }
-            position = piece_end;
-            if position >= end {
+            if piece_end >= end {
                 break;
             }
         }
@@ -505,22 +527,15 @@ impl TextBuffer {
     }
 
     /// Byte at `offset`, looked up piece-locally (no full-text copy).
-    fn byte_at(&self, offset: u64) -> Option<u8> {
+    pub fn byte_at(&self, offset: u64) -> Option<u8> {
         if offset >= self.byte_len {
             return None;
         }
-        let mut position = 0u64;
-        for piece in &self.pieces {
-            let piece_end = position + piece.len;
-            if offset < piece_end {
-                let source = self.source(piece.source);
-                return source
-                    .get((piece.start + (offset - position)) as usize)
-                    .copied();
-            }
-            position = piece_end;
-        }
-        None
+        let index = self.piece_index(offset);
+        let piece = self.pieces[index];
+        self.source(piece.source)
+            .get((piece.start + (offset - self.piece_start(index))) as usize)
+            .copied()
     }
 
     /// UTF-8 boundary check on the piece table itself: in a valid UTF-8
@@ -724,17 +739,19 @@ impl TextBuffer {
             if !edit.text.is_empty() {
                 let start = self.edit_bytes.len() as u64;
                 self.edit_bytes.extend_from_slice(edit.text.as_bytes());
-                new_pieces.push(Piece {
-                    source: Source::Edit,
-                    start,
-                    len: edit.text.len() as u64,
-                });
+                push_piece(
+                    &mut new_pieces,
+                    Piece {
+                        source: Source::Edit,
+                        start,
+                        len: edit.text.len() as u64,
+                    },
+                );
             }
             cursor = edit.end.0;
         }
         self.emit_range(&mut new_pieces, cursor, self.byte_len);
-        self.pieces = new_pieces;
-        self.byte_len = self.pieces.iter().map(|piece| piece.len).sum();
+        self.set_pieces(new_pieces);
         // Maintain the cache incrementally when it exists; when it is
         // `None` it stays `None` and the next line query builds it once
         // (streaming over the piece sources, see `line_starts`).
@@ -775,23 +792,112 @@ impl TextBuffer {
         if end <= start {
             return;
         }
-        let mut position = 0u64;
-        for piece in &self.pieces {
-            let piece_end = position + piece.len;
+        let first = self.piece_index(start);
+        for index in first..self.pieces.len() {
+            let piece = self.pieces[index];
+            let position = self.piece_start(index);
+            let piece_end = self.piece_ends[index];
             let from = start.max(position);
             let to = end.min(piece_end);
             if from < to {
-                out.push(Piece {
-                    source: piece.source,
-                    start: piece.start + (from - position),
-                    len: to - from,
-                });
+                push_piece(
+                    out,
+                    Piece {
+                        source: piece.source,
+                        start: piece.start + (from - position),
+                        len: to - from,
+                    },
+                );
             }
-            position = piece_end;
-            if position >= end {
+            if piece_end >= end {
                 break;
             }
         }
+    }
+
+    /// Install a new piece list and its offset index.
+    fn set_pieces(&mut self, pieces: Vec<Piece>) {
+        self.piece_ends.clear();
+        let mut end = 0u64;
+        for piece in &pieces {
+            end += piece.len;
+            self.piece_ends.push(end);
+        }
+        self.pieces = pieces;
+        self.byte_len = end;
+    }
+
+    /// Index of the piece holding `offset` (the last piece for `offset ==
+    /// len`); 0 for an empty buffer.
+    fn piece_index(&self, offset: u64) -> usize {
+        self.piece_ends
+            .partition_point(|&end| end <= offset)
+            .min(self.pieces.len().saturating_sub(1))
+    }
+
+    fn piece_start(&self, index: usize) -> u64 {
+        if index == 0 {
+            0
+        } else {
+            self.piece_ends[index - 1]
+        }
+    }
+
+    /// Text of `[start, end)` borrowed from the piece sources when the
+    /// range lies inside one piece (the common case for a line or a
+    /// word): no copy. `None` when it spans pieces, is out of bounds or
+    /// is not on character boundaries.
+    pub fn borrow_range(&self, start: u64, end: u64) -> Option<&str> {
+        if start > end || end > self.byte_len {
+            return None;
+        }
+        if start == end {
+            return Some("");
+        }
+        let index = self.piece_index(start);
+        if end > self.piece_ends[index] {
+            return None;
+        }
+        let piece = self.pieces[index];
+        let from = (piece.start + (start - self.piece_start(index))) as usize;
+        let bytes = &self.source(piece.source)[from..from + (end - start) as usize];
+        std::str::from_utf8(bytes).ok()
+    }
+
+    /// Write the whole text to `out` piece by piece: no copy of the
+    /// buffer (saving a multi-GB edited file streams from the mapping and
+    /// the edit bytes).
+    pub fn write_to(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        for piece in &self.pieces {
+            let source = self.source(piece.source);
+            let start = piece.start as usize;
+            out.write_all(&source[start..start + piece.len as usize])?;
+        }
+        Ok(())
+    }
+
+    /// Number of pieces (diagnostics and tests).
+    pub fn piece_count(&self) -> usize {
+        self.pieces.len()
+    }
+
+    /// Drop the line index: callers that keep their own index (the
+    /// editor on huge files) stop paying its upkeep on every edit and its
+    /// 8 bytes per line. Line queries rebuild it on demand.
+    pub fn release_line_index(&mut self) {
+        self.line_starts = None;
+    }
+
+    /// The transaction undo would revert next / redo would re-apply next.
+    /// After [`Self::undo`], `redo_top().inverse` are the edits just
+    /// applied (coordinates in the text before the undo); after
+    /// [`Self::redo`], `undo_top().edits` likewise.
+    pub fn undo_top(&self) -> Option<&Transaction> {
+        self.undo.last()
+    }
+
+    pub fn redo_top(&self) -> Option<&Transaction> {
+        self.redo.last()
     }
 
     pub fn undo(&mut self) -> bool {
@@ -833,17 +939,19 @@ impl TextBuffer {
             if !edit.text.is_empty() {
                 let start = self.edit_bytes.len() as u64;
                 self.edit_bytes.extend_from_slice(edit.text.as_bytes());
-                new_pieces.push(Piece {
-                    source: Source::Edit,
-                    start,
-                    len: edit.text.len() as u64,
-                });
+                push_piece(
+                    &mut new_pieces,
+                    Piece {
+                        source: Source::Edit,
+                        start,
+                        len: edit.text.len() as u64,
+                    },
+                );
             }
             cursor = edit.end.0;
         }
         self.emit_range(&mut new_pieces, cursor, self.byte_len);
-        self.pieces = new_pieces;
-        self.byte_len = self.pieces.iter().map(|piece| piece.len).sum();
+        self.set_pieces(new_pieces);
         // Undo/redo restore the index by the same delta splice, using
         // the inverse/forward edit spans (coordinates in the text being
         // left), so an exact previous `line_starts` is recovered

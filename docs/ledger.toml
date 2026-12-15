@@ -677,3 +677,13 @@ crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/keymaps.rs"]
 notes = "Profilo come strato sopra le scorciatoie (le personalizzate vincono); i tasti che l'editor userebbe passano all'applicazione solo se il profilo li reclama. Menu LaTeX compatto spento per impostazione predefinita (barra di riferimento intatta): i sottomenu di snippet restano nella palette. Sequenze a due tasti di VS Code non supportate."
+
+[[feature]]
+id = "editor.piecewise-snapshot"
+title = "File enormi: snapshot a pezzi, indice a blocchi, salvataggio e ricerca in streaming"
+area = "editor"
+source = ["crates/oxi-editor/src/editor.rs", "crates/oxi-editor/src/line_index.rs", "crates/oxi-text/src/lib.rs"]
+crate = "oxi-editor"
+state = "done"
+tests = ["crates/oxi-editor/src/tests.rs", "crates/oxi-editor/src/line_index.rs", "crates/oxi-desktop/src/menu_audit.rs"]
+notes = "Prima modifica senza copia (1 GB: 97 ms, RSS 137 MB); tasto 15 µs; undo incrementale. Limiti in modalità a pezzi: niente colori, piegatura e completamento locale; ricerca a finestre (corrispondenze > 64 KB a cavallo possono sfuggire); Sostituisci tutto e file non UTF-8 fanno ancora una copia."

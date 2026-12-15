@@ -44,7 +44,7 @@ nine-language interface (it/en/de/es/fr/pl/ru/zh/hi).
 - `cargo test --release --workspace`: all green.
 - `cargo clippy --workspace --all-targets -- -D warnings`: green.
 - `cargo fmt --all -- --check`: green.
-- `python3 tools/ledger_check.py --strict`: 69 entries, 0 errors.
+- `python3 tools/ledger_check.py --strict`: 70 entries, 0 errors.
 - Full menu collaudo (`every_menu_item_works`): green — every menu leaf is
   executed with real effects (latexmk, synctex, texlab, git, rustfmt where
   present).
@@ -80,6 +80,38 @@ Tectonic is still unverified (Tectonic is not installed).
       on 1 MB): only the visible window is built now.
   - Partial redraw was not needed: iced 0.14 has no damage regions, and
     the editor draw is 0.4–1 ms; the rest of a frame is vsync wait.
+
+## Huge files: editing without copying
+
+- Files ≥ 64 MB (`MAPPED_SNAPSHOT_MIN_BYTES`) open on the mapping as
+  before; the **first edit no longer copies the file**: the editor reads
+  from the piece table (`TextSnapshot::Pieces`), slices inside one piece
+  are borrowed, the few that cross pieces are copied once per edit
+  (`elsa::FrozenMap`). Adjacent typed pieces merge; piece lookup is a
+  binary search.
+- One line index instead of two: the buffer releases its index after the
+  editor takes it; on huge edited files the index is block-based
+  (4096 starts per block with a per-block shift), so an edit costs
+  O(block + blocks), not O(lines).
+- Undo/redo apply only the transaction's edits (no full rebuild).
+- Measured on the N97, 1 GB / 17.3 M lines (`costo_modifica_file_enorme`,
+  ignored test with `OXIPAD_HUGE_FILE`): first edit 0.6 s → 97 ms and RSS
+  2.3 GB → 137 MB; keystroke 190 ms → 15 µs; newline 290 ms → 43 µs;
+  undo 2.6 s → 17 µs.
+- Desktop: save streams the pieces to a temporary file and renames it;
+  search runs in 8 MB line-aligned windows with 64 KB of context
+  (identical results to the whole-text search in the test); bracket
+  matching uses a 1 MB window; the build profile reads the first 1 MB.
+- Guarded by `oxi_editor::materializations()`: typing, moving, drawing,
+  timers, search and save on a huge edited file make **no** full copy
+  (`huge_file_typing_never_copies_the_whole_text`,
+  `huge_file_search_and_save_stream_without_copies`; reference-model fuzz
+  in both modes).
+- Limits in piece mode: no syntax colours, folding or local completion
+  (like outline and the LaTeX index above 64 MB); a match longer than
+  64 KB across two search windows can be missed; no save formatting or
+  local-history snapshot; non-UTF-8 or BOM huge files, Replace All and a
+  few rare commands (Vim registers, sorting) still build one full copy.
 
 ## Undo/redo
 

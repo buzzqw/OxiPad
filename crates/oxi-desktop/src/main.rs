@@ -2093,9 +2093,16 @@ fn document_text<'a>(state: &'a State, path: &Path) -> std::borrow::Cow<'a, str>
     active_path(state)
         .filter(|active| active == path)
         .and_then(|_| {
-            state
-                .active_editor()
-                .map(|editor| std::borrow::Cow::Borrowed(editor.text()))
+            state.active_editor().map(|editor| {
+                // Documento enorme letto a pezzi: solo la testa (magic
+                // comment, preambolo, radice del progetto), come per i
+                // file letti dal disco; niente copia di gigabyte.
+                if editor.is_piecewise() {
+                    std::borrow::Cow::Borrowed(editor.text_near(0, 1024 * 1024).1)
+                } else {
+                    std::borrow::Cow::Borrowed(editor.text())
+                }
+            })
         })
         .or_else(|| fs::read_to_string(path).ok().map(std::borrow::Cow::Owned))
         .unwrap_or(std::borrow::Cow::Borrowed(""))
@@ -6615,7 +6622,84 @@ fn compute_find_matches(
         .collect())
 }
 
+/// Ricerca su un documento enorme letto a pezzi: finestre di righe intere
+/// da [`PIECEWISE_FIND_WINDOW`] byte che si sovrappongono di
+/// [`PIECEWISE_FIND_OVERLAP`], così nessuna copia dell'intero testo. Una
+/// corrispondenza più lunga della sovrapposizione a cavallo di due finestre
+/// può sfuggire (limite documentato).
+const PIECEWISE_FIND_WINDOW: usize = 8 * 1024 * 1024;
+const PIECEWISE_FIND_OVERLAP: usize = 64 * 1024;
+
+fn piecewise_find_matches(
+    editor: &Editor,
+    query: &str,
+    use_regex: bool,
+    case_sensitive: bool,
+    whole_word: bool,
+    range: Option<(usize, usize)>,
+) -> Result<Vec<(u64, u64)>, String> {
+    let (from, to) = range.unwrap_or((0, editor.len_bytes()));
+    let mut found: Vec<(u64, u64)> = Vec::new();
+    // Finestre a inizio riga: `^` e `$` restano corretti.
+    let mut core_start = editor.line_start_at(from);
+    while core_start < to && found.len() < 10_000 {
+        let core_end = (core_start + PIECEWISE_FIND_WINDOW).min(to);
+        // Fine finestra: la riga dopo la sovrapposizione, intera.
+        let window_end = if core_end >= to {
+            to
+        } else {
+            let probe = (core_end + PIECEWISE_FIND_OVERLAP).min(to);
+            let next_line = editor.line_start_at(probe);
+            if next_line > core_end {
+                next_line
+            } else {
+                probe
+            }
+        };
+        // Contesto prima del nucleo: `^` (solo a inizio testo) e i
+        // lookbehind delle parole intere non scattano al bordo della finestra.
+        let window_start = if core_start == 0 {
+            0
+        } else {
+            editor.line_start_at(core_start.saturating_sub(PIECEWISE_FIND_OVERLAP))
+        };
+        let window = editor.read_range(window_start, window_end);
+        let matches =
+            compute_find_matches(&window, query, use_regex, case_sensitive, whole_word, None)?;
+        for (start, end) in matches {
+            let (start, end) = (start + window_start as u64, end + window_start as u64);
+            // Solo le corrispondenze che iniziano nel nucleo: quelle prima le
+            // ha trovate la finestra precedente, quelle dopo la successiva.
+            let in_core =
+                (start as usize) >= core_start && ((start as usize) < core_end || core_end >= to);
+            if in_core && (start as usize) >= from && (end as usize) <= to {
+                found.push((start, end));
+            }
+        }
+        if core_end >= to {
+            break;
+        }
+        // Il prossimo nucleo parte a inizio riga, al più tardi a `core_end`.
+        let next = editor.line_start_at(core_end);
+        core_start = if next > core_start { next } else { core_end };
+    }
+    found.sort_unstable();
+    found.dedup();
+    found.truncate(10_000);
+    Ok(found)
+}
+
 fn find_matches_for_state(state: &State, editor: &Editor) -> Result<Vec<(u64, u64)>, String> {
+    if editor.is_piecewise() {
+        return piecewise_find_matches(
+            editor,
+            &state.find_query,
+            state.find_regex,
+            state.find_case_sensitive,
+            state.find_whole_word,
+            find_range(state, editor),
+        );
+    }
     if state.find.smart && state.find.tab == 0 && state.find_query.split_whitespace().count() > 1 {
         let mut found = find_dock::smart_matches(
             editor.text(),

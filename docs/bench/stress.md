@@ -101,6 +101,16 @@ Remaining limits, honestly: the exact per-line indexes cost
 the **first edit still materializes a full owned copy** — viewing
 and navigating are lazy now, editing a multi-GB file is not.
 
+### Update (point 6): editing without the full copy
+
+The first edit no longer materializes the text: the editor reads the
+piece table directly, the buffer's line index is released (one index,
+not two) and huge edited files use a block line index. On the N97 with a
+1 GB / 17.3 M-line file: first edit 0.6 s → 97 ms, RSS 2.3 GB → 137 MB,
+keystroke at the start of the file 190 ms → 15 µs, undo 2.6 s → 17 µs.
+Save streams the pieces; search works in windows. See `docs/status.md`
+› Huge files.
+
 ## Limits of this campaign
 
 - GUI driving is via scripted `xdotool` keys on Xvfb (software

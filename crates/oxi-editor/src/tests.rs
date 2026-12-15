@@ -2025,147 +2025,164 @@ fn operazioni_casuali_mai_panico_e_undo_redo_coerenti() {
     let mut checked_steps = 0usize;
     let mut longest_redo = 0usize;
     let mut hit_limit = false;
-    for (di, initial) in docs.iter().enumerate() {
-        for seed in 0..8u64 {
-            let ctx = format!("doc {di} seme {seed}");
-            let mut state = 0x9e37_79b9_7f4a_7c15u64
-                ^ ((di as u64 + 1) * 0x2545_f491)
-                ^ (seed.wrapping_mul(0x5851_f42d_4c95_7f2d));
-            let mut e = Editor::from_text(initial);
-            let mut model = Model {
-                states: vec![(*initial).to_string()],
-                index: 0,
-            };
-            // Metà dei semi con molti edit: supera il limite dei 256 passi.
-            let (steps, history_weight) = if seed % 2 == 0 {
-                (1500, 10)
-            } else {
-                (2500, 30)
-            };
-            for step in 0..steps {
-                let before = e.text().to_string();
-                let choice = rnd(&mut state, history_weight);
-                let choice = if choice >= 10 {
-                    // Pesi extra: solo edit, per allungare la storia.
-                    0
-                } else {
-                    choice
-                };
-                match choice {
-                    2 => {
-                        let moved = e.undo();
-                        assert_eq!(moved, model.undo_depth() > 0, "{ctx} passo {step}: undo");
-                        if moved {
-                            model.index -= 1;
-                        }
-                    }
-                    3 => {
-                        let moved = e.redo();
-                        assert_eq!(moved, model.redo_depth() > 0, "{ctx} passo {step}: redo");
-                        if moved {
-                            model.index += 1;
-                        }
-                    }
-                    other => {
-                        match other {
-                            0 => {
-                                let _ = e.insert(fragments[rnd(&mut state, fragments.len())]);
-                            }
-                            1 => {
-                                let _ = e.delete_selected();
-                            }
-                            4 => {
-                                let len = e.text().len();
-                                let a = boundary_near(e.text(), rnd(&mut state, len + 1));
-                                let b = boundary_near(e.text(), rnd(&mut state, len + 1));
-                                e.set_selection(Selection {
-                                    anchor: ByteOffset(a),
-                                    head: ByteOffset(b),
-                                });
-                            }
-                            5 => {
-                                let k = [
-                                    Key::Left,
-                                    Key::Right,
-                                    Key::Up,
-                                    Key::Down,
-                                    Key::Home,
-                                    Key::End,
-                                    Key::Backspace,
-                                    Key::Delete,
-                                    Key::PageUp,
-                                    Key::PageDown,
-                                ][rnd(&mut state, 10)]
-                                .clone();
-                                let _ = key(&mut e, k);
-                            }
-                            6 => {
-                                let _ = e.fold_all();
-                            }
-                            7 => {
-                                e.unfold_all();
-                            }
-                            8 => {
-                                let text_now = e.text().to_string();
-                                let lines = text_now.matches('\n').count() as u64 + 1;
-                                let _ = e.highlight_lines(0, lines + 3);
-                                let _ = e.paragraph_bounds(rnd(&mut state, (lines + 2) as usize));
-                                let _ = e.is_line_folded(rnd(&mut state, (lines + 2) as usize));
-                            }
-                            _ => {
-                                let _ = e.handle(Message::MouseUp);
-                            }
-                        }
-                        if e.text() != before {
-                            model.edit(e.text());
-                        }
-                    }
+    // Due modalità: istantanea intera (documenti normali) e lettura a
+    // pezzi (documenti enormi in modifica): stesso modello, stesse verifiche.
+    for pieces in [false, true] {
+        for (di, initial) in docs.iter().enumerate() {
+            for seed in 0..8u64 {
+                let ctx = format!("doc {di} seme {seed} pezzi {pieces}");
+                let mut state = 0x9e37_79b9_7f4a_7c15u64
+                    ^ ((di as u64 + 1) * 0x2545_f491)
+                    ^ (seed.wrapping_mul(0x5851_f42d_4c95_7f2d));
+                let mut e = Editor::from_text(initial);
+                if pieces {
+                    e.force_pieces();
                 }
-                // Barriera: senza, il raggruppamento temporale (300 ms)
-                // fonde passi adiacenti in un unico passo di annullamento.
-                e.break_undo_group();
+                let mut model = Model {
+                    states: vec![(*initial).to_string()],
+                    index: 0,
+                };
+                // Metà dei semi con molti edit: supera il limite dei 256 passi.
+                let (steps, history_weight) = if seed % 2 == 0 {
+                    (1500, 10)
+                } else {
+                    (2500, 30)
+                };
+                for step in 0..steps {
+                    let before = e.text().to_string();
+                    let choice = rnd(&mut state, history_weight);
+                    let choice = if choice >= 10 {
+                        // Pesi extra: solo edit, per allungare la storia.
+                        0
+                    } else {
+                        choice
+                    };
+                    match choice {
+                        2 => {
+                            let moved = e.undo();
+                            assert_eq!(moved, model.undo_depth() > 0, "{ctx} passo {step}: undo");
+                            if moved {
+                                model.index -= 1;
+                            }
+                        }
+                        3 => {
+                            let moved = e.redo();
+                            assert_eq!(moved, model.redo_depth() > 0, "{ctx} passo {step}: redo");
+                            if moved {
+                                model.index += 1;
+                            }
+                        }
+                        other => {
+                            match other {
+                                0 => {
+                                    let _ = e.insert(fragments[rnd(&mut state, fragments.len())]);
+                                }
+                                1 => {
+                                    let _ = e.delete_selected();
+                                }
+                                4 => {
+                                    let len = e.text().len();
+                                    let a = boundary_near(e.text(), rnd(&mut state, len + 1));
+                                    let b = boundary_near(e.text(), rnd(&mut state, len + 1));
+                                    e.set_selection(Selection {
+                                        anchor: ByteOffset(a),
+                                        head: ByteOffset(b),
+                                    });
+                                }
+                                5 => {
+                                    let k = [
+                                        Key::Left,
+                                        Key::Right,
+                                        Key::Up,
+                                        Key::Down,
+                                        Key::Home,
+                                        Key::End,
+                                        Key::Backspace,
+                                        Key::Delete,
+                                        Key::PageUp,
+                                        Key::PageDown,
+                                    ][rnd(&mut state, 10)]
+                                    .clone();
+                                    let _ = key(&mut e, k);
+                                }
+                                6 => {
+                                    let _ = e.fold_all();
+                                }
+                                7 => {
+                                    e.unfold_all();
+                                }
+                                8 => {
+                                    let text_now = e.text().to_string();
+                                    let lines = text_now.matches('\n').count() as u64 + 1;
+                                    let _ = e.highlight_lines(0, lines + 3);
+                                    let _ =
+                                        e.paragraph_bounds(rnd(&mut state, (lines + 2) as usize));
+                                    let _ = e.is_line_folded(rnd(&mut state, (lines + 2) as usize));
+                                }
+                                _ => {
+                                    let _ = e.handle(Message::MouseUp);
+                                }
+                            }
+                            if e.text() != before {
+                                model.edit(e.text());
+                            }
+                        }
+                    }
+                    // Barriera: senza, il raggruppamento temporale (300 ms)
+                    // fonde passi adiacenti in un unico passo di annullamento.
+                    e.break_undo_group();
 
-                assert_eq!(e.text(), model.current(), "{ctx} passo {step}: testo");
-                assert_eq!(
-                    (e.buffer().undo_depth(), e.buffer().redo_depth()),
-                    (model.undo_depth(), model.redo_depth()),
-                    "{ctx} passo {step}: profondità undo/redo"
-                );
-                let text = e.text();
-                let sel = e.selection();
-                assert!(sel.start().0 <= text.len() as u64, "{ctx}");
-                assert!(sel.end().0 <= text.len() as u64, "{ctx}");
-                assert!(text.is_char_boundary(sel.start().0 as usize), "{ctx}");
-                assert!(text.is_char_boundary(sel.end().0 as usize), "{ctx}");
-                longest_redo = longest_redo.max(model.redo_depth());
-                hit_limit |= model.undo_depth() == Model::LIMIT;
-                checked_steps += 1;
-            }
+                    assert_eq!(e.text(), model.current(), "{ctx} passo {step}: testo");
+                    let expected_starts: Vec<usize> = std::iter::once(0)
+                        .chain(model.current().match_indices('\n').map(|(at, _)| at + 1))
+                        .collect();
+                    assert_eq!(
+                        e.line_starts_for_tests(),
+                        expected_starts,
+                        "{ctx} passo {step}: inizi riga"
+                    );
+                    assert_eq!(e.is_piecewise(), pieces, "{ctx}: modalità");
+                    assert_eq!(
+                        (e.buffer().undo_depth(), e.buffer().redo_depth()),
+                        (model.undo_depth(), model.redo_depth()),
+                        "{ctx} passo {step}: profondità undo/redo"
+                    );
+                    let text = e.text();
+                    let sel = e.selection();
+                    assert!(sel.start().0 <= text.len() as u64, "{ctx}");
+                    assert!(sel.end().0 <= text.len() as u64, "{ctx}");
+                    assert!(text.is_char_boundary(sel.start().0 as usize), "{ctx}");
+                    assert!(text.is_char_boundary(sel.end().0 as usize), "{ctx}");
+                    longest_redo = longest_redo.max(model.redo_depth());
+                    hit_limit |= model.undo_depth() == Model::LIMIT;
+                    checked_steps += 1;
+                }
 
-            // Fine sequenza: redo completo fino alla cima della storia,
-            // undo completo fino al primo stato conservato, di nuovo redo
-            // completo: si torna esattamente alla cima.
-            while e.redo() {
-                model.index += 1;
-                assert_eq!(e.text(), model.current(), "{ctx}: redo finale");
+                // Fine sequenza: redo completo fino alla cima della storia,
+                // undo completo fino al primo stato conservato, di nuovo redo
+                // completo: si torna esattamente alla cima.
+                while e.redo() {
+                    model.index += 1;
+                    assert_eq!(e.text(), model.current(), "{ctx}: redo finale");
+                }
+                assert_eq!(model.redo_depth(), 0, "{ctx}: redo finale incompleto");
+                let tip = e.text().to_string();
+                while e.undo() {
+                    model.index -= 1;
+                    assert_eq!(e.text(), model.current(), "{ctx}: undo completo");
+                }
+                assert_eq!(model.index, 0, "{ctx}: undo completo incompleto");
+                assert_eq!(e.text(), model.states[0], "{ctx}: primo stato");
+                if model.states.len() <= Model::LIMIT {
+                    assert_eq!(e.text(), *initial, "{ctx}: testo iniziale");
+                }
+                while e.redo() {}
+                assert_eq!(e.text(), tip, "{ctx}: redo completo torna alla cima");
             }
-            assert_eq!(model.redo_depth(), 0, "{ctx}: redo finale incompleto");
-            let tip = e.text().to_string();
-            while e.undo() {
-                model.index -= 1;
-                assert_eq!(e.text(), model.current(), "{ctx}: undo completo");
-            }
-            assert_eq!(model.index, 0, "{ctx}: undo completo incompleto");
-            assert_eq!(e.text(), model.states[0], "{ctx}: primo stato");
-            if model.states.len() <= Model::LIMIT {
-                assert_eq!(e.text(), *initial, "{ctx}: testo iniziale");
-            }
-            while e.redo() {}
-            assert_eq!(e.text(), tip, "{ctx}: redo completo torna alla cima");
         }
     }
     // Il test deve davvero esercitare i casi difficili.
-    assert!(checked_steps >= 6 * 8 * 1500, "{checked_steps}");
+    assert!(checked_steps >= 2 * 6 * 8 * 1500, "{checked_steps}");
     assert!(longest_redo >= 5, "redo mai profondo: {longest_redo}");
     assert!(hit_limit, "limite dei 256 passi mai raggiunto");
 }
@@ -2423,5 +2440,131 @@ fn piegatura_incrementale_coincide_con_ricalcolo() {
             .map(|(line, _)| line)
             .collect();
         assert_eq!(got, expected, "passo {step}: {:?}", editor.text());
+    }
+}
+
+/// Costo della modifica di un file enorme (misura, non asserzione):
+/// `OXIPAD_HUGE_FILE=/percorso cargo test --profile fast -p oxi-editor
+/// -- --ignored costo_modifica_file_enorme --nocapture`.
+#[test]
+#[ignore = "misura su file enorme fornito dall'esterno"]
+fn costo_modifica_file_enorme() {
+    use std::time::Instant;
+    fn rss_mb() -> u64 {
+        std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|s| {
+                s.lines()
+                    .find(|l| l.starts_with("VmRSS:"))
+                    .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+            })
+            .unwrap_or(0)
+            / 1024
+    }
+    let Ok(path) = std::env::var("OXIPAD_HUGE_FILE") else {
+        return;
+    };
+    let t = Instant::now();
+    let buffer = oxi_text::TextBuffer::from_path(&path).expect("apertura");
+    let mut e = Editor::new(buffer);
+    println!(
+        "apertura: {:?}, RSS {} MB, righe {}",
+        t.elapsed(),
+        rss_mb(),
+        e.line_count()
+    );
+    let t = Instant::now();
+    assert!(e.insert("x"));
+    println!(
+        "primo tasto (inizio file): {:?}, RSS {} MB",
+        t.elapsed(),
+        rss_mb()
+    );
+    let mut worst = std::time::Duration::ZERO;
+    let t = Instant::now();
+    for _ in 0..20 {
+        let k = Instant::now();
+        assert!(e.insert("y"));
+        e.break_undo_group();
+        worst = worst.max(k.elapsed());
+    }
+    println!(
+        "20 tasti a inizio file: media {:?}, peggiore {worst:?}",
+        t.elapsed() / 20
+    );
+    let k = Instant::now();
+    assert!(e.insert("\n"));
+    println!("a capo a inizio file: {:?}", k.elapsed());
+    let k = Instant::now();
+    assert!(e.undo());
+    println!("undo: {:?}, RSS {} MB", k.elapsed(), rss_mb());
+}
+
+/// Documento a pezzi: digitare, cancellare, andare a capo, muoversi,
+/// selezionare, annullare e disegnare (righe ed evidenziazione) non fanno
+/// mai una copia intera del testo.
+#[test]
+fn documento_a_pezzi_nessuna_copia_intera_sul_percorso_caldo() {
+    let text: String = (0..5000)
+        .map(|n| format!("riga {n} con àccenti e \t tab 日本\n"))
+        .collect();
+    let mut e = Editor::from_text(&text);
+    e.force_pieces();
+    let before = crate::materializations();
+    e.set_selection(Selection::caret(ByteOffset(text.len() as u64 / 2)));
+    for round in 0..50 {
+        for c in ["a", "è", "日", "(", ")", "{", "\"", " "] {
+            let _ = e.handle(Message::Key(KeyInput::text(c)));
+        }
+        let _ = key(&mut e, Key::Enter);
+        let _ = key(&mut e, Key::Tab);
+        let _ = key(&mut e, Key::Backspace);
+        let _ = key(&mut e, Key::Delete);
+        for k in [
+            Key::Left,
+            Key::Right,
+            Key::Up,
+            Key::Down,
+            Key::Home,
+            Key::End,
+        ] {
+            let _ = key(&mut e, k.clone());
+            let _ = shift(&mut e, k);
+        }
+        let _ = e.handle(Message::Key(KeyInput::new(Key::Left).ctrl()));
+        let _ = e.handle(Message::Key(KeyInput::new(Key::Right).ctrl()));
+        let _ = key(&mut e, Key::PageDown);
+        let _ = key(&mut e, Key::PageUp);
+        if round % 5 == 0 {
+            let _ = e.undo();
+            let _ = e.redo();
+        }
+        let (line, _) = e.cursor_position_of(e.selection().head);
+        let first = line.saturating_sub(20);
+        for n in first..first + 40 {
+            let _ = e.line_text(n);
+        }
+        let _ = e.highlight_lines(first, first + 40);
+        let _ = e.fold_markers();
+        let _ = e.selected_text();
+        e.break_undo_group();
+    }
+    let _ = key(&mut e, Key::End);
+    assert_eq!(
+        crate::materializations(),
+        before,
+        "una copia intera del testo sul percorso caldo"
+    );
+    // Il contenuto resta giusto: confronto finale con il testo intero.
+    let whole = e.text().to_string();
+    assert_eq!(crate::materializations(), before + 1);
+    let lines: Vec<&str> = whole.split('\n').collect();
+    assert_eq!(lines.len() as u64, e.line_count());
+    for (n, line) in lines.iter().enumerate() {
+        assert_eq!(
+            e.line_text(n as u64),
+            line.trim_end_matches('\r'),
+            "riga {n}"
+        );
     }
 }

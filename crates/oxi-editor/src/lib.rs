@@ -31,11 +31,13 @@ mod editor;
 #[cfg(feature = "highlight")]
 pub mod highlight;
 #[cfg(feature = "view")]
+mod line_index;
 mod view;
 
 pub use editor::{
     DEFAULT_COLUMNS, DEFAULT_ROWS, DiagKind, Diagnostic, Editor, GitMarkKind, GitMarks, Key,
-    KeyInput, Message, Metrics, Selection, VimMode, find_matching_pair,
+    KeyInput, MAPPED_SNAPSHOT_MIN_BYTES, Message, Metrics, Selection, VimMode, find_matching_pair,
+    materializations,
 };
 #[cfg(feature = "highlight")]
 pub use highlight::{HighlightClass, HighlightMode, HighlightSpan, StyledRun};

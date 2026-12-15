@@ -321,7 +321,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 && let Some(editor) = state.documents.get_mut(&tab)
             {
                 let before = editor.revision();
-                let before_len = editor.text().len();
+                let before_len = editor.len_bytes();
                 let selection_before = editor.selection();
                 if editor.handle(action) {
                     let after = editor.revision();
@@ -331,7 +331,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                     follow_sync = after != before || editor.selection() != selection_before;
                     if after != before && !state.snippet_stops.is_empty() {
                         // I tabstop snippet seguono l'edit corrente.
-                        let delta = editor.text().len() as i64 - before_len as i64;
+                        let delta = editor.len_bytes() as i64 - before_len as i64;
                         let caret_before = selection_before.head.0 as usize;
                         for stop in &mut state.snippet_stops {
                             if stop.0 > caret_before {

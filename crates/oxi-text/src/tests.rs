@@ -624,3 +624,42 @@ fn apply_rejects_invalid_edits_with_unchanged_errors() {
     assert_eq!(buffer.undo_depth(), 0);
     assert!(!buffer.undo());
 }
+
+/// Letture a pezzi: in prestito dentro un pezzo, `None` a cavallo; byte,
+/// scrittura in streaming e testo coincidono con la ricostruzione; la
+/// digitazione consecutiva non moltiplica i pezzi.
+#[test]
+fn piece_reads_borrow_and_typing_merges_pieces() {
+    let mut buffer = TextBuffer::from_bytes("abcdef\nghij\n".as_bytes().to_vec()).unwrap();
+    buffer.set_undo_group_window(Duration::ZERO);
+    for (at, c) in [(3u64, "X"), (4, "Y"), (5, "Z"), (6, "日")] {
+        buffer.apply(vec![Edit::insert(ByteOffset(at), c)]).unwrap();
+    }
+    let text = buffer.text();
+    assert_eq!(text, "abcXYZ日def\nghij\n");
+    // Originale | inserimenti contigui fusi | originale.
+    assert_eq!(buffer.piece_count(), 3);
+    assert_eq!(buffer.borrow_range(0, 3), Some("abc"));
+    assert_eq!(buffer.borrow_range(3, 9), Some("XYZ日"));
+    assert_eq!(buffer.borrow_range(2, 4), None, "a cavallo di due pezzi");
+    assert_eq!(buffer.borrow_range(6, 7), None, "dentro un carattere");
+    assert_eq!(buffer.text_range(2, 4), "cX");
+    for at in 0..text.len() as u64 {
+        assert_eq!(buffer.byte_at(at), Some(text.as_bytes()[at as usize]));
+    }
+    assert_eq!(buffer.byte_at(text.len() as u64), None);
+    let mut written = Vec::new();
+    buffer.write_to(&mut written).unwrap();
+    assert_eq!(written, text.as_bytes());
+    // Undo/redo: la transazione appena applicata è leggibile.
+    assert!(buffer.undo());
+    assert_eq!(buffer.redo_top().unwrap().inverse[0].text, "");
+    assert!(buffer.redo());
+    assert_eq!(buffer.undo_top().unwrap().edits[0].text, "日");
+    // Senza indice di righe il buffer continua a funzionare e lo ricostruisce.
+    buffer.release_line_index();
+    buffer
+        .apply(vec![Edit::insert(ByteOffset(0), "\n")])
+        .unwrap();
+    assert_eq!(buffer.line_count(), 4);
+}

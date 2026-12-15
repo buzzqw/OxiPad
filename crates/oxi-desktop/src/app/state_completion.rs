@@ -252,8 +252,9 @@ impl State {
             let Some(editor) = self.documents.get(&tab) else {
                 return;
             };
-            let text = editor.text();
-            let caret = (editor.selection().head.0 as usize).min(text.len());
+            // Documenti a pezzi: finestra di 1 MB attorno al cursore.
+            let (base, text) = editor.text_near(editor.selection().head.0 as usize, 1024 * 1024);
+            let caret = (editor.selection().head.0 as usize - base).min(text.len());
             let window = pair_window(text, caret);
             let near_pair = window
                 .bytes()
@@ -264,7 +265,7 @@ impl State {
                 oxi_editor::find_matching_pair(text, caret)
                     .map(|pair| {
                         pair.iter()
-                            .map(|(start, stop)| (*start as u64, *stop as u64))
+                            .map(|(start, stop)| ((base + start) as u64, (base + stop) as u64))
                             .collect()
                     })
                     .unwrap_or_default()
@@ -534,6 +535,11 @@ impl State {
         tab: TabId,
     ) -> Option<&mut completion::WordIndex> {
         let editor = self.documents.get(&tab)?;
+        // Documento enorme letto a pezzi: niente indice delle parole
+        // (sarebbe una copia e una scansione di tutto il testo).
+        if editor.is_piecewise() {
+            return None;
+        }
         let index = self.completion_word_index.entry(tab).or_default();
         index.update(editor.text(), editor.revision());
         Some(index)
@@ -612,9 +618,11 @@ impl State {
                 return;
             };
             (
-                (editor.selection().head.0 as usize).min(editor.text().len()),
+                (editor.selection().head.0 as usize).min(editor.len_bytes()),
                 editor.highlight_mode(),
-                editor.is_read_only(),
+                // Documento enorme letto a pezzi: completamento locale
+                // spento come struttura e indice oltre i 64 MB.
+                editor.is_read_only() || editor.is_piecewise(),
             )
         };
         if read_only {

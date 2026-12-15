@@ -1710,6 +1710,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "elsa"
+version = "1.11.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9abf33c656a7256451ebb7d0082c5a471820c31269e49d807c538c252352186e"
+dependencies = [
+ "stable_deref_trait",
+]
+
+[[package]]
 name = "encoding_rs"
 version = "0.8.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5122,7 +5131,9 @@ dependencies = [
 name = "oxi-editor"
 version = "1.0.0"
 dependencies = [
+ "elsa",
  "iced",
+ "memchr",
  "memmap2",
  "oxi-latex-lexer",
  "oxi-syntax",

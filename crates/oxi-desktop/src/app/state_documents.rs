@@ -477,14 +477,7 @@ impl State {
                 }),
         );
         let (eol, bom) = editor.map_or(("LF", false), |editor| {
-            let text = editor.text();
-            let eol = if text.contains("\r\n") {
-                "CRLF"
-            } else if text.contains('\r') {
-                "CR"
-            } else {
-                "LF"
-            };
+            let eol = editor.line_ending_label();
             let bom = self
                 .active()
                 .and_then(|tab| self.detections.get(&tab))
@@ -1166,6 +1159,60 @@ impl State {
         }
     }
 
+    /// Salvataggio di un documento a pezzi: i pezzi vanno sul disco uno
+    /// dopo l'altro (file temporaneo e rinomina atomica, come sempre; la
+    /// mappa del file originale resta valida perché il vecchio file non
+    /// viene mai riscritto sul posto). Niente formattazione al salvataggio
+    /// né cronologia locale: entrambe richiederebbero una copia di gigabyte.
+    fn save_piecewise(&mut self, tab: TabId, path: &Path) {
+        use std::io::Write;
+        if self.settings.backup_on_save() && path.exists() {
+            let mut backup_os = path.to_path_buf().into_os_string();
+            backup_os.push(".bak");
+            let backup_path = PathBuf::from(backup_os);
+            if let Err(error) = fs::copy(path, &backup_path) {
+                self.status = format!("Backup non riuscito {}: {error}", backup_path.display());
+                return;
+            }
+        }
+        let Some(editor) = self.documents.get(&tab) else {
+            return;
+        };
+        let permissions = std::fs::metadata(path)
+            .ok()
+            .map(|metadata| metadata.permissions());
+        let temp = path.with_extension(format!("oxi-save-{}", std::process::id()));
+        let result = std::fs::File::create(&temp)
+            .and_then(|file| {
+                let mut out = std::io::BufWriter::with_capacity(1024 * 1024, file);
+                editor.buffer().write_to(&mut out)?;
+                out.flush()?;
+                out.into_inner()
+                    .map_err(std::io::IntoInnerError::into_error)?
+                    .sync_all()
+            })
+            .and_then(|()| match &permissions {
+                Some(permissions) => std::fs::set_permissions(&temp, permissions.clone()),
+                None => Ok(()),
+            })
+            .and_then(|()| std::fs::rename(&temp, path));
+        if let Err(error) = result {
+            let _ = std::fs::remove_file(&temp);
+            self.status = format!("Errore salvando {}: {error}", path.display());
+            return;
+        }
+        self.model.apply(Command::SetModified {
+            tab,
+            modified: false,
+        });
+        self.git_cache.remove(&tab);
+        if self.active() == Some(tab) {
+            self.ensure_git();
+        }
+        self.status = format!("Salvato {}", path.display());
+        self.settings.push_recent(path);
+    }
+
     pub(crate) fn save_tab(&mut self, tab: TabId) {
         if self.sheet_tabs.contains_key(&tab) {
             let _ = sheet_tab::update(self, tab, sheet_tab::Edit::Save);
@@ -1207,6 +1254,18 @@ impl State {
         let Some(editor) = self.documents.get(&tab) else {
             return;
         };
+        // Documento enorme letto a pezzi, UTF-8 senza BOM: scrittura diretta
+        // dei pezzi, senza copie del testo in memoria.
+        if editor.is_piecewise()
+            && self.encodings.get(&tab).is_none()
+            && self
+                .detections
+                .get(&tab)
+                .is_none_or(|detection| detection.label == "UTF-8" && detection.bom.is_none())
+        {
+            self.save_piecewise(tab, &path);
+            return;
+        }
         // Formattazione al salvataggio (come `apply_save_formatting`
         // upstream): trim degli spazi finali e newline a fine file,
         // applicate al buffer così disco e documento restano coerenti.

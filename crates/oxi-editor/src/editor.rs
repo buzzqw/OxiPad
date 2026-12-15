@@ -7,14 +7,14 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::ops::Deref;
 use std::path::Path;
 use std::sync::Arc;
 
 use oxi_text::{BufferError, ByteOffset, Edit, TextBuffer};
 
-#[cfg(feature = "highlight")]
 use crate::highlight::{HighlightClass, HighlightMode, HighlightSpan, Highlighter, StyledRun};
+#[cfg(feature = "highlight")]
+use crate::line_index::LineIndex;
 
 /// Righe del viewport prima che il widget misuri lo spazio reale.
 pub const DEFAULT_ROWS: usize = 50;
@@ -625,9 +625,38 @@ pub const MAPPED_SNAPSHOT_MIN_BYTES: usize = 64 * 1024 * 1024;
 enum TextSnapshot {
     Owned(String),
     Mapped(Arc<memmap2::Mmap>),
+    /// Documento enorme in modifica: il testo è il piece table del buffer,
+    /// letto pezzo per pezzo (niente copia intera alla prima modifica).
+    Pieces,
+}
+
+// Copie intere del testo fatte da documenti a pezzi (vedi
+// [`Editor::whole`]): i test controllano che digitare, muoversi e
+// disegnare non ne facciano. Per thread: l'interfaccia lavora su un
+// thread solo, e i test paralleli non si sommano a vicenda.
+thread_local! {
+    static MATERIALIZATIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Numero di copie intere del testo fatte finora (su questo thread) da
+/// documenti a pezzi.
+#[must_use]
+pub fn materializations() -> usize {
+    MATERIALIZATIONS.with(Cell::get)
+}
+
+/// Testo della mappa (validata UTF-8 all'apertura).
+fn mapped_str(map: &memmap2::Mmap) -> &str {
+    // SAFETY: mappa validata UTF-8 in `TextBuffer::from_path` e
+    // immutabile (sola lettura): i byte non cambiano mai finché vive.
+    #[allow(unsafe_code)]
+    unsafe {
+        std::str::from_utf8_unchecked(map)
+    }
 }
 
 impl TextSnapshot {
+    #[cfg(test)]
     fn is_mapped(&self) -> bool {
         matches!(self, Self::Mapped(_))
     }
@@ -636,21 +665,9 @@ impl TextSnapshot {
         match self {
             Self::Owned(text) => text.replace_range(range, replacement),
             // Chi chiama deve materializzare prima (refresh_from_inner).
-            Self::Mapped(_) => debug_assert!(false, "replace_range su snapshot mappato"),
-        }
-    }
-}
-
-impl Deref for TextSnapshot {
-    type Target = str;
-
-    // SAFETY: mappa validata UTF-8 in `TextBuffer::from_path` e
-    // immutabile (sola lettura): i byte non cambiano mai finché vive.
-    #[allow(unsafe_code)]
-    fn deref(&self) -> &str {
-        match self {
-            Self::Owned(text) => text,
-            Self::Mapped(map) => unsafe { std::str::from_utf8_unchecked(map) },
+            Self::Mapped(_) | Self::Pieces => {
+                debug_assert!(false, "replace_range su snapshot mappato o a pezzi");
+            }
         }
     }
 }
@@ -664,7 +681,11 @@ pub struct Editor {
     /// Istantanea del testo, rigenerata a ogni modifica.
     text: TextSnapshot,
     /// Inizio (byte) di ogni riga logica.
-    line_starts: Vec<usize>,
+    line_starts: LineIndex,
+    /// Copia intera del testo a pezzi, fatta solo se qualcuno la chiede.
+    materialized: std::cell::OnceCell<String>,
+    /// Intervalli a cavallo di più pezzi già copiati (svuotato a ogni modifica).
+    slices: elsa::FrozenMap<(usize, usize), Box<str>>,
     selection: Selection,
     /// Cursori/selezioni aggiuntive del multi-cursore (la primaria è
     /// [`Editor::selection`]).
@@ -774,7 +795,7 @@ pub struct Editor {
 impl fmt::Debug for Editor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Editor")
-            .field("len_bytes", &self.text.len())
+            .field("len_bytes", &self.doc_len())
             .field("lines", &self.line_starts.len())
             .field("selection", &self.selection)
             .field("top_line", &self.top_line)
@@ -796,7 +817,9 @@ impl Editor {
         let mut editor = Self {
             buffer,
             text: TextSnapshot::Owned(String::new()),
-            line_starts: vec![0],
+            line_starts: LineIndex::default(),
+            materialized: std::cell::OnceCell::new(),
+            slices: elsa::FrozenMap::new(),
             selection: Selection::default(),
             extra_selections: Vec::new(),
             rectangle: None,
@@ -895,7 +918,87 @@ impl Editor {
 
     /// Testo corrente (istantanea coerente con il buffer).
     pub fn text(&self) -> &str {
-        &self.text
+        self.whole()
+    }
+
+    /// Testo attorno a `at`: `(inizio, finestra)`. Per i documenti normali
+    /// è tutto il testo (inizio 0, nessuna copia); per quelli a pezzi una
+    /// finestra di `radius` byte per lato, sui confini di carattere.
+    pub fn text_near(&self, at: usize, radius: usize) -> (usize, &str) {
+        if !self.is_piecewise() {
+            return (0, self.whole());
+        }
+        let len = self.doc_len();
+        let mut start = at.min(len).saturating_sub(radius);
+        while !self.is_boundary(start) {
+            start -= 1;
+        }
+        let mut end = at.saturating_add(radius).min(len);
+        while !self.is_boundary(end) {
+            end += 1;
+        }
+        (start, self.slice(start, end))
+    }
+
+    /// Fine riga del documento per la barra di stato e i menu: `"CRLF"`,
+    /// `"CR"` o `"LF"`. Per i documenti normali vale la presenza ovunque
+    /// nel testo; per quelli a pezzi la prima riga (niente scansione di
+    /// gigabyte a ogni costruzione dei menu).
+    pub fn line_ending_label(&self) -> &'static str {
+        if self.is_piecewise() {
+            return match self.line_ending() {
+                "\r\n" => "CRLF",
+                "\r" => "CR",
+                _ => "LF",
+            };
+        }
+        let text = self.whole();
+        if text.contains("\r\n") {
+            "CRLF"
+        } else if text.contains('\r') {
+            "CR"
+        } else {
+            "LF"
+        }
+    }
+
+    /// Testo di `[start, end)` senza cache: preso in prestito se possibile,
+    /// altrimenti copiato solo per chi lo chiede (ricerche a finestre su
+    /// documenti enormi: niente accumulo di copie fino alla modifica).
+    /// Gli estremi vengono portati sui confini di carattere e nel testo.
+    pub fn read_range(&self, start: usize, end: usize) -> std::borrow::Cow<'_, str> {
+        let len = self.doc_len();
+        let mut start = start.min(len);
+        while !self.is_boundary(start) {
+            start -= 1;
+        }
+        let mut end = end.clamp(start, len);
+        while !self.is_boundary(end) {
+            end += 1;
+        }
+        match &self.text {
+            TextSnapshot::Pieces => match self.buffer.borrow_range(start as u64, end as u64) {
+                Some(text) => std::borrow::Cow::Borrowed(text),
+                None => std::borrow::Cow::Owned(self.buffer.text_range(start as u64, end as u64)),
+            },
+            _ => std::borrow::Cow::Borrowed(&self.whole()[start..end]),
+        }
+    }
+
+    /// Inizio della riga che contiene `offset`.
+    pub fn line_start_at(&self, offset: usize) -> usize {
+        self.line_starts
+            .get(self.line_of(offset.min(self.doc_len())))
+    }
+
+    /// Lunghezza del testo in byte, senza materializzarlo.
+    pub fn len_bytes(&self) -> usize {
+        self.doc_len()
+    }
+
+    /// Vero se il documento è letto a pezzi (enorme e modificato).
+    pub fn is_piecewise(&self) -> bool {
+        matches!(self.text, TextSnapshot::Pieces)
     }
 
     /// Vero se l'istantanea è ancora la mappa del file (nessuna copia).
@@ -936,9 +1039,14 @@ impl Editor {
         if last < first {
             return Vec::new();
         }
+        // Documento a pezzi: niente colori (l'evidenziatore vuole il testo
+        // intero e un indice contiguo); i documenti enormi sono testo.
+        let Some(starts) = self.line_starts.as_flat() else {
+            return vec![Vec::new(); last - first + 1];
+        };
         self.highlighter
             .borrow_mut()
-            .lines(&self.text, &self.line_starts, first, last)
+            .lines(self.whole(), starts, first, last)
     }
 
     pub fn is_read_only(&self) -> bool {
@@ -1031,6 +1139,12 @@ impl Editor {
     /// Righe 0-based, `(intestazione, ultima riga)` inclusi.
     #[must_use]
     pub fn fold_regions(&self) -> Vec<(usize, usize)> {
+        // Documento enorme in modifica: la scansione di tutte le righe a
+        // ogni tasto costerebbe secondi; niente piegatura, come per
+        // struttura e indice oltre i 64 MB.
+        if self.is_piecewise() {
+            return Vec::new();
+        }
         let line_count = self.line_starts.len();
         let mut regions: Vec<(usize, usize)> = Vec::new();
 
@@ -1323,7 +1437,7 @@ impl Editor {
     pub fn update_word_highlights(&mut self, enabled: bool) {
         self.word_highlights.clear();
         let selection = self.selection;
-        if !enabled || selection.anchor != selection.head || self.text().len() > 200_000 {
+        if !enabled || selection.anchor != selection.head || self.doc_len() > 200_000 {
             return;
         }
         let text = self.text();
@@ -1457,7 +1571,7 @@ impl Editor {
             return 0;
         }
         let cursor = self.selection.head.0 as usize;
-        let chars: Vec<(usize, char)> = self.text.char_indices().collect();
+        let chars: Vec<(usize, char)> = self.whole().char_indices().collect();
         let at = chars
             .iter()
             .position(|(pos, _)| *pos >= cursor)
@@ -1486,25 +1600,24 @@ impl Editor {
         let word_end = if hi < chars.len() {
             chars[hi].0
         } else {
-            self.text.len()
+            self.doc_len()
         };
-        let word = &self.text[word_start..word_end];
+        let word = self.slice(word_start, word_end).to_string();
         if word.is_empty() {
             return 0;
         }
         self.marks.retain(|(_, _, c)| *c != color);
         let mut count = 0;
         let mut index = 0;
-        while let Some(found) = self.text[index..].find(word) {
+        while let Some(found) = self.whole()[index..].find(&word) {
             let start = index + found;
             let end = start + word.len();
             let before_ok = start == 0
-                || !self.text[..start]
+                || !self.whole()[..start]
                     .chars()
                     .next_back()
                     .is_some_and(word_char);
-            let after_ok =
-                end == self.text.len() || !self.text[end..].chars().next().is_some_and(word_char);
+            let after_ok = end == self.doc_len() || !self.char_at(end).is_some_and(word_char);
             if before_ok && after_ok {
                 self.marks.push((start as u64, end as u64, color));
                 count += 1;
@@ -1522,7 +1635,10 @@ impl Editor {
 
     /// Testo selezionato (vuoto se la selezione è vuota).
     pub fn selected_text(&self) -> &str {
-        &self.text[self.selection.start().0 as usize..self.selection.end().0 as usize]
+        self.slice(
+            self.selection.start().0 as usize,
+            self.selection.end().0 as usize,
+        )
     }
 
     /// Cursori/selezioni aggiuntive oltre alla primaria.
@@ -1755,7 +1871,7 @@ impl Editor {
     /// Contenuto della riga senza terminatore (`\n` o `\r\n`).
     pub fn line_text(&self, line: u64) -> &str {
         let line = (line as usize).min(self.line_starts.len() - 1);
-        &self.text[self.line_starts[line]..self.line_end(line)]
+        self.slice(self.line_starts.get(line), self.line_end(line))
     }
 
     /// Numero di righe visuali totali.
@@ -2082,8 +2198,8 @@ impl Editor {
     pub fn lsp_position(&self) -> (u64, u64) {
         let head = self.selection.head.0 as usize;
         let line = self.line_of(head);
-        let start = self.line_starts[line];
-        let column = self.text[start..head].encode_utf16().count();
+        let start = self.line_starts.get(line);
+        let column = self.slice(start, head).encode_utf16().count();
         (line as u64, column as u64)
     }
 
@@ -2091,8 +2207,8 @@ impl Editor {
     pub fn source_position(&self) -> (u64, u64) {
         let head = self.selection.head.0 as usize;
         let line = self.line_of(head);
-        let start = self.line_starts[line];
-        let column = self.text[start..head].chars().count();
+        let start = self.line_starts.get(line);
+        let column = self.slice(start, head).chars().count();
         (line as u64, column as u64)
     }
 
@@ -2269,14 +2385,13 @@ impl Editor {
 
     fn vim_line_start(&self, line: usize) -> usize {
         let line = self.clamp_line(line as u64);
-        self.line_starts[line]
+        self.line_starts.get(line)
     }
 
     fn vim_first_nonblank(&self, line: usize) -> usize {
         let start = self.vim_line_start(line);
-        let bytes = self.text.as_bytes();
         let mut at = start;
-        while at < bytes.len() && matches!(bytes[at], b' ' | b'\t') {
+        while self.byte(at).is_some_and(|b| matches!(b, b' ' | b'\t')) {
             at += 1;
         }
         // Non oltre la fine riga.
@@ -2314,7 +2429,7 @@ impl Editor {
     }
 
     fn vim_word_forward(&self, from: usize) -> usize {
-        let bytes = self.text.as_bytes();
+        let bytes = self.whole().as_bytes();
         let mut at = from.min(bytes.len());
         if at < bytes.len() {
             let class = Self::vim_word_class(bytes[at]);
@@ -2331,7 +2446,7 @@ impl Editor {
     }
 
     fn vim_word_backward(&self, from: usize) -> usize {
-        let bytes = self.text.as_bytes();
+        let bytes = self.whole().as_bytes();
         let mut at = from.min(bytes.len());
         while at > 0 && Self::vim_word_class(bytes[at - 1]) == 0 {
             at -= 1;
@@ -2346,7 +2461,7 @@ impl Editor {
     }
 
     fn vim_word_end(&self, from: usize) -> usize {
-        let bytes = self.text.as_bytes();
+        let bytes = self.whole().as_bytes();
         let mut at = (from + 1).min(bytes.len());
         while at < bytes.len() && Self::vim_word_class(bytes[at]) == 0 {
             at += 1;
@@ -2489,10 +2604,10 @@ impl Editor {
         if command.is_empty() || command == "noh" || command == "nohlsearch" {
             return true;
         }
-        let last_line = if self.text.is_empty() {
+        let last_line = if self.doc_len() == 0 {
             0
         } else {
-            self.line_of(self.text.len() - 1) as u64
+            self.line_of(self.doc_len() - 1) as u64
         };
         if command == "$" {
             return self.vim_move(self.vim_first_nonblank(last_line as usize));
@@ -2525,7 +2640,7 @@ impl Editor {
             return true;
         }
         let (start, end) = if whole {
-            (0, self.text.len())
+            (0, self.doc_len())
         } else {
             let (line, _) = self.cursor_position();
             (
@@ -2536,7 +2651,7 @@ impl Editor {
         if start >= end {
             return true;
         }
-        let slice = &self.text[start..end];
+        let slice = self.slice(start, end);
         let replaced = if global {
             slice.replace(old, new)
         } else {
@@ -2545,8 +2660,13 @@ impl Editor {
         if replaced == slice {
             return true;
         }
-        let updated = format!("{}{}{}", &self.text[..start], replaced, &self.text[end..]);
-        let changed = self.replace(0, self.text.len(), &updated);
+        let updated = format!(
+            "{}{}{}",
+            &self.whole()[..start],
+            replaced,
+            &self.whole()[end..]
+        );
+        let changed = self.replace(0, self.doc_len(), &updated);
         self.set_selection(Selection::caret(ByteOffset(start as u64)));
         changed
     }
@@ -2564,11 +2684,8 @@ impl Editor {
             'h' => {
                 let mut to = head;
                 for _ in 0..n {
-                    to = self.text[..to.min(self.text.len())]
-                        .char_indices()
-                        .last()
-                        .map(|(index, _)| index)
-                        .unwrap_or(to);
+                    let at = to.min(self.doc_len());
+                    to = self.char_before(at).map_or(to, |c| at - c.len_utf8());
                 }
                 self.vim_move(to)
             }
@@ -2577,7 +2694,7 @@ impl Editor {
                 for _ in 0..n {
                     let line_end = self.line_end(self.line_of(self.clamp_offset(to)));
                     if to < line_end {
-                        to += self.text[to..].chars().next().map_or(1, char::len_utf8);
+                        to += self.char_at(to).map_or(1, char::len_utf8);
                     }
                     to = to.min(line_end);
                 }
@@ -2644,10 +2761,10 @@ impl Editor {
                 let target = match count {
                     Some(number) => self.clamp_line(number.saturating_sub(1) as u64),
                     None => {
-                        if self.text.is_empty() {
+                        if self.doc_len() == 0 {
                             0
                         } else {
-                            self.line_of(self.text.len() - 1)
+                            self.line_of(self.doc_len() - 1)
                         }
                     }
                 };
@@ -2706,13 +2823,13 @@ impl Editor {
                     let start = self.selection.head.0 as usize;
                     let mut end = start;
                     for _ in 0..n {
-                        if end >= self.text.len() {
+                        if end >= self.doc_len() {
                             break;
                         }
-                        end += self.text[end..].chars().next().map_or(1, char::len_utf8);
+                        end += self.char_at(end).map_or(1, char::len_utf8);
                     }
                     if end > start {
-                        let register = self.text[start..end].to_string();
+                        let register = self.slice(start, end).to_string();
                         self.vim_delete_range(start, end, register, false)
                     } else {
                         true
@@ -2772,10 +2889,10 @@ impl Editor {
         let n = count.unwrap_or(1);
         if pending == 'g' {
             if matches!(key, Key::Text(text) if text == "g") {
-                let target = if self.text.is_empty() {
+                let target = if self.doc_len() == 0 {
                     0
                 } else {
-                    let last = self.line_of(self.text.len() - 1) as u64;
+                    let last = self.line_of(self.doc_len() - 1) as u64;
                     (n as u64).saturating_sub(1).min(last)
                 };
                 return self.vim_move(self.vim_first_nonblank(target as usize));
@@ -2790,7 +2907,7 @@ impl Editor {
                 let last = self.clamp_line(line as u64 + n as u64 - 1);
                 let mut start = self.vim_line_start(line);
                 let mut end = self.line_end(last);
-                let bytes = self.text.as_bytes();
+                let bytes = self.whole().as_bytes();
                 if end < bytes.len() && bytes[end] == b'\n' {
                     end += 1;
                 } else if start > 0 && end == bytes.len() {
@@ -2811,7 +2928,7 @@ impl Editor {
                 for _ in 0..n {
                     end = self.vim_word_end(end);
                 }
-                Some((head, (end + 1).min(self.text.len()), false))
+                Some((head, (end + 1).min(self.doc_len()), false))
             }
             Key::Text(text) if text.as_str() == "b" => {
                 let mut start = head;
@@ -2839,7 +2956,7 @@ impl Editor {
             return true;
         };
         let (start, end) = (start.min(end), end.max(start));
-        let register = self.text[start..end].to_string();
+        let register = self.slice(start, end).to_string();
         if delete {
             self.vim_delete_range(start, end, register, linewise)
         } else {
@@ -2855,7 +2972,7 @@ impl Editor {
     fn vim_delete_visual(&mut self) -> bool {
         let start = self.selection.anchor.0.min(self.selection.head.0) as usize;
         let end = self.selection.anchor.0.max(self.selection.head.0) as usize;
-        let register = self.text[start..end].to_string();
+        let register = self.slice(start, end).to_string();
         self.vim_mode = VimMode::Normal;
         self.vim_delete_range(start, end, register, false)
     }
@@ -2863,7 +2980,7 @@ impl Editor {
     fn vim_yank_visual(&mut self) -> bool {
         let start = self.selection.anchor.0.min(self.selection.head.0) as usize;
         let end = self.selection.anchor.0.max(self.selection.head.0) as usize;
-        self.vim_register = self.text[start..end].to_string();
+        self.vim_register = self.slice(start, end).to_string();
         self.vim_register_linewise = false;
         self.vim_mode = VimMode::Normal;
         self.move_head(start, false)
@@ -2881,7 +2998,7 @@ impl Editor {
             let (at, payload) = if next_line as u64 > line {
                 (self.vim_line_start(next_line), format!("{text}\n"))
             } else {
-                (self.text.len(), format!("\n{text}"))
+                (self.doc_len(), format!("\n{text}"))
             };
             self.set_selection(Selection::caret(ByteOffset(at as u64)));
             let changed = self.insert(&payload);
@@ -2891,7 +3008,7 @@ impl Editor {
         let line_end = self.line_end(self.line_of(self.clamp_offset(head)));
         let at = if after && head < line_end {
             let next = head + 1;
-            if next < self.text.len() && self.text.is_char_boundary(next) {
+            if next < self.doc_len() && self.is_boundary(next) {
                 next
             } else {
                 head
@@ -2984,17 +3101,17 @@ impl Editor {
                 let line = self.clamp_line(line);
                 let at = self.clamp_offset(self.byte_at_column(line, column as usize));
                 let is_word = |c: char| c.is_alphanumeric() || c == '_';
-                let char_at = self.text.get(at..).and_then(|rest| rest.chars().next());
+                let char_at = self.char_at(at);
                 let range = if char_at.is_some_and(is_word) {
                     self.word_range_at(at)
-                } else if at == self.line_end(line) && at > self.line_starts[line] {
+                } else if at == self.line_end(line) && at > self.line_starts.get(line) {
                     // Fine riga/testo (nessun carattere-parola in `at`):
                     // vale il carattere subito prima, sulla stessa riga,
                     // solo se è un carattere-parola.
                     let previous = self.prev_boundary(at);
-                    let prev_is_word = previous >= self.line_starts[line]
+                    let prev_is_word = previous >= self.line_starts.get(line)
                         && previous < at
-                        && self.text[previous..at].chars().next().is_some_and(is_word);
+                        && self.slice(previous, at).chars().next().is_some_and(is_word);
                     if prev_is_word {
                         self.word_range_at(at)
                     } else {
@@ -3129,7 +3246,7 @@ impl Editor {
         ranges.sort_unstable();
         let parts: Vec<&str> = ranges
             .iter()
-            .map(|(start, end)| &self.text[*start..*end])
+            .map(|(start, end)| self.slice(*start, *end))
             .collect();
         if parts.iter().all(|part| part.is_empty()) {
             String::new()
@@ -3155,7 +3272,7 @@ impl Editor {
         let (line, column) = self.cursor_position_of(start);
         let (end_line, _) = self.cursor_position_of(self.selection.end());
         // Materializza solo per il calcolo dell'incolla rettangolare.
-        let mut text = self.text.to_string();
+        let mut text = self.whole().to_string();
         let mut edits = Vec::new();
         let count = self.line_starts.len() as u64;
         let mut tail = String::new();
@@ -3183,7 +3300,7 @@ impl Editor {
             let length = (self.selection.end().0 - start.0) as usize;
             text.replace_range(from..from + length, "");
         }
-        let len = self.text.len();
+        let len = self.doc_len();
         let changed = self.replace(0, len, &text);
         let caret = self.offset_for(line, column);
         self.set_selection(Selection::caret(caret));
@@ -3214,24 +3331,24 @@ impl Editor {
             self.selection.start().0 as usize,
             self.selection.end().0 as usize,
         );
-        let at = (at.0 as usize).min(self.text.len());
+        let at = (at.0 as usize).min(self.doc_len());
         if start == end || (at >= start && at <= end && !copy) {
             self.set_selection(Selection::caret(ByteOffset(at as u64)));
             return false;
         }
-        let moved = self.text[start..end].to_string();
+        let moved = self.slice(start, end).to_string();
         let len = moved.len();
         self.extra_selections.clear();
         self.break_undo_group();
         let (from, to, replacement, selected_from) = if copy {
             (at, at, moved, at)
         } else if at < start {
-            (at, end, format!("{moved}{}", &self.text[at..start]), at)
+            (at, end, format!("{moved}{}", self.slice(at, start)), at)
         } else {
             (
                 start,
                 at,
-                format!("{}{moved}", &self.text[end..at]),
+                format!("{}{moved}", self.slice(end, at)),
                 at - len,
             )
         };
@@ -3254,11 +3371,11 @@ impl Editor {
     /// inserisce normalmente.
     fn insert_overwriting(&mut self, text: &str) -> bool {
         let head = self.selection.head.0 as usize;
-        if head >= self.text.len() {
+        if head >= self.doc_len() {
             return self.insert(text);
         }
         let next = self.next_boundary(head);
-        if self.text[head..next].starts_with(['\r', '\n']) {
+        if self.slice(head, next).starts_with(['\r', '\n']) {
             return self.insert(text);
         }
         self.replace(head, next, text)
@@ -3268,11 +3385,18 @@ impl Editor {
         if !self.buffer.undo() {
             return false;
         }
+        // Modifiche appena applicate: l'inverso della transazione passata
+        // sullo stack di redo, in coordinate del testo prima dell'undo.
+        let applied = self
+            .buffer
+            .redo_top()
+            .map(|transaction| transaction.inverse.clone())
+            .unwrap_or_default();
         let pair = self.undo_selections.pop();
         if let Some(pair) = pair.clone() {
             self.redo_selections.push(pair);
         }
-        self.after_history(pair.map(|(before, _)| before));
+        self.after_history(&applied, pair.map(|(before, _)| before));
         true
     }
 
@@ -3280,19 +3404,42 @@ impl Editor {
         if !self.buffer.redo() {
             return false;
         }
+        let applied = self
+            .buffer
+            .undo_top()
+            .map(|transaction| transaction.edits.clone())
+            .unwrap_or_default();
         let pair = self.redo_selections.pop();
         if let Some(pair) = pair.clone() {
             self.undo_selections.push(pair);
         }
-        self.after_history(pair.map(|(_, after)| after));
+        self.after_history(&applied, pair.map(|(_, after)| after));
         true
     }
 
-    fn after_history(&mut self, selection: Option<SelectionSet>) {
+    /// Dopo undo/redo: aggiornamento incrementale con le sole modifiche
+    /// applicate (prima: copia e riscansione di tutto il testo, 2,6 s su
+    /// 1 GB). Le pieghe si azzerano come prima.
+    fn after_history(&mut self, applied: &[Edit], selection: Option<SelectionSet>) {
         // Undo/redo ripristinano testi diversi: gli intervalli in
         // byte dei marchi non sono più affidabili, vanno rimossi.
         self.marks.clear();
-        self.refresh();
+        let mut edits: Vec<(usize, usize, &str)> = applied
+            .iter()
+            .map(|edit| {
+                (
+                    edit.start.0 as usize,
+                    edit.end.0 as usize,
+                    edit.text.as_str(),
+                )
+            })
+            .collect();
+        edits.sort_by_key(|&(start, end, _)| (start, end));
+        if edits.is_empty() {
+            self.refresh();
+        } else {
+            self.refresh_from_inner(&edits, true);
+        }
         self.revision += 1;
         self.goal_column = None;
         let selection = selection.unwrap_or_else(|| self.selections_state());
@@ -3325,7 +3472,7 @@ impl Editor {
                 "a" => {
                     self.selection = Selection {
                         anchor: ByteOffset(0),
-                        head: ByteOffset(self.text.len() as u64),
+                        head: ByteOffset(self.doc_len() as u64),
                     };
                     true
                 }
@@ -3355,7 +3502,7 @@ impl Editor {
                     let open = text.chars().next().unwrap_or_default();
                     if matches!(open, ')' | ']' | '}') {
                         let head = self.selection.head.0 as usize;
-                        if self.text[head..].starts_with(open) {
+                        if self.char_at(head) == Some(open) {
                             let next = head + open.len_utf8();
                             self.set_selection(Selection::caret(ByteOffset(next as u64)));
                             return true;
@@ -3364,16 +3511,16 @@ impl Editor {
                     if let Some(close) = closing_for(open) {
                         let (start, end) = self.selected_range();
                         if start != end {
-                            let selected = self.text[start..end].to_string();
+                            let selected = self.slice(start, end).to_string();
                             return self.replace(start, end, &format!("{open}{selected}{close}"));
                         }
                         let head = self.selection.head.0 as usize;
-                        if self.text[head..].starts_with(close) {
+                        if self.starts_with_at(head, close) {
                             let next = head + close.len();
                             self.set_selection(Selection::caret(ByteOffset(next as u64)));
                             return true;
                         }
-                        let previous = self.text[..head].chars().next_back();
+                        let previous = self.char_before(head);
                         let quote = matches!(open, '"' | '\'' | '`');
                         if quote && previous.is_some_and(char::is_alphanumeric) {
                             return self.insert(&text);
@@ -3467,7 +3614,7 @@ impl Editor {
                     } else {
                         false
                     }
-                } else if start < self.text.len() {
+                } else if start < self.doc_len() {
                     self.replace(start, self.next_boundary(start), "")
                 } else {
                     false
@@ -3528,7 +3675,8 @@ impl Editor {
                         if ctrl {
                             0
                         } else {
-                            self.line_starts[self.line_of(selection.head.0 as usize)]
+                            self.line_starts
+                                .get(self.line_of(selection.head.0 as usize))
                         }
                     })
                     .collect();
@@ -3541,7 +3689,7 @@ impl Editor {
                     .iter()
                     .map(|selection| {
                         if ctrl {
-                            self.clamp_offset(self.text.len())
+                            self.clamp_offset(self.doc_len())
                         } else {
                             self.line_end(self.line_of(selection.head.0 as usize))
                         }
@@ -3564,8 +3712,8 @@ impl Editor {
         }
         let head = self.selection.head.0 as usize;
         let line = self.line_of(head);
-        let start = self.line_starts[line];
-        let prefix = &self.text[start..head];
+        let start = self.line_starts.get(line);
+        let prefix = self.slice(start, head);
         let stripped = self.line_text(line as u64).trim_start();
         // Blocchi di codice Markdown o righe rientrate a mano.
         if stripped.starts_with("```") || prefix.starts_with('\t') || prefix.starts_with("    ") {
@@ -3796,7 +3944,7 @@ impl Editor {
     }
 
     fn delete_selections_multi(&mut self, backspace: bool, word: bool) -> bool {
-        let len = self.text.len();
+        let len = self.doc_len();
         let mut entries = Vec::with_capacity(self.selection_count());
         let mut changed = false;
         for (index, selection) in self.all_selections().iter().enumerate() {
@@ -3845,7 +3993,7 @@ impl Editor {
             let end = self.clamp_offset(selection.end().0 as usize);
             let first = self.line_of(start);
             let mut last = self.line_of(end);
-            if end > start && last > first && end == self.line_starts[last] {
+            if end > start && last > first && end == self.line_starts.get(last) {
                 last -= 1;
             }
             for line in first..=last {
@@ -3868,16 +4016,19 @@ impl Editor {
         }
         let head = self.clamp_offset(selection.head.0 as usize);
         let line = self.line_of(head);
-        let start = self.line_starts[line];
-        let indent: String = self.text[start..head]
+        let start = self.line_starts.get(line);
+        let indent: String = self
+            .slice(start, head)
             .chars()
             .take_while(|c| *c == ' ' || *c == '\t')
             .collect();
-        let before = self.text[start..head]
+        let before = self
+            .slice(start, head)
             .chars()
             .rev()
             .find(|c| !c.is_whitespace());
-        let after = self.text[head..self.line_end(line)]
+        let after = self
+            .slice(head, self.line_end(line))
             .chars()
             .find(|c| !c.is_whitespace());
         let unit = self.indent_unit();
@@ -3930,7 +4081,7 @@ impl Editor {
             .lines_touched_by_selections()
             .iter()
             .map(|&line| {
-                let at = self.line_starts[line];
+                let at = self.line_starts.get(line);
                 (at, at, unit.clone())
             })
             .collect();
@@ -3943,8 +4094,8 @@ impl Editor {
         let width = self.metrics.tab_width.max(1);
         let mut edits = Vec::new();
         for line in self.lines_touched_by_selections() {
-            let start = self.line_starts[line];
-            let text = &self.text[start..self.line_end(line)];
+            let start = self.line_starts.get(line);
+            let text = self.slice(start, self.line_end(line));
             let remove = if text.starts_with('\t') {
                 1
             } else {
@@ -3965,10 +4116,10 @@ impl Editor {
         let mut previous_end = 0usize;
         for (start, end, _) in &edits {
             if start > end
-                || *end > self.text.len()
+                || *end > self.doc_len()
                 || *start < previous_end
-                || !self.text.is_char_boundary(*start)
-                || !self.text.is_char_boundary(*end)
+                || !self.is_boundary(*start)
+                || !self.is_boundary(*end)
             {
                 return false;
             }
@@ -4036,10 +4187,10 @@ impl Editor {
         let mut previous_end = 0usize;
         for (start, end, _, _, _) in &entries {
             if start > end
-                || *end > self.text.len()
+                || *end > self.doc_len()
                 || *start < previous_end
-                || !self.text.is_char_boundary(*start)
-                || !self.text.is_char_boundary(*end)
+                || !self.is_boundary(*start)
+                || !self.is_boundary(*end)
             {
                 return false;
             }
@@ -4099,7 +4250,7 @@ impl Editor {
         if needle.is_empty() {
             return Vec::new();
         }
-        self.text
+        self.whole()
             .match_indices(needle)
             .map(|(start, value)| (start, start + value.len()))
             .collect()
@@ -4113,7 +4264,7 @@ impl Editor {
         let mut at = self.clamp_offset(from);
         while at > 0 {
             let previous = self.prev_boundary(at);
-            let Some(c) = self.text[previous..at].chars().next() else {
+            let Some(c) = self.slice(previous, at).chars().next() else {
                 break;
             };
             if is_word(c) {
@@ -4123,7 +4274,7 @@ impl Editor {
         }
         while at > 0 {
             let previous = self.prev_boundary(at);
-            let Some(c) = self.text[previous..at].chars().next() else {
+            let Some(c) = self.slice(previous, at).chars().next() else {
                 break;
             };
             if !is_word(c) {
@@ -4139,9 +4290,9 @@ impl Editor {
     fn next_word_boundary(&self, from: usize) -> usize {
         let is_word = |c: char| c.is_alphanumeric() || c == '_';
         let mut at = self.clamp_offset(from);
-        while at < self.text.len() {
+        while at < self.doc_len() {
             let next = self.next_boundary(at);
-            let Some(c) = self.text[at..next].chars().next() else {
+            let Some(c) = self.slice(at, next).chars().next() else {
                 break;
             };
             if is_word(c) {
@@ -4149,9 +4300,9 @@ impl Editor {
             }
             at = next;
         }
-        while at < self.text.len() {
+        while at < self.doc_len() {
             let next = self.next_boundary(at);
-            let Some(c) = self.text[at..next].chars().next() else {
+            let Some(c) = self.slice(at, next).chars().next() else {
                 break;
             };
             if !is_word(c) {
@@ -4176,17 +4327,15 @@ impl Editor {
         while last + 1 < line_count && !self.line_text(last as u64 + 1).trim().is_empty() {
             last += 1;
         }
-        let mut start = self.line_starts[first];
+        let mut start = self.line_starts.get(first);
         let mut end = self.line_end(last);
-        while start < end && self.text[start..].starts_with(|c: char| c.is_whitespace()) {
-            start = self.text[start..]
-                .chars()
-                .next()
-                .map_or(start, |c| start + c.len_utf8());
+        while start < end && self.char_at(start).is_some_and(char::is_whitespace) {
+            start = self.char_at(start).map_or(start, |c| start + c.len_utf8());
         }
         while end > start {
             let previous = self.prev_boundary(end);
-            if self.text[previous..end]
+            if self
+                .slice(previous, end)
                 .chars()
                 .next()
                 .is_some_and(|c| c.is_whitespace())
@@ -4209,7 +4358,7 @@ impl Editor {
         if start_para >= end_para || at < start_para || at > end_para {
             return (start_para, end_para);
         }
-        let slice = &self.text[start_para..end_para];
+        let slice = self.slice(start_para, end_para);
         let chars: Vec<(usize, char)> = slice.char_indices().collect();
         let at_rel = at - start_para;
         // Indice esclusivo di fine frase se in `i` inizia un terminatore.
@@ -4251,7 +4400,7 @@ impl Editor {
                 let previous = self.line_text(at_line as u64 - 1);
                 let previous = previous.trim_end();
                 if previous.ends_with('}') || previous.ends_with("\\\\") {
-                    let line_start = self.line_starts[at_line] - start_para;
+                    let line_start = self.line_starts.get(at_line) - start_para;
                     if let Some(at_index) = chars
                         .iter()
                         .position(|(byte, c)| *byte >= line_start && !c.is_whitespace())
@@ -4278,17 +4427,15 @@ impl Editor {
         if !found_start && !found_end {
             // Nessun terminatore nel paragrafo: la riga è l'unità.
             let line = self.line_of(at);
-            let mut start = self.line_starts[line];
+            let mut start = self.line_starts.get(line);
             let mut end = self.line_end(line);
-            while start < end && self.text[start..].starts_with(|c: char| c.is_whitespace()) {
-                start += self.text[start..]
-                    .chars()
-                    .next()
-                    .map_or(1, |c| c.len_utf8());
+            while start < end && self.char_at(start).is_some_and(char::is_whitespace) {
+                start += self.char_at(start).map_or(1, char::len_utf8);
             }
             while end > start {
                 let previous = self.prev_boundary(end);
-                if self.text[previous..end]
+                if self
+                    .slice(previous, end)
                     .chars()
                     .next()
                     .is_some_and(|c| c.is_whitespace())
@@ -4316,7 +4463,7 @@ impl Editor {
         let mut start = head;
         while start > 0 {
             let previous = self.prev_boundary(start);
-            let Some(c) = self.text[previous..start].chars().next() else {
+            let Some(c) = self.slice(previous, start).chars().next() else {
                 break;
             };
             if is_word(c) {
@@ -4326,9 +4473,9 @@ impl Editor {
             }
         }
         let mut end = head;
-        while end < self.text.len() {
+        while end < self.doc_len() {
             let next = self.next_boundary(end);
-            let Some(c) = self.text[end..next].chars().next() else {
+            let Some(c) = self.slice(end, next).chars().next() else {
                 break;
             };
             if is_word(c) {
@@ -4462,6 +4609,8 @@ impl Editor {
 
     fn refresh(&mut self) {
         self.refresh_highlighter(None);
+        self.materialized = std::cell::OnceCell::new();
+        self.slices = elsa::FrozenMap::new();
         let mapped = self
             .buffer
             .mapped_arc()
@@ -4471,50 +4620,51 @@ impl Editor {
             // inizi riga vengono dall'indice (già costruito in scansione
             // del buffer) invece di una seconda lettura completa.
             self.text = TextSnapshot::Mapped(map);
-            // Conversione in-place, senza clone dell'indice del buffer.
-            self.line_starts.clear();
-            let count = self.buffer.line_starts_slice().len();
-            self.line_starts.reserve(count);
-            for index in 0..count {
-                let offset = self.buffer.line_starts_slice()[index];
-                self.line_starts.push(offset as usize);
-            }
+            self.line_starts = LineIndex::Flat(self.buffer_line_starts());
+        } else if self.is_piecewise() {
+            // Ricalcolo completo di un documento a pezzi (raro: i percorsi
+            // normali sono incrementali): resta a pezzi.
+            self.line_starts = LineIndex::Flat(self.buffer_line_starts()).into_blocks();
         } else {
-            self.text = TextSnapshot::Owned(self.buffer.text());
-            self.line_starts.clear();
-            self.line_starts.push(0);
-            self.line_starts.extend(
-                self.text
-                    .bytes()
-                    .enumerate()
-                    .filter(|&(_, byte)| byte == b'\n')
-                    .map(|(index, _)| index + 1),
-            );
+            let text = self.buffer.text();
+            let starts: Vec<usize> = std::iter::once(0)
+                .chain(memchr::memchr_iter(b'\n', text.as_bytes()).map(|index| index + 1))
+                .collect();
+            self.text = TextSnapshot::Owned(text);
+            self.line_starts = LineIndex::Flat(starts);
         }
         self.mark_wrap_all();
-        let mut max_columns = 1;
-        if self.text.len() >= self.mapped_snapshot_min.max(1) {
+        let max_columns = if self.doc_len() >= self.mapped_snapshot_min.max(1) {
             // Oltre la soglia dello snapshot mappato (64 MB): niente scansione carattere per carattere
             // di tutto il file (e niente copie di righe enormi per
-            // misurarla). Lunghezza in byte da `line_starts`: per il
+            // misurarla). Lunghezza in byte dalle righe: per il
             // multibyte sovrastima la larghezza, innocuo per lo scroll.
-            for pair in self.line_starts.windows(2) {
-                max_columns = max_columns.max(pair[1] - pair[0]);
-            }
-            // L'ultima riga non ha un inizio successivo: senza questo un
-            // file di una sola riga enorme avrebbe `max_columns` = 1.
-            if let Some(&last) = self.line_starts.last() {
-                max_columns = max_columns.max(self.text.len() - last);
-            }
+            self.line_starts.longest_span(self.doc_len()).max(1)
         } else {
+            let mut max_columns = 1;
             for line in 0..self.line_starts.len() {
                 max_columns = max_columns.max(self.line_text(line as u64).chars().count());
             }
-        }
+            max_columns
+        };
         self.max_columns_value.set(max_columns);
         // Gli intervalli piegati sono validi finché il testo non cambia.
         self.folded.clear();
         self.fold_cache.replace(None);
+    }
+
+    /// Inizi riga dal buffer, convertiti; poi il buffer lascia il suo indice
+    /// (uno solo in memoria: 8 byte per riga risparmiati, e il buffer non
+    /// lo aggiorna più a ogni modifica).
+    fn buffer_line_starts(&mut self) -> Vec<usize> {
+        let starts = self
+            .buffer
+            .line_starts_slice()
+            .iter()
+            .map(|&offset| offset as usize)
+            .collect();
+        self.buffer.release_line_index();
+        starts
     }
 
     /// Incrementally refresh the `text` snapshot and `line_starts`
@@ -4543,18 +4693,24 @@ impl Editor {
         self.refresh_highlighter(edits.first().map(|&(start, _, _)| start));
         // Da snapshot mappato la prima modifica materializza lo stato
         // già post-edit del buffer: niente doppia applicazione.
-        let was_mapped = self.text.is_mapped();
+        // Mappa o pezzi: il buffer contiene già il testo post-edit, che
+        // l'istantanea legge direttamente (nessuna copia, nessuna seconda
+        // applicazione); la mappa diventa «a pezzi» alla prima modifica.
+        let from_buffer = matches!(self.text, TextSnapshot::Mapped(_) | TextSnapshot::Pieces);
+        self.materialized = std::cell::OnceCell::new();
+        self.slices = elsa::FrozenMap::new();
         // Piegatura, in coordinate pre-edit: `None` = regioni invariate.
         let fold_shifts = if clear_folds {
             None
         } else {
-            self.fold_line_shifts(edits, was_mapped)
+            self.fold_line_shifts(edits, from_buffer)
         };
-        if was_mapped {
-            self.text = TextSnapshot::Owned(self.buffer.text());
+        if from_buffer && !self.is_piecewise() {
+            self.text = TextSnapshot::Pieces;
+            self.line_starts = std::mem::take(&mut self.line_starts).into_blocks();
         }
         for &(start, end, inserted) in edits.iter().rev() {
-            if !was_mapped {
+            if !from_buffer {
                 self.text.replace_range(start..end, inserted);
             }
             // Solo il testo inserito: contare la riga intera a ogni tasto
@@ -4581,7 +4737,7 @@ impl Editor {
         }
         for &(start, end, inserted) in edits.iter().rev() {
             self.splice_wrap_for_edit(start, end, inserted);
-            Self::splice_line_starts(&mut self.line_starts, start, end, inserted);
+            self.line_starts.splice(start, end, inserted);
         }
         if clear_folds {
             self.folded.clear();
@@ -4619,23 +4775,24 @@ impl Editor {
     fn fold_line_shifts(
         &self,
         edits: &[(usize, usize, &str)],
-        was_mapped: bool,
+        from_buffer: bool,
     ) -> Option<Vec<(usize, usize, isize)>> {
-        let line_of = |offset: usize| self.line_starts.partition_point(|&s| s <= offset) - 1;
+        let line_of = |offset: usize| self.line_starts.count_le(offset) - 1;
         let neutral = |start: usize, end: usize, inserted: &str| {
             /// Oltre questa lunghezza di riga il confronto costerebbe come
             /// la scansione completa: si ricalcola e basta.
             const MAX_LINE: usize = 64 * 1024;
-            if was_mapped || inserted.contains(['\n', '\r']) {
+            // Dal buffer il testo è già quello nuovo: niente confronto.
+            if from_buffer || inserted.contains(['\n', '\r']) {
                 return false;
             }
             let line = line_of(start);
-            let line_start = self.line_starts[line];
+            let line_start = self.line_starts.get(line);
             let line_end = self.line_end(line);
             if end > line_end || line_end - line_start > MAX_LINE {
                 return false;
             }
-            let old = &self.text[line_start..line_end];
+            let old = self.slice(line_start, line_end);
             let mut new = String::with_capacity(old.len() + inserted.len());
             new.push_str(&old[..start - line_start]);
             new.push_str(inserted);
@@ -4661,25 +4818,6 @@ impl Editor {
                 })
                 .collect(),
         )
-    }
-
-    /// Single-edit `line_starts` splice; see [`Self::refresh_from`].
-    fn splice_line_starts(starts: &mut Vec<usize>, start: usize, end: usize, inserted: &str) {
-        let delta = inserted.len() as i64 - (end - start) as i64;
-        let keep_up_to = starts.partition_point(|&s| s <= start);
-        let tail_from = starts.partition_point(|&s| s <= end);
-        if delta != 0 {
-            for entry in &mut starts[tail_from..] {
-                *entry = (*entry as i64 + delta) as usize;
-            }
-        }
-        let new_starts: Vec<usize> = inserted
-            .bytes()
-            .enumerate()
-            .filter(|&(_, byte)| byte == b'\n')
-            .map(|(index, _)| start + index + 1)
-            .collect();
-        starts.splice(keep_up_to..tail_from, new_starts);
     }
 
     fn refresh_highlighter(&mut self, offset: Option<usize>) {
@@ -4719,19 +4857,120 @@ impl Editor {
     }
 
     fn line_of(&self, byte: usize) -> usize {
-        match self.line_starts.binary_search(&byte) {
-            Ok(line) => line,
-            Err(line) => line - 1,
+        self.line_starts.line_of(byte)
+    }
+
+    // ----- accesso al testo (snapshot intero, mappa o pezzi) ---------------
+
+    /// Lunghezza del documento in byte.
+    fn doc_len(&self) -> usize {
+        match &self.text {
+            TextSnapshot::Owned(text) => text.len(),
+            TextSnapshot::Mapped(map) => map.len(),
+            TextSnapshot::Pieces => self.buffer.len_bytes() as usize,
         }
+    }
+
+    /// Testo intero. Gratis per snapshot intero e mappa; sui pezzi
+    /// (documento enorme in modifica) materializza una copia, contata da
+    /// [`materializations`]: i percorsi di digitazione, movimento e disegno
+    /// non devono passare di qui.
+    fn whole(&self) -> &str {
+        match &self.text {
+            TextSnapshot::Owned(text) => text,
+            TextSnapshot::Mapped(map) => mapped_str(map),
+            TextSnapshot::Pieces => self.materialized.get_or_init(|| {
+                MATERIALIZATIONS.with(|count| count.set(count.get() + 1));
+                self.buffer.text()
+            }),
+        }
+    }
+
+    /// Testo di `[start, end)`. Sui pezzi è preso in prestito se sta in un
+    /// pezzo solo; altrimenti copiato una volta per intervallo fino alla
+    /// prossima modifica.
+    fn slice(&self, start: usize, end: usize) -> &str {
+        match &self.text {
+            TextSnapshot::Pieces => {
+                if let Some(text) = self.buffer.borrow_range(start as u64, end as u64) {
+                    return text;
+                }
+                assert!(
+                    start <= end && end <= self.doc_len(),
+                    "slice {start}..{end} fuori dal testo ({})",
+                    self.doc_len()
+                );
+                if let Some(text) = self.slices.get(&(start, end)) {
+                    return text;
+                }
+                self.slices.insert(
+                    (start, end),
+                    self.buffer
+                        .text_range(start as u64, end as u64)
+                        .into_boxed_str(),
+                )
+            }
+            _ => &self.whole()[start..end],
+        }
+    }
+
+    /// Byte in posizione `at`.
+    fn byte(&self, at: usize) -> Option<u8> {
+        match &self.text {
+            TextSnapshot::Pieces => self.buffer.byte_at(at as u64),
+            _ => self.whole().as_bytes().get(at).copied(),
+        }
+    }
+
+    fn is_boundary(&self, at: usize) -> bool {
+        match &self.text {
+            TextSnapshot::Pieces => {
+                at == 0
+                    || at == self.doc_len()
+                    || self.byte(at).is_some_and(|byte| byte & 0xC0 != 0x80)
+            }
+            _ => self.whole().is_char_boundary(at),
+        }
+    }
+
+    /// Carattere che inizia in `at` (`at` su un confine).
+    fn char_at(&self, at: usize) -> Option<char> {
+        if at >= self.doc_len() {
+            return None;
+        }
+        let end = (at + 4).min(self.doc_len());
+        let mut end_boundary = end;
+        while !self.is_boundary(end_boundary) {
+            end_boundary -= 1;
+        }
+        self.slice(at, end_boundary).chars().next()
+    }
+
+    /// Carattere che finisce in `at` (`at` su un confine).
+    fn char_before(&self, at: usize) -> Option<char> {
+        if at == 0 {
+            return None;
+        }
+        let mut start = at.saturating_sub(4);
+        while !self.is_boundary(start) {
+            start += 1;
+        }
+        self.slice(start, at).chars().next_back()
+    }
+
+    /// Vero se il testo in `at` comincia con `prefix`.
+    fn starts_with_at(&self, at: usize, prefix: &str) -> bool {
+        let end = at + prefix.len();
+        end <= self.doc_len() && self.is_boundary(end) && self.slice(at, end) == prefix
     }
 
     /// Fine del contenuto della riga (esclude `\n` e un `\r` che lo precede).
     fn line_end(&self, line: usize) -> usize {
-        let Some(&next) = self.line_starts.get(line + 1) else {
-            return self.text.len();
-        };
-        let mut end = next - 1;
-        if end > self.line_starts[line] && self.text.as_bytes()[end - 1] == b'\r' {
+        if line + 1 >= self.line_starts.len() {
+            return self.doc_len();
+        }
+        let mut end = self.line_starts.get(line + 1) - 1;
+        if end > self.line_starts.get(line) && self.byte(end - 1) == Some(b'\r') {
             end -= 1;
         }
         end
@@ -4739,31 +4978,41 @@ impl Editor {
 
     /// Terminatore per Invio: quello della prima riga (default `\n`).
     fn line_ending(&self) -> &'static str {
-        let bytes = self.text.as_bytes();
-        for (index, byte) in bytes.iter().enumerate() {
-            match byte {
-                b'\r' => {
-                    return if bytes.get(index + 1) == Some(&b'\n') {
+        // Solo la prima riga: niente scansione dell'intero documento.
+        let end = if self.line_starts.len() > 1 {
+            self.line_starts.get(1)
+        } else {
+            self.doc_len()
+        };
+        let mut at = 0;
+        while at < end {
+            match self.byte(at) {
+                Some(b'\r') => {
+                    return if self.byte(at + 1) == Some(b'\n') {
                         "\r\n"
                     } else {
                         "\r"
                     };
                 }
-                b'\n' => return "\n",
+                Some(b'\n') => return "\n",
                 _ => {}
             }
+            at += 1;
         }
         self.default_eol.unwrap_or("\n")
     }
 
     /// Riporta `byte` su un confine di carattere, fuori da una coppia CRLF.
     fn clamp_offset(&self, byte: usize) -> usize {
-        let mut byte = byte.min(self.text.len());
-        while !self.text.is_char_boundary(byte) {
+        let mut byte = byte.min(self.doc_len());
+        while !self.is_boundary(byte) {
             byte -= 1;
         }
-        let bytes = self.text.as_bytes();
-        if byte > 0 && byte < bytes.len() && bytes[byte - 1] == b'\r' && bytes[byte] == b'\n' {
+        if byte > 0
+            && byte < self.doc_len()
+            && self.byte(byte - 1) == Some(b'\r')
+            && self.byte(byte) == Some(b'\n')
+        {
             byte -= 1;
         }
         byte
@@ -4773,21 +5022,17 @@ impl Editor {
         if byte == 0 {
             return 0;
         }
-        if self.text[..byte].ends_with("\r\n") {
+        if byte >= 2 && self.byte(byte - 1) == Some(b'\n') && self.byte(byte - 2) == Some(b'\r') {
             return byte - 2;
         }
-        self.text[..byte]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(index, _)| index)
+        self.char_before(byte).map_or(0, |c| byte - c.len_utf8())
     }
 
     fn next_boundary(&self, byte: usize) -> usize {
-        let rest = &self.text[byte..];
-        if rest.starts_with("\r\n") {
+        if self.byte(byte) == Some(b'\r') && self.byte(byte + 1) == Some(b'\n') {
             return byte + 2;
         }
-        rest.chars().next().map_or(byte, |c| byte + c.len_utf8())
+        self.char_at(byte).map_or(byte, |c| byte + c.len_utf8())
     }
 
     fn advance(&self, column: usize, c: char) -> usize {
@@ -4801,9 +5046,9 @@ impl Editor {
 
     /// Colonna di visualizzazione (tab espansi) di `byte` nella riga `line`.
     fn display_column(&self, line: usize, byte: usize) -> usize {
-        let start = self.line_starts[line];
+        let start = self.line_starts.get(line);
         let byte = byte.clamp(start, self.line_end(line));
-        self.text[start..byte]
+        self.slice(start, byte)
             .chars()
             .fold(0, |column, c| self.advance(column, c))
     }
@@ -4816,10 +5061,10 @@ impl Editor {
 
     /// Byte più vicino alla colonna di visualizzazione `target`.
     fn byte_at_column(&self, line: usize, target: usize) -> usize {
-        let start = self.line_starts[line];
+        let start = self.line_starts.get(line);
         let end = self.line_end(line);
         let mut column = 0;
-        for (index, c) in self.text[start..end].char_indices() {
+        for (index, c) in self.slice(start, end).char_indices() {
             let next = self.advance(column, c);
             if target < next {
                 return if (target - column) * 2 < next - column {
@@ -4954,7 +5199,7 @@ impl Editor {
     /// Colonna di fine del contenuto della riga (senza terminatore).
     pub fn line_content_columns(&self, line: u64) -> u64 {
         let line = self.clamp_line(line);
-        let start = self.line_starts[line];
+        let start = self.line_starts.get(line);
         let end = self.line_end(line);
         // Riga enorme: il fold carattere per carattere a ogni frame
         // (minimappa/colonne) costerebbe secondi; la lunghezza in byte
@@ -5059,9 +5304,23 @@ impl Editor {
         runs
     }
 
+    /// Passa alla lettura a pezzi come un documento enorme alla prima
+    /// modifica, qualunque sia la dimensione (test).
+    #[cfg(test)]
+    pub(crate) fn force_pieces(&mut self) {
+        self.text = TextSnapshot::Pieces;
+        self.line_starts = std::mem::take(&mut self.line_starts).into_blocks();
+        self.buffer.release_line_index();
+        self.materialized = std::cell::OnceCell::new();
+        self.slices = elsa::FrozenMap::new();
+        self.fold_cache.replace(None);
+    }
+
     #[cfg(test)]
     pub(crate) fn line_starts_for_tests(&self) -> Vec<usize> {
-        self.line_starts.clone()
+        (0..self.line_starts.len())
+            .map(|line| self.line_starts.get(line))
+            .collect()
     }
 
     /// Colonne `[inizio, fine)` della selezione primaria sulla riga `line`;
@@ -5078,13 +5337,13 @@ impl Editor {
         }
         let line = self.clamp_line(line);
         let (start, end) = (selection.start().0 as usize, selection.end().0 as usize);
-        let line_start = self.line_starts[line];
+        let line_start = self.line_starts.get(line);
         let content_end = self.line_end(line);
-        let next = self
-            .line_starts
-            .get(line + 1)
-            .copied()
-            .unwrap_or(self.text.len());
+        let next = if line + 1 < self.line_starts.len() {
+            self.line_starts.get(line + 1)
+        } else {
+            self.doc_len()
+        };
         if start >= next.max(content_end + 1) || end <= line_start {
             return None;
         }

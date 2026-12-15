@@ -7564,3 +7564,145 @@ fn menu_open_refreshes_context_once_hover_and_close_do_not() {
     );
     let _ = fs::remove_dir_all(&env.root);
 }
+
+/// File enorme (oltre la soglia dei 64 MB) aperto, modificato e mostrato:
+/// digitare, andare a capo, muoversi, i timer e la vista dell'interfaccia
+/// non devono mai copiare l'intero testo (l'editor lo legge a pezzi).
+#[test]
+fn huge_file_typing_never_copies_the_whole_text() {
+    isolate_network();
+    let env = Env::new("huge-file");
+    let (mut state, _rt) = fresh(&env, 1, Doc::Rs);
+    let path = env.root.join("enorme.txt");
+    {
+        use std::io::Write;
+        let line = "riga di testo ordinario per il file enorme 0123456789\n";
+        let block = line.repeat(16 * 1024);
+        let mut file = std::io::BufWriter::new(fs::File::create(&path).unwrap());
+        let mut written = 0usize;
+        while written <= oxi_editor::MAPPED_SNAPSHOT_MIN_BYTES {
+            file.write_all(block.as_bytes()).unwrap();
+            written += block.len();
+        }
+    }
+    assert!(
+        state.open_path_at(path.clone(), 1000, 0),
+        "apertura: {}",
+        state.status
+    );
+    let before = oxi_editor::materializations();
+    let mut steps = Vec::new();
+    for ch in ["a", "b", "(", "x", " "] {
+        steps.push(Msg::Editor(EditorMsg::Key(oxi_editor::KeyInput::text(ch))));
+    }
+    for key in [
+        oxi_editor::Key::Enter,
+        oxi_editor::Key::Backspace,
+        oxi_editor::Key::Delete,
+        oxi_editor::Key::Down,
+        oxi_editor::Key::Up,
+        oxi_editor::Key::End,
+        oxi_editor::Key::Home,
+        oxi_editor::Key::PageDown,
+    ] {
+        steps.push(Msg::Editor(EditorMsg::Key(oxi_editor::KeyInput::new(key))));
+    }
+    for round in 0..3 {
+        for message in steps.clone() {
+            let _ = update(&mut state, message);
+            let _ = crate::app::layout::view(&state);
+        }
+        let _ = update(&mut state, Msg::Tick);
+        let _ = crate::app::layout::view(&state);
+        assert_eq!(
+            oxi_editor::materializations(),
+            before,
+            "copia intera del testo al giro {round}"
+        );
+    }
+    let editor = state.active_editor().expect("editor attivo");
+    assert!(editor.is_piecewise(), "il file enorme non è letto a pezzi");
+    assert!(editor.len_bytes() > oxi_editor::MAPPED_SNAPSHOT_MIN_BYTES);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// File enorme modificato: la ricerca a finestre trova le stesse
+/// occorrenze della ricerca sul testo intero (anche a cavallo delle
+/// finestre e con `^`), e il salvataggio scrive esattamente il testo
+/// modificato, senza copie intere.
+#[test]
+fn huge_file_search_and_save_stream_without_copies() {
+    isolate_network();
+    let env = Env::new("huge-save");
+    let (mut state, _rt) = fresh(&env, 1, Doc::Rs);
+    let path = env.root.join("enorme.log");
+    {
+        use std::io::Write;
+        let mut file = std::io::BufWriter::new(fs::File::create(&path).unwrap());
+        let mut written = 0usize;
+        let mut n = 0u64;
+        while written <= oxi_editor::MAPPED_SNAPSHOT_MIN_BYTES + 3 * 1024 * 1024 {
+            let line = if n % 9973 == 0 {
+                format!("ERRORE {n} qualcosa è andato storto\n")
+            } else {
+                format!("info {n} tutto bene, niente da segnalare qui\n")
+            };
+            file.write_all(line.as_bytes()).unwrap();
+            written += line.len();
+            n += 1;
+        }
+    }
+    let expected_text = fs::read_to_string(&path).unwrap();
+    assert!(
+        state.open_path_at(path.clone(), 0, 0),
+        "apertura: {}",
+        state.status
+    );
+    // Prima modifica: il documento passa alla lettura a pezzi.
+    let _ = update(
+        &mut state,
+        Msg::Editor(EditorMsg::Key(oxi_editor::KeyInput::text("Z"))),
+    );
+    let editor = state.active_editor().unwrap();
+    assert!(editor.is_piecewise());
+    let mut edited = expected_text.clone();
+    edited.insert(0, 'Z');
+    let before = oxi_editor::materializations();
+    // `^` vale solo a inizio testo (ricerca non multilinea): una
+    // corrispondenza, non una per finestra.
+    for (query, regex) in [
+        ("ERRORE", false),
+        (r"^ZERRORE \d+", true),
+        (r"^ERRORE", true),
+        (r"(?<!\w)ERRORE \d+", true),
+        ("bene, niente", false),
+    ] {
+        let found =
+            piecewise_find_matches(editor, query, regex, true, false, None).expect("ricerca");
+        let reference = compute_find_matches(&edited, query, regex, true, false, None).unwrap();
+        assert_eq!(found, reference, "ricerca {query:?}");
+        assert_eq!(
+            found.is_empty(),
+            query == r"^ERRORE",
+            "occorrenze per {query:?}: {}",
+            found.len()
+        );
+    }
+    assert_eq!(
+        oxi_editor::materializations(),
+        before,
+        "copia intera nella ricerca"
+    );
+    state.save_tab(state.active().unwrap());
+    assert!(state.status.starts_with("Salvato"), "{}", state.status);
+    assert_eq!(
+        oxi_editor::materializations(),
+        before,
+        "copia intera nel salvataggio"
+    );
+    assert!(
+        fs::read_to_string(&path).unwrap() == edited,
+        "contenuto salvato diverso"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
