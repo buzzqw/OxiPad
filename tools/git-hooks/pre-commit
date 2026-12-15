@@ -17,6 +17,17 @@ if [[ "$subject" == "chore: release "* ]]; then
     exit 0
 fi
 
+# Regola maintainer: i commit di sola documentazione o comunque non
+# di codice non bumpano la versione. `*.md` ovunque, tutto ciò che
+# sta sotto docs/, questo hook stesso, il file VERSION e .gitignore
+# sono considerati non-codice; qualsiasi altro file (sorgenti,
+# Cargo.toml/lock, asset, fixture, script) fa scattare il bump.
+staged=$(git diff --cached --name-only)
+non_doc=$(printf '%s\n' "$staged" | grep -vE '\.md$|^docs/|^tools/install-git-hooks\.sh$|^tools/git-hooks/|^VERSION$|^\.gitignore$' || true)
+if [[ -z "$non_doc" ]]; then
+    exit 0
+fi
+
 root=$(git rev-parse --show-toplevel)
 new=$(python3 "$root/tools/bump_version.py")
 git add "$root/VERSION"

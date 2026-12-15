@@ -35,6 +35,11 @@ reference data under `fixtures/`.
    `nice -n 19` so compilation never starves interactive use of the
    machine (e.g. `nice -n 19 cargo test ...`, and renice any build
    already running when this rule is applied).
+4d. **Docs-only commits don't bump VERSION** (maintainer rule,
+   2026-12-15): the pre-commit hook skips the patch bump when every
+   staged file is documentation/non-code (`*.md`, `docs/**`, the
+   hook itself, `VERSION`, `.gitignore`) — see
+   `tools/git-hooks/pre-commit`.
 5. Do not make irreversible decisions without recording them in the
    relevant document under `docs/`.
 6. Work directly on `master`: commit and push there; do not create
