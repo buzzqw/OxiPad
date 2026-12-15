@@ -8931,3 +8931,58 @@ fn cli_diff_opens_compare_view() {
     assert!(state.compare.is_some(), "vista compare aperta dal diff CLI");
     let _ = fs::remove_dir_all(&env.root);
 }
+
+/// Finestre staccate, fine lavori: lo stato si persiste nelle
+/// impostazioni, il titolo è del pannello, e pointer/tasti con una
+/// staccata a fuoco non guidano la finestra principale.
+#[test]
+fn detached_windows_persist_title_and_gate_events() {
+    isolate_network();
+    let env = Env::new("detached-windows");
+    let (mut state, _rt) = fresh(&env, 965, Doc::Tex);
+    let main = iced::window::Id::unique();
+    let detached = iced::window::Id::unique();
+    state.main_window = Some(main);
+    state
+        .detached_panels
+        .insert(detached, oxi_session::PANEL_FIND);
+    state.persist_detached_panels();
+    assert_eq!(state.settings.detached_panels(), [oxi_session::PANEL_FIND]);
+    // Titolo dedicato, non quello del documento.
+    assert_eq!(
+        crate::window_title_for(&state, detached),
+        format!("{} — OxiPad", panel_name(oxi_session::PANEL_FIND))
+    );
+    // Pointer dalla staccata: scartato (posizione invariata).
+    let before = state.pointer_pos;
+    let _ = update(
+        &mut state,
+        Msg::PointerAt(detached, iced::Point::new(123.0, 45.0)),
+    );
+    assert_eq!(state.pointer_pos, before);
+    // Pointer dalla principale: passa.
+    let _ = update(
+        &mut state,
+        Msg::PointerAt(main, iced::Point::new(123.0, 45.0)),
+    );
+    assert_eq!(state.pointer_pos, (123.0, 45.0));
+    // Focus sulla staccata: registrato; un Ctrl+N globale da lì non
+    // crea una scheda (i tasti della staccata non guidano la principale).
+    let _ = update(&mut state, Msg::WindowFocused(detached));
+    assert_eq!(state.focused_window, Some(detached));
+    let tabs = state.model.snapshot().tabs.len();
+    let ctrl_n = iced::keyboard::Event::KeyPressed {
+        key: iced::keyboard::Key::Character("n".into()),
+        modified_key: iced::keyboard::Key::Character("n".into()),
+        location: iced::keyboard::Location::Standard,
+        modifiers: iced::keyboard::Modifiers::CTRL,
+        text: None,
+        physical_key: iced::keyboard::key::Physical::Unidentified(
+            iced::keyboard::key::NativeCode::Unidentified,
+        ),
+        repeat: false,
+    };
+    let _ = update(&mut state, Msg::Key(ctrl_n));
+    assert_eq!(state.model.snapshot().tabs.len(), tabs);
+    let _ = fs::remove_dir_all(&env.root);
+}

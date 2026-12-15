@@ -250,6 +250,7 @@ pub const KEYS: &[KeySpec] = &[
     KeySpec { key: "view/left_panels", kind: Kind::StringList, default: Default::EmptyList },
     s("view/left_side", "left"),
     s("view/dock_order", ""),
+    s("view/detached_panels", ""),
     s("view/preview_position", "right"),
     b("view/latex_menu_compact", false),
     i("view/preview_height", 280),

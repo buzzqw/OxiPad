@@ -1317,7 +1317,13 @@ enum Msg {
     ConfirmWindowClose,
     CancelWindowClose,
     Pointer(iced::Point),
+    /// Come `Pointer` ma con la finestra di origine (subscription):
+    /// normalizzato a `Pointer` in `update` solo se viene dalla
+    /// finestra principale, scartato altrimenti.
+    PointerAt(iced::window::Id, iced::Point),
     PointerRelease,
+    /// Come `PointerRelease` ma con la finestra di origine.
+    PointerReleaseAt(iced::window::Id),
     StartResizeLeft,
     StartResizeBottom,
     StartResizeRight,
@@ -2150,6 +2156,9 @@ struct State {
     main_window: Option<iced::window::Id>,
     /// Finestre staccate: id finestra -> pannello mostrato.
     detached_panels: std::collections::HashMap<iced::window::Id, u8>,
+    /// Finestra con focus: mentre una staccata ha il focus, tasti ed
+    /// eventi globali di drag sono ignorati (gate in `update`).
+    focused_window: Option<iced::window::Id>,
     /// La finestra principale è stata chiusa (il daemon continua finché
     /// restano finestre staccate; si esce quando si chiude l'ultima).
     main_closed: bool,
@@ -3256,11 +3265,12 @@ fn main() -> iced::Result {
                 keyboard::listen().map(Msg::Key),
                 single_instance::subscription(),
                 iced::window::close_requests().map(Msg::RequestClose),
-                // Solo focus/resize passano l'id finestra (filtrati in
-                // `update` sulla finestra principale); gli eventi mouse
-                // restano non filtrati, come prima del daemon, perché
-                // pointer/drag menu vivono nella finestra principale e
-                // senza drag attivo i loro handler sono no-op.
+                // Focus/resize e pointer portano l'id finestra: in
+                // `update` gli eventi delle staccate sono scartati (i
+                // drag vivono nella principale) e con una staccata a
+                // fuoco anche tasti globali ed Esc catturato sono
+                // ignorati (i widget delle staccate lavorano comunque,
+                // via i loro handler interni).
                 iced::event::listen_raw(|event, status, window| match event {
                     // Tasto destro: annullo del drag (se attivo, vedi handler).
                     iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
@@ -3278,11 +3288,11 @@ fn main() -> iced::Result {
                     ) if status == iced::event::Status::Captured => Some(Msg::EscapeCaptured(key)),
                     iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
                         oxi_editor::bench::mouse_event();
-                        Some(Msg::Pointer(position))
+                        Some(Msg::PointerAt(window, position))
                     }
                     iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
                         iced::mouse::Button::Left,
-                    )) => Some(Msg::PointerRelease),
+                    )) => Some(Msg::PointerReleaseAt(window)),
                     // Trascinamento di file (o cartelle) sulla finestra.
                     iced::Event::Window(iced::window::Event::FileDropped(path)) => {
                         Some(Msg::FileDropped(path))
@@ -3329,7 +3339,28 @@ fn boot() -> (State, Task<Msg>) {
         ..Default::default()
     });
     state.main_window = Some(main_id);
-    (state, Task::batch([task, open_task.map(|_| Msg::Nothing)]))
+    let mut tasks = vec![task, open_task.map(|_| Msg::Nothing)];
+    // Ripristino delle finestre staccate salvate nelle impostazioni
+    // (niente con `--no-session`: avvio pulito, elenco preservato).
+    if !cli_args().no_session {
+        for panel in state.settings.detached_panels() {
+            if state.detached_panels.values().any(|&p| p == panel) {
+                continue;
+            }
+            let (id, task) = iced::window::open(iced::window::Settings {
+                size: Size::new(760.0, 520.0),
+                min_size: Some(Size::new(320.0, 200.0)),
+                exit_on_close_request: false,
+                ..Default::default()
+            });
+            state.detached_panels.insert(id, panel);
+            if panel == oxi_session::PANEL_FIND {
+                state.find_open = false;
+            }
+            tasks.push(task.map(|_| Msg::Nothing));
+        }
+    }
+    (state, Task::batch(tasks))
 }
 
 /// Vista della finestra principale: delega a `layout::view` (importata
@@ -3351,8 +3382,17 @@ fn root_view(state: &State, window: iced::window::Id) -> Element<'_, Msg> {
     view_main(state)
 }
 
-/// Titolo per la finestra principale (daemon: firma con id finestra).
-fn window_title_for(state: &State, _window: iced::window::Id) -> String {
+/// Titolo per-finestra (daemon): una finestra staccata mostra il nome
+/// del suo pannello, non il titolo del documento attivo.
+fn window_title_for(state: &State, window: iced::window::Id) -> String {
+    if let Some(panel) = state.detached_panels.get(&window) {
+        let name = panel_name(*panel);
+        return if name.is_empty() {
+            TITLE.to_string()
+        } else {
+            format!("{name} — OxiPad")
+        };
+    }
     window_title(state)
 }
 
@@ -3393,6 +3433,42 @@ fn window_title(state: &State) -> String {
 }
 
 fn update(state: &mut State, msg: Msg) -> Task<Msg> {
+    // Focus corrente: serve al gate qui sotto (le finestre staccate
+    // ricevono i tasti ma non devono guidare la principale).
+    match &msg {
+        Msg::WindowFocused(id) => state.focused_window = Some(*id),
+        Msg::WindowUnfocused(id) if state.focused_window == Some(*id) => {
+            state.focused_window = None;
+        }
+        _ => {}
+    }
+    // Pointer con finestra di origine: solo la principale guida drag e
+    // resize (coordinate e gesto vivono lì); gli altri sono scartati.
+    let msg = match msg {
+        Msg::PointerAt(id, _) if state.main_window.is_some_and(|main| main != id) => {
+            return Task::none();
+        }
+        Msg::PointerAt(_, position) => Msg::Pointer(position),
+        Msg::PointerReleaseAt(id) if state.main_window.is_some_and(|main| main != id) => {
+            return Task::none();
+        }
+        Msg::PointerReleaseAt(_) => Msg::PointerRelease,
+        msg => msg,
+    };
+    // Finestra staccata a fuoco: tasti globali, Esc catturato e annulli
+    // drag dalla subscription non toccano lo stato della principale
+    // (i widget della staccata — campi, pulsanti — lavorano comunque).
+    let detached_focused = state
+        .main_window
+        .is_some_and(|main| state.focused_window.is_some_and(|focused| focused != main));
+    if detached_focused
+        && matches!(
+            msg,
+            Msg::Key(..) | Msg::EscapeCaptured(..) | Msg::DockDragCancel | Msg::DockDragLeave
+        )
+    {
+        return Task::none();
+    }
     // Eventi di finestra delle finestre staccate: focus e resize non
     // toccano lo stato della finestra principale (autosave, seed
     // appunti, `window_size`, drag). Con `main_window` None (test,
@@ -3949,6 +4025,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             // conferma (i documenti restano nella finestra principale).
             if let Some(panel) = state.detached_panels.remove(&id) {
                 state.panels.activate_panel(panel);
+                state.persist_detached_panels();
                 let close = iced::window::close(id);
                 if state.main_closed && state.detached_panels.is_empty() {
                     return Task::batch([close, iced::exit()]);
@@ -3983,6 +4060,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             if let Some(id) = window {
                 if let Some(panel) = state.detached_panels.remove(&id) {
                     state.panels.activate_panel(panel);
+                    state.persist_detached_panels();
                     let close = iced::window::close(id);
                     if state.main_closed && state.detached_panels.is_empty() {
                         return Task::batch([close, iced::exit()]);
@@ -4067,6 +4145,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
         }
+        // Normalizzate in `update` prima di `update_inner`: qui solo difesa.
+        Msg::PointerAt(..) | Msg::PointerReleaseAt(_) => {}
         Msg::WindowResized(_id, size) => {
             // Solo la finestra principale: gli resize delle staccate
             // sono già filtrati in `update`, qui solo difesa in profondità.

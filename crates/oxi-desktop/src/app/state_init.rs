@@ -440,6 +440,7 @@ impl State {
             window_size: INITIAL_WINDOW,
             main_window: None,
             detached_panels: std::collections::HashMap::new(),
+            focused_window: None,
             main_closed: false,
             pending_window_close: None,
             pending_quit: false,

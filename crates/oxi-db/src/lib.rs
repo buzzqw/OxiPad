@@ -56,8 +56,10 @@ impl std::fmt::Display for Kind {
     }
 }
 
-/// Modalità TLS per PostgreSQL (gli altri driver non la usano qui:
-/// MySQL usa i default del crate, SQLite è un file).
+/// Modalità TLS per PostgreSQL e MySQL (SQLite è un file: niente TLS).
+/// Per MySQL la mappa sugli `SslOpts` del crate: `Disable` = connessione
+/// in chiaro, `Require` = TLS obbligatorio, `Prefer` = TLS con ripiego
+/// in chiaro se la connessione TLS fallisce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SslMode {
@@ -114,8 +116,19 @@ pub struct ConnInfo {
     pub port: u16,
     pub database: String,
     pub username: String,
-    /// Solo PostgreSQL: `disable`/`prefer`/`require` (default `prefer`).
+    /// PostgreSQL e MySQL: `disable`/`prefer`/`require` (default `prefer`).
     pub sslmode: SslMode,
+    /// Solo MySQL: certificato CA (PEM/DER) da fidare in più alle radici
+    /// di sistema; vuoto = solo radici di sistema.
+    #[serde(default)]
+    pub ssl_root_cert: String,
+    /// Solo MySQL: certificato client (PEM/DER) per l'identità TLS;
+    /// va sempre insieme a `ssl_client_key`.
+    #[serde(default)]
+    pub ssl_client_cert: String,
+    /// Solo MySQL: chiave privata del certificato client.
+    #[serde(default)]
+    pub ssl_client_key: String,
 }
 
 impl Default for ConnInfo {
@@ -129,6 +142,9 @@ impl Default for ConnInfo {
             database: String::new(),
             username: String::new(),
             sslmode: SslMode::Prefer,
+            ssl_root_cert: String::new(),
+            ssl_client_cert: String::new(),
+            ssl_client_key: String::new(),
         }
     }
 }
@@ -356,6 +372,33 @@ fn pg_err(error: postgres::Error) -> String {
     }
 }
 
+/// Opzioni TLS MySQL da `ConnInfo`: `None` solo in `Disable` (in chiaro);
+/// `Prefer`/`Require` danno `Some` (il crate rifiuta i server senza
+/// `CLIENT_SSL`). Certificato client: o entrambi i campi o nessuno.
+pub(crate) fn mysql_ssl_opts(info: &ConnInfo) -> Result<Option<mysql::SslOpts>, String> {
+    if info.sslmode == SslMode::Disable {
+        return Ok(None);
+    }
+    let path = |value: &str| {
+        let value = value.trim();
+        (!value.is_empty()).then(|| std::path::PathBuf::from(value))
+    };
+    let cert = path(&info.ssl_client_cert);
+    let key = path(&info.ssl_client_key);
+    let identity = match (cert, key) {
+        (Some(cert), Some(key)) => Some(mysql::ClientIdentity::new(cert, key)),
+        (None, None) => None,
+        _ => {
+            return Err("MySQL: certificato client e chiave privata vanno indicati insieme".into());
+        }
+    };
+    Ok(Some(
+        mysql::SslOpts::default()
+            .with_root_cert_path(path(&info.ssl_root_cert))
+            .with_client_identity(identity),
+    ))
+}
+
 impl Db {
     pub fn open(info: &ConnInfo, password: &str) -> Result<(Self, Cancel), String> {
         let cancel = Cancel::default();
@@ -403,15 +446,46 @@ impl Db {
                 Inner::Postgres(Box::new(client))
             }
             Kind::Mysql => {
-                let builder = mysql::OptsBuilder::new()
-                    .ip_or_hostname(Some(info.host.clone()))
-                    .tcp_port(if info.port == 0 { 3306 } else { info.port })
-                    .user(Some(info.username.clone()))
-                    .pass(Some(password.to_string()))
-                    .db_name((!info.database.is_empty()).then(|| info.database.clone()))
-                    .tcp_connect_timeout(Some(TIMEOUT));
-                let opts = mysql::Opts::from(builder);
-                let conn = mysql::Conn::new(opts.clone()).map_err(err)?;
+                // `ssl_opts(Some(_))` = TLS obbligatorio nel crate: il
+                // `Prefer` ripiega in chiaro solo se il tentativo TLS
+                // fallisce (server senza SSL o certificato non fidato);
+                // con `Require` l'errore resta quello del tentativo TLS.
+                let make_opts = |ssl: Option<mysql::SslOpts>| {
+                    mysql::Opts::from(
+                        mysql::OptsBuilder::new()
+                            .ip_or_hostname(Some(info.host.clone()))
+                            .tcp_port(if info.port == 0 { 3306 } else { info.port })
+                            .user(Some(info.username.clone()))
+                            .pass(Some(password.to_string()))
+                            .db_name((!info.database.is_empty()).then(|| info.database.clone()))
+                            .tcp_connect_timeout(Some(TIMEOUT))
+                            .ssl_opts(ssl),
+                    )
+                };
+                let tls_opts = mysql_ssl_opts(info)?;
+                let (opts, conn) = match info.sslmode {
+                    SslMode::Disable => {
+                        let opts = make_opts(None);
+                        let conn = mysql::Conn::new(opts.clone()).map_err(err)?;
+                        (opts, conn)
+                    }
+                    SslMode::Require => {
+                        let opts = make_opts(tls_opts);
+                        let conn = mysql::Conn::new(opts.clone()).map_err(err)?;
+                        (opts, conn)
+                    }
+                    SslMode::Prefer => {
+                        let opts = make_opts(tls_opts);
+                        match mysql::Conn::new(opts.clone()) {
+                            Ok(conn) => (opts, conn),
+                            Err(_) => {
+                                let opts = make_opts(None);
+                                let conn = mysql::Conn::new(opts.clone()).map_err(err)?;
+                                (opts, conn)
+                            }
+                        }
+                    }
+                };
                 *cancel.0.lock().expect("cancel") =
                     Some(CancelInner::Mysql(opts, conn.connection_id()));
                 Inner::Mysql(Box::new(conn))
@@ -935,6 +1009,43 @@ mod tests {
             .unwrap_err();
         handle.join().unwrap();
         assert!(error.contains("interrupt"), "{error}");
+    }
+
+    #[test]
+    fn mysql_ssl_opts_follow_mode_and_certs() {
+        let mut info = ConnInfo {
+            kind: Kind::Mysql,
+            ..ConnInfo::default()
+        };
+        // Disable: mai TLS, anche con CA indicata.
+        info.sslmode = SslMode::Disable;
+        info.ssl_root_cert = "/tmp/ca.pem".into();
+        assert!(mysql_ssl_opts(&info).unwrap().is_none());
+        // Prefer/Require: SslOpts con CA; identità solo con coppia completa.
+        for mode in [SslMode::Prefer, SslMode::Require] {
+            info.sslmode = mode;
+            let opts = mysql_ssl_opts(&info).unwrap().expect("TLS attivo");
+            assert_eq!(
+                opts.root_cert_path(),
+                Some(std::path::Path::new("/tmp/ca.pem"))
+            );
+            assert!(opts.client_identity().is_none());
+        }
+        info.ssl_client_cert = "/tmp/client.pem".into();
+        info.ssl_client_key = "/tmp/client-key.pem".into();
+        let opts = mysql_ssl_opts(&info).unwrap().expect("TLS attivo");
+        let identity = opts.client_identity().expect("identità client");
+        assert_eq!(
+            identity.cert_chain_path(),
+            std::path::Path::new("/tmp/client.pem")
+        );
+        assert_eq!(
+            identity.priv_key_path(),
+            std::path::Path::new("/tmp/client-key.pem")
+        );
+        // Metà coppia: errore esplicito, non identità ignorata in silenzio.
+        info.ssl_client_key.clear();
+        assert!(mysql_ssl_opts(&info).is_err());
     }
 
     #[test]

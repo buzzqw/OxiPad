@@ -2233,7 +2233,7 @@ fn composed_url(info: &ConnInfo, port: &str) -> String {
             } else {
                 format!("{scheme}://{host}:{port}/{database}")
             };
-            if kind == Kind::Postgres && info.sslmode != SslMode::Prefer {
+            if kind != Kind::Sqlite && info.sslmode != SslMode::Prefer {
                 format!("{base}?sslmode={}", info.sslmode.as_query())
             } else {
                 base
@@ -2372,6 +2372,9 @@ pub fn dialog_update(state: &mut State, edit: ConnEdit) -> Task<Msg> {
                     3 => ui.port = value.chars().filter(char::is_ascii_digit).collect(),
                     4 => ui.info.database = value,
                     5 => ui.info.username = value,
+                    7 => ui.info.ssl_root_cert = value,
+                    8 => ui.info.ssl_client_cert = value,
+                    9 => ui.info.ssl_client_key = value,
                     _ => ui.password = value,
                 }
                 if matches!(index, 2..=4) && !ui.by_url {
@@ -2801,7 +2804,8 @@ fn tip_wrap<'a>(c: Chrome, elem: Element<'a, Msg>, tip: &str) -> Element<'a, Msg
 fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
     // Sezioni in stile DBeaver, solo con capacità reali di ConnInfo:
     // niente SSH/tunnel/timeout (il backend non li supporta); SSL/TLS
-    // c'è per PostgreSQL (sslmode in ConnInfo, rustls in oxi-db).
+    // c'è per PostgreSQL (sslmode) e MySQL (sslmode + CA/identità client
+    // via SslOpts rustls in oxi-db).
     let section = |title: &'static str| {
         text(title)
             .size(13)
@@ -3068,7 +3072,7 @@ fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
             .align_y(iced::Alignment::Center),
         );
     }
-    if ui.info.kind == Kind::Postgres {
+    if ui.info.kind != Kind::Sqlite {
         form = form.push(section("SSL / TLS")).push(
             row![
                 label("SSL mode:"),
@@ -3079,6 +3083,27 @@ fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
             .spacing(6)
             .align_y(iced::Alignment::Center),
         );
+        if ui.info.kind == Kind::Mysql {
+            form = form
+                .push(field(
+                    "Certificato CA:",
+                    &ui.info.ssl_root_cert,
+                    7,
+                    "PEM/DER (facoltativo)",
+                ))
+                .push(field(
+                    "Certificato client:",
+                    &ui.info.ssl_client_cert,
+                    8,
+                    "PEM/DER (facoltativo)",
+                ))
+                .push(field(
+                    "Chiave client:",
+                    &ui.info.ssl_client_key,
+                    9,
+                    "chiave privata (facoltativo)",
+                ));
+        }
     }
     if !ui.error.is_empty() {
         form = form.push(text(ui.error.clone()).size(12).color(RED));
@@ -3426,6 +3451,41 @@ mod tests {
             panic!("dialogo connessione assente");
         };
         assert_eq!(ui.info.sslmode, SslMode::Prefer);
+        // MySQL: stessa URL con sslmode; i campi certificato viaggiano
+        // negli indici 7..=9 e restano in `ConnInfo` salvata.
+        let mysql_info = ConnInfo {
+            kind: Kind::Mysql,
+            host: "db.esempio.it".into(),
+            port: 3306,
+            database: "clienti".into(),
+            sslmode: SslMode::Require,
+            ..ConnInfo::default()
+        };
+        let ui = connect_ui(mysql_info, String::new(), None);
+        assert_eq!(
+            preview_url(&ui),
+            "mysql://db.esempio.it:3306/clienti?sslmode=require"
+        );
+        let _ = dialog_update(&mut state, ConnEdit::Kind(Kind::Mysql));
+        let _ = dialog_update(&mut state, ConnEdit::Field(7, "/tmp/ca.pem".into()));
+        let _ = dialog_update(&mut state, ConnEdit::Field(8, "/tmp/client.pem".into()));
+        let _ = dialog_update(&mut state, ConnEdit::Field(9, "/tmp/client-key.pem".into()));
+        let Some(Dialog::Connect(ui)) = &state.db_dialog else {
+            panic!("dialogo connessione assente");
+        };
+        assert_eq!(ui.info.kind, Kind::Mysql);
+        assert_eq!(ui.info.ssl_root_cert, "/tmp/ca.pem");
+        assert_eq!(ui.info.ssl_client_cert, "/tmp/client.pem");
+        assert_eq!(ui.info.ssl_client_key, "/tmp/client-key.pem");
+        // JSON salvato vecchio (senza i campi certificato): default vuoti.
+        state.settings.set_string(
+            "db/connections",
+            r#"[{"name":"vecchia","type":"mysql","host":"h","port":3306,"database":"d","username":"u"}]"#,
+        );
+        let salvate = saved(&state);
+        assert_eq!(salvate.len(), 1);
+        assert_eq!(salvate[0].sslmode, SslMode::Prefer);
+        assert!(salvate[0].ssl_root_cert.is_empty());
         let _ = fs::remove_dir_all(&env.root);
     }
 

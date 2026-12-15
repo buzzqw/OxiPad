@@ -1630,6 +1630,38 @@ impl AppSettings {
         self.set("view/dock_order", SettingValue::String(text))
     }
 
+    /// Pannelli agganciabili (0..=23) da riaprire staccati all'avvio
+    /// (`view/detached_panels`, CSV di id): duplicati e fuori intervallo
+    /// ignorati, ordine conservato.
+    pub fn detached_panels(&self) -> Vec<u8> {
+        let raw = self
+            .file
+            .get_str("view/detached_panels")
+            .unwrap_or_default();
+        let mut panels = Vec::new();
+        for part in raw.split(',') {
+            if let Ok(id) = part.trim().parse::<u8>()
+                && id <= 23
+                && !panels.contains(&id)
+            {
+                panels.push(id);
+            }
+        }
+        panels
+    }
+
+    pub fn set_detached_panels(&mut self, panels: &[u8]) -> bool {
+        let text = panels
+            .iter()
+            .map(u8::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        if self.file.get_str("view/detached_panels").as_deref() == Some(text.as_str()) {
+            return false;
+        }
+        self.set("view/detached_panels", SettingValue::String(text))
+    }
+
     pub fn preview_position(&self) -> String {
         let raw = self
             .file
@@ -2465,6 +2497,24 @@ mod tests {
         assert_eq!(filled[0], 5);
         assert_eq!(filled.len(), count);
         assert_eq!(filled.iter().filter(|index| **index == 5).count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn detached_panels_round_trip_and_filter() {
+        let dir = temp_dir("detached-panels");
+        let path = dir.join("settings.toml");
+        let mut settings = AppSettings::load_from(path.clone(), None);
+        assert!(settings.detached_panels().is_empty());
+        assert!(settings.set_detached_panels(&[21, 13]));
+        let again = AppSettings::load_from(path.clone(), None);
+        assert_eq!(again.detached_panels(), [21, 13]);
+        // Duplicati e id fuori dall'intervallo pannelli: ignorati.
+        let mut settings = AppSettings::load_from(path.clone(), None);
+        settings.set_detached_panels(&[21, 21]);
+        settings.set_string("view/detached_panels", "21,99,13");
+        let again = AppSettings::load_from(path, None);
+        assert_eq!(again.detached_panels(), [21, 13]);
         fs::remove_dir_all(dir).unwrap();
     }
 

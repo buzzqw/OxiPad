@@ -277,6 +277,7 @@ pub(crate) fn reconcile_panel_layout(state: &mut State) -> Task<Msg> {
         state.detached_panels.remove(&id);
         tasks.push(iced::window::close(id));
     }
+    state.persist_detached_panels();
     if state.main_closed && state.detached_panels.is_empty() {
         tasks.push(iced::exit());
     }
@@ -704,6 +705,7 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 ..Default::default()
             });
             state.detached_panels.insert(id, panel);
+            state.persist_detached_panels();
             if panel == oxi_session::PANEL_FIND {
                 state.find_open = false;
             }
@@ -714,6 +716,7 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::ReattachPanel(id) => {
             if let Some(panel) = state.detached_panels.remove(&id) {
                 state.panels.activate_panel(panel);
+                state.persist_detached_panels();
             }
             state.popup_menu = None;
             state.set_editor_keyboard(true);

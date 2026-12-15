@@ -134,6 +134,19 @@ impl State {
         }
     }
 
+    /// Salva nelle impostazioni l'elenco dei pannelli staccati, così
+    /// all'avvio successivo le finestre vengono riaperte (`boot`).
+    /// Con `--no-session` non si scrive nulla, come per la sessione.
+    pub(crate) fn persist_detached_panels(&mut self) {
+        if self.no_session {
+            return;
+        }
+        let mut panels: Vec<u8> = self.detached_panels.values().copied().collect();
+        panels.sort_unstable();
+        panels.dedup();
+        let _ = self.settings.set_detached_panels(&panels);
+    }
+
     pub(crate) fn save_workspace(&self) {
         if self.no_session {
             return;
