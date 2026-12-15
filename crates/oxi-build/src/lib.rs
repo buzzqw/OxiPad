@@ -4,6 +4,10 @@
 //! quoting and the "does this command need a shell?" decision.  The Qt parts
 //! (editor cursor, signals, process launch) stay in Python.
 
+// `aux.rs` is a reserved file name on Windows (AUX device): git checkout
+// fails there, so the file is `aux_files.rs` while the module path stays
+// `oxi_build::aux`.
+#[path = "aux_files.rs"]
 pub mod aux;
 pub mod diagnostics;
 pub mod export;
