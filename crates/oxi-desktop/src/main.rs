@@ -4999,7 +4999,8 @@ pub(crate) fn dock_area_of_group(panels: &Panels, group: u32) -> Option<DockArea
 
 /// Annulla un drag titolo/tab in corso: per il dock ripristina lo
 /// snapshot (nessuna mutazione è avvenuta durante il movimento, ma lo
-/// snapshot resta la garanzia transata), chiude menu contestuali.
+/// snapshot resta la garanzia transata), chiude i menu contestuali
+/// solo se il drag si è mosso.
 /// Ritorna `true` se c'era un drag da annullare.
 pub(crate) fn cancel_dock_drag(state: &mut State) -> bool {
     let dock = state.dock_drag.take();
@@ -5008,13 +5009,20 @@ pub(crate) fn cancel_dock_drag(state: &mut State) -> bool {
         return false;
     }
     state.menus_generation = state.menus_generation.wrapping_add(1);
+    let moved =
+        dock.as_ref().is_some_and(|drag| drag.moved) || tab.as_ref().is_some_and(|drag| drag.moved);
     if let Some(drag) = &dock
         && drag.moved
     {
         state.panels = drag.snapshot.clone();
     }
-    state.popup_menu = None;
-    state.context_menu = None;
+    // Un drag solo armato (right-press/Esc prima della soglia) non
+    // deve cancellare il popup contestuale aperto da quella stessa
+    // pressione; i menu si chiudono solo se il drag si è mosso.
+    if moved {
+        state.popup_menu = None;
+        state.context_menu = None;
+    }
     true
 }
 

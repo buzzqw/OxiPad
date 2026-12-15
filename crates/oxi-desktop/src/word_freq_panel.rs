@@ -12,6 +12,7 @@ use iced::widget::{column, row};
 use super::*;
 
 pub const TAB: usize = 9;
+pub const PANEL: u8 = 20;
 const MIN_HEIGHT: u16 = 200;
 const ROW_H: f32 = 20.0;
 const LIST_ID: &str = "oxipad-word-freq-list";
@@ -194,15 +195,18 @@ fn recompute(state: &mut State) -> bool {
 
 fn show(state: &mut State) {
     state.word_freq.loaded = true;
-    state.panels.bottom_open = true;
-    state.panels.bottom_tab = TAB;
+    ensure_dock_layout(state);
+    state.panels.activate_panel(PANEL);
     state.panels.bottom_height = state.panels.bottom_height.max(MIN_HEIGHT);
 }
 
 /// Azione di menu: apre (ricalcolando) o chiude il pannello.
 pub fn toggle(state: &mut State) {
-    if state.word_freq.loaded && state.panels.bottom_open && state.panels.bottom_tab == TAB {
-        state.panels.bottom_open = false;
+    if state.panels.panel_open(PANEL) {
+        state.panels.set_panel(PANEL, false);
+        if !state.panels.has_dock_layout() && state.panels.bottom_tab == TAB {
+            state.panels.bottom_open = false;
+        }
         if let Some(editor) = state.active_editor_mut() {
             editor.set_find_highlights(Vec::new());
         }
@@ -567,12 +571,12 @@ mod tests {
         set_text(&mut state, "uno due uno tre due uno");
         toggle(&mut state);
         assert!(state.word_freq.loaded);
-        assert!(state.panels.bottom_open && state.panels.bottom_tab == TAB);
+        assert!(state.panels.panel_open(PANEL));
         assert_eq!(state.word_freq.total_words, 6);
         assert_eq!(state.word_freq.entries[0], ("uno".to_string(), 3));
         // Secondo click chiude senza ricalcolare/riaprire.
         toggle(&mut state);
-        assert!(!state.panels.bottom_open);
+        assert!(!state.panels.panel_open(PANEL));
         // Click sulla parola: seleziona la prima occorrenza.
         toggle(&mut state);
         let _ = update(&mut state, Edit::Activate("due".to_string()));

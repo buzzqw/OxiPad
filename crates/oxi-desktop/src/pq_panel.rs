@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use super::*;
 
 pub const TAB: usize = 6;
+pub const PANEL: u8 = 17;
 const MIN_HEIGHT: u16 = 330;
 const ROW_H: f32 = 20.0;
 const HISTORY_MAX: usize = 20;
@@ -936,8 +937,11 @@ fn replace_files(state: &mut State) -> Task<Msg> {
 
 /// Plugin › Ricerca avanzata: apre (o chiude) la scheda nel pannello in basso.
 pub fn toggle(state: &mut State) -> Task<Msg> {
-    if state.panels.bottom_open && state.panels.bottom_tab == TAB {
-        state.panels.bottom_open = false;
+    if state.panels.panel_open(PANEL) {
+        state.panels.set_panel(PANEL, false);
+        if !state.panels.has_dock_layout() && state.panels.bottom_tab == TAB {
+            state.panels.bottom_open = false;
+        }
         state.set_editor_keyboard(true);
         return Task::none();
     }
@@ -946,8 +950,8 @@ pub fn toggle(state: &mut State) -> Task<Msg> {
 
 fn open(state: &mut State) -> Task<Msg> {
     ensure_loaded(state);
-    state.panels.bottom_open = true;
-    state.panels.bottom_tab = TAB;
+    ensure_dock_layout(state);
+    state.panels.activate_panel(PANEL);
     state.panels.bottom_height = state.panels.bottom_height.max(MIN_HEIGHT);
     state.terminal_focused = false;
     state.set_editor_keyboard(false);
@@ -1692,7 +1696,7 @@ mod tests {
         let (mut state, _) = fresh(&env, 1, Doc::Md);
         set_text(&mut state, "alfa beta\ngamma\nalfa gamma\nbeta alfa alfa\n");
         let _ = crate::run_action(&mut state, Action::CercaPq);
-        assert!(state.panels.bottom_open && state.panels.bottom_tab == TAB);
+        assert!(state.panels.panel_open(PANEL));
         let _ = update(&mut state, Edit::Query("alfa -gamma".into()));
         let _ = update(&mut state, Edit::Search);
         let lines: Vec<usize> = state.pq.groups[0].files[0]

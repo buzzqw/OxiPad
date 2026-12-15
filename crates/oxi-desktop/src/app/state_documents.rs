@@ -587,11 +587,8 @@ impl State {
                 .as_ref()
                 .is_some_and(|(title, _)| title == "Pannello caratteri"),
             global_refs: self.global_refs.loaded
-                && self.panels.bottom_open
-                && self.panels.bottom_tab == global_refs_panel::TAB,
-            word_freq: self.word_freq.loaded
-                && self.panels.bottom_open
-                && self.panels.bottom_tab == word_freq_panel::TAB,
+                && self.panels.panel_open(global_refs_panel::PANEL),
+            word_freq: self.word_freq.loaded && self.panels.panel_open(word_freq_panel::PANEL),
             dark: self.settings.is_dark(),
             docks: if self.focus_mode {
                 0

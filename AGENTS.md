@@ -40,6 +40,11 @@ reference data under `fixtures/`.
    staged file is documentation/non-code (`*.md`, `docs/**`, the
    hook itself, `VERSION`, `.gitignore`) — see
    `tools/git-hooks/pre-commit`.
+4e. **Compile only what's needed** (maintainer rule, 2026-12-15):
+   target the crates/tests the change actually touches
+   (`-p <crate>`, named tests) instead of building the whole
+   workspace by default; full-workspace runs are for release
+   milestones only.
 5. Do not make irreversible decisions without recording them in the
    relevant document under `docs/`.
 6. Work directly on `master`: commit and push there; do not create

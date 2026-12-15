@@ -24,6 +24,7 @@ use oxi_rest::{Auth, Body, Data, Entry, Env, Pair, Request, Response};
 use super::*;
 
 pub const TAB: usize = 5;
+pub const PANEL: u8 = 16;
 const MIN_HEIGHT: u16 = 400;
 /// Oltre questa dimensione la risposta non si formatta né si mostra intera.
 const SHOW_LIMIT: usize = 4 * 1024 * 1024;
@@ -480,8 +481,11 @@ async fn open_dialog() -> Option<PathBuf> {
 
 /// Plugin › REST Client: apre (o chiude) la scheda nel pannello in basso.
 pub fn toggle(state: &mut State) -> Task<Msg> {
-    if state.panels.bottom_open && state.panels.bottom_tab == TAB {
-        state.panels.bottom_open = false;
+    if state.panels.panel_open(PANEL) {
+        state.panels.set_panel(PANEL, false);
+        if !state.panels.has_dock_layout() && state.panels.bottom_tab == TAB {
+            state.panels.bottom_open = false;
+        }
         state.set_editor_keyboard(true);
         return Task::none();
     }
@@ -507,8 +511,8 @@ pub fn pointer_release(state: &mut State) {
 fn open(state: &mut State) -> Task<Msg> {
     ensure_loaded(state);
     state.set_editor_keyboard(false);
-    state.panels.bottom_open = true;
-    state.panels.bottom_tab = TAB;
+    ensure_dock_layout(state);
+    state.panels.activate_panel(PANEL);
     state.panels.bottom_height = state.panels.bottom_height.max(MIN_HEIGHT);
     state.terminal_focused = false;
     operation::focus(URL_ID)
@@ -2763,7 +2767,7 @@ mod tests {
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: s=1; Path=/\r\nContent-Length: 22\r\n\r\n{\"ok\":true,\"n\":[1,2]}\n",
         );
         let _ = crate::run_action(&mut state, Action::RestClient);
-        assert!(state.panels.bottom_open && state.panels.bottom_tab == TAB);
+        assert!(state.panels.panel_open(PANEL));
         assert!(state.panels.bottom_height >= MIN_HEIGHT);
         // Ambiente con variabile e segreto.
         let _ = update(&mut state, Edit::Envs);

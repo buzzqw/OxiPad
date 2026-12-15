@@ -764,18 +764,36 @@ pub(crate) fn dock_group_view<'a>(
                 container(text("×").size(13).color(c.text_dim)).padding(Padding::from([2.0, 8.0])),
             )
             .on_press(Msg::CloseDock(usize::from(active_panel)));
-            let mut popup_items: Vec<PopupItem> = Vec::new();
+            let mut popup_items: Vec<PopupItem> = vec![
+                PopupItem::Item(
+                    "Sposta a sinistra".to_string(),
+                    Msg::DockMoveTo(active_panel, DockArea::Left, false),
+                ),
+                PopupItem::Item(
+                    "Sposta a destra".to_string(),
+                    Msg::DockMoveTo(active_panel, DockArea::Right, false),
+                ),
+                PopupItem::Item(
+                    "Sposta in alto".to_string(),
+                    Msg::DockMoveTo(active_panel, DockArea::Top, false),
+                ),
+                PopupItem::Item(
+                    "Sposta in basso".to_string(),
+                    Msg::DockMoveTo(active_panel, DockArea::Bottom, false),
+                ),
+            ];
             if !state
                 .detached_panels
                 .values()
                 .any(|&detached| detached == active_panel)
             {
+                popup_items.push(PopupItem::Sep);
                 popup_items.push(PopupItem::Item(
                     "Stacca in finestra".to_string(),
                     Msg::DetachPanel(active_panel),
                 ));
-                popup_items.push(PopupItem::Sep);
             }
+            popup_items.push(PopupItem::Sep);
             popup_items.push(PopupItem::Item(
                 "Chiudi".to_string(),
                 Msg::CloseDock(usize::from(active_panel)),
@@ -813,6 +831,35 @@ pub(crate) fn dock_group_view<'a>(
                 .iter()
                 .position(|entry| *entry == panel)
                 .unwrap_or(usize::MAX);
+            let mut tab_popup_items: Vec<PopupItem> = vec![
+                PopupItem::Item(
+                    "Sposta a sinistra".to_string(),
+                    Msg::DockMoveTo(panel, DockArea::Left, false),
+                ),
+                PopupItem::Item(
+                    "Sposta a destra".to_string(),
+                    Msg::DockMoveTo(panel, DockArea::Right, false),
+                ),
+                PopupItem::Item(
+                    "Sposta in alto".to_string(),
+                    Msg::DockMoveTo(panel, DockArea::Top, false),
+                ),
+                PopupItem::Item(
+                    "Sposta in basso".to_string(),
+                    Msg::DockMoveTo(panel, DockArea::Bottom, false),
+                ),
+            ];
+            if !state
+                .detached_panels
+                .values()
+                .any(|&detached| detached == panel)
+            {
+                tab_popup_items.push(PopupItem::Sep);
+                tab_popup_items.push(PopupItem::Item(
+                    "Stacca in finestra".to_string(),
+                    Msg::DetachPanel(panel),
+                ));
+            }
             let tab = mouse_area(panel_tab(
                 panel_name(panel),
                 panel == active_panel,
@@ -823,10 +870,7 @@ pub(crate) fn dock_group_view<'a>(
                 group: group.id,
                 index,
             }))
-            .on_right_press(Msg::PopupOpen(vec![PopupItem::Item(
-                "Stacca in finestra".to_string(),
-                Msg::DetachPanel(panel),
-            )]));
+            .on_right_press(Msg::PopupOpen(tab_popup_items));
             strip = strip.push(tab);
         }
         strip = strip.push(Space::new().width(Length::Fill)).push(panel_tab(

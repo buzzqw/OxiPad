@@ -8,6 +8,7 @@ use iced::widget::{column, row};
 use super::*;
 
 pub const TAB: usize = 8;
+pub const PANEL: u8 = 19;
 const MIN_HEIGHT: u16 = 200;
 const ROW_H: f32 = 20.0;
 const LIST_ID: &str = "oxipad-global-refs-list";
@@ -116,16 +117,19 @@ fn populate(state: &mut State) -> bool {
 
 fn show(state: &mut State) {
     state.global_refs.loaded = true;
-    state.panels.bottom_open = true;
-    state.panels.bottom_tab = TAB;
+    ensure_dock_layout(state);
+    state.panels.activate_panel(PANEL);
     state.panels.bottom_height = state.panels.bottom_height.max(MIN_HEIGHT);
 }
 
 /// Azione di menu: apre (popolando) o chiude il pannello, come il
 /// checkable upstream di prima.
 pub fn toggle(state: &mut State) {
-    if state.global_refs.loaded && state.panels.bottom_open && state.panels.bottom_tab == TAB {
-        state.panels.bottom_open = false;
+    if state.panels.panel_open(PANEL) {
+        state.panels.set_panel(PANEL, false);
+        if !state.panels.has_dock_layout() && state.panels.bottom_tab == TAB {
+            state.panels.bottom_open = false;
+        }
         state.set_editor_keyboard(true);
         return;
     }
@@ -373,7 +377,7 @@ mod tests {
         let (mut state, _) = fresh(&env, 1, Doc::Tex);
         toggle(&mut state);
         assert!(state.global_refs.loaded);
-        assert!(state.panels.bottom_open && state.panels.bottom_tab == TAB);
+        assert!(state.panels.panel_open(PANEL));
         assert!(
             state
                 .global_refs
@@ -384,7 +388,7 @@ mod tests {
             state.global_refs.entries
         );
         toggle(&mut state);
-        assert!(!state.panels.bottom_open, "secondo click chiude");
+        assert!(!state.panels.panel_open(PANEL), "secondo click chiude");
     }
 
     #[test]

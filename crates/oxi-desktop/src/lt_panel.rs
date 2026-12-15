@@ -19,6 +19,7 @@ use oxi_plugin::languagetool::{self, Match};
 use super::*;
 
 pub const TAB: usize = 7;
+pub const PANEL: u8 = 18;
 const MIN_HEIGHT: u16 = 200;
 /// Righe mostrate nel pannello (il resto resta sottolineato nel testo).
 const LIST_MAX: usize = 500;
@@ -243,7 +244,8 @@ pub fn after_update(state: &mut State) -> Task<Msg> {
             state.lt.pending = false;
             clear(state);
             state.lt.status = "LanguageTool disattivato".into();
-            if state.panels.bottom_tab == TAB {
+            state.panels.set_panel(PANEL, false);
+            if !state.panels.has_dock_layout() && state.panels.bottom_tab == TAB {
                 state.panels.bottom_open = false;
             }
             state.update_editor_diagnostics();
@@ -437,8 +439,8 @@ pub fn check_now(state: &mut State) -> Task<Msg> {
 
 /// Mostra la scheda (anche all'attivazione dal menu, come il dock).
 pub fn show(state: &mut State) {
-    state.panels.bottom_open = true;
-    state.panels.bottom_tab = TAB;
+    ensure_dock_layout(state);
+    state.panels.activate_panel(PANEL);
     state.panels.bottom_height = state.panels.bottom_height.max(MIN_HEIGHT);
 }
 
@@ -682,7 +684,7 @@ mod tests {
         });
         let _ = check_now(&mut state);
         assert!(state.settings.languagetool_enabled());
-        assert!(state.panels.bottom_open && state.panels.bottom_tab == TAB);
+        assert!(state.panels.panel_open(PANEL));
         let _ = fire(&mut state);
         assert!(state.lt.running && state.lt.request.is_some());
         let generation = state.lt.generation;
@@ -749,7 +751,7 @@ mod tests {
         // Disattivare toglie tutto e chiude la scheda.
         state.settings.toggle_languagetool_enabled();
         let _ = after_update(&mut state);
-        assert!(state.lt.diags.is_empty() && !state.panels.bottom_open);
+        assert!(state.lt.diags.is_empty() && !state.panels.panel_open(PANEL));
         assert!(
             !state
                 .active_editor()
