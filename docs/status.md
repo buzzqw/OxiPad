@@ -44,7 +44,7 @@ nine-language interface (it/en/de/es/fr/pl/ru/zh/hi).
 - `cargo test --release --workspace`: all green.
 - `cargo clippy --workspace --all-targets -- -D warnings`: green.
 - `cargo fmt --all -- --check`: green.
-- `python3 tools/ledger_check.py --strict`: 74 entries, 0 errors.
+- `python3 tools/ledger_check.py --strict`: 75 entries, 0 errors.
 - Full menu collaudo (`every_menu_item_works`): green — every menu leaf is
   executed with real effects (latexmk, synctex, texlab, git, rustfmt where
   present).
@@ -80,6 +80,17 @@ Tectonic is still unverified (Tectonic is not installed).
       on 1 MB): only the visible window is built now.
   - Partial redraw was not needed: iced 0.14 has no damage regions, and
     the editor draw is 0.4–1 ms; the rest of a frame is vsync wait.
+
+## Accessibility
+
+- Alt+letter opens menus (existing Alt shortcuts win), letters jump to items
+  in an open menu, Enter is the default only in non-destructive dialogs.
+- Interface text is WCAG AA (≥ 4.5:1) with every theme; the option
+  "Contrasto minimo WCAG AA" raises the editor palette and tokens of any
+  theme too (all 17 built-ins pass, test-pinned).
+- Interface zoom 80–200 % (`view/ui_scale`), applied live.
+- Screen readers remain blocked on iced exposing AccessKit; plan and
+  measurements in [`accessibility.md`](accessibility.md).
 
 ## Honest states (point 12)
 

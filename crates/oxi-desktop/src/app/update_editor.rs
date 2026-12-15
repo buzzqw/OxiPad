@@ -469,6 +469,16 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                     }
                     return Task::none();
                 }
+                // Alt+lettera a menu aperto: passa a un altro menu della barra.
+                if state.open_top.is_some()
+                    && state.popup.is_none()
+                    && modifiers.alt()
+                    && !modifiers.control()
+                    && let keyboard::Key::Character(letter) = &key
+                    && menu_view::mnemonic(state, letter)
+                {
+                    return Task::none();
+                }
                 if (state.open_top.is_some() || state.popup.is_some())
                     && let Some(task) = menu_view::menu_key(state, &key)
                 {
@@ -518,14 +528,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                     && state.open_top.is_none()
                     && !state.terminal_focused
                 {
-                    let first = state.menus()[0].items.iter().position(Entry::is_selectable);
-                    state.open_top = Some(0);
-                    state.open_path.clear();
-                    state.menu_hover = first.map(|i| vec![i]);
-                    state.menu_scroll.clear();
-                    state.menu_generation = state.menu_generation.wrapping_add(1);
-                    state.menu_hover_switch = false;
-                    state.set_editor_keyboard(false);
+                    menu_view::open_top_from_keyboard(state, 0);
                     return Task::none();
                 }
                 // Terminale integrato con focus: i tasti vanno grezzi
@@ -615,6 +618,18 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 {
                     return task;
                 }
+                // Alt+lettera libera: apre il menu con quell'iniziale.
+                if modifiers.alt()
+                    && !modifiers.control()
+                    && !modifiers.logo()
+                    && !state.dialog_open()
+                    && !state.terminal_focused
+                    && state.open_top.is_none()
+                    && let keyboard::Key::Character(letter) = &key
+                    && menu_view::mnemonic(state, letter)
+                {
+                    return Task::none();
+                }
                 if state.tab_drag.is_some() && matches!(key, keyboard::Key::Named(Named::Escape)) {
                     state.tab_drag = None;
                     return Task::none();
@@ -641,6 +656,16 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 if state.popup.is_some() && matches!(key, keyboard::Key::Named(Named::Escape)) {
                     state.close_menus();
                     return Task::none();
+                }
+                // Invio = pulsante predefinito solo dove non distrugge nulla
+                // (ripristino dopo crash, finestre informative); nei dialoghi
+                // che scartano modifiche resta solo il clic esplicito.
+                if matches!(key, keyboard::Key::Named(Named::Enter)) {
+                    match state.top_modal() {
+                        Some(Modal::Recovery) => return update(state, Msg::RecoveryAccept),
+                        Some(top @ (Modal::Info | Modal::Help)) => return state.close_modal(top),
+                        _ => {}
+                    }
                 }
                 // A-03: Esc chiude solo il dialogo in cima alla pila.
                 if matches!(key, keyboard::Key::Named(Named::Escape))

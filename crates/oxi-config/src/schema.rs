@@ -144,6 +144,7 @@ pub const KEYS: &[KeySpec] = &[
     // theme
     s("theme/active", "Dark"),
     b("theme/follow_system", false),
+    b("theme/min_contrast", false),
     // file
     s("file/default_encoding", "UTF-8"),
     s("file/default_line_ending", "LF"),
@@ -180,6 +181,7 @@ pub const KEYS: &[KeySpec] = &[
     b("build/auto_rerun", true),
     b("preview/sync_reverse", true),
     i("view/tiling_edge_percent", 25),
+    i("view/ui_scale", 100),
     // file_browser, search
     b("file_browser/follow_active_file", true),
     b("search/auto_refresh_results", true),

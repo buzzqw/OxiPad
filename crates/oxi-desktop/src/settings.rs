@@ -9,6 +9,10 @@ use oxi_editor::Editor;
 
 use crate::paths;
 
+/// Limiti dello zoom dell'interfaccia (`view/ui_scale`, percento).
+pub const UI_SCALE_MIN: i64 = 80;
+pub const UI_SCALE_MAX: i64 = 200;
+
 #[derive(Clone)]
 pub struct AppSettings {
     file: SettingsFile,
@@ -1803,6 +1807,33 @@ impl AppSettings {
     /// Segui il tema chiaro/scuro di sistema (`theme/follow_system`).
     pub fn follow_system_theme(&self) -> bool {
         self.file.get_bool("theme/follow_system").unwrap_or(false)
+    }
+
+    /// Accessibilità: porta i colori dell'editor ad almeno 4,5:1 (WCAG AA).
+    pub fn min_contrast(&self) -> bool {
+        self.file.get_bool("theme/min_contrast").unwrap_or(false)
+    }
+
+    pub fn toggle_min_contrast(&mut self) -> bool {
+        let value = !self.min_contrast();
+        self.set("theme/min_contrast", SettingValue::Bool(value)) && value
+    }
+
+    /// Zoom dell'intera interfaccia in percento (menu, dialoghi, editor).
+    pub fn ui_scale_percent(&self) -> i64 {
+        self.file
+            .get_int("view/ui_scale")
+            .unwrap_or(100)
+            .clamp(UI_SCALE_MIN, UI_SCALE_MAX)
+    }
+
+    pub fn set_ui_scale_percent(&mut self, value: i64) {
+        let value = value.clamp(UI_SCALE_MIN, UI_SCALE_MAX);
+        self.set("view/ui_scale", SettingValue::Int(value));
+    }
+
+    pub fn ui_scale(&self) -> f32 {
+        self.ui_scale_percent() as f32 / 100.0
     }
 
     pub fn toggle_follow_system_theme(&mut self) -> bool {

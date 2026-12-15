@@ -210,6 +210,9 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::FollowSystemTheme => {
                     state.settings.toggle_follow_system_theme();
                 }
+                SettingKind::MinContrast => {
+                    state.settings.toggle_min_contrast();
+                }
                 SettingKind::LanguageToolAutoStart => {
                     state.settings.toggle_languagetool_auto_start();
                 }
@@ -351,6 +354,9 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                     "Segui tema di sistema",
                     state.settings.follow_system_theme(),
                 ),
+                SettingKind::MinContrast => {
+                    on_off("Contrasto minimo WCAG AA", state.settings.min_contrast())
+                }
                 SettingKind::LanguageToolAutoStart => on_off(
                     "Avvio automatico LanguageTool",
                     state.settings.languagetool_auto_start(),

@@ -426,9 +426,129 @@ pub fn apply_to_palette(def: &ThemeDef, base: &Palette) -> Palette {
     palette
 }
 
+/// Soglia WCAG 2.x livello AA per il testo normale.
+pub const WCAG_AA: f32 = 4.5;
+
+/// Luminanza relativa WCAG 2.x (sRGB linearizzato).
+pub fn relative_luminance(color: iced::Color) -> f32 {
+    let channel = |c: f32| {
+        if c <= 0.039_28 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+}
+
+/// Rapporto di contrasto WCAG tra due colori opachi (1–21).
+pub fn contrast_ratio(a: iced::Color, b: iced::Color) -> f32 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// `fg` se già raggiunge `min` contro `bg`, altrimenti il colore più
+/// vicino a `fg` (stessa tinta, mescolata verso bianco o nero, nella
+/// direzione che allontana dallo sfondo) che lo raggiunge.
+pub fn ensure_contrast(fg: iced::Color, bg: iced::Color, min: f32) -> iced::Color {
+    if contrast_ratio(fg, bg) >= min {
+        return fg;
+    }
+    let mix = |target: f32, t: f32| {
+        let lerp = |c: f32| c + (target - c) * t;
+        iced::Color::from_rgba(lerp(fg.r), lerp(fg.g), lerp(fg.b), fg.a)
+    };
+    // Verso il polo opposto allo sfondo; se non basta (sfondi medi),
+    // l'altro polo.
+    let dark_bg = relative_luminance(bg) < 0.18;
+    let poles = if dark_bg { [1.0, 0.0] } else { [0.0, 1.0] };
+    for target in poles {
+        if contrast_ratio(mix(target, 1.0), bg) < min {
+            continue;
+        }
+        let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+        for _ in 0..20 {
+            let mid = (lo + hi) / 2.0;
+            if contrast_ratio(mix(target, mid), bg) >= min {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        return mix(target, hi);
+    }
+    if dark_bg {
+        iced::Color::WHITE
+    } else {
+        iced::Color::BLACK
+    }
+}
+
+/// Opzione «Contrasto minimo WCAG AA»: porta testo, numeri di riga,
+/// testo attenuato e ogni colore di token almeno a 4,5:1 sul proprio
+/// sfondo (quello del token se c'è, altrimenti dell'editor).
+pub fn enforce_palette_contrast(palette: &mut Palette) {
+    let bg = palette.background;
+    palette.text = ensure_contrast(palette.text, bg, WCAG_AA);
+    palette.dim_text = ensure_contrast(palette.dim_text, bg, WCAG_AA);
+    palette.subtle = ensure_contrast(palette.subtle, bg, WCAG_AA);
+    palette.gutter_text = ensure_contrast(palette.gutter_text, palette.gutter_background, WCAG_AA);
+    for class in ALL_CLASSES {
+        let back = palette.syntax.background(class).unwrap_or(bg);
+        let color = ensure_contrast(palette.syntax.color(class), back, WCAG_AA);
+        palette.syntax.set(class, color);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contrast_ratio_matches_wcag_reference_values() {
+        let ratio = contrast_ratio(iced::Color::BLACK, iced::Color::WHITE);
+        assert!((ratio - 21.0).abs() < 0.01, "{ratio}");
+        // #767676 su bianco: il grigio più chiaro che passa AA (4,54:1).
+        let grey = iced::Color::from_rgb8(0x76, 0x76, 0x76);
+        assert!((contrast_ratio(grey, iced::Color::WHITE) - 4.54).abs() < 0.02);
+    }
+
+    /// Con l'opzione attiva ogni tema incorporato passa AA su testo,
+    /// numeri di riga e tutti i token; i colori già buoni non cambiano.
+    #[test]
+    fn every_builtin_theme_reaches_wcag_aa_when_enforced() {
+        for name in theme_names() {
+            let def = theme_named(&name).unwrap();
+            let base = if def.dark {
+                Palette::default()
+            } else {
+                Palette::light()
+            };
+            let original = apply_to_palette(&def, &base);
+            let mut palette = original;
+            enforce_palette_contrast(&mut palette);
+            let check = |what: &str, fg: iced::Color, bg: iced::Color| {
+                let ratio = contrast_ratio(fg, bg);
+                assert!(ratio >= WCAG_AA - 0.01, "{name}: {what} a {ratio:.2}:1");
+            };
+            check("testo", palette.text, palette.background);
+            check(
+                "numeri di riga",
+                palette.gutter_text,
+                palette.gutter_background,
+            );
+            for class in ALL_CLASSES {
+                let back = palette
+                    .syntax
+                    .background(class)
+                    .unwrap_or(palette.background);
+                check(class.theme_key(), palette.syntax.color(class), back);
+                if contrast_ratio(original.syntax.color(class), back) >= WCAG_AA {
+                    assert_eq!(palette.syntax.color(class), original.syntax.color(class));
+                }
+            }
+        }
+    }
 
     #[test]
     fn token_background_never_repaints_the_editor_background() {

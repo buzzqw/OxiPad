@@ -767,6 +767,58 @@ fn menu_scroll_task(
     )
 }
 
+/// Iniziale «da tastiera» di un'etichetta: il primo carattere alfanumerico
+/// (le voci possono cominciare con un'emoji), minuscolo.
+fn initial(label: &str) -> Option<char> {
+    label
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .and_then(|c| c.to_lowercase().next())
+}
+
+/// Prossimo indice dopo `from` (ciclico) fra quelli che `matches`.
+fn next_match(n: usize, from: Option<usize>, matches: impl Fn(usize) -> bool) -> Option<usize> {
+    let start = from.map_or(0, |i| i + 1);
+    (0..n).map(|k| (start + k) % n).find(|&i| matches(i))
+}
+
+/// Apre da tastiera il menu `index` della barra con la prima voce
+/// evidenziata (F10, Alt+lettera).
+pub(crate) fn open_top_from_keyboard(state: &mut State, index: usize) {
+    let Some(menu) = state.menus().get(index).cloned() else {
+        return;
+    };
+    let first = menu.items.iter().position(Entry::is_selectable);
+    state.popup = None;
+    state.open_top = Some(index);
+    state.open_path.clear();
+    state.menu_hover = first.map(|i| vec![i]);
+    state.menu_scroll.clear();
+    state.menu_generation = state.menu_generation.wrapping_add(1);
+    state.menu_hover_switch = false;
+    state.set_editor_keyboard(false);
+}
+
+/// Accesso da tastiera stile Notepad++ (accessibilità): Alt+lettera apre
+/// il menu della barra con quell'iniziale; ripetere la lettera passa al
+/// successivo con la stessa iniziale (C: Cerca, Compila/Esegui). Le
+/// scorciatoie già assegnate ad Alt+lettera hanno la precedenza (le
+/// controlla `dispatch_shortcut` prima di arrivare qui).
+pub(crate) fn mnemonic(state: &mut State, letter: &str) -> bool {
+    let Some(letter) = initial(letter) else {
+        return false;
+    };
+    let menus = state.menus();
+    let current = state.open_top.filter(|_| state.popup.is_none());
+    let Some(index) = next_match(menus.len(), current, |i| {
+        initial(&menus[i].title) == Some(letter)
+    }) else {
+        return false;
+    };
+    open_top_from_keyboard(state, index);
+    true
+}
+
 /// Navigazione a menu aperto. `None` se il tasto non riguarda il menu.
 pub(crate) fn menu_key(state: &mut State, key: &keyboard::Key) -> Option<Task<Msg>> {
     let menus = state.menus();
@@ -875,6 +927,24 @@ pub(crate) fn menu_key(state: &mut State, key: &keyboard::Key) -> Option<Task<Ms
             }
         }
         keyboard::Key::Named(Named::Tab) => switch_top(state, true),
+        // Lettera a menu aperto: evidenzia la prossima voce del livello
+        // con quell'iniziale (come Qt/GTK), senza eseguirla.
+        keyboard::Key::Character(typed) => {
+            let letter = initial(typed)?;
+            let label = |entry: &Entry| match entry {
+                Entry::Item { label, .. } | Entry::Sub { label, .. } => initial(label),
+                Entry::Note(_) | Entry::Sep => None,
+            };
+            if let Some(index) = next_match(items.len(), current, |i| {
+                items[i].is_selectable() && label(&items[i]) == Some(letter)
+            }) {
+                let mut path = level.clone();
+                path.push(index);
+                state.open_path = level.clone();
+                state.menu_hover = Some(path);
+                return Some(menu_scroll_task(state, items, index, &level));
+            }
+        }
         _ => return None,
     }
     Some(Task::none())

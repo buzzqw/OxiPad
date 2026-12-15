@@ -208,6 +208,23 @@ const PDF_PREVIEW_KEEP_RADIUS: usize = 6;
 /// (senza window manager non arriva mai).
 const INITIAL_WINDOW: (f32, f32) = (1200.0, 750.0);
 
+/// Dimensione minima della finestra in pixel logici del sistema: con lo
+/// zoom dell'interfaccia la barra dei menu richiede `scale` volte tanto.
+fn min_window_size(scale: f32) -> Size {
+    Size::new(900.0 * scale, 480.0 * scale)
+}
+
+/// Zoom salvato, letto prima che lo stato esista (dimensione minima).
+/// Solo lettura del TOML: niente import 2.x né backup (li fa `State::new`).
+fn startup_ui_scale() -> f32 {
+    oxi_config::SettingsFile::load(&paths::settings_path())
+        .ok()
+        .and_then(|file| file.get_int("view/ui_scale"))
+        .unwrap_or(100)
+        .clamp(settings::UI_SCALE_MIN, settings::UI_SCALE_MAX) as f32
+        / 100.0
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Chrome {
     bar: Color,
@@ -248,10 +265,14 @@ fn theme_palette(settings: &AppSettings) -> Palette {
             }
         }
     };
-    match def {
+    let mut palette = match def {
         Some(def) => themes::apply_to_palette(&def, &base),
         None => base,
+    };
+    if settings.min_contrast() {
+        themes::enforce_palette_contrast(&mut palette);
     }
+    palette
 }
 
 fn chrome(state: &State) -> Chrome {
@@ -303,6 +324,17 @@ fn chrome(state: &State) -> Chrome {
         chrome.text = Color::from_rgb8(0x11, 0x11, 0x11);
         chrome.text_dim = Color::from_rgb8(0x40, 0x40, 0x40);
         chrome.border = Color::from_rgb8(0x76, 0x76, 0x76);
+    }
+    // Accessibilità (WCAG AA): il testo dell'interfaccia, anche quello
+    // attenuato, resta ≥ 4,5:1 su barre e pannelli qualunque sia il tema
+    // (il margin_fg di Nord sul suo sfondo è 1,7:1). Con il contrasto
+    // minimo attivo anche i bordi passano la soglia dei componenti (3:1).
+    for background in [chrome.bar, chrome.panel, chrome.panel_alt] {
+        chrome.text = themes::ensure_contrast(chrome.text, background, themes::WCAG_AA);
+        chrome.text_dim = themes::ensure_contrast(chrome.text_dim, background, themes::WCAG_AA);
+        if state.settings.min_contrast() {
+            chrome.border = themes::ensure_contrast(chrome.border, background, 3.0);
+        }
     }
     chrome
 }
@@ -1531,6 +1563,7 @@ enum PluginResult {
 enum SettingKind {
     Theme,
     FollowSystemTheme,
+    MinContrast,
     LineNumbers,
     Toolbar,
     Statusbar,
@@ -3040,6 +3073,8 @@ fn main() -> iced::Result {
     let result = iced::application(State::new, update, view)
         .title(window_title)
         .theme(theme)
+        // Zoom dell'interfaccia (Preferenze › Aspetto, accessibilità).
+        .scale_factor(|state: &State| state.settings.ui_scale())
         // Sotto ~870 px la barra dei menu sborda e le ultime voci (Finestre,
         // Aiuto) diventano irraggiungibili: la finestra non può scendere
         // sotto la larghezza che le contiene tutte.
@@ -3047,7 +3082,7 @@ fn main() -> iced::Result {
         // come CloseRequested, altrimenti la sessione non viene salvata.
         .window(iced::window::Settings {
             size: Size::new(INITIAL_WINDOW.0, INITIAL_WINDOW.1),
-            min_size: Some(Size::new(900.0, 480.0)),
+            min_size: Some(min_window_size(startup_ui_scale())),
             exit_on_close_request: false,
             ..Default::default()
         })

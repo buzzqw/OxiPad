@@ -727,3 +727,13 @@ crate = "oxi-plugin"
 state = "done"
 tests = ["crates/oxi-plugin/src/catalog.rs", "crates/oxi-desktop/src/visual_tests.rs"]
 notes = "index.json firmato Ed25519 (dominio proprio), SHA-256 e dimensione per file, firma del bundle, sostituzione atomica; manca la pubblicazione del repository (manutentore)"
+
+[[feature]]
+id = "ui.accessibility"
+title = "Accessibilità: Alt+lettera e lettere nei menu, contrasto WCAG AA, zoom dell'interfaccia"
+area = "ui"
+source = ["crates/oxi-desktop/src/menu_view.rs", "crates/oxi-desktop/src/themes.rs", "crates/oxi-desktop/src/app/state_documents.rs"]
+crate = "oxi-desktop"
+state = "done"
+tests = ["crates/oxi-desktop/src/menu_audit.rs", "crates/oxi-desktop/src/themes.rs"]
+notes = "lettori di schermo bloccati da iced 0.14 senza AccessKit: piano in docs/accessibility.md"

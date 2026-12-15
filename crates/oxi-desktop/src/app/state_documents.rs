@@ -13,6 +13,29 @@ impl State {
         crate::keymaps::install_editor_filter(&settings.shortcut_profile());
     }
 
+    /// Zoom dell'interfaccia: lo applica `scale_factor` al prossimo frame.
+    /// iced non manda un Resized per il cambio di scala, quindi la misura
+    /// logica della finestra (menu, terminale) si ricalcola qui; la
+    /// dimensione minima segue lo zoom perché la barra dei menu entri.
+    pub(crate) fn set_ui_scale(&mut self, percent: i64) -> Task<Msg> {
+        let before = self.settings.ui_scale();
+        self.settings.set_ui_scale_percent(percent);
+        let after = self.settings.ui_scale();
+        if (before - after).abs() < f32::EPSILON {
+            return Task::none();
+        }
+        let ratio = before / after;
+        self.window_size = (self.window_size.0 * ratio, self.window_size.1 * ratio);
+        self.status = crate::i18n::tr("Zoom dell'interfaccia: {}%")
+            .replace("{}", &self.settings.ui_scale_percent().to_string());
+        self.status_since = std::time::Instant::now();
+        let minimum = crate::min_window_size(after);
+        iced::window::latest().then(move |id| match id {
+            Some(id) => iced::window::set_min_size(id, Some(minimum)),
+            None => Task::none(),
+        })
+    }
+
     /// Aggiorna marcatori git e blame del documento attivo, riusando
     /// l'ultimo esito finché la revisione dell'editor non cambia.
     /// (mtime documento, mtime indice Git) per invalidare la cache

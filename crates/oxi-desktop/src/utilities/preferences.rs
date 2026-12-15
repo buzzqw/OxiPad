@@ -12,6 +12,7 @@ pub(crate) enum Edit {
     Ok,
     Apply,
     TilingEdge(i64),
+    UiScale(i64),
     TerminalPick(String),
     Tab(usize),
     Font(i64),
@@ -84,6 +85,9 @@ pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         Edit::TilingEdge(delta) => {
             let value = state.settings.tiling_edge_percent() + delta;
             state.settings.set_tiling_edge_percent(value);
+        }
+        Edit::UiScale(delta) => {
+            return state.set_ui_scale(state.settings.ui_scale_percent() + delta);
         }
         Edit::TerminalPick(label) => {
             if let Some((_, command)) = TERMINALS.iter().find(|(name, _)| *name == label) {
@@ -425,6 +429,21 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         SettingKind::FollowSystemTheme,
                     ),
                     settings_toggle_row(c, "Toolbar", settings.toolbar(), SettingKind::Toolbar),
+                    settings_divider(c),
+                    text("Accessibilità").size(12).color(c.text_dim),
+                    settings_numeric_row(
+                        c,
+                        "Zoom dell'interfaccia (%)",
+                        settings.ui_scale_percent().to_string(),
+                        Msg::Preferences(Edit::UiScale(-10)),
+                        Msg::Preferences(Edit::UiScale(10)),
+                    ),
+                    settings_toggle_row(
+                        c,
+                        "Contrasto minimo WCAG AA (testo e sintassi ≥ 4,5:1)",
+                        settings.min_contrast(),
+                        SettingKind::MinContrast,
+                    ),
                     settings_toggle_row(
                         c,
                         "Statusbar",

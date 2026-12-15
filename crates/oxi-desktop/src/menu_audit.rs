@@ -7898,3 +7898,134 @@ fn mermaid_blocks_render_in_the_markdown_preview() {
     let _ = update(&mut state, Msg::SettingToggle(SettingKind::PreviewMermaid));
     assert!(state.mermaid_cache.is_empty(), "spento ma ancora in cache");
 }
+
+fn press_char(state: &mut State, rt: &mut Runtime, ch: &str, modifiers: keyboard::Modifiers) {
+    let key = keyboard::Key::Character(ch.into());
+    let event = keyboard::Event::KeyPressed {
+        key: key.clone(),
+        modified_key: key,
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        modifiers,
+        text: None,
+        repeat: false,
+    };
+    let task = update(state, Msg::Key(event));
+    drive(state, task, rt);
+}
+
+/// Accessibilità: Alt+lettera apre il menu con quell'iniziale, ripetuta
+/// passa al successivo con la stessa iniziale; le scorciatoie Alt+lettera
+/// già assegnate (Alt+E: Avvolgi in ambiente, LaTeX) restano tali; a menu
+/// aperto una lettera porta alla voce con quell'iniziale.
+#[test]
+fn alt_letter_opens_menus_and_letters_pick_items() {
+    isolate_network();
+    let env = Env::new("mnemonici");
+    let (mut state, mut rt) = fresh(&env, 960, Doc::Rs);
+    let alt = keyboard::Modifiers::ALT;
+    let titles: Vec<String> = state.menus().iter().map(|m| m.title.clone()).collect();
+    let index = |name: &str| titles.iter().position(|t| t == name).unwrap();
+    press_char(&mut state, &mut rt, "v", alt);
+    assert_eq!(state.open_top, Some(index("Visualizza")), "Alt+V");
+    assert!(!state.editor_keyboard, "la tastiera resta all'editor");
+    press_char(&mut state, &mut rt, "c", alt);
+    // Da Visualizza la prossima «C» è Compila/Esegui, poi si torna a Cerca.
+    assert_eq!(
+        state.open_top,
+        Some(index("Compila/Esegui")),
+        "Alt+C (prima)"
+    );
+    press_char(&mut state, &mut rt, "c", alt);
+    assert_eq!(state.open_top, Some(index("Cerca")), "Alt+C (seconda)");
+    ensure_key(&mut state, &mut rt, Named::Escape);
+    // Type-ahead: File, poi «s» → prima voce che comincia per S (Salva).
+    press_char(&mut state, &mut rt, "f", alt);
+    assert_eq!(state.open_top, Some(index("File")));
+    press_char(&mut state, &mut rt, "s", keyboard::Modifiers::empty());
+    let menus = state.menus();
+    let hover = state.menu_hover.clone().expect("nessuna voce evidenziata");
+    let label = match &menus[index("File")].items[hover[0]] {
+        menu::Entry::Item { label, .. } | menu::Entry::Sub { label, .. } => label.clone(),
+        _ => String::new(),
+    };
+    assert!(
+        label.to_lowercase().starts_with('s'),
+        "evidenziata «{label}»"
+    );
+    assert_eq!(
+        state.open_top,
+        Some(index("File")),
+        "la lettera ha cambiato menu"
+    );
+    ensure_key(&mut state, &mut rt, Named::Escape);
+    assert_eq!(state.open_top, None);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Accessibilità: zoom dell'interfaccia salvato, limitato e con la misura
+/// logica della finestra ricalcolata (iced non manda Resized).
+#[test]
+fn interface_zoom_is_saved_clamped_and_rescales_the_window() {
+    isolate_network();
+    let env = Env::new("zoom-ui");
+    let (mut state, mut rt) = fresh(&env, 961, Doc::Rs);
+    state.window_size = (1200.0, 750.0);
+    let task = update(&mut state, Msg::Preferences(preferences::Edit::UiScale(50)));
+    drive(&mut state, task, &mut rt);
+    assert_eq!(state.settings.ui_scale_percent(), 150);
+    assert!(
+        (state.window_size.0 - 800.0).abs() < 0.5,
+        "{:?}",
+        state.window_size
+    );
+    let reloaded = settings::AppSettings::load_from(state.settings.path().to_path_buf(), None);
+    assert_eq!(reloaded.ui_scale_percent(), 150, "zoom non salvato");
+    for _ in 0..20 {
+        let task = update(&mut state, Msg::Preferences(preferences::Edit::UiScale(10)));
+        drive(&mut state, task, &mut rt);
+    }
+    assert_eq!(state.settings.ui_scale_percent(), settings::UI_SCALE_MAX);
+    assert!((min_window_size(2.0).width - 1800.0).abs() < f32::EPSILON);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Accessibilità: il testo dell'interfaccia passa WCAG AA con ogni tema;
+/// con il contrasto minimo anche la palette dell'editor.
+#[test]
+fn every_theme_keeps_interface_text_at_wcag_aa() {
+    isolate_network();
+    let env = Env::new("contrasto");
+    let (mut state, _rt) = fresh(&env, 962, Doc::Rs);
+    for name in themes::theme_names() {
+        state.settings.set_theme(&name);
+        let c = chrome(&state);
+        for (what, bg) in [
+            ("barra", c.bar),
+            ("pannello", c.panel),
+            ("alternato", c.panel_alt),
+        ] {
+            for (kind, fg) in [("testo", c.text), ("attenuato", c.text_dim)] {
+                let ratio = themes::contrast_ratio(fg, bg);
+                assert!(
+                    ratio >= themes::WCAG_AA - 0.01,
+                    "{name}: {kind} su {what} {ratio:.2}:1"
+                );
+            }
+        }
+    }
+    state.settings.set_theme("Solarized Light");
+    let before = theme_palette(&state.settings);
+    let _ = update(&mut state, Msg::SettingToggle(SettingKind::MinContrast));
+    assert!(state.settings.min_contrast());
+    let after = theme_palette(&state.settings);
+    let comment = oxi_editor::HighlightClass::Comment;
+    assert!(themes::contrast_ratio(before.syntax.color(comment), before.background) < 3.0);
+    assert!(
+        themes::contrast_ratio(after.syntax.color(comment), after.background)
+            >= themes::WCAG_AA - 0.01
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
