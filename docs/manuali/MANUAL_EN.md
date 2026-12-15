@@ -52,6 +52,10 @@ oxipad file1.py file2.md  # opens the specified files
 
 If OxiPad is already open, files are sent to the existing session without opening a second one; see [section 16](#16-single-instance).
 
+![The main window editing a LaTeX document, with syntax highlighting, folding and the status bar](img/main-window.png)
+
+*The main window: menubar, toolbar, tab bar, highlighting with fold markers, and the status bar (line/column, encoding, language, memory and CPU). Screenshots are recaptured by `tools/capture_manual.sh`.*
+
 The interface consists of:
 
 - **Menubar**: File / Edit / Text / Lines / Search / View / Document / Tools / Build&Run / Plugins / Window, plus a conditional **LaTeX** menu (LaTeX documents only) or **Markdown** menu (Markdown documents only), and Help. The **Help → Manual** entry opens this manual in the editor as a normal tab; **F1** (Context Help) opens context-sensitive help for the word under the cursor. Every leaf is listed in [Appendix A](#27-complete-menu-index-appendix-a).
@@ -59,7 +63,7 @@ The interface consists of:
 - **Tab bar**: one tab per open file; modified files show `*` in the title; `Ctrl+Tab` shows the MRU popup
 - **Editor**: main text area with syntax highlighting, line numbers, fold margin, symbol margin (bookmarks), optional breadcrumbs bar, optional minimap strip drawn on the editor canvas (it is **not** a dock panel)
 - **Statusbar**: line/column, encoding, line ending, zoom, insert mode; with selected text shows `(selection: N chars / M bytes, K lines)`
-- **Dock panels**: twelve left tabs (File, Structure/Function List, Plugins, Search in Files, Project, Include, Git, JSON/XML Structure, Hex Viewer, Web Search, AI Assistant, FTP/SFTP/SMB Navigator), four bottom tabs (Build, Terminal, Clipboard, Data (CSV); index 2 is intentionally free), and a right-side Preview panel. Panels dock to any of the four areas and can be tabbed; see [section 11](#11-side-and-bottom-panels) for the honest limits (no floating panel windows yet, except the Find panel's own floating mode)
+- **Dock panels**: twelve left tabs (File, Structure/Function List, Plugins, Search in Files, Project, Include, Git, JSON/XML Structure, Hex Viewer, Web Search, AI Assistant, FTP/SFTP/SMB Navigator), four bottom tabs (Build, Terminal, Clipboard, Data (CSV); index 2 is intentionally free), and a right-side Preview panel. Panels dock to any of the four areas and can be tabbed; see [section 11](#11-side-and-bottom-panels); any panel can also be detached into its own OS window from its header/tab context menu ("Detach into window"), besides the Find panel's own floating mode
 
 ---
 
@@ -339,7 +343,9 @@ Navigate with `↑`/`↓`, confirm with `Enter`, close with `Esc`.
 
 ### Find and Replace Panel (`Ctrl+Shift+F` / `Ctrl+H`)
 
-The Find/Replace UI is a dock panel with 4 tabs (“Find”, “Replace”, “Find and Replace in Directory”, “Find and Replace in Open Documents”), shared find/replace histories, and — via its header buttons — a **floating mode** (`find/floating`) with an optional **transparent** mode (`find/transparent_enabled`, `find/opacity` 20–100 %, default 70; the docked panel ignores transparency, and hovering the floating panel makes it opaque). At most 500 occurrence rows are shown per list.
+The Find/Replace UI is a dock panel with 4 tabs (“Find”, “Replace”, “Find and Replace in Directory”, “Find and Replace in Open Documents”), shared find/replace histories, and — via its header buttons — a **floating mode** (`find/floating`) with an optional **transparent** mode (`find/transparent_enabled`, `find/opacity` 20–100 %, default 70; the docked panel ignores transparency, and hovering the floating panel makes it opaque). At most 500 occurrence rows are shown per list. Like every dock panel it can be dragged to any area, tabbed with the others, detached into its own window, or switched to the in-window floating mode described above.
+
+![The Find panel docked at the bottom, with one match found and listed](img/find-panel.png)
 
 #### Tab "Find"
 
@@ -941,7 +947,7 @@ With tokens configured, you can create Pull Requests (GitHub) and Merge Requests
 
 ## 11. Side and Bottom Panels
 
-All panels dock to any of the four areas (left/right/top/bottom) and can be tabbed with each other: drag a panel title (or tab) to an edge/centre drop target — the drag is transacted, with snapshot cancel via `Esc`/right-click — or use the ▲▼◀▶ buttons in the panel header. The layout persists in the session. **Floating windows are the remaining gap** (they need the multi-window daemon conversion); the one exception is the Find panel's own floating mode (section 4). The left column holds 12 tabs (File, Structure, Plugins, Search in Files, Project, Include, Git, JSON/XML Structure, Hex Viewer, Web Search, AI Assistant, FTP/SFTP/SMB Navigator); the bottom panel holds Build, Terminal, Clipboard and Data (CSV).
+All panels dock to any of the four areas (left/right/top/bottom) and can be tabbed with each other: drag a panel title (or tab) to an edge/centre drop target — the drag is transacted, with snapshot cancel via `Esc`/right-click — or use the ▲▼◀▶ buttons in the panel header. The layout persists in the session. Every panel can also be **detached into its own OS window** ("Detach into window" in the header/tab context menu): the detached window shows only that panel — handy on a second monitor — and its header button (or closing the window) puts the panel back where it was. The Find panel additionally keeps its own in-window floating mode (section 4). The left column holds 12 tabs (File, Structure, Plugins, Search in Files, Project, Include, Git, JSON/XML Structure, Hex Viewer, Web Search, AI Assistant, FTP/SFTP/SMB Navigator); the bottom panel holds Build, Terminal, Clipboard and Data (CSV).
 
 ### File Browser (`Ctrl+Shift+E`)
 Left panel with the directory structure. Double-click a file to open it in the editor.
