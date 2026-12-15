@@ -231,16 +231,33 @@ pub fn update(state: &mut State, edit: Edit) {
     jump(state);
 }
 
+/// Avvolge un elemento della barra con un tooltip sopra di essa (la
+/// barra sta in basso: sotto coprirebbe la barra di stato).
+fn tip<'a>(c: Chrome, elem: Element<'a, Msg>, text: &str) -> Element<'a, Msg> {
+    iced::widget::tooltip(
+        elem,
+        menu_view::tooltip_box(text, c.panel_alt, c.border, c.text),
+        iced::widget::tooltip::Position::Top,
+    )
+    .delay(std::time::Duration::from_millis(500))
+    .gap(4)
+    .into()
+}
+
 pub fn view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let Some(bar) = &state.incremental else {
         return Space::new().into();
     };
-    let option = |on: bool, label: &str, edit: Edit| {
-        dynamic_button(
+    let option = |on: bool, label: &str, edit: Edit, help: &str| {
+        tip(
             c,
-            &format!("{} {label}", if on { "☑" } else { "☐" }),
-            Msg::Incremental(edit),
+            dynamic_button(
+                c,
+                &format!("{} {label}", if on { "☑" } else { "☐" }),
+                Msg::Incremental(edit),
+            ),
+            help,
         )
     };
     let count = if bar.invalid {
@@ -256,16 +273,21 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     container(
         row![
             text("🔍").size(12),
-            text_input(
-                "Ricerca incrementale…  (F3 succ.  Shift+F3 prec.  Esc chiudi)",
-                &bar.query
-            )
-            .id(FIELD)
-            .style(qt_line_edit_style(c))
-            .on_input(|query| Msg::Incremental(Edit::Query(query)))
-            .on_submit(Msg::Incremental(Edit::Next))
-            .size(12)
-            .padding(Padding::from([3.0, 8.0])),
+            tip(
+                c,
+                text_input(
+                    "Ricerca incrementale…  (F3 succ.  Shift+F3 prec.  Esc chiudi)",
+                    &bar.query
+                )
+                .id(FIELD)
+                .style(qt_line_edit_style(c))
+                .on_input(|query| Msg::Incremental(Edit::Query(query)))
+                .on_submit(Msg::Incremental(Edit::Next))
+                .size(12)
+                .padding(Padding::from([3.0, 8.0]))
+                .into(),
+                "Cerca mentre digiti nel documento attivo e seleziona subito l'occorrenza in prossimità del cursore: Invio o F3 passa alla successiva, Shift+F3 torna alla precedente, Esc chiude la barra e restituisce il focus all'editor.",
+            ),
             text(count)
                 .size(12)
                 .width(Length::Fixed(80.0))
@@ -274,12 +296,39 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                 } else {
                     c.text
                 }),
-            option(bar.case, "Aa", Edit::Case),
-            option(bar.regex, ".*", Edit::Regex),
-            option(bar.word, "\\b", Edit::Word),
-            dynamic_button(c, "▲", Msg::Incremental(Edit::Previous)),
-            dynamic_button(c, "▼", Msg::Incremental(Edit::Next)),
-            dynamic_button(c, "✕", Msg::Incremental(Edit::Close)),
+            option(
+                bar.case,
+                "Aa",
+                Edit::Case,
+                "Distingue maiuscole e minuscole nel confronto: con l'opzione attiva «Uno» non corrisponde a «uno», e le occorrenze evidenziate si ricalcolano subito.",
+            ),
+            option(
+                bar.regex,
+                ".*",
+                Edit::Regex,
+                "Interpreta il testo come espressione regolare (per esempio «u.o» o «\\d+») invece di cercarlo alla lettera: un pattern non valido è segnalato in rosso accanto al contatore.",
+            ),
+            option(
+                bar.word,
+                "\\b",
+                Edit::Word,
+                "Accetta solo parole intere: «uno» trova la parola «uno» ma non le occorrenze dentro «unone» o simili.",
+            ),
+            tip(
+                c,
+                dynamic_button(c, "▲", Msg::Incremental(Edit::Previous)),
+                "Seleziona l'occorrenza precedente rispetto a quella corrente e la porta in vista, risalendo verso l'inizio del documento (alla fine ricomincia dall'ultima). Scorciatoia: Shift+F3.",
+            ),
+            tip(
+                c,
+                dynamic_button(c, "▼", Msg::Incremental(Edit::Next)),
+                "Seleziona l'occorrenza successiva a quella corrente e la porta in vista, scendendo verso la fine del documento (alla fine ricomincia dalla prima). Scorciatoie: F3, oppure Invio nel campo di ricerca.",
+            ),
+            tip(
+                c,
+                dynamic_button(c, "✕", Msg::Incremental(Edit::Close)),
+                "Nasconde la barra, rimuove le evidenziazioni delle occorrenze e restituisce il focus all'editor, lasciando la selezione sull'ultima occorrenza raggiunta. Scorciatoia: Esc.",
+            ),
         ]
         .spacing(6)
         .align_y(iced::Alignment::Center),

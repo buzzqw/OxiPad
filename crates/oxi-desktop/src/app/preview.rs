@@ -504,8 +504,28 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
             // 230–443», e il clic successivo nello stesso punto cadeva
             // sul testo (serviva cliccare due volte).
             row![
-                preview_button(c, "◀", Msg::MarkdownPart(-1), None),
-                preview_button(c, "▶", Msg::MarkdownPart(1), None),
+                preview_button(
+                    c,
+                    "◀",
+                    Msg::MarkdownPart(-1),
+                    Some(
+                        "Mostra il blocco precedente: un documento Markdown lungo viene \
+                         mostrato a blocchi e questo torna al blocco precedente (l'etichetta \
+                         indica parte e righe attualmente visibili)."
+                            .to_string(),
+                    )
+                ),
+                preview_button(
+                    c,
+                    "▶",
+                    Msg::MarkdownPart(1),
+                    Some(
+                        "Mostra il blocco successivo: un documento Markdown lungo viene \
+                         mostrato a blocchi e questo avanza al blocco seguente (l'etichetta \
+                         indica parte e righe attualmente visibili)."
+                            .to_string(),
+                    )
+                ),
                 text(format!(
                     "Parte {} di {} · righe {first}–{last}",
                     cache.part + 1,
@@ -613,23 +633,47 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                         tip("oxipad.tooltip.preview_compile")
                     ),
                     preview_button(c, "◀", Msg::PdfPage(-1), tip("tooltip.preview_prev")),
-                    text_input("", &state.pdf_page_text)
-                        .style(qt_line_edit_style(c))
-                        .on_input(Msg::PdfPageInput)
-                        .on_submit(Msg::PdfPageSubmit)
-                        .padding(Padding::from([2.0, 4.0]))
-                        .size(11.0)
-                        .width(Length::Fixed(46.0)),
+                    iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
+                        text_input("", &state.pdf_page_text)
+                            .style(qt_line_edit_style(c))
+                            .on_input(Msg::PdfPageInput)
+                            .on_submit(Msg::PdfPageSubmit)
+                            .padding(Padding::from([2.0, 4.0]))
+                            .size(11.0)
+                            .width(Length::Fixed(46.0)),
+                        menu_view::tooltip_box(
+                            "Scrivi il numero di pagina e premi Invio per andare a quella \
+                             pagina (1 = prima pagina); il numero a destra è il totale delle \
+                             pagine del PDF.",
+                            c.panel_alt,
+                            c.border,
+                            c.text,
+                        ),
+                        iced::widget::tooltip::Position::Bottom,
+                    )
+                    .delay(std::time::Duration::from_millis(500)),
                     text(format!("/ {}", preview.pages))
                         .size(11)
                         .color(c.text_dim),
                     preview_button(c, "▶", Msg::PdfPage(1), tip("tooltip.preview_next")),
                     preview_button(c, "−", Msg::PdfZoom(-0.25), tip("tooltip.preview_zoom_out")),
-                    dynamic_button(
-                        c,
-                        &format!("{:.0}%", preview.zoom * 100.0),
-                        Msg::PdfZoomCustom
-                    ),
+                    iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
+                        dynamic_button(
+                            c,
+                            &format!("{:.0}%", preview.zoom * 100.0),
+                            Msg::PdfZoomCustom
+                        ),
+                        menu_view::tooltip_box(
+                            "Apre una richiesta per impostare lo zoom a una percentuale \
+                             precisa (da 10 a 400); la percentuale sul pulsante è lo zoom \
+                             corrente.",
+                            c.panel_alt,
+                            c.border,
+                            c.text,
+                        ),
+                        iced::widget::tooltip::Position::Bottom,
+                    )
+                    .delay(std::time::Duration::from_millis(500)),
                     preview_button(c, "+", Msg::PdfZoom(0.25), tip("tooltip.preview_zoom_in")),
                     preview_button(
                         c,
@@ -656,51 +700,96 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                         c,
                         &on_off(state.settings.preview_crop_enabled(), "Taglio"),
                         Msg::PdfToggleCrop,
-                        None
+                        Some(
+                            "Attiva o disattiva il ritaglio dei margini del PDF: quando è \
+                             attivo, sotto i pulsanti compaiono i quattro margini (alto, \
+                             basso, sinistra, destra) regolabili a passi di 5 punti. ● = \
+                             ritaglio attivo."
+                                .to_string(),
+                        ),
                     ),
                     preview_button_dyn(
                         c,
                         &on_off(state.settings.preview_continuous(), "Continuo"),
                         Msg::PdfToggleContinuous,
-                        None
+                        Some(
+                            "Mostra le pagine una sotto l'altra in scorrimento continuo \
+                             (si sfoglia con la rotella) invece di una sola pagina per \
+                             volta. ● = scorrimento continuo attivo."
+                                .to_string(),
+                        ),
                     ),
                     preview_button_dyn(
                         c,
                         &on_off(state.settings.preview_sync_cursor(), "Sync"),
                         Msg::PdfToggleSync,
-                        None
+                        Some(
+                            "Fa seguire l'anteprima al cursore dell'editor: spostando il \
+                             cursore, dopo una breve pausa la pagina mostrata si sposta sul \
+                             punto corrispondente (con SyncTeX, solo documenti .tex). ● = \
+                             attivo."
+                                .to_string(),
+                        ),
                     ),
                     // ↩ di upstream: clic nel PDF → riga del sorgente.
                     preview_button_dyn(
                         c,
                         &on_off(state.settings.preview_sync_reverse(), "Inverso"),
                         Msg::SettingToggle(SettingKind::PreviewSyncReverse),
-                        None
+                        Some(
+                            "Permette il percorso inverso: un clic su un punto del PDF \
+                             sposta il cursore alla riga corrispondente nel sorgente \
+                             (SyncTeX, solo .tex). Senza questa opzione il clic sul PDF \
+                             non ha questo effetto. ● = attivo."
+                                .to_string(),
+                        ),
                     ),
                     preview_button_dyn(
                         c,
                         &on_off(state.settings.preview_sync_highlight(), "Evidenzia"),
                         Msg::PdfToggleSyncHighlight,
-                        None
+                        Some(
+                            "Mostra un segno sulla pagina nel punto trovato da SyncTeX \
+                             (TeX→PDF); senza, la posizione viene cercata ma non \
+                             evidenziata graficamente. ● = attivo."
+                                .to_string(),
+                        ),
                     ),
                     preview_button(
                         c,
                         "TeX→PDF",
                         Msg::SyncTexForward,
-                        tip("tooltip.preview_synctex")
+                        Some(
+                            "Cerca con SyncTeX il punto del PDF corrispondente alla \
+                             posizione corrente del cursore nel sorgente (solo .tex \
+                             compilato con -synctex=1), passa a quella pagina e la \
+                             evidenzia se l'evidenziazione è attiva."
+                                .to_string(),
+                        ),
                     ),
                     preview_button(
                         c,
                         "PDF→TeX",
                         Msg::SyncTexBackward,
-                        tip("tooltip.preview_synctex")
+                        Some(
+                            "Cerca con SyncTeX la riga del sorgente che corrisponde al \
+                             centro della pagina PDF corrente (solo .tex) e vi sposta il \
+                             cursore, aprendo anche il file se è un altro. Per un punto \
+                             preciso fai clic sul PDF con «Inverso» attivo."
+                                .to_string(),
+                        ),
                     ),
                     // 🔗 di upstream: l'emoji qui diventava un quadratino.
                     preview_button_dyn(
                         c,
                         &on_off(state.settings.preview_links_highlight(), "Link"),
                         Msg::PdfToggleLinks,
-                        tip("tooltip.preview_links_toggle"),
+                        Some(
+                            "Mostra o nasconde l'evidenziazione dei link cliccabili nella \
+                             pagina; i link restano cliccabili anche con l'evidenziazione \
+                             spenta. ● = attiva."
+                                .to_string(),
+                        ),
                     ),
                 ]
                 .spacing(3)
@@ -717,11 +806,35 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                 let values = [margins.0, margins.1, margins.2, margins.3];
                 let mut crop_row = row![].spacing(4).padding(Padding::from([0.0, 8.0]));
                 for (edge, label) in ["Alto", "Basso", "Sinistra", "Destra"].iter().enumerate() {
+                    let edge_name = label.to_lowercase();
+                    let current = values[edge] as i64;
+                    let crop_tip = |delta: i64, verb: &str| -> Element<'static, Msg> {
+                        iced::widget::tooltip::<Msg, iced::Theme, iced::Renderer>(
+                            setting_button(
+                                if delta < 0 { "−" } else { "+" },
+                                Msg::PdfCropStep(edge as u8, delta as i32),
+                            ),
+                            menu_view::tooltip_box(
+                                &format!(
+                                    "{verb} di 5 punti il margine {edge_name} ritagliato \
+                                     dal PDF (attuale: {current} pt, intervallo 0–500): \
+                                     la pagina mostrata si allarga o si restringe su \
+                                     questo lato."
+                                ),
+                                c.panel_alt,
+                                c.border,
+                                c.text,
+                            ),
+                            iced::widget::tooltip::Position::Bottom,
+                        )
+                        .delay(std::time::Duration::from_millis(500))
+                        .into()
+                    };
                     crop_row = crop_row
                         .push(text(label.to_string()).size(10).color(c.text_dim))
-                        .push(setting_button("−", Msg::PdfCropStep(edge as u8, -5)))
-                        .push(text(format!("{}", values[edge] as i64)).size(10))
-                        .push(setting_button("+", Msg::PdfCropStep(edge as u8, 5)));
+                        .push(crop_tip(-5, "Diminuisce"))
+                        .push(text(format!("{current}")).size(10))
+                        .push(crop_tip(5, "Aumenta"));
                 }
                 controls = controls.push(crop_row);
             }

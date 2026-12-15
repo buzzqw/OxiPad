@@ -203,18 +203,57 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let refs = &state.global_refs;
     if !refs.loaded {
-        return container(small(c, "Apri riferimenti", Msg::GlobalRefs(Edit::Open)))
-            .center(Length::Fill)
-            .into();
+        return container(
+            iced::widget::tooltip(
+                small(c, "Apri riferimenti", Msg::GlobalRefs(Edit::Open)),
+                menu_view::tooltip_box(
+                    "Raccoglie dal progetto LaTeX attivo tutte le definizioni \\label, anche \
+                 nei file inclusi, e le elenca qui sotto pronte da aprire alla loro riga.",
+                    c.panel_alt,
+                    c.border,
+                    c.text,
+                ),
+                iced::widget::tooltip::Position::Top,
+            )
+            .delay(std::time::Duration::from_millis(500))
+            .gap(4),
+        )
+        .center(Length::Fill)
+        .into();
     }
     let top = row![
-        text_input("Filtra etichette…", &refs.filter)
-            .style(qt_line_edit_style(c))
-            .on_input(|v| Msg::GlobalRefs(Edit::Filter(v)))
-            .size(12)
-            .width(Length::Fill)
-            .padding(Padding::from([3.0, 8.0])),
-        small(c, "↻", Msg::GlobalRefs(Edit::Refresh)),
+        iced::widget::tooltip(
+            text_input("Filtra etichette…", &refs.filter)
+                .style(qt_line_edit_style(c))
+                .on_input(|v| Msg::GlobalRefs(Edit::Filter(v)))
+                .size(12)
+                .width(Length::Fill)
+                .padding(Padding::from([3.0, 8.0])),
+            menu_view::tooltip_box(
+                "Mostra solo le etichette la cui chiave o il cui percorso di file contiene \
+                 il testo digitato, senza distinguere maiuscole e minuscole.",
+                c.panel_alt,
+                c.border,
+                c.text,
+            ),
+            iced::widget::tooltip::Position::Top,
+        )
+        .delay(std::time::Duration::from_millis(500))
+        .gap(4),
+        iced::widget::tooltip(
+            small(c, "↻", Msg::GlobalRefs(Edit::Refresh)),
+            menu_view::tooltip_box(
+                "Ricostruisce l'elenco rileggendo il documento attivo e gli altri file del \
+                 progetto LaTeX (il testo corrente non salvato è incluso); selezione e \
+                 scorrimento tornano all'inizio, il filtro digitato resta.",
+                c.panel_alt,
+                c.border,
+                c.text,
+            ),
+            iced::widget::tooltip::Position::Top,
+        )
+        .delay(std::time::Duration::from_millis(500))
+        .gap(4),
         text(format!(
             "{} / {} etichette",
             refs.visible.len(),
@@ -238,20 +277,40 @@ pub fn view(state: &State) -> Element<'_, Msg> {
             .map_or_else(String::new, |path| path.display().to_string());
         let label = format!("{}  —  {}:{}", entry.key, file, entry.line + 1);
         let selected = refs.selected == Some(index);
-        list = list.push(
-            mouse_area(
-                container(text(label).size(12).font(Font::MONOSPACE).color(c.text))
-                    .height(Length::Fixed(ROW_H))
-                    .width(Length::Fill)
-                    .padding(Padding::from([0.0, 8.0]))
-                    .clip(true)
-                    .style(move |_| container::Style {
-                        background: selected.then_some(Background::Color(c.panel_alt)),
-                        ..Default::default()
-                    }),
+        let tip = if entry.file.is_some() {
+            format!(
+                "Apre {} alla riga {} e seleziona la chiave \\label{{{}}} nel documento.",
+                file,
+                entry.line + 1,
+                entry.key
             )
-            .on_press(Msg::GlobalRefs(Edit::Activate(index)))
-            .interaction(iced::mouse::Interaction::Pointer),
+        } else {
+            format!(
+                "Etichetta senza file associato: il clic mostra solo «Etichetta senza \
+                 file: {}» nella barra di stato.",
+                entry.key
+            )
+        };
+        list = list.push(
+            iced::widget::tooltip(
+                mouse_area(
+                    container(text(label).size(12).font(Font::MONOSPACE).color(c.text))
+                        .height(Length::Fixed(ROW_H))
+                        .width(Length::Fill)
+                        .padding(Padding::from([0.0, 8.0]))
+                        .clip(true)
+                        .style(move |_| container::Style {
+                            background: selected.then_some(Background::Color(c.panel_alt)),
+                            ..Default::default()
+                        }),
+                )
+                .on_press(Msg::GlobalRefs(Edit::Activate(index)))
+                .interaction(iced::mouse::Interaction::Pointer),
+                menu_view::tooltip_box(&tip, c.panel_alt, c.border, c.text),
+                iced::widget::tooltip::Position::Top,
+            )
+            .delay(std::time::Duration::from_millis(500))
+            .gap(4),
         );
     }
     if total == 0 {

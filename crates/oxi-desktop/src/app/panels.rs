@@ -793,6 +793,27 @@ pub(crate) fn dock_body(state: &State, panel: u8) -> Element<'_, Msg> {
     }
 }
 
+/// Scheda di intestazione pannello con tooltip informativo: in basso
+/// (pannelli inferiori) il suggerimento si apre verso l'alto, sul
+/// pannello laterale destro verso il basso.
+fn panel_tab_tooltip(
+    label: &'static str,
+    active: bool,
+    message: Msg,
+    c: Chrome,
+    tip: &str,
+    position: iced::widget::tooltip::Position,
+) -> Element<'static, Msg> {
+    iced::widget::tooltip(
+        panel_tab(label, active, message, c),
+        menu_view::tooltip_box(tip, c.panel_alt, c.border, c.text),
+        position,
+    )
+    .delay(std::time::Duration::from_millis(500))
+    .gap(4)
+    .into()
+}
+
 pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
     // Intestazione legacy (senza layout ad aree): le schede mandano
     // `DockActivate(panel)` come in modalità ad aree. L'attivazione arma
@@ -801,74 +822,98 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
     // dal gruppo inferiore invece di restare «attaccata» a Build.
     let c = chrome(state);
     let header = row![
-        panel_tab(
+        panel_tab_tooltip(
             "Build",
             state.panels.bottom_tab <= 1,
             Msg::DockActivate(13),
-            c
+            c,
+            "Mostra qui sotto il pannello di compilazione: comandi Compila/Esegui/Build, \
+             log di uscita, errori e diagnostica del documento attivo.",
+            iced::widget::tooltip::Position::Top,
         ),
-        panel_tab(
+        panel_tab_tooltip(
             "Clip",
             state.panels.bottom_tab == 3,
             Msg::DockActivate(14),
-            c
+            c,
+            "Mostra la cronologia degli ultimi testi copiati, anche da altre \
+             applicazioni: filtro, anteprima e doppio clic per incollare nell'editor.",
+            iced::widget::tooltip::Position::Top,
         ),
-        panel_tab(
+        panel_tab_tooltip(
             "Data",
             state.panels.bottom_tab == 4,
             Msg::DockActivate(15),
-            c
+            c,
+            "Mostra la tabella del documento CSV/TSV attivo: selezione della cella, \
+             modifica dei valori in riga, righe e colonne, salvataggio nel formato scelto.",
+            iced::widget::tooltip::Position::Top,
         ),
     ]
     .spacing(1);
     // La scheda REST compare quando il REST Client è stato aperto.
     let header = if state.rest.loaded || state.panels.bottom_tab == rest_panel::TAB {
-        header.push(panel_tab(
+        header.push(panel_tab_tooltip(
             "REST",
             state.panels.bottom_tab == rest_panel::TAB,
             Msg::DockActivate(16),
             c,
+            "Mostra il client REST: richieste salvate in cartelle, invio con metodo, \
+             URL e parametri, e risposta con stato, tempo e corpo formattato.",
+            iced::widget::tooltip::Position::Top,
         ))
     } else {
         header
     };
     let header =
         if state.settings.languagetool_enabled() || state.panels.bottom_tab == lt_panel::TAB {
-            header.push(panel_tab(
+            header.push(panel_tab_tooltip(
                 "LanguageTool",
                 state.panels.bottom_tab == lt_panel::TAB,
                 Msg::DockActivate(18),
                 c,
+                "Mostra i problemi di lingua rilevati nel documento attivo, con \
+                 riga:colonna e messaggio; un clic seleziona il punto nel testo.",
+                iced::widget::tooltip::Position::Top,
             ))
         } else {
             header
         };
     let header = if state.pq.loaded || state.panels.bottom_tab == pq_panel::TAB {
-        header.push(panel_tab(
+        header.push(panel_tab_tooltip(
             "Ricerca",
             state.panels.bottom_tab == pq_panel::TAB,
             Msg::DockActivate(17),
             c,
+            "Mostra la ricerca avanzata nel documento e nei file: risultati ad albero \
+             file → riga, filtro dei risultati e sostituzione guidata.",
+            iced::widget::tooltip::Position::Top,
         ))
     } else {
         header
     };
     let header = if state.global_refs.loaded || state.panels.bottom_tab == global_refs_panel::TAB {
-        header.push(panel_tab(
+        header.push(panel_tab_tooltip(
             "Riferimenti",
             state.panels.bottom_tab == global_refs_panel::TAB,
             Msg::DockActivate(19),
             c,
+            "Mostra le definizioni \\label raccolte da tutti i file del progetto LaTeX \
+             attivo; un clic apre il file alla riga dell'etichetta e la seleziona.",
+            iced::widget::tooltip::Position::Top,
         ))
     } else {
         header
     };
     let header = if state.word_freq.loaded || state.panels.bottom_tab == word_freq_panel::TAB {
-        header.push(panel_tab(
+        header.push(panel_tab_tooltip(
             "Frequenza",
             state.panels.bottom_tab == word_freq_panel::TAB,
             Msg::DockActivate(20),
             c,
+            "Mostra la tabella parola → occorrenze del documento (o della selezione \
+             conteggiata all'apertura); un clic evidenzia la parola nel testo.",
+            iced::widget::tooltip::Position::Top,
         ))
     } else {
         header
@@ -876,7 +921,16 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
     let header = row![
         header,
         Space::new().width(Length::Fill),
-        panel_tab("×", false, Msg::ToggleBottomPanel, c),
+        panel_tab_tooltip(
+            "×",
+            false,
+            Msg::ToggleBottomPanel,
+            c,
+            "Nasconde il pannello inferiore attivo e restituisce l'altezza \
+             all'editor; log, cronologia e conteggi già caricati restano in memoria \
+             per la riapertura.",
+            iced::widget::tooltip::Position::Top,
+        ),
     ]
     .spacing(1);
     let body: Element<'_, Msg> = match state.panels.bottom_tab {
@@ -909,9 +963,30 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
 pub(crate) fn right_panel(state: &State, vertical: bool) -> Element<'_, Msg> {
     let c = chrome(state);
     let header = row![
-        container(text("Anteprima").size(11).color(c.text_dim)).padding(Padding::from([4.0, 8.0])),
+        iced::widget::tooltip(
+            container(text("Anteprima").size(11).color(c.text_dim))
+                .padding(Padding::from([4.0, 8.0])),
+            menu_view::tooltip_box(
+                "Mostra l'anteprima resa del documento attivo (Markdown, LaTeX o PDF, \
+                 secondo il tipo di documento), aggiornata quando il documento cambia.",
+                c.panel_alt,
+                c.border,
+                c.text,
+            ),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .delay(std::time::Duration::from_millis(500))
+        .gap(4),
         Space::new().width(Length::Fill),
-        panel_tab("×", false, Msg::ToggleRightPanel, c),
+        panel_tab_tooltip(
+            "×",
+            false,
+            Msg::ToggleRightPanel,
+            c,
+            "Nasconde il pannello laterale di anteprima e restituisce la larghezza \
+             all'editor.",
+            iced::widget::tooltip::Position::Bottom,
+        ),
     ]
     .spacing(1);
     container(column![header, preview_view(state)].height(Length::Fill))

@@ -22,6 +22,42 @@ pub(crate) fn doc_tab(
     } else {
         Color::TRANSPARENT
     };
+    let tab_tip = match &path {
+        Some(path) => format!(
+            "{path}\nClicca sulla scheda per attivarla; trascinala per riordinare o \
+             spostare in un pannello; tasto destro per il menu della scheda; tasto \
+             centrale o × per chiuderla."
+        ),
+        None => "Scheda senza percorso su disco. Clicca sulla scheda per attivarla; \
+             trascinala per riordinare o spostare in un pannello; tasto destro per \
+             il menu della scheda; tasto centrale o × per chiuderla."
+            .to_string(),
+    };
+    let title_el: Element<'static, Msg> = iced::widget::tooltip(
+        text(label)
+            .size(13)
+            .color(if active { c.text } else { c.text_dim }),
+        menu_view::tooltip_box(&tab_tip, c.panel_alt, c.border, c.text),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .delay(std::time::Duration::from_millis(500))
+    .into();
+    let close_el: Element<'static, Msg> = iced::widget::tooltip(
+        mouse_area(
+            container(text("×").size(13).color(c.text_dim)).padding(Padding::from([0.0, 4.0])),
+        )
+        .on_press(Msg::CloseTab(tab)),
+        menu_view::tooltip_box(
+            "Chiude questa scheda, come il tasto centrale del mouse sulla scheda; se \
+             il documento ha modifiche non salvate, prima chiede conferma.",
+            c.panel_alt,
+            c.border,
+            c.text,
+        ),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .delay(std::time::Duration::from_millis(500))
+    .into();
     let item = container(
         column![
             container(Space::new().height(Length::Fixed(2.0)))
@@ -30,18 +66,9 @@ pub(crate) fn doc_tab(
                     background: Some(Background::Color(accent)),
                     ..Default::default()
                 }),
-            row![
-                text(label)
-                    .size(13)
-                    .color(if active { c.text } else { c.text_dim }),
-                mouse_area(
-                    container(text("×").size(13).color(c.text_dim))
-                        .padding(Padding::from([0.0, 4.0]))
-                )
-                .on_press(Msg::CloseTab(tab)),
-            ]
-            .spacing(6)
-            .align_y(iced::alignment::Vertical::Center),
+            row![title_el, close_el]
+                .spacing(6)
+                .align_y(iced::alignment::Vertical::Center),
         ]
         .spacing(3)
         .width(Length::Shrink)
@@ -67,30 +94,12 @@ pub(crate) fn doc_tab(
         },
         ..Default::default()
     });
-    let area = mouse_area(item)
+    mouse_area(item)
         .on_press(Msg::TabDragStart(tab))
         .on_enter(Msg::TabHover(tab))
         .on_right_press(Msg::TabContextMenu(tab))
-        .on_middle_press(Msg::CloseTab(tab));
-    match path {
-        Some(path) => iced::widget::tooltip(
-            area,
-            container(text(path).size(12).color(c.text))
-                .padding(Padding::from([3.0, 8.0]))
-                .style(move |_| container::Style {
-                    background: Some(Background::Color(c.panel)),
-                    border: Border {
-                        color: c.border,
-                        width: 1.0,
-                        radius: 3.0.into(),
-                    },
-                    ..Default::default()
-                }),
-            iced::widget::tooltip::Position::Bottom,
-        )
-        .into(),
-        None => area.into(),
-    }
+        .on_middle_press(Msg::CloseTab(tab))
+        .into()
 }
 
 /// Titolo della linguetta: il nome del file remoto per le schede FTP.
@@ -149,8 +158,23 @@ pub(crate) fn panel_tabs_view(state: &State, panel: usize) -> Element<'_, Msg> {
     let c = chrome(state);
     let snapshot = state.model.snapshot();
     let mut tabs = row![
-        container(text(if panel == 0 { "①" } else { "②" }).size(11))
-            .padding(Padding::from([6.0, 6.0])),
+        iced::widget::tooltip(
+            container(text(if panel == 0 { "①" } else { "②" }).size(11))
+                .padding(Padding::from([6.0, 6.0])),
+            menu_view::tooltip_box(
+                &format!(
+                    "Pannello {} della vista divisa: raccoglie le schede assegnate a \
+                     questo pannello; trascinando una scheda sull'altro pannello la \
+                     sposti lì.",
+                    panel + 1
+                ),
+                c.panel_alt,
+                c.border,
+                c.text,
+            ),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .delay(std::time::Duration::from_millis(500)),
     ]
     .spacing(1)
     .height(Length::Fixed(34.0));
@@ -243,18 +267,30 @@ pub(crate) fn split_editor_area(state: &State) -> Element<'_, Msg> {
             .height(Length::Fill)
             .into();
     };
-    let splitter: Element<'_, Msg> = mouse_area(
-        container(if split.orientation.top_bottom() {
-            Space::new().width(Length::Fill).height(Length::Fixed(5.0))
-        } else {
-            Space::new().width(Length::Fixed(5.0)).height(Length::Fill)
-        })
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgb(0.22, 0.25, 0.30))),
-            ..Default::default()
-        }),
+    let c = chrome(state);
+    let splitter: Element<'_, Msg> = iced::widget::tooltip(
+        mouse_area(
+            container(if split.orientation.top_bottom() {
+                Space::new().width(Length::Fill).height(Length::Fixed(5.0))
+            } else {
+                Space::new().width(Length::Fixed(5.0)).height(Length::Fill)
+            })
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color::from_rgb(0.22, 0.25, 0.30))),
+                ..Default::default()
+            }),
+        )
+        .on_press(Msg::StartResizeSplit),
+        menu_view::tooltip_box(
+            "Trascina per ridimensionare i due pannelli della vista divisa: la \
+             proporzione del primo pannello resta tra il 20% e l'80%.",
+            c.panel_alt,
+            c.border,
+            c.text,
+        ),
+        iced::widget::tooltip::Position::Bottom,
     )
-    .on_press(Msg::StartResizeSplit)
+    .delay(std::time::Duration::from_millis(500))
     .into();
     let ratio = split.ratio.clamp(20, 80);
     let first = Length::FillPortion(ratio);

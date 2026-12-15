@@ -225,13 +225,39 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         text(format!("Ultimi {MAX_HISTORY} elementi copiati:"))
             .size(11)
             .color(c.text_dim),
-        text_input("Filtra cronologia…", &state.clip.filter)
-            .id(FILTER_ID)
-            .on_input(|value| Msg::Clip(Edit::Filter(value)))
-            .size(11)
-            .padding(Padding::from([2.0, 4.0]))
-            .width(Length::Fill),
-        small("Svuota", Msg::ClipboardClearHistory),
+        iced::widget::tooltip(
+            text_input("Filtra cronologia…", &state.clip.filter)
+                .id(FILTER_ID)
+                .on_input(|value| Msg::Clip(Edit::Filter(value)))
+                .size(11)
+                .padding(Padding::from([2.0, 4.0]))
+                .width(Length::Fill),
+            menu_view::tooltip_box(
+                "Mostra solo le voci copiate che contengono il testo digitato, senza \
+                 distinguere maiuscole e minuscole; le voci nascoste restano nella \
+                 cronologia e non vengono cancellate.",
+                c.panel_alt,
+                c.border,
+                c.text,
+            ),
+            iced::widget::tooltip::Position::Top,
+        )
+        .delay(std::time::Duration::from_millis(500))
+        .gap(4),
+        iced::widget::tooltip(
+            small("Svuota", Msg::ClipboardClearHistory),
+            menu_view::tooltip_box(
+                "Cancella subito, senza conferma, tutte le voci della cronologia — \
+                 anche quelle nascoste dal filtro — e marca la lista vuota per il \
+                 salvataggio cifrato. Gli appunti di sistema non vengono toccati.",
+                c.panel_alt,
+                c.border,
+                c.text,
+            ),
+            iced::widget::tooltip::Position::Top,
+        )
+        .delay(std::time::Duration::from_millis(500))
+        .gap(4),
     ]
     .spacing(6)
     .align_y(iced::Alignment::Center);
@@ -245,42 +271,57 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         }
         let selected = state.clip.selected == Some(index);
         list = list.push(
-            mouse_area(
-                container(
-                    text(preview.replace('\n', " ⏎ "))
-                        .size(11)
-                        .font(Font::MONOSPACE)
-                        .color(c.text)
-                        .wrapping(iced::widget::text::Wrapping::None)
-                        .width(Length::Fill),
+            iced::widget::tooltip(
+                mouse_area(
+                    container(
+                        text(preview.replace('\n', " ⏎ "))
+                            .size(11)
+                            .font(Font::MONOSPACE)
+                            .color(c.text)
+                            .wrapping(iced::widget::text::Wrapping::None)
+                            .width(Length::Fill),
+                    )
+                    .padding(Padding::from([3.0, 8.0]))
+                    .width(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: selected.then_some(Background::Color(Color::from_rgba8(
+                            0x30, 0x8c, 0xc6, 0.35,
+                        ))),
+                        ..Default::default()
+                    }),
                 )
-                .padding(Padding::from([3.0, 8.0]))
-                .width(Length::Fill)
-                .style(move |_| container::Style {
-                    background: selected
-                        .then_some(Background::Color(Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35))),
-                    ..Default::default()
-                }),
+                .interaction(iced::mouse::Interaction::Pointer)
+                .on_press(Msg::Clip(Edit::Select(index)))
+                .on_double_click(Msg::Clip(Edit::Paste(index)))
+                .on_right_press(Msg::PopupOpen(vec![
+                    PopupItem::Item(
+                        "Incolla nell'editor".to_string(),
+                        Msg::Clip(Edit::Paste(index)),
+                    ),
+                    PopupItem::Item(
+                        "Copia negli appunti".to_string(),
+                        Msg::CopyText(entry.clone()),
+                    ),
+                    PopupItem::Sep,
+                    PopupItem::Item(
+                        "Rimuovi dalla cronologia".to_string(),
+                        Msg::ClipboardRemove(index),
+                    ),
+                    PopupItem::Item("Svuota cronologia".to_string(), Msg::ClipboardClearHistory),
+                ])),
+                menu_view::tooltip_box(
+                    "Clic singolo: seleziona la voce e ne mostra l'anteprima completa qui \
+                 sotto. Doppio clic: incolla il testo nell'editor attivo al cursore e \
+                 lo rimette negli appunti di sistema. Clic destro: menu per incollare, \
+                 copiare negli appunti, rimuovere questa voce o svuotare tutto.",
+                    c.panel_alt,
+                    c.border,
+                    c.text,
+                ),
+                iced::widget::tooltip::Position::Top,
             )
-            .interaction(iced::mouse::Interaction::Pointer)
-            .on_press(Msg::Clip(Edit::Select(index)))
-            .on_double_click(Msg::Clip(Edit::Paste(index)))
-            .on_right_press(Msg::PopupOpen(vec![
-                PopupItem::Item(
-                    "Incolla nell'editor".to_string(),
-                    Msg::Clip(Edit::Paste(index)),
-                ),
-                PopupItem::Item(
-                    "Copia negli appunti".to_string(),
-                    Msg::CopyText(entry.clone()),
-                ),
-                PopupItem::Sep,
-                PopupItem::Item(
-                    "Rimuovi dalla cronologia".to_string(),
-                    Msg::ClipboardRemove(index),
-                ),
-                PopupItem::Item("Svuota cronologia".to_string(), Msg::ClipboardClearHistory),
-            ])),
+            .delay(std::time::Duration::from_millis(500))
+            .gap(4),
         );
     }
     if state.clipboard_history.is_empty() {
@@ -299,21 +340,34 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         .and_then(|index| state.clipboard_history.get(index))
         .map(|entry| entry.chars().take(300).collect())
         .unwrap_or_default();
-    let preview = container(
-        scrollable(text(preview).size(11).font(Font::MONOSPACE).color(c.text)).width(Length::Fill),
+    let preview = iced::widget::tooltip(
+        container(
+            scrollable(text(preview).size(11).font(Font::MONOSPACE).color(c.text))
+                .width(Length::Fill),
+        )
+        .padding(Padding::from([3.0, 6.0]))
+        .height(Length::Fixed(52.0))
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.bar)),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: 3.0.into(),
+            },
+            ..Default::default()
+        }),
+        menu_view::tooltip_box(
+            "Anteprima dei primi 300 caratteri della voce selezionata in elenco: serve \
+             a riconoscere la copia giusta prima di incollarla; qui non si può modificare.",
+            c.panel_alt,
+            c.border,
+            c.text,
+        ),
+        iced::widget::tooltip::Position::Top,
     )
-    .padding(Padding::from([3.0, 6.0]))
-    .height(Length::Fixed(52.0))
-    .width(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(Background::Color(c.bar)),
-        border: Border {
-            color: c.border,
-            width: 1.0,
-            radius: 3.0.into(),
-        },
-        ..Default::default()
-    });
+    .delay(std::time::Duration::from_millis(500))
+    .gap(4);
     let count = if shown.len() == state.clipboard_history.len() {
         format!("{} elementi", shown.len())
     } else {
@@ -325,26 +379,28 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     };
     let bottom = row![
         text(count).size(11).color(c.text_dim).width(Length::Fill),
-        small("Incolla selezionato", Msg::Clip(Edit::PasteSelected)),
-    ]
-    .align_y(iced::Alignment::Center);
-    column![
-        top,
         iced::widget::tooltip(
-            scrollable(list).height(Length::Fill),
-            container(text("Doppio clic per incollare nell'editor").size(11))
-                .padding(4)
-                .style(container::rounded_box),
+            small("Incolla selezionato", Msg::Clip(Edit::PasteSelected)),
+            menu_view::tooltip_box(
+                "Incolla la voce selezionata in elenco nell'editor attivo, al cursore \
+                 (in Markdown un URL incollato su testo selezionato diventa un \
+                 collegamento), e la rimette anche negli appunti di sistema; senza \
+                 selezione, mostra un avviso nella barra di stato.",
+                c.panel_alt,
+                c.border,
+                c.text,
+            ),
             iced::widget::tooltip::Position::Top,
         )
-        .delay(Duration::from_millis(900)),
-        preview,
-        bottom,
+        .delay(std::time::Duration::from_millis(500))
+        .gap(4),
     ]
-    .spacing(4)
-    .padding(4)
-    .height(Length::Fill)
-    .into()
+    .align_y(iced::Alignment::Center);
+    column![top, scrollable(list).height(Length::Fill), preview, bottom]
+        .spacing(4)
+        .padding(4)
+        .height(Length::Fill)
+        .into()
 }
 
 #[cfg(test)]

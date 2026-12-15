@@ -522,7 +522,17 @@ impl Panels {
         }
         self.docks_right = right;
         self.right_open = self.panel_open(PANEL_PREVIEW);
-        self.bottom_open = BOTTOM_PANELS.iter().any(|panel| self.panel_open(*panel));
+        // `bottom_open` descrive la STRISCIA inferiore: conta solo i
+        // pannelli inferiori aperti nell'area Bottom. Un pannello
+        // inferiore spostato altrove (es. Clip a destra) non la tiene
+        // aperta — e chiudere l'ultimo pannello in basso non deve
+        // lasciare un mirror che al prossimo reconcile lo riapre.
+        self.bottom_open = BOTTOM_PANELS.iter().any(|panel| {
+            self.panel_open(*panel)
+                && self
+                    .panel_location(*panel)
+                    .is_some_and(|(area, _, _)| area == DockArea::Bottom)
+        });
         if let Some(tab) = self.dock_layout.areas[DockArea::Bottom.index()]
             .groups
             .iter()
@@ -530,6 +540,7 @@ impl Panels {
                 group
                     .panels
                     .get(group.active)
+                    .filter(|panel| self.panel_open(**panel))
                     .and_then(|panel| bottom_tab_of(*panel))
             })
         {
@@ -986,6 +997,37 @@ mod tests {
         // Sessioni salvate con le nuove schede restano valide.
         let json = br#"{"schema":1,"tabs":[],"panels":{"bottom_tab":9}}"#;
         assert_eq!(Workspace::from_json(json).unwrap().panels.bottom_tab, 9);
+    }
+
+    #[test]
+    fn sync_legacy_bottom_open_counts_only_panels_in_bottom_area() {
+        let json = br#"{"schema":1,"tabs":[],"panels":{
+            "docks_open":35,"docks_right":34,"docks_right_width":260,
+            "bottom_open":true,"bottom_tab":3,"left_width":300,
+            "bottom_height":200,"right_open":true,"right_width":480}}"#;
+        let mut panels = Workspace::from_json(json).unwrap().panels;
+        let order = [2usize, 0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+        panels.migrate_legacy(&order, DockArea::Right);
+        // Panel 14 (Clip, bottom_tab 3) aperto in basso dopo la migrazione
+        // (la migrazione accende anche 13 e 15: li chiudiamo per isolare 14).
+        assert!(panels.panel_open(14));
+        assert!(panels.bottom_open);
+        assert_eq!(panels.bottom_tab, 3);
+        panels.set_panel(13, false);
+        panels.set_panel(15, false);
+        assert!(panels.bottom_open, "resta aperto solo 14, in basso");
+        // Spostato a destra: aperto, ma la striscia inferiore non è più
+        // "aperta" per il mirror (e bottom_tab non lo riattiva da lì).
+        panels.move_panel(14, DockArea::Right, None, usize::MAX);
+        assert!(panels.panel_open(14));
+        assert!(!panels.bottom_open);
+        // Di nuovo in basso: mirror coerente.
+        panels.move_panel(14, DockArea::Bottom, None, usize::MAX);
+        assert!(panels.bottom_open);
+        assert_eq!(panels.bottom_tab, 3);
+        // Chiuso: bottom_open cade (niente mirror stantio da riaprire).
+        panels.set_panel(14, false);
+        assert!(!panels.bottom_open);
     }
 
     #[test]

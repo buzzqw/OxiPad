@@ -273,14 +273,20 @@ fn table_menu(first: &str, command: BarCmd) -> Vec<Entry> {
 fn tail(state: &BarState) -> [Tool; 4] {
     [
         Tool::Sep,
-        shared("Mostra/Nascondi anteprima (F12)", Action::Preview),
+        shared(
+            "Mostra o nasconde il pannello di anteprima del documento (PDF per LaTeX, rendering per Markdown) accanto all'editor. Utile per controllare il risultato mentre scrivi, senza compilare a ogni modifica.",
+            Action::Preview,
+        ),
         Tool::Button {
             face: Face::Icon("list-tree"),
-            tip: "Struttura",
+            tip: "Mostra o nasconde il pannello Struttura con le sezioni del documento. Utile per orientarsi e saltare da una sezione all'altra nei testi lunghi, o per vedere a colpo d'occhio l'organizzazione.",
             action: Action::LeftPanel(1),
             checked: state.outline,
         },
-        shared("Conteggio parole", Action::WordCount),
+        shared(
+            "Apre il conteggio di parole, caratteri e righe del documento corrente. Utile per rispettare un limite di lunghezza o per seguire un obiettivo di scrittura.",
+            Action::WordCount,
+        ),
     ]
 }
 
@@ -305,55 +311,146 @@ fn markdown_tools() -> Vec<Tool> {
     mermaid.push(Entry::Sep);
     mermaid.push(item("Valida diagrammi Mermaid", BarCmd::MermaidValidate));
     vec![
-        insert("heading-1", "Titolo 1", Snippet::Heading(1)),
-        insert("heading-2", "Titolo 2", Snippet::Heading(2)),
-        insert("heading-3", "Titolo 3", Snippet::Heading(3)),
+        insert(
+            "heading-1",
+            "Imposta la riga corrente come titolo principale di livello 1 (`#`). Applicato di nuovo sullo stesso titolo, lo rimuove. Utile per il titolo del documento.",
+            Snippet::Heading(1),
+        ),
+        insert(
+            "heading-2",
+            "Imposta la riga corrente come titolo di livello 2 (`##`). Applicato di nuovo sullo stesso titolo, lo rimuove. Utile per le sezioni principali.",
+            Snippet::Heading(2),
+        ),
+        insert(
+            "heading-3",
+            "Imposta la riga corrente come titolo di livello 3 (`###`). Applicato di nuovo sullo stesso titolo, lo rimuove. Utile per le sottosezioni.",
+            Snippet::Heading(3),
+        ),
         Tool::Sep,
-        markup("Grassetto (Ctrl+B)", Markup::Bold),
-        markup("Corsivo (Ctrl+I)", Markup::Italic),
-        insert("underline", "Sottolineato", Snippet::Underline),
-        markup("Barrato (Ctrl+Shift+X)", Markup::Strike),
+        markup(
+            "Avvolge la selezione nel grassetto Markdown (`**…**`). Utile per dare enfasi a un termine senza cambiare riga.",
+            Markup::Bold,
+        ),
+        markup(
+            "Avvolge la selezione nel corsivo Markdown (`*…*`). Utile per titoli, forestierismi ed enfasi leggere.",
+            Markup::Italic,
+        ),
+        insert(
+            "underline",
+            "Avvolge la selezione nei tag `<u>…</u>`, che il rendering HTML mostra sottolineata. Utile per marcare un passaggio da rivedere, senza usare il grassetto.",
+            Snippet::Underline,
+        ),
+        markup(
+            "Avvolge la selezione nel barrato Markdown (`~~…~~`). Utile per segnalare testo superato in una bozza, senza cancellarlo subito.",
+            Markup::Strike,
+        ),
         Tool::Sep,
-        insert("quote", "Citazione", Snippet::Quote),
-        insert("code", "Codice inline", Snippet::Code),
-        insert("code-2", "Blocco di codice", Snippet::CodeBlock),
+        insert(
+            "quote",
+            "Aggiunge `> ` all'inizio di ogni riga selezionata, trasformandola in citazione. Utile per riportare un passaggio di un altro testo.",
+            Snippet::Quote,
+        ),
+        insert(
+            "code",
+            "Avvolge la selezione nei backtick del codice inline (`` `…` ``). Utile per nomi di comandi, file o valori letterali dentro una frase.",
+            Snippet::Code,
+        ),
+        insert(
+            "code-2",
+            "Racchiude la selezione in un blocco di codice Markdown con triple backtick. Utile per esempi di codice su più righe, da mostrare a parte.",
+            Snippet::CodeBlock,
+        ),
         Tool::Sep,
-        insert("list", "Lista puntata", Snippet::BulletList),
-        insert("list-ordered", "Lista numerata", Snippet::OrderedList),
-        insert("list-checks", "Lista attività", Snippet::TaskList),
-        insert("separator-horizontal", "Linea orizzontale", Snippet::Rule),
+        insert(
+            "list",
+            "Aggiunge `- ` a ogni riga selezionata: elenco puntato Markdown. Utile per elenchi senza un ordine preciso.",
+            Snippet::BulletList,
+        ),
+        insert(
+            "list-ordered",
+            "Numera le righe selezionate (`1.`, `2.`, …) come elenco ordinato. Utile per passi in sequenza o procedure.",
+            Snippet::OrderedList,
+        ),
+        insert(
+            "list-checks",
+            "Trasforma le righe selezionate in attività (`- [ ]`), spuntabili in anteprima. Utile per liste di cose da fare dentro il documento.",
+            Snippet::TaskList,
+        ),
+        insert(
+            "separator-horizontal",
+            "Inserisce una linea orizzontale (`---`) sotto la riga corrente, per separare visivamente le parti del documento.",
+            Snippet::Rule,
+        ),
         Tool::Sep,
         Tool::Split {
             face: Face::Icon("table-2"),
-            tip: "Tabella",
+            tip: "Chiede righe e colonne e inserisce una tabella Markdown vuota al cursore. La freccia ▾ aggiunge o elimina righe e colonne della tabella in cui ti trovi. Utile per tabelle di dati senza scriverle a mano.",
             action: Action::Bar(BarCmd::TableGrid),
             items: table_menu("Inserisci tabella…", BarCmd::TableGrid),
         },
-        bar("link", "Link  Ctrl+Shift+K", BarCmd::AskLink),
-        bar("image", "Immagine", BarCmd::AskMarkdownImage),
+        bar(
+            "link",
+            "Chiede URL ed eventuale testo e inserisce un collegamento Markdown `[testo](url)`; se hai selezionato del testo, quello diventa il testo del collegamento. Utile per rimandare a pagine o file. (Ctrl+Shift+K)",
+            BarCmd::AskLink,
+        ),
+        bar(
+            "image",
+            "Apre il selettore di file e inserisce l'immagine scelta nel documento (sintassi Markdown `![testo](percorso)`). Utile per figure, schemi e screenshot.",
+            BarCmd::AskMarkdownImage,
+        ),
         Tool::Sep,
         button(
             "list-tree",
-            "Inserisci/aggiorna indice Markdown",
+            "Inserisce l'indice del documento nel punto del cursore, oppure aggiorna quello esistente con i titoli correnti. Utile dopo aver aggiunto o rinominato sezioni.",
             Action::MarkdownToc,
         ),
         Tool::Split {
             face: Face::Icon("git-branch"),
-            tip: "Inserisci diagramma Mermaid",
+            tip: "Inserisce un blocco ```mermaid già impostato con il modello corrente (predefinito: flowchart); basta sostituire nodi ed etichette di esempio. La freccia ▾ offre gli altri tipi di diagramma e la validazione della sintassi.",
             action: Action::Bar(BarCmd::Do(Snippet::Mermaid(0))),
             items: mermaid,
         },
-        button("link", "Inserisci wikilink", Action::MarkdownWikilink),
-        shared("Mostra backlink Markdown", Action::MarkdownBacklinks),
+        button(
+            "link",
+            "Apre il selettore di file e inserisce un wikilink verso il documento scelto. Utile per collegare tra loro note e pagine della stessa raccolta.",
+            Action::MarkdownWikilink,
+        ),
+        shared(
+            "Cerca nella cartella del documento le pagine Markdown che contengono un collegamento a questa nota e le mostra (backlink). Utile per scoprire chi rimanda qui, senza cercare a mano.",
+            Action::MarkdownBacklinks,
+        ),
         Tool::Sep,
-        insert("align-left", "Allinea a sinistra", Snippet::Align("left")),
-        insert("align-center", "Centra", Snippet::Align("center")),
-        insert("align-right", "Allinea a destra", Snippet::Align("right")),
+        insert(
+            "align-left",
+            "Avvolge la selezione in `<div align=\"left\">…</div>`, per allinearla a sinistra nel rendering HTML. Utile per normalizzare blocchi e immagini.",
+            Snippet::Align("left"),
+        ),
+        insert(
+            "align-center",
+            "Avvolge la selezione in `<div align=\"center\">…</div>`, per centrarla nel rendering HTML. Utile per titoli, immagini e figure in evidenza.",
+            Snippet::Align("center"),
+        ),
+        insert(
+            "align-right",
+            "Avvolge la selezione in `<div align=\"right\">…</div>`, per allinearla a destra nel rendering HTML. Utile per note laterali e blocchi secondari.",
+            Snippet::Align("right"),
+        ),
         Tool::Sep,
-        shared("Allinea tabella (Alt+T)", Action::AlignTable),
+        shared(
+            "Allinea le colonne della tabella in cui ti trovi, riformattando spazi e separatori. Utile quando le celle sono disallineate e illeggibili.",
+            Action::AlignTable,
+        ),
         Tool::Sep,
-        bar("file-pdf", "Esporta come PDF", BarCmd::ExportPdf),
-        bar("file-code", "Esporta come HTML", BarCmd::ExportHtml),
+        bar(
+            "file-pdf",
+            "Esporta il documento corrente in un file PDF scelto con il dialogo di salvataggio. Utile per condividere o stampare una versione definitiva.",
+            BarCmd::ExportPdf,
+        ),
+        bar(
+            "file-code",
+            "Esporta il documento corrente in un file HTML scelto con il dialogo di salvataggio. Utile per pubblicare la pagina o aprirla nel browser.",
+            BarCmd::ExportHtml,
+        ),
     ]
 }
 
@@ -373,24 +470,33 @@ fn latex_tools(state: &BarState) -> Vec<Tool> {
     vec![
         Tool::Split {
             face: Face::Text(langbar::SECTIONS[state.section].0.to_string()),
-            tip: "Struttura sezione",
+            tip: "Inserisce il comando di sezione corrente (predefinito \\section{…}) al cursore o attorno alla selezione. La freccia ▾ cambia il livello: parte, capitolo, sezione, paragrafo; le varianti con `*` non compaiono in indice. Utile per strutturare il documento.",
             action: Action::Bar(BarCmd::Do(Snippet::Section(state.section))),
             items: sections,
         },
         Tool::Split {
             face: Face::Text(langbar::FONT_SIZES[state.size].0.to_string()),
-            tip: "Dimensione testo",
+            tip: "Racchiude la selezione nella dimensione corrente (predefinita \\normalsize), per esempio per ridurla senza cambiare il contenuto. La freccia ▾ sceglie da tiny a Huge. Utile per note, didascalie o titoli locali.",
             action: Action::Bar(BarCmd::Do(Snippet::FontSize(state.size))),
             items: sizes,
         },
         Tool::Sep,
-        markup("Grassetto (Ctrl+B)", Markup::Bold),
-        markup("Corsivo (Ctrl+I)", Markup::Italic),
-        markup("Barrato (Ctrl+Shift+X)", Markup::Strike),
+        markup(
+            "Avvolge la selezione in \\textbf{…}: grassetto nel PDF. Utile per i termini chiave, senza cambiare riga.",
+            Markup::Bold,
+        ),
+        markup(
+            "Avvolge la selezione in \\textit{…}: corsivo nel PDF. Utile per titoli, forestierismi ed enfasi leggere.",
+            Markup::Italic,
+        ),
+        markup(
+            "Avvolge la selezione in \\sout{…}: barrato nel PDF (serve il pacchetto sout). Utile per mostrare cancellazioni in una bozza.",
+            Markup::Strike,
+        ),
         Tool::Sep,
         Tool::Split {
             face: Face::Icon("sigma"),
-            tip: "Matematica inline  $…$",
+            tip: "Avvolge la selezione in $…$ per la matematica inline, o inserisce i delimitatori al cursore. La freccia ▾ offre il blocco \\[…\\] e gli ambienti equation, align e gather. Utile per formule dentro il testo.",
             action: Action::Bar(BarCmd::Do(Snippet::InlineMath)),
             items: vec![
                 choice("$…$  (inline)", Snippet::InlineMath),
@@ -402,18 +508,25 @@ fn latex_tools(state: &BarState) -> Vec<Tool> {
             ],
         },
         Tool::Sep,
-        bar("image", "Inserisci immagine", BarCmd::AskLatexImage),
+        bar(
+            "image",
+            "Apre il dialogo Immagine: scegli il file, le dimensioni ed eventualmente ambiente figure, didascalia ed etichetta, e inserisce \\includegraphics{…} al cursore. Utile per grafici e foto.",
+            BarCmd::AskLatexImage,
+        ),
         Tool::Split {
             face: Face::Icon("table"),
-            tip: "Tabella",
+            tip: "Apre la tabella rapida LaTeX: dichiara colonne, righe e tipo di ambiente (tabular, longtable…) e inserisce la struttura al cursore. La freccia ▾ aggiunge o elimina righe e colonne della tabella in cui ti trovi. Utile per tabelle di dati senza scriverle a mano.",
             action: Action::Bar(BarCmd::TableRapid),
             items: table_menu("Tabella rapida…", BarCmd::TableRapid),
         },
-        shared("Allinea tabella (Alt+T)", Action::AlignTable),
+        shared(
+            "Allinea le colonne della tabella in cui ti trovi, riformattando spazi e separatori. Utile quando le celle sono disallineate e illeggibili.",
+            Action::AlignTable,
+        ),
         Tool::Sep,
         Tool::Split {
             face: Face::Text("Ambiente".to_string()),
-            tip: "Avvolgi in ambiente",
+            tip: "Avvolge la selezione nell'ambiente corrente (predefinito center), inserendo \\begin{…} e \\end{…}; a selezione vuota crea l'ambiente vuoto al cursore. La freccia ▾ sceglie allineamenti, figure, tabelle, minipage, multicols, framed, verbatim o un ambiente personalizzato.",
             action: Action::Bar(BarCmd::Do(Snippet::Env(state.env.clone()))),
             items: vec![
                 env("center  (↔)", "center"),
@@ -432,16 +545,24 @@ fn latex_tools(state: &BarState) -> Vec<Tool> {
             ],
         },
         Tool::Sep,
-        bar("bookmark", "\\label{}", BarCmd::AskLabel),
-        bar("link", "\\ref{}", BarCmd::AskRef),
+        bar(
+            "bookmark",
+            "Chiede la chiave e inserisce \\label{chiave} al cursore, dando un nome richiamabile a questa sezione, figura o formula. Utile prima di rimandarvi con un riferimento incrociato.",
+            BarCmd::AskLabel,
+        ),
+        bar(
+            "link",
+            "Chiede la chiave di un \\label{} esistente e inserisce \\ref{chiave} al cursore, rinviando a quel punto con il numero corretto. Utile per sezioni, figure ed equazioni senza numeri scritti a mano.",
+            BarCmd::AskRef,
+        ),
         insert(
             "type",
-            "Nota a piè di pagina  \\footnote{}",
+            "Avvolge la selezione in \\footnote{…}, oppure inserisce la nota vuota al cursore. Utile per note a piè di pagina senza interrompere la frase.",
             Snippet::Footnote,
         ),
         Tool::Split {
             face: Face::Text("Cita / Bib".to_string()),
-            tip: "Cita / Bib",
+            tip: "Chiede la chiave bibliografica e inserisce \\cite{chiave} al cursore, con la selezione come argomento opzionale se presente. La freccia ▾ offre \\citet, \\citep, \\nocite{*}, \\bibliography{} e lo stile bibliografico. Utile per citare le voci del file .bib.",
             action: Action::Bar(BarCmd::AskCite("\\cite")),
             items: vec![
                 item("\\cite{}", BarCmd::AskCite("\\cite")),
@@ -453,9 +574,18 @@ fn latex_tools(state: &BarState) -> Vec<Tool> {
             ],
         },
         Tool::Sep,
-        shared("Compila (F6)", Action::Build),
-        shared("Esegui (F5)", Action::Run),
-        shared("Interrompi", Action::StopBuild),
+        shared(
+            "Compila il documento corrente con il profilo di build attivo e mostra esito ed eventuali errori nel pannello di build. Utile per generare il PDF e correggere gli errori indicati.",
+            Action::Build,
+        ),
+        shared(
+            "Esegue il documento compilato con il comando associato al profilo attivo. Utile soprattutto per script e progetti che non sono solo LaTeX.",
+            Action::Run,
+        ),
+        shared(
+            "Ferma la compilazione o l'esecuzione in corso, lasciando subito l'editor libero. Utile quando una build si blocca o hai scelto il profilo sbagliato.",
+            Action::StopBuild,
+        ),
     ]
 }
 
@@ -618,6 +748,126 @@ pub(crate) fn hairline<'a>(c: Chrome) -> Element<'a, Msg> {
         .into()
 }
 
+/// Testo informativo dei pulsanti statici della barra principale, per
+/// chiave del catalogo (`toolbar_items`): che cosa fa il comando e quando
+/// è utile. La scorciatoia non sta nel testo: la aggiunge il registro
+/// (`with_shortcut`), così segue gli override dell'utente.
+fn main_tip_text(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "new" => {
+            "Crea un documento vuoto in una nuova scheda. Utile per iniziare un testo senza chiudere quello corrente."
+        }
+        "open" => {
+            "Apre il dialogo per scegliere un file dal disco e aprirlo in una scheda. Utile per lavorare su un documento esistente."
+        }
+        "save" => {
+            "Salva il documento corrente sovrascrivendo il suo file. Da usare dopo le modifiche, prima di chiudere o di compilare."
+        }
+        "save_all" => {
+            "Salva tutti i documenti aperti che hanno modifiche non salvate. Utile quando hai modificato più file insieme."
+        }
+        "find" => {
+            "Apre la ricerca nel documento corrente per trovare una parola o una frase. Utile per raggiungere subito un passaggio in un testo lungo."
+        }
+        "replace" => {
+            "Apre cerca e sostituisci: trova il testo cercato e lo sostituisce, anche in tutte le occorrenze. Utile per correzioni ripetute in tutto il documento."
+        }
+        "undo" => {
+            "Annulla l'ultima modifica nel documento corrente. Utile subito dopo una cancellazione o un inserimento sbagliato."
+        }
+        "redo" => {
+            "Ripristina l'ultima modifica annullata. Utile se hai annullato per errore e vuoi tornare alla versione precedente."
+        }
+        "build" => {
+            "Compila il documento corrente con il profilo di build attivo e mostra esito ed eventuali errori nel pannello di build. Utile per generare il PDF e correggere gli errori indicati."
+        }
+        "run" => {
+            "Esegue il documento compilato con il comando associato al profilo attivo. Utile soprattutto per script e progetti che non sono solo LaTeX."
+        }
+        "preview" => {
+            "Mostra o nasconde il pannello di anteprima (PDF o rendering Markdown) accanto all'editor. Utile per controllare l'impaginazione mentre scrivi."
+        }
+        "cut" => {
+            "Taglia la selezione negli appunti, rimuovendola dal documento. Utile per spostare un blocco di testo in un altro punto."
+        }
+        "copy" => {
+            "Copia la selezione negli appunti senza rimuoverla dal documento. Utile per riusare lo stesso testo altrove."
+        }
+        "paste" => {
+            "Incolla il contenuto degli appunti al cursore, sostituendo l'eventuale selezione. Utile dopo Taglia o Copia."
+        }
+        "save_as" => {
+            "Salva il documento corrente con un nome o in una cartella diversi, lasciando l'originale invariato. Utile per nuove versioni e copie di lavoro."
+        }
+        "close" => {
+            "Chiude la scheda del documento corrente; se ci sono modifiche non salvate, chiede conferma. Utile per liberare spazio di lavoro."
+        }
+        "print" => {
+            "Invia il documento corrente alla stampa tramite il dialogo di stampa. Utile per la versione cartacea."
+        }
+        "preferences" => {
+            "Apre le preferenze di OxiPad (editor, tema, scorciatoie, plugin). Utile per cambiare il comportamento dell'applicazione."
+        }
+        "find_next" => {
+            "Vai alla prossima occorrenza del testo cercato con Trova. Utile per scorrere tutti i risultati senza riaprire la ricerca."
+        }
+        "find_previous" => {
+            "Vai all'occorrenza precedente del testo cercato con Trova. Utile per tornare ai risultati già superati senza ricominciare la ricerca."
+        }
+        "goto_line" => {
+            "Chiede il numero di riga e sposta il cursore a quella riga. Utile nei documenti lunghi o quando un errore di compilazione indica una riga precisa."
+        }
+        "zoom_in" => {
+            "Aumenta la dimensione del testo nell'editor, solo per la vista. Utile per leggere meglio su schermi piccoli o con testi densi."
+        }
+        "zoom_out" => {
+            "Diminuisce la dimensione del testo nell'editor, solo per la vista. Utile per vedere più righe insieme nei documenti lunghi."
+        }
+        "focus_mode" => {
+            "Mostra o nasconde la modalità Focus, che nasconde barre e pannelli per scrivere senza distrazioni. Utile per concentrarsi sul testo."
+        }
+        "outline_panel" => {
+            "Mostra o nasconde il pannello Struttura con le sezioni del documento. Utile per orientarsi e saltare da una sezione all'altra nei testi lunghi."
+        }
+        "project_panel" => {
+            "Mostra o nasconde il Project Manager del progetto corrente. Utile per gestire file e struttura del progetto."
+        }
+        _ => return None,
+    })
+}
+
+/// Tooltip informativo di un pulsante della barra principale: testo
+/// statico per i comandi noti, altrimenti il tooltip descrittivo del
+/// registro i18n dell'azione; in entrambi i casi la scorciatoia effettiva
+/// è quella del registro. Ultimo ripiego: l'etichetta con scorciatoia
+/// (`fallback`, cioè `Choice.tip`).
+fn toolbar_button_tip(
+    lang: &str,
+    registry: &crate::registry::Registry,
+    key: &str,
+    action: &Action,
+    fallback: &str,
+) -> String {
+    if let Some(desc) = main_tip_text(key) {
+        return registry.with_shortcut(&crate::i18n::tr(desc), action);
+    }
+    if let Action::LeftPanel(index) = action
+        && let Some(name) = crate::menu::LEFT_TABS.get(*index).copied()
+        && !name.is_empty()
+    {
+        let desc = crate::i18n::tr(format!(
+            "Mostra o nasconde il pannello laterale «{name}». Utile per aprire rapidamente questa vista senza passare dai menu."
+        ));
+        return registry.with_shortcut(&desc, action);
+    }
+    if let Some(desc) = crate::i18n::tooltip_for_action(lang, action)
+        && action.tooltip_key().is_some_and(|tip_key| desc != tip_key)
+    {
+        return registry.with_shortcut(&desc, action);
+    }
+    fallback.to_string()
+}
+
 /// Barra principale, con i gruppi dell'upstream.
 pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
@@ -627,6 +877,7 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
     // Catalogo e suggerimenti dal registro (A-05): niente più ricostruzione
     // a ogni ridisegno, e la scorciatoia è quella effettiva.
     let registry = state.registry();
+    let lang = crate::i18n::effective_language(&state.settings);
     let catalog = registry.toolbar();
     let mut bar = row![].spacing(1).align_y(iced::alignment::Vertical::Center);
     let mut shown_any = false;
@@ -654,13 +905,14 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
         let content: Element<'_, Msg> = icons::for_action(&item.action)
             .and_then(|name| icons::view(name, MAIN_ICON, ink))
             .unwrap_or_else(|| text(item.label.clone()).size(12).color(ink).into());
+        let tip = toolbar_button_tip(&lang, &registry, &item.key, &item.action, &item.tip);
         bar = bar.push(main_tool(
             content,
             id,
             enabled && state.tool_hover == Some(id),
             dark,
             enabled.then(|| Msg::Activate(item.action.clone())),
-            &item.tip,
+            &tip,
             c,
         ));
     }
@@ -695,9 +947,23 @@ fn quick_search_bar<'a>(state: &'a State, id: u16) -> Element<'a, Msg> {
         .padding(3)
         .width(Length::Fixed(210.0));
     let input = mouse_area(input).on_press(Msg::QuickSearchFocus);
-    let input = container(input)
+    let input: Element<'a, Msg> = container(input)
         .height(Length::Fixed(TOOLBAR_H - 6.0))
-        .center_y(Length::Fixed(TOOLBAR_H - 6.0));
+        .center_y(Length::Fixed(TOOLBAR_H - 6.0))
+        .into();
+    let input_tip = crate::i18n::tr(
+        "Ricerca rapida nel documento corrente: digita qui, o premi Ctrl+F, per cercare mentre scrivi; Invio passa all'occorrenza successiva e i pulsanti ◀ ▶ scorrono i risultati; Esc chiude la ricerca incrementale.",
+    );
+    let input = tooltip(
+        input,
+        crate::menu_view::tooltip_box(&input_tip, c.panel_alt, c.border, c.text),
+        tooltip::Position::Bottom,
+    )
+    .delay(std::time::Duration::from_millis(500))
+    .gap(4);
+    let previous_tip = crate::i18n::tr(
+        "Vai all'occorrenza precedente del testo cercato nella ricerca rapida. Utile per risalire ai risultati già superati senza ricominciare la ricerca. (Shift+F3)",
+    );
     let previous = flat(
         text("◀").size(10).color(c.text).into(),
         id,
@@ -705,8 +971,11 @@ fn quick_search_bar<'a>(state: &'a State, id: u16) -> Element<'a, Msg> {
         dark,
         TOOLBAR_H,
         Msg::QuickSearchStep(false),
-        "Occorrenza precedente (Shift+F3)",
+        &previous_tip,
         c,
+    );
+    let next_tip = crate::i18n::tr(
+        "Vai all'occorrenza successiva del testo cercato nella ricerca rapida, come Invio nel campo di ricerca. Utile per scorrere tutti i risultati in avanti. (F3)",
     );
     let next = flat(
         text("▶").size(10).color(c.text).into(),
@@ -715,7 +984,7 @@ fn quick_search_bar<'a>(state: &'a State, id: u16) -> Element<'a, Msg> {
         dark,
         TOOLBAR_H,
         Msg::QuickSearchStep(true),
-        "Occorrenza successiva (F3)",
+        &next_tip,
         c,
     );
     row![input, previous, next]
@@ -821,6 +1090,14 @@ pub(crate) fn lang_toolbar_view(state: &State) -> Option<Element<'_, Msg>> {
                     ..Default::default()
                 })
                 .color(c.text_dim);
+            let arrow_tip = if state.dialog_open() {
+                String::new()
+            } else {
+                crate::i18n::tr(
+                    "Freccia di espansione: apre l'elenco delle scelte alternative di questo strumento; il pulsante principale applica invece la scelta corrente mostrata a sinistra. Utile per livelli di sezione, dimensioni, ambienti, tabelle e modelli di diagramma.",
+                )
+                .into_owned()
+            };
             bar = bar.push(flat(
                 arrow.into(),
                 id + 1,
@@ -832,7 +1109,7 @@ pub(crate) fn lang_toolbar_view(state: &State) -> Option<Element<'_, Msg>> {
                     x: arrow_x,
                     y: popup_y,
                 },
-                "",
+                &arrow_tip,
                 c,
             ));
             x += label_width("▾") + 1.0;
@@ -863,6 +1140,143 @@ pub(crate) fn editor_top(state: &State) -> f32 {
         y += LANG_TOOLBAR_H + 1.0;
     }
     y + 34.0
+}
+
+/// Tooltip informativo di una voce dei menu a comparsa delle barre
+/// (pulsanti split e menu contestuali generati). Le azioni della barra
+/// (`Action::Bar`) non hanno una chiave i18n in `menu::Action::tooltip_key`,
+/// quindi `menu_view` ripiega su questo aiuto, che descrive l'effetto
+/// reale del comando in base a `BarCmd`/`Snippet`; per i comandi
+/// contestuali avvolti in `Action::Context` vale il tooltip dell'azione
+/// interna. Le stringhe con segnaposto passano da `tr` come gli altri
+/// testi formattati dell'interfaccia.
+pub(crate) fn bar_popup_tooltip(lang: &str, label: &str, action: &Action) -> Option<String> {
+    use crate::i18n::tr;
+    match action {
+        Action::Context(crate::context_menu::Cmd::Run(inner)) => {
+            crate::i18n::tooltip_for_action(lang, inner)
+                .or_else(|| bar_popup_tooltip(lang, label, inner))
+        }
+        Action::Bar(BarCmd::Table(op)) => Some(match op {
+            TableOp::RowAbove => tr("Inserisce una riga vuota sopra la riga della tabella in cui si trova il cursore. Utile per aggiungere una registrazione senza riscrivere la tabella.").into_owned(),
+            TableOp::RowBelow => tr("Inserisce una riga vuota sotto la riga della tabella in cui si trova il cursore. Utile per aggiungere una registrazione in fondo a un gruppo di righe.").into_owned(),
+            TableOp::ColumnLeft => tr("Inserisce una colonna vuota a sinistra della colonna della tabella in cui si trova il cursore. Utile per aggiungere un campo senza rifare l'intestazione.").into_owned(),
+            TableOp::ColumnRight => tr("Inserisce una colonna vuota a destra della colonna della tabella in cui si trova il cursore. Utile per aggiungere un campo in fondo alla tabella.").into_owned(),
+            TableOp::DeleteRow => tr("Elimina la riga della tabella in cui si trova il cursore. Utile per togliere una registrazione senza selezionarla a mano.").into_owned(),
+            TableOp::DeleteColumn => tr("Elimina la colonna della tabella in cui si trova il cursore. Utile per togliere un campo senza selezionarlo a mano.").into_owned(),
+        }),
+        Action::Bar(BarCmd::TableGrid) => Some(
+            tr("Chiede righe e colonne e inserisce una tabella Markdown vuota al cursore. Utile per tabelle di dati senza scriverle a mano.")
+                .into_owned(),
+        ),
+        Action::Bar(BarCmd::TableRapid) => Some(
+            tr("Apre la tabella rapida LaTeX (tipo di ambiente, colonne e righe) e inserisce la struttura al cursore. Utile per tabelle di dati senza scriverle a mano.")
+                .into_owned(),
+        ),
+        Action::Bar(BarCmd::MermaidValidate) => Some(
+            tr("Controlla la sintassi di tutti i blocchi Mermaid del documento e segnala quelli non validi o incompleti. Utile prima di compilare o condividere.")
+                .into_owned(),
+        ),
+        Action::Bar(BarCmd::ExportPdf) => Some(
+            tr("Esporta il documento corrente in un file PDF scelto con il dialogo di salvataggio. Utile per condividere o stampare una versione definitiva.")
+                .into_owned(),
+        ),
+        Action::Bar(BarCmd::ExportHtml) => Some(
+            tr("Esporta il documento corrente in un file HTML scelto con il dialogo di salvataggio. Utile per pubblicare la pagina o aprirla nel browser.")
+                .into_owned(),
+        ),
+        Action::Bar(BarCmd::AskLabel) => Some(
+            tr("Chiede la chiave e inserisce \\label{chiave} al cursore, dando un nome richiamabile a questa sezione, figura o formula. Utile prima di rimandarvi con un riferimento incrociato.")
+                .into_owned(),
+        ),
+        Action::Bar(BarCmd::AskRef) => Some(
+            tr("Chiede la chiave di un \\label{} esistente e inserisce \\ref{chiave} al cursore, rinviando a quel punto con il numero corretto. Utile per sezioni, figure ed equazioni senza numeri scritti a mano.")
+                .into_owned(),
+        ),
+        Action::Bar(BarCmd::AskCite(command)) => Some(
+            tr(format!(
+                "Chiede la chiave bibliografica e inserisce `{command}{{chiave}}` al cursore; la selezione diventa l'argomento opzionale tra [], se presente. Utile per citare una voce del file .bib."
+            ))
+            .into_owned(),
+        ),
+        Action::Bar(BarCmd::AskBibliography) => Some(
+            tr("Chiede il nome del file .bib e inserisce \\bibliography{nome} al cursore, per stampare l'elenco delle referenze in quel punto. Utile una sola volta, di solito alla fine del documento.")
+                .into_owned(),
+        ),
+        Action::Bar(BarCmd::AskBibStyle) => Some(
+            tr("Fa scegliere lo stile bibliografico e inserisce \\bibliographystyle{stile} al cursore, per decidere ordinamento e formato delle referenze.").into_owned(),
+        ),
+        Action::Bar(BarCmd::AskEnv) => Some(
+            tr("Chiede il nome di un ambiente e lo inserisce con \\begin{…} e \\end{…} attorno alla selezione (vuoto al cursore, se non selezioni nulla). Utile per ambienti non proposti dalla freccia ▾.").into_owned(),
+        ),
+        Action::Bar(BarCmd::AskLink) => Some(
+            tr("Chiede URL ed eventuale testo e inserisce un collegamento Markdown `[testo](url)`; se hai selezionato del testo, quello diventa il testo del collegamento.")
+                .into_owned(),
+        ),
+        Action::Bar(BarCmd::AskMarkdownImage) => Some(
+            tr("Apre il selettore di file e inserisce l'immagine scelta nel documento (sintassi Markdown `![testo](percorso)`).")
+                .into_owned(),
+        ),
+        Action::Bar(BarCmd::AskLatexImage) => Some(
+            tr("Apre il dialogo Immagine e inserisce \\includegraphics{…} al cursore, con dimensioni ed eventuale ambiente figure, didascalia ed etichetta.")
+                .into_owned(),
+        ),
+        Action::Bar(BarCmd::Do(Snippet::Section(index))) => {
+            let (name, command) = langbar::SECTIONS.get(*index)?;
+            Some(
+                tr(format!(
+                    "Inserisce `{command}` (livello «{name}») al cursore o attorno alla selezione, come titolo di questa parte del documento."
+                ))
+                .into_owned(),
+            )
+        }
+        Action::Bar(BarCmd::Do(Snippet::FontSize(index))) => {
+            let (name, command) = langbar::FONT_SIZES.get(*index)?;
+            Some(
+                tr(format!(
+                    "Racchiude la selezione nel comando `{command}` (dimensione «{name}»). Utile per note e didascalie più piccole, o titoli più grandi."
+                ))
+                .into_owned(),
+            )
+        }
+        Action::Bar(BarCmd::Do(Snippet::Env(name))) => Some(
+            tr(format!(
+                "Avvolge la selezione negli ambienti \\begin{{{name}}} … \\end{{{name}}} (a selezione vuota li inserisce vuoti al cursore). Utile per il blocco «{name}» senza scrivere i comandi a mano."
+            ))
+            .into_owned(),
+        ),
+        Action::Bar(BarCmd::Do(Snippet::Mermaid(_))) => Some(
+            tr(format!(
+                "Inserisce un blocco Mermaid già impostato del tipo «{label}»: sostituisci nodi ed etichette di esempio con i contenuti reali, poi convalida la sintassi con «Valida diagrammi Mermaid» in questo menu."
+            ))
+            .into_owned(),
+        ),
+        Action::Bar(BarCmd::Do(Snippet::InlineMath)) => Some(
+            tr("Avvolge la selezione in $…$ per la matematica inline dentro una frase, o inserisce i delimitatori vuoti al cursore.")
+                .into_owned(),
+        ),
+        Action::Bar(BarCmd::Do(Snippet::DisplayMath)) => Some(
+            tr("Inserisce un blocco matematico \\[…\\] su righe proprie, con la selezione già dentro se presente. Utile per formule lunghe da mostrare in evidenza.")
+                .into_owned(),
+        ),
+        Action::Bar(BarCmd::Do(Snippet::NociteAll)) => Some(
+            tr("Inserisce \\nocite{*} al cursore: cita tutte le voci della bibliografia senza mostrarle nel testo. Utile per l'elenco completo delle referenze in fondo.")
+                .into_owned(),
+        ),
+        Action::Bar(BarCmd::Do(_)) => {
+            if label.trim().is_empty() {
+                None
+            } else {
+                Some(
+                    tr(format!(
+                        "Inserisce «{label}» nel documento, al cursore o attorno alla selezione."
+                    ))
+                    .into_owned(),
+                )
+            }
+        }
+        _ => None,
+    }
 }
 
 /// Voci del menu a tendina dello strumento `tool` per il documento attivo.

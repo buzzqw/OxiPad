@@ -299,10 +299,22 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     let freq = &state.word_freq;
     if !freq.loaded {
         return container(
-            iced::widget::button(text("Apri frequenza".to_string()).size(12).color(c.text))
-                .on_press(Msg::WordFreq(Edit::Open))
-                .padding(Padding::from([3.0, 8.0]))
-                .style(chrome_button_style(c, 4.0)),
+            iced::widget::tooltip(
+                iced::widget::button(text("Apri frequenza".to_string()).size(12).color(c.text))
+                    .on_press(Msg::WordFreq(Edit::Open))
+                    .padding(Padding::from([3.0, 8.0]))
+                    .style(chrome_button_style(c, 4.0)),
+                menu_view::tooltip_box(
+                    "Conta le parole del documento attivo (o solo della selezione, se hai \
+                 selezionato del testo) e apre la tabella parola → occorrenze.",
+                    c.panel_alt,
+                    c.border,
+                    c.text,
+                ),
+                iced::widget::tooltip::Position::Top,
+            )
+            .delay(std::time::Duration::from_millis(500))
+            .gap(4),
         )
         .center(Length::Fill)
         .into();
@@ -313,40 +325,90 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         "documento"
     };
     let top = row![
-        text_input("Filtra parole…", &freq.filter)
-            .style(qt_line_edit_style(c))
-            .on_input(|v| Msg::WordFreq(Edit::Filter(v)))
-            .size(12)
-            .width(Length::Fill)
-            .padding(Padding::from([3.0, 8.0])),
-        iced::widget::button(
-            text(if freq.by_count {
-                "Occorrenze ↓"
-            } else {
-                "Occorrenze"
-            })
-            .size(12)
-            .color(c.text)
+        iced::widget::tooltip(
+            text_input("Filtra parole…", &freq.filter)
+                .style(qt_line_edit_style(c))
+                .on_input(|v| Msg::WordFreq(Edit::Filter(v)))
+                .size(12)
+                .width(Length::Fill)
+                .padding(Padding::from([3.0, 8.0])),
+            menu_view::tooltip_box(
+                "Mostra solo le parole che contengono il testo digitato, senza \
+                 distinguere maiuscole e minuscole; i conteggi restano quelli \
+                 calcolati all'apertura o all'ultimo aggiornamento.",
+                c.panel_alt,
+                c.border,
+                c.text,
+            ),
+            iced::widget::tooltip::Position::Top,
         )
-        .on_press(Msg::WordFreq(Edit::SortByCount(true)))
-        .padding(Padding::from([3.0, 8.0]))
-        .style(chrome_button_style(c, 4.0)),
-        iced::widget::button(
-            text(if freq.by_count {
-                "Parola"
-            } else {
-                "Parola ↓"
-            })
-            .size(12)
-            .color(c.text)
-        )
-        .on_press(Msg::WordFreq(Edit::SortByCount(false)))
-        .padding(Padding::from([3.0, 8.0]))
-        .style(chrome_button_style(c, 4.0)),
-        iced::widget::button(text("↻").size(12).color(c.text))
-            .on_press(Msg::WordFreq(Edit::Refresh))
+        .delay(std::time::Duration::from_millis(500))
+        .gap(4),
+        iced::widget::tooltip(
+            iced::widget::button(
+                text(if freq.by_count {
+                    "Occorrenze ↓"
+                } else {
+                    "Occorrenze"
+                })
+                .size(12)
+                .color(c.text)
+            )
+            .on_press(Msg::WordFreq(Edit::SortByCount(true)))
             .padding(Padding::from([3.0, 8.0]))
             .style(chrome_button_style(c, 4.0)),
+            menu_view::tooltip_box(
+                "Riordina la tabella partendo dalla parola più frequente; a parità di \
+                 occorrenze, in ordine alfabetico. La freccia ↓ segna l'ordinamento attivo.",
+                c.panel_alt,
+                c.border,
+                c.text,
+            ),
+            iced::widget::tooltip::Position::Top,
+        )
+        .delay(std::time::Duration::from_millis(500))
+        .gap(4),
+        iced::widget::tooltip(
+            iced::widget::button(
+                text(if freq.by_count {
+                    "Parola"
+                } else {
+                    "Parola ↓"
+                })
+                .size(12)
+                .color(c.text)
+            )
+            .on_press(Msg::WordFreq(Edit::SortByCount(false)))
+            .padding(Padding::from([3.0, 8.0]))
+            .style(chrome_button_style(c, 4.0)),
+            menu_view::tooltip_box(
+                "Riordina la tabella in ordine alfabetico delle parole, ignorando \
+                 quante volte compaiono nel testo. La freccia ↓ segna l'ordinamento attivo.",
+                c.panel_alt,
+                c.border,
+                c.text,
+            ),
+            iced::widget::tooltip::Position::Top,
+        )
+        .delay(std::time::Duration::from_millis(500))
+        .gap(4),
+        iced::widget::tooltip(
+            iced::widget::button(text("↻").size(12).color(c.text))
+                .on_press(Msg::WordFreq(Edit::Refresh))
+                .padding(Padding::from([3.0, 8.0]))
+                .style(chrome_button_style(c, 4.0)),
+            menu_view::tooltip_box(
+                "Ricalcola i conteggi dal documento attivo (o solo dalla selezione \
+                 corrente, se hai del testo selezionato) e azzera la selezione nella \
+                 tabella; filtro e ordinamento scelti restano.",
+                c.panel_alt,
+                c.border,
+                c.text,
+            ),
+            iced::widget::tooltip::Position::Top,
+        )
+        .delay(std::time::Duration::from_millis(500))
+        .gap(4),
     ]
     .spacing(6)
     .align_y(iced::Alignment::Center);
@@ -375,33 +437,50 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     for &index in &freq.visible[first..first + shown] {
         let (word, count) = &freq.entries[index];
         let selected = freq.selected.as_deref() == Some(word.as_str());
-        list = list.push(
-            mouse_area(
-                container(
-                    row![
-                        text(word.clone())
-                            .size(12)
-                            .font(Font::MONOSPACE)
-                            .color(c.text)
-                            .width(Length::Fill),
-                        text(format!("{count}"))
-                            .size(12)
-                            .font(Font::MONOSPACE)
-                            .color(c.text_dim),
-                    ]
-                    .spacing(8),
-                )
-                .height(Length::Fixed(ROW_H))
-                .width(Length::Fill)
-                .padding(Padding::from([0.0, 8.0]))
-                .clip(true)
-                .style(move |_| container::Style {
-                    background: selected.then_some(Background::Color(c.panel_alt)),
-                    ..Default::default()
-                }),
+        let tip = if freq.from_selection {
+            format!(
+                "Evidenzia tutte le «{word}» nella selezione conteggiata ({count} \
+                 occorrenze) e seleziona la prima, portando il cursore su di essa."
             )
-            .on_press(Msg::WordFreq(Edit::Activate(word.clone())))
-            .interaction(iced::mouse::Interaction::Pointer),
+        } else {
+            format!(
+                "Evidenzia tutte le «{word}» nel documento ({count} occorrenze) e \
+                 seleziona la prima, portando il cursore su di essa."
+            )
+        };
+        list = list.push(
+            iced::widget::tooltip(
+                mouse_area(
+                    container(
+                        row![
+                            text(word.clone())
+                                .size(12)
+                                .font(Font::MONOSPACE)
+                                .color(c.text)
+                                .width(Length::Fill),
+                            text(format!("{count}"))
+                                .size(12)
+                                .font(Font::MONOSPACE)
+                                .color(c.text_dim),
+                        ]
+                        .spacing(8),
+                    )
+                    .height(Length::Fixed(ROW_H))
+                    .width(Length::Fill)
+                    .padding(Padding::from([0.0, 8.0]))
+                    .clip(true)
+                    .style(move |_| container::Style {
+                        background: selected.then_some(Background::Color(c.panel_alt)),
+                        ..Default::default()
+                    }),
+                )
+                .on_press(Msg::WordFreq(Edit::Activate(word.clone())))
+                .interaction(iced::mouse::Interaction::Pointer),
+                menu_view::tooltip_box(&tip, c.panel_alt, c.border, c.text),
+                iced::widget::tooltip::Position::Top,
+            )
+            .delay(std::time::Duration::from_millis(500))
+            .gap(4),
         );
     }
     if total == 0 {

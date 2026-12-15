@@ -159,12 +159,42 @@ pub fn remember(state: &mut State, msg: &Msg) {
     }
 }
 
+/// Tooltip sopra l'elemento: il pannello sta in basso e i menu a
+/// tendina si aprono sotto i pulsanti, quindi mai in basso.
+fn tip<'a>(c: Chrome, elem: Element<'a, Msg>, text: &str) -> Element<'a, Msg> {
+    iced::widget::tooltip(
+        elem,
+        menu_view::tooltip_box(text, c.panel_alt, c.border, c.text),
+        iced::widget::tooltip::Position::Top,
+    )
+    .delay(std::time::Duration::from_millis(500))
+    .gap(4)
+    .into()
+}
+
+/// Pulsante con il suo tooltip informativo.
+fn tip_button<'a>(c: Chrome, label: &str, message: Msg, help: &str) -> Element<'a, Msg> {
+    tip(c, dynamic_button(c, label, message), help)
+}
+
+/// Casella di controllo con il suo tooltip informativo.
+fn check_tip<'a>(
+    c: Chrome,
+    label: &'a str,
+    on: bool,
+    message: Msg,
+    help: &str,
+) -> Element<'a, Msg> {
+    tip(c, check(c, label, on, message), help)
+}
+
 /// «▾» accanto a un campo: le voci recenti in un menu; la scelta riempie
 /// il campo.
 fn history_button<'a>(
     c: Chrome,
     history: &[String],
     fill: impl Fn(String) -> Msg,
+    help: &str,
 ) -> Element<'a, Msg> {
     let items = if history.is_empty() {
         vec![PopupItem::Item(
@@ -180,8 +210,9 @@ fn history_button<'a>(
             })
             .collect()
     };
-    // Senza tooltip: coprirebbe la tendina che si apre sotto il puntatore.
-    dynamic_button(c, "▾", Msg::PopupOpen(items))
+    // Il tooltip sta sopra il pulsante (`tip`), così non copre la
+    // tendina che si apre sotto il puntatore.
+    tip(c, dynamic_button(c, "▾", Msg::PopupOpen(items)), help)
 }
 
 #[derive(Debug, Clone)]
@@ -552,34 +583,45 @@ fn field<'a>(
     c: Chrome,
     label: &'a str,
     input: iced::widget::TextInput<'a, Msg>,
+    help: &str,
 ) -> iced::widget::Row<'a, Msg> {
     row![
         text(label)
             .size(12)
             .color(c.text)
             .width(Length::Fixed(110.0)),
-        input
-            .style(qt_line_edit_style(c))
-            .padding(Padding::from([4.0, 8.0]))
-            .size(13),
+        tip(
+            c,
+            input
+                .style(qt_line_edit_style(c))
+                .padding(Padding::from([4.0, 8.0]))
+                .size(13)
+                .into(),
+            help,
+        ),
     ]
     .spacing(6)
     .align_y(iced::alignment::Vertical::Center)
 }
 
 /// Riga di un elenco risultati, con l'eventuale pulsante «Sostituisci».
+/// `open_help` descrive l'azione della riga stessa (vai alla riga o
+/// apri il file), `replace_help` quella del pulsante a fondo riga.
 fn result_row<'a>(
     c: Chrome,
     place: String,
     line: String,
     open: Msg,
     replace: Option<Msg>,
+    open_help: &str,
+    replace_help: &str,
 ) -> Element<'a, Msg> {
     // Il testo della riga è `Fill` e il contenitore lo ritaglia
     // (`clip`): con larghezza intrinseca e `Wrapping::None` una riga
     // lunga occupava tutto lo spazio e si disegnava sopra il pulsante
     // «Sostituisci» a fondo riga, coprendolo e rendendolo invisibile.
-    let mut item = row![
+    let clickable = tip(
+        c,
         mouse_area(
             row![
                 text(place)
@@ -597,52 +639,67 @@ fn result_row<'a>(
                 .width(Length::Fill)
                 .clip(true),
             ]
-            .width(Length::Fill)
+            .width(Length::Fill),
         )
-        .on_press(open),
-    ]
-    .width(Length::Fill)
-    .spacing(6)
-    // A destra resta il posto per la barra di scorrimento.
-    .padding(Padding {
-        top: 1.0,
-        bottom: 1.0,
-        left: 6.0,
-        right: 16.0,
-    })
-    .align_y(iced::alignment::Vertical::Center);
+        .on_press(open)
+        .into(),
+        open_help,
+    );
+    let mut item = row![clickable]
+        .width(Length::Fill)
+        .spacing(6)
+        // A destra resta il posto per la barra di scorrimento.
+        .padding(Padding {
+            top: 1.0,
+            bottom: 1.0,
+            left: 6.0,
+            right: 16.0,
+        })
+        .align_y(iced::alignment::Vertical::Center);
     if let Some(replace) = replace {
-        item = item.push(
+        item = item.push(tip(
+            c,
             iced::widget::button(text("Sostituisci").size(11).color(c.text))
                 .on_press(replace)
                 .padding(Padding::from([1.0, 8.0]))
-                .style(chrome_button_style(c, 3.0)),
-        );
+                .style(chrome_button_style(c, 3.0))
+                .into(),
+            replace_help,
+        ));
     }
     item.into()
 }
 
 fn options(state: &State, c: Chrome) -> iced::widget::Row<'_, Msg> {
     row![
-        check(
+        check_tip(
             c,
             "Maiuscole/minuscole",
             state.find_case_sensitive,
-            Msg::FindToggleCase
+            Msg::FindToggleCase,
+            "Distingue maiuscole e minuscole: con l'opzione attiva «Uno» non corrisponde a «uno» e «UNO» resta fuori dai risultati; le occorrenze si ricalcolano subito.",
         ),
-        check(
+        check_tip(
             c,
             "Parola intera",
             state.find_whole_word,
-            Msg::FindToggleWhole
+            Msg::FindToggleWhole,
+            "Accetta solo corrispondenze che sono parole complete: «uno» non viene più trovato dentro «unone», perché prima e dopo deve esserci un confine di parola.",
         ),
-        check(
+        check_tip(
             c,
             "Espressione regolare",
             state.find_regex,
-            Msg::FindToggleRegex
+            Msg::FindToggleRegex,
+            "Interpreta il testo cercato come pattern (., \\d, *, gruppi…): nel campo Sostituisci puoi riusare i gruppi catturati con \\1, \\2. Quando è attiva, qui sotto compare il riassunto della sintassi.",
         ),
-        check(c, "Cerca circolare", state.find_wrap, Msg::FindToggleWrap),
+        check_tip(
+            c,
+            "Cerca circolare",
+            state.find_wrap,
+            Msg::FindToggleWrap,
+            "Quando il passo successivo arriva oltre l'ultima occorrenza ricomincia dall'inizio del documento (e viceversa all'indietro): senza questa opzione la ricerca si ferma ai bordi.",
+        ),
     ]
     .spacing(16)
 }
@@ -673,6 +730,8 @@ fn occurrences<'a>(state: &'a State, c: Chrome, replace: bool) -> Element<'a, Ms
                 content,
                 Msg::FindDock(Edit::Goto(index)),
                 replace.then_some(Msg::FindDock(Edit::ReplaceAt(index))),
+                "Porta il cursore su questa occorrenza, la seleziona e la rende visibile nell'editor, così puoi leggere il contesto prima di decidere.",
+                "Sostituisce questa sola occorrenza con il testo del campo «Sostituisci con» e aggiorna l'elenco, senza toccare le altre righe mostrate.",
             ));
         }
     }
@@ -688,48 +747,79 @@ fn find_tab(state: &State, c: Chrome) -> Element<'_, Msg> {
         .on_input(Msg::FindInput)
         .on_submit(Msg::FindStep(!state.find.backwards));
     let mut body = column![
-        field(c, "Cerca:", input).push(history_button(c, &state.find.find_history, Msg::FindInput)),
+        field(
+            c,
+            "Cerca:",
+            input,
+            "Testo da cercare nel documento attivo: digitando, l'elenco qui sotto si aggiorna se è attiva l'opzione di aggiornamento automatico; Invio equivale a proseguire nella direzione impostata.",
+        )
+        .push(history_button(
+            c,
+            &state.find.find_history,
+            Msg::FindInput,
+            "Mostra le ricerche recenti (fino a 20, la più nuova in cima, condivise fra le schede): scegline una per inserirla nel campo senza riscriverla.",
+        )),
         options(state, c),
         row![
-            check(
+            check_tip(
                 c,
                 "Nella selezione",
                 state.find_in_selection,
-                Msg::FindToggleInSelection
+                Msg::FindToggleInSelection,
+                "Limita ricerca ed elenco alla sola porzione di testo selezionata nell'editor, invece che all'intero documento: utile con selezioni lunghe o multi-cursore.",
             ),
-            check(
+            check_tip(
                 c,
                 "Ricerca intelligente",
                 state.find.smart,
-                Msg::FindDock(Edit::Smart)
+                Msg::FindDock(Edit::Smart),
+                "Tratta il campo come più parole separate da spazi: sono mostrate solo le righe che le contengono tutte, in qualsiasi ordine, con ogni termine evidenziato.",
             ),
-            check(
+            check_tip(
                 c,
                 "Aggiorna risultati automaticamente",
                 state.find.auto_refresh,
-                Msg::FindDock(Edit::AutoRefresh)
+                Msg::FindDock(Edit::AutoRefresh),
+                "Ricalcola occorrenze ed elenco a ogni modifica del testo o della query, così l'elenco resta allineato a ciò che stai scrivendo senza rilanciare la ricerca.",
             ),
         ]
         .spacing(16),
         row![
-            check(
+            check_tip(
                 c,
                 "Avanti",
                 !state.find.backwards,
-                Msg::FindDock(Edit::Backwards(false))
+                Msg::FindDock(Edit::Backwards(false)),
+                "Imposta la direzione verso la fine del documento: il passo successivo e Invio nel campo partono dal cursore in avanti, fino all'ultima occorrenza.",
             ),
-            check(
+            check_tip(
                 c,
                 "Indietro",
                 state.find.backwards,
-                Msg::FindDock(Edit::Backwards(true))
+                Msg::FindDock(Edit::Backwards(true)),
+                "Imposta la direzione verso l'inizio del documento: con questa scelta, Invio nel campo cerca all'indietro a partire dal cursore.",
             ),
         ]
         .spacing(16),
         row![
-            dynamic_button(c, "Trova successivo", Msg::FindStep(true)),
-            dynamic_button(c, "Trova precedente", Msg::FindStep(false)),
-            dynamic_button(c, "Segna tutto", Msg::FindDock(Edit::MarkAll)),
+            tip_button(
+                c,
+                "Trova successivo",
+                Msg::FindStep(true),
+                "Seleziona la prima occorrenza dopo il cursore (a capo dall'inizio se è attiva la ricerca circolare) e la porta in vista. Scorciatoie: F3, oppure Invio nel campo Cerca.",
+            ),
+            tip_button(
+                c,
+                "Trova precedente",
+                Msg::FindStep(false),
+                "Seleziona l'occorrenza prima del cursore, risalendo verso l'inizio del documento (a capo dalla fine con la ricerca circolare). Scorciatoia: Shift+F3.",
+            ),
+            tip_button(
+                c,
+                "Segna tutto",
+                Msg::FindDock(Edit::MarkAll),
+                "Evidenzia nel documento tutte le occorrenze della ricerca corrente e aggiorna il conteggio in fondo alla riga, senza spostare la selezione attuale.",
+            ),
             text(status_line(state)).size(12).color(c.text_dim),
         ]
         .spacing(6)
@@ -757,23 +847,62 @@ fn replace_tab(state: &State, c: Chrome) -> Element<'_, Msg> {
         .on_input(Msg::ReplaceInput)
         .on_submit(Msg::ReplaceOne);
     column![
-        field(c, "Cerca:", input).push(history_button(c, &state.find.find_history, Msg::FindInput)),
-        field(c, "Sostituisci con:", replacement).push(history_button(
+        field(
+            c,
+            "Cerca:",
+            input,
+            "Testo da cercare nel documento attivo: l'elenco qui sotto mostra le occorrenze su cui agiscono i pulsanti di sostituzione e quelle per-riga.",
+        )
+        .push(history_button(
+            c,
+            &state.find.find_history,
+            Msg::FindInput,
+            "Mostra le ricerche recenti (fino a 20, la più nuova in cima, condivise fra le schede): scegline una per inserirla nel campo senza riscriverla.",
+        )),
+        field(
+            c,
+            "Sostituisci con:",
+            replacement,
+            "Testo inserito al posto delle occorrenze: fuori dalla modalità regolare le barre rovesce restano alla lettera, dentro il pattern regolare puoi riusare i gruppi catturati con \\1, \\2.",
+        )
+        .push(history_button(
             c,
             &state.find.replace_history,
-            Msg::ReplaceInput
+            Msg::ReplaceInput,
+            "Mostra le sostituzioni recenti (fino a 20, la più nuova in cima): scegline una per inserirla nel campo senza riscriverla.",
         )),
-        options(state, c).push(check(
+        options(state, c).push(check_tip(
             c,
             "Aggiorna risultati automaticamente",
             state.find.auto_refresh,
-            Msg::FindDock(Edit::AutoRefresh)
+            Msg::FindDock(Edit::AutoRefresh),
+            "Ricalcola occorrenze ed elenco a ogni modifica del testo o della query, così l'elenco resta allineato a ciò che stai scrivendo senza rilanciare la ricerca.",
         )),
         row![
-            dynamic_button(c, "Trova tutto", Msg::FindDock(Edit::MarkAll)),
-            dynamic_button(c, "Trova successivo", Msg::FindStep(true)),
-            dynamic_button(c, "Sostituisci", Msg::ReplaceOne),
-            dynamic_button(c, "Sostituisci tutto", Msg::ReplaceAll),
+            tip_button(
+                c,
+                "Trova tutto",
+                Msg::FindDock(Edit::MarkAll),
+                "Elenca qui sotto ed evidenzia nel documento tutte le occorrenze della ricerca corrente, senza sostituire nulla: è il punto di partenza per le sostituzioni per-riga.",
+            ),
+            tip_button(
+                c,
+                "Trova successivo",
+                Msg::FindStep(true),
+                "Seleziona la prima occorrenza dopo il cursore (a capo dall'inizio se è attiva la ricerca circolare) e la porta in vista. Scorciatoie: F3, oppure Invio nel campo Cerca.",
+            ),
+            tip_button(
+                c,
+                "Sostituisci",
+                Msg::ReplaceOne,
+                "Sostituisce solo l'occorrenza attualmente selezionata con il testo del campo «Sostituisci con», poi avanza alla successiva. Scorciatoia: Invio nel campo Sostituisci.",
+            ),
+            tip_button(
+                c,
+                "Sostituisci tutto",
+                Msg::ReplaceAll,
+                "Sostituisce in un'unica operazione tutte le occorrenze trovate nel documento attivo, rispettando opzioni e pattern correnti, e aggiorna l'elenco dei risultati.",
+            ),
             text(status_line(state)).size(12).color(c.text_dim),
         ]
         .spacing(6)
@@ -815,56 +944,103 @@ fn directory_tab(state: &State, c: Chrome) -> Element<'_, Msg> {
             hit.text.trim().to_string(),
             Msg::SearchOpen(hit.path.clone(), hit.line),
             Some(Msg::SearchReplaceHit(hit.path.clone(), hit.line)),
+            "Apre il file di questo risultato posizionando il cursore alla riga indicata, per vedere il contesto ed eventualmente modificarlo nell'editor.",
+            "Sostituisce la prima corrispondenza di questa riga con il testo del campo «Sostituisci con»: se il file è già aperto agisce sul documento in memoria, altrimenti scrive direttamente nel file su disco.",
         ));
     }
     column![
-        field(c, "Cerca:", query).push(history_button(
+        field(
+            c,
+            "Cerca:",
+            query,
+            "Testo o pattern cercato in tutti i file della directory indicata qui sotto, con filtro, esclusioni e opzioni impostate: Invio avvia la scansione.",
+        )
+        .push(history_button(
             c,
             &state.find.find_history,
-            Msg::SearchInput
+            Msg::SearchInput,
+            "Mostra le ricerche recenti (fino a 20, la più nuova in cima, condivise fra le schede): scegline una per inserirla nel campo senza riscriverla.",
         )),
-        field(c, "Sostituisci con:", replacement).push(history_button(
+        field(
+            c,
+            "Sostituisci con:",
+            replacement,
+            "Testo che la sostituzione in directory userà al posto delle corrispondenze trovate, dopo la richiesta di conferma; fuori dalla modalità regolare resta alla lettera.",
+        )
+        .push(history_button(
             c,
             &state.find.replace_history,
-            Msg::SearchReplaceInput
+            Msg::SearchReplaceInput,
+            "Mostra le sostituzioni recenti (fino a 20, la più nuova in cima): scegline una per inserirla nel campo senza riscriverla.",
         )),
-        field(c, "Directory:", dir).push(dynamic_button(
+        field(
+            c,
+            "Directory:",
+            dir,
+            "Cartella in cui cercare: può essere scritta a mano oppure scelta con il pulsante di sfogliatura accanto; se lasciata vuota si usa la radice del browser dei file.",
+        )
+        .push(tip_button(
             c,
             "Sfoglia...",
-            Msg::FindDock(Edit::Browse)
+            Msg::FindDock(Edit::Browse),
+            "Apre la finestra di scelta della cartella a partire dalla directory corrente e inserisce il percorso scelto nel campo accanto, pronto per la scansione.",
         )),
-        field(c, "Filtro file:", filter),
-        field(c, "Escludi:", exclude),
+        field(
+            c,
+            "Filtro file:",
+            filter,
+            "Limita la scansione ai file i cui nomi corrispondono a uno dei pattern separati da «;» (per esempio *.py;*.txt): lascia vuoto solo se vuoi includere ogni file.",
+        ),
+        field(
+            c,
+            "Escludi:",
+            exclude,
+            "Salta file e cartelle i cui nomi corrispondono a uno dei pattern separati da «;» (per esempio *.log;target), anche se passano il filtro qui sopra.",
+        ),
         row![
-            check(
+            check_tip(
                 c,
                 "Maiuscole/minuscole",
                 state.search_case,
-                Msg::SearchToggleCase
+                Msg::SearchToggleCase,
+                "Distingue maiuscole e minuscole in tutti i file della directory: con l'opzione attiva «Uno» non corrisponde a «uno» in nessun file.",
             ),
-            check(
+            check_tip(
                 c,
                 "Espressione regolare",
                 state.search_regex,
-                Msg::SearchToggleRegex
+                Msg::SearchToggleRegex,
+                "Interpreta il campo Cerca come pattern regolare per l'intera directory, e usa la stessa lettura per la sostituzione nei file.",
             ),
-            check(
+            check_tip(
                 c,
                 "Parola intera",
                 state.search_whole_word,
-                Msg::SearchToggleWholeWord
+                Msg::SearchToggleWholeWord,
+                "Accetta solo corrispondenze che sono parole complete nei file della directory, escludendo quelle contenute dentro parole più lunghe.",
             ),
-            check(
+            check_tip(
                 c,
                 "Sottodirectory",
                 !state.find.flat,
-                Msg::FindDock(Edit::Flat)
+                Msg::FindDock(Edit::Flat),
+                "Include nella scansione anche le cartelle annidate sotto quella indicata; disattivandola si leggono solo i file del primo livello, senza scendere nelle sottocartelle.",
             ),
         ]
         .spacing(16),
         row![
-            dynamic_button(c, "Trova nei file", Msg::SearchRun),
-            dynamic_button(c, "Sostituisci nei file", Msg::SearchReplaceAsk),
+            tip_button(
+                c,
+                "Trova nei file",
+                Msg::SearchRun,
+                "Avvia la scansione della directory con filtro, esclusioni e opzioni correnti e raggruppa i risultati per file nell'elenco sotto. Scorciatoia: Invio nel campo Cerca.",
+            ),
+            tip_button(
+                c,
+                "Sostituisci nei file",
+                Msg::SearchReplaceAsk,
+                "Chiede prima conferma, poi applica il testo del campo «Sostituisci con» a tutte le corrispondenze della directory e riporta numero di sostituzioni, file toccati e file saltati.",
+            ),
             text(state.search_note.clone()).size(12).color(c.text_dim),
         ]
         .spacing(6)
@@ -889,38 +1065,64 @@ fn documents_tab(state: &State, c: Chrome) -> Element<'_, Msg> {
             hit.text.trim().to_string(),
             Msg::FindDock(Edit::AllOpen(hit.tab, hit.line)),
             None,
+            "Passa alla scheda del documento indicato e posiziona il cursore alla riga del risultato, per leggere il contesto senza perdere il punto in cui eri negli altri documenti.",
+            "",
         ));
     }
     column![
-        field(c, "Cerca:", query).push(history_button(c, &state.find.find_history, |v| {
-            Msg::FindDock(Edit::AllQuery(v))
-        })),
-        field(c, "Sostituisci con:", replacement).push(history_button(
+        field(
+            c,
+            "Cerca:",
+            query,
+            "Testo o pattern cercato contemporaneamente in tutti i documenti aperti nelle schede (anche non salvati su disco): Invio avvia la ricerca.",
+        )
+        .push(history_button(
+            c,
+            &state.find.find_history,
+            |v| Msg::FindDock(Edit::AllQuery(v)),
+            "Mostra le ricerche recenti (fino a 20, la più nuova in cima, condivise fra le schede): scegline una per inserirla nel campo senza riscriverla.",
+        )),
+        field(
+            c,
+            "Sostituisci con:",
+            replacement,
+            "Testo inserito al posto delle occorrenze quando premi il pulsante di sostituzione nei documenti aperti; con il pattern regolare puoi riusare i gruppi catturati con \\1, \\2.",
+        )
+        .push(history_button(
             c,
             &state.find.replace_history,
-            |v| Msg::FindDock(Edit::AllReplace(v))
+            |v| Msg::FindDock(Edit::AllReplace(v)),
+            "Mostra le sostituzioni recenti (fino a 20, la più nuova in cima): scegline una per inserirla nel campo senza riscriverla.",
         )),
         row![
-            check(
+            check_tip(
                 c,
                 "Maiuscole/minuscole",
                 state.find.all_case,
-                Msg::FindDock(Edit::AllCase)
+                Msg::FindDock(Edit::AllCase),
+                "Distingue maiuscole e minuscole in tutti i documenti aperti: con l'opzione attiva «Uno» non corrisponde a «uno» in nessuna scheda.",
             ),
-            check(
+            check_tip(
                 c,
                 "Espressione regolare",
                 state.find.all_regex,
-                Msg::FindDock(Edit::AllRegex)
+                Msg::FindDock(Edit::AllRegex),
+                "Interpreta la ricerca nei documenti aperti come pattern regolare e abilita i riferimenti \\1, \\2 ai gruppi catturati nel testo di sostituzione.",
             ),
         ]
         .spacing(16),
         row![
-            dynamic_button(c, "Trova nei documenti", Msg::FindDock(Edit::AllRun)),
-            dynamic_button(
+            tip_button(
+                c,
+                "Trova nei documenti",
+                Msg::FindDock(Edit::AllRun),
+                "Raccoglie le occorrenze di tutti i documenti aperti con nome del file e numero di riga, così puoi passare da un risultato all'altro anche fra schede diverse. Scorciatoia: Invio nel campo Cerca.",
+            ),
+            tip_button(
                 c,
                 "Sostituisci in tutti i documenti aperti",
-                Msg::FindDock(Edit::AllReplaceRun)
+                Msg::FindDock(Edit::AllReplaceRun),
+                "Applica la sostituzione a ogni documento aperto (esclusi quelli di sola lettura), poi aggiorna l'elenco e riporta qui accanto quante sostituzioni sono state fatte e in quanti documenti.",
             ),
             text(state.find.all_status.clone())
                 .size(12)
@@ -1024,19 +1226,40 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
     let mut header = row![].spacing(2);
     for (index, label) in TABS.iter().enumerate() {
-        header = header.push(panel_tab(
-            label,
-            index == state.find.tab,
-            Msg::FindDock(Edit::Tab(index)),
+        let help = match index {
+            1 => {
+                "Cerca nel documento attivo e sostituisce occorrenze singole, tutte insieme o una riga alla volta direttamente dall'elenco dei risultati."
+            }
+            2 => {
+                "Estende ricerca e sostituzione a tutti i file di una directory, con filtro di inclusione, esclusioni e sostituzione per singola riga."
+            }
+            3 => {
+                "Cerca e sostituisce contemporaneamente in tutti i documenti già aperti nelle schede, senza leggere altri file dal disco."
+            }
+            _ => {
+                "Cerca solo nel documento attivo e mostra l'elenco delle sue occorrenze, con direzione, limiti alla selezione e aggiornamento dei risultati."
+            }
+        };
+        header = header.push(tip(
             c,
+            panel_tab(
+                label,
+                index == state.find.tab,
+                Msg::FindDock(Edit::Tab(index)),
+                c,
+            ),
+            help,
         ));
     }
-    header = header.push(Space::new().width(Length::Fill)).push(
+    header = header.push(Space::new().width(Length::Fill)).push(tip(
+        c,
         mouse_area(
             container(text("×").size(14).color(c.text_dim)).padding(Padding::from([3.0, 10.0])),
         )
-        .on_press(Msg::FindClose),
-    );
+        .on_press(Msg::FindClose)
+        .into(),
+        "Nasconde il pannello conservando query, opzioni e risultati già calcolati per la prossima apertura, e restituisce il focus all'editor.",
+    ));
     let floating = state.settings.find_floating();
     // Da fluttuante la barra delle schede è anche la maniglia di
     // trascinamento: il canvas sta sotto, schede e «×» sopra.
@@ -1069,25 +1292,35 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     // Barra in fondo di upstream (`_build_transparency_bar`), più
     // «Fluttuante» al posto del distacco del dock.
     let mut bar = row![
-        check(c, "Fluttuante", floating, Msg::FindDock(Edit::Floating)),
-        check(
+        check_tip(
+            c,
+            "Fluttuante",
+            floating,
+            Msg::FindDock(Edit::Floating),
+            "Stacca il pannello dall'ancoraggio in basso e lo mostra come finestra mobile sopra l'editor: si sposta trascinando le zone vuote della barra con le schede, e resta dentro la finestra.",
+        ),
+        check_tip(
             c,
             "Trasparente",
             transparent,
-            Msg::FindDock(Edit::Transparent)
+            Msg::FindDock(Edit::Transparent),
+            "Rende il pannello semitrasparente solo quando è fluttuante e il puntatore è fuori, così si continua a vedere l'editor sotto; mentre ci passi sopra torna opaco. Da agganciato non ha effetto visibile.",
         ),
     ]
     .spacing(12)
     .align_y(iced::alignment::Vertical::Center);
     if transparent {
         bar = bar
-            .push(
+            .push(tip(
+                c,
                 iced::widget::slider(20..=100u8, opacity, |value| {
                     Msg::FindDock(Edit::Opacity(value))
                 })
                 .on_release(Msg::FindDock(Edit::OpacitySave))
-                .width(Length::Fixed(160.0)),
-            )
+                .width(Length::Fixed(160.0))
+                .into(),
+                "Regola quanto il pannello fluttuante lascia vedere dell'editor sottostante quando il puntatore è fuori (da 20% a 100%); il valore viene salvato solo al rilascio del cursore.",
+            ))
             .push(text(format!("{opacity}%")).size(12).color(c.text_dim));
     }
     if transparent && !floating {

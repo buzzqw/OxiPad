@@ -686,7 +686,10 @@ fn menu_row<'a>(
         _ => area.on_press(Msg::Nothing),
     };
     let tip = match entry {
-        Entry::Item { action, .. } => crate::i18n::tooltip_for_action(lang, action),
+        // «Bar» e azioni avvolte in un contesto non hanno chiave i18n:
+        // il ripiego descrive l'effetto reale della voce (toolbars).
+        Entry::Item { label, action, .. } => crate::i18n::tooltip_for_action(lang, action)
+            .or_else(|| crate::toolbars::bar_popup_tooltip(lang, label, action)),
         Entry::Sub { label, .. } => crate::i18n::tooltip_for_submenu(lang, label),
         _ => None,
     };

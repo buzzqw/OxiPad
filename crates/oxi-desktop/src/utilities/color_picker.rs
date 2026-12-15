@@ -326,6 +326,19 @@ fn capture_tool(program: &str, args: &[&str]) -> Result<(Vec<u8>, u32, u32), Str
     Ok((decoded.to_rgba8().into_raw(), width, height))
 }
 
+/// Tooltip informativo (pattern di `toolbars`/`menu_view`): Bottom,
+/// ritardo 500 ms, box da `menu_view::tooltip_box`.
+fn tip_wrap<'a>(c: Chrome, elem: Element<'a, Msg>, tip: &str) -> Element<'a, Msg> {
+    iced::widget::tooltip(
+        elem,
+        crate::menu_view::tooltip_box(tip, c.panel_alt, c.border, c.text),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .delay(std::time::Duration::from_millis(500))
+    .gap(4)
+    .into()
+}
+
 /// Riga etichetta + slider + valore numerico del creatore colore.
 fn slider_row<'a>(
     c: Chrome,
@@ -394,15 +407,25 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
         .spacing(8)
         .align_y(iced::Alignment::Center);
         if let Some(value) = value {
-            row = row.push(settings_button(
+            let insert_tip = format!(
+                "Inserisce «{value}» ({label}) nel documento, al cursore o sostituendo la selezione. Non chiude il selettore: puoi inserire più rappresentazioni di fila."
+            );
+            let copy_tip = format!(
+                "Copia «{value}» ({label}) negli appunti, per incollarla in un'altra app o in un foglio di stile. Non modifica il documento e non chiude il selettore."
+            );
+            row = row.push(tip_wrap(
                 c,
-                "Inserisci",
-                Msg::ColorPicker(Edit::Insert(value.clone())),
+                settings_button(
+                    c,
+                    "Inserisci",
+                    Msg::ColorPicker(Edit::Insert(value.clone())),
+                ),
+                &insert_tip,
             ));
-            row = row.push(settings_button(
+            row = row.push(tip_wrap(
                 c,
-                "Copia",
-                Msg::ColorPicker(Edit::Copy(value.clone())),
+                settings_button(c, "Copia", Msg::ColorPicker(Edit::Copy(value.clone()))),
+                &copy_tip,
             ));
         }
         rows = rows.push(row);
@@ -413,68 +436,92 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
     let (ch, cs, cv) = rgb_to_hsv(cr, cg, cb);
     let mut creators = column![
         text("Crea il colore:").size(12).color(c.text_dim),
-        slider_row(
+        tip_wrap(
             c,
-            "R",
-            cr.to_string(),
-            iced::widget::slider(0..=255_u8, cr, move |v| {
-                Msg::ColorPicker(Edit::Rgb(v, cg, cb))
-            })
-            .width(Length::Fixed(320.0))
-            .into(),
+            slider_row(
+                c,
+                "R",
+                cr.to_string(),
+                iced::widget::slider(0..=255_u8, cr, move |v| {
+                    Msg::ColorPicker(Edit::Rgb(v, cg, cb))
+                })
+                .width(Length::Fixed(320.0))
+                .into(),
+            ),
+            "Rosso (0–255): alza o abbassa solo la componente rossa. Muoverlo aggiorna subito anteprima, campo testuale e rappresentazioni HEX/RGB/HSL; usalo per correggere un colore esistente.",
         ),
-        slider_row(
+        tip_wrap(
             c,
-            "G",
-            cg.to_string(),
-            iced::widget::slider(0..=255_u8, cg, move |v| {
-                Msg::ColorPicker(Edit::Rgb(cr, v, cb))
-            })
-            .width(Length::Fixed(320.0))
-            .into(),
+            slider_row(
+                c,
+                "G",
+                cg.to_string(),
+                iced::widget::slider(0..=255_u8, cg, move |v| {
+                    Msg::ColorPicker(Edit::Rgb(cr, v, cb))
+                })
+                .width(Length::Fixed(320.0))
+                .into(),
+            ),
+            "Verde (0–255): alza o abbassa solo la componente verde. Muoverlo aggiorna subito anteprima, campo testuale e rappresentazioni HEX/RGB/HSL; usalo per correggere un colore esistente.",
         ),
-        slider_row(
+        tip_wrap(
             c,
-            "B",
-            cb.to_string(),
-            iced::widget::slider(0..=255_u8, cb, move |v| {
-                Msg::ColorPicker(Edit::Rgb(cr, cg, v))
-            })
-            .width(Length::Fixed(320.0))
-            .into(),
+            slider_row(
+                c,
+                "B",
+                cb.to_string(),
+                iced::widget::slider(0..=255_u8, cb, move |v| {
+                    Msg::ColorPicker(Edit::Rgb(cr, cg, v))
+                })
+                .width(Length::Fixed(320.0))
+                .into(),
+            ),
+            "Blu (0–255): alza o abbassa solo la componente blu. Muoverlo aggiorna subito anteprima, campo testuale e rappresentazioni HEX/RGB/HSL; usalo per correggere un colore esistente.",
         ),
-        slider_row(
+        tip_wrap(
             c,
-            "H",
-            format!("{ch}°"),
-            iced::widget::slider(0..=359_u16, ch, move |v| {
-                let (r, g, b) = hsv_to_rgb(v, cs, cv);
-                Msg::ColorPicker(Edit::Rgb(r, g, b))
-            })
-            .width(Length::Fixed(320.0))
-            .into(),
+            slider_row(
+                c,
+                "H",
+                format!("{ch}°"),
+                iced::widget::slider(0..=359_u16, ch, move |v| {
+                    let (r, g, b) = hsv_to_rgb(v, cs, cv);
+                    Msg::ColorPicker(Edit::Rgb(r, g, b))
+                })
+                .width(Length::Fixed(320.0))
+                .into(),
+            ),
+            "Tonalità (0–359°): ruota il colore sulla ruota cromatica tenendo fisse saturazione e luminosità. Utile per varianti vicine (es. azzurro → verde → giallo) senza ripartire da zero.",
         ),
-        slider_row(
+        tip_wrap(
             c,
-            "S",
-            format!("{cs}%"),
-            iced::widget::slider(0..=100_u8, cs, move |v| {
-                let (r, g, b) = hsv_to_rgb(ch, v, cv);
-                Msg::ColorPicker(Edit::Rgb(r, g, b))
-            })
-            .width(Length::Fixed(320.0))
-            .into(),
+            slider_row(
+                c,
+                "S",
+                format!("{cs}%"),
+                iced::widget::slider(0..=100_u8, cs, move |v| {
+                    let (r, g, b) = hsv_to_rgb(ch, v, cv);
+                    Msg::ColorPicker(Edit::Rgb(r, g, b))
+                })
+                .width(Length::Fixed(320.0))
+                .into(),
+            ),
+            "Saturazione (0–100%): a 0% il colore è un grigio neutro, a 100% è il più intenso della sua tonalità. Regola quanto una tinta è spenta o vivida, senza cambiarne la famiglia.",
         ),
-        slider_row(
+        tip_wrap(
             c,
-            "V",
-            format!("{cv}%"),
-            iced::widget::slider(0..=100_u8, cv, move |v| {
-                let (r, g, b) = hsv_to_rgb(ch, cs, v);
-                Msg::ColorPicker(Edit::Rgb(r, g, b))
-            })
-            .width(Length::Fixed(320.0))
-            .into(),
+            slider_row(
+                c,
+                "V",
+                format!("{cv}%"),
+                iced::widget::slider(0..=100_u8, cv, move |v| {
+                    let (r, g, b) = hsv_to_rgb(ch, cs, v);
+                    Msg::ColorPicker(Edit::Rgb(r, g, b))
+                })
+                .width(Length::Fixed(320.0))
+                .into(),
+            ),
+            "Valore/luminosità (0–100%): a 0% è nero, a 100% la tinta piena della tonalità scelta. Più pratico di R/G/B per schiarire o scurire un colore mantenendone il carattere.",
         ),
     ]
     .spacing(6);
@@ -482,7 +529,11 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
     for chunk in SWATCHES.chunks(8) {
         let mut swatches = row![].spacing(4);
         for &(sr, sg, sb) in chunk {
-            swatches = swatches.push(
+            let swatch_tip = format!(
+                "Campione #{sr:02X}{sg:02X}{sb:02X}: un clic lo applica come colore corrente (slider, anteprima e campo si aggiornano). È un colore web comune, comodo come base da rifinire con gli slider."
+            );
+            swatches = swatches.push(tip_wrap(
+                c,
                 mouse_area(
                     container(
                         Space::new()
@@ -499,14 +550,20 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                         ..Default::default()
                     }),
                 )
-                .on_press(Msg::ColorPicker(Edit::Rgb(sr, sg, sb))),
-            );
+                .on_press(Msg::ColorPicker(Edit::Rgb(sr, sg, sb)))
+                .into(),
+                &swatch_tip,
+            ));
         }
         creators = creators.push(swatches);
     }
     creators = creators.push(
         row![
-            settings_button(c, "Prendi dallo schermo…", Msg::ColorPicker(Edit::Capture)),
+            tip_wrap(
+                c,
+                settings_button(c, "Prendi dallo schermo…", Msg::ColorPicker(Edit::Capture)),
+                "Cattura l'intero schermo in background e mostra lo screenshot qui sotto: poi clicca un punto dell'immagine per prelevare il colore di quel pixel. Su Wayland senza supporto alla cattura può fallire, e l'errore viene mostrato nella nota del dialogo.",
+            ),
             text("poi clicca un punto dell'immagine")
                 .size(11)
                 .color(c.text_dim),
@@ -533,39 +590,57 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                 .size(12)
                 .color(c.text_dim),
         );
-        creators = creators.push(shot);
+        creators = creators.push(tip_wrap(
+            c,
+            shot.into(),
+            "Muovi il mouse per puntare un pixel, clicca per confermare: il colore preso aggiorna slider, anteprima e campo, e la nota sopra conferma il valore HEX.",
+        ));
     }
     let panel = container(scrollable(
         column![
             row![
                 text("Selettore colore").size(20).color(c.text),
                 Space::new().width(Length::Fill),
-                settings_button(c, "Chiudi", Msg::ColorPicker(Edit::Close)),
+                tip_wrap(
+                    c,
+                    settings_button(c, "Chiudi", Msg::ColorPicker(Edit::Close)),
+                    "Chiude il selettore senza inserire nulla nel documento. Stesso effetto con un clic fuori dal pannello.",
+                ),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
             settings_divider(c),
             row![
-                text_input("Colore (#RGB, nome CSS, rgb(…))", &picker.input)
-                    .style(qt_line_edit_style(c))
-                    .id(COLOR_INPUT)
-                    .on_input(|value| Msg::ColorPicker(Edit::Input(value)))
-                    .padding(Padding::from([6.0, 10.0]))
-                    .width(Length::Fill),
-                container(
-                    Space::new()
-                        .width(Length::Fixed(28.0))
-                        .height(Length::Fixed(28.0))
-                )
-                .style(move |_| container::Style {
-                    background: swatch_color.map(Background::Color),
-                    border: Border {
-                        color: c.border,
-                        width: 1.0,
-                        radius: 4.0.into(),
-                    },
-                    ..Default::default()
-                }),
+                tip_wrap(
+                    c,
+                    text_input("Colore (#RGB, nome CSS, rgb(…))", &picker.input)
+                        .style(qt_line_edit_style(c))
+                        .id(COLOR_INPUT)
+                        .on_input(|value| Msg::ColorPicker(Edit::Input(value)))
+                        .padding(Padding::from([6.0, 10.0]))
+                        .width(Length::Fill)
+                        .into(),
+                    "Accetta #RGB, #RRGGBB, un nome CSS (es. coral) o rgb(…). Mentre digiti un valore valido, slider e anteprima si aggiornano; con un valore non valido restano all'ultimo colore valido e sotto compare «Colore non valido».",
+                ),
+                tip_wrap(
+                    c,
+                    container(
+                        Space::new()
+                            .width(Length::Fixed(28.0))
+                            .height(Length::Fixed(28.0))
+                    )
+                    .style(move |_| container::Style {
+                        background: swatch_color.map(Background::Color),
+                        border: Border {
+                            color: c.border,
+                            width: 1.0,
+                            radius: 4.0.into(),
+                        },
+                        ..Default::default()
+                    })
+                    .into(),
+                    "Anteprima del colore attualmente valido (da campo, slider, campioni o prelievo dallo schermo). È solo visiva: per usarla nel testo premi «Inserisci» in una rappresentazione qui sotto.",
+                ),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),

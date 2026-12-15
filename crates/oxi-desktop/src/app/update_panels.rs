@@ -173,15 +173,27 @@ pub(crate) fn reconcile_panel_layout(state: &mut State) {
             }
         } else if let Some(panel) = oxi_session::panel_of_bottom_tab(panels.bottom_tab)
             && !panels.panel_open(panel)
+            // Solo se vive ancora nell'area Bottom: un mirror stantio
+            // (scheda chiusa da poco) non deve riaprirlo — era il bug
+            // «pannello Data che non si chiudeva».
+            && panels
+                .panel_location(panel)
+                .is_some_and(|(area, _, _)| area == oxi_session::DockArea::Bottom)
         {
             panels.activate_panel(panel);
         }
-    } else if oxi_session::BOTTOM_PANELS
-        .iter()
-        .any(|panel| panels.panel_open(*panel))
-    {
+    } else {
+        // Striscia inferiore chiusa dai mirror legacy: chiudi solo i
+        // pannelli bottom che stanno nell'area Bottom, mai quelli
+        // spostati altrove (es. Clip agganciata a destra resta aperta).
         for panel in oxi_session::BOTTOM_PANELS {
-            panels.set_panel(panel, false);
+            if panels.panel_open(panel)
+                && panels
+                    .panel_location(panel)
+                    .is_some_and(|(area, _, _)| area == oxi_session::DockArea::Bottom)
+            {
+                panels.set_panel(panel, false);
+            }
         }
     }
     for dock in 0..12 {

@@ -123,11 +123,18 @@ pub(crate) fn status_view(state: &State) -> Element<'_, Msg> {
         let short_sha: String = info.sha.chars().take(7).collect();
         let date = chrono::DateTime::from_timestamp(info.time, 0)
             .map_or_else(String::new, |dt| dt.format("%Y-%m-%d").to_string());
-        bar = bar.push(
+        bar = bar.push(status_tooltip(
+            state,
             text(format!("{} {short_sha} {date}", info.author))
                 .size(12)
-                .color(c.text_dim),
-        );
+                .color(c.text_dim)
+                .into(),
+            format!(
+                "Ultima modifica della riga del cursore secondo git blame: commit \
+                 {short_sha} di {} del {date}.",
+                info.author
+            ),
+        ));
     }
     bar = bar.push(Space::new().width(Length::Fill));
     // Punto 12 / oxi-note 4.5: un file enorme aperto a pezzi spegne
@@ -178,7 +185,88 @@ pub(crate) fn status_view(state: &State) -> Element<'_, Msg> {
             bar = bar.push(status_tooltip(state, label.into(), tip));
             continue;
         }
-        bar = bar.push(label);
+        // I campi non sono cliccabili: il tooltip spiega cosa segnala il
+        // valore (con la scheda PDF gli indici sono quelli dei 4 campi PDF).
+        let tip = if info.pdf.is_some() {
+            match index {
+                0 => Some(
+                    "Il documento attivo è in sola lettura (o è un PDF aperto in \
+                     scheda): non è modificabile da questa finestra."
+                        .to_string(),
+                ),
+                1 => Some(
+                    "La scheda attiva mostra un PDF aperto: la barra indica pagina e \
+                     zoom del PDF invece di cursore, codifica e modalità di inserimento."
+                        .to_string(),
+                ),
+                2 => Some(
+                    "Zoom corrente del PDF aperto in scheda, in percentuale: 100% \
+                     corrisponde al fattore 1,0 applicato ai punti della pagina."
+                        .to_string(),
+                ),
+                _ => Some(
+                    "Pagina corrente del PDF aperto in scheda, sul totale delle sue \
+                     pagine."
+                        .to_string(),
+                ),
+            }
+        } else {
+            match index {
+                0 => Some(
+                    "Il documento attivo è in sola lettura: non è modificabile da \
+                     questa finestra finché resta in questo stato."
+                        .to_string(),
+                ),
+                1 => Some(
+                    "Modalità di inserimento del testo: INS inserisce i caratteri, OVR \
+                     (tasto Ins) sostituisce il carattere esistente sotto il cursore \
+                     a ogni carattere digitato."
+                        .to_string(),
+                ),
+                2 => Some(
+                    "Modo Vim corrente dell'editor: NORMAL = comandi, INSERT = \
+                     inserimento testo, VISUAL = selezione, COMMAND = comando Vim in \
+                     attesa. Il campo è vuoto quando il modo Vim è spento."
+                        .to_string(),
+                ),
+                3 => Some(format!(
+                    "Dimensione dei caratteri dell'editor scostata di {:+} pt dal \
+                     predefinito di 11 pt (dimensione effettiva: {} pt).",
+                    info.zoom,
+                    info.zoom + 11
+                )),
+                4 => Some(
+                    "Tipo di fine riga del documento attivo (LF, CRLF o CR); se nel \
+                     file non è stata rilevata, è l'impostazione predefinita."
+                        .to_string(),
+                ),
+                5 => Some(
+                    "Codifica con cui il documento attivo è stato letto; UTF-8 se \
+                     non ne è stata rilevata una diversa."
+                        .to_string(),
+                ),
+                6 => Some(
+                    "Linguaggio usato per l'evidenziazione della sintassi del \
+                     documento attivo."
+                        .to_string(),
+                ),
+                8 => Some(
+                    "Dimensioni della selezione corrente: caratteri (e byte, quando \
+                     differiscono per via di caratteri multibyte come gli accenti) \
+                     e numero di righe toccate."
+                        .to_string(),
+                ),
+                _ => Some(
+                    "Riga e colonna del cursore nel documento attivo, con conteggio \
+                     a partire da 1."
+                        .to_string(),
+                ),
+            }
+        };
+        match tip {
+            Some(tip) => bar = bar.push(status_tooltip(state, label.into(), tip)),
+            None => bar = bar.push(label),
+        }
     }
     if let Some(usage) = &state.usage {
         bar = bar.push(separator()).push(status_tooltip(

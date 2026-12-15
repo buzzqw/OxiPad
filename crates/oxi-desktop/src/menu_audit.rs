@@ -5071,14 +5071,16 @@ fn upstream_parity() {
             // voce mancante, è assente per costruzione su questa macchina.
             // La conta come coperta dal meccanismo dinamico (verificato
             // dalle lingue installate presenti nel menu).
-            "ok"
-                if target
-                    .strip_prefix("Documento › Lingua dizionario › ")
-                    .is_some_and(|label| {
-                        !crate::spell::installed_dictionaries()
-                            .iter()
-                            .any(|(_, installed)| *installed == label)
-                    }) => ok += 1,
+            "ok" if target
+                .strip_prefix("Documento › Lingua dizionario › ")
+                .is_some_and(|label| {
+                    !crate::spell::installed_dictionaries()
+                        .iter()
+                        .any(|(_, installed)| *installed == label)
+                }) =>
+            {
+                ok += 1
+            }
             "ok" => problems.push(format!("{npq}: «{target}» non esiste in OxiPad")),
             "manca" => missing.push(npq.clone()),
             "non-applicabile" if !target.is_empty() => {}
@@ -7864,6 +7866,44 @@ fn clipboard_history_legacy_then_tab_press_migrates_and_drags() {
         state.panels.panel_location(14).unwrap().0,
         DockArea::Right,
         "al rilascio Clip sta a destra"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Regressione «pannello Data che non si chiudeva»: con Clip spostata a
+/// destra (aperta), chiudere Data (15) dalla × deve tenerla chiusa anche
+/// dopo il reconcile del messaggio successivo, senza chiudere Clip.
+#[test]
+fn closing_bottom_panel_stays_closed_with_clip_moved_right() {
+    isolate_network();
+    let env = Env::new("chiudi-data");
+    let (mut state, _rt) = fresh(&env, 1605, Doc::Tex);
+    update_panels::ensure_dock_layout(&mut state);
+    state.panels.activate_panel(15);
+    state
+        .panels
+        .move_panel(14, DockArea::Right, None, usize::MAX);
+    state.panels.activate_panel(14);
+    assert!(state.panels.panel_open(15) && state.panels.panel_open(14));
+    assert!(state.panels.bottom_open, "Data è in basso: striscia aperta");
+
+    let _ = update(&mut state, Msg::CloseDock(15));
+    assert!(!state.panels.panel_open(15), "Data non si è chiusa alla ×");
+
+    // Un altro messaggio fa girare reconcile: Data non deve riaprirsi
+    // dal mirror legacy, e Clip a destra resta aperta.
+    let _ = update(&mut state, Msg::Tick);
+    assert!(
+        !state.panels.panel_open(15),
+        "il reconcile ha riaperto Data dai mirror legacy"
+    );
+    assert!(
+        state.panels.panel_open(14),
+        "Clip spostata a destra è stata chiusa dal reconcile"
+    );
+    assert!(
+        !state.panels.bottom_open,
+        "la striscia inferiore non ha più pannelli aperti in basso"
     );
     let _ = fs::remove_dir_all(&env.root);
 }

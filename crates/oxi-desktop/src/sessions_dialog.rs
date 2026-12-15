@@ -276,6 +276,19 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
     Task::none()
 }
 
+/// Tooltip informativo (pattern di `toolbars`/`menu_view`): Bottom,
+/// ritardo 500 ms, box da `menu_view::tooltip_box`.
+fn tip_wrap<'a>(c: Chrome, elem: Element<'a, Msg>, tip: &str) -> Element<'a, Msg> {
+    iced::widget::tooltip(
+        elem,
+        crate::menu_view::tooltip_box(tip, c.panel_alt, c.border, c.text),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .delay(std::time::Duration::from_millis(500))
+    .gap(4)
+    .into()
+}
+
 fn date(time: Option<SystemTime>) -> String {
     time.map_or_else(
         || "—".to_string(),
@@ -343,7 +356,12 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
                 .width(width)
                 .padding(Padding::from([4.0, 6.0]))
         };
-        table = table.push(
+        let row_tip = format!(
+            "Sessione «{}»: un clic la seleziona per «Carica»/«Elimina», il doppio clic la carica subito. Se ci sono documenti modificati, il caricamento viene rifiutato senza scartare nulla.",
+            entry.name
+        );
+        table = table.push(tip_wrap(
+            c,
             mouse_area(
                 container(row![
                     cell(entry.name.clone(), Length::Fill),
@@ -364,8 +382,10 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
             )
             .interaction(iced::mouse::Interaction::Pointer)
             .on_press(Msg::Sessions(Edit::Select(entry.path.clone())))
-            .on_double_click(Msg::Sessions(Edit::Activate(entry.path.clone()))),
-        );
+            .on_double_click(Msg::Sessions(Edit::Activate(entry.path.clone())))
+            .into(),
+            &row_tip,
+        ));
     }
 
     let save_label = if overwrite_armed {
@@ -378,21 +398,49 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
     } else {
         "Elimina"
     };
+    let save_tip = if overwrite_armed {
+        format!(
+            "Conferma la sovrascrittura di «{sanitized}»: sostituisce davvero il file già salvato, senza passare dal cestino. Per ripensarci cambia nome nel campo qui accanto (disarma) o chiudi il dialogo."
+        )
+    } else if name_taken {
+        format!(
+            "Esiste già una sessione «{sanitized}»: il primo clic non sovrascrive nulla, arma solo la conferma («Sovrascrivi?»). Un secondo clic sostituisce il file; cambiare nome disarma."
+        )
+    } else {
+        "Salva l'insieme corrente dei documenti (tab e buffer non salvati) come sessione con il nome nel campo a sinistra, nel profilo utente. Se il nome esiste già, chiede conferma prima di sovrascrivere. Invio nel campo nome ha lo stesso effetto."
+            .to_string()
+    };
+    let delete_tip = if delete_armed {
+        "Conferma l'eliminazione definitiva del file della sessione selezionata: non passa dal cestino e da qui non si può annullare. Per rinunciare seleziona un'altra riga (disarma) o chiudi il dialogo."
+            .to_string()
+    } else {
+        "Primo passo dell'eliminazione: arma la conferma sulla sessione selezionata senza cancellare ancora nulla. Serve un secondo clic su «Conferma eliminazione»; selezionare un'altra riga disarma."
+            .to_string()
+    };
     let mut body = column![
         row![
             text("Gestisci sessioni").size(20).color(c.text),
             Space::new().width(Length::Fill),
-            settings_button(c, "✕", Msg::Sessions(Edit::Close)),
+            tip_wrap(
+                c,
+                settings_button(c, "✕", Msg::Sessions(Edit::Close)),
+                "Chiude il dialogo senza salvare, caricare né eliminare nulla: le sessioni già su disco restano invariate, anche un'eliminazione solo armata viene disarmata.",
+            ),
         ]
         .spacing(6)
         .align_y(iced::Alignment::Center),
         settings_divider(c),
-        text_input("Filtra sessioni…", &ui.filter)
-            .id(FILTER_ID)
-            .style(qt_line_edit_style(c))
-            .on_input(|value| Msg::Sessions(Edit::Filter(value)))
-            .size(12)
-            .padding(Padding::from([4.0, 6.0])),
+        tip_wrap(
+            c,
+            text_input("Filtra sessioni…", &ui.filter)
+                .id(FILTER_ID)
+                .style(qt_line_edit_style(c))
+                .on_input(|value| Msg::Sessions(Edit::Filter(value)))
+                .size(12)
+                .padding(Padding::from([4.0, 6.0]))
+                .into(),
+            "Restringe l'elenco per nome (senza distinzione di caso), senza toccare i file su disco. Cambiando filtro si disarma un'eliminazione eventualmente preparata su una riga ora nascosta.",
+        ),
         container(scrollable(table).height(Length::Fill))
             .height(Length::Fill)
             .style(move |_| container::Style {
@@ -405,15 +453,20 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
             }),
         row![
             text("Nome sessione:").size(12).color(c.text),
-            text_input("sessione", &ui.name)
-                .id(NAME_ID)
-                .style(qt_line_edit_style(c))
-                .on_input(|value| Msg::Sessions(Edit::Name(value)))
-                .on_submit(Msg::Sessions(Edit::Save))
-                .size(12)
-                .padding(Padding::from([4.0, 6.0]))
-                .width(Length::Fill),
-            dynamic_button(c, save_label, Msg::Sessions(Edit::Save)),
+            tip_wrap(
+                c,
+                text_input("sessione", &ui.name)
+                    .id(NAME_ID)
+                    .style(qt_line_edit_style(c))
+                    .on_input(|value| Msg::Sessions(Edit::Name(value)))
+                    .on_submit(Msg::Sessions(Edit::Save))
+                    .size(12)
+                    .padding(Padding::from([4.0, 6.0]))
+                    .width(Length::Fill)
+                    .into(),
+                "Nome con cui salvare la sessione corrente: viene ripulito dai caratteri non validi per un nome file. Invio conferma come il pulsante «Salva sessione»; cambiare nome disarma una sovrascrittura già preparata.",
+            ),
+            tip_wrap(c, dynamic_button(c, save_label, Msg::Sessions(Edit::Save)), &save_tip),
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center),
@@ -441,9 +494,21 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
                 .size(11)
                 .color(c.text_dim),
             Space::new().width(Length::Fill),
-            dynamic_button(c, "Carica", Msg::Sessions(Edit::Load)),
-            dynamic_button(c, delete_label, Msg::Sessions(Edit::Delete)),
-            settings_button(c, "Chiudi", Msg::Sessions(Edit::Close)),
+            tip_wrap(
+                c,
+                dynamic_button(c, "Carica", Msg::Sessions(Edit::Load)),
+                "Carica la sessione selezionata in tabella (come il doppio clic sulla riga), sostituendo i documenti aperti. Se ci sono modifiche non salvate, il caricamento viene rifiutato e il motivo resta nel dialogo: nulla viene scartato.",
+            ),
+            tip_wrap(
+                c,
+                dynamic_button(c, delete_label, Msg::Sessions(Edit::Delete)),
+                &delete_tip,
+            ),
+            tip_wrap(
+                c,
+                settings_button(c, "Chiudi", Msg::Sessions(Edit::Close)),
+                "Chiude il dialogo senza salvare, caricare né eliminare nulla: le sessioni già su disco restano invariate, anche un'eliminazione solo armata viene disarmata.",
+            ),
         ]
         .spacing(6)
         .align_y(iced::Alignment::Center),

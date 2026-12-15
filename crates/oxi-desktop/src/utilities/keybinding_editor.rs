@@ -323,6 +323,19 @@ pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
     Task::none()
 }
 
+/// Tooltip informativo (pattern di `toolbars`/`menu_view`): Bottom,
+/// ritardo 500 ms, box da `menu_view::tooltip_box`.
+fn tip_wrap<'a>(c: Chrome, elem: Element<'a, Msg>, tip: &str) -> Element<'a, Msg> {
+    iced::widget::tooltip(
+        elem,
+        crate::menu_view::tooltip_box(tip, c.panel_alt, c.border, c.text),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .delay(std::time::Duration::from_millis(500))
+    .gap(4)
+    .into()
+}
+
 /// Overlay «Editor scorciatoie» a tabella come il dialogo upstream.
 pub(crate) fn view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
@@ -384,7 +397,11 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             row![
                 text("Editor scorciatoie").size(20).color(c.text),
                 Space::new().width(Length::Fill),
-                settings_button(c, "Chiudi", Msg::Keybinding(Edit::Cancel)),
+                tip_wrap(
+                    c,
+                    settings_button(c, "Chiudi", Msg::Keybinding(Edit::Cancel)),
+                    "Chiude annullando le modifiche alle scorciatoie fatte in questa sessione (come «Annulla»). Il profilo scorciatoie, se l'hai cambiato, resta però attivo: si applica subito e Annulla non lo ripristina.",
+                ),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
@@ -394,26 +411,36 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                     .size(12)
                     .color(c.text_dim)
                     .width(Length::Fixed(140.0)),
-                iced::widget::pick_list(
-                    crate::keymaps::PROFILES
-                        .iter()
-                        .map(|p| p.label)
-                        .collect::<Vec<_>>(),
-                    Some(keybinding.profile.as_str()),
-                    |label| Msg::Keybinding(Edit::Profile(label.to_string())),
-                )
-                .text_size(12)
-                .width(Length::Fixed(220.0)),
+                tip_wrap(
+                    c,
+                    iced::widget::pick_list(
+                        crate::keymaps::PROFILES
+                            .iter()
+                            .map(|p| p.label)
+                            .collect::<Vec<_>>(),
+                        Some(keybinding.profile.as_str()),
+                        |label| Msg::Keybinding(Edit::Profile(label.to_string())),
+                    )
+                    .text_size(12)
+                    .width(Length::Fixed(220.0))
+                    .into(),
+                    "Profilo scorciatoie: cambia subito i valori predefiniti in tabella e l'editor li ricarica, conservando filtro e selezione. Si applica immediatamente anche se poi premi Annulla; le personalizzazioni già assegnate restano prioritarie sulle nuove predefinite.",
+                ),
                 text("le scorciatoie personalizzate restano prioritarie")
                     .size(11)
                     .color(c.text_dim),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
-            text_input("Filtra azioni o scorciatoia", &keybinding.filter)
-                .style(qt_line_edit_style(c))
-                .on_input(|value| Msg::Keybinding(Edit::Filter(value)))
-                .padding(Padding::from([6.0, 10.0])),
+            tip_wrap(
+                c,
+                text_input("Filtra azioni o scorciatoia", &keybinding.filter)
+                    .style(qt_line_edit_style(c))
+                    .on_input(|value| Msg::Keybinding(Edit::Filter(value)))
+                    .padding(Padding::from([6.0, 10.0]))
+                    .into(),
+                "Restringe la tabella cercando nel percorso dell'azione o nella scorciatoia corrente (senza distinzione di caso). Se la selezione sparisce dal filtro, campo e bozza si svuotano; le modifiche già fatte restano salvate.",
+            ),
             row![
                 text("Azione")
                     .size(11)
@@ -431,23 +458,48 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             .spacing(8),
             scrollable(rows).height(Length::Fixed(380.0)),
             row![
-                text_input("Nuova scorciatoia", &keybinding.draft)
-                    .style(qt_line_edit_style(c))
-                    .on_input(|value| Msg::Keybinding(Edit::Draft(value)))
-                    .padding(Padding::from([6.0, 10.0]))
-                    .width(Length::Fill),
-                settings_button(
+                tip_wrap(
                     c,
-                    if keybinding.capturing {
-                        "Premi…"
-                    } else {
-                        "Cattura"
-                    },
-                    Msg::Keybinding(Edit::Capture)
+                    text_input("Nuova scorciatoia", &keybinding.draft)
+                        .style(qt_line_edit_style(c))
+                        .on_input(|value| Msg::Keybinding(Edit::Draft(value)))
+                        .padding(Padding::from([6.0, 10.0]))
+                        .width(Length::Fill)
+                        .into(),
+                    "Combinazione da applicare alla voce selezionata in tabella: puoi scriverla a mano o farla rilevare con «Cattura». Non diventa effettiva finché non premi «Assegna» (che controlla sintassi e conflitti).",
                 ),
-                settings_button(c, "Assegna", Msg::Keybinding(Edit::Assign)),
-                settings_button(c, "Rimuovi", Msg::Keybinding(Edit::Remove)),
-                settings_button(c, "Ripristina voce", Msg::Keybinding(Edit::ResetOne)),
+                tip_wrap(
+                    c,
+                    settings_button(
+                        c,
+                        if keybinding.capturing {
+                            "Premi…"
+                        } else {
+                            "Cattura"
+                        },
+                        Msg::Keybinding(Edit::Capture)
+                    ),
+                    if keybinding.capturing {
+                        "Cattura attiva: premi ora la combinazione da assegnare alla voce selezionata; il campo si riempie da solo. Premi Esc per annullare la cattura senza cambiare il campo, poi conferma con «Assegna»."
+                    } else {
+                        "Avvia la cattura da tastiera per la voce selezionata: premi la combinazione desiderata e il campo «Nuova scorciatoia» si riempie da solo (Esc annulla la cattura). La combinazione diventa effettiva solo con «Assegna»."
+                    },
+                ),
+                tip_wrap(
+                    c,
+                    settings_button(c, "Assegna", Msg::Keybinding(Edit::Assign)),
+                    "Applica la combinazione del campo alla voce selezionata, registrandola subito nelle impostazioni. Se è vuota, non valida o già usata da un'altra voce, non assegna nulla e spiega il conflitto sotto. Finché non premi OK puoi ancora annullare tutto con «Annulla».",
+                ),
+                tip_wrap(
+                    c,
+                    settings_button(c, "Rimuovi", Msg::Keybinding(Edit::Remove)),
+                    "Toglie ogni scorciatoia alla voce selezionata (resta senza tasti, con override vuoto salvato subito). Diverso da «Ripristina voce», che rimette il valore predefinito. Annullabile con «Annulla» finché non premi OK.",
+                ),
+                tip_wrap(
+                    c,
+                    settings_button(c, "Ripristina voce", Msg::Keybinding(Edit::ResetOne)),
+                    "Riporta la sola voce selezionata alla sua scorciatoia predefinita, cancellando personalizzazioni o rimozione. Le altre voci non cambiano. Annullabile con «Annulla» finché non premi OK.",
+                ),
             ]
             .spacing(6)
             .align_y(iced::Alignment::Center),
@@ -464,9 +516,21 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             },
             row![
                 Space::new().width(Length::Fill),
-                settings_button(c, "Ripristina tutto", Msg::Keybinding(Edit::ResetAll)),
-                settings_button(c, "Annulla", Msg::Keybinding(Edit::Cancel)),
-                settings_button(c, "OK", Msg::Keybinding(Edit::Ok)),
+                tip_wrap(
+                    c,
+                    settings_button(c, "Ripristina tutto", Msg::Keybinding(Edit::ResetAll)),
+                    "Ripristina TUTTE le scorciatoie ai valori predefiniti del profilo corrente, cancellando ogni personalizzazione (anche quelle fatte prima di aprire questo dialogo). Non chiede conferma: solo «Annulla», prima di OK, torna allo stato di apertura.",
+                ),
+                tip_wrap(
+                    c,
+                    settings_button(c, "Annulla", Msg::Keybinding(Edit::Cancel)),
+                    "Chiude e annulla le modifiche alle scorciatoie fatte in questa sessione, tornando allo snapshot preso all'apertura. Non ripristina il profilo scorciatoie, che si applica subito e resta attivo.",
+                ),
+                tip_wrap(
+                    c,
+                    settings_button(c, "OK", Msg::Keybinding(Edit::Ok)),
+                    "Chiude conservando assegnazioni, rimozioni e ripristini fatti finora: erano già registrati nelle impostazioni man mano, OK li rende definitivi rinunciando all'annullo. Le scorciatoie sono attive subito dopo.",
+                ),
             ]
             .spacing(8),
         ]

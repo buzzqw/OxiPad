@@ -2126,6 +2126,10 @@ pub struct ConnectUi {
     pub save_password: bool,
     pub test: String,
     pub test_ok: Option<bool>,
+    /// Modalità URL del dialogo (stile DBeaver): il campo URL è la
+    /// fonte quando è attivo, Host/Porta/Database si aggiornano da lì.
+    pub by_url: bool,
+    pub url: String,
     test_generation: u64,
     /// Nome originale quando si modifica una connessione salvata.
     pub editing: Option<String>,
@@ -2148,6 +2152,8 @@ pub enum ConnEdit {
     Saved,
     Drivers,
     Field(u8, String),
+    Url(String),
+    ByUrl(bool),
     Kind(Kind),
     TogglePasswordVisibility,
     SavePassword(bool),
@@ -2166,14 +2172,18 @@ pub enum ConnEdit {
 }
 
 fn connect_ui(info: ConnInfo, password: String, editing: Option<String>) -> ConnectUi {
+    let port = if info.kind == Kind::Sqlite {
+        String::new()
+    } else if info.port == 0 {
+        info.kind.default_port().to_string()
+    } else {
+        info.port.to_string()
+    };
+    let url = composed_url(&info, &port);
     ConnectUi {
-        port: if info.kind == Kind::Sqlite {
-            String::new()
-        } else if info.port == 0 {
-            info.kind.default_port().to_string()
-        } else {
-            info.port.to_string()
-        },
+        port,
+        by_url: false,
+        url,
         info,
         password,
         // Default storici: password nascosta ma salvabile (come prima,
@@ -2188,13 +2198,12 @@ fn connect_ui(info: ConnInfo, password: String, editing: Option<String>) -> Conn
     }
 }
 
-/// Anteprima live dell'indirizzo di connessione (stile DBeaver), dai soli
-/// campi supportati da `ConnInfo`: percorso file per SQLite,
-/// `schema://host:porta/database` per gli altri tipi. Mai la password.
-pub(crate) fn preview_url(ui: &ConnectUi) -> String {
-    match ui.info.kind {
+/// URL di connessione composta dai campi (stile DBeaver:
+/// `schema://host:porta/database`, mai la password).
+fn composed_url(info: &ConnInfo, port: &str) -> String {
+    match info.kind {
         Kind::Sqlite => {
-            let path = ui.info.sqlite_path.trim();
+            let path = info.sqlite_path.trim();
             if path.is_empty() {
                 "sqlite:// (file del database non indicato)".to_string()
             } else {
@@ -2208,17 +2217,16 @@ pub(crate) fn preview_url(ui: &ConnectUi) -> String {
                 "mysql"
             };
             let host = {
-                let host = ui.info.host.trim();
+                let host = info.host.trim();
                 if host.is_empty() { "localhost" } else { host }
             };
-            let port = ui
-                .port
+            let port = port
                 .trim()
                 .parse::<u32>()
                 .ok()
                 .filter(|port| *port > 0)
                 .unwrap_or_else(|| u32::from(kind.default_port()));
-            let database = ui.info.database.trim().trim_start_matches('/');
+            let database = info.database.trim().trim_start_matches('/');
             if database.is_empty() {
                 format!("{scheme}://{host}:{port}")
             } else {
@@ -2226,6 +2234,40 @@ pub(crate) fn preview_url(ui: &ConnectUi) -> String {
             }
         }
     }
+}
+
+/// Anteprima live dell'indirizzo di connessione dai campi correnti.
+pub(crate) fn preview_url(ui: &ConnectUi) -> String {
+    composed_url(&ui.info, &ui.port)
+}
+
+/// Analizza un URL stile DBeaver (`postgresql://host:porta/db`,
+/// userinfo e query ignorati) in `(host, porta, database)`.
+fn parse_conn_url(kind: Kind, url: &str) -> Option<(String, String, String)> {
+    let rest = url.trim();
+    let rest = rest
+        .split_once("://")
+        .map_or(rest, |(_, authority)| authority);
+    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+    let (authority, database) = match rest.split_once('/') {
+        Some((authority, database)) => (authority, database.trim_start_matches('/')),
+        None => (rest, ""),
+    };
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((host, port))
+            if port
+                .parse::<u32>()
+                .is_ok_and(|port| (1..=65535).contains(&port)) =>
+        {
+            (host, port.to_string())
+        }
+        _ => (host_port, kind.default_port().to_string()),
+    };
+    if host.is_empty() {
+        return None;
+    }
+    Some((host.to_string(), port, database.to_string()))
 }
 
 /// Errore inline di un campo (`ConnEdit::Field` 0..=6), per-tipo: gli
@@ -2315,7 +2357,30 @@ pub fn dialog_update(state: &mut State, edit: ConnEdit) -> Task<Msg> {
                     5 => ui.info.username = value,
                     _ => ui.password = value,
                 }
+                if matches!(index, 2..=4) && !ui.by_url {
+                    ui.url = preview_url(ui);
+                }
                 ui.error.clear();
+            }
+        }
+        ConnEdit::Url(value) => {
+            if let Some(Dialog::Connect(ui)) = &mut state.db_dialog {
+                ui.url = value;
+                if let Some((host, port, database)) = parse_conn_url(ui.info.kind, &ui.url.clone())
+                {
+                    ui.info.host = host;
+                    ui.port = port;
+                    ui.info.database = database;
+                }
+                ui.error.clear();
+            }
+        }
+        ConnEdit::ByUrl(on) => {
+            if let Some(Dialog::Connect(ui)) = &mut state.db_dialog {
+                ui.by_url = on;
+                if !on {
+                    ui.url = preview_url(ui);
+                }
             }
         }
         ConnEdit::Kind(kind) => {
@@ -2332,6 +2397,9 @@ pub fn dialog_update(state: &mut State, edit: ConnEdit) -> Task<Msg> {
                 ui.test.clear();
                 ui.test_ok = None;
                 ui.error.clear();
+                if !ui.by_url {
+                    ui.url = preview_url(ui);
+                }
             }
         }
         ConnEdit::TogglePasswordVisibility => {
@@ -2685,6 +2753,19 @@ pub fn dialog_overlay(state: &State) -> Element<'_, Msg> {
     }
 }
 
+/// Tooltip informativo (pattern di `toolbars`/`menu_view`): Bottom,
+/// ritardo 500 ms, box da `menu_view::tooltip_box`.
+fn tip_wrap<'a>(c: Chrome, elem: Element<'a, Msg>, tip: &str) -> Element<'a, Msg> {
+    iced::widget::tooltip(
+        elem,
+        crate::menu_view::tooltip_box(tip, c.panel_alt, c.border, c.text),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .delay(std::time::Duration::from_millis(500))
+    .gap(4)
+    .into()
+}
+
 fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
     // Sezioni in stile DBeaver, solo con capacità reali di ConnInfo:
     // niente SSL/SSH/tunnel/timeout (il backend non li supporta).
@@ -2735,14 +2816,47 @@ fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
                 row.into()
             }
         };
+    let (driver_chip, driver_bg) = match ui.info.kind {
+        Kind::Postgres => ("PostgreSQL", Color::from_rgb8(0x33, 0x67, 0x91)),
+        Kind::Mysql => ("MySQL", Color::from_rgb8(0x00, 0x75, 0x8f)),
+        Kind::Sqlite => ("SQLite", Color::from_rgb8(0x0f, 0x7a, 0xa8)),
+    };
     let mut form = column![
-        text(if ui.editing.is_some() {
-            "Modifica connessione"
-        } else {
-            "Nuova connessione"
-        })
-        .size(16)
-        .color(c.text),
+        row![
+            column![
+                text("Impostazioni connessione")
+                    .size(16)
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Bold,
+                        ..iced::Font::DEFAULT
+                    })
+                    .color(c.text),
+                text(format!("{} parametri di connessione", ui.info.kind))
+                    .size(12)
+                    .color(c.text_dim),
+            ]
+            .spacing(2),
+            Space::new().width(Length::Fill),
+            tip_wrap(
+                c,
+                container(text(driver_chip).size(13).color(Color::WHITE))
+                    .padding(Padding::from([5.0, 12.0]))
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(driver_bg)),
+                        border: Border {
+                            radius: 6.0.into(),
+                            ..Border::default()
+                        },
+                        ..Default::default()
+                    })
+                    .into(),
+                &format!(
+                    "Driver {driver_chip} integrato: è già compilato dentro OxiPad, non va installato né configurato a parte. Questa targhetta conferma solo il motore dei parametri correnti; per cambiarlo usa il campo «Tipo» qui sotto."
+                ),
+            ),
+        ]
+        .spacing(8)
+        .align_y(iced::alignment::Vertical::Center),
         section("Generale"),
         field("Nome connessione:", &ui.info.name, 0, "es. Il mio server"),
         row![
@@ -2765,7 +2879,11 @@ fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
                     .on_input(|v| Msg::DbConn(ConnEdit::Field(1, v)))
                     .size(12)
                     .style(qt_line_edit_style(c)),
-                small(c, "Sfoglia…", Some(Msg::DbConn(ConnEdit::Browse))),
+                tip_wrap(
+                    c,
+                    small(c, "Sfoglia…", Some(Msg::DbConn(ConnEdit::Browse))),
+                    "Apre il selettore file per puntare al file del database SQLite: la scelta riempie il campo «File database» e, se il nome connessione è vuoto, lo propone dal nome del file. Annullare la scelta lascia il campo invariato.",
+                ),
             ]
             .spacing(6)
             .align_y(iced::Alignment::Center),
@@ -2783,20 +2901,90 @@ fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
         }
     } else {
         let port_placeholder = ui.info.kind.default_port().to_string();
+        let scheme = if ui.info.kind == Kind::Postgres {
+            "postgresql"
+        } else {
+            "mysql"
+        };
+        let url_placeholder = format!("{scheme}://host:porta/database");
         form = form
-            .push(field(
-                "Host:",
-                &ui.info.host,
-                2,
-                "es. localhost (obbligatorio)",
-            ))
-            .push(field("Porta:", &ui.port, 3, &port_placeholder))
+            .push(
+                row![
+                    label("Connect by:"),
+                    tip_wrap(
+                        c,
+                        dynamic_button(
+                            c,
+                            if ui.by_url { "○ Host" } else { "● Host" },
+                            Msg::DbConn(ConnEdit::ByUrl(false)),
+                        ),
+                        "Parametri da compilare a mano: Host, Porta e Database stanno in campi separati e l'URL qui sopra si aggiorna da essi a ogni modifica. Sceglila quando il provider fornisce i valori uno per uno, non una stringa pronta.",
+                    ),
+                    tip_wrap(
+                        c,
+                        dynamic_button(
+                            c,
+                            if ui.by_url { "● URL" } else { "○ URL" },
+                            Msg::DbConn(ConnEdit::ByUrl(true)),
+                        ),
+                        "Scrivi o incolla l'URL completo (schema://host:porta/database): Host, Porta e Database si aggiornano dall'URL a ogni modifica valida. Utile quando il provider dà la stringa pronta; la password resta nel suo campo, fuori dall'URL.",
+                    ),
+                ]
+                .spacing(8)
+                .align_y(iced::alignment::Vertical::Center),
+            )
+            .push(
+                row![
+                    label("URL:"),
+                    text_input(&url_placeholder, &ui.url)
+                    .on_input(|v| Msg::DbConn(ConnEdit::Url(v)))
+                    .size(12)
+                    .style(qt_line_edit_style(c))
+                    .width(Length::Fill),
+                ]
+                .spacing(6)
+                .align_y(iced::alignment::Vertical::Center),
+            )
+            .push(
+                row![
+                    label("Host:"),
+                    text_input("es. localhost (obbligatorio)", &ui.info.host)
+                        .on_input(|v| Msg::DbConn(ConnEdit::Field(2, v)))
+                        .size(12)
+                        .style(qt_line_edit_style(c))
+                        .width(Length::Fill),
+                    text("Porta:")
+                        .size(12)
+                        .color(c.text)
+                        .width(Length::Fixed(44.0)),
+                    text_input(&port_placeholder, &ui.port)
+                        .on_input(|v| Msg::DbConn(ConnEdit::Field(3, v)))
+                        .size(12)
+                        .style(qt_line_edit_style(c))
+                        .width(Length::Fixed(76.0)),
+                ]
+                .spacing(6)
+                .align_y(iced::alignment::Vertical::Center),
+            );
+        if !ui.error.is_empty()
+            && let Some(error) = field_error(ui, 3)
+        {
+            form = form.push(
+                row![
+                    Space::new().width(Length::Fixed(136.0)),
+                    text(error).size(11).color(RED),
+                ]
+                .spacing(6),
+            );
+        }
+        form = form
             .push(field(
                 "Database:",
                 &ui.info.database,
                 4,
                 "es. mio_database (obbligatorio)",
             ))
+            .push(section("Autenticazione"))
             .push(field(
                 "Utente:",
                 &ui.info.username,
@@ -2813,14 +3001,22 @@ fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
             row![
                 label("Password:"),
                 password_input,
-                small(
+                tip_wrap(
                     c,
+                    small(
+                        c,
+                        if ui.show_password {
+                            "Nascondi"
+                        } else {
+                            "Mostra"
+                        },
+                        Some(Msg::DbConn(ConnEdit::TogglePasswordVisibility)),
+                    ),
                     if ui.show_password {
-                        "Nascondi"
+                        "Riporta la password ai puntini: cambia solo la visualizzazione nel campo, non il valore. Da usare prima di condividere lo schermo o fare uno screenshot del dialogo."
                     } else {
-                        "Mostra"
+                        "Mostra in chiaro la password digitata, per accorgersi di un errore di battitura: cambia solo la visualizzazione, non il valore salvato né quello usato per connettersi."
                     },
-                    Some(Msg::DbConn(ConnEdit::TogglePasswordVisibility)),
                 ),
             ]
             .spacing(6)
@@ -2839,41 +3035,51 @@ fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
             .align_y(iced::Alignment::Center),
         );
     }
-    form = form.push(
-        row![
-            settings_button(c, "Testa connessione", Msg::DbConn(ConnEdit::Test)),
-            text(ui.test.clone()).size(11).color(match ui.test_ok {
-                Some(true) => GREEN,
-                Some(false) => RED,
-                None => c.text_dim,
-            }),
-        ]
-        .spacing(8)
-        .align_y(iced::Alignment::Center),
-    );
     if !ui.error.is_empty() {
         form = form.push(text(ui.error.clone()).size(12).color(RED));
     }
     form = form
         .push(
-            row![
-                text("Indirizzo di connessione:")
-                    .size(12)
-                    .color(c.text_dim)
-                    .width(Length::Fixed(180.0)),
-                text(preview_url(ui)).size(12).color(c.text),
-            ]
-            .spacing(6)
-            .align_y(iced::Alignment::Center),
+            text(format!("Nome driver:  {}", ui.info.kind))
+                .size(11)
+                .color(c.text_dim),
         )
         .push(settings_divider(c))
         .push(
             row![
+                tip_wrap(
+                    c,
+                    settings_button(c, "Testa connessione", Msg::DbConn(ConnEdit::Test)),
+                    "Prova ad aprire il database con i parametri correnti e mostra l'esito (o l'errore) accanto al pulsante, senza salvare la connessione né aprire una scheda. Usalo prima di «Fine» per distinguere un problema di indirizzo/credenziali da un dialogo compilato bene.",
+                ),
+                text(ui.test.clone()).size(11).color(match ui.test_ok {
+                    Some(true) => GREEN,
+                    Some(false) => RED,
+                    None => c.text_dim,
+                }),
                 Space::new().width(Length::Fill),
-                settings_button(c, "OK", Msg::DbConn(ConnEdit::Ok)),
                 settings_button(c, "Annulla", Msg::DbConn(ConnEdit::Close)),
+                iced::widget::button(
+                    text("Fine")
+                        .size(13)
+                        .font(iced::Font {
+                            weight: iced::font::Weight::Medium,
+                            ..iced::Font::DEFAULT
+                        })
+                        .color(Color::WHITE)
+                )
+                .on_press(Msg::DbConn(ConnEdit::Ok))
+                .padding(Padding::from([7.0, 18.0]))
+                .style(move |theme, status| {
+                    let mut style = chrome_button_style(c, 5.0)(theme, status);
+                    style.background =
+                        Some(Background::Color(Color::from_rgb8(0x0b, 0x6b, 0xcb)));
+                    style.text_color = Color::WHITE;
+                    style
+                }),
             ]
-            .spacing(8),
+            .spacing(8)
+            .align_y(iced::alignment::Vertical::Center),
         );
     form.into()
 }

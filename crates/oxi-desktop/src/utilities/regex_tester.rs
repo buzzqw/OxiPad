@@ -111,6 +111,19 @@ pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
     Task::none()
 }
 
+/// Tooltip informativo (pattern di `toolbars`/`menu_view`): Bottom,
+/// ritardo 500 ms, box da `menu_view::tooltip_box`.
+fn tip_wrap<'a>(c: Chrome, elem: Element<'a, Msg>, tip: &str) -> Element<'a, Msg> {
+    iced::widget::tooltip(
+        elem,
+        crate::menu_view::tooltip_box(tip, c.panel_alt, c.border, c.text),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .delay(std::time::Duration::from_millis(500))
+    .gap(4)
+    .into()
+}
+
 /// Riferimento sintassi sempre visibile a destra (testo upstream).
 pub(crate) const REGEX_SYNTAX_REFERENCE: &str = "\
 CARATTERI BASE
@@ -196,11 +209,15 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
         Some(Ok(text)) => (text.clone(), false),
         Some(Err(error)) => (error.clone(), true),
     };
-    let flag = |label: &str, active: bool, message: Msg| {
-        dynamic_button(
+    let flag = |label: &str, active: bool, message: Msg, tip: &str| {
+        tip_wrap(
             c,
-            &format!("{} {label}", if active { "☑" } else { "☐" }),
-            message,
+            dynamic_button(
+                c,
+                &format!("{} {label}", if active { "☑" } else { "☐" }),
+                message,
+            ),
+            tip,
         )
     };
     let flags_row = row![
@@ -208,32 +225,41 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             "Ignora maiuscole (i)",
             tester.flags.ignore_case,
             Msg::RegexTester(Edit::ToggleFlag(0, !tester.flags.ignore_case)),
+            "Rende il confronto insensibile a maiuscole/minuscole: «abc» trova anche «AbC». Attivalo quando il caso non deve contare; conteggi e gruppi si ricalcolano subito, come per ogni modifica di pattern o flag.",
         ),
         flag(
             "Multiriga (m)",
             tester.flags.multiline,
             Msg::RegexTester(Edit::ToggleFlag(1, !tester.flags.multiline)),
+            "Fa ancorare ^ e $ a inizio/fine di ogni riga, non solo di tutto il testo. Senza, ^/$ delimitano solo l'intero testo di prova: usalo per pattern da applicare riga per riga.",
         ),
         flag(
             "Punto=tutto (s)",
             tester.flags.dot_all,
             Msg::RegexTester(Edit::ToggleFlag(2, !tester.flags.dot_all)),
+            "Fa corrispondere «.» anche al carattere «a capo», così «.*» può attraversare più righe. Usalo con cautela su testi lunghi: può produrre match molto estesi e sostituzioni inattese.",
         ),
         flag(
             "Verbose (x)",
             tester.flags.verbose,
             Msg::RegexTester(Edit::ToggleFlag(3, !tester.flags.verbose)),
+            "Ignora gli spazi letterali nella pattern e permette commenti da «#» a fine riga, per pattern lunghe e leggibili. Attenzione: uno spazio voluto va escapato (\\ ) o messo in una classe ([ ]).",
         ),
     ]
     .spacing(6)
     .align_y(iced::Alignment::Center);
     let left = column![
         text("Pattern").size(12).color(c.text_dim),
-        text_input("Regex (es. (\\w+)\\s+(\\d+))", &tester.pattern)
-            .style(qt_line_edit_style(c))
-            .id(REGEX_TESTER_INPUT)
-            .on_input(|value| Msg::RegexTester(Edit::Input(value)))
-            .padding(Padding::from([6.0, 10.0])),
+        tip_wrap(
+            c,
+            text_input("Regex (es. (\\w+)\\s+(\\d+))", &tester.pattern)
+                .style(qt_line_edit_style(c))
+                .id(REGEX_TESTER_INPUT)
+                .on_input(|value| Msg::RegexTester(Edit::Input(value)))
+                .padding(Padding::from([6.0, 10.0]))
+                .into(),
+            "L'espressione da provare: conteggio, gruppi e sostituzione si aggiornano a ogni carattere. Se è scorretta, l'errore del motore compare subito sotto i flag invece dei risultati.",
+        ),
         flags_row,
         {
             let error_element: Element<'_, Msg> = if error.is_empty() {
@@ -246,19 +272,29 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
         text("Sostituzione (backreference)")
             .size(12)
             .color(c.text_dim),
-        text_input(
-            "Replace (es. \\1 - \\2 oppure \\g<nome>)",
-            &tester.replacement
-        )
-        .style(qt_line_edit_style(c))
-        .on_input(|value| Msg::RegexTester(Edit::Replace(value)))
-        .padding(Padding::from([6.0, 10.0])),
+        tip_wrap(
+            c,
+            text_input(
+                "Replace (es. \\1 - \\2 oppure \\g<nome>)",
+                &tester.replacement
+            )
+            .style(qt_line_edit_style(c))
+            .on_input(|value| Msg::RegexTester(Edit::Replace(value)))
+            .padding(Padding::from([6.0, 10.0]))
+            .into(),
+            "Testo con cui sostituire ogni match: \\1, \\2 richiamano i gruppi per numero, \\g<nome> quelli con nome. Lasciarlo vuoto rimuove i match; il risultato si vede in «Risultato sostituzione» qui sotto.",
+        ),
         text("Testo di test").size(12).color(c.text_dim),
-        iced::widget::text_editor(&tester.text)
-            .placeholder("Incolla qui il testo su cui testare la regex...")
-            .on_action(|value| Msg::RegexTester(Edit::Text(value)))
-            .height(Length::Fixed(104.0))
-            .padding(Padding::from([6.0, 8.0])),
+        tip_wrap(
+            c,
+            iced::widget::text_editor(&tester.text)
+                .placeholder("Incolla qui il testo su cui testare la regex...")
+                .on_action(|value| Msg::RegexTester(Edit::Text(value)))
+                .height(Length::Fixed(104.0))
+                .padding(Padding::from([6.0, 8.0]))
+                .into(),
+            "Il testo di prova su cui la pattern viene eseguita in tempo reale. Per testi enormi l'analisi si ferma al campione massimo indicato sotto, per non bloccare il dialogo.",
+        ),
         text(tester.report.count_label()).size(12).color(c.text),
         {
             let limit: Element<'_, Msg> =
@@ -288,10 +324,22 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
         ))
         .height(Length::Fixed(56.0)),
         row![
-            settings_button(c, "Copia pattern", Msg::RegexTester(Edit::Copy)),
-            settings_button(c, "Pulisci tutto", Msg::RegexTester(Edit::Clear)),
+            tip_wrap(
+                c,
+                settings_button(c, "Copia pattern", Msg::RegexTester(Edit::Copy)),
+                "Copia negli appunti solo il testo della pattern, senza i flag: per riaverla identica in un altro strumento riattiva lì i/m/s/x che hai usato qui.",
+            ),
+            tip_wrap(
+                c,
+                settings_button(c, "Pulisci tutto", Msg::RegexTester(Edit::Clear)),
+                "Azzera immediatamente pattern, sostituzione e testo di prova e riporta i flag ai valori spenti, senza conferma. Copia prima ciò che vuoi conservare: non c'è annulla.",
+            ),
             Space::new().width(Length::Fill),
-            settings_button(c, "Chiudi", Msg::RegexTester(Edit::Close)),
+            tip_wrap(
+                c,
+                settings_button(c, "Chiudi", Msg::RegexTester(Edit::Close)),
+                "Chiude il tester senza applicare nulla al documento aperto. Pattern e flag correnti non vengono salvati: usa «Copia pattern» prima di chiudere se ti servono altrove.",
+            ),
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center),
@@ -313,7 +361,11 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             row![
                 text("Tester espressioni regolari").size(20).color(c.text),
                 Space::new().width(Length::Fill),
-                settings_button(c, "Chiudi", Msg::RegexTester(Edit::Close)),
+                tip_wrap(
+                    c,
+                    settings_button(c, "Chiudi", Msg::RegexTester(Edit::Close)),
+                    "Chiude il tester senza applicare nulla al documento aperto. Pattern e flag correnti non vengono salvati: usa «Copia pattern» prima di chiudere se ti servono altrove.",
+                ),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
