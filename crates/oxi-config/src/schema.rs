@@ -301,6 +301,10 @@ pub const KEYS: &[KeySpec] = &[
     s("ai/model", ""),
     // plugin
     s("plugin/database_path", ""),
+    s(
+        "plugin/catalog_url",
+        "https://raw.githubusercontent.com/buzzqw/oxipad-plugins/main/index.json",
+    ),
     // project
     s("project/files", ""),
     b("languagetool/enabled", false),

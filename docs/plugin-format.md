@@ -114,6 +114,46 @@ Installation: copy the directory to
 `$XDG_DATA_HOME/oxipad/plugins/` (`~/.local/share/oxipad/plugins`).
 With `OXIPAD_HOME` set, the folder is `$OXIPAD_HOME/data/plugins`.
 
+## Catalog (Plugin Manager › Catalogo)
+
+The Plugin Manager can install, update and uninstall signed WASM
+plugins from a catalog: a folder published as-is (for example a GitHub
+repository, default URL
+`https://raw.githubusercontent.com/buzzqw/oxipad-plugins/main/index.json`,
+setting `plugin/catalog_url`; `file://` URLs work for local catalogs).
+
+```text
+catalog/
+  index.json        # schema 1: id, name, version, description, files
+  index.json.sig    # Ed25519 over "oxipad-catalog-v1\0" + index.json
+  hello/plugin.toml
+  hello/plugin.wasm
+  hello/plugin.sig  # the plugin's own signature
+```
+
+```bash
+# sign every plugin folder, then build and sign the index
+oxipad-plugin-sign sign    my.pk8 catalog/hello
+oxipad-plugin-sign catalog my.pk8 catalog
+```
+
+The index records size and SHA-256 of every file. Installing downloads
+the three files into a hidden folder next to the plugins, checks size and
+SHA-256, verifies the plugin signature, checks that id and version match
+the index, and only then replaces `plugins/<id>/` with a rename: any
+failure leaves the installed version untouched. The index signature uses
+its own domain, so a plugin signature can never pass as a catalog
+signature. Ids are restricted to `[A-Za-z0-9._-]` and file paths in the
+index cannot leave the catalog folder.
+
+Both checks use the same official public key: a build without
+`OXIPAD_PLUGIN_PUBKEY` says so and installs nothing.
+
+**Still to do by the maintainer** (not automatable from here): generate
+the official key pair and keep the private key offline, build releases
+with `OXIPAD_PLUGIN_PUBKEY`, create the `oxipad-plugins` repository and
+publish the first signed catalog.
+
 ## Built-in plugins
 
 Pure Rust, same interface (`oxi_plugin::BuiltinPlugin`):

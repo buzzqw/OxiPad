@@ -1805,3 +1805,33 @@ fn hex_dock_edit_controls_are_visible() {
         );
     }
 }
+
+/// Punto 11: scheda «Catalogo» del Plugin Manager; senza chiave pubblica
+/// nella build lo dice invece di installare senza verifica.
+#[test]
+fn plugin_catalog_tab_is_visible_and_refuses_without_a_key() {
+    isolate_network();
+    let env = Env::new("vista-catalogo");
+    let (mut state, _) = fresh(&env, 1, Doc::Rs);
+    let _ = update(&mut state, Msg::PluginManager(plugin_manager::Edit::Open));
+    let _ = update(
+        &mut state,
+        Msg::PluginManager(plugin_manager::Edit::ShowCatalog),
+    );
+    for label in ["Installati", "Catalogo", "Aggiorna catalogo"] {
+        let bounds = visible(&state, label)
+            .unwrap_or_else(|| panic!("«{label}» non visibile nel Plugin Manager"));
+        assert!(bounds.height > 8.0, "«{label}» tagliato: {bounds:?}");
+    }
+    if oxi_plugin::Verifier::official().is_err() {
+        let status = &state.plugin_manager.as_ref().unwrap().catalog_status;
+        assert!(status.contains("Chiave pubblica"), "{status}");
+    }
+    use plugin_manager::{CatalogState, catalog_state};
+    assert_eq!(catalog_state(None, "1.0"), CatalogState::Missing);
+    assert_eq!(catalog_state(Some("1.0"), "1.0"), CatalogState::Current);
+    assert_eq!(
+        catalog_state(Some("0.9"), "1.0"),
+        CatalogState::Outdated("0.9".into())
+    );
+}

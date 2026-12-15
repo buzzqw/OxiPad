@@ -8,8 +8,13 @@
 //! In più rispetto a upstream: tipo (integrato o WASM firmato), permessi
 //! richiesti (file, rete, processi) e numero di comandi nei dettagli,
 //! filtro per nome.
+//!
+//! Scheda «Catalogo» (punto 11 di oxi-note): indice firmato
+//! (`plugin/catalog_url`), installazione, aggiornamento e disinstallazione
+//! dei plugin WASM; tutto il controllo è in `oxi_plugin::catalog`.
 
 use iced::widget::{column, row};
+use oxi_plugin::catalog::{self, Catalog};
 
 use super::*;
 
@@ -21,6 +26,11 @@ pub const PDF_ID: &str = "oxipad.pdf_viewer";
 pub struct PluginManagerUi {
     pub selected: Option<String>,
     pub filter: String,
+    /// Scheda «Catalogo» invece di «Installati».
+    pub catalog_view: bool,
+    pub catalog: Option<Catalog>,
+    pub catalog_status: String,
+    pub busy: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -32,6 +42,13 @@ pub enum Edit {
     Enable,
     Disable,
     OpenDir,
+    ShowInstalled,
+    ShowCatalog,
+    CatalogRefresh,
+    CatalogLoaded(Result<Catalog, String>),
+    Install(String),
+    Installed(String, Result<String, String>),
+    Uninstall(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,7 +77,7 @@ fn builtin_description(id: &str) -> &'static str {
             "Pannello Git con status, log, diff, branch, commit, push/pull e integrazione GitHub/GitLab."
         }
         "oxipad.hex" => {
-            "Visualizza il file corrente in formato esadecimale (sola lettura), con ricerca di byte."
+            "Visualizza e modifica il file corrente in esadecimale: ricerca e sostituzione di byte, annulla, salvataggio sicuro."
         }
         "oxipad.compare" => {
             "Confronta due testi con evidenziazione delle differenze e unione interattiva."
@@ -228,8 +245,223 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             let _ = open_url(&dir.to_string_lossy());
             state.status = format!("Directory plugin: {}", dir.display());
         }
+        Edit::ShowInstalled | Edit::ShowCatalog => {
+            let show = matches!(edit, Edit::ShowCatalog);
+            let first = state
+                .plugin_manager
+                .as_ref()
+                .is_some_and(|ui| ui.catalog.is_none() && !ui.busy);
+            if let Some(ui) = &mut state.plugin_manager {
+                ui.catalog_view = show;
+            }
+            // Prima apertura del catalogo: si scarica subito.
+            if show && first {
+                return update(state, Edit::CatalogRefresh);
+            }
+        }
+        Edit::CatalogRefresh => {
+            let url = state.settings.plugin_catalog_url();
+            let Some(ui) = &mut state.plugin_manager else {
+                return Task::none();
+            };
+            let verifier = match Verifier::official() {
+                Ok(verifier) => verifier,
+                Err(_) => {
+                    ui.catalog_status = "Chiave pubblica dei plugin non configurata in questa build: il catalogo non può essere verificato".to_string();
+                    return Task::none();
+                }
+            };
+            ui.busy = true;
+            ui.catalog_status = format!("Scaricamento di {url}…");
+            return background(
+                move || catalog::load(&url, &verifier).map_err(|error| error.to_string()),
+                |result| Msg::PluginManager(Edit::CatalogLoaded(result)),
+            );
+        }
+        Edit::CatalogLoaded(result) => {
+            let Some(ui) = &mut state.plugin_manager else {
+                return Task::none();
+            };
+            ui.busy = false;
+            match result {
+                Ok(loaded) => {
+                    ui.catalog_status =
+                        format!("Catalogo verificato: {} plugin", loaded.plugins.len());
+                    ui.catalog = Some(loaded);
+                }
+                Err(error) => ui.catalog_status = format!("Catalogo non disponibile: {error}"),
+            }
+        }
+        Edit::Install(id) => {
+            let url = state.settings.plugin_catalog_url();
+            let Some(ui) = &mut state.plugin_manager else {
+                return Task::none();
+            };
+            let Some(entry) = ui
+                .catalog
+                .as_ref()
+                .and_then(|catalog| catalog.plugins.iter().find(|entry| entry.id == id))
+                .cloned()
+            else {
+                return Task::none();
+            };
+            let Ok(verifier) = Verifier::official() else {
+                return Task::none();
+            };
+            ui.busy = true;
+            ui.catalog_status = format!("Installazione di {}…", entry.name);
+            let dir = paths::plugins_dir();
+            return background(
+                move || {
+                    catalog::install(&url, &entry, &dir, &verifier)
+                        .map(|_| entry.version.clone())
+                        .map_err(|error| error.to_string())
+                },
+                move |result| Msg::PluginManager(Edit::Installed(id.clone(), result)),
+            );
+        }
+        Edit::Installed(id, result) => {
+            if let Some(ui) = &mut state.plugin_manager {
+                ui.busy = false;
+                ui.catalog_status = match &result {
+                    Ok(version) => format!("Installato {} {}", id, version),
+                    Err(error) => format!("Installazione non riuscita: {error}"),
+                };
+            }
+            if result.is_ok() {
+                reload_external(state);
+            }
+        }
+        Edit::Uninstall(id) => {
+            let result = catalog::uninstall(&paths::plugins_dir(), &id);
+            if let Some(ui) = &mut state.plugin_manager {
+                ui.catalog_status = match &result {
+                    Ok(()) => format!("Disinstallato {}", id),
+                    Err(error) => format!("Disinstallazione non riuscita: {error}"),
+                };
+            }
+            reload_external(state);
+        }
     }
     Task::none()
+}
+
+/// Lavoro di rete o disco fuori dal thread dell'interfaccia.
+fn background<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    done: impl Fn(T) -> Msg + Send + 'static,
+) -> Task<Msg> {
+    let (sender, receiver) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(work());
+    });
+    Task::perform(receiver, move |result| match result {
+        Ok(value) => done(value),
+        Err(_) => Msg::PluginManager(Edit::CatalogLoaded(Err("operazione interrotta".into()))),
+    })
+}
+
+/// Ricarica i plugin WASM dopo un'installazione: attivi subito.
+fn reload_external(state: &mut State) {
+    state.external_plugins.clear();
+    state.load_external_plugins();
+}
+
+/// Stato di una voce del catalogo rispetto a quanto installato.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatalogState {
+    Missing,
+    Current,
+    Outdated(String),
+}
+
+pub fn catalog_state(installed: Option<&str>, offered: &str) -> CatalogState {
+    match installed {
+        None => CatalogState::Missing,
+        Some(version) if version == offered => CatalogState::Current,
+        Some(version) => CatalogState::Outdated(version.to_string()),
+    }
+}
+
+fn catalog_view<'a>(state: &'a State, ui: &'a PluginManagerUi, c: Chrome) -> Element<'a, Msg> {
+    let dir = paths::plugins_dir();
+    let mut list = column![].spacing(2);
+    if let Some(loaded) = &ui.catalog {
+        for entry in &loaded.plugins {
+            let installed = catalog::installed_version(&dir, &entry.id);
+            let status = catalog_state(installed.as_deref(), &entry.version);
+            let action: Element<'_, Msg> = match (&status, ui.busy) {
+                (_, true) => text("…").size(12).color(c.text_dim).into(),
+                (CatalogState::Missing, false) => settings_button(
+                    c,
+                    "Installa",
+                    Msg::PluginManager(Edit::Install(entry.id.clone())),
+                ),
+                (CatalogState::Outdated(_), false) => settings_button(
+                    c,
+                    "Aggiorna",
+                    Msg::PluginManager(Edit::Install(entry.id.clone())),
+                ),
+                (CatalogState::Current, false) => settings_button(
+                    c,
+                    "Disinstalla",
+                    Msg::PluginManager(Edit::Uninstall(entry.id.clone())),
+                ),
+            };
+            let version = match &status {
+                CatalogState::Outdated(old) => format!("{old} → {}", entry.version),
+                _ => entry.version.clone(),
+            };
+            list = list.push(
+                container(
+                    row![
+                        column![
+                            text(entry.name.clone()).size(13).color(c.text),
+                            text(entry.description.clone()).size(11).color(c.text_dim),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        text(version)
+                            .size(12)
+                            .color(c.text)
+                            .width(Length::Fixed(120.0)),
+                        action,
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Alignment::Center),
+                )
+                .padding(Padding::from([4.0, 6.0])),
+            );
+        }
+    }
+    let _ = state;
+    column![
+        row![
+            text(ui.catalog_status.clone())
+                .size(12)
+                .color(c.text_dim)
+                .width(Length::Fill),
+            settings_button(
+                c,
+                "Aggiorna catalogo",
+                Msg::PluginManager(Edit::CatalogRefresh)
+            ),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center),
+        container(scrollable(list).height(Length::Fill))
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                border: Border {
+                    color: c.border,
+                    width: 1.0,
+                    radius: 3.0.into(),
+                },
+                ..Default::default()
+            }),
+    ]
+    .spacing(6)
+    .into()
 }
 
 pub fn overlay(state: &State) -> Element<'_, Msg> {
@@ -396,9 +628,20 @@ pub fn overlay(state: &State) -> Element<'_, Msg> {
     .width(Length::FillPortion(4));
     let panel = container(
         column![
-            text("Gestione plugin").size(20).color(c.text),
+            row![
+                text("Gestione plugin").size(20).color(c.text),
+                Space::new().width(Length::Fill),
+                settings_button(c, "Installati", Msg::PluginManager(Edit::ShowInstalled)),
+                settings_button(c, "Catalogo", Msg::PluginManager(Edit::ShowCatalog)),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
             settings_divider(c),
-            row![left, right].spacing(12).height(Length::Fill),
+            if ui.catalog_view {
+                container(catalog_view(state, ui, c)).height(Length::Fill)
+            } else {
+                container(row![left, right].spacing(12).height(Length::Fill))
+            },
             row![
                 text(format!(
                     "{} plugin, {} disabilitati",

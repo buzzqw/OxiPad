@@ -44,7 +44,7 @@ nine-language interface (it/en/de/es/fr/pl/ru/zh/hi).
 - `cargo test --release --workspace`: all green.
 - `cargo clippy --workspace --all-targets -- -D warnings`: green.
 - `cargo fmt --all -- --check`: green.
-- `python3 tools/ledger_check.py --strict`: 73 entries, 0 errors.
+- `python3 tools/ledger_check.py --strict`: 74 entries, 0 errors.
 - Full menu collaudo (`every_menu_item_works`): green — every menu leaf is
   executed with real effects (latexmk, synctex, texlab, git, rustfmt where
   present).
@@ -80,6 +80,20 @@ Tectonic is still unverified (Tectonic is not installed).
       on 1 MB): only the visible window is built now.
   - Partial redraw was not needed: iced 0.14 has no damage regions, and
     the editor draw is 0.4–1 ms; the rest of a frame is vsync wait.
+
+## Plugin catalog (point 11)
+
+- Plugin Manager › Catalogo downloads a signed `index.json`
+  (`plugin/catalog_url`), lists the plugins with their installed state and
+  installs, updates or uninstalls them; new plugins are loaded at once.
+  Checks: index signature (own Ed25519 domain), size and SHA-256 per file,
+  plugin signature, id/version match, atomic replacement; `file://`
+  catalogs work. `oxipad-plugin-sign catalog` builds and signs the index.
+  Verified in the GUI with a local catalog and a development key.
+- **Open (maintainer):** official key pair, release builds with
+  `OXIPAD_PLUGIN_PUBKEY`, the public `oxipad-plugins` repository and its
+  first plugins. Until then the default URL answers 404 and builds without
+  the key refuse to install (both shown in the dialog).
 
 ## User languages and hex editing (point 9)
 

@@ -49,6 +49,11 @@ impl Verifier {
         Self::from_hex(&hex)
     }
 
+    /// Chiave pubblica Ed25519 (32 byte).
+    pub fn public_key(&self) -> &[u8] {
+        &self.key
+    }
+
     pub fn verify(
         &self,
         manifest: &[u8],

@@ -717,3 +717,13 @@ crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/hex_edit.rs", "crates/oxi-desktop/src/menu_audit.rs", "crates/oxi-desktop/src/visual_tests.rs"]
 notes = "tabella a pezzi di byte: file di qualunque dimensione, solo righe visibili lette; annulla/ripeti; salvataggio in streaming"
+
+[[feature]]
+id = "plugin.catalog"
+title = "Catalogo plugin firmato: installa, aggiorna, disinstalla dal Plugin Manager"
+area = "plugin"
+source = ["crates/oxi-plugin/src/catalog.rs", "crates/oxi-desktop/src/plugin_manager.rs"]
+crate = "oxi-plugin"
+state = "done"
+tests = ["crates/oxi-plugin/src/catalog.rs", "crates/oxi-desktop/src/visual_tests.rs"]
+notes = "index.json firmato Ed25519 (dominio proprio), SHA-256 e dimensione per file, firma del bundle, sostituzione atomica; manca la pubblicazione del repository (manutentore)"

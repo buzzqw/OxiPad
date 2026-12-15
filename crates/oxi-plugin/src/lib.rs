@@ -37,6 +37,7 @@
 #![forbid(unsafe_code)]
 
 pub mod builtin;
+pub mod catalog;
 pub mod languagetool;
 pub mod manifest;
 pub mod runtime;
@@ -63,6 +64,8 @@ pub enum PluginError {
     Signature(String),
     Runtime(String),
     Protocol(String),
+    /// Catalogo: download, integrità o contenuto dell'indice.
+    Catalog(String),
 }
 
 impl fmt::Display for PluginError {
@@ -73,6 +76,7 @@ impl fmt::Display for PluginError {
             Self::Signature(error) => write!(f, "plugin signature: {error}"),
             Self::Runtime(error) => write!(f, "plugin runtime: {error}"),
             Self::Protocol(error) => write!(f, "plugin protocol: {error}"),
+            Self::Catalog(error) => write!(f, "plugin catalog: {error}"),
         }
     }
 }

@@ -4,9 +4,13 @@
 //! oxipad-plugin-sign generate <chiave.pk8>
 //! oxipad-plugin-sign pubkey   <chiave.pk8>
 //! oxipad-plugin-sign sign     <chiave.pk8> <cartella-plugin>
+//! oxipad-plugin-sign catalog  <chiave.pk8> <cartella-catalogo>
 //! ```
 //!
 //! `sign` scrive `plugin.sig` (esadecimale) nella cartella del plugin.
+//! `catalog` legge le sottocartelle con un bundle firmato, scrive
+//! `index.json` (dimensioni e SHA-256 dei file) e lo firma in
+//! `index.json.sig`: la cartella si pubblica così com'è.
 
 use std::fs;
 use std::path::Path;
@@ -22,11 +26,13 @@ fn main() -> ExitCode {
         [command, key] if command == "generate" => generate(key),
         [command, key] if command == "pubkey" => pubkey(key),
         [command, key, dir] if command == "sign" => sign(key, dir),
+        [command, key, dir] if command == "catalog" => catalog(key, dir),
         _ => {
             eprintln!(
                 "uso: oxipad-plugin-sign generate <chiave.pk8>\n     \
                  oxipad-plugin-sign pubkey <chiave.pk8>\n     \
-                 oxipad-plugin-sign sign <chiave.pk8> <cartella-plugin>"
+                 oxipad-plugin-sign sign <chiave.pk8> <cartella-plugin>\n     \
+                 oxipad-plugin-sign catalog <chiave.pk8> <cartella-catalogo>"
             );
             ExitCode::FAILURE
         }
@@ -98,5 +104,59 @@ fn sign(key: &str, dir: &str) -> ExitCode {
         return ExitCode::FAILURE;
     }
     println!("{}", dir.join("plugin.sig").display());
+    ExitCode::SUCCESS
+}
+
+fn catalog(key: &str, dir: &str) -> ExitCode {
+    use oxi_plugin::catalog::{self, Catalog, SCHEMA};
+    let keypair = match load_key(key) {
+        Ok(keypair) => keypair,
+        Err(code) => return code,
+    };
+    let dir = Path::new(dir);
+    let mut folders: Vec<_> = match fs::read_dir(dir) {
+        Ok(entries) => entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.join("plugin.toml").is_file())
+            .collect(),
+        Err(error) => {
+            eprintln!("{}: {error}", dir.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    folders.sort();
+    let mut plugins = Vec::new();
+    for folder in folders {
+        let name = folder
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        match catalog::entry_for_bundle(&folder, &format!("{name}/")) {
+            Ok(entry) => plugins.push(entry),
+            Err(error) => {
+                eprintln!("{}: {error}", folder.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let index = match serde_json::to_vec_pretty(&Catalog {
+        schema: SCHEMA,
+        plugins,
+    }) {
+        Ok(index) => index,
+        Err(error) => {
+            eprintln!("index.json: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let signature = signing::encode_hex(keypair.sign(&catalog::signed_message(&index)).as_ref());
+    if let Err(error) = fs::write(dir.join("index.json"), &index)
+        .and_then(|()| fs::write(dir.join("index.json.sig"), signature))
+    {
+        eprintln!("{}: {error}", dir.display());
+        return ExitCode::FAILURE;
+    }
+    println!("{}", dir.join("index.json").display());
     ExitCode::SUCCESS
 }
