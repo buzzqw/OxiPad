@@ -138,7 +138,7 @@ pub fn remember(state: &mut State, msg: &Msg) {
     match msg {
         Msg::Pointer(at) => move_float(state, *at),
         Msg::PointerRelease => state.find.float_drag = None,
-        Msg::WindowUnfocused => cancel_float_drag(state),
+        Msg::WindowUnfocused(_) => cancel_float_drag(state),
         _ => {}
     }
     let (find, replace) = match msg {
@@ -1573,7 +1573,10 @@ mod tests {
         let _ = update(&mut state, Edit::FloatDragStart(Point::new(500.0, 400.0)));
         let _ = crate::update(&mut state, Msg::Pointer(Point::new(400.0, 300.0)));
         assert_eq!(float_origin(&state), (380.0, 290.0));
-        remember(&mut state, &Msg::WindowUnfocused);
+        remember(
+            &mut state,
+            &Msg::WindowUnfocused(iced::window::Id::unique()),
+        );
         assert!(state.find.float_drag.is_none());
         assert_eq!(float_origin(&state), (480.0, 390.0));
     }

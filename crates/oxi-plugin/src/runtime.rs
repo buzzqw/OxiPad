@@ -1,9 +1,10 @@
 //! Runtime WASM dei plugin: `wasmi`, memoria/fuel limitati, capability.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -66,6 +67,14 @@ pub struct PluginCall {
     pub logs: Vec<String>,
 }
 
+/// Sessione di streaming AI aperta da `ai_stream_begin` (ABI 3):
+/// il thread produttore invia gli eventi `oxi_ai::StreamEvent` su
+/// `rx`; `cancel` ne ferma la lettura.
+struct AiStreamSession {
+    cancel: Arc<AtomicBool>,
+    rx: std::sync::mpsc::Receiver<oxi_ai::StreamEvent>,
+}
+
 struct HostState {
     capabilities: HashSet<Capability>,
     logs: Vec<String>,
@@ -73,6 +82,12 @@ struct HostState {
     sandbox_root: Option<PathBuf>,
     allow_network: bool,
     ai: Option<Arc<oxi_ai::ChatRequest>>,
+    /// Sessioni AI aperte durante UNA invocazione guest (lo stato
+    /// degli handler è preso in prestito immutabile, quindi la mappa
+    /// sta dietro `Mutex`).
+    ai_sessions: Arc<Mutex<HashMap<u64, AiStreamSession>>>,
+    /// Prossimo id di sessione AI (il primo id assegnato è 1).
+    ai_next_session: Arc<AtomicU64>,
 }
 
 /// Plugin compilato, pronto per chiamate isolate.
@@ -136,6 +151,8 @@ impl PluginRuntime {
                 sandbox_root: self.limits.sandbox_root.clone(),
                 allow_network: self.limits.allow_network,
                 ai: self.limits.ai.clone(),
+                ai_sessions: Arc::new(Mutex::new(HashMap::new())),
+                ai_next_session: Arc::new(AtomicU64::new(1)),
             },
         );
         store.limiter(|state| &mut state.limits);
@@ -279,6 +296,9 @@ fn add_host_functions(linker: &mut Linker<HostState>, api: u32) -> Result<(), Pl
                 op_http_post as fn(&HostState, &Value) -> Result<Value, String>,
             ),
             ("ai_chat", op_ai_chat),
+            ("ai_stream_begin", op_ai_stream_begin),
+            ("ai_stream_next", op_ai_stream_next),
+            ("ai_stream_cancel", op_ai_stream_cancel),
         ] {
             linker
                 .func_wrap(
@@ -572,14 +592,12 @@ fn op_http_post(state: &HostState, request: &Value) -> Result<Value, String> {
     }
 }
 
-/// `ai_chat` (ABI 3): chat non-streaming col provider configurato
-/// dall'host. Il guest fornisce solo prompt/messaggi, system e
-/// modello opzionali: chiave e base URL non attraversano mai il
-/// confine (il template sta in `HostState`). Streaming per i WASM
-/// non esiste: il protocollo sincrono `(ptr,len) -> i64` non ha
-/// canali a pezzi.
-fn op_ai_chat(state: &HostState, request: &Value) -> Result<Value, String> {
-    require_capability(state, Capability::Ai)?;
+/// Costruisce la `ChatRequest` per `ai_chat`/`ai_stream_begin`
+/// (ABI 3) dal template dell'host più gli override del guest
+/// (prompt/messaggi, system e modello opzionali): chiave e base URL
+/// non attraversano mai il confine (il template sta in `HostState`).
+/// Il controllo di capability resta in ogni op chiamante.
+fn ai_request_from(state: &HostState, request: &Value) -> Result<oxi_ai::ChatRequest, String> {
     let template = state
         .ai
         .as_ref()
@@ -646,8 +664,152 @@ fn op_ai_chat(state: &HostState, request: &Value) -> Result<Value, String> {
     if outgoing.messages.is_empty() {
         return Err("nessun messaggio da inviare".into());
     }
+    Ok(outgoing)
+}
+
+/// `ai_chat` (ABI 3): chat non-streaming col provider configurato
+/// dall'host.
+fn op_ai_chat(state: &HostState, request: &Value) -> Result<Value, String> {
+    require_capability(state, Capability::Ai)?;
+    let outgoing = ai_request_from(state, request)?;
     let output = oxi_ai::chat(&outgoing)?;
     Ok(json!({"output": lossy_capped(output.as_bytes(), MAX_AI_BYTES)}))
+}
+
+/// Tetto delle sessioni AI di streaming aperte per invocazione (ABI 3).
+const MAX_AI_STREAM_SESSIONS: usize = 4;
+/// Attesa massima del primo evento in `ai_stream_next` (ABI 3).
+const AI_STREAM_FIRST_EVENT_TIMEOUT: Duration = Duration::from_secs(300);
+
+fn ai_session_id(request: &Value) -> Result<u64, String> {
+    request
+        .get("session")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "campo 'session' mancante o non valido: attesa una sessione AI".to_string())
+}
+
+fn ai_sessions_lock(
+    state: &HostState,
+) -> Result<std::sync::MutexGuard<'_, HashMap<u64, AiStreamSession>>, String> {
+    state
+        .ai_sessions
+        .lock()
+        .map_err(|error| format!("sessioni AI non disponibili: {error}"))
+}
+
+/// `ai_stream_begin` (ABI 3): avvia uno stream AI in un thread e
+/// restituisce `{"session": id}`. Gli eventi arrivano poi a pezzi
+/// con `ai_stream_next`.
+fn op_ai_stream_begin(state: &HostState, request: &Value) -> Result<Value, String> {
+    require_capability(state, Capability::Ai)?;
+    if state.ai.is_none() {
+        return Err("AI non configurata dall'host".into());
+    }
+    {
+        let sessions = ai_sessions_lock(state)?;
+        if sessions.len() >= MAX_AI_STREAM_SESSIONS {
+            return Err("troppe sessioni AI aperte (max 4)".into());
+        }
+    }
+    let outgoing = ai_request_from(state, request)?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = std::sync::mpsc::sync_channel(64);
+    let cancel_thread = cancel.clone();
+    std::thread::spawn(move || {
+        let _ = oxi_ai::stream(&outgoing, &cancel_thread, |event| {
+            let _ = tx.send(event);
+        });
+    });
+    let id = state.ai_next_session.fetch_add(1, Ordering::SeqCst);
+    ai_sessions_lock(state)?.insert(id, AiStreamSession { cancel, rx });
+    Ok(json!({"session": id}))
+}
+
+/// Accumula un evento di stream nei buffer della chiamata: solo
+/// testo e pensieri contano, uso/velocità/note sono ignorati qui.
+fn accumulate_ai_event(event: oxi_ai::StreamEvent, text: &mut String, think: &mut String) {
+    match event {
+        oxi_ai::StreamEvent::Text(piece) => {
+            if text.len() < MAX_AI_BYTES {
+                text.push_str(&piece);
+            }
+        }
+        oxi_ai::StreamEvent::Think(piece) => {
+            if think.len() < MAX_AI_BYTES {
+                think.push_str(&piece);
+            }
+        }
+        oxi_ai::StreamEvent::Usage(..)
+        | oxi_ai::StreamEvent::Speed(_)
+        | oxi_ai::StreamEvent::Note(_) => {}
+    }
+}
+
+/// `ai_stream_next` (ABI 3): attende il prossimo evento della
+/// sessione e drena quelli già accodati, restituendo
+/// `{"text": "...", "think": "...", "done": bool}`. La sessione è
+/// tolta dalla mappa durante la ricezione (niente lock tenuto su
+/// `recv_timeout`) e reinserita se lo stream non è finito.
+fn op_ai_stream_next(state: &HostState, request: &Value) -> Result<Value, String> {
+    require_capability(state, Capability::Ai)?;
+    let id = ai_session_id(request)?;
+    let session = ai_sessions_lock(state)?
+        .remove(&id)
+        .ok_or_else(|| format!("sessione AI sconosciuta: {id}"))?;
+    let mut text = String::new();
+    let mut think = String::new();
+    match session.rx.recv_timeout(AI_STREAM_FIRST_EVENT_TIMEOUT) {
+        Ok(event) => accumulate_ai_event(event, &mut text, &mut think),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            // Lo stream è ancora vivo: la sessione torna nella mappa.
+            ai_sessions_lock(state)?.insert(id, session);
+            return Err("timeout in attesa dello stream AI".into());
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            return Ok(json!({"text": "", "think": "", "done": true}));
+        }
+    }
+    let mut done = false;
+    loop {
+        match session.rx.try_recv() {
+            Ok(event) => accumulate_ai_event(event, &mut text, &mut think),
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                // Grace-wait breve: il produttore ha appena flushato
+                // l'ultimo evento e sta per chiudere il canale; senza,
+                // un `done:false` spurio a fine stream. Costa 100 ms
+                // solo quando il canale è momentaneamente vuoto.
+                match session.rx.recv_timeout(Duration::from_millis(100)) {
+                    Ok(event) => accumulate_ai_event(event, &mut text, &mut think),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        done = true;
+                        break;
+                    }
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                done = true;
+                break;
+            }
+        }
+    }
+    if !done && !session.cancel.load(Ordering::SeqCst) {
+        ai_sessions_lock(state)?.insert(id, session);
+    } else {
+        done = true;
+    }
+    Ok(json!({"text": text, "think": think, "done": done}))
+}
+
+/// `ai_stream_cancel` (ABI 3): ferma lo stream e chiude la sessione.
+fn op_ai_stream_cancel(state: &HostState, request: &Value) -> Result<Value, String> {
+    require_capability(state, Capability::Ai)?;
+    let id = ai_session_id(request)?;
+    let session = ai_sessions_lock(state)?
+        .remove(&id)
+        .ok_or_else(|| format!("sessione AI sconosciuta: {id}"))?;
+    session.cancel.store(true, Ordering::SeqCst);
+    Ok(json!({"cancelled": true}))
 }
 
 fn op_spawn(state: &HostState, request: &Value) -> Result<Value, String> {
@@ -1186,6 +1348,105 @@ mod tests {
         assert_eq!(
             answered.get("output").and_then(Value::as_str),
             Some("risposta ai")
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn abi3_ai_stream_begin_next_and_unknown_session() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = stream.read(&mut buffer);
+            // Due righe NDJSON ollama, poi chiusura della connessione.
+            let body = "{\"message\":{\"role\":\"assistant\",\"content\":\"ciao \"}}\n{\"message\":{\"role\":\"assistant\",\"content\":\"mondo\"},\"done\":true}\n";
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n{}",
+                body
+            )
+            .unwrap();
+        });
+        let template = std::sync::Arc::new(oxi_ai::ChatRequest {
+            provider: "ollama".to_string(),
+            base_url: format!("http://{address}"),
+            model: "llama3.2".to_string(),
+            api_key: String::new(),
+            system: String::new(),
+            max_tokens: 4096,
+            thinking: false,
+            messages: Vec::new(),
+        });
+        let limits = HostLimits {
+            ai: Some(template),
+            ..HostLimits::default()
+        };
+        // Senza capability `ai`: rifiuto prima della rete.
+        let denied = run_abi(
+            manifest_api3(vec![]),
+            limits.clone(),
+            3,
+            "ai_stream_begin",
+            json!({"prompt": "ciao"}),
+        );
+        assert!(error_text(&denied).contains("capability ai"), "{denied:?}");
+        // Sessione inesistente: errore esplicito, nessuna rete.
+        let unknown = run_abi(
+            manifest_api3(vec![crate::manifest::Capability::Ai]),
+            limits.clone(),
+            3,
+            "ai_stream_next",
+            json!({"session": 99}),
+        );
+        assert!(error_text(&unknown).contains("sessione"), "{unknown:?}");
+        // Guest su misura: begin (risultato ignorato, il primo id di
+        // una sessione fresca è 1), poi next con {"session":1} e
+        // restituzione del risultato impacchettato di next.
+        let begin_request = r#"{"prompt":"ciao"}"#;
+        let next_request = r#"{"session":1}"#;
+        let begin_escaped = begin_request.replace('\\', "\\\\").replace('"', "\\\"");
+        let next_escaped = next_request.replace('\\', "\\\\").replace('"', "\\\"");
+        let wat = format!(
+            r#"(module
+                (import "oxipad" "ai_stream_begin" (func $begin (param i32 i32) (result i64)))
+                (import "oxipad" "ai_stream_next" (func $next (param i32 i32) (result i64)))
+                (memory (export "memory") 1)
+                (data (i32.const 128) "{begin_escaped}")
+                (data (i32.const 256) "{next_escaped}")
+                (func (export "oxipad_abi") (result i32) i32.const 3)
+                (func (export "oxipad_alloc") (param i32) (result i32) i32.const 4096)
+                (func (export "oxipad_call") (param i32 i32) (result i64)
+                    i32.const 128
+                    i32.const {begin_len}
+                    call $begin
+                    drop
+                    i32.const 256
+                    i32.const {next_len}
+                    call $next)
+            )"#,
+            begin_len = begin_request.len(),
+            next_len = next_request.len(),
+        );
+        let runtime = PluginRuntime::with_limits(
+            manifest_api3(vec![crate::manifest::Capability::Ai]),
+            wat.as_bytes(),
+            limits,
+        )
+        .unwrap();
+        let streamed = runtime.call("echo", json!({})).unwrap().result;
+        let text = streamed
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        assert!(text.contains("ciao"), "{streamed:?}");
+        assert_eq!(
+            streamed.get("done").and_then(Value::as_bool),
+            Some(true),
+            "{streamed:?}"
         );
         server.join().unwrap();
     }

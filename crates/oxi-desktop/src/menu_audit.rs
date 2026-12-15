@@ -8481,6 +8481,11 @@ fn crash_recovery_restores_unsaved_buffers_without_duplicates() {
     next.startup_untitled = vec![stale];
     next.offer_recovery(Some(buffers));
     assert!(next.modal_is_open(Modal::Recovery));
+    // `TEST_HOME` è un globale condiviso tra i test in parallelo: il
+    // percorso va catturato prima dell'accept e l'apparizione del
+    // file attesa brevemente, altrimenti un altro test che sposta la
+    // home (o la pulisce) tra i due momenti fa fallire a intermittenza.
+    let prev_path = recovery::path().with_file_name("recovery.prev.json");
     let _ = update(&mut next, Msg::RecoveryAccept);
     assert!(!next.modal_is_open(Modal::Recovery));
     let untitled: Vec<String> = next
@@ -8493,10 +8498,14 @@ fn crash_recovery_restores_unsaved_buffers_without_duplicates() {
         .collect();
     assert_eq!(untitled, vec!["ciao".to_string()], "{}", next.status);
     assert!(!recovery::path().exists(), "il file resta solo come copia");
+    let mut waited = std::time::Duration::ZERO;
+    while !prev_path.exists() && waited < std::time::Duration::from_secs(5) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        waited += std::time::Duration::from_millis(10);
+    }
     assert!(
-        recovery::path()
-            .with_file_name("recovery.prev.json")
-            .exists()
+        prev_path.exists(),
+        "copia di riserva assente: {prev_path:?}"
     );
 
     // Uscita regolare senza buffer non salvati: niente da offrire.

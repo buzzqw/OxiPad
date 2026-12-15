@@ -352,7 +352,14 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
 
     let mut root = stack![base];
     // Cerca/Sostituisci staccato: sopra l'editor, sotto menu e dialoghi.
-    if state.find_open && state.settings.find_floating() {
+    // Da finestra staccata il corpo vive lì: niente overlay duplicato.
+    if state.find_open
+        && state.settings.find_floating()
+        && !state
+            .detached_panels
+            .values()
+            .any(|&detached| detached == oxi_session::PANEL_FIND)
+    {
         root = root.push(find_dock::view(state));
     }
     if state.inline_math.is_some()
@@ -406,6 +413,50 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
         root = root.push(menu_overlay(state));
     }
     root.into()
+}
+
+/// Vista di una finestra staccata: intestazione con nome e
+/// riaggancio, corpo del solo pannello (`detached_dock_body`, mai
+/// `view_inner`). «Riaggancia» e «✕» chiudono la finestra e
+/// restituiscono il pannello al dock (`ReattachPanel`); anche la
+/// chiusura OS passa da lì lato `main.rs`.
+pub(crate) fn detached_panel_view(
+    state: &State,
+    window: iced::window::Id,
+    panel: u8,
+) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let header = row![
+        text(panel_name(panel)).size(12).color(c.text),
+        Space::new().width(Length::Fill),
+        dynamic_button(c, "Riaggancia", Msg::ReattachPanel(window)),
+        dynamic_button(c, "✕", Msg::ReattachPanel(window)),
+    ]
+    .spacing(4)
+    .align_y(iced::Alignment::Center);
+    let header = container(header)
+        .padding(Padding::from([4.0, 8.0]))
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.bar)),
+            ..Default::default()
+        });
+    let body = container(detached_dock_body(state, panel))
+        .width(Length::Fill)
+        .height(Length::Fill);
+    container(column![header, body].height(Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.panel)),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
 }
 
 /// Area fisica di un'area canonica: l'opzione «pannello sinistro a
@@ -601,6 +652,40 @@ fn dock_title(state: &State, dock: usize, _right: bool) -> Element<'_, Msg> {
         .dock_drag
         .as_ref()
         .is_some_and(|drag| drag.panel == dock as u8);
+    let mut popup_items: Vec<PopupItem> = vec![
+        PopupItem::Item(
+            "Sposta a sinistra".to_string(),
+            Msg::DockMoveTo(dock as u8, DockArea::Left, false),
+        ),
+        PopupItem::Item(
+            "Sposta a destra".to_string(),
+            Msg::DockMoveTo(dock as u8, DockArea::Right, false),
+        ),
+        PopupItem::Item(
+            "Sposta in alto".to_string(),
+            Msg::DockMoveTo(dock as u8, DockArea::Top, false),
+        ),
+        PopupItem::Item(
+            "Sposta in basso".to_string(),
+            Msg::DockMoveTo(dock as u8, DockArea::Bottom, false),
+        ),
+        PopupItem::Sep,
+        PopupItem::Item("Sposta su".to_string(), Msg::DockMove(dock, -1)),
+        PopupItem::Item("Sposta giù".to_string(), Msg::DockMove(dock, 1)),
+    ];
+    if !state
+        .detached_panels
+        .values()
+        .any(|&detached| detached == dock as u8)
+    {
+        popup_items.push(PopupItem::Sep);
+        popup_items.push(PopupItem::Item(
+            "Stacca in finestra".to_string(),
+            Msg::DetachPanel(dock as u8),
+        ));
+    }
+    popup_items.push(PopupItem::Sep);
+    popup_items.push(PopupItem::Item("Chiudi".to_string(), Msg::CloseDock(dock)));
     mouse_area(
         container(
             row![
@@ -626,29 +711,7 @@ fn dock_title(state: &State, dock: usize, _right: bool) -> Element<'_, Msg> {
         }),
     )
     .on_press(Msg::DockDragStart(dock as u8))
-    .on_right_press(Msg::PopupOpen(vec![
-        PopupItem::Item(
-            "Sposta a sinistra".to_string(),
-            Msg::DockMoveTo(dock as u8, DockArea::Left, false),
-        ),
-        PopupItem::Item(
-            "Sposta a destra".to_string(),
-            Msg::DockMoveTo(dock as u8, DockArea::Right, false),
-        ),
-        PopupItem::Item(
-            "Sposta in alto".to_string(),
-            Msg::DockMoveTo(dock as u8, DockArea::Top, false),
-        ),
-        PopupItem::Item(
-            "Sposta in basso".to_string(),
-            Msg::DockMoveTo(dock as u8, DockArea::Bottom, false),
-        ),
-        PopupItem::Sep,
-        PopupItem::Item("Sposta su".to_string(), Msg::DockMove(dock, -1)),
-        PopupItem::Item("Sposta giù".to_string(), Msg::DockMove(dock, 1)),
-        PopupItem::Sep,
-        PopupItem::Item("Chiudi".to_string(), Msg::CloseDock(dock)),
-    ]))
+    .on_right_press(Msg::PopupOpen(popup_items))
     .into()
 }
 
@@ -701,6 +764,22 @@ pub(crate) fn dock_group_view<'a>(
                 container(text("×").size(13).color(c.text_dim)).padding(Padding::from([2.0, 8.0])),
             )
             .on_press(Msg::CloseDock(usize::from(active_panel)));
+            let mut popup_items: Vec<PopupItem> = Vec::new();
+            if !state
+                .detached_panels
+                .values()
+                .any(|&detached| detached == active_panel)
+            {
+                popup_items.push(PopupItem::Item(
+                    "Stacca in finestra".to_string(),
+                    Msg::DetachPanel(active_panel),
+                ));
+                popup_items.push(PopupItem::Sep);
+            }
+            popup_items.push(PopupItem::Item(
+                "Chiudi".to_string(),
+                Msg::CloseDock(usize::from(active_panel)),
+            ));
             mouse_area(
                 container(
                     row![
@@ -722,10 +801,7 @@ pub(crate) fn dock_group_view<'a>(
                 }),
             )
             .on_press(Msg::DockDragStart(active_panel))
-            .on_right_press(Msg::PopupOpen(vec![PopupItem::Item(
-                "Chiudi".to_string(),
-                Msg::CloseDock(usize::from(active_panel)),
-            )]))
+            .on_right_press(Msg::PopupOpen(popup_items))
             .into()
         };
         column![title, body].height(Length::Fill).into()
@@ -746,7 +822,11 @@ pub(crate) fn dock_group_view<'a>(
             .on_enter(Msg::DockDragHover(DockDropTarget::Tab {
                 group: group.id,
                 index,
-            }));
+            }))
+            .on_right_press(Msg::PopupOpen(vec![PopupItem::Item(
+                "Stacca in finestra".to_string(),
+                Msg::DetachPanel(panel),
+            )]));
             strip = strip.push(tab);
         }
         strip = strip.push(Space::new().width(Length::Fill)).push(panel_tab(
@@ -879,6 +959,14 @@ pub(crate) fn dock_column(state: &State, right: bool, width: Length) -> Element<
         if !state.panels.dock_open(dock) || dock_side(state, dock) != right {
             continue;
         }
+        // Pannello staccato: sta nella sua finestra, non duplicato qui.
+        if state
+            .detached_panels
+            .values()
+            .any(|&detached| detached == dock as u8)
+        {
+            continue;
+        }
         let close = mouse_area(
             container(text("×").size(13).color(c.text_dim)).padding(Padding::from([2.0, 8.0])),
         )
@@ -936,6 +1024,11 @@ pub(crate) fn dock_column(state: &State, right: bool, width: Length) -> Element<
             PopupItem::Sep,
             PopupItem::Item("Sposta su".to_string(), Msg::DockMove(dock, -1)),
             PopupItem::Item("Sposta giù".to_string(), Msg::DockMove(dock, 1)),
+            PopupItem::Sep,
+            PopupItem::Item(
+                "Stacca in finestra".to_string(),
+                Msg::DetachPanel(dock as u8),
+            ),
             PopupItem::Sep,
             PopupItem::Item("Chiudi".to_string(), Msg::CloseDock(dock)),
         ]));

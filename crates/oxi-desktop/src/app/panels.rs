@@ -752,6 +752,15 @@ pub(crate) fn panel_name(panel: u8) -> &'static str {
 /// (il pannello attivo del gruppo resta comunque visibile) e
 /// LanguageTool solo se abilitato (o attivo).
 pub(crate) fn panel_tab_visible(state: &State, panel: u8, is_active: bool) -> bool {
+    // Pannello staccato in una finestra separata: non compare tra le
+    // schede del gruppo (e il gruppo ripiega su un altro pannello).
+    if state
+        .detached_panels
+        .values()
+        .any(|&detached| detached == panel)
+    {
+        return false;
+    }
     match panel {
         16 => state.rest.loaded || is_active,
         17 => state.pq.loaded || is_active,
@@ -772,6 +781,31 @@ pub(crate) fn panel_tab_visible(state: &State, panel: u8, is_active: bool) -> bo
 /// (stesso match di `bottom_panel`: Build, Clip, Data, REST, Ricerca,
 /// LanguageTool, Riferimenti, Frequenza).
 pub(crate) fn dock_body(state: &State, panel: u8) -> Element<'_, Msg> {
+    // Pannello staccato: nella finestra principale non si rende (lo
+    // mostra solo la sua finestra, via `detached_dock_body`).
+    if state
+        .detached_panels
+        .values()
+        .any(|&detached| detached == panel)
+    {
+        return Space::new().into();
+    }
+    dock_body_render(state, panel)
+}
+
+/// Corpo del pannello nella finestra in cui è staccato: come
+/// `dock_body` senza la guardia anti-duplicazione. Per Cerca il
+/// corpo si rende anche da fluttuante, perché qui sostituisce
+/// l'overlay fluttuante (che il layout non mostra più, da staccato).
+pub(crate) fn detached_dock_body(state: &State, panel: u8) -> Element<'_, Msg> {
+    if panel == oxi_session::PANEL_FIND {
+        find_dock::view(state)
+    } else {
+        dock_body_render(state, panel)
+    }
+}
+
+fn dock_body_render(state: &State, panel: u8) -> Element<'_, Msg> {
     match panel {
         0 => file_browser::view(state),
         1 => outline_view(state),
@@ -959,16 +993,27 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
         ),
     ]
     .spacing(1);
-    let body: Element<'_, Msg> = match state.panels.bottom_tab {
-        3 => clip_history::view(state),
-        4 => spreadsheet_view(state),
-        rest_panel::TAB => rest_panel::view(state),
-        pq_panel::TAB => pq_panel::view(state),
-        lt_panel::TAB => lt_panel::view(state),
-        global_refs_panel::TAB => global_refs_panel::view(state),
-        word_freq_panel::TAB => word_freq_panel::view(state),
-        find_dock::TAB => find_dock::view(state),
-        _ => build_panel::view(state),
+    // Pannello inferiore staccato: il corpo vive nella sua finestra.
+    let body: Element<'_, Msg> = if oxi_session::panel_of_bottom_tab(state.panels.bottom_tab)
+        .is_some_and(|panel| {
+            state
+                .detached_panels
+                .values()
+                .any(|&detached| detached == panel)
+        }) {
+        Space::new().into()
+    } else {
+        match state.panels.bottom_tab {
+            3 => clip_history::view(state),
+            4 => spreadsheet_view(state),
+            rest_panel::TAB => rest_panel::view(state),
+            pq_panel::TAB => pq_panel::view(state),
+            lt_panel::TAB => lt_panel::view(state),
+            global_refs_panel::TAB => global_refs_panel::view(state),
+            word_freq_panel::TAB => word_freq_panel::view(state),
+            find_dock::TAB => find_dock::view(state),
+            _ => build_panel::view(state),
+        }
     };
     container(column![header, body].height(Length::Fill))
         .height(Length::Fixed(f32::from(
@@ -988,6 +1033,14 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
 }
 
 pub(crate) fn right_panel(state: &State, vertical: bool) -> Element<'_, Msg> {
+    // Anteprima staccata in una finestra separata: niente duplicato.
+    if state
+        .detached_panels
+        .values()
+        .any(|&detached| detached == oxi_session::PANEL_PREVIEW)
+    {
+        return Space::new().into();
+    }
     let c = chrome(state);
     let header = row![
         iced::widget::tooltip(

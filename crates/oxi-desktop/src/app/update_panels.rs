@@ -35,6 +35,7 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::CsvRemember(..)
             | Msg::Db(..)
             | Msg::DbConn(..)
+            | Msg::DetachPanel(..)
             | Msg::DockSide(..)
             | Msg::ExternalChange(..)
             | Msg::FileBrowserChoose
@@ -93,6 +94,7 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::Pq(..)
             | Msg::Project(..)
             | Msg::ProjectOpen(..)
+            | Msg::ReattachPanel(..)
             | Msg::ResetPanelSize(..)
             | Msg::Rest(..)
             | Msg::SettingToggle(..)
@@ -114,7 +116,7 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::ToggleLeftPanel
             | Msg::ToggleRightPanel
             | Msg::WebSearch(..)
-            | Msg::WindowFocused
+            | Msg::WindowFocused(..)
             | Msg::WordFreq(..)
     )
 }
@@ -607,6 +609,42 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             state.popup_menu = None;
             state.set_editor_keyboard(true);
         }
+        Msg::DetachPanel(panel) => {
+            if state
+                .detached_panels
+                .values()
+                .any(|&detached| detached == panel)
+            {
+                return Task::none();
+            }
+            let (id, task) = iced::window::open(iced::window::Settings {
+                size: Size::new(760.0, 520.0),
+                min_size: Some(Size::new(320.0, 200.0)),
+                exit_on_close_request: false,
+                ..Default::default()
+            });
+            state.detached_panels.insert(id, panel);
+            if panel == oxi_session::PANEL_FIND {
+                state.find_open = false;
+            }
+            state.popup_menu = None;
+            state.set_editor_keyboard(true);
+            return task.map(|_| Msg::Nothing);
+        }
+        Msg::ReattachPanel(id) => {
+            if let Some(panel) = state.detached_panels.remove(&id) {
+                state.panels.activate_panel(panel);
+            }
+            state.popup_menu = None;
+            state.set_editor_keyboard(true);
+            let close = iced::window::close(id);
+            // Daemon: se la principale è già chiusa e questo era
+            // l'ultimo pannello staccato, esci (niente finestre = processo).
+            if state.main_closed && state.detached_panels.is_empty() {
+                return Task::batch([close, iced::exit()]);
+            }
+            return close;
+        }
         Msg::DockDragHover(target) => {
             // Solo registrazione: la preview è render (layout), il
             // commit è al rilascio (`finish_dock_drag`).
@@ -901,7 +939,7 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::Compare(edit) => return compare_view::update(state, edit),
         // Ciò che è stato copiato in altre applicazioni mentre si era via.
-        Msg::WindowFocused => return iced::clipboard::read().map(Msg::ClipboardSeed),
+        Msg::WindowFocused(_) => return iced::clipboard::read().map(Msg::ClipboardSeed),
         Msg::History(edit) => return local_history::update(state, edit),
         Msg::GitRefresh => {
             let dir = git_panel::search_dir(state);

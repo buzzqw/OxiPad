@@ -33,12 +33,17 @@
       REST/DB/FTP/AI on the real crates, Postgres TLS `sslmode` in
       `oxi-db`, shared `oxi-ai` crate, ABI 3 `ai_chat`/`http_post`
       for WASM guests): MySQL TLS certificate options in `oxi-db`
-      (today crate defaults), streaming `ai_chat` for WASM guests
-      (needs a chunked-import design; non-streaming is the contract).
-- [ ] Floating panel *windows* (true multi-window): deferred, needs
-      the multi-window `daemon()` conversion. In-window docking is
-      complete, Find panel included (panel 21, draggable between
-      areas like the others; floating mode stays a separate option).
+      (today crate defaults).
+- [ ] Detached panel windows (done via `daemon()` conversion):
+      residuals — detached state is not persisted across restarts
+      (panels come back docked), detached windows show the main
+      window title, and mouse/key events from detached windows are
+      not gated by window id (drag state lives in the main window).
+- [ ] Test-infra flake: `paths::TEST_HOME` is one global shared by
+      all parallel tests; env-dependent tests (crash recovery,
+      clipboard history) can rarely stomp each other's home under
+      load. Mitigated locally in the recovery test (captured path +
+      brief wait); a structural fix is a per-test-thread home.
 
 ### Platform and accessibility
 

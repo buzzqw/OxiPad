@@ -79,7 +79,7 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::ToolbarContextMenu
             | Msg::ToolbarEdit(..)
             | Msg::WikilinkPicked(..)
-            | Msg::WindowUnfocused
+            | Msg::WindowUnfocused(..)
     )
 }
 
@@ -348,7 +348,7 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.status = format!("Terminale esterno: {error}");
             }
         }
-        Msg::WindowUnfocused => {
+        Msg::WindowUnfocused(_) => {
             if state.settings.autosave_on_focus_loss() {
                 save_all_documents(state);
                 state.status = "Autosave alla perdita di focus".to_string();

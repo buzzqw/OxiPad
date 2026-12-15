@@ -992,7 +992,7 @@ enum Msg {
     RecoveryAccept,
     RecoveryDecline,
     /// Annulla: chiude e rimette le impostazioni di quando si è aperto.
-    WindowUnfocused,
+    WindowUnfocused(iced::window::Id),
     ExternalTerminalDone(Result<(), String>),
     RefCheckClose,
     RefCheckGoto(usize),
@@ -1194,7 +1194,7 @@ enum Msg {
     CsvOpen(u8),
     CsvRemember(bool),
     Compare(compare_view::Edit),
-    WindowFocused,
+    WindowFocused(iced::window::Id),
     History(local_history::Edit),
     GitRefresh,
     GitSnapshotDone(Option<(PathBuf, Vec<gitview::RepoEntry>, Option<String>)>),
@@ -1305,6 +1305,12 @@ enum Msg {
     PluginPasswordSubmit,
     PluginPasswordCancel,
     CompareClipboard(Option<String>),
+    /// Stacca un pannello in una finestra separata (gestita in
+    /// `app/update_panels.rs`).
+    DetachPanel(u8),
+    /// Riaggancia il pannello della finestra separata indicata
+    /// (gestita in `app/update_panels.rs`).
+    ReattachPanel(iced::window::Id),
     RequestClose(iced::window::Id),
     ConfirmWindowClose,
     CancelWindowClose,
@@ -1317,7 +1323,7 @@ enum Msg {
     StartResizePreviewLeft,
     StartResizePreviewBottom,
     SettingsLeftWidth(i64),
-    WindowResized(iced::Size),
+    WindowResized(iced::window::Id, iced::Size),
     BenchTick,
     /// Timer del ricalcolo differito di outline/anteprima.
     PanelsRefresh(u64),
@@ -2130,6 +2136,13 @@ struct State {
     editor_keyboard: bool,
     resizing: Option<ResizeKind>,
     window_size: (f32, f32),
+    /// Finestra principale del daemon (None prima di `boot`/nei test).
+    main_window: Option<iced::window::Id>,
+    /// Finestre staccate: id finestra -> pannello mostrato.
+    detached_panels: std::collections::HashMap<iced::window::Id, u8>,
+    /// La finestra principale è stata chiusa (il daemon continua finché
+    /// restano finestre staccate; si esce quando si chiude l'ultima).
+    main_closed: bool,
     pending_window_close: Option<iced::window::Id>,
     pending_quit: bool,
     /// Generazione del ricalcolo differito di outline/anteprima: un tasto
@@ -3097,22 +3110,13 @@ fn main() -> iced::Result {
         return Ok(());
     }
     ensure_sans_serif_family();
-    let result = iced::application(State::new, update, view)
-        .title(window_title)
-        .theme(theme)
+    // Daemon multi-finestra: nessuna finestra di default, la principale
+    // viene aperta da `boot` (che ne registra l'id in `main_window`).
+    let result = iced::daemon(boot, update, root_view)
+        .title(window_title_for)
+        .theme(theme_for)
         // Zoom dell'interfaccia (Preferenze › Aspetto, accessibilità).
-        .scale_factor(|state: &State| state.settings.ui_scale())
-        // Sotto ~870 px la barra dei menu sborda e le ultime voci (Finestre,
-        // Aiuto) diventano irraggiungibili: la finestra non può scendere
-        // sotto la larghezza che le contiene tutte.
-        // `exit_on_close_request(false)`: la X deve arrivare alla subscription
-        // come CloseRequested, altrimenti la sessione non viene salvata.
-        .window(iced::window::Settings {
-            size: Size::new(INITIAL_WINDOW.0, INITIAL_WINDOW.1),
-            min_size: Some(min_window_size(startup_ui_scale())),
-            exit_on_close_request: false,
-            ..Default::default()
-        })
+        .scale_factor(ui_scale_for)
         .subscription(|state| {
             // Il tick ricostruisce l'intera vista: 2 s costavano ~2% di CPU
             // inattiva sotto Xvfb e un file da 3 MB pagava ~0,2 s per
@@ -3135,7 +3139,12 @@ fn main() -> iced::Result {
                 keyboard::listen().map(Msg::Key),
                 single_instance::subscription(),
                 iced::window::close_requests().map(Msg::RequestClose),
-                iced::event::listen_raw(|event, status, _window| match event {
+                // Solo focus/resize passano l'id finestra (filtrati in
+                // `update` sulla finestra principale); gli eventi mouse
+                // restano non filtrati, come prima del daemon, perché
+                // pointer/drag menu vivono nella finestra principale e
+                // senza drag attivo i loro handler sono no-op.
+                iced::event::listen_raw(|event, status, window| match event {
                     // Tasto destro: annullo del drag (se attivo, vedi handler).
                     iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
                         iced::mouse::Button::Right,
@@ -3162,12 +3171,14 @@ fn main() -> iced::Result {
                         Some(Msg::FileDropped(path))
                     }
                     iced::Event::Window(iced::window::Event::Unfocused) => {
-                        Some(Msg::WindowUnfocused)
+                        Some(Msg::WindowUnfocused(window))
                     }
-                    iced::Event::Window(iced::window::Event::Focused) => Some(Msg::WindowFocused),
+                    iced::Event::Window(iced::window::Event::Focused) => {
+                        Some(Msg::WindowFocused(window))
+                    }
                     _ => None,
                 }),
-                iced::window::resize_events().map(|(_id, size)| Msg::WindowResized(size)),
+                iced::window::resize_events().map(|(id, size)| Msg::WindowResized(id, size)),
                 iced::time::every(tick).map(|_| Msg::Tick),
                 ai_panel::subscription(state),
                 if state.panels.bottom_open
@@ -3185,6 +3196,58 @@ fn main() -> iced::Result {
     // Come upstream: il server LanguageTool avviato da OxiPad si ferma.
     oxi_plugin::languagetool::stop_server();
     result
+}
+
+/// Avvio del daemon: stato più apertura della finestra principale.
+/// Sotto ~870 px la barra dei menu sborda e le ultime voci (Finestre,
+/// Aiuto) diventano irraggiungibili: la finestra non può scendere
+/// sotto la larghezza che le contiene tutte.
+/// `exit_on_close_request(false)`: la X deve arrivare alla subscription
+/// come CloseRequested, altrimenti la sessione non viene salvata.
+fn boot() -> (State, Task<Msg>) {
+    let (mut state, task) = State::new();
+    let (main_id, open_task) = iced::window::open(iced::window::Settings {
+        size: Size::new(INITIAL_WINDOW.0, INITIAL_WINDOW.1),
+        min_size: Some(min_window_size(startup_ui_scale())),
+        exit_on_close_request: false,
+        ..Default::default()
+    });
+    state.main_window = Some(main_id);
+    (state, Task::batch([task, open_task.map(|_| Msg::Nothing)]))
+}
+
+/// Vista della finestra principale: delega a `layout::view` (importata
+/// via `app::*`), che resta a un argomento per i test (`visual_tests`,
+/// `menu_audit`, benchmark P2) e per `view_inner`.
+fn view_main(state: &State) -> Element<'_, Msg> {
+    view(state)
+}
+
+/// Dispatcher del daemon: finestra principale (o id ignoto/pre-boot)
+/// → vista normale; finestra staccata → solo il suo pannello.
+fn root_view(state: &State, window: iced::window::Id) -> Element<'_, Msg> {
+    if state.main_window.is_none() || state.main_window == Some(window) {
+        return view_main(state);
+    }
+    if let Some(panel) = state.detached_panels.get(&window) {
+        return app::layout::detached_panel_view(state, window, *panel);
+    }
+    view_main(state)
+}
+
+/// Titolo per la finestra principale (daemon: firma con id finestra).
+fn window_title_for(state: &State, _window: iced::window::Id) -> String {
+    window_title(state)
+}
+
+/// Tema per-finestra del daemon (stessa scelta per ogni finestra).
+fn theme_for(state: &State, _window: iced::window::Id) -> Theme {
+    theme(state)
+}
+
+/// Scala interfaccia per-finestra del daemon.
+fn ui_scale_for(state: &State, _window: iced::window::Id) -> f32 {
+    state.settings.ui_scale()
 }
 
 fn theme(state: &State) -> Theme {
@@ -3214,6 +3277,18 @@ fn window_title(state: &State) -> String {
 }
 
 fn update(state: &mut State, msg: Msg) -> Task<Msg> {
+    // Eventi di finestra delle finestre staccate: focus e resize non
+    // toccano lo stato della finestra principale (autosave, seed
+    // appunti, `window_size`, drag). Con `main_window` None (test,
+    // stato pre-boot) l'id è accettato, come prima del daemon.
+    let from_other_window = matches!(
+        &msg,
+        Msg::WindowFocused(id) | Msg::WindowUnfocused(id) | Msg::WindowResized(id, _)
+            if state.main_window.is_some_and(|main| main != *id)
+    );
+    if from_other_window {
+        return Task::none();
+    }
     // Drag transato (step 5): Esc durante un drag mosso annulla prima di
     // ogni altra logica Esc, qualunque strada prenda il tasto (widget che
     // cattura -> `EscapeCaptured`, nessuno -> `Key`). La perdita di focus
@@ -3231,7 +3306,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         }) if esc_cancels_drag => Msg::DockDragCancel,
         _ => msg,
     };
-    if matches!(msg, Msg::WindowUnfocused) {
+    if matches!(msg, Msg::WindowUnfocused(_)) {
         cancel_dock_drag(state);
     }
     // La lingua può cambiare da Preferenze, menu o file ricaricato:
@@ -3260,7 +3335,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
             | Msg::ToolHover(_)
             | Msg::ToolLeave(_)
             | Msg::MenuScroll { .. }
-            | Msg::WindowResized(_)
+            | Msg::WindowResized(..)
             | Msg::Editor(_)
             // Rilascio tasti e modificatori non toccano il contesto
             // (`ModifiersChanged` aggiorna solo `key_modifiers`): prima
@@ -3754,13 +3829,34 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::RequestClose(id) => {
+            // Finestra staccata: si riaggancia il pannello, niente
+            // conferma (i documenti restano nella finestra principale).
+            if let Some(panel) = state.detached_panels.remove(&id) {
+                state.panels.activate_panel(panel);
+                let close = iced::window::close(id);
+                if state.main_closed && state.detached_panels.is_empty() {
+                    return Task::batch([close, iced::exit()]);
+                }
+                return close;
+            }
+            let is_main = state.main_window.is_none() || state.main_window == Some(id);
             if state.has_modified_documents() {
                 state.pending_window_close = Some(id);
                 state.pending_quit = false;
             } else {
                 state.save_workspace();
                 recovery::clear();
-                return iced::window::close(id);
+                if is_main {
+                    state.main_closed = true;
+                }
+                let close = iced::window::close(id);
+                // Il daemon non si ferma da solo alla chiusura
+                // dell'ultima finestra: uscita esplicita se non
+                // restano finestre staccate.
+                if is_main && state.detached_panels.is_empty() {
+                    return Task::batch([close, iced::exit()]);
+                }
+                return close;
             }
         }
         Msg::ConfirmWindowClose => {
@@ -3769,7 +3865,23 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             state.save_workspace();
             recovery::clear();
             if let Some(id) = window {
-                return iced::window::close(id);
+                if let Some(panel) = state.detached_panels.remove(&id) {
+                    state.panels.activate_panel(panel);
+                    let close = iced::window::close(id);
+                    if state.main_closed && state.detached_panels.is_empty() {
+                        return Task::batch([close, iced::exit()]);
+                    }
+                    return close;
+                }
+                let is_main = state.main_window.is_none() || state.main_window == Some(id);
+                if is_main {
+                    state.main_closed = true;
+                }
+                let close = iced::window::close(id);
+                if is_main && state.detached_panels.is_empty() {
+                    return Task::batch([close, iced::exit()]);
+                }
+                return close;
             }
             if quit {
                 state.settings.flush_usage_counts();
@@ -3839,7 +3951,12 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
         }
-        Msg::WindowResized(size) => {
+        Msg::WindowResized(_id, size) => {
+            // Solo la finestra principale: gli resize delle staccate
+            // sono già filtrati in `update`, qui solo difesa in profondità.
+            if state.main_window.is_some_and(|main| main != _id) {
+                return Task::none();
+            }
             state.window_size = (size.width, size.height);
             resize_terminal_pty(state);
             if let Some(tab) = state.active() {

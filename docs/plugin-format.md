@@ -131,17 +131,30 @@ returns `{"ok":false,"error":…}` instead of trapping.
 
 ## ABI 3 (domain imports)
 
-Manifests with `api = 3` additionally get two imports (same packed-
-pointer JSON protocol; an ABI 2 module importing them still fails
-instantiation):
+Manifests with `api = 3` additionally get these imports (same
+packed-pointer JSON protocol; an ABI 2 module importing them still
+fails instantiation):
 
 | Import | Capability | Request | Result |
 |---|---|---|---|
 | `oxipad.http_post` | `net` + host `allow_network` | `{"url", "body"?, "headers"?: {name: value}}` | `{"status": N, "content_type"?, "body": …}` (512 KiB cap) |
 | `oxipad.ai_chat` | `ai` + host AI template | `{"prompt"}` or `{"messages": [{"role","content"}…], "system"?, "model"?}` | `{"output": …}` (2 MiB cap) |
+| `oxipad.ai_stream_begin` | `ai` + host AI template | `{"prompt"}` or `{"messages": [{"role","content"}…], "system"?, "model"?}` (same fields and caps as `ai_chat`) | `{"session": <id>}` |
+| `oxipad.ai_stream_next` | `ai` + live session | `{"session": id}` | `{"text": "…", "think": "…", "done": bool}` (blocks up to 300 s for at least one provider event, then drains immediately available events) |
+| `oxipad.ai_stream_cancel` | `ai` + live session | `{"session": id}` | `{"cancelled": true}` |
 
-`ai_chat` is non-streaming (the synchronous import protocol has no
-chunk channel; streaming lives in the desktop AI panel). The guest
+Streaming is chunked within a single guest invocation: all three
+calls happen inside ONE `oxipad_call` — `ai_stream_begin`, then
+`ai_stream_next` repeatedly, then optionally `ai_stream_cancel` —
+and sessions do not survive across `oxipad_call` calls (at most 4
+concurrent sessions; a fifth is refused). `ai_stream_next` returns
+`done: true` when the provider stream has ended and the buffer is
+drained, and the session is then removed; an unknown session id is
+an error. Usage, speed and notes are not exposed to guests: the
+guest accumulates `text` (and `think`) itself, the imports only move
+chunks. `ai_chat` remains the one-shot path for a complete reply.
+
+`ai_chat` returns the complete reply in one call. The guest
 never sees credentials: provider, model, base URL and API key come
 from a host-side template (`HostLimits::ai`, populated by the desktop
 from the AI panel settings — `ai_panel::plugin_ai_template`); with no
@@ -150,8 +163,8 @@ refused with an error. Guest overrides are validated (message count
 and sizes capped, unknown roles rejected; `system` messages fold
 into the system prompt).
 
-Both use the shared `oxi-ai` crate (provider builders and response
-parsers) that also backs the desktop AI panel and the `oxipad.ai`
+The AI imports use the shared `oxi-ai` crate (provider builders and
+response parsers) that also backs the desktop AI panel and the `oxipad.ai`
 builtin, so all three paths shape requests identically.
 
 ## Walkthrough: build your first plugin

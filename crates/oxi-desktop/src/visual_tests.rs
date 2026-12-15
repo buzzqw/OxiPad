@@ -1633,7 +1633,10 @@ fn preferences_buttons_are_visible_on_every_tab_at_the_default_size() {
     let env = Env::new("vista-preferenze-pulsanti");
     let (mut state, _) = fresh(&env, 1, Doc::Tex);
     let size = iced::Size::new(1200.0, 750.0);
-    let _ = update(&mut state, Msg::WindowResized(size));
+    let _ = update(
+        &mut state,
+        Msg::WindowResized(iced::window::Id::unique(), size),
+    );
     let _ = update(&mut state, Msg::Activate(Action::Preferences));
     for tab in 0..=8 {
         let _ = update(&mut state, Msg::Preferences(preferences::Edit::Tab(tab)));
