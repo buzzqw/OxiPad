@@ -65,6 +65,67 @@ The interface consists of:
 - **Statusbar**: line/column, encoding, line ending, zoom, insert mode; with selected text shows `(selection: N chars / M bytes, K lines)`
 - **Dock panels**: twelve left tabs (File, Structure/Function List, Plugins, Search in Files, Project, Include, Git, JSON/XML Structure, Hex Viewer, Web Search, AI Assistant, FTP/SFTP/SMB Navigator), four bottom tabs (Build, Terminal, Clipboard, Data (CSV); index 2 is intentionally free), and a right-side Preview panel. Panels dock to any of the four areas and can be tabbed; see [section 11](#11-side-and-bottom-panels); any panel can also be detached into its own OS window from its header/tab context menu ("Detach into window"), besides the Find panel's own floating mode
 
+### Environment variables
+
+OxiPad reads a small set of `OXIPAD_*` environment variables. They are optional overrides for scripts, tests and headless runs; normal interactive use needs none of them. Variables checked by presence (`var_os().is_some()`) are enabled by any value, including an empty one. Value variables are read at the point of use below, so changes usually require restarting OxiPad or the relevant operation.
+
+#### Profile and paths
+
+| Variable | Effect |
+|---|---|
+| `OXIPAD_HOME` | Roots configuration, data, sessions and plugins under one directory (`config/` and `data/` below it). It also namespaces the single-instance socket, so a different home can run a separate instance. |
+| `OXIPAD_MANUAL` | First candidate path for the built-in manual opened by **Help → Manual**. |
+| `OXIPAD_PLUGIN_PUBKEY` | Build-time variable: embeds the official plugin-catalog public key in the binary. At runtime it is only a development fallback when no key is embedded. |
+
+#### Behaviour toggles
+
+| Variable | Effect |
+|---|---|
+| `OXIPAD_NO_UPDATE_CHECK` | Skips the online update check. |
+| `OXIPAD_NO_OPEN` | `open_url()` does not launch `xdg-open`; it only reports the URL. Useful in tests and locked-down desktops. |
+| `OXIPAD_NO_PRINT` | Disables sending print jobs (the print dialogs still work as previews). |
+| `OXIPAD_NO_CLIPBOARD_IMAGE` | Disables clipboard image probing for smart paste. |
+| `OXIPAD_GPU_PROBE_ALL` | Disables OxiPad's automatic Vulkan driver selection (the same opt-out as setting `WGPU_BACKEND` or `VK_LOADER_DRIVERS_SELECT` yourself). |
+
+#### PDF preview and LSP
+
+| Variable | Effect |
+|---|---|
+| `OXIPAD_PDF_RENDERER` | Forces the preview backend: `pdftoppm` (Poppler) or `hayro` (built-in Rust renderer). Beats the saved preference; invalid values fall back to the preference. |
+| `OXIPAD_PDF_DEBUG` | Enables extra PDF-render diagnostics in the status/log output. |
+| `OXIPAD_LSP_COMMAND` | Overrides the LSP server command for every file: a program name followed by whitespace-separated arguments, e.g. `OXIPAD_LSP_COMMAND="texlab"`. |
+
+#### AI, database, FTP and web-service endpoints
+
+These variables are mostly fallbacks/overrides for the built-in plugins and tools. Saved settings and the secret store remain the primary configuration in the desktop panels.
+
+| Variable | Effect |
+|---|---|
+| `OXIPAD_AI_ENDPOINT` | Legacy AI plugin endpoint. Wins over the injected `ai_endpoint` setting. Ignored when the desktop AI panel supplies a provider (`ai_provider`). |
+| `OXIPAD_AI_MODEL` | Legacy AI plugin model. Wins over the injected `ai_model` setting. Ignored on the panel-provider path. |
+| `OXIPAD_AI_KEY` | Legacy AI plugin API key, used only when no `ai_api_key` was injected. Ignored on the panel-provider path. |
+| `OXIPAD_DB_PATH` | Fallback SQLite file for the database plugin when no panel/injected `database` path is set. |
+| `OXIPAD_DB_PASSWORD` | Fallback database password for the database plugin when no secret was injected. Never put real passwords in panel fields; prefer the secret store. |
+| `OXIPAD_FTP_URL` | Fallback FTP/FTPS/SFTP URL for the FTP plugin when neither the URL field nor the selection provides one. |
+| `OXIPAD_FTP_KNOWN_HOSTS` | Fallback SFTP `known_hosts` file, after the injected path. Defaults to `$TMPDIR/oxipad-known_hosts`. |
+| `OXIPAD_LANGUAGETOOL_URL` | LanguageTool endpoint override. In the desktop panel it beats the saved endpoint; in the plugin the order is panel parameter → this variable → injected setting → `http://127.0.0.1:8081/v2/check`. |
+| `OXIPAD_LANGUAGETOOL_LANG` | LanguageTool language for the plugin path, after the panel/injected language and before the `it` default. The desktop panel uses its setting. |
+| `OXIPAD_WIKIPEDIA_API` | Overrides the Wikipedia API endpoint used by web search. |
+| `OXIPAD_DUCKDUCKGO_URL` | Overrides the DuckDuckGo endpoint used by the built-in web-search plugin. |
+
+#### Diagnostics and benchmarks
+
+| Variable | Effect |
+|---|---|
+| `OXIPAD_P2_BENCH` | Runs the headless P2 benchmark (300 synthetic key+view iterations) and exits without opening the GUI. Checked after `--version`/`--help`. |
+| `OXIPAD_P2_FILE` | File whose contents the P2 benchmark uses; otherwise it generates 1 MiB of synthetic text. |
+| `OXIPAD_UI_BENCH` | Enables UI timing instrumentation for keystrokes/draws. |
+| `OXIPAD_UI_BENCH_OUT` | CSV output path for UI benchmark samples (default `./oxipad-ui-bench.csv`, appended). |
+| `OXIPAD_UI_BENCH_DEBUG` | Prints UI benchmark debug lines. |
+| `OXIPAD_UI_BENCH_NO_DEBOUNCE` | Disables outline/preview debounce for A/B benchmark runs. |
+
+Internal variables set by OxiPad itself or used only by the test harness (`OXIPAD_BIB_BACKEND` for child BibTeX processes, `OXIPAD_VERSION`/`OXIPAD_GIT_HASH` at build time, and the `OXIPAD_*_TEST` gates) are not user configuration and are intentionally not documented as features.
+
 ---
 
 ## 2. File Management
