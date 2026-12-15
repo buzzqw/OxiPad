@@ -445,6 +445,7 @@ impl State {
             focused_window: None,
             floating_panels,
             floating_drag: None,
+            floating_snap: None,
             main_closed: false,
             pending_window_close: None,
             pending_quit: false,

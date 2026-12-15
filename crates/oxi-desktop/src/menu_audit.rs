@@ -8937,7 +8937,10 @@ fn floating_panels_toggle_drag_and_incremental_bar_moves() {
     let origin = state.floating_panels[&13];
     // Trascinamento: puntatore, presa, movimento, rilascio.
     let _ = update(&mut state, Msg::Pointer(iced::Point::new(700.0, 400.0)));
-    let _ = update(&mut state, Msg::FloatPanelDragStart(13));
+    let _ = update(
+        &mut state,
+        Msg::FloatPanelDragStart(13, iced::Point::new(700.0, 400.0)),
+    );
     assert_eq!(state.floating_drag.map(|drag| drag.panel), Some(13));
     let _ = update(&mut state, Msg::Pointer(iced::Point::new(800.0, 500.0)));
     let moved = state.floating_panels[&13];
@@ -8971,6 +8974,51 @@ fn floating_panels_toggle_drag_and_incremental_bar_moves() {
     assert_eq!(bar_pos, Some((410.0, 234.0)));
     let _ = update(&mut state, Msg::PointerRelease);
     assert_eq!(state.settings.incremental_pos(), bar_pos);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Il gesto senza menu: trascinare la scheda/titolo in mezzo
+/// all'editor e rilasciare rende il pannello flottante lì; trascinarne
+/// l'intestazione su un bordo lo aggancia magneticamente in quell'area
+/// (orientamento dell'area: verticale a sinistra/destra).
+#[test]
+fn dock_drag_to_center_floats_and_snap_back_to_edge() {
+    isolate_network();
+    let env = Env::new("dock-drag-float");
+    let (mut state, _rt) = fresh(&env, 967, Doc::Tex);
+    state.panels.activate_panel(13);
+    // Presa sulla scheda Build e trascinamento verso il centro.
+    let _ = update(&mut state, Msg::Pointer(iced::Point::new(700.0, 400.0)));
+    let _ = update(&mut state, Msg::DockDragStart(13));
+    let _ = update(&mut state, Msg::Pointer(iced::Point::new(760.0, 440.0)));
+    assert!(state.dock_drag.as_ref().is_some_and(|drag| drag.moved));
+    let _ = update(&mut state, Msg::PointerRelease);
+    assert!(state.dock_drag.is_none());
+    assert!(
+        state.floating_panels.contains_key(&13),
+        "rilascio al centro: pannello flottante"
+    );
+    assert!(state.panels.panel_open(13));
+    // Trascinamento dell'intestazione verso il bordo sinistro.
+    let origin = state.floating_panels[&13];
+    let grab_at = iced::Point::new(origin.0 + 100.0, origin.1 + 10.0);
+    let _ = update(&mut state, Msg::Pointer(grab_at));
+    let _ = update(&mut state, Msg::FloatPanelDragStart(13, grab_at));
+    assert!(state.floating_drag.is_some());
+    let _ = update(&mut state, Msg::Pointer(iced::Point::new(10.0, 400.0)));
+    assert_eq!(state.floating_snap, Some(oxi_session::DockArea::Left));
+    let _ = update(&mut state, Msg::PointerRelease);
+    assert!(
+        !state.floating_panels.contains_key(&13),
+        "agganciato al bordo"
+    );
+    assert_eq!(
+        state.panels.panel_location(13).map(|(area, _, _)| area),
+        Some(oxi_session::DockArea::Left),
+        "il pannello deve stare nell'area sinistra (striscia verticale)"
+    );
+    assert!(state.panels.panel_open(13));
+    assert!(state.settings.floating_panels().is_empty());
     let _ = fs::remove_dir_all(&env.root);
 }
 

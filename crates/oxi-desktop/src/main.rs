@@ -1318,9 +1318,9 @@ enum Msg {
     FloatPanel(u8),
     /// Chiude il pannello togliendolo anche dal flottante.
     FloatPanelClose(u8),
-    /// Inizio del trascinamento dell'intestazione flottante (il
-    /// puntatore corrente sta in `State::pointer_pos`).
-    FloatPanelDragStart(u8),
+    /// Inizio del trascinamento dell'intestazione flottante
+    /// (pressione dal canvas dell'intestazione, coordinate di finestra).
+    FloatPanelDragStart(u8, iced::Point),
     RequestClose(iced::window::Id),
     ConfirmWindowClose,
     CancelWindowClose,
@@ -2172,6 +2172,9 @@ struct State {
     floating_panels: std::collections::HashMap<u8, (f32, f32)>,
     /// Trascinamento in corso dell'intestazione di un pannello flottante.
     floating_drag: Option<FloatPanelDrag>,
+    /// Bordo magnetico sotto il puntatore durante il trascinamento di
+    /// un flottante: al rilascio il pannello si aggancia lì.
+    floating_snap: Option<oxi_session::DockArea>,
     /// La finestra principale è stata chiusa (il daemon continua finché
     /// restano finestre staccate; si esce quando si chiude l'ultima).
     main_closed: bool,
@@ -3565,6 +3568,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
     let typed = matches!(msg, Msg::Editor(EditorMsg::Key(_)));
     find_dock::remember(state, &msg);
     float_remember(state, &msg);
+    dock_drag_remember(state, &msg);
     incremental::remember(state, &msg);
     macros::record_find_msg(state, &msg);
     // Arma il watch di rinomina ambiente col nome PRE-modifica: senza,
@@ -5246,6 +5250,27 @@ fn finish_dock_drag(state: &mut State, drag: DockDrag) -> Task<Msg> {
         return Task::none();
     }
     let Some(target) = drag.target else {
+        // Rilasciato senza destinazione (in mezzo all'editor, lontano
+        // dai bordi che attraggono magneticamente): il pannello
+        // diventa flottante dove si trova il puntatore.
+        let panel = drag.panel;
+        if panel == oxi_session::PANEL_FIND {
+            state.settings.set_find_floating(true);
+            state.status = format!("Pannello flottante: {}", panel_name(panel));
+        } else if !state
+            .detached_panels
+            .values()
+            .any(|&detached| detached == panel)
+        {
+            state.panels.activate_panel(panel);
+            let origin = clamp_float_origin(
+                state,
+                (state.pointer_pos.0 - 80.0, state.pointer_pos.1 - 14.0),
+            );
+            state.floating_panels.insert(panel, origin);
+            state.persist_floating_panels();
+            state.status = format!("Pannello flottante: {}", panel_name(panel));
+        }
         return Task::none();
     };
     let panel = drag.panel;

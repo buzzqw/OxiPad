@@ -848,9 +848,115 @@ pub(crate) fn default_float_origin(state: &State, panel: u8) -> (f32, f32) {
     )
 }
 
+/// Larghezza/altezza occupata da un'area dock se ha pannelli aperti.
+fn dock_used(state: &State, area: oxi_session::DockArea) -> f32 {
+    if !state.panels.has_dock_layout() {
+        return 0.0;
+    }
+    let area_state = &state.panels.dock_layout.areas[area.index()];
+    let open = area_state
+        .groups
+        .iter()
+        .flat_map(|group| group.panels.iter())
+        .any(|&panel| state.panels.panel_open(panel));
+    if open {
+        f32::from(area_state.size_or(area))
+    } else {
+        0.0
+    }
+}
+
+/// Il punto è nell'area centrale dell'editor (lontano dai dock):
+/// un drag titolo rilasciato lì diventa flottante, quindi la
+/// destinazione registrata dai dock va azzerata entrando qui.
+fn in_central_editor(state: &State, at: iced::Point) -> bool {
+    let (w, h) = state.window_size;
+    let (left_area, right_area) = if state.settings.left_panel_on_right() {
+        (oxi_session::DockArea::Right, oxi_session::DockArea::Left)
+    } else {
+        (oxi_session::DockArea::Left, oxi_session::DockArea::Right)
+    };
+    let x0 = dock_used(state, left_area);
+    let x1 = w - dock_used(state, right_area);
+    let y0 = toolbars::editor_top(state) + dock_used(state, oxi_session::DockArea::Top);
+    let statusbar = if state.settings.statusbar() && !state.focus_mode {
+        26.0
+    } else {
+        0.0
+    };
+    let y1 = h - dock_used(state, oxi_session::DockArea::Bottom) - statusbar;
+    at.x > x0 && at.x < x1 && at.y > y0 && at.y < y1
+}
+
+/// Durante un drag titolo mosso, entrare nell'area centrale azzera la
+/// destinazione dock: al rilascio il pannello diventa flottante
+/// (`finish_dock_drag`). I bordi restano magnetici via le strisce di
+/// `dock_drop_overlay` e le coperture di tab/corpo dei gruppi.
+pub(crate) fn dock_drag_remember(state: &mut State, msg: &Msg) {
+    if let Msg::Pointer(at) = msg
+        && state.dock_drag.as_ref().is_some_and(|drag| drag.moved)
+        && in_central_editor(state, *at)
+        && let Some(drag) = &mut state.dock_drag
+    {
+        drag.target = None;
+    }
+}
+
+/// Bordo magnetico sotto il puntatore: le strisce ai margini della
+/// finestra (stessa percentuale delle strisce di drop dei dock).
+fn float_snap_area(state: &State, at: iced::Point) -> Option<oxi_session::DockArea> {
+    let (w, h) = state.window_size;
+    let edge = state.settings.tiling_edge_percent() as f32 / 100.0;
+    if at.x < w * edge {
+        Some(oxi_session::DockArea::Left)
+    } else if at.x > w * (1.0 - edge) {
+        Some(oxi_session::DockArea::Right)
+    } else if at.y < h * edge {
+        Some(oxi_session::DockArea::Top)
+    } else if at.y > h * (1.0 - edge) {
+        Some(oxi_session::DockArea::Bottom)
+    } else {
+        None
+    }
+}
+
+/// Aggancia un flottante rilasciato su un bordo: entra nel primo
+/// gruppo dell'area (o in uno nuovo), con l'orientamento dell'area
+/// (verticale a tutta altezza a sinistra/destra, orizzontale a tutta
+/// larghezza in alto/in basso), come ogni pannello agganciato.
+fn dock_floating_panel(state: &mut State, panel: u8, area: oxi_session::DockArea) {
+    state.floating_panels.remove(&panel);
+    ensure_dock_layout(state);
+    if let Some(group) = state.panels.dock_layout.areas[area.index()]
+        .groups
+        .first()
+        .map(|group| group.id)
+    {
+        state
+            .panels
+            .move_panel(panel, area, Some(group), usize::MAX);
+    } else {
+        state.panels.move_panel(panel, area, None, usize::MAX);
+    }
+    state.panels.activate_panel(panel);
+    state.panels.sync_legacy();
+    state.save_workspace();
+    state.persist_floating_panels();
+    state.status = format!(
+        "Pannello agganciato: {}",
+        match area {
+            oxi_session::DockArea::Left => "sinistra",
+            oxi_session::DockArea::Right => "destra",
+            oxi_session::DockArea::Top => "sopra",
+            oxi_session::DockArea::Bottom => "sotto",
+        }
+    );
+}
+
 /// Segue il trascinamento dei flottanti dai `Msg::Pointer` globali
 /// (come `find_dock::remember` per il Cerca): rilascio = fine e
-/// salvataggio, perdita di fuoco = annullo alla posizione di partenza.
+/// salvataggio (o aggancio magnetico sul bordo sotto il puntatore),
+/// perdita di fuoco = annullo alla posizione di partenza.
 pub(crate) fn float_remember(state: &mut State, msg: &Msg) {
     match msg {
         Msg::Pointer(at) => {
@@ -859,14 +965,19 @@ pub(crate) fn float_remember(state: &mut State, msg: &Msg) {
                 if let Some(pos) = state.floating_panels.get_mut(&drag.panel) {
                     *pos = target;
                 }
+                state.floating_snap = float_snap_area(state, *at);
             }
         }
         Msg::PointerRelease => {
-            if state.floating_drag.take().is_some() {
-                state.persist_floating_panels();
+            if let Some(drag) = state.floating_drag.take() {
+                match state.floating_snap.take() {
+                    Some(area) => dock_floating_panel(state, drag.panel, area),
+                    None => state.persist_floating_panels(),
+                }
             }
         }
         Msg::WindowUnfocused(_) => {
+            state.floating_snap = None;
             if let Some(drag) = state.floating_drag.take()
                 && let Some(pos) = state.floating_panels.get_mut(&drag.panel)
             {
@@ -874,6 +985,123 @@ pub(crate) fn float_remember(state: &mut State, msg: &Msg) {
             }
         }
         _ => {}
+    }
+}
+
+/// Strisce magnetiche ai bordi durante il trascinamento di un
+/// flottante: quella sotto il puntatore si accende (stessi colori
+/// delle strisce di drop dei dock), al rilascio aggancia lì.
+pub(crate) fn float_snap_overlay(state: &State) -> Element<'_, Msg> {
+    if state.floating_drag.is_none() {
+        return Space::new().width(Length::Fill).height(Length::Fill).into();
+    }
+    let snap = state.floating_snap;
+    let edge = state.settings.tiling_edge_percent() as u16;
+    let strip = |area: oxi_session::DockArea, width: Length, height: Length| {
+        container(Space::new().width(Length::Fill).height(Length::Fill))
+            .width(width)
+            .height(height)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(if snap == Some(area) {
+                    Color::from_rgba8(0x30, 0x8c, 0xc6, 0.35)
+                } else {
+                    Color::TRANSPARENT
+                })),
+                ..Default::default()
+            })
+    };
+    let side = Length::FillPortion(edge);
+    let middle = Length::FillPortion(100 - 2 * edge);
+    column![
+        Space::new().height(Length::Fixed(toolbars::editor_top(state))),
+        column![
+            strip(oxi_session::DockArea::Top, Length::Fill, side),
+            row![
+                strip(oxi_session::DockArea::Left, side, Length::Fill),
+                Space::new().width(middle).height(Length::Fill),
+                strip(oxi_session::DockArea::Right, side, Length::Fill),
+            ]
+            .height(middle),
+            strip(oxi_session::DockArea::Bottom, Length::Fill, side),
+        ]
+        .height(Length::Fill),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
+}
+
+/// Maniglia canvas dell'intestazione flottante (come quella del
+/// Cerca, che riceve la pressione sotto la riga delle schede):
+/// pubblica l'inizio del trascinamento col punto di finestra.
+struct FloatHeaderProgram {
+    panel: u8,
+    dragging: bool,
+    grip: Color,
+}
+
+impl canvas::Program<Msg> for FloatHeaderProgram {
+    type State = ();
+
+    fn update(
+        &self,
+        _state: &mut Self::State,
+        event: &iced::Event,
+        bounds: Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Option<canvas::Action<Msg>> {
+        use iced::mouse::{Button, Event as Mouse};
+        match event {
+            iced::Event::Mouse(Mouse::ButtonPressed(Button::Left)) => {
+                cursor.position_in(bounds)?;
+                let at = cursor.position()?;
+                Some(
+                    canvas::Action::publish(Msg::FloatPanelDragStart(self.panel, at)).and_capture(),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> Vec<Geometry> {
+        if bounds.width < 240.0 {
+            return Vec::new();
+        }
+        let mut frame = Frame::new(renderer, bounds.size());
+        let cy = bounds.height / 2.0;
+        for row in 0..2 {
+            for col in 0..3 {
+                frame.fill_rectangle(
+                    Point::new(
+                        bounds.width - 172.0 + col as f32 * 8.0,
+                        cy - 5.0 + row as f32 * 8.0,
+                    ),
+                    Size::new(3.0, 3.0),
+                    self.grip,
+                );
+            }
+        }
+        vec![frame.into_geometry()]
+    }
+
+    fn mouse_interaction(
+        &self,
+        _state: &Self::State,
+        _bounds: Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> iced::mouse::Interaction {
+        if self.dragging {
+            iced::mouse::Interaction::Grabbing
+        } else {
+            iced::mouse::Interaction::Grab
+        }
     }
 }
 
@@ -887,8 +1115,13 @@ pub(crate) fn floating_panel_view(state: &State, panel: u8) -> Element<'_, Msg> 
         return Space::new().into();
     };
     let origin = clamp_float_origin(state, stored);
-    let grip = mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
-        .on_press(Msg::FloatPanelDragStart(panel));
+    let grip = Canvas::new(FloatHeaderProgram {
+        panel,
+        dragging: state.floating_drag.is_some(),
+        grip: c.text_dim,
+    })
+    .width(Length::Fill)
+    .height(Length::Fill);
     let header = stack![
         grip,
         row![

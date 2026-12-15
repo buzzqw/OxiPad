@@ -361,6 +361,11 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
     {
         root = root.push(find_dock::view(state));
     }
+    // Strisce magnetiche sotto il flottante trascinato (il bordo
+    // attivo si accende; al rilascio aggancia lì).
+    if state.floating_drag.is_some() {
+        root = root.push(float_snap_overlay(state));
+    }
     // Pannelli flottanti generici: sopra l'editor, sotto menu e
     // dialoghi; ordine stabile per id (gli ultimi agganciati sopra
     // quelli prima non conta: coprono aree diverse o si spostano).

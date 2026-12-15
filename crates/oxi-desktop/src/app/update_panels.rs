@@ -725,15 +725,15 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             state.popup_menu = None;
             state.set_editor_keyboard(true);
         }
-        Msg::FloatPanelDragStart(panel) => {
+        Msg::FloatPanelDragStart(panel, at) => {
             if let Some(&stored) = state.floating_panels.get(&panel) {
                 let origin = clamp_float_origin(state, stored);
-                let pointer = state.pointer_pos;
                 state.floating_drag = Some(FloatPanelDrag {
                     panel,
-                    grab: (pointer.0 - origin.0, pointer.1 - origin.1),
+                    grab: (at.x - origin.0, at.y - origin.1),
                     start: origin,
                 });
+                state.floating_snap = None;
             }
         }
         Msg::DetachPanel(panel) => {
