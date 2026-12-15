@@ -332,17 +332,35 @@ Pure Rust, same interface (`oxi_plugin::BuiltinPlugin`):
 - **Spreadsheet CSV** (`oxipad.spreadsheet`): table preview and
   TSV/CSV/Markdown/JSON conversion, formula evaluation. XLS/XLSX/ODS
   import reads saved values (not formulas) into an editable CSV buffer.
-- **AI** (`oxipad.ai`): chat completion through the configured
-  provider; endpoint/model in Preferences → AI settings
-  (`ai/endpoint`, `ai/model`), API key in the dedicated secrets file
-  (`secrets.toml`, 0600 permissions, never in `settings.toml`).
-  Environment variables (`OXIPAD_AI_KEY`, `OXIPAD_AI_MODEL`,
-  `OXIPAD_AI_ENDPOINT`) take precedence over both.
-- **Database** (`oxipad.db`): read-only SQL queries (SQLite via the
-  built-in engine; the desktop database panel uses the full
-  multi-driver workspace engine).
-- **FTP** (`oxipad.ftp`): directory listing and download from `ftp://`
-  URLs.
+- **AI** (`oxipad.ai`): non-streaming chat through the provider
+  configured in the desktop AI panel (Anthropic, OpenAI, Gemini,
+  DeepSeek, Ollama, llama.cpp): the desktop injects provider, model,
+  system prompt, max tokens and the per-provider secret
+  (`ai/{provider}_key` in `secrets.toml`, 0600, never in
+  `settings.toml`; local providers inject their server URL instead).
+  Without an injected provider the legacy path still applies:
+  endpoint/model from Preferences → AI settings (`ai/endpoint`,
+  `ai/model`), single key `ai/api_key`, and the environment variables
+  `OXIPAD_AI_KEY`, `OXIPAD_AI_MODEL`, `OXIPAD_AI_ENDPOINT` take
+  precedence there.
+- **Database** (`oxipad.db`): read-only SELECT/WITH/PRAGMA/EXPLAIN
+  queries, table list and schema over SQLite, PostgreSQL and MySQL
+  through the workspace `oxi-db` engine — the same code as the
+  desktop database panel. The panel takes a saved connection name
+  (fields and password injected by the desktop from the secret store;
+  passwords never come from panel fields) or explicit
+  kind/host/port/database/user fields plus a SQLite path. Known
+  limit inherited from `oxi-db`: PostgreSQL connects without TLS
+  (`NoTls`), so servers requiring `sslmode=require` are unreachable
+  until the crate gains TLS.
+- **FTP** (`oxipad.ftp`): list, download, upload, mkdir, rename and
+  remove over FTP, FTPS and SFTP through the workspace `oxi-remote`
+  engine (TOFU `known_hosts` for SFTP; plaintext FTP only with
+  explicit consent: a typed `ftp://` URL or a saved profile that
+  allows it). A saved desktop profile can be named in the panel; its
+  password comes from the secret store (`ftp/passwords`), never from
+  panel fields. SMB is not a plugin protocol: in the desktop it is a
+  system mount.
 - **Rich text** (`oxipad.richtext`): Markdown → HTML or text.
 - **Search** (`oxipad.search`): text search helpers for panels.
 

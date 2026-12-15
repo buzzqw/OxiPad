@@ -29,26 +29,26 @@
 ### Editor and documents
 
 - [ ] PDF viewer: `/PageLabels` (text selection and links are done).
-- [ ] Plugin depth, remaining (stime dall'audit): REST builtin sullo
-      swap completo su `oxi-rest` (M), DB builtin su `oxi-db` con
-      driver Postgres/MySQL e segreti iniettati (L), FTP upload/FTPS/
-      SFTP nel builtin (L; SMB escluso: resta il mount del pannello),
-      AI: unificazione dei due store di configurazione e provider
-      nativi/streaming (M/L). Fatti: web-search settings, routing
-      compare, spreadsheet evaluate/sort/tabularx.
+- [ ] Plugin depth, residuals after the 2026-12-15 rework (builtin
+      REST su `oxi-rest`, DB su `oxi-db` con segreti iniettati, FTP
+      put/mkdir/rename/remove + FTPS/SFTP su `oxi-remote`, AI su
+      config del pannello con builder per-provider non-streaming):
+      TLS di Postgres in `oxi-db` (oggi `NoTls`), streaming del
+      builtin AI (serve estrarre `oxi-ai` dal pannello), import di
+      dominio in un'ABI 3 per i plugin WASM esterni.
 - [ ] Find panel: full dock integration (today only the floating mode
       is draggable; no drop targets / tabbing like the side panels).
-- [ ] Sessions: «save-and-load» with modified documents (today the
-      load is safely refused and explained in the dialog).
 
 ### Platform and accessibility
 
 - [ ] Windows/macOS: full build and run check (Windows only
       `cargo check --target x86_64-pc-windows-gnu` for three crates
       when MinGW is present; macOS untouched).
-- [ ] IME: manual IBus/Fcitx5 matrix on X11; Wayland feature decision
-      (today only the `x11` feature is compiled, Wayland runs via
-      XWayland; iced 0.14 has no surrounding-text API).
+- [ ] IME: manual IBus/Fcitx5 matrix on X11; Wayland smoke test on a
+      real Wayland session (the iced `wayland` feature is now compiled
+      in both crates, but no compositor was available to smoke-test
+      decorations/scaling/clipboard/IME natively; iced 0.14 has no
+      surrounding-text API).
 - [ ] Screen readers: blocked on iced exposing AccessKit; plan in
       `accessibility.md`.
 - [ ] Floating panel windows: deferred (needs the multi-window

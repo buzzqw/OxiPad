@@ -152,12 +152,25 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             ai.busy = true;
             ai.answer = None;
             let prompt = ai_prompt(ai);
-            let args = serde_json::json!({
+            let mut args = serde_json::json!({
                 "prompt": prompt,
                 "ai_endpoint": state.settings.ai_endpoint(),
                 "ai_model": ai.model.trim(),
                 "ai_api_key": state.settings.ai_api_key(),
             });
+            // Stessa configurazione del pannello AI del builtin
+            // (provider in ai_panel::plugin_ai_args); il modello
+            // scritto nel dialogo resta prioritario se non vuoto.
+            if let Some(extra) = ai_panel::plugin_ai_args(&state.settings).as_object()
+                && let Some(map) = args.as_object_mut()
+            {
+                for (key, value) in extra {
+                    if key == "ai_model" && !ai.model.trim().is_empty() {
+                        continue;
+                    }
+                    map.insert(key.clone(), value.clone());
+                }
+            }
             let (sender, receiver) = futures::channel::oneshot::channel();
             std::thread::spawn(move || {
                 use oxi_plugin::BuiltinPlugin as _;

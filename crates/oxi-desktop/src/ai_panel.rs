@@ -366,6 +366,41 @@ fn local_url(settings: &AppSettings, pid: &str) -> String {
     }
 }
 
+/// Configurazione per il builtin `oxipad.ai`: gli stessi provider,
+/// modello, system prompt, max token e segreti di questo pannello,
+/// così plugin e build panel non hanno un secondo store AI. Oggetto
+/// vuoto se nessun provider è mai stato scelto (resta il percorso
+/// legacy endpoint/modello/chiave singola).
+pub(crate) fn plugin_ai_args(settings: &AppSettings) -> serde_json::Value {
+    let provider_id = settings.get_string("ai/provider");
+    let Some(provider) = PROVIDERS.iter().find(|entry| entry.id == provider_id) else {
+        return serde_json::json!({});
+    };
+    let mut model = settings.get_string("ai/assistant_model");
+    if model.trim().is_empty() {
+        model = provider.default.to_string();
+    }
+    let max_tokens: u32 = settings
+        .get_string("ai/max_tokens")
+        .trim()
+        .parse()
+        .unwrap_or(DEFAULT_MAX_TOKENS)
+        .clamp(256, 1_000_000);
+    let (api_key, base_url) = if provider.local {
+        (String::new(), local_url(settings, provider.id))
+    } else {
+        (settings.secret(&key_setting(provider.id)), String::new())
+    };
+    serde_json::json!({
+        "ai_provider": provider.id,
+        "ai_model": model,
+        "ai_system": settings.get_string("ai/system_prompt"),
+        "ai_max_tokens": max_tokens,
+        "ai_api_key": api_key,
+        "ai_base_url": base_url,
+    })
+}
+
 pub fn validate_key(pid: &str, key: &str) -> Option<&'static str> {
     let key = key.trim();
     match pid {

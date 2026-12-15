@@ -56,21 +56,113 @@ impl State {
         {
             object.insert("params".to_string(), params);
         }
-        if plugin == "oxipad.ai"
+        if plugin == "oxipad.ai" {
+            // Configurazione del pannello AI (provider/modello/system/
+            // segreti per-provider) sopra il fallback legacy
+            // endpoint/modello/chiave singola: un solo store effettivo.
+            let panel_args = ai_panel::plugin_ai_args(&self.settings);
+            if let Some(object) = args.as_object_mut() {
+                object.insert(
+                    "ai_endpoint".to_string(),
+                    serde_json::Value::String(self.settings.ai_endpoint()),
+                );
+                object.insert(
+                    "ai_model".to_string(),
+                    serde_json::Value::String(self.settings.ai_model()),
+                );
+                object.insert(
+                    "ai_api_key".to_string(),
+                    serde_json::Value::String(self.settings.ai_api_key()),
+                );
+                if let Some(extra) = panel_args.as_object() {
+                    for (key, value) in extra {
+                        object.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+        // Connessione salvata nominata nel pannello del builtin:
+        // campi iniettati qui, password solo dal magazzino segreti
+        // (`db/passwords`), mai dai campi del pannello.
+        let db_connection = args
+            .get("params")
+            .and_then(|params| params.get("inputs"))
+            .and_then(|inputs| inputs.get("connection"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if plugin == "oxipad.db"
             && let Some(object) = args.as_object_mut()
         {
-            object.insert(
-                "ai_endpoint".to_string(),
-                serde_json::Value::String(self.settings.ai_endpoint()),
-            );
-            object.insert(
-                "ai_model".to_string(),
-                serde_json::Value::String(self.settings.ai_model()),
-            );
-            object.insert(
-                "ai_api_key".to_string(),
-                serde_json::Value::String(self.settings.ai_api_key()),
-            );
+            let connection = &db_connection;
+            if !connection.is_empty()
+                && let Some(info) = crate::db_tab::saved(self)
+                    .into_iter()
+                    .find(|entry| entry.name == *connection)
+            {
+                let kind = match info.kind {
+                    oxi_db::Kind::Sqlite => "sqlite",
+                    oxi_db::Kind::Postgres => "postgresql",
+                    oxi_db::Kind::Mysql => "mysql",
+                };
+                object.insert("db_kind".to_string(), serde_json::json!(kind));
+                object.insert("db_name".to_string(), serde_json::json!(info.name));
+                object.insert(
+                    "db_sqlite_path".to_string(),
+                    serde_json::json!(info.sqlite_path),
+                );
+                object.insert("db_host".to_string(), serde_json::json!(info.host));
+                object.insert("db_port".to_string(), serde_json::json!(info.port));
+                object.insert("db_database".to_string(), serde_json::json!(info.database));
+                object.insert("db_username".to_string(), serde_json::json!(info.username));
+                object.insert(
+                    "db_password".to_string(),
+                    serde_json::json!(crate::db_tab::password(self, &info.name)),
+                );
+            }
+        }
+        // Profilo FTP salvato nominato nel pannello del builtin:
+        // profilo + password (magazzino segreti `ftp/passwords`) +
+        // `known_hosts` del pannello FTP, iniettati qui.
+        let ftp_profile_name = args
+            .get("params")
+            .and_then(|params| params.get("inputs"))
+            .and_then(|inputs| inputs.get("profile"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if plugin == "oxipad.ftp"
+            && !ftp_profile_name.is_empty()
+            && let Some(object) = args.as_object_mut()
+        {
+            let profiles: Vec<oxi_remote::Profile> =
+                serde_json::from_str(&self.settings.get_string("ftp/profiles")).unwrap_or_default();
+            if let Some(profile) = profiles
+                .into_iter()
+                .find(|entry| entry.name == ftp_profile_name)
+            {
+                let passwords: std::collections::HashMap<String, String> =
+                    serde_json::from_str(&self.settings.secret("ftp/passwords"))
+                        .unwrap_or_default();
+                object.insert(
+                    "ftp_profile".to_string(),
+                    serde_json::to_value(&profile).unwrap_or(serde_json::Value::Null),
+                );
+                object.insert(
+                    "ftp_password".to_string(),
+                    serde_json::json!(passwords.get(&profile.name).cloned().unwrap_or_default()),
+                );
+                let known_hosts = self.settings.config_dir().map_or_else(
+                    || std::path::PathBuf::from("known_hosts"),
+                    |dir| dir.join("known_hosts"),
+                );
+                object.insert(
+                    "ftp_known_hosts".to_string(),
+                    serde_json::json!(known_hosts.to_string_lossy()),
+                );
+            }
         }
         if plugin == "oxipad.languagetool"
             && let Some(object) = args.as_object_mut()

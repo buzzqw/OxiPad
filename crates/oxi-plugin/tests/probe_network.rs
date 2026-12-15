@@ -311,6 +311,33 @@ fn ai_chat_success_sends_auth_and_parses() {
 }
 
 #[test]
+fn ai_provider_ollama_uses_injected_base_and_system_message() {
+    // Configurazione del pannello AI iniettata: provider ollama con
+    // base locale, system prompt come messaggio system vero.
+    let ai_body = r#"{"message":{"role":"assistant","content":"risposta ollama"}}"#;
+    let (url, seen, handle) = one_shot(ai_body, "application/json");
+    let plugin = AiPlugin::new();
+    let out = plugin
+        .call(
+            "chat",
+            &json!({
+                "text": "domanda probe",
+                "ai_provider": "ollama",
+                "ai_base_url": url,
+                "ai_model": "modello-locale",
+                "ai_system": "sistema probe"
+            }),
+        )
+        .expect("provider ollama locale deve riuscire");
+    assert_eq!(out["output"].as_str().unwrap(), "risposta ollama");
+    handle.join().unwrap();
+    let req = seen.lock().unwrap().clone();
+    assert!(req.starts_with("POST /api/chat"), "{req}");
+    assert!(req.contains("sistema probe"), "{req}");
+    assert!(req.contains("modello-locale"), "{req}");
+}
+
+#[test]
 fn ai_without_key_on_remote_endpoint_is_clear_error() {
     let plugin = AiPlugin::new();
     let err = plugin.call(

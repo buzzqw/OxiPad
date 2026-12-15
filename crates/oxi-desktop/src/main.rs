@@ -2966,25 +2966,6 @@ fn run_p2_benchmark() -> iced::Result {
     Ok(())
 }
 
-/// Limbo (plugin DB) alloca via mimalloc, che trattiene le pagine
-/// liberate nell'arena: misurate ~30 MB di RSS in più a regime.
-/// Imposta il purge immediato (salvo scelta esplicita via env).
-/// L'indice 15 è `mi_option_purge_delay` in mimalloc v3
-/// (libmimalloc-sys 0.1.49, pinnato nel lock via limbo/mimalloc 0.1.52);
-/// la variabile d'ambiente da sola non basta perché mimalloc legge le
-/// opzioni prima di `main`.
-fn mimalloc_purge_immediately() {
-    if std::env::var_os("MIMALLOC_PURGE_DELAY").is_some() {
-        return;
-    }
-    unsafe extern "C" {
-        fn mi_option_set(option: i32, value: i64);
-    }
-    unsafe {
-        mi_option_set(15, 0);
-    }
-}
-
 /// Driver Vulkan di sistema da caricare: solo quelli delle GPU presenti.
 ///
 /// Il loader Vulkan apre **tutti** i driver installati per elencare le
@@ -3099,7 +3080,6 @@ fn ensure_sans_serif_family() {
 }
 
 fn main() -> iced::Result {
-    mimalloc_purge_immediately();
     select_gpu_drivers();
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
     if cli_args.iter().any(|arg| arg == "--version" || arg == "-V") {
@@ -8146,21 +8126,6 @@ fn replace_all(state: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn mimalloc_purge_delay_is_immediate_unless_env_overrides() {
-        unsafe extern "C" {
-            fn mi_option_get(option: i32) -> i64;
-        }
-        mimalloc_purge_immediately();
-        let env_value = std::env::var("MIMALLOC_PURGE_DELAY").ok();
-        let got = unsafe { mi_option_get(15) };
-        match env_value {
-            // Senza override dell'utente il purge deve essere immediato.
-            None => assert_eq!(got, 0),
-            Some(v) => assert_eq!(got, v.parse::<i64>().unwrap_or(got)),
-        }
-    }
 
     #[test]
     fn terminal_line_link_parses_file_references() {

@@ -992,94 +992,53 @@ impl RestPlugin {
     }
 }
 
-fn rest_error(error: ureq::Error) -> PluginError {
-    match error {
-        ureq::Error::Status(status, response) => PluginError::Protocol(format!(
-            "HTTP {status}: {}",
-            response
-                .into_string()
-                .unwrap_or_default()
-                .chars()
-                .take(500)
-                .collect::<String>()
-        )),
-        ureq::Error::Transport(transport) => PluginError::Protocol(format!("rete: {transport}")),
+/// Invio e conversioni delegati a `oxi-rest` (lo stesso motore del
+/// pannello REST del desktop): niente HTTP/cURL reimplementati qui.
+fn rest_validate_url(url: &str) -> Result<(), PluginError> {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        Ok(())
+    } else {
+        Err(PluginError::Protocol(
+            "URL non valido: sono ammessi solo http:// e https://".into(),
+        ))
     }
 }
 
-fn http_request(
-    method: &str,
-    url: &str,
-    headers: &[(String, String)],
-    body: Option<&str>,
-    timeout_secs: u64,
-) -> Result<Value, PluginError> {
-    use std::io::Read;
-    let method = method.trim().to_ascii_uppercase();
-    if !matches!(
-        method.as_str(),
-        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
-    ) {
-        return Err(PluginError::Protocol(format!(
-            "metodo HTTP non supportato: {method}"
-        )));
-    }
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err(PluginError::Protocol(
-            "URL non valido: sono ammessi solo http:// e https://".into(),
-        ));
-    }
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(timeout_secs.max(1)))
-        .user_agent(concat!("OxiPad/", env!("CARGO_PKG_VERSION")))
-        .build();
-    let mut request = agent.request(&method, url);
-    for (name, value) in headers {
-        request = request.set(name, value);
-    }
-    let started = std::time::Instant::now();
-    let result = if let Some(body) = body.filter(|b| !b.is_empty()) {
-        request.send_string(body)
-    } else {
-        request.call()
-    };
-    // Una risposta 4xx/5xx è una risposta valida per un client REST:
-    // la si mostra invece di trasformarla in errore.
-    let response = match result {
-        Ok(response) => response,
-        Err(ureq::Error::Status(_, response)) => response,
-        Err(error) => return Err(rest_error(error)),
-    };
-    let status = response.status();
-    let content_type = response
-        .header("content-type")
-        .unwrap_or("application/octet-stream")
-        .to_string();
-    let mut bytes = Vec::new();
-    response
-        .into_reader()
-        .take(oxi_http::MAX_BODY_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| PluginError::Protocol(format!("lettura risposta: {error}")))?;
-    let truncated = bytes.len() as u64 > oxi_http::MAX_BODY_BYTES;
-    let end = if truncated {
-        let mut end = oxi_http::MAX_BODY_BYTES as usize;
-        while end > 0 && bytes[end] & 0b1100_0000 == 0b1000_0000 {
+fn rest_output(response: &oxi_rest::Response) -> Value {
+    // Il pannello mostra fino a 50 MiB; qui la risposta finisce
+    // nell'editor, quindi il tetto di 2 MiB resta (su confine UTF-8).
+    let cap = 2 * 1024 * 1024usize;
+    let (body, display_truncated) = if response.body.len() > cap {
+        let mut end = cap;
+        while end > 0 && !response.body.is_char_boundary(end) {
             end -= 1;
         }
-        end
+        (response.body[..end].to_string(), true)
     } else {
-        bytes.len()
+        (response.body.clone(), false)
+    };
+    let content_type = if response.content_type.is_empty() {
+        "application/octet-stream"
+    } else {
+        &response.content_type
     };
     let mut output = format!(
-        "HTTP {status} · {content_type} · {} ms\n\n{}",
-        started.elapsed().as_millis(),
-        String::from_utf8_lossy(&bytes[..end])
+        "HTTP {} · {} · {} ms\n\n{}",
+        response.status,
+        content_type,
+        response.elapsed.as_millis(),
+        body
     );
-    if truncated {
+    if display_truncated || response.truncated {
         output.push_str("\n[risposta troncata a 2 MiB]");
     }
-    Ok(json!({ "output": output }))
+    json!({ "output": output })
+}
+
+fn rest_send(request: &oxi_rest::Request) -> Result<Value, PluginError> {
+    let response =
+        oxi_rest::send(request, &oxi_rest::Env::default()).map_err(PluginError::Protocol)?;
+    Ok(rest_output(&response))
 }
 
 fn parse_header_lines(text: &str) -> Vec<(String, String)> {
@@ -1095,149 +1054,6 @@ fn parse_header_lines(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Tokenizza un comando cURL rispettando virgolette singole/doppie.
-fn shell_tokens(command: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    let mut has_current = false;
-    for ch in command.chars() {
-        if escaped {
-            current.push(ch);
-            has_current = true;
-            escaped = false;
-        } else if ch == '\\' && !in_single {
-            escaped = true;
-            has_current = true;
-        } else if ch == '\'' && !in_double {
-            in_single = !in_single;
-            has_current = true;
-        } else if ch == '"' && !in_single {
-            in_double = !in_double;
-            has_current = true;
-        } else if ch.is_whitespace() && !in_single && !in_double {
-            if has_current {
-                tokens.push(std::mem::take(&mut current));
-                has_current = false;
-            }
-        } else {
-            current.push(ch);
-            has_current = true;
-        }
-    }
-    if has_current {
-        tokens.push(current);
-    }
-    tokens
-}
-
-fn curl_to_http(command: &str) -> Result<String, PluginError> {
-    let tokens = shell_tokens(command.trim().trim_end_matches('\\').trim());
-    if tokens.first().is_none_or(|t| t != "curl") {
-        return Err(PluginError::Protocol(
-            "atteso un comando che inizia con `curl`".into(),
-        ));
-    }
-    let (mut method, mut url, mut headers, mut data) = (
-        String::new(),
-        String::new(),
-        Vec::<String>::new(),
-        Vec::<String>::new(),
-    );
-    let mut i = 1;
-    while i < tokens.len() {
-        let token = tokens[i].as_str();
-        match token {
-            "-X" | "--request" => {
-                i += 1;
-                method = tokens.get(i).cloned().unwrap_or_default();
-            }
-            "-H" | "--header" => {
-                i += 1;
-                if let Some(h) = tokens.get(i) {
-                    headers.push(h.clone());
-                }
-            }
-            "-d" | "--data" | "--data-raw" | "--data-binary" | "--data-ascii" => {
-                i += 1;
-                if let Some(d) = tokens.get(i) {
-                    data.push(d.clone());
-                }
-            }
-            "--url" => {
-                i += 1;
-                url = tokens.get(i).cloned().unwrap_or_default();
-            }
-            "-u" | "--user" => {
-                i += 1;
-                if let Some(userpass) = tokens.get(i) {
-                    headers.push(format!("Authorization: Basic {userpass}"));
-                }
-            }
-            other if !other.starts_with('-') && url.is_empty() => url = other.to_string(),
-            _ => {}
-        }
-        i += 1;
-    }
-    if url.is_empty() {
-        return Err(PluginError::Protocol("cURL senza URL".into()));
-    }
-    if method.is_empty() {
-        method = if data.is_empty() {
-            "GET".to_string()
-        } else {
-            "POST".to_string()
-        };
-    }
-    let mut out = format!("{method} {url} HTTP/1.1\n");
-    for header in &headers {
-        out.push_str(header);
-        out.push('\n');
-    }
-    if !data.is_empty() {
-        out.push('\n');
-        out.push_str(&data.join("&"));
-        out.push('\n');
-    }
-    Ok(out)
-}
-
-fn http_to_curl(text: &str) -> Result<String, PluginError> {
-    let mut lines = text.lines();
-    let first = lines.next().unwrap_or("").trim();
-    let mut parts = first.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let url = parts.next().unwrap_or("");
-    if !matches!(
-        method,
-        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
-    ) || !(url.starts_with("http://") || url.starts_with("https://"))
-    {
-        return Err(PluginError::Protocol(
-            "attesa una richiesta .http: «METODO URL HTTP/1.1» nella selezione".into(),
-        ));
-    }
-    let mut out = format!("curl -X {method} '{url}'");
-    let mut body_lines: Vec<&str> = Vec::new();
-    let mut in_body = false;
-    for line in lines {
-        if in_body {
-            body_lines.push(line);
-        } else if line.trim().is_empty() {
-            in_body = true;
-        } else if line.contains(':') {
-            out.push_str(&format!(" -H '{}'", line.trim().replace('\'', "'\\''")));
-        }
-    }
-    let body = body_lines.join("\n").trim().to_string();
-    if !body.is_empty() {
-        out.push_str(&format!(" -d '{}'", body.replace('\'', "'\\''")));
-    }
-    Ok(out)
-}
-
 impl BuiltinPlugin for RestPlugin {
     fn manifest(&self) -> &Manifest {
         &self.manifest
@@ -1248,32 +1064,62 @@ impl BuiltinPlugin for RestPlugin {
             "get" => {
                 let url = param_str(args, "url")
                     .unwrap_or_else(|| text_arg(args).unwrap_or("").trim().to_string());
-                let response = oxi_http::get(&url, std::time::Duration::from_secs(20))
-                    .map_err(|error| PluginError::Protocol(error.to_string()))?;
-                let mut output = format!(
-                    "HTTP {} · {}\n\n{}",
-                    response.status, response.content_type, response.body
-                );
-                if response.truncated {
-                    output.push_str("\n[risposta troncata a 2 MiB]");
-                }
-                Ok(json!({ "output": output }))
+                rest_validate_url(url.trim())?;
+                let mut request = oxi_rest::Request::default();
+                request.method = "GET".to_string();
+                request.url = url.trim().to_string();
+                request.params = oxi_rest::params_of(&request.url);
+                request.timeout = 20;
+                rest_send(&request)
             }
             "request" => {
                 let url = param_str(args, "url")
                     .unwrap_or_else(|| text_arg(args).unwrap_or("").trim().to_string());
-                let method = param_str(args, "method").unwrap_or_else(|| "GET".to_string());
-                let headers = parse_header_lines(&param_str(args, "headers").unwrap_or_default());
-                let body = param_string_raw(args, "body");
-                http_request(&method, &url, &headers, body.as_deref(), 20)
+                rest_validate_url(url.trim())?;
+                let method = param_str(args, "method")
+                    .unwrap_or_else(|| "GET".to_string())
+                    .trim()
+                    .to_ascii_uppercase();
+                if !matches!(
+                    method.as_str(),
+                    "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+                ) {
+                    return Err(PluginError::Protocol(format!(
+                        "metodo HTTP non supportato: {method}"
+                    )));
+                }
+                let mut request = oxi_rest::Request::default();
+                request.method = method;
+                request.url = url.trim().to_string();
+                request.params = oxi_rest::params_of(&request.url);
+                request.headers =
+                    parse_header_lines(&param_str(args, "headers").unwrap_or_default())
+                        .into_iter()
+                        .map(|(key, value)| oxi_rest::Pair::new(key, value))
+                        .collect();
+                if let Some(body) = param_string_raw(args, "body").filter(|b| !b.is_empty()) {
+                    request.body_type = oxi_rest::Body::Text;
+                    request.body = body;
+                }
+                request.timeout = 20;
+                rest_send(&request)
             }
             "curl_to_http" => {
-                let out = curl_to_http(text_arg(args)?)?;
-                Ok(json!({ "output": out }))
+                let request =
+                    oxi_rest::from_curl(text_arg(args)?).map_err(PluginError::Protocol)?;
+                Ok(json!({ "output": oxi_rest::to_http_file(&[request]) }))
             }
             "http_to_curl" => {
-                let out = http_to_curl(text_arg(args)?)?;
-                Ok(json!({ "output": out }))
+                let requests = oxi_rest::parse_http(text_arg(args)?);
+                let request = requests.into_iter().next().ok_or_else(|| {
+                    PluginError::Protocol(
+                        "attesa una richiesta .http: «METODO URL HTTP/1.1» nella selezione".into(),
+                    )
+                })?;
+                let curl = oxi_rest::snippets(&request, &oxi_rest::Env::default())[0]
+                    .1
+                    .clone();
+                Ok(json!({ "output": curl }))
             }
             other => Err(PluginError::Protocol(format!(
                 "comando sconosciuto: {other}"
@@ -2359,8 +2205,7 @@ impl AiPlugin {
                     PluginCommand {
                         id: "chat".to_string(),
                         title: "Chiedi all'AI sulla selezione".to_string(),
-                        description: "Endpoint compatibile OpenAI (anche Ollama locale)"
-                            .to_string(),
+                        description: "Provider del pannello AI (Anthropic, OpenAI, Gemini, DeepSeek, Ollama, llama.cpp); endpoint OpenAI-compatibile come fallback legacy".to_string(),
                         takes_selection: true,
                     },
                     PluginCommand {
@@ -2377,7 +2222,7 @@ impl AiPlugin {
                 "ai",
                 "AI Assistant",
                 vec![
-                    lbl("Il prompt è la selezione, salvo il campo Prompt. In locale (Ollama) la chiave non serve."),
+                    lbl("Il prompt è la selezione, salvo il campo Prompt. Provider, modello, system prompt e chiavi sono quelli del pannello AI del desktop; in locale (Ollama, llama.cpp) la chiave non serve."),
                     inp("prompt", "Prompt (vuoto = selezione)"),
                     inp("system", "System prompt (opzionale)"),
                     btn("chat", "Chiedi all'AI"),
@@ -2399,6 +2244,14 @@ fn parse_ai_response(body: &str) -> Result<String, PluginError> {
         .and_then(|message| message.get("content"))
         .and_then(Value::as_str)
     {
+        return Ok(content.to_string());
+    }
+    if let Some(content) = value
+        .get("message")
+        .and_then(|message| message.get("content"))
+        .and_then(Value::as_str)
+    {
+        // Ollama /api/chat
         return Ok(content.to_string());
     }
     if let Some(content) = value.get("response").and_then(Value::as_str) {
@@ -2423,6 +2276,244 @@ fn parse_ai_response(body: &str) -> Result<String, PluginError> {
     }
     Err(PluginError::Protocol(
         "risposta AI senza `choices[0].message.content`".into(),
+    ))
+}
+
+/// Chat non-streaming verso il provider configurato nel pannello AI
+/// del desktop (argomenti `ai_provider` & co. iniettati da lì):
+/// system prompt vero per-provider, header propri, niente prompt
+/// concatenati. Lo streaming resta del pannello: il builtin è
+/// sincrono per contratto (`call` restituisce un valore chiuso).
+fn ai_provider_chat(
+    provider: &str,
+    args: &Value,
+    prompt: &str,
+    system: Option<&str>,
+) -> Result<Value, PluginError> {
+    let arg_str = |name: &str| {
+        args.get(name)
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_string)
+    };
+    let key = arg_str("ai_api_key").unwrap_or_default();
+    let base = arg_str("ai_base_url").unwrap_or_default();
+    let max_tokens = args
+        .get("ai_max_tokens")
+        .and_then(Value::as_u64)
+        .map(|value| value.clamp(256, 1_000_000) as u32)
+        .unwrap_or(4096);
+    let model = arg_str("ai_model");
+    let default_model = |fallback: &str| model.clone().unwrap_or_else(|| fallback.to_string());
+    let system = system.map(str::trim).filter(|value| !value.is_empty());
+    let need_key = |name: &str| -> Result<(), PluginError> {
+        if key.is_empty() {
+            Err(PluginError::Protocol(format!(
+                "chiave API mancante per {name}: impostala nel pannello AI (⚙)"
+            )))
+        } else {
+            Ok(())
+        }
+    };
+    let messages = {
+        let mut list = Vec::new();
+        if let Some(system) = system {
+            list.push(json!({"role": "system", "content": system}));
+        }
+        list.push(json!({"role": "user", "content": prompt}));
+        list
+    };
+    let (url, headers_owned, request): (String, Vec<(String, String)>, Value) = match provider {
+        "anthropic" => {
+            need_key("Anthropic")?;
+            let mut body = json!({
+                "model": default_model("claude-opus-5-5"),
+                "max_tokens": max_tokens,
+                "stream": false,
+                "messages": [{"role": "user", "content": prompt}],
+            });
+            if let Some(system) = system {
+                body["system"] = json!(system);
+            }
+            (
+                "https://api.anthropic.com/v1/messages".to_string(),
+                vec![
+                    ("x-api-key".to_string(), key.clone()),
+                    ("anthropic-version".to_string(), "2026-10-21".to_string()),
+                    ("content-type".to_string(), "application/json".to_string()),
+                ],
+                body,
+            )
+        }
+        "gemini" => {
+            need_key("Gemini")?;
+            let model = default_model("gemini-2.5-flash");
+            let mut body = json!({
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {"maxOutputTokens": max_tokens},
+            });
+            if let Some(system) = system {
+                body["systemInstruction"] = json!({"parts": [{"text": system}]});
+            }
+            (
+                format!(
+                    "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                ),
+                vec![
+                    ("x-goog-api-key".to_string(), key.clone()),
+                    ("content-type".to_string(), "application/json".to_string()),
+                ],
+                body,
+            )
+        }
+        "ollama" => {
+            let base = if base.trim().is_empty() {
+                "http://localhost:11434".to_string()
+            } else {
+                base.trim_end_matches('/').to_string()
+            };
+            (
+                format!("{base}/api/chat"),
+                vec![("content-type".to_string(), "application/json".to_string())],
+                json!({
+                    "model": default_model("llama3.2"),
+                    "stream": false,
+                    "messages": messages,
+                }),
+            )
+        }
+        "openai" => {
+            need_key("OpenAI")?;
+            (
+                "https://api.openai.com/v1/chat/completions".to_string(),
+                vec![
+                    ("authorization".to_string(), format!("Bearer {key}")),
+                    ("content-type".to_string(), "application/json".to_string()),
+                ],
+                json!({
+                    "model": default_model("gpt-5"),
+                    "messages": messages,
+                    "max_completion_tokens": max_tokens,
+                }),
+            )
+        }
+        "deepseek" => {
+            need_key("DeepSeek")?;
+            (
+                "https://api.deepseek.com/chat/completions".to_string(),
+                vec![
+                    ("authorization".to_string(), format!("Bearer {key}")),
+                    ("content-type".to_string(), "application/json".to_string()),
+                ],
+                json!({
+                    "model": default_model("deepseek-v4-pro"),
+                    "messages": messages,
+                    "max_tokens": max_tokens,
+                }),
+            )
+        }
+        "llamacpp" => {
+            let base = if base.trim().is_empty() {
+                "http://localhost:8080".to_string()
+            } else {
+                base.trim_end_matches('/').to_string()
+            };
+            let mut headers = vec![("content-type".to_string(), "application/json".to_string())];
+            if !key.is_empty() {
+                headers.push(("authorization".to_string(), format!("Bearer {key}")));
+            }
+            (
+                format!("{base}/v1/chat/completions"),
+                headers,
+                json!({
+                    "model": default_model("llama-3.2"),
+                    "messages": messages,
+                }),
+            )
+        }
+        other => {
+            return Err(PluginError::Protocol(format!(
+                "provider AI sconosciuto: {other} (usa anthropic, openai, gemini, deepseek, ollama, llamacpp)"
+            )));
+        }
+    };
+    let headers: Vec<(&str, &str)> = headers_owned
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let response = oxi_http::post_json(
+        &url,
+        &headers,
+        &request.to_string(),
+        std::time::Duration::from_secs(60),
+    )
+    .map_err(|error| PluginError::Protocol(format!("provider {provider}: {error}")))?;
+    let parsed = match provider {
+        "anthropic" => parse_anthropic_response(&response.body),
+        "gemini" => parse_gemini_response(&response.body),
+        _ => parse_ai_response(&response.body),
+    };
+    match parsed {
+        Ok(text) => Ok(json!({ "output": text })),
+        Err(error) => {
+            let snippet: String = response.body.chars().take(300).collect();
+            Err(PluginError::Protocol(format!(
+                "{error} (HTTP {}, corpo: {snippet})",
+                response.status
+            )))
+        }
+    }
+}
+
+fn parse_anthropic_response(body: &str) -> Result<String, PluginError> {
+    let value: Value = serde_json::from_str(body)
+        .map_err(|error| PluginError::Protocol(format!("JSON Anthropic: {error}")))?;
+    if let Some(blocks) = value.get("content").and_then(Value::as_array) {
+        let text: String = blocks
+            .iter()
+            .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("");
+        if !text.is_empty() {
+            return Ok(text);
+        }
+    }
+    if let Some(error) = value.get("error") {
+        return Err(PluginError::Protocol(format!(
+            "endpoint Anthropic: {error}"
+        )));
+    }
+    Err(PluginError::Protocol(
+        "risposta Anthropic senza blocchi di testo".into(),
+    ))
+}
+
+fn parse_gemini_response(body: &str) -> Result<String, PluginError> {
+    let value: Value = serde_json::from_str(body)
+        .map_err(|error| PluginError::Protocol(format!("JSON Gemini: {error}")))?;
+    if let Some(parts) = value
+        .get("candidates")
+        .and_then(Value::as_array)
+        .and_then(|candidates| candidates.first())
+        .and_then(|candidate| candidate.get("content"))
+        .and_then(|content| content.get("parts"))
+        .and_then(Value::as_array)
+    {
+        let text: String = parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("");
+        if !text.is_empty() {
+            return Ok(text);
+        }
+    }
+    if let Some(error) = value.get("error") {
+        return Err(PluginError::Protocol(format!("endpoint Gemini: {error}")));
+    }
+    Err(PluginError::Protocol(
+        "risposta Gemini senza candidates[0].content.parts".into(),
     ))
 }
 
@@ -2460,6 +2551,12 @@ impl BuiltinPlugin for AiPlugin {
                 .filter(|value| !value.trim().is_empty())
                 .map(str::to_string)
         };
+        // Provider del pannello AI iniettato dal desktop: stesso store
+        // del pannello, builder per-provider. Senza `ai_provider`
+        // resta il percorso legacy (endpoint singolo) qui sotto.
+        if let Some(provider) = arg_str("ai_provider") {
+            return ai_provider_chat(&provider, args, prompt, system.as_deref());
+        }
         // Come documentato in docs/plugin-format.md, le variabili
         // d'ambiente hanno precedenza sulle impostazioni iniettate.
         let endpoint = std::env::var("OXIPAD_AI_ENDPOINT")
@@ -2538,13 +2635,15 @@ impl DatabasePlugin {
                     PluginCommand {
                         id: "query".to_string(),
                         title: "Esegui SELECT sul database".to_string(),
-                        description: "SQLite in sola lettura (OXIPAD_DB_PATH)".to_string(),
+                        description:
+                            "SQLite/PostgreSQL/MySQL in sola lettura (connessione salvata o campi del pannello)"
+                                .to_string(),
                         takes_selection: true,
                     },
                     PluginCommand {
                         id: "tables".to_string(),
                         title: "Elenca le tabelle".to_string(),
-                        description: "Tabelle e viste del database SQLite".to_string(),
+                        description: "Tabelle e viste del database connesso".to_string(),
                         takes_selection: false,
                     },
                     PluginCommand {
@@ -2554,14 +2653,20 @@ impl DatabasePlugin {
                         takes_selection: false,
                     },
                 ],
-                vec![Capability::Fs],
+                vec![Capability::Fs, Capability::Net],
             )
             .with_panels(vec![panel(
                 "db",
-                "Database (SQLite, sola lettura)",
+                "Database (sola lettura)",
                 vec![
-                    lbl("Query nel campo SQL o nella selezione. PostgreSQL/MySQL richiedono un driver non incluso in questo build: errore spiegato."),
-                    inp("database", "Percorso database (vuoto = salvato o OXIPAD_DB_PATH)"),
+                    lbl("Connessione salvata (campo «connection») oppure campi qui sotto; per SQLite basta il percorso. La password non si scrive qui: arriva dal magazzino segreti del desktop. Solo query di lettura."),
+                    inp("connection", "Nome connessione salvata (vuoto = campi sotto)"),
+                    inp("kind", "Kind: sqlite, postgresql, mysql (vuoto = sqlite)"),
+                    inp("host", "Host (PostgreSQL/MySQL)"),
+                    inp("port", "Porta (vuota = default del kind)"),
+                    inp("dbname", "Nome database (PostgreSQL/MySQL)"),
+                    inp("user", "Utente (PostgreSQL/MySQL)"),
+                    inp("database", "Percorso SQLite (vuoto = salvato o OXIPAD_DB_PATH)"),
                     inp("sql", "Query SELECT (vuoto = selezione)"),
                     inp("table", "Tabella per lo schema"),
                     btn("query", "Esegui SELECT"),
@@ -2582,14 +2687,77 @@ fn is_read_only_query(sql: &str) -> bool {
     matches!(first.as_str(), "select" | "with" | "pragma" | "explain")
 }
 
-fn sql_value(value: limbo::Value) -> String {
-    match value {
-        limbo::Value::Null => String::new(),
-        limbo::Value::Integer(value) => value.to_string(),
-        limbo::Value::Real(value) => value.to_string(),
-        limbo::Value::Text(value) => value,
-        limbo::Value::Blob(bytes) => format!("<{} byte>", bytes.len()),
+/// Argomento top-level iniettato dal desktop (precedenza sui campi
+/// pannello) o parametro del pannello: stessa scala di `param_str`.
+fn db_arg(args: &Value, injected: &str, field: &str) -> Option<String> {
+    args.get(injected)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .or_else(|| param_str(args, field))
+}
+
+fn db_conn_info(args: &Value) -> Result<(oxi_db::ConnInfo, String), PluginError> {
+    let protocol = |a: &str, b: &str| -> String { format!("{a}: {b}") };
+    let kind_raw = db_arg(args, "db_kind", "kind").unwrap_or_else(|| "sqlite".to_string());
+    let kind = match kind_raw.to_ascii_lowercase().as_str() {
+        "sqlite" => oxi_db::Kind::Sqlite,
+        "postgresql" | "postgres" => oxi_db::Kind::Postgres,
+        "mysql" => oxi_db::Kind::Mysql,
+        other => {
+            return Err(PluginError::Protocol(protocol(
+                "kind non valido",
+                &format!("{other} (usa sqlite, postgresql o mysql)"),
+            )));
+        }
+    };
+    let mut info = oxi_db::ConnInfo {
+        kind,
+        ..Default::default()
+    };
+    info.name = db_arg(args, "db_name", "connection").unwrap_or_default();
+    info.sqlite_path = db_arg(args, "db_sqlite_path", "database")
+        .or_else(|| std::env::var("OXIPAD_DB_PATH").ok())
+        .unwrap_or_default();
+    if info.sqlite_path.starts_with("postgres://")
+        || info.sqlite_path.starts_with("postgresql://")
+        || info.sqlite_path.starts_with("mysql://")
+    {
+        return Err(PluginError::Protocol(
+            "gli URL non sono un campo del pannello: usa una connessione salvata \
+             (campo «connection») o i campi kind/host/porta/nome/utente"
+                .into(),
+        ));
     }
+    info.host = db_arg(args, "db_host", "host").unwrap_or_else(|| "localhost".to_string());
+    if let Some(port) = db_arg(args, "db_port", "port") {
+        info.port = port
+            .parse::<u16>()
+            .map_err(|_| PluginError::Protocol(format!("porta non valida: {port}")))?;
+    }
+    info.database = db_arg(args, "db_database", "dbname").unwrap_or_default();
+    info.username = db_arg(args, "db_username", "user").unwrap_or_default();
+    // La password non arriva mai dai campi del pannello: solo argomento
+    // iniettato dal desktop (magazzino segreti) o variabile d'ambiente.
+    let password = args
+        .get("db_password")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var("OXIPAD_DB_PASSWORD").ok())
+        .unwrap_or_default();
+    Ok((info, password))
+}
+
+fn db_table_output(headers: Vec<String>, rows: Vec<Vec<String>>) -> Value {
+    let mut table_rows = vec![headers];
+    table_rows.extend(rows);
+    let table = oxi_spreadsheet::Table {
+        delimiter: '\t',
+        rows: table_rows,
+    };
+    json!({ "output": table.to_text() })
 }
 
 impl BuiltinPlugin for DatabasePlugin {
@@ -2598,100 +2766,96 @@ impl BuiltinPlugin for DatabasePlugin {
     }
 
     fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
-        use futures::executor::block_on;
-        let sql_owned: String = match command {
-            "query" => match param_str(args, "sql") {
-                Some(s) => s,
-                None => text_arg(args)?.to_string(),
-            },
-            "tables" => "SELECT type, name FROM sqlite_master \
-                 WHERE type IN ('table','view') ORDER BY name"
-                .to_string(),
-            "schema" => {
-                let table = param_str(args, "table")
-                    .or_else(|| {
-                        args.get("table")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                    })
-                    .ok_or_else(|| {
-                        PluginError::Protocol(
-                            "schema: indica la tabella nel campo «Tabella per lo schema»".into(),
-                        )
-                    })?;
-                if !table.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                    return Err(PluginError::Protocol(format!(
-                        "schema: nome tabella non valido: {table}"
-                    )));
-                }
-                format!("PRAGMA table_info({table})")
-            }
-            other => {
+        if !matches!(command, "query" | "tables" | "schema") {
+            return Err(PluginError::Protocol(format!(
+                "comando sconosciuto: {command}"
+            )));
+        }
+        let table_name: Option<String> = if command == "schema" {
+            let table = param_str(args, "table").ok_or_else(|| {
+                PluginError::Protocol(
+                    "schema: indica la tabella nel campo «Tabella per lo schema»".into(),
+                )
+            })?;
+            if !table.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                 return Err(PluginError::Protocol(format!(
-                    "comando sconosciuto: {other}"
+                    "schema: nome tabella non valido: {table}"
                 )));
             }
+            Some(table)
+        } else {
+            None
+        };
+        let sql_owned: String = if command == "query" {
+            match param_str(args, "sql") {
+                Some(s) => s,
+                None => text_arg(args)?.to_string(),
+            }
+        } else {
+            String::new()
         };
         let sql = sql_owned.trim();
-        if !is_read_only_query(sql) {
+        if command == "query" && !is_read_only_query(sql) {
             return Err(PluginError::Protocol(
                 "sono ammesse solo query SELECT/WITH/PRAGMA/EXPLAIN".into(),
             ));
         }
-        let path = param_str(args, "database")
-            .or_else(|| {
-                args.get("database")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
-            .or_else(|| std::env::var("OXIPAD_DB_PATH").ok())
-            .ok_or_else(|| {
-                PluginError::Protocol(
-                    "imposta OXIPAD_DB_PATH o il percorso nel pannello Database".into(),
-                )
-            })?;
-        if path.starts_with("postgres://")
-            || path.starts_with("postgresql://")
-            || path.starts_with("mysql://")
-        {
-            return Err(PluginError::Protocol(
-                "driver PostgreSQL/MySQL non incluso in questo build: è supportato solo SQLite (percorso file o :memory:)"
-                    .into(),
-            ));
-        }
-        let database = block_on(limbo::Builder::new_local(&path).build())
-            .map_err(|error| PluginError::Protocol(error.to_string()))?;
-        let connection = database
-            .connect()
-            .map_err(|error| PluginError::Protocol(error.to_string()))?;
-        let mut statement = block_on(connection.prepare(sql))
-            .map_err(|error| PluginError::Protocol(error.to_string()))?;
-        let columns: Vec<String> = statement
-            .columns()
-            .iter()
-            .map(|column| column.name().to_string())
-            .collect();
-        let mut rows = block_on(statement.query(()))
-            .map_err(|error| PluginError::Protocol(error.to_string()))?;
-        let mut table_rows = vec![columns];
-        while let Some(row) =
-            block_on(rows.next()).map_err(|error| PluginError::Protocol(error.to_string()))?
-        {
-            let mut values = Vec::new();
-            for index in 0..row.column_count() {
-                values.push(row.get_value(index).map(sql_value).unwrap_or_default());
+        let (info, password) = db_conn_info(args)?;
+        let (mut db, _cancel) =
+            oxi_db::Db::open(&info, &password).map_err(PluginError::Protocol)?;
+        match command {
+            "tables" => {
+                let entries = db.tables().map_err(PluginError::Protocol)?;
+                let rows = entries
+                    .into_iter()
+                    .map(|(name, kind)| vec![kind, name])
+                    .collect();
+                Ok(db_table_output(
+                    vec!["type".to_string(), "name".to_string()],
+                    rows,
+                ))
             }
-            table_rows.push(values);
+            "schema" => {
+                let columns = db
+                    .columns(table_name.as_deref().unwrap_or_default())
+                    .map_err(PluginError::Protocol)?;
+                let rows = columns
+                    .into_iter()
+                    .map(|(name, ty)| vec![name, ty])
+                    .collect();
+                Ok(db_table_output(
+                    vec!["name".to_string(), "type".to_string()],
+                    rows,
+                ))
+            }
+            _ => {
+                let result = db.query(sql, 1000, 0).map_err(PluginError::Protocol)?;
+                let rows: Vec<Vec<String>> = result
+                    .rows
+                    .into_iter()
+                    .map(|row| {
+                        row.into_iter()
+                            .map(|cell| cell.unwrap_or_default())
+                            .collect()
+                    })
+                    .collect();
+                let value = db_table_output(result.headers, rows);
+                if result.has_more {
+                    let text = value["output"].as_str().unwrap_or_default().to_string();
+                    return Ok(json!({
+                        "output": format!("{text}\n[… prime 1000 righe: affina la query]")
+                    }));
+                }
+                Ok(value)
+            }
         }
-        let table = oxi_spreadsheet::Table {
-            delimiter: '\t',
-            rows: table_rows,
-        };
-        Ok(json!({ "output": table.to_text() }))
     }
 }
 
-/// FTP: elenco directory da un URL `ftp://utente:password@host:porta/percorso`.
+/// FTP/FTPS/SFTP via `oxi-remote` (lo stesso motore del pannello FTP
+/// del desktop): elenco, download, upload e gestione base, con
+/// `known_hosts` TOFU per SFTP. SMB resta fuori: nel desktop è un
+/// mount del sistema (gio), non una connessione del plugin.
 pub struct FtpPlugin {
     manifest: Manifest,
 }
@@ -2707,19 +2871,46 @@ impl FtpPlugin {
         Self {
             manifest: Manifest::builtin(
                 "oxipad.ftp",
+                // Titolo fissato dalle fixture upstream (parità menu):
+                // il builtin parla FTP/FTPS/SFTP, SMB resta il mount
+                // del desktop anche se il titolo storico lo cita.
                 "Navigatore FTP/SFTP/SMB",
                 vec![
                     PluginCommand {
                         id: "list".to_string(),
                         title: "Elenca directory FTP".to_string(),
-                        description: "URL ftp:// nella selezione o nel pannello".to_string(),
+                        description: "URL ftp://, ftps:// o sftp:// nella selezione, nel pannello o profilo salvato".to_string(),
                         takes_selection: true,
                     },
                     PluginCommand {
                         id: "get".to_string(),
                         title: "Scarica file FTP".to_string(),
-                        description: "Mostra il contenuto del file all'URL ftp://".to_string(),
+                        description: "Mostra il contenuto del file all'URL".to_string(),
                         takes_selection: true,
+                    },
+                    PluginCommand {
+                        id: "put".to_string(),
+                        title: "Carica file FTP".to_string(),
+                        description: "Carica il campo contenuto (o la selezione) al percorso remoto".to_string(),
+                        takes_selection: true,
+                    },
+                    PluginCommand {
+                        id: "mkdir".to_string(),
+                        title: "Crea directory FTP".to_string(),
+                        description: "Crea la directory al percorso indicato".to_string(),
+                        takes_selection: false,
+                    },
+                    PluginCommand {
+                        id: "rename".to_string(),
+                        title: "Rinomina FTP".to_string(),
+                        description: "Da percorso a destinazione (campo «target»)".to_string(),
+                        takes_selection: false,
+                    },
+                    PluginCommand {
+                        id: "remove".to_string(),
+                        title: "Elimina FTP".to_string(),
+                        description: "Elimina il file o la directory (nomi con / finale) al percorso".to_string(),
+                        takes_selection: false,
                     },
                 ],
                 vec![Capability::Net],
@@ -2728,10 +2919,18 @@ impl FtpPlugin {
                 "ftp",
                 "FTP browser",
                 vec![
-                    lbl("URL ftp://utente:password@host:porta/percorso nella selezione o qui sotto. Solo lettura (elenco e download)."),
-                    inp("url", "ftp://… (vuoto = selezione)"),
-                    btn("list", "Elenca directory FTP"),
-                    btn("get", "Scarica file FTP"),
+                    lbl("Profilo salvato (campo «profile»: la password arriva dal magazzino segreti del desktop) oppure URL ftp://, ftps:// o sftp:// nella selezione o qui sotto. Path remoto nel campo «path» o nell'URL."),
+                    inp("profile", "Profilo salvato (vuoto = URL)"),
+                    inp("url", "ftp://, ftps:// o sftp://… (vuoto = selezione)"),
+                    inp("path", "Percorso remoto (vuoto = dall'URL)"),
+                    inp("content", "Contenuto per «Carica» (vuoto = selezione)"),
+                    inp("target", "Destinazione per «Rinomina»"),
+                    btn("list", "Elenca directory"),
+                    btn("get", "Scarica file"),
+                    btn("put", "Carica file"),
+                    btn("mkdir", "Crea directory"),
+                    btn("rename", "Rinomina"),
+                    btn("remove", "Elimina"),
                 ],
             )]),
         }
@@ -2740,6 +2939,7 @@ impl FtpPlugin {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FtpUrl {
+    protocol: oxi_remote::Protocol,
     host: String,
     port: u16,
     user: String,
@@ -2748,10 +2948,18 @@ struct FtpUrl {
 }
 
 fn parse_ftp_url(input: &str) -> Result<FtpUrl, PluginError> {
-    let rest = input
-        .trim()
-        .strip_prefix("ftp://")
-        .ok_or_else(|| PluginError::Protocol("atteso un URL ftp://".into()))?;
+    let trimmed = input.trim();
+    let (protocol, rest) = if let Some(rest) = trimmed.strip_prefix("ftps://") {
+        (oxi_remote::Protocol::Ftps, rest)
+    } else if let Some(rest) = trimmed.strip_prefix("sftp://") {
+        (oxi_remote::Protocol::Sftp, rest)
+    } else if let Some(rest) = trimmed.strip_prefix("ftp://") {
+        (oxi_remote::Protocol::Ftp, rest)
+    } else {
+        return Err(PluginError::Protocol(
+            "atteso un URL ftp://, ftps:// o sftp://".into(),
+        ));
+    };
     let (authority, path) = match rest.split_once('/') {
         Some((authority, path)) => (authority, Some(format!("/{path}"))),
         None => (rest, None),
@@ -2766,15 +2974,17 @@ fn parse_ftp_url(input: &str) -> Result<FtpUrl, PluginError> {
     if host_port.is_empty() {
         return Err(PluginError::Protocol("host FTP mancante".into()));
     }
+    let default_port = protocol.default_port();
     let (host, port) = match host_port.rsplit_once(':') {
         Some((host, port)) => (
             host.to_string(),
             port.parse::<u16>()
                 .map_err(|_| PluginError::Protocol("porta FTP non valida".into()))?,
         ),
-        None => (host_port.to_string(), 21),
+        None => (host_port.to_string(), default_port),
     };
     Ok(FtpUrl {
+        protocol,
         host,
         port,
         user,
@@ -2783,85 +2993,174 @@ fn parse_ftp_url(input: &str) -> Result<FtpUrl, PluginError> {
     })
 }
 
+/// Profilo effettivo: quello iniettato dal desktop (salvato, con
+/// password dai segreti) oppure costruito dall'URL esplicito. Per
+/// `ftp://` in chiaro l'URL scritto dall'utente è il consenso:
+/// `allow_insecure_ftp` viene acceso solo in quel ramo.
+fn ftp_target(args: &Value) -> Result<(oxi_remote::Profile, String), PluginError> {
+    if let Some(profile) = args.get("ftp_profile").filter(|v| !v.is_null()) {
+        let profile: oxi_remote::Profile = serde_json::from_value(profile.clone())
+            .map_err(|error| PluginError::Protocol(format!("profilo FTP iniettato: {error}")))?;
+        let password = args
+            .get("ftp_password")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        return Ok((profile, password));
+    }
+    let url = match param_str(args, "url") {
+        Some(url) => url,
+        None => {
+            let selected = text_arg(args)?.trim().to_string();
+            if selected.is_empty() {
+                std::env::var("OXIPAD_FTP_URL")
+                    .map_err(|_| PluginError::Protocol("URL FTP mancante".into()))?
+            } else {
+                selected
+            }
+        }
+    };
+    let parsed = parse_ftp_url(&url)?;
+    let mut profile = oxi_remote::Profile {
+        host: parsed.host.clone(),
+        port: parsed.port,
+        user: parsed.user.clone(),
+        protocol: parsed.protocol,
+        // Un URL ftp:// digitato dall'utente è un consenso esplicito
+        // al trasporto in chiaro, come il checkbox del pannello.
+        allow_insecure_ftp: parsed.protocol == oxi_remote::Protocol::Ftp,
+        ..Default::default()
+    };
+    if let Some(path) = &parsed.path {
+        profile.remote_dir = path.clone();
+    }
+    Ok((profile, parsed.password))
+}
+
+fn ftp_known_hosts(args: &Value) -> std::path::PathBuf {
+    if let Some(path) = args
+        .get("ftp_known_hosts")
+        .and_then(Value::as_str)
+        .filter(|v| !v.trim().is_empty())
+    {
+        return std::path::PathBuf::from(path);
+    }
+    if let Ok(path) = std::env::var("OXIPAD_FTP_KNOWN_HOSTS")
+        && !path.trim().is_empty()
+    {
+        return std::path::PathBuf::from(path);
+    }
+    std::env::temp_dir().join("oxipad-known_hosts")
+}
+
+fn ftp_remote_path(args: &Value, profile: &oxi_remote::Profile) -> String {
+    if let Some(path) = param_str(args, "path") {
+        return path;
+    }
+    if profile.remote_dir.is_empty() {
+        "/".to_string()
+    } else {
+        profile.remote_dir.clone()
+    }
+}
+
 impl BuiltinPlugin for FtpPlugin {
     fn manifest(&self) -> &Manifest {
         &self.manifest
     }
 
     fn call(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
-        if !matches!(command, "list" | "get") {
+        if !matches!(
+            command,
+            "list" | "get" | "put" | "mkdir" | "rename" | "remove"
+        ) {
             return Err(PluginError::Protocol(format!(
                 "comando sconosciuto: {command}"
             )));
         }
-        let url = match param_str(args, "url") {
-            Some(url) => url,
-            None => {
-                let selected = text_arg(args)?.trim().to_string();
-                if selected.is_empty() {
-                    std::env::var("OXIPAD_FTP_URL")
-                        .map_err(|_| PluginError::Protocol("URL FTP mancante".into()))?
+        let (profile, password) = ftp_target(args)?;
+        let known_hosts = ftp_known_hosts(args);
+        let mut connection = oxi_remote::Connection::connect(&profile, &password, &known_hosts)
+            .map_err(PluginError::Protocol)?;
+        let path = ftp_remote_path(args, &profile);
+        let output = match command {
+            "list" => {
+                let entries = connection.list(&path).map_err(PluginError::Protocol)?;
+                if entries.is_empty() {
+                    "(directory vuota)".to_string()
                 } else {
-                    selected
+                    entries
+                        .iter()
+                        .map(|entry| {
+                            if entry.is_dir {
+                                format!("{}/", entry.name)
+                            } else {
+                                entry.name.clone()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 }
             }
-        };
-        let parsed = parse_ftp_url(&url)?;
-        // Timeout esplicito: un host irraggiungibile non deve bloccare
-        // l'interfaccia per minuti.
-        let address = {
-            use std::net::ToSocketAddrs;
-            (parsed.host.as_str(), parsed.port)
-                .to_socket_addrs()
-                .map_err(|error| {
-                    PluginError::Protocol(format!("FTP: risoluzione {}: {error}", parsed.host))
-                })?
-                .next()
-                .ok_or_else(|| {
-                    PluginError::Protocol(format!("FTP: host sconosciuto: {}", parsed.host))
-                })?
-        };
-        let mut stream =
-            suppaftp::FtpStream::connect_timeout(address, std::time::Duration::from_secs(15))
-                .map_err(|error| PluginError::Protocol(format!("FTP: {error}")))?;
-        stream.set_mode(suppaftp::Mode::Passive);
-        stream
-            .login(&parsed.user, &parsed.password)
-            .map_err(|error| PluginError::Protocol(format!("FTP login: {error}")))?;
-        let path = parsed.path.clone().unwrap_or_else(|| "/".to_string());
-        let output = if command == "get" {
-            if path.ends_with('/') {
-                return Err(PluginError::Protocol(format!(
-                    "FTP get: {path} è una directory (usa Elenca)"
-                )));
+            "get" => {
+                if path.ends_with('/') {
+                    return Err(PluginError::Protocol(format!(
+                        "FTP get: {path} è una directory (usa Elenca)"
+                    )));
+                }
+                let cancel = std::sync::atomic::AtomicBool::new(false);
+                let bytes = connection
+                    .read(&path, &cancel)
+                    .map_err(PluginError::Protocol)?;
+                let cap = 2 * 1024 * 1024usize;
+                let truncated = bytes.len() > cap;
+                let mut text = String::from_utf8_lossy(&bytes[..bytes.len().min(cap)]).into_owned();
+                if truncated {
+                    text.push_str("\n[file troncato a 2 MiB]");
+                }
+                text
             }
-            use std::io::Read;
-            let reader = stream
-                .retr_as_stream(path.as_str())
-                .map_err(|error| PluginError::Protocol(format!("FTP get: {error}")))?;
-            let mut bytes = Vec::new();
-            reader
-                .take(2 * 1024 * 1024 + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|error| PluginError::Protocol(format!("FTP get: lettura: {error}")))?;
-            let truncated = bytes.len() > 2 * 1024 * 1024;
-            let mut text =
-                String::from_utf8_lossy(&bytes[..bytes.len().min(2 * 1024 * 1024)]).into_owned();
-            if truncated {
-                text.push_str("\n[file troncato a 2 MiB]");
+            "put" => {
+                if path.ends_with('/') {
+                    return Err(PluginError::Protocol(format!(
+                        "FTP put: {path} è una directory: indica il nome file remoto nel campo «path»"
+                    )));
+                }
+                let content = match param_str(args, "content") {
+                    Some(content) => content,
+                    None => text_arg(args)?.to_string(),
+                };
+                connection
+                    .write(&path, content.as_bytes())
+                    .map_err(PluginError::Protocol)?;
+                format!("Caricato {path} ({} byte)", content.len())
             }
-            text
-        } else {
-            let lines = stream
-                .list(Some(path.as_str()))
-                .map_err(|error| PluginError::Protocol(format!("FTP list: {error}")))?;
-            if lines.is_empty() {
-                "(directory vuota)".to_string()
-            } else {
-                lines.join("\n")
+            "mkdir" => {
+                connection.mkdir(&path).map_err(PluginError::Protocol)?;
+                format!("Directory creata: {path}")
+            }
+            "rename" => {
+                let target = param_str(args, "target").ok_or_else(|| {
+                    PluginError::Protocol(
+                        "rename: indica la destinazione nel campo «target»".into(),
+                    )
+                })?;
+                connection
+                    .rename(&path, &target)
+                    .map_err(PluginError::Protocol)?;
+                format!("Rinominato {path} → {target}")
+            }
+            _ => {
+                // remove
+                let is_dir = path.ends_with('/');
+                let clean = path.trim_end_matches('/').to_string();
+                connection
+                    .remove(&clean, is_dir)
+                    .map_err(PluginError::Protocol)?;
+                format!("Eliminato: {clean}")
             }
         };
-        let _ = stream.quit();
+        connection.close();
         Ok(json!({ "output": output }))
     }
 }
@@ -3606,6 +3905,13 @@ mod tests {
         let anonymous = parse_ftp_url("ftp://example.org/").unwrap();
         assert_eq!(anonymous.user, "anonymous");
         assert_eq!(anonymous.port, 21);
+        assert_eq!(anonymous.protocol, oxi_remote::Protocol::Ftp);
+        let secure = parse_ftp_url("ftps://example.org/pub").unwrap();
+        assert_eq!(secure.protocol, oxi_remote::Protocol::Ftps);
+        assert_eq!(secure.port, 21);
+        let sftp = parse_ftp_url("sftp://example.org/").unwrap();
+        assert_eq!(sftp.protocol, oxi_remote::Protocol::Sftp);
+        assert_eq!(sftp.port, 22);
         assert!(parse_ftp_url("http://example.org").is_err());
     }
 
@@ -3631,24 +3937,42 @@ mod tests {
 
     #[test]
     fn rest_converts_between_curl_and_http() {
-        let http = curl_to_http(
-            "curl -X POST 'https://example.org/api' -H 'Content-Type: application/json' -d '{\"a\":1}'",
-        )
-        .unwrap();
-        assert!(
-            http.starts_with("POST https://example.org/api HTTP/1.1\n"),
-            "{http}"
-        );
-        assert!(http.contains("Content-Type: application/json"));
-        assert!(http.contains("{\"a\":1}"));
-        let curl = http_to_curl(&http).unwrap();
+        // Conversioni delegate a oxi-rest (stesso motore del pannello).
+        let plugin = RestPlugin::new();
+        let http = plugin
+            .call(
+                "curl_to_http",
+                &json!({"text": "curl -X POST 'https://example.org/api' -H 'Content-Type: application/json' -d '{\"a\":1}'"}),
+            )
+            .unwrap()["output"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(http.contains("POST https://example.org/api\n"), "{http}");
+        assert!(http.contains("Content-Type: application/json"), "{http}");
+        assert!(http.contains("{\"a\":1}"), "{http}");
+        let curl = plugin.call("http_to_curl", &json!({"text": http})).unwrap()["output"]
+            .as_str()
+            .unwrap()
+            .to_string();
         assert!(
             curl.starts_with("curl -X POST 'https://example.org/api'"),
             "{curl}"
         );
-        assert!(curl.contains("-H 'Content-Type: application/json'"));
-        assert!(curl_to_http("wget https://example.org").is_err());
-        assert!(http_to_curl("non una richiesta").is_err());
+        assert!(
+            curl.contains("-H 'Content-Type: application/json'"),
+            "{curl}"
+        );
+        assert!(
+            plugin
+                .call("curl_to_http", &json!({"text": "wget https://example.org"}))
+                .is_err()
+        );
+        assert!(
+            plugin
+                .call("http_to_curl", &json!({"text": "non una richiesta"}))
+                .is_err()
+        );
     }
 
     #[test]
@@ -3781,11 +4105,25 @@ mod tests {
     #[test]
     fn database_schema_rejects_non_sqlite_and_bad_table() {
         let plugin = DatabasePlugin::new();
+        // Gli URL nel campo percorso non sono più un vicolo cieco
+        // silenzioso: errore che rimanda a connessione salvata/campi.
+        let err = plugin
+            .call(
+                "query",
+                &json!({"text": "select 1", "database": "postgres://u@h/db"}),
+            )
+            .expect_err("URL nel campo percorso deve essere rifiutato");
+        assert!(err.to_string().contains("connessione salvata"), "{err}");
+        // PostgreSQL senza server raggiungibile: errore di connessione,
+        // non un output finto.
         assert!(
             plugin
                 .call(
                     "query",
-                    &json!({"text": "select 1", "database": "postgres://u@h/db"})
+                    &json!({
+                        "text": "select 1",
+                        "params": {"inputs": {"kind": "postgresql", "host": "127.0.0.1", "port": "1", "dbname": "x", "user": "u"}}
+                    })
                 )
                 .is_err()
         );
@@ -3797,6 +4135,38 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn ai_provider_responses_are_extracted() {
+        let anthropic = r#"{"content":[{"type":"thinking","thinking":"segreto"},{"type":"text","text":"risposta "},{"type":"text","text":"finale"}],"stop_reason":"end_turn"}"#;
+        assert_eq!(
+            parse_anthropic_response(anthropic).unwrap(),
+            "risposta finale"
+        );
+        let gemini = r#"{"candidates":[{"content":{"parts":[{"text":"parte "},{"text":"due"}]}}]}"#;
+        assert_eq!(parse_gemini_response(gemini).unwrap(), "parte due");
+        assert!(parse_anthropic_response(r#"{"error":{"message":"boom"}}"#).is_err());
+        assert!(parse_gemini_response(r#"{"error":{"message":"boom"}}"#).is_err());
+    }
+
+    #[test]
+    fn ai_provider_without_key_is_a_clear_error() {
+        let plugin = AiPlugin::new();
+        let err = plugin
+            .call(
+                "chat",
+                &json!({"text": "ciao", "ai_provider": "anthropic", "ai_api_key": ""}),
+            )
+            .expect_err("senza chiave deve rifiutare prima della rete");
+        assert!(err.to_string().contains("chiave API mancante"), "{err}");
+        let err = plugin
+            .call(
+                "chat",
+                &json!({"text": "ciao", "ai_provider": "sconosciuto"}),
+            )
+            .expect_err("provider ignoto deve rifiutare");
+        assert!(err.to_string().contains("sconosciuto"), "{err}");
     }
 
     #[test]
