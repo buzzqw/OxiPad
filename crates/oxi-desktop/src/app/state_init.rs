@@ -20,7 +20,13 @@ impl State {
         };
         let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
         let (mut state, task) = Self::create(settings, workspace, paths, true);
-        if first_run && std::env::args_os().len() <= 1 {
+        // Solo nel processo vero (non in `create`, usato dai test): un
+        // `recovery.json` rimasto vuol dire che l'ultima uscita non è stata
+        // regolare.
+        if state.settings.crash_recovery() {
+            state.offer_recovery(recovery::pending());
+        }
+        if first_run && std::env::args_os().len() <= 1 && state.recovery_offer.is_none() {
             state.welcome = true;
         }
         // Il campione dell'avvio è preso prima di aprire i documenti e
@@ -120,6 +126,10 @@ impl State {
             follow_mtimes: HashMap::new(),
             deferred_tabs: HashMap::new(),
             last_autobackup: Some(Instant::now()),
+            recovery_offer: None,
+            startup_untitled: Vec::new(),
+            last_recovery_write: None,
+            recovery_fingerprint: None,
             writing_goal: 0,
             replace_open: false,
             replace_text: String::new(),
@@ -538,12 +548,27 @@ impl State {
         }
     }
 
+    pub(crate) fn offer_recovery(&mut self, buffers: Option<Vec<UnsavedContent>>) {
+        self.recovery_offer = buffers;
+        if self.recovery_offer.is_some() {
+            self.set_editor_keyboard(false);
+        }
+    }
+
     pub(crate) fn restore_unsaved(&mut self, workspace: Option<&Workspace>) {
         if !self.settings.restore_unsaved_buffers() {
             return;
         }
         let Some(workspace) = workspace else { return };
-        for buffer in &workspace.unsaved {
+        self.startup_untitled = self.restore_buffers(&workspace.unsaved);
+    }
+
+    /// Apre i buffer salvati (sessione o ripristino): un buffer con
+    /// percorso sostituisce il contenuto del tab già aperto su quel file.
+    /// Restituisce i tab senza nome creati.
+    pub(crate) fn restore_buffers(&mut self, buffers: &[UnsavedContent]) -> Vec<TabId> {
+        let mut created = Vec::new();
+        for buffer in buffers {
             let target = buffer.path.as_ref().and_then(|path| {
                 self.model
                     .snapshot()
@@ -559,6 +584,9 @@ impl State {
                 let Some(tab) = self.model.snapshot().tabs.last().map(|tab| tab.id) else {
                     continue;
                 };
+                if buffer.path.is_none() {
+                    created.push(tab);
+                }
                 tab
             };
             let mut editor = Editor::from_text(&buffer.content);
@@ -584,7 +612,10 @@ impl State {
                 tab,
                 modified: true,
             });
+            // Un tab differito non deve rileggere il file sopra il buffer.
+            self.deferred_tabs.remove(&tab);
         }
+        created
     }
 
     pub(crate) fn sync_file_browser_root(&mut self) {

@@ -247,6 +247,12 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::AutosaveToBackup => {
                     state.settings.toggle_autosave_to_backup();
                 }
+                SettingKind::CrashRecovery => {
+                    if !state.settings.toggle_crash_recovery() {
+                        recovery::clear();
+                    }
+                    state.recovery_fingerprint = None;
+                }
                 SettingKind::PanelAlways => {
                     state.settings.toggle_panel_always();
                 }
@@ -374,6 +380,10 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 SettingKind::AutosaveToBackup => on_off(
                     "Autosave nella directory di backup",
                     state.settings.autosave_to_backup(),
+                ),
+                SettingKind::CrashRecovery => on_off(
+                    "Ripristino dopo arresto anomalo",
+                    state.settings.crash_recovery(),
                 ),
                 SettingKind::PanelAlways => on_off(
                     "Pannello build sempre visibile",

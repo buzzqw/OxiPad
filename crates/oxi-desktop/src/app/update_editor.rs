@@ -28,6 +28,8 @@ pub(crate) fn update_editor_handles(msg: &Msg) -> bool {
             | Msg::RefCheckGoto(..)
             | Msg::ReloadCancel
             | Msg::ReloadConfirm
+            | Msg::RecoveryAccept
+            | Msg::RecoveryDecline
             | Msg::ResolveClose(..)
             | Msg::SaveAsPicked(..)
             | Msg::SpellAddWord(..)
@@ -859,6 +861,14 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             state.confirm_reload = false;
             state.set_editor_keyboard(true);
             return reload_active(state);
+        }
+        Msg::RecoveryAccept => {
+            recovery::accept(state);
+            state.set_editor_keyboard(true);
+        }
+        Msg::RecoveryDecline => {
+            recovery::decline(state);
+            state.set_editor_keyboard(true);
         }
         Msg::ReloadCancel => {
             state.confirm_reload = false;

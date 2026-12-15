@@ -136,28 +136,7 @@ impl State {
                 col: (column + 1) as u32,
             });
         }
-        let mut unsaved = Vec::new();
-        for tab in snapshot
-            .tabs
-            .iter()
-            .filter(|_| self.settings.restore_unsaved_buffers())
-        {
-            if !tab.modified && tab.path.is_some() {
-                continue;
-            }
-            let Some(editor) = self.documents.get(&tab.id) else {
-                continue;
-            };
-            let (line, column) = editor.cursor_position();
-            unsaved.push(UnsavedContent {
-                content: editor.text().to_string(),
-                path: tab.path.clone(),
-                spreadsheet_source: self.spreadsheet_sources.get(&tab.id).cloned(),
-                odt_source: self.odt_sources.get(&tab.id).cloned(),
-                line: (line + 1) as u32,
-                col: (column + 1) as u32,
-            });
-        }
+        let unsaved = self.unsaved_contents(false);
         // `&self`: la copia salvata riallinea i mirror legacy dal layout
         // (`sync_legacy` è neutro senza layout); `state.panels` resta com'è.
         let mut panels = self.panels.clone();
@@ -169,6 +148,38 @@ impl State {
             panels,
             unsaved,
         }
+    }
+
+    /// Contenuto dei buffer modificati o senza nome. `always` ignora
+    /// `file/restore_unsaved` (file di ripristino). I documenti a pezzi
+    /// (file enormi) non vengono copiati.
+    pub(crate) fn unsaved_contents(&self, always: bool) -> Vec<UnsavedContent> {
+        let snapshot = self.model.snapshot();
+        let mut unsaved = Vec::new();
+        if !always && !self.settings.restore_unsaved_buffers() {
+            return unsaved;
+        }
+        for tab in snapshot.tabs.iter() {
+            if !tab.modified && tab.path.is_some() {
+                continue;
+            }
+            let Some(editor) = self.documents.get(&tab.id) else {
+                continue;
+            };
+            if editor.is_piecewise() {
+                continue;
+            }
+            let (line, column) = editor.cursor_position();
+            unsaved.push(UnsavedContent {
+                content: editor.text().to_string(),
+                path: tab.path.clone(),
+                spreadsheet_source: self.spreadsheet_sources.get(&tab.id).cloned(),
+                odt_source: self.odt_sources.get(&tab.id).cloned(),
+                line: (line + 1) as u32,
+                col: (column + 1) as u32,
+            });
+        }
+        unsaved
     }
 
     /// Sostituisce lo stato corrente con una sessione salvata.

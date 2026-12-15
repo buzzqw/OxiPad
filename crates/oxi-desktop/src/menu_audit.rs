@@ -7706,3 +7706,64 @@ fn huge_file_search_and_save_stream_without_copies() {
     );
     let _ = fs::remove_dir_all(&env.root);
 }
+
+/// Punto 8: un buffer senza nome e uno modificato sopravvivono a un
+/// arresto anomalo; il ripristino sostituisce i vecchi buffer senza nome
+/// della sessione invece di duplicarli.
+#[test]
+fn crash_recovery_restores_unsaved_buffers_without_duplicates() {
+    isolate_network();
+    let env = Env::new("crash-recovery");
+    let (mut state, _rt) = fresh(&env, 1, Doc::Rs);
+    let _ = update(&mut state, Msg::Activate(Action::New));
+    for ch in ["c", "i", "a", "o"] {
+        let _ = update(
+            &mut state,
+            Msg::Editor(EditorMsg::Key(oxi_editor::KeyInput::text(ch))),
+        );
+    }
+    recovery::write_now(&state);
+    let buffers = recovery::pending().expect("file di ripristino scritto");
+    assert!(
+        buffers
+            .iter()
+            .any(|b| b.path.is_none() && b.content == "ciao"),
+        "buffer senza nome mancante: {:?}",
+        buffers
+            .iter()
+            .map(|b| (&b.path, b.content.len()))
+            .collect::<Vec<_>>()
+    );
+
+    // Nuovo avvio: la sessione aveva già un vecchio buffer senza nome.
+    let (mut next, _rt2) = fresh(&env, 2, Doc::Rs);
+    next.model.apply(Command::NewUntitled);
+    let stale = next.model.snapshot().tabs.last().unwrap().id;
+    next.documents.insert(stale, Editor::from_text("vecchio"));
+    next.startup_untitled = vec![stale];
+    next.offer_recovery(Some(buffers));
+    assert!(next.modal_is_open(Modal::Recovery));
+    let _ = update(&mut next, Msg::RecoveryAccept);
+    assert!(!next.modal_is_open(Modal::Recovery));
+    let untitled: Vec<String> = next
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .filter(|tab| tab.path.is_none())
+        .filter_map(|tab| next.documents.get(&tab.id).map(|e| e.text().to_string()))
+        .collect();
+    assert_eq!(untitled, vec!["ciao".to_string()], "{}", next.status);
+    assert!(!recovery::path().exists(), "il file resta solo come copia");
+    assert!(
+        recovery::path()
+            .with_file_name("recovery.prev.json")
+            .exists()
+    );
+
+    // Uscita regolare senza buffer non salvati: niente da offrire.
+    let _ = fs::remove_file(recovery::path().with_file_name("recovery.prev.json"));
+    let (clean, _rt3) = fresh(&env, 3, Doc::Rs);
+    recovery::write_now(&clean);
+    assert!(recovery::pending().is_none());
+}

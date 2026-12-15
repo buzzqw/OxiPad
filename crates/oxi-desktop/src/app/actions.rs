@@ -201,6 +201,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 state.pending_window_close = None;
             } else {
                 state.save_workspace();
+                recovery::clear();
                 state.settings.flush_usage_counts();
                 return iced::exit();
             }

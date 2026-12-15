@@ -669,6 +669,7 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     // Installa e riavvia (come Zed): salva la sessione,
                     // lancia il nuovo binario, esci.
                     state.save_workspace();
+                    recovery::clear();
                     match std::env::current_exe().map(|exe| std::process::Command::new(exe).spawn())
                     {
                         Ok(Ok(_)) => return iced::exit(),

@@ -626,6 +626,16 @@ impl AppSettings {
             .unwrap_or(false)
     }
 
+    /// Ripristino dopo arresto anomalo (`recovery.json`), acceso di serie.
+    pub fn crash_recovery(&self) -> bool {
+        self.file.get_bool("file/crash_recovery").unwrap_or(true)
+    }
+
+    pub fn toggle_crash_recovery(&mut self) -> bool {
+        let value = !self.crash_recovery();
+        self.set("file/crash_recovery", SettingValue::Bool(value)) && value
+    }
+
     pub fn toggle_autosave_to_backup(&mut self) -> bool {
         let value = !self.autosave_to_backup();
         self.set("file/autosave_to_backup", SettingValue::Bool(value)) && value

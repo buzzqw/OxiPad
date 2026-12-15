@@ -55,11 +55,12 @@ pub(crate) enum Modal {
     BarDialog,
     Print,
     History,
+    Recovery,
 }
 
 impl Modal {
     /// Ordine di disegno di dialoghi aperti nello stesso messaggio.
-    pub(crate) const ALL: [Modal; 47] = [
+    pub(crate) const ALL: [Modal; 48] = [
         Modal::Sort,
         Modal::Prompt,
         Modal::Crypto,
@@ -107,6 +108,7 @@ impl Modal {
         Modal::BarDialog,
         Modal::Print,
         Modal::History,
+        Modal::Recovery,
     ];
 }
 
@@ -155,6 +157,7 @@ impl State {
             Modal::ConfirmReplace => self.confirm_replace,
             Modal::ConfirmClose => self.confirm_close.is_some(),
             Modal::ConfirmReload => self.confirm_reload,
+            Modal::Recovery => self.recovery_offer.is_some(),
             Modal::SpellReview => self.spell_review.is_some(),
             Modal::ColumnDialog => self.column_dialog.is_some(),
             Modal::BarDialog => self.bar_dialog.is_some(),
@@ -370,6 +373,11 @@ impl State {
                 self.confirm_reload = false;
                 self.set_editor_keyboard(true);
             }
+            // Esc non perde nulla: il file resta come recovery.prev.json.
+            Modal::Recovery => {
+                recovery::decline(self);
+                self.set_editor_keyboard(true);
+            }
             Modal::SpellReview => {
                 self.spell_review = None;
                 self.set_editor_keyboard(true);
@@ -449,6 +457,7 @@ impl State {
             Modal::ConfirmReplace => replace_overlay(self),
             Modal::ConfirmClose => confirm_overlay(chrome(self), self.settings.is_dark()),
             Modal::ConfirmReload => reload_overlay(chrome(self), self.settings.is_dark()),
+            Modal::Recovery => recovery_overlay(self),
             Modal::SpellReview => spell::overlay(self),
             Modal::ColumnDialog => column_dialog::overlay(self),
             Modal::BarDialog => bar_dialogs::overlay(self),

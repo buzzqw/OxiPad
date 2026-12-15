@@ -69,6 +69,69 @@ pub(crate) fn reload_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
         .into()
 }
 
+/// Ripristino dopo un arresto anomalo: elenca i buffer trovati.
+pub(crate) fn recovery_overlay(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let buffers = state.recovery_offer.as_deref().unwrap_or_default();
+    let mut names = column![].spacing(2);
+    for buffer in buffers.iter().take(12) {
+        let name = buffer.path.as_ref().map_or_else(
+            || crate::i18n::tr("Senza nome").into_owned(),
+            |path| path.display().to_string(),
+        );
+        // Anteprima: la prima riga non vuota, troncata.
+        let preview: String = buffer
+            .content
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("")
+            .chars()
+            .take(48)
+            .collect();
+        names = names.push(text(format!("• {name} — {preview}")).size(12).color(c.text));
+    }
+    if buffers.len() > 12 {
+        names = names.push(
+            text(format!("… +{}", buffers.len() - 12))
+                .size(12)
+                .color(c.text),
+        );
+    }
+    let panel = container(
+        column![
+            text("OxiPad non è stato chiuso correttamente.")
+                .size(15)
+                .color(c.text),
+            text(format!(
+                "Trovati {} documenti non salvati. Ripristinarli?",
+                buffers.len()
+            ))
+            .size(13)
+            .color(c.text),
+            names,
+            text("Scarta li conserva in recovery.prev.json.")
+                .size(11)
+                .color(c.text),
+            row![
+                Space::new().width(Length::Fill),
+                setting_button("Scarta", Msg::RecoveryDecline),
+                setting_button("Ripristina", Msg::RecoveryAccept),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fixed(520.0))
+    .padding(Padding::from(16))
+    .style(move |_| overlay_style(c, state.settings.is_dark()));
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
 pub(crate) fn odt_save_overlay(state: &State) -> Element<'_, Msg> {
     let source = state
         .pending_odt_save

@@ -517,6 +517,12 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                     ),
                     settings_toggle_row(
                         c,
+                        "Ripristino dopo arresto anomalo (ogni 30 s)",
+                        settings.crash_recovery(),
+                        SettingKind::CrashRecovery
+                    ),
+                    settings_toggle_row(
+                        c,
                         "Autobackup periodico dei buffer modificati",
                         settings.autobackup_enabled(),
                         SettingKind::AutobackupEnabled

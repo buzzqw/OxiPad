@@ -1,0 +1,180 @@
+//! Ripristino dopo un arresto anomalo (punto 8 di oxi-note).
+//!
+//! Ogni [`INTERVAL`] secondi, se un buffer modificato o senza nome è
+//! cambiato dall'ultima scrittura, il contenuto di tutti i buffer non
+//! salvati va in `recovery.json` (stesso formato della sessione, scrittura
+//! atomica). Un'uscita regolare cancella il file: se all'avvio c'è
+//! ancora, l'ultima esecuzione è finita male e l'utente sceglie se
+//! ripristinare quei buffer. «Scarta» non cancella: il file diventa
+//! `recovery.prev.json`, recuperabile a mano.
+//!
+//! Indipendente dall'autobackup (`file/autobackup_*`, spento di serie):
+//! questo è acceso di serie (`file/crash_recovery`), copre anche i buffer
+//! senza nome e non scrive accanto ai file dell'utente. I documenti
+//! enormi aperti a pezzi non vengono copiati (gigabyte ogni 30 s).
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use oxi_session::{UnsavedContent, Workspace};
+use oxi_ui_model::{Command, TabId, UnsavedPolicy};
+
+use crate::{State, paths};
+
+/// Intervallo minimo tra due scritture.
+pub(crate) const INTERVAL: Duration = Duration::from_secs(30);
+
+pub(crate) fn path() -> PathBuf {
+    paths::data_dir().join("recovery.json")
+}
+
+fn previous_path() -> PathBuf {
+    paths::data_dir().join("recovery.prev.json")
+}
+
+/// Buffer da offrire all'avvio: quelli lasciati da un'esecuzione finita
+/// male. `None` se non ce ne sono o il file è illeggibile.
+pub(crate) fn pending() -> Option<Vec<UnsavedContent>> {
+    let bytes = fs::read(path()).ok()?;
+    let workspace = Workspace::from_json(&bytes).ok()?;
+    (!workspace.unsaved.is_empty()).then_some(workspace.unsaved)
+}
+
+/// Uscita regolare: niente da ripristinare al prossimo avvio.
+pub(crate) fn clear() {
+    let _ = fs::remove_file(path());
+}
+
+/// L'utente ha rifiutato il ripristino: il file resta come copia.
+pub(crate) fn set_aside() {
+    let _ = fs::rename(path(), previous_path());
+}
+
+/// Impronta dei buffer non salvati: cambia a ogni modifica, apertura o
+/// chiusura di uno di essi.
+fn fingerprint(state: &State) -> u64 {
+    let snapshot = state.model.snapshot();
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for tab in snapshot
+        .tabs
+        .iter()
+        .filter(|tab| tab.modified || tab.path.is_none())
+    {
+        let revision = state.documents.get(&tab.id).map_or(0, |e| e.revision());
+        for value in [tab.id.0, revision] {
+            hash = (hash ^ value).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    hash
+}
+
+fn write_atomic(target: &Path, json: &str) -> std::io::Result<()> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let temporary = target.with_extension(format!("tmp-{}", std::process::id()));
+    let result = (|| {
+        let mut file = fs::File::create(&temporary)?;
+        file.write_all(json.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&temporary, target)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// Chiamata dal tick di un secondo.
+pub(crate) fn tick(state: &mut State) {
+    if !state.settings.crash_recovery() || state.recovery_offer.is_some() {
+        return;
+    }
+    if state
+        .last_recovery_write
+        .is_some_and(|last| last.elapsed() < INTERVAL)
+    {
+        return;
+    }
+    let print = fingerprint(state);
+    if state.recovery_fingerprint == Some(print) {
+        return;
+    }
+    write_now(state);
+    state.recovery_fingerprint = Some(print);
+    state.last_recovery_write = Some(Instant::now());
+}
+
+/// Scrive subito lo stato dei buffer non salvati (o cancella il file se
+/// non ce ne sono).
+pub(crate) fn write_now(state: &State) {
+    let mut unsaved = state.unsaved_contents(true);
+    // Un «Senza nome» vuoto non è un dato da recuperare.
+    unsaved.retain(|buffer| buffer.path.is_some() || !buffer.content.is_empty());
+    if unsaved.is_empty() {
+        clear();
+        return;
+    }
+    let workspace = Workspace {
+        unsaved,
+        ..Workspace::new()
+    };
+    let _ = write_atomic(&path(), &workspace.to_json());
+}
+
+/// «Ripristina»: i buffer non salvati riletti dalla sessione all'avvio
+/// sono più vecchi di quelli del file di ripristino, che li contiene già:
+/// vengono sostituiti invece che duplicati.
+pub(crate) fn accept(state: &mut State) {
+    let Some(buffers) = state.recovery_offer.take() else {
+        return;
+    };
+    let stale: Vec<TabId> = std::mem::take(&mut state.startup_untitled);
+    let open: Vec<TabId> = state.model.snapshot().tabs.iter().map(|t| t.id).collect();
+    for tab in stale.into_iter().filter(|tab| open.contains(tab)) {
+        state.documents.remove(&tab);
+        state.doc_stats.remove(&tab);
+        state.model.apply(Command::CloseTab {
+            tab,
+            unsaved: UnsavedPolicy::Discard,
+        });
+    }
+    let restored = state.restore_buffers(&buffers);
+    if let Some(tab) = restored.last() {
+        state.model.apply(Command::ActivateTab(*tab));
+    }
+    set_aside();
+    state.status = format!("Ripristinati {} documenti non salvati", buffers.len());
+}
+
+/// «Scarta»: si riparte dalla sessione normale.
+pub(crate) fn decline(state: &mut State) {
+    state.recovery_offer = None;
+    set_aside();
+    state.status = "Ripristino scartato: copia in recovery.prev.json".to_string();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atomic_write_replaces_and_leaves_no_temporary() {
+        let dir = std::env::temp_dir().join(format!("oxipad-recovery-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("recovery.json");
+        write_atomic(&target, "{\"a\":1}").unwrap();
+        write_atomic(&target, "{\"a\":2}").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "{\"a\":2}");
+        let names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names.len(), 1, "temporanei rimasti: {names:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

@@ -150,6 +150,7 @@ pub const KEYS: &[KeySpec] = &[
     b("file/backup_on_save", false),
     b("file/autobackup_enabled", false),
     b("file/autosave_to_backup", false),
+    b("file/crash_recovery", true),
     i("file/autobackup_interval", 5),
     s("file/autobackup_dir", ""),
     i("file/autobackup_max_per_file", 20),

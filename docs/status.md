@@ -44,7 +44,7 @@ nine-language interface (it/en/de/es/fr/pl/ru/zh/hi).
 - `cargo test --release --workspace`: all green.
 - `cargo clippy --workspace --all-targets -- -D warnings`: green.
 - `cargo fmt --all -- --check`: green.
-- `python3 tools/ledger_check.py --strict`: 70 entries, 0 errors.
+- `python3 tools/ledger_check.py --strict`: 71 entries, 0 errors.
 - Full menu collaudo (`every_menu_item_works`): green — every menu leaf is
   executed with real effects (latexmk, synctex, texlab, git, rustfmt where
   present).
@@ -80,6 +80,20 @@ Tectonic is still unverified (Tectonic is not installed).
       on 1 MB): only the visible window is built now.
   - Partial redraw was not needed: iced 0.14 has no damage regions, and
     the editor draw is 0.4–1 ms; the rest of a frame is vsync wait.
+
+## Crash recovery (point 8)
+
+- Every 30 s, when an unsaved or untitled buffer changed, all unsaved
+  buffers are written atomically to `<data>/recovery.json` (session
+  format). A regular exit removes it; if it is still there at startup the
+  last run crashed and a dialog lists the buffers: **Restore** reopens
+  them (replacing older untitled buffers from the session, no duplicates),
+  **Discard**/Esc keeps the file as `recovery.prev.json`. On by default
+  (`file/crash_recovery`, Preferences › File). Restored file-backed
+  buffers stay modified, so «Confronta con file salvato» shows the
+  differences. Not covered: huge documents opened in piece mode.
+- Verified end to end under Xvfb: text typed in a new document, process
+  killed with SIGKILL, restart shows the dialog and restores the text.
 
 ## Memory (point 7)
 

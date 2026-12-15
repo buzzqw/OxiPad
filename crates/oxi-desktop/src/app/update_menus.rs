@@ -183,6 +183,7 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             follow_file_tick(state);
             autobackup_tick(state);
+            recovery::tick(state);
         }
         Msg::FileDropped(path) => {
             if path.is_dir() {

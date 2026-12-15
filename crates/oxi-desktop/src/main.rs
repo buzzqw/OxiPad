@@ -101,6 +101,7 @@ mod prefix_scan;
 mod print;
 mod profiles_panel;
 mod project;
+mod recovery;
 mod registry;
 mod rest_panel;
 mod settings;
@@ -926,6 +927,9 @@ enum Msg {
     ResolveClose(CloseReply),
     ReloadConfirm,
     ReloadCancel,
+    /// Dialogo di ripristino dopo un arresto anomalo.
+    RecoveryAccept,
+    RecoveryDecline,
     /// Annulla: chiude e rimette le impostazioni di quando si è aperto.
     WindowUnfocused,
     ExternalTerminalDone(Result<(), String>),
@@ -1546,6 +1550,7 @@ enum SettingKind {
     DeferSessionTabs,
     AutobackupEnabled,
     AutosaveToBackup,
+    CrashRecovery,
     PanelAlways,
     TriggerOnSave,
     UnifiedErrors,
@@ -1662,6 +1667,12 @@ struct State {
     deferred_tabs: HashMap<TabId, PathBuf>,
     /// Ultimo autobackup periodico (`file/autobackup_enabled`).
     last_autobackup: Option<Instant>,
+    /// Buffer lasciati da un'esecuzione finita male, in attesa di risposta.
+    recovery_offer: Option<Vec<UnsavedContent>>,
+    /// Buffer senza nome ripristinati dalla sessione all'avvio.
+    startup_untitled: Vec<TabId>,
+    last_recovery_write: Option<Instant>,
+    recovery_fingerprint: Option<u64>,
     /// Voci modificabili dall'editor scorciatoie e bersaglio in corso.
     /// Obiettivo di scrittura in parole (0 = nessuno).
     writing_goal: usize,
@@ -3521,6 +3532,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                 state.pending_quit = false;
             } else {
                 state.save_workspace();
+                recovery::clear();
                 return iced::window::close(id);
             }
         }
@@ -3528,6 +3540,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
             let window = state.pending_window_close.take();
             let quit = std::mem::take(&mut state.pending_quit);
             state.save_workspace();
+            recovery::clear();
             if let Some(id) = window {
                 return iced::window::close(id);
             }
