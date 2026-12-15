@@ -1280,7 +1280,7 @@ impl State {
         // Documento enorme letto a pezzi, UTF-8 senza BOM: scrittura diretta
         // dei pezzi, senza copie del testo in memoria.
         if editor.is_piecewise()
-            && self.encodings.get(&tab).is_none()
+            && !self.encodings.contains_key(&tab)
             && self
                 .detections
                 .get(&tab)

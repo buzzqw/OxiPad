@@ -284,7 +284,9 @@ pub(crate) fn request_pdf_preview(state: &mut State) -> Task<Msg> {
                 if std::env::var_os("OXIPAD_PDF_DEBUG").is_some() {
                     let dark = page
                         .pixels
-                        .chunks_exact(4)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
                         .filter(|px| (px[0] as u32) + (px[1] as u32) + (px[2] as u32) < 300)
                         .count();
                     eprintln!(

@@ -7664,7 +7664,7 @@ fn huge_file_search_and_save_stream_without_copies() {
         let mut written = 0usize;
         let mut n = 0u64;
         while written <= oxi_editor::MAPPED_SNAPSHOT_MIN_BYTES + 3 * 1024 * 1024 {
-            let line = if n % 9973 == 0 {
+            let line = if n.is_multiple_of(9973) {
                 format!("ERRORE {n} qualcosa è andato storto\n")
             } else {
                 format!("info {n} tutto bene, niente da segnalare qui\n")
@@ -7808,10 +7808,10 @@ fn hex_dock_edits_and_saves_the_file() {
         let _ = update(state, Msg::Hex(edit));
     };
     hex(&mut state, hex_view::Edit::Cursor(2));
-    hex(&mut state, hex_view::Edit::EditInput("78 79".into()));
+    hex(&mut state, hex_view::Edit::ByteInput("78 79".into()));
     hex(&mut state, hex_view::Edit::Overwrite);
     hex(&mut state, hex_view::Edit::Cursor(0));
-    hex(&mut state, hex_view::Edit::EditInput("\"<<\"".into()));
+    hex(&mut state, hex_view::Edit::ByteInput("\"<<\"".into()));
     hex(&mut state, hex_view::Edit::Insert);
     hex(&mut state, hex_view::Edit::Cursor(11));
     hex(&mut state, hex_view::Edit::Delete);
@@ -8026,6 +8026,31 @@ fn every_theme_keeps_interface_text_at_wcag_aa() {
     assert!(
         themes::contrast_ratio(after.syntax.color(comment), after.background)
             >= themes::WCAG_AA - 0.01
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Un tema reimportato con lo stesso nome si vede subito: la vecchia
+/// cache per frame restituiva la copia precedente fino al cambio di tema.
+#[test]
+fn reimported_theme_with_the_same_name_takes_effect_at_once() {
+    isolate_network();
+    let env = Env::new("tema-reimport");
+    let (mut state, _rt) = fresh(&env, 963, Doc::Rs);
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&themes::export_theme_json("Nord").unwrap()).unwrap();
+    raw["meta"]["name"] = "Prova riimport".into();
+    raw["ui"]["editor_bg"] = "#102030".into();
+    let name = themes::import_theme_json(&raw.to_string()).unwrap();
+    state.settings.set_theme(&name);
+    let first = theme_palette(&state.settings).background;
+    assert_eq!(first, Color::from_rgb8(0x10, 0x20, 0x30));
+    raw["ui"]["editor_bg"] = "#405060".into();
+    themes::import_theme_json(&raw.to_string()).unwrap();
+    assert_eq!(
+        theme_palette(&state.settings).background,
+        Color::from_rgb8(0x40, 0x50, 0x60),
+        "tema vecchio rimasto in cache"
     );
     let _ = fs::remove_dir_all(&env.root);
 }

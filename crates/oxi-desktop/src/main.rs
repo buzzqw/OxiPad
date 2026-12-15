@@ -217,7 +217,7 @@ fn min_window_size(scale: f32) -> Size {
 /// Zoom salvato, letto prima che lo stato esista (dimensione minima).
 /// Solo lettura del TOML: niente import 2.x né backup (li fa `State::new`).
 fn startup_ui_scale() -> f32 {
-    oxi_config::SettingsFile::load(&paths::settings_path())
+    oxi_config::SettingsFile::load(paths::settings_path())
         .ok()
         .and_then(|file| file.get_int("view/ui_scale"))
         .unwrap_or(100)

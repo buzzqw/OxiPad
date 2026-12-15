@@ -73,7 +73,7 @@ pub enum Edit {
     Slider(f64),
     Area(Size),
     Cursor(u64),
-    EditInput(String),
+    ByteInput(String),
     ReplaceInput(String),
     Overwrite,
     Insert,
@@ -370,7 +370,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             hex.cursor = at.min(hex.size.saturating_sub(1));
             hex.offset_input = format!("0x{:X}", hex.cursor);
         }
-        Edit::EditInput(value) => hex.edit_input = value,
+        Edit::ByteInput(value) => hex.edit_input = value,
         Edit::ReplaceInput(value) => hex.replace_input = value,
         Edit::Overwrite | Edit::Insert | Edit::Delete | Edit::ReplaceAll => {
             apply_edit(hex, &edit);
@@ -721,7 +721,7 @@ pub fn view(state: &State) -> Element<'_, Msg> {
                     field(
                         "byte: DE AD  o  \"testo\"",
                         &hex.edit_input,
-                        Edit::EditInput
+                        Edit::ByteInput
                     )
                     .on_submit(Msg::Hex(Edit::Overwrite)),
                 ]

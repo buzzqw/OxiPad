@@ -5434,10 +5434,9 @@ fn fold_env_tokens(line: &str) -> impl Iterator<Item = FoldToken<'_>> {
         let tail = &line[at..];
         if let Some(name) = tail.strip_prefix("\\begin{") {
             Some(FoldToken::Begin(&name[..env(name)]))
-        } else if let Some(name) = tail.strip_prefix("\\end{") {
-            Some(FoldToken::End(&name[..env(name)]))
         } else {
-            None
+            tail.strip_prefix("\\end{")
+                .map(|name| FoldToken::End(&name[..env(name)]))
         }
     })
 }

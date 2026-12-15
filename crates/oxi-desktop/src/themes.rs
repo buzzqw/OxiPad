@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use oxi_editor::{HighlightClass, Palette};
 use serde_json::Value;
@@ -149,9 +149,11 @@ fn load_all() -> Vec<ThemeDef> {
     themes
 }
 
-fn themes() -> &'static Mutex<Vec<ThemeDef>> {
-    static THEMES: OnceLock<Mutex<Vec<ThemeDef>>> = OnceLock::new();
-    THEMES.get_or_init(|| Mutex::new(load_all()))
+/// Temi condivisi: `theme_named` è chiamato più volte per frame (chrome,
+/// palette) e restituisce un `Arc`, senza clonare mappe e JSON.
+fn themes() -> &'static Mutex<Vec<Arc<ThemeDef>>> {
+    static THEMES: OnceLock<Mutex<Vec<Arc<ThemeDef>>>> = OnceLock::new();
+    THEMES.get_or_init(|| Mutex::new(load_all().into_iter().map(Arc::new).collect()))
 }
 
 /// Tutti i temi disponibili, built-in seguiti dai personalizzati.
@@ -201,25 +203,15 @@ pub fn first_theme_with_dark(dark: bool) -> Option<String> {
         .map(|def| def.name)
 }
 
-pub fn theme_named(name: &str) -> Option<ThemeDef> {
-    // Cache dell'ultimo tema risolto: theme_named è chiamato a ogni
-    // frame (chrome/palette) e clonava l'intera ThemeDef (JSON incluso).
-    static CACHE: std::sync::Mutex<Option<(String, ThemeDef)>> = std::sync::Mutex::new(None);
-    if let Some((cached_name, cached)) = CACHE.lock().unwrap().as_ref()
-        && cached_name == name
-    {
-        return Some(cached.clone());
-    }
-    let found = themes()
+pub fn theme_named(name: &str) -> Option<Arc<ThemeDef>> {
+    // Prima: cache dell'ultimo tema con clone completo a ogni chiamata, e
+    // un tema reimportato con lo stesso nome restava vecchio in cache.
+    themes()
         .lock()
         .unwrap()
         .iter()
         .find(|theme| theme.name == name)
-        .cloned();
-    if let Some(found) = &found {
-        *CACHE.lock().unwrap() = Some((name.to_string(), found.clone()));
-    }
-    found
+        .cloned()
 }
 
 /// Scuro/chiaro dichiarato dal tema; `None` se il nome è ignoto.
@@ -256,9 +248,9 @@ pub fn import_theme_json(text: &str) -> Result<String, String> {
     {
         let mut all = themes().lock().unwrap();
         if let Some(existing) = all.iter_mut().find(|theme| theme.name == def.name) {
-            *existing = def;
+            *existing = Arc::new(def);
         } else {
-            all.push(def);
+            all.push(Arc::new(def));
         }
     }
     persist_custom()?;

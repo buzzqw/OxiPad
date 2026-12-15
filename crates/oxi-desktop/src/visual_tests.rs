@@ -1787,7 +1787,7 @@ fn hex_dock_edit_controls_are_visible() {
     assert!(state.open_path_at(path, 0, 0));
     state.panels.set_dock(8, true);
     let _ = update(&mut state, Msg::Hex(hex_view::Edit::Load));
-    let _ = update(&mut state, Msg::Hex(hex_view::Edit::EditInput("FF".into())));
+    let _ = update(&mut state, Msg::Hex(hex_view::Edit::ByteInput("FF".into())));
     let _ = update(&mut state, Msg::Hex(hex_view::Edit::Overwrite));
     for label in [
         "Sovrascrivi",

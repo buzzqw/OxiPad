@@ -9,7 +9,7 @@
 //! differential corpus is ASCII for now; the binding can convert later.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use oxi_regex::python_compat::{CaptureSpans, CompiledRegex, Engine, Flags, RegexError};
 use regex::Regex;
@@ -1136,7 +1136,35 @@ fn lua_functions(filters_json: &str, alias: &str) -> Option<HashSet<String>> {
     )
 }
 
+/// Lexers compiled from [`TABLES_JSON`], shared while at least one
+/// document uses them. Compiling is costly (Python ~70 ms on an Intel N97,
+/// mostly regex compilation), and restoring a session with twenty Python
+/// files used to pay it twenty times on the UI thread. `Weak` keeps memory
+/// from growing: when the last document of a language closes, its lexer is
+/// freed.
+static SHARED: LazyLock<Mutex<HashMap<String, Weak<Lexer>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
 impl Lexer {
+    /// The built-in lexer for `alias`, reused from another open document
+    /// when possible (see [`SHARED`]). The cache is never locked while
+    /// compiling.
+    pub fn shared(alias: &str) -> Result<Arc<Self>, EngineError> {
+        let alive = |cache: &HashMap<String, Weak<Lexer>>| cache.get(alias).and_then(Weak::upgrade);
+        if let Some(lexer) = alive(&SHARED.lock().expect("lexer cache poisoned")) {
+            return Ok(lexer);
+        }
+        let compiled = Arc::new(Self::from_tables(TABLES_JSON, alias)?);
+        let mut cache = SHARED.lock().expect("lexer cache poisoned");
+        // Another thread may have compiled it meanwhile: keep a single copy.
+        if let Some(lexer) = alive(&cache) {
+            return Ok(lexer);
+        }
+        cache.retain(|_, weak| weak.strong_count() > 0);
+        cache.insert(alias.to_string(), Arc::downgrade(&compiled));
+        Ok(compiled)
+    }
+
     /// Parse `fixtures/syntax/lexers.json` and compile one alias.
     pub fn from_tables(json: &str, alias: &str) -> Result<Self, EngineError> {
         Self::from_tables_with_filters(json, POST_FILTERS_JSON, alias)
@@ -2727,5 +2755,27 @@ mod tests {
                 .any(|token| token.token_type == "Token.Name.Other")
         );
         assert!(!tokens.iter().any(|token| token.token_type == "Token.Error"));
+    }
+}
+
+#[cfg(test)]
+mod shared_tests {
+    use super::*;
+
+    /// Two documents of the same language share one compiled lexer; once
+    /// both are gone the next request compiles a fresh one.
+    #[test]
+    fn shared_lexers_are_reused_while_alive_and_then_freed() {
+        let first = Lexer::shared("python").expect("python");
+        let second = Lexer::shared("python").expect("python");
+        assert!(Arc::ptr_eq(&first, &second), "compiled twice");
+        let weak = Arc::downgrade(&first);
+        drop((first, second));
+        assert!(weak.upgrade().is_none(), "kept alive by the cache");
+        let tokens = Lexer::shared("python")
+            .unwrap()
+            .tokenize("def f():\n    return 1\n");
+        assert!(!tokens.is_empty());
+        assert!(Lexer::shared("no-such-language").is_err());
     }
 }

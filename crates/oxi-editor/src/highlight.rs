@@ -295,7 +295,7 @@ struct Window {
 }
 
 struct CodeState {
-    lexer: Lexer,
+    lexer: std::sync::Arc<Lexer>,
     window: Option<Window>,
 }
 
@@ -373,9 +373,14 @@ impl Highlighter {
             HighlightMode::Typst => {}
             HighlightMode::Code(language) => {
                 // Linguaggi dell'utente: tabella generata dal loro TOML.
-                let user = oxi_syntax::user::tables_json(language.alias);
-                let tables = user.as_deref().unwrap_or(oxi_syntax::engine::TABLES_JSON);
-                match Lexer::from_tables(tables, language.alias) {
+                // Gli incorporati sono condivisi fra i documenti aperti.
+                let lexer = match oxi_syntax::user::tables_json(language.alias) {
+                    Some(user) => {
+                        Lexer::from_tables(&user, language.alias).map(std::sync::Arc::new)
+                    }
+                    None => Lexer::shared(language.alias),
+                };
+                match lexer {
                     Ok(lexer) => {
                         self.code = Some(CodeState {
                             lexer,
