@@ -81,6 +81,19 @@ Tectonic is still unverified (Tectonic is not installed).
   - Partial redraw was not needed: iced 0.14 has no damage regions, and
     the editor draw is 0.4–1 ms; the rest of a frame is vsync wait.
 
+## Undo/redo
+
+- The random-operation stress (`oxi-editor` tests,
+  `operazioni_casuali_mai_panico_e_undo_redo_coerenti`) checks the editor
+  against a reference model of linear history (list of texts + index) at
+  every step: text, undo/redo depth, return value of `undo()`/`redo()`,
+  the 256-step limit, and that a step leaving the text unchanged adds no
+  undo step. 6 documents × 8 seeds, about 96,000 checked steps. The old
+  "known limit" (full redo not reaching the snapshot) was the test's own
+  mistake: a sequence ending with undos leaves the snapshot in the middle
+  of history; full redo reaches the tip, and now this is asserted. A
+  mutation (redo stack not cleared after an edit) fails at step 31.
+
 ## Shortcut profiles and compact LaTeX menu
 
 - Profiles Notepad++, UltraEdit, VS Code (`keymaps.rs`): each key goes to
