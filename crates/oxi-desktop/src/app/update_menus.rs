@@ -757,42 +757,46 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.panels.bottom_open = true;
                     state.panels.bottom_tab = 0;
                     state.build_output.push_str(&format!("$ {command}\n"));
+                    // Attività in un thread con canale: il future non deve
+                    // bloccare l'executor con `join()` mentre il comando gira.
+                    let (sender, receiver) = futures::channel::oneshot::channel();
+                    std::thread::spawn(move || {
+                        let context = oxi_build::BuildContext {
+                            path: None,
+                            line: 1,
+                            column: 1,
+                            output_dir: None,
+                            root_file: None,
+                            quote_paths: false,
+                            windows: cfg!(windows),
+                        };
+                        let launch = oxi_build::profiles::launch_command(
+                            &command,
+                            &context,
+                            false,
+                            cfg!(windows),
+                        );
+                        let result =
+                            process::run(&launch.program, &launch.args, Some(&dir), timeout);
+                        let text = match result {
+                            Ok(output) => format!(
+                                "{}{}",
+                                output.combined(),
+                                if output.success() {
+                                    format!("✓ {name}\n")
+                                } else {
+                                    format!("✗ {name} uscita {:?}\n", output.status)
+                                }
+                            ),
+                            Err(error) => format!("{name}: {error}\n"),
+                        };
+                        let _ = sender.send(text);
+                    });
                     return Task::perform(
                         async move {
-                            let context = oxi_build::BuildContext {
-                                path: None,
-                                line: 1,
-                                column: 1,
-                                output_dir: None,
-                                root_file: None,
-                                quote_paths: false,
-                                windows: cfg!(windows),
-                            };
-                            let launch = oxi_build::profiles::launch_command(
-                                &command,
-                                &context,
-                                false,
-                                cfg!(windows),
-                            );
-                            let result = std::thread::spawn(move || {
-                                process::run(&launch.program, &launch.args, Some(&dir), timeout)
-                            })
-                            .join()
-                            .unwrap_or_else(|_| {
-                                Err(std::io::Error::other("thread attività interrotta"))
-                            });
-                            match result {
-                                Ok(output) => format!(
-                                    "{}{}",
-                                    output.combined(),
-                                    if output.success() {
-                                        format!("✓ {name}\n")
-                                    } else {
-                                        format!("✗ {name} uscita {:?}\n", output.status)
-                                    }
-                                ),
-                                Err(error) => format!("{name}: {error}\n"),
-                            }
+                            receiver
+                                .await
+                                .unwrap_or_else(|_| "attività interrotta\n".to_string())
                         },
                         Msg::TaskDone,
                     );

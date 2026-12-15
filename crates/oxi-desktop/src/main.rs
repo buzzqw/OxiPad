@@ -6105,9 +6105,11 @@ fn open_url(url: &str) -> String {
     if std::env::var_os("OXIPAD_NO_OPEN").is_some() {
         return format!("Collegamento: {url}");
     }
-    match std::process::Command::new("xdg-open").arg(url).status() {
-        Ok(status) if status.success() => format!("Aperto nel browser: {url}"),
-        Ok(status) => format!("xdg-open è uscito con {status}: {url}"),
+    // Spawn senza attendere: se `xdg-open` resta appeso a DBus/browser il
+    // thread UI non deve congelarsi; gli errori di avvio restano subito
+    // visibili, quelli del lanciatore dopo non riguardano più l'editor.
+    match std::process::Command::new("xdg-open").arg(url).spawn() {
+        Ok(_) => format!("Aperto nel browser: {url}"),
         Err(error) => format!("Impossibile aprire il browser ({error}): {url}"),
     }
 }

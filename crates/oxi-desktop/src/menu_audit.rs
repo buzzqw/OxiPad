@@ -2312,10 +2312,24 @@ fn check(
             );
         }
         Action::LtToggle => {
+            // Il toggle cambia l'impostazione e, attivandolo, apre la
+            // scheda LanguageTool nel pannello inferiore (come il dock
+            // upstream); non basta uno status qualsiasi.
             ensure!(
                 !state.status.is_empty(),
                 "nessun esito dal toggle LanguageTool"
             );
+            if state.settings.languagetool_enabled() {
+                ensure!(
+                    state.panels.bottom_open && state.panels.bottom_tab == crate::lt_panel::TAB,
+                    "scheda LanguageTool non aperta all'attivazione"
+                );
+            } else {
+                ensure!(
+                    !(state.panels.bottom_tab == crate::lt_panel::TAB && state.panels.bottom_open),
+                    "scheda LanguageTool ancora visibile dopo la disattivazione"
+                );
+            }
         }
         Action::LtSettings => {
             ensure!(state.lt_open, "impostazioni LanguageTool non aperte");
