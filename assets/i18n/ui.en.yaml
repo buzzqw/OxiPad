@@ -2046,3 +2046,8 @@ strings:
   "Disinstalla": "Uninstall"
   "Documento oltre 64 MB aperto a pezzi: modifica, ricerca e salvataggio restano veloci; colori della sintassi, folding e completamento locale sono disattivati.": "Document over 64 MB opened in pieces: editing, search and saving stay fast; syntax colours, folding and local completion are off."
   "⚠ File enorme": "⚠ Huge file"
+  "Accessibilità": "Accessibility"
+  "Contrasto minimo WCAG AA": "Minimum contrast WCAG AA"
+  "Contrasto minimo WCAG AA (testo e sintassi ≥ 4,5:1)": "Minimum contrast WCAG AA (text and syntax ≥ 4.5:1)"
+  "Zoom dell'interfaccia (%)": "Interface zoom (%)"
+  "Zoom dell'interfaccia: {}%": "Interface zoom: {}%"

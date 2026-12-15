@@ -2041,3 +2041,8 @@ strings:
   "Disinstalla": "अनइंस्टॉल करें"
   "Documento oltre 64 MB aperto a pezzi: modifica, ricerca e salvataggio restano veloci; colori della sintassi, folding e completamento locale sono disattivati.": "64 MB से बड़ा दस्तावेज़ टुकड़ों में खोला गया: संपादन, खोज और सहेजना तेज़ रहते हैं; सिंटैक्स रंग, फ़ोल्डिंग और स्थानीय पूर्णता बंद हैं।"
   "⚠ File enorme": "⚠ विशाल फ़ाइल"
+  "Accessibilità": "सुलभता"
+  "Contrasto minimo WCAG AA": "न्यूनतम कंट्रास्ट WCAG AA"
+  "Contrasto minimo WCAG AA (testo e sintassi ≥ 4,5:1)": "न्यूनतम कंट्रास्ट WCAG AA (पाठ और सिंटैक्स ≥ 4.5:1)"
+  "Zoom dell'interfaccia (%)": "इंटरफ़ेस ज़ूम (%)"
+  "Zoom dell'interfaccia: {}%": "इंटरफ़ेस ज़ूम: {}%"

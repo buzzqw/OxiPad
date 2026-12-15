@@ -2041,3 +2041,8 @@ strings:
   "Disinstalla": "Удалить"
   "Documento oltre 64 MB aperto a pezzi: modifica, ricerca e salvataggio restano veloci; colori della sintassi, folding e completamento locale sono disattivati.": "Документ больше 64 МБ открыт по частям: правка, поиск и сохранение остаются быстрыми; подсветка синтаксиса, сворачивание и локальное автодополнение отключены."
   "⚠ File enorme": "⚠ Огромный файл"
+  "Accessibilità": "Доступность"
+  "Contrasto minimo WCAG AA": "Минимальный контраст WCAG AA"
+  "Contrasto minimo WCAG AA (testo e sintassi ≥ 4,5:1)": "Минимальный контраст WCAG AA (текст и синтаксис ≥ 4,5:1)"
+  "Zoom dell'interfaccia (%)": "Масштаб интерфейса (%)"
+  "Zoom dell'interfaccia: {}%": "Масштаб интерфейса: {}%"

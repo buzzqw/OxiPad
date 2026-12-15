@@ -2041,3 +2041,8 @@ strings:
   "Disinstalla": "卸载"
   "Documento oltre 64 MB aperto a pezzi: modifica, ricerca e salvataggio restano veloci; colori della sintassi, folding e completamento locale sono disattivati.": "超过 64 MB 的文档按块打开：编辑、搜索和保存仍然很快；语法着色、折叠和本地补全已关闭。"
   "⚠ File enorme": "⚠ 超大文件"
+  "Accessibilità": "无障碍"
+  "Contrasto minimo WCAG AA": "最低对比度 WCAG AA"
+  "Contrasto minimo WCAG AA (testo e sintassi ≥ 4,5:1)": "最低对比度 WCAG AA（文本和语法 ≥ 4.5:1）"
+  "Zoom dell'interfaccia (%)": "界面缩放 (%)"
+  "Zoom dell'interfaccia: {}%": "界面缩放：{}%"

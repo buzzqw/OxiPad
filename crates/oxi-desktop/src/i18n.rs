@@ -1060,6 +1060,10 @@ mod tests {
             "il.,:;'|!ìí",
         ];
         const WORDS: &[&str] = &[
+            "accessibilità",
+            "contrasto",
+            "interfaccia",
+            "minimo",
             "di",
             "il",
             "la",
