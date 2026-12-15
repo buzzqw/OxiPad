@@ -18,6 +18,29 @@ panel (AI chat, database, FTP browser, REST client, compare view, web
 search, spreadsheet): the panel is the rich UI, the built-in is the
 plugin-API surface over the same crates.
 
+## Quickstart: a plugin in five steps
+
+You don't need the whole document to ship your first plugin. The worked
+example in [`samples/hello-plugin/`](../samples/hello-plugin/) is a complete,
+dependency-free ABI 1 plugin; its README is the executable recipe:
+
+1. **Copy the sample**, edit `plugin.toml` (`id`, `name`, `commands`).
+2. **Implement your commands** in `src/lib.rs` (~90 lines, no crates needed):
+   answer with `{"replacement": …}` or `{"output": …}`.
+3. **Build**: `rustup target add wasm32-unknown-unknown`, then
+   `cargo build --release --target wasm32-unknown-unknown`.
+4. **Bundle and sign**: put `plugin.toml` + `plugin.wasm` in a folder, sign
+   with `oxipad-plugin-sign generate` / `sign` (your own key).
+5. **Install**: copy the folder into the plugins directory and run OxiPad with
+   `OXIPAD_PLUGIN_PUBKEY=<your public key>` — your commands appear in the
+   Plugins panel/menu.
+
+Exact commands: [`samples/hello-plugin/README.md`](../samples/hello-plugin/README.md).
+The [walkthrough](#walkthrough-build-your-first-plugin) below repeats them with
+notes; the ABI 1–3 sections, security model and catalog signing are reference
+for when you need filesystem/network/AI imports or distribution — most plugins
+never go there.
+
 ## Anatomy of an external plugin
 
 A plugin is a directory installed in `<data>/oxipad/plugins/<id>/`:
@@ -88,6 +111,56 @@ A manifest may describe a small panel the desktop renders for you
 invoke the command with the widget values in `args.params` (see the
 hello example). Widgets are intentionally simple — for rich UIs
 (lists, tables, streaming) use a built-in plugin and a desktop panel.
+
+## Walkthrough: build your first plugin
+
+Start from the worked example in `samples/hello-plugin/` — a
+dependency-free Rust module that implements the whole ABI 1 in ~90
+lines, plus a declarative panel. To make your own:
+
+1. **Scaffold.** Copy `samples/hello-plugin/` and edit `plugin.toml`:
+   change `id`, `name`, `version` and the `[[commands]]` list (keep
+   `schema = 1` and `api = 1` unless you need ABI 2 imports).
+2. **Implement commands** in `src/lib.rs`: dispatch on
+   `args.command` in `handle()`, read `args.text` /
+   `args.params.inputs|checks`, answer with `replacement` or
+   `output`. Unknown commands must return an error object, never a
+   silent success.
+3. **Build the module** (one-time target install):
+   ```bash
+   rustup target add wasm32-unknown-unknown
+   cargo build --release --target wasm32-unknown-unknown
+   ```
+4. **Assemble the bundle**: a directory with `plugin.toml`,
+   `plugin.wasm` (the compiled module) and, after signing,
+   `plugin.sig`.
+5. **Sign it** with your own key (development):
+   ```bash
+   # generate an Ed25519 key pair (writes the PKCS#8 private key)
+   cargo run -p oxi-plugin --bin oxipad-plugin-sign -- generate my.pk8
+
+   # show the public key to embed/trust
+   cargo run -p oxi-plugin --bin oxipad-plugin-sign -- pubkey my.pk8
+
+   # sign manifest+wasm and write plugin.sig
+   cargo run -p oxi-plugin --bin oxipad-plugin-sign -- sign my.pk8 ./my-bundle
+   ```
+6. **Install and trust your key for development**:
+   ```bash
+   mkdir -p ~/.local/share/oxipad/plugins/<your.id>
+   cp my-bundle/* ~/.local/share/oxipad/plugins/<your.id>/
+   OXIPAD_PLUGIN_PUBKEY=<pubkey-from-step-5> oxipad
+   ```
+   With `OXIPAD_HOME` set, the folder is `$OXIPAD_HOME/data/plugins`.
+   Then open the **Plugins** panel (or the Plugins menu): your plugin
+   should offer its commands.
+7. **Verify in the test suite** (optional): `crates/oxi-plugin` has an
+   env-gated test that loads a signed bundle through the real loader:
+   ```bash
+   OXIPAD_SAMPLE_PLUGIN_DIR=$PWD/my-bundle \
+   OXIPAD_PLUGIN_PUBKEY=<pubkey> \
+   cargo test -p oxi-plugin sample_plugin -- --nocapture
+   ```
 
 ## ABI 1 (the module contract)
 
@@ -166,56 +239,6 @@ into the system prompt).
 The AI imports use the shared `oxi-ai` crate (provider builders and
 response parsers) that also backs the desktop AI panel and the `oxipad.ai`
 builtin, so all three paths shape requests identically.
-
-## Walkthrough: build your first plugin
-
-Start from the worked example in `samples/hello-plugin/` — a
-dependency-free Rust module that implements the whole ABI 1 in ~90
-lines, plus a declarative panel. To make your own:
-
-1. **Scaffold.** Copy `samples/hello-plugin/` and edit `plugin.toml`:
-   change `id`, `name`, `version` and the `[[commands]]` list (keep
-   `schema = 1` and `api = 1` unless you need ABI 2 imports).
-2. **Implement commands** in `src/lib.rs`: dispatch on
-   `args.command` in `handle()`, read `args.text` /
-   `args.params.inputs|checks`, answer with `replacement` or
-   `output`. Unknown commands must return an error object, never a
-   silent success.
-3. **Build the module** (one-time target install):
-   ```bash
-   rustup target add wasm32-unknown-unknown
-   cargo build --release --target wasm32-unknown-unknown
-   ```
-4. **Assemble the bundle**: a directory with `plugin.toml`,
-   `plugin.wasm` (the compiled module) and, after signing,
-   `plugin.sig`.
-5. **Sign it** with your own key (development):
-   ```bash
-   # generate an Ed25519 key pair (writes the PKCS#8 private key)
-   cargo run -p oxi-plugin --bin oxipad-plugin-sign -- generate my.pk8
-
-   # show the public key to embed/trust
-   cargo run -p oxi-plugin --bin oxipad-plugin-sign -- pubkey my.pk8
-
-   # sign manifest+wasm and write plugin.sig
-   cargo run -p oxi-plugin --bin oxipad-plugin-sign -- sign my.pk8 ./my-bundle
-   ```
-6. **Install and trust your key for development**:
-   ```bash
-   mkdir -p ~/.local/share/oxipad/plugins/<your.id>
-   cp my-bundle/* ~/.local/share/oxipad/plugins/<your.id>/
-   OXIPAD_PLUGIN_PUBKEY=<pubkey-from-step-5> oxipad
-   ```
-   With `OXIPAD_HOME` set, the folder is `$OXIPAD_HOME/data/plugins`.
-   Then open the **Plugins** panel (or the Plugins menu): your plugin
-   should offer its commands.
-7. **Verify in the test suite** (optional): `crates/oxi-plugin` has an
-   env-gated test that loads a signed bundle through the real loader:
-   ```bash
-   OXIPAD_SAMPLE_PLUGIN_DIR=$PWD/my-bundle \
-   OXIPAD_PLUGIN_PUBKEY=<pubkey> \
-   cargo test -p oxi-plugin sample_plugin -- --nocapture
-   ```
 
 ## Writing a built-in plugin
 
