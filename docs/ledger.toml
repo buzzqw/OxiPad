@@ -1,7 +1,22 @@
 # Ledger — seed iniziale
 #
-# Schema e regole: docs/ledger.md. Validazione: python tools/ledger_check.py
-# Le voci qui sotto sono il punto di partenza della Fase 0, non il ledger completo.
+# Schema e regole: "completo" e' una lista verificabile, non una
+# percentuale: ogni voce ha stato e, per gli stati con test, almeno un
+# test che esiste davvero su disco. Validazione:
+# python3 tools/ledger_check.py --strict (un 'done' senza test e' errore).
+# Fonti delle voci (scritte a mano, niente dedup automatica): i manuali
+# (docs/manuali/), le azioni utente (menu.rs), le chiavi impostazioni
+# (oxi-config/src/schema.rs), le stringhe i18n (assets/i18n/).
+# Schema per voce: id "area.nome" stabile e mai riusato; title;
+# area (latex|editor|build|ui|plugin|data|platform); source (percorsi
+# esistenti); crate ("" finche' non assegnato); state; tests (percorsi
+# che devono esistere); notes.
+# Stati: todo (inventariata) | spec (firme/comportamento scritti) |
+# test (test presenti, in rosso) | port (implementazione presente,
+# test verdi) | review (revisionata) | done (chiusa: test esistenti
+# E verdi) | cut (non si fara'). Solo 'done' richiede prova oggettiva.
+# Anti-pattern: il ledger come sondaggio; voci troppo grandi da
+# verificare (spezzarle); 'done' senza test; duplicati con nomi diversi.
 
 schema = 1
 

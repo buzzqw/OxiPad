@@ -1312,6 +1312,12 @@ impl WebSearchPlugin {
                         description: "Risultati web per la selezione".to_string(),
                         takes_selection: true,
                     },
+                    PluginCommand {
+                        id: "search_engine".to_string(),
+                        title: "Cerca con un motore (pannello/impostazioni)".to_string(),
+                        description: "Motore abilitato o personalizzato ({query} nell'URL)".to_string(),
+                        takes_selection: true,
+                    },
                 ],
                 vec![Capability::Net],
             )
@@ -1319,11 +1325,13 @@ impl WebSearchPlugin {
                 "search",
                 "Web search",
                 vec![
-                    lbl("Cercano la selezione (o il testo nel campo Query)."),
+                    lbl("Cercano la selezione (o il testo nel campo Query). I motori seguono le impostazioni di Ricerca Web del desktop (abilitati e personalizzati iniettati dal desktop)."),
                     inp("query", "Query (vuoto = selezione)"),
-                    inp("lang", "Lingua Wikipedia: it, en, de… (vuoto = it)"),
+                    inp("lang", "Lingua Wikipedia: it, en, de… (vuoto = lingua dell'interfaccia)"),
+                    inp("engine", "Motore per «Cerca con motore» (nome es. Google o nome personalizzato)"),
                     btn("wikipedia", "Cerca su Wikipedia"),
                     btn("duckduckgo", "Cerca sul web (DuckDuckGo)"),
+                    btn("search_engine", "Cerca con il motore indicato"),
                 ],
             )]),
         }
@@ -1431,6 +1439,214 @@ fn parse_duckduckgo(body: &str) -> String {
     }
 }
 
+/// Template dei motori integrati del desktop (`web_search::BUILTIN`):
+/// `(id, nome, url)`; `url` vuoto per Wikipedia (API dedicata).
+/// Duplicato qui perché il builtin non dipende dal desktop.
+const WEBSEARCH_BUILTIN_ENGINES: [(&str, &str, &str); 6] = [
+    ("wiki", "Wikipedia", ""),
+    (
+        "google",
+        "Google",
+        "https://www.google.com/search?q={query}",
+    ),
+    (
+        "so",
+        "StackOverflow",
+        "https://stackoverflow.com/search?q={query}",
+    ),
+    (
+        "reddit",
+        "Reddit",
+        "https://www.reddit.com/search/?q={query}",
+    ),
+    ("ddg", "DuckDuckGo", "https://duckduckgo.com/?q={query}"),
+    ("github", "GitHub", "https://github.com/search?q={query}"),
+];
+
+/// Id/nomi accettati dal desktop nelle impostazioni (`websearch/enabled_engines`):
+/// il desktop salva gli id (`wiki`, `ddg`, …); il builtin accetta anche i nomi
+/// completi e gli alias usati dai comandi storici, per robustezza.
+fn websearch_engine_aliases(id_or_name: &str) -> Vec<&'static str> {
+    let lower = id_or_name.trim().to_ascii_lowercase();
+    let mut aliases: Vec<&'static str> = Vec::new();
+    for (id, name, _) in WEBSEARCH_BUILTIN_ENGINES {
+        if lower == id || lower == name.to_ascii_lowercase() {
+            aliases.push(id);
+            aliases.push(name);
+        }
+    }
+    match lower.as_str() {
+        "wikipedia" => aliases.push("wikipedia"),
+        "duckduckgo" => aliases.push("duckduckgo"),
+        _ => {}
+    }
+    aliases
+}
+
+/// Motori abilitati iniettati dal desktop (`websearch_enabled_engines`).
+/// `None` = argomento assente (chiamata diretta/API/test): comportamento
+/// storico, tutti i motori storici sono ammessi.
+fn websearch_enabled(args: &Value) -> Option<Vec<String>> {
+    let raw = args.get("websearch_enabled_engines")?;
+    let list = raw.as_array()?;
+    Some(
+        list.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+/// Motori personalizzati iniettati dal desktop (`websearch_custom_engines`):
+/// oggetti `{"name","url"}` (formato delle impostazioni) oppure coppie
+/// `[nome, url]`.
+fn websearch_custom(args: &Value) -> Vec<(String, String)> {
+    let Some(list) = args
+        .get("websearch_custom_engines")
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in list {
+        let pair = item
+            .as_object()
+            .and_then(|obj| {
+                Some((
+                    obj.get("name")?.as_str()?.to_string(),
+                    obj.get("url")?.as_str()?.to_string(),
+                ))
+            })
+            .or_else(|| {
+                let pair = item.as_array()?;
+                Some((
+                    pair.first()?.as_str()?.to_string(),
+                    pair.get(1)?.as_str()?.to_string(),
+                ))
+            });
+        if let Some((name, url)) = pair
+            && !name.trim().is_empty()
+            && url.contains("://")
+        {
+            out.push((name, url));
+        }
+    }
+    out
+}
+
+fn websearch_is_enabled(args: &Value, id_or_name: &str) -> bool {
+    match websearch_enabled(args) {
+        None => true,
+        Some(enabled) => {
+            let wanted: Vec<String> = websearch_engine_aliases(id_or_name)
+                .iter()
+                .map(|a| a.to_ascii_lowercase())
+                .collect();
+            enabled.iter().any(|entry| {
+                let entry = entry.trim().to_ascii_lowercase();
+                wanted.contains(&entry)
+                    || websearch_engine_aliases(&entry)
+                        .iter()
+                        .any(|a| wanted.iter().any(|w| w == &a.to_ascii_lowercase()))
+            })
+        }
+    }
+}
+
+fn websearch_disabled_error(engine: &str) -> PluginError {
+    PluginError::Protocol(format!(
+        "motore di ricerca «{engine}» non è abilitato nelle impostazioni di Ricerca Web: \
+         abilitalo in Plugin › Ricerca Web › Impostazioni Ricerca Web… \
+         (impostazione websearch/enabled_engines)"
+    ))
+}
+
+/// Lingua Wikipedia: pannello → lingua UI iniettata (`websearch_language`/
+/// `ui_language`) → `it` (storico).
+fn websearch_language(args: &Value) -> String {
+    let valid = |raw: String| {
+        let code = raw.trim().to_ascii_lowercase();
+        let main = code.split('-').next().unwrap_or("");
+        (!main.is_empty()
+            && main.len() <= 3
+            && main.chars().all(|c| c.is_ascii_alphabetic())
+            && code.chars().all(|c| c.is_ascii_alphabetic() || c == '-'))
+        .then_some(main.to_string())
+    };
+    param_str(args, "lang")
+        .and_then(valid)
+        .or_else(|| {
+            args.get("websearch_language")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .and_then(valid)
+        })
+        .or_else(|| {
+            args.get("ui_language")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .and_then(valid)
+        })
+        .unwrap_or_else(|| "it".to_string())
+}
+
+/// URL del motore: sostituisce `{query}` con la query codificata per URL;
+/// senza segnaposto, la query codificata è accodata al template.
+fn websearch_engine_url(template: &str, query: &str) -> String {
+    let encoded = oxi_http::encode_query(query);
+    if template.contains("{query}") {
+        template.replace("{query}", &encoded)
+    } else {
+        format!("{template}{encoded}")
+    }
+}
+
+fn websearch_wikipedia(args: &Value, query: &str) -> Result<Value, PluginError> {
+    if !websearch_is_enabled(args, "wiki") {
+        return Err(websearch_disabled_error("Wikipedia"));
+    }
+    let lang = websearch_language(args);
+    let endpoint = std::env::var("OXIPAD_WIKIPEDIA_API")
+        .unwrap_or_else(|_| format!("https://{lang}.wikipedia.org/w/api.php"));
+    let url = format!(
+        "{endpoint}?action=query&list=search&srsearch={}&format=json&utf8=1",
+        oxi_http::encode_query(query)
+    );
+    let response = oxi_http::get(&url, std::time::Duration::from_secs(20))
+        .map_err(|error| PluginError::Protocol(error.to_string()))?;
+    Ok(json!({ "output": parse_wikipedia(&response.body)? }))
+}
+
+fn websearch_duckduckgo(args: &Value, query: &str) -> Result<Value, PluginError> {
+    if !websearch_is_enabled(args, "ddg") {
+        return Err(websearch_disabled_error("DuckDuckGo"));
+    }
+    let endpoint = std::env::var("OXIPAD_DUCKDUCKGO_URL")
+        .unwrap_or_else(|_| "https://html.duckduckgo.com/html/".to_string());
+    let url = format!("{endpoint}?q={}", oxi_http::encode_query(query));
+    let response = oxi_http::get(&url, std::time::Duration::from_secs(20))
+        .map_err(|error| PluginError::Protocol(error.to_string()))?;
+    Ok(json!({ "output": parse_duckduckgo(&response.body) }))
+}
+
+/// GET generica su un template `{query}` (motore personalizzato o integrato
+/// non-Wikipedia/DuckDuckGo): il corpo della risposta è l'output.
+fn websearch_get_template(template: &str, query: &str) -> Result<Value, PluginError> {
+    if !(template.starts_with("http://") || template.starts_with("https://")) {
+        return Err(PluginError::Protocol(format!(
+            "URL del motore di ricerca non valido (attesi http:// o https://): {template}"
+        )));
+    }
+    let url = websearch_engine_url(template, query);
+    let response = oxi_http::get(&url, std::time::Duration::from_secs(20))
+        .map_err(|error| PluginError::Protocol(error.to_string()))?;
+    let mut output = response.body;
+    if response.truncated {
+        output.push_str("\n[risposta troncata a 2 MiB]");
+    }
+    Ok(json!({ "output": output }))
+}
+
 impl BuiltinPlugin for WebSearchPlugin {
     fn manifest(&self) -> &Manifest {
         &self.manifest
@@ -1449,27 +1665,63 @@ impl BuiltinPlugin for WebSearchPlugin {
             return Err(PluginError::Protocol("query vuota".into()));
         }
         match command {
-            "wikipedia" => {
-                let lang = param_str(args, "lang")
-                    .filter(|l| l.chars().all(|c| c.is_ascii_alphabetic()))
-                    .unwrap_or_else(|| "it".to_string());
-                let endpoint = std::env::var("OXIPAD_WIKIPEDIA_API")
-                    .unwrap_or_else(|_| format!("https://{lang}.wikipedia.org/w/api.php"));
-                let url = format!(
-                    "{endpoint}?action=query&list=search&srsearch={}&format=json&utf8=1",
-                    oxi_http::encode_query(query)
-                );
-                let response = oxi_http::get(&url, std::time::Duration::from_secs(20))
-                    .map_err(|error| PluginError::Protocol(error.to_string()))?;
-                Ok(json!({ "output": parse_wikipedia(&response.body)? }))
-            }
-            "duckduckgo" => {
-                let endpoint = std::env::var("OXIPAD_DUCKDUCKGO_URL")
-                    .unwrap_or_else(|_| "https://html.duckduckgo.com/html/".to_string());
-                let url = format!("{endpoint}?q={}", oxi_http::encode_query(query));
-                let response = oxi_http::get(&url, std::time::Duration::from_secs(20))
-                    .map_err(|error| PluginError::Protocol(error.to_string()))?;
-                Ok(json!({ "output": parse_duckduckgo(&response.body) }))
+            "wikipedia" => websearch_wikipedia(args, query),
+            "duckduckgo" => websearch_duckduckgo(args, query),
+            "search_engine" => {
+                // Motore: campo `engine` del pannello, poi argomenti
+                // `engine`/`engine_id`/`engine_name`/`name` dei chiamanti.
+                let engine = param_str(args, "engine")
+                    .or_else(|| param_str(args, "engine_id"))
+                    .or_else(|| param_str(args, "engine_name"))
+                    .or_else(|| param_str(args, "name"))
+                    .filter(|e| !e.trim().is_empty())
+                    .ok_or_else(|| {
+                        PluginError::Protocol(
+                            "search_engine: indica il motore di ricerca \
+                             (campo «Motore» del pannello o argomento `engine`)"
+                                .into(),
+                        )
+                    })?;
+                let engine_key = engine.trim().to_ascii_lowercase();
+                // 1) Motore personalizzato iniettato dal desktop: la sua
+                //    presenza nelle impostazioni lo rende abilitato.
+                if let Some((_, template)) = websearch_custom(args)
+                    .into_iter()
+                    .find(|(name, _)| name.trim().to_ascii_lowercase() == engine_key)
+                {
+                    return websearch_get_template(&template, query);
+                }
+                // 2) Template esplicito del chiamante (`template`/`url`/
+                //    `engine_url`): usato solo se il nome non è un motore
+                //    integrato disabilitato (i controlli storici sotto
+                //    restano prioritari per gli integrati).
+                let explicit_template = param_str(args, "template")
+                    .or_else(|| param_str(args, "engine_url"))
+                    .or_else(|| param_str(args, "url"))
+                    .filter(|t| t.contains("://"));
+                // 3) Motori integrati (id o nome), filtrati dalle
+                //    impostazioni quando il desktop le inietta.
+                let builtin = WEBSEARCH_BUILTIN_ENGINES.iter().find(|(id, name, _)| {
+                    engine_key == *id || engine_key == name.to_ascii_lowercase()
+                });
+                if let Some((id, name, template)) = builtin {
+                    if !websearch_is_enabled(args, id) {
+                        return Err(websearch_disabled_error(name));
+                    }
+                    return match *id {
+                        "wiki" => websearch_wikipedia(args, query),
+                        "ddg" => websearch_duckduckgo(args, query),
+                        _ => websearch_get_template(template, query),
+                    };
+                }
+                if let Some(template) = explicit_template {
+                    return websearch_get_template(&template, query);
+                }
+                Err(PluginError::Protocol(format!(
+                    "motore di ricerca sconosciuto o non abilitato: «{engine}» \
+                     (controlla le impostazioni di Ricerca Web: motori integrati \
+                     abilitati e motori personalizzati)"
+                )))
             }
             other => Err(PluginError::Protocol(format!(
                 "comando sconosciuto: {other}"
@@ -1780,6 +2032,9 @@ impl SpreadsheetPlugin {
                     command("to_csv", "Converti in CSV"),
                     command("to_markdown", "Converti in tabella Markdown"),
                     command("to_json", "Converti in JSON"),
+                    command("evaluate", "Valuta le formule (=…)"),
+                    command("sort", "Ordina per colonna"),
+                    command("to_tabularx", "Converti in tabularx LaTeX"),
                 ],
                 vec![],
             )
@@ -1787,16 +2042,174 @@ impl SpreadsheetPlugin {
                 "sheet",
                 "Spreadsheet CSV",
                 vec![
-                    lbl("Operano sulla selezione tabellare (CSV/TSV)."),
+                    lbl("Operano sulla selezione tabellare (CSV/TSV). «Ordina»: colonna 0-based, lettera (A=0) o nome della prima riga; spunta «intestazione» per tenere ferma la prima riga."),
+                    inp("column", "Colonna per Ordina (es. 0, A o nome)"),
+                    inp("caption", "Didascalia per tabularx (opzionale)"),
+                    chk("ascending", "Crescente", true),
+                    chk("header", "La prima riga è intestazione (Ordina)", false),
                     btn("preview", "Anteprima tabella"),
                     btn("to_tsv", "Converti in TSV"),
                     btn("to_csv", "Converti in CSV"),
                     btn("to_markdown", "Converti in tabella Markdown"),
                     btn("to_json", "Converti in JSON"),
+                    btn("evaluate", "Valuta le formule (=…)"),
+                    btn("sort", "Ordina per colonna"),
+                    btn("to_tabularx", "Converti in tabularx LaTeX"),
                 ],
             )]),
         }
     }
+}
+
+/// Colonna dai soli argomenti: numero 0-based, lettera (`A`=0, `AA`=26)
+/// oppure nome esatto (senza distinzione di maiuscole) di una cella della
+/// prima riga. Il nome ha precedenza sulle lettere: `nome` non è la colonna
+/// «NOME» in base 26.
+fn spreadsheet_column(token: &str, header_row: Option<&[String]>) -> Result<usize, PluginError> {
+    let token = token.trim();
+    if let Ok(index) = token.parse::<usize>() {
+        return Ok(index);
+    }
+    if let Some(row) = header_row
+        && let Some(index) = row
+            .iter()
+            .position(|cell| cell.trim().eq_ignore_ascii_case(token))
+    {
+        return Ok(index);
+    }
+    if token.len() <= 2 && token.chars().all(|c| c.is_ascii_alphabetic()) {
+        let mut index = 0usize;
+        for ch in token.chars() {
+            index = index * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1);
+        }
+        return Ok(index - 1);
+    }
+    Err(PluginError::Protocol(format!(
+        "sort: colonna sconosciuta: «{token}» (usa un numero 0-based, una lettera o il nome della prima riga)"
+    )))
+}
+
+/// Chiavi di ordinamento (`sort`) e intestazione ferma, dai soli argomenti:
+/// `sort_keys` ([[colonna, crescente], …] o oggetti) oppure i campi
+/// `columns`/`column`/`sort_column`/`sort_by` (es. `0,-1` = colonna 1
+/// decrescente), col segno della checkbox `ascending` (default: crescente).
+fn spreadsheet_sort_keys(
+    args: &Value,
+    table: &oxi_spreadsheet::Table,
+) -> Result<(Vec<(usize, bool)>, bool), PluginError> {
+    let header_row = table.rows.first().map(|row| row.as_slice());
+    let ascending_default =
+        param_bool(args, "ascending", true) && !param_bool(args, "descending", false);
+    let mut keys: Vec<(usize, bool)> = Vec::new();
+    if let Some(list) = args.get("sort_keys").and_then(Value::as_array) {
+        for item in list {
+            let (column, ascending) = if let Some(pair) = item.as_array() {
+                let column = pair
+                    .first()
+                    .and_then(|v| {
+                        v.as_str()
+                            .map(str::to_string)
+                            .or_else(|| v.as_u64().map(|n| n.to_string()))
+                    })
+                    .ok_or_else(|| {
+                        PluginError::Protocol("sort: chiave in `sort_keys` senza colonna".into())
+                    })?;
+                let ascending = pair
+                    .get(1)
+                    .map(|v| {
+                        v.as_bool().unwrap_or_else(|| {
+                            !v.as_str().is_some_and(|s| s.eq_ignore_ascii_case("desc"))
+                        })
+                    })
+                    .unwrap_or(ascending_default);
+                (column, ascending)
+            } else if let Some(obj) = item.as_object() {
+                let column = obj
+                    .get("column")
+                    .and_then(|v| {
+                        v.as_str()
+                            .map(str::to_string)
+                            .or_else(|| v.as_u64().map(|n| n.to_string()))
+                    })
+                    .ok_or_else(|| {
+                        PluginError::Protocol("sort: chiave in `sort_keys` senza colonna".into())
+                    })?;
+                let ascending = obj
+                    .get("ascending")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| {
+                        !obj.get("descending")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                    });
+                (column, ascending)
+            } else {
+                return Err(PluginError::Protocol(
+                    "sort: chiave in `sort_keys` non valida (attesa [colonna, crescente] o {column, ascending})"
+                        .into(),
+                ));
+            };
+            keys.push((spreadsheet_column(&column, header_row)?, ascending));
+        }
+    } else {
+        // Come param_str, ma accetta anche i numeri dei chiamanti
+        // programmatici (`"column": 1` 0-based, non solo dal pannello).
+        let spec_value = |name: &str| -> Option<String> {
+            param_str(args, name).or_else(|| {
+                let value = args
+                    .get(name)
+                    .or_else(|| args.get("params").and_then(|params| params.get(name)))?;
+                match value {
+                    Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
+                    Value::Number(number) => Some(number.to_string()),
+                    _ => None,
+                }
+            })
+        };
+        let spec = spec_value("columns")
+            .or_else(|| spec_value("column"))
+            .or_else(|| spec_value("sort_column"))
+            .or_else(|| spec_value("sort_by"))
+            .ok_or_else(|| {
+                PluginError::Protocol(
+                    "sort: indica la colonna da ordinare (campo «Colonna» del pannello \
+                     o argomento `column`/`columns`/`sort_keys`)"
+                        .into(),
+                )
+            })?;
+        for raw in spec.split(',') {
+            let raw = raw.trim();
+            if raw.is_empty() {
+                continue;
+            }
+            let (sign_ascending, token) = match raw.strip_prefix('-') {
+                Some(rest) => (false, rest),
+                None => match raw.strip_prefix('+') {
+                    Some(rest) => (true, rest),
+                    None => (ascending_default, raw),
+                },
+            };
+            keys.push((spreadsheet_column(token, header_row)?, sign_ascending));
+        }
+    }
+    if keys.is_empty() {
+        return Err(PluginError::Protocol(
+            "sort: indica la colonna da ordinare (campo «Colonna» del pannello \
+             o argomento `column`/`columns`/`sort_keys`)"
+                .into(),
+        ));
+    }
+    let width = table.column_count();
+    for (column, _) in &keys {
+        if *column >= width {
+            return Err(PluginError::Protocol(format!(
+                "sort: colonna {column} fuori dalla tabella ({width} colonne)"
+            )));
+        }
+    }
+    let header = param_bool(args, "header", false)
+        || args.get("has_header").and_then(Value::as_bool) == Some(true);
+    Ok((keys, header))
 }
 
 impl BuiltinPlugin for SpreadsheetPlugin {
@@ -1871,6 +2284,51 @@ impl BuiltinPlugin for SpreadsheetPlugin {
                     )
                 };
                 let text = serde_json::to_string_pretty(&value).unwrap_or_default();
+                Ok(json!({ "output": text }))
+            }
+            "evaluate" => {
+                // Formule delle righe via Engine::display (come la scheda
+                // del desktop): le celle `=…` diventano il valore calcolato.
+                let engine = oxi_spreadsheet::formula::Engine::new(&table.rows);
+                let width = table.column_count();
+                let evaluated: Vec<Vec<String>> = (0..table.rows.len())
+                    .map(|row| (0..width).map(|col| engine.display(row, col)).collect())
+                    .collect();
+                let evaluated = oxi_spreadsheet::Table {
+                    delimiter: table.delimiter,
+                    rows: evaluated,
+                };
+                Ok(json!({ "replacement": evaluated.to_delimited() }))
+            }
+            "sort" => {
+                let (keys, header) = spreadsheet_sort_keys(args, &table)?;
+                let (head, body): (Vec<Vec<String>>, &[Vec<String>]) =
+                    if header && !table.rows.is_empty() {
+                        (vec![table.rows[0].clone()], &table.rows[1..])
+                    } else {
+                        (Vec::new(), &table.rows)
+                    };
+                let order = oxi_spreadsheet::book::sort_order(body, &keys);
+                let mut taken: Vec<Option<Vec<String>>> = body.iter().cloned().map(Some).collect();
+                let mut rows = head;
+                for index in order {
+                    rows.push(taken[index].take().expect("riga da ordinare"));
+                }
+                let sorted = oxi_spreadsheet::Table {
+                    delimiter: table.delimiter,
+                    rows,
+                };
+                Ok(json!({ "replacement": sorted.to_delimited() }))
+            }
+            "to_tabularx" => {
+                if table.rows.is_empty() {
+                    return Err(PluginError::Protocol(
+                        "to_tabularx: tabella vuota (la prima riga è l'intestazione)".into(),
+                    ));
+                }
+                let caption = param_str(args, "caption").unwrap_or_default();
+                let text =
+                    oxi_spreadsheet::book::to_tabularx(&table.rows[0], &table.rows[1..], &caption);
                 Ok(json!({ "output": text }))
             }
             other => Err(PluginError::Protocol(format!(

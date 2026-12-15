@@ -1,0 +1,349 @@
+//! Pannello inferiore «Riferimenti» (scheda 8): definizioni `\label` del
+//! progetto LaTeX raccolte con `LatexIndex`/`active_latex_sources`, con
+//! filtro testuale e righe cliccabili (apre il file e va alla riga).
+//! Sostituisce l'info dialog statico «Riferimenti LaTeX globali».
+
+use iced::widget::{column, row};
+
+use super::*;
+
+pub const TAB: usize = 8;
+const MIN_HEIGHT: u16 = 200;
+const ROW_H: f32 = 20.0;
+const LIST_ID: &str = "oxipad-global-refs-list";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefEntry {
+    pub key: String,
+    pub file: Option<PathBuf>,
+    /// Riga 0-based nel file.
+    pub line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub enum Edit {
+    Open,
+    Refresh,
+    Filter(String),
+    Activate(usize),
+    Scroll(f32, f32),
+}
+
+#[derive(Debug, Default)]
+pub struct GlobalRefs {
+    pub loaded: bool,
+    pub entries: Vec<RefEntry>,
+    /// Indici in `entries` dopo il filtro, ricalcolati solo al cambio
+    /// di filtro/dati (mai per frame).
+    pub visible: Vec<usize>,
+    pub filter: String,
+    pub selected: Option<usize>,
+    pub scroll: f32,
+    pub view_h: f32,
+}
+
+/// Indici delle voci che corrispondono al filtro (chiave o percorso).
+pub fn filtered_indices(entries: &[RefEntry], filter: &str) -> Vec<usize> {
+    let needle = filter.trim().to_lowercase();
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            needle.is_empty()
+                || entry.key.to_lowercase().contains(&needle)
+                || entry
+                    .file
+                    .as_ref()
+                    .is_some_and(|path| path.display().to_string().to_lowercase().contains(&needle))
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn rebuild_visible(refs: &mut GlobalRefs) {
+    refs.visible = filtered_indices(&refs.entries, &refs.filter);
+    if refs
+        .selected
+        .is_some_and(|sel| !refs.visible.contains(&sel))
+    {
+        refs.selected = None;
+    }
+}
+
+/// Raccolta definizioni dal progetto attivo. Falso se il documento non
+/// è LaTeX (come il vecchio info dialog: solo messaggio di stato).
+fn populate(state: &mut State) -> bool {
+    let Some((path, text, files)) = state.active_latex_sources() else {
+        state.status = "Il documento non è LaTeX".to_string();
+        return false;
+    };
+    let mut sources = Vec::new();
+    let mut seen = HashSet::new();
+    for file in files {
+        let Ok(canonical) = file.canonicalize() else {
+            continue;
+        };
+        if !seen.insert(canonical) {
+            continue;
+        }
+        let is_current = path
+            .as_ref()
+            .and_then(|path| path.canonicalize().ok())
+            .zip(file.canonicalize().ok())
+            .is_some_and(|(a, b)| a == b);
+        let content = if is_current {
+            text.clone()
+        } else {
+            fs::read_to_string(&file).unwrap_or_default()
+        };
+        sources.push(IndexedSource::new(Some(file), content));
+    }
+    let index = LatexIndex::build(sources, path.clone());
+    state.global_refs.entries = index
+        .definitions
+        .iter()
+        .map(|item| RefEntry {
+            key: item.key.clone(),
+            file: item.file.clone(),
+            line: item.line,
+        })
+        .collect();
+    state.global_refs.selected = None;
+    state.global_refs.scroll = 0.0;
+    rebuild_visible(&mut state.global_refs);
+    true
+}
+
+fn show(state: &mut State) {
+    state.global_refs.loaded = true;
+    state.panels.bottom_open = true;
+    state.panels.bottom_tab = TAB;
+    state.panels.bottom_height = state.panels.bottom_height.max(MIN_HEIGHT);
+}
+
+/// Azione di menu: apre (popolando) o chiude il pannello, come il
+/// checkable upstream di prima.
+pub fn toggle(state: &mut State) {
+    if state.global_refs.loaded && state.panels.bottom_open && state.panels.bottom_tab == TAB {
+        state.panels.bottom_open = false;
+        state.set_editor_keyboard(true);
+        return;
+    }
+    if populate(state) {
+        show(state);
+    }
+}
+
+fn open(state: &mut State) {
+    if !state.global_refs.loaded && !populate(state) {
+        return;
+    }
+    show(state);
+}
+
+fn activate(state: &mut State, index: usize) {
+    let Some(entry) = state.global_refs.entries.get(index).cloned() else {
+        return;
+    };
+    state.global_refs.selected = Some(index);
+    let Some(file) = entry.file.clone() else {
+        state.status = format!("Etichetta senza file: {}", entry.key);
+        return;
+    };
+    if !state.open_path_at(file, entry.line as u64 + 1, 1) {
+        state.status = format!("File non trovato per \\label{{{}}}", entry.key);
+        return;
+    }
+    // Seleziona la chiave nella riga, se presente.
+    if let Some(editor) = state.active_editor_mut() {
+        let line_text = editor.line_text(entry.line as u64).to_string();
+        if let Some(at) = line_text.find(&entry.key) {
+            let base = editor.offset_for(entry.line as u64, 0).0 as usize;
+            editor.set_selection(Selection {
+                anchor: ByteOffset((base + at) as u64),
+                head: ByteOffset((base + at + entry.key.len()) as u64),
+            });
+            editor.ensure_cursor_visible();
+        }
+    }
+    state.status = format!("{} — riga {}", entry.key, entry.line + 1);
+    state.set_editor_keyboard(true);
+}
+
+pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
+    match edit {
+        Edit::Open => open(state),
+        Edit::Refresh => {
+            if populate(state) {
+                show(state);
+            }
+        }
+        Edit::Filter(value) => {
+            state.global_refs.filter = value;
+            rebuild_visible(&mut state.global_refs);
+        }
+        Edit::Scroll(y, h) => {
+            state.global_refs.scroll = y;
+            state.global_refs.view_h = h;
+        }
+        Edit::Activate(index) => activate(state, index),
+    }
+    Task::none()
+}
+
+fn small<'a>(c: Chrome, label: impl Into<String>, msg: Msg) -> Element<'a, Msg> {
+    iced::widget::button(text(label.into()).size(12).color(c.text))
+        .on_press(msg)
+        .padding(Padding::from([3.0, 8.0]))
+        .style(chrome_button_style(c, 4.0))
+        .into()
+}
+
+pub fn view(state: &State) -> Element<'_, Msg> {
+    let c = chrome(state);
+    let refs = &state.global_refs;
+    if !refs.loaded {
+        return container(small(c, "Apri riferimenti", Msg::GlobalRefs(Edit::Open)))
+            .center(Length::Fill)
+            .into();
+    }
+    let top = row![
+        text_input("Filtra etichette…", &refs.filter)
+            .style(qt_line_edit_style(c))
+            .on_input(|v| Msg::GlobalRefs(Edit::Filter(v)))
+            .size(12)
+            .width(Length::Fill)
+            .padding(Padding::from([3.0, 8.0])),
+        small(c, "↻", Msg::GlobalRefs(Edit::Refresh)),
+        text(format!(
+            "{} / {} etichette",
+            refs.visible.len(),
+            refs.entries.len()
+        ))
+        .size(11)
+        .color(c.text_dim),
+    ]
+    .spacing(6)
+    .align_y(iced::Alignment::Center);
+    // Lista virtualizzata: solo la finestra visibile diventa widget.
+    let total = refs.visible.len();
+    let first = ((refs.scroll / ROW_H).floor().max(0.0) as usize).min(total);
+    let shown = ((refs.view_h.max(400.0) / ROW_H).ceil() as usize + 2).min(total - first);
+    let mut list = column![Space::new().height(Length::Fixed(first as f32 * ROW_H))].spacing(0);
+    for &index in &refs.visible[first..first + shown] {
+        let entry = &refs.entries[index];
+        let file = entry
+            .file
+            .as_ref()
+            .map_or_else(String::new, |path| path.display().to_string());
+        let label = format!("{}  —  {}:{}", entry.key, file, entry.line + 1);
+        let selected = refs.selected == Some(index);
+        list = list.push(
+            mouse_area(
+                container(text(label).size(12).font(Font::MONOSPACE).color(c.text))
+                    .height(Length::Fixed(ROW_H))
+                    .width(Length::Fill)
+                    .padding(Padding::from([0.0, 8.0]))
+                    .clip(true)
+                    .style(move |_| container::Style {
+                        background: selected.then_some(Background::Color(c.panel_alt)),
+                        ..Default::default()
+                    }),
+            )
+            .on_press(Msg::GlobalRefs(Edit::Activate(index)))
+            .interaction(iced::mouse::Interaction::Pointer),
+        );
+    }
+    if total == 0 {
+        list = list.push(
+            container(
+                text(if refs.entries.is_empty() {
+                    "Nessuna etichetta nel progetto."
+                } else {
+                    "Nessuna etichetta corrisponde al filtro."
+                })
+                .size(11)
+                .color(c.text_dim),
+            )
+            .padding(Padding::from([4.0, 8.0])),
+        );
+    }
+    list = list.push(Space::new().height(Length::Fixed((total - first - shown) as f32 * ROW_H)));
+    column![
+        top,
+        scrollable(list.width(Length::Fill))
+            .id(LIST_ID)
+            .on_scroll(|v| Msg::GlobalRefs(Edit::Scroll(v.absolute_offset().y, v.bounds().height,)))
+            .height(Length::Fill),
+    ]
+    .spacing(4)
+    .padding(6)
+    .height(Length::Fill)
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(key: &str, file: &str, line: usize) -> RefEntry {
+        RefEntry {
+            key: key.to_string(),
+            file: (!file.is_empty()).then(|| PathBuf::from(file)),
+            line,
+        }
+    }
+
+    #[test]
+    fn filter_matches_key_and_path_case_insensitive() {
+        let entries = vec![
+            entry("sec:uno", "/tmp/a.tex", 2),
+            entry("fig:x", "/tmp/b.tex", 5),
+            entry("sec:due", "", 0),
+        ];
+        assert_eq!(filtered_indices(&entries, ""), vec![0, 1, 2]);
+        assert_eq!(filtered_indices(&entries, "SEC"), vec![0, 2]);
+        assert_eq!(filtered_indices(&entries, "b.tex"), vec![1]);
+        assert!(filtered_indices(&entries, "zzz").is_empty());
+    }
+
+    #[test]
+    fn toggle_opens_populates_and_closes_latex_panel() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("global-refs");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        toggle(&mut state);
+        assert!(state.global_refs.loaded);
+        assert!(state.panels.bottom_open && state.panels.bottom_tab == TAB);
+        assert!(
+            state
+                .global_refs
+                .entries
+                .iter()
+                .any(|entry| entry.key == "sec:uno"),
+            "entries={:?}",
+            state.global_refs.entries
+        );
+        toggle(&mut state);
+        assert!(!state.panels.bottom_open, "secondo click chiude");
+    }
+
+    #[test]
+    fn activate_opens_file_at_label_line() {
+        use crate::menu_audit::{Doc, Env, fresh};
+        let env = Env::new("global-refs-goto");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        toggle(&mut state);
+        let index = state
+            .global_refs
+            .entries
+            .iter()
+            .position(|entry| entry.key == "sec:uno")
+            .unwrap();
+        let _ = update(&mut state, Edit::Activate(index));
+        let sel = state.active_editor().unwrap().selection();
+        let text = state.active_editor().unwrap().text().to_string();
+        assert_eq!(&text[sel.anchor.0 as usize..sel.head.0 as usize], "sec:uno");
+        assert!(state.status.contains("sec:uno"));
+    }
+}

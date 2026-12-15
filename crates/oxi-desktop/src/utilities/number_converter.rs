@@ -114,7 +114,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             row_for("Esadecimale", 1),
             row_for("Binario", 2),
             row_for("Ottale", 3),
-            text("Un campo non valido svuota gli altri, come nell'oracle.")
+            text("Se un campo non è valido, gli altri si svuotano.")
                 .size(11)
                 .color(c.text_dim),
             row![

@@ -55,6 +55,21 @@ pub fn export_text_as_cancellable(
     dest: &Path,
     cancel: &CancelHandle,
 ) -> Result<(), String> {
+    export_text_as_in(content, fmt_in, dest, cancel, None)
+}
+
+/// Come [`export_text_as_cancellable`]; `base_dir` è la cartella del
+/// documento sorgente: le immagini locali relative del Markdown vengono
+/// risolte lì e incorporate (pandoc via `--resource-path`, ripiego Rust
+/// nei pacchetti DOCX/ODT). Senza base si risolvono rispetto alla
+/// directory corrente, come prima.
+pub fn export_text_as_in(
+    content: &str,
+    fmt_in: &str,
+    dest: &Path,
+    cancel: &CancelHandle,
+    base_dir: Option<&Path>,
+) -> Result<(), String> {
     let ext = dest
         .extension()
         .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
@@ -70,7 +85,7 @@ pub fn export_text_as_cancellable(
             );
             fs::write(dest, full).map_err(|error| error.to_string())
         }
-        "docx" | "odt" | "tex" => export_via_pandoc(content, fmt_in, dest, &ext, cancel),
+        "docx" | "odt" | "tex" => export_via_pandoc(content, fmt_in, dest, &ext, cancel, base_dir),
         _ => fs::write(dest, content).map_err(|error| error.to_string()),
     }
 }
@@ -81,6 +96,7 @@ fn export_via_pandoc(
     dest: &Path,
     ext: &str,
     cancel: &CancelHandle,
+    base_dir: Option<&Path>,
 ) -> Result<(), String> {
     let suffix = if fmt_in == "markdown" { ".md" } else { ".txt" };
     // Nome unico: due esportazioni nello stesso processo (test in parallelo,
@@ -99,15 +115,22 @@ fn export_via_pandoc(
         return Err(error.to_string());
     }
     let fmt_out = if ext == "tex" { "latex" } else { ext };
-    let args = [
+    let mut args = vec![
         "-f".to_string(),
         fmt_in.to_string(),
         "-t".to_string(),
         fmt_out.to_string(),
+    ];
+    // Il sorgente temporaneo sta fuori dalla cartella del documento:
+    // senza resource-path pandoc non troverebbe le immagini locali.
+    if let Some(base_dir) = base_dir {
+        args.push(format!("--resource-path={}", base_dir.display()));
+    }
+    args.extend([
         tmp_path.to_string_lossy().into_owned(),
         "-o".to_string(),
         dest.to_string_lossy().into_owned(),
-    ];
+    ]);
     let result =
         crate::process::run_cancellable("pandoc", &args, None, Duration::from_secs(30), cancel);
     let _ = fs::remove_file(&tmp_path);
@@ -127,8 +150,8 @@ fn export_via_pandoc(
             // non hanno un ripiego strutturale e restano un errore chiaro.
             if fmt_in == "markdown" {
                 match ext {
-                    "docx" => return crate::markdown_doc::write_docx(content, dest),
-                    "odt" => return crate::markdown_doc::write_odt(content, dest),
+                    "docx" => return crate::markdown_doc::write_docx_in(content, dest, base_dir),
+                    "odt" => return crate::markdown_doc::write_odt_in(content, dest, base_dir),
                     "tex" => return crate::markdown_doc::write_latex(content, dest),
                     _ => {}
                 }
@@ -185,5 +208,43 @@ mod tests {
             }
         }
         fs::remove_dir_all(dest.parent().unwrap()).unwrap();
+    }
+
+    /// Con la base del sorgente, le immagini locali finiscono nel
+    /// pacchetto sia via pandoc (`--resource-path`) sia col ripiego Rust.
+    #[test]
+    fn docx_odt_exports_embed_images_from_the_source_folder() {
+        let source_dir = temp("img-src", "doc.md");
+        let png = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/oxipad_48.png");
+        fs::copy(png, source_dir.parent().unwrap().join("fig.png")).unwrap();
+        let markdown = "# Titolo\n\n![Figura](fig.png)\n";
+        for (tag, media_prefix) in [("docx", "word/media/"), ("odt", "Pictures/")] {
+            let dest = temp(tag, "out");
+            let dest = dest.with_extension(tag);
+            export_text_as_in(
+                markdown,
+                "markdown",
+                &dest,
+                &CancelHandle::new(),
+                source_dir.parent(),
+            )
+            .unwrap();
+            let file = fs::File::open(&dest).unwrap();
+            let mut archive = zip::ZipArchive::new(file).unwrap();
+            let has_media = (0..archive.len()).any(|index| {
+                archive
+                    .by_index(index)
+                    .map(|entry| {
+                        entry
+                            .name()
+                            .map(|name| name.starts_with(media_prefix))
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(false)
+            });
+            assert!(has_media, "{tag} senza media incorporati");
+            fs::remove_file(&dest).unwrap();
+        }
+        fs::remove_dir_all(source_dir.parent().unwrap()).unwrap();
     }
 }

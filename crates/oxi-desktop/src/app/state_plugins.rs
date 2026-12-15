@@ -100,6 +100,37 @@ impl State {
                 serde_json::json!(self.settings.languagetool_auto_start()),
             );
         }
+        if plugin == "oxipad.websearch"
+            && let Some(object) = args.as_object_mut()
+        {
+            // Impostazioni Ricerca Web persistite (come AI/LanguageTool):
+            // motori integrati abilitati, motori personalizzati e lingua
+            // dell'interfaccia, così il builtin segue le stesse scelte
+            // del pannello desktop «Ricerca Web».
+            object.insert(
+                "websearch_enabled_engines".to_string(),
+                serde_json::json!(self.settings.websearch_enabled()),
+            );
+            object.insert(
+                "websearch_custom_engines".to_string(),
+                serde_json::Value::Array(
+                    self.settings
+                        .websearch_custom()
+                        .iter()
+                        .map(|(name, url)| serde_json::json!({"name": name, "url": url}))
+                        .collect(),
+                ),
+            );
+            let language = self.settings.language().unwrap_or_default();
+            object.insert(
+                "websearch_language".to_string(),
+                serde_json::Value::String(language.clone()),
+            );
+            object.insert(
+                "ui_language".to_string(),
+                serde_json::Value::String(language),
+            );
+        }
         if plugin == "oxipad.formatter"
             && let Some(object) = args.as_object_mut()
         {

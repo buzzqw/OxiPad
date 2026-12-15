@@ -12,6 +12,8 @@ regex = "1"
 serde_json = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate"] }
+# Solo le dimensioni delle immagini locali da incorporare in DOCX/ODT.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.29", features = ["signal", "process"] }

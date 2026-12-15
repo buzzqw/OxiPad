@@ -152,6 +152,20 @@ impl State {
         }
     }
 
+    /// Registra lo stamp disco del file appena caricato: è la baseline
+    /// per rilevare le modifiche esterne (follow file e conflitti).
+    fn note_external_baseline(&mut self, tab: TabId, path: &Path) {
+        if let Ok(meta) = fs::metadata(path) {
+            self.follow_mtimes.insert(
+                tab,
+                (
+                    meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                    meta.len(),
+                ),
+            );
+        }
+    }
+
     pub(crate) fn handle_events(&mut self, events: Vec<Event>) {
         for event in events {
             match event {
@@ -242,6 +256,7 @@ impl State {
                             self.doc_stats
                                 .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
                             self.documents.insert(tab, editor);
+                            self.note_external_baseline(tab, &path);
                             self.refresh_file_browser();
                         }
                         Err(error) => match std::fs::read(&path) {
@@ -271,6 +286,7 @@ impl State {
                                     (editor.line_count(), editor.buffer().len_bytes()),
                                 );
                                 self.documents.insert(tab, editor);
+                                self.note_external_baseline(tab, &path);
                                 self.status = format!(
                                     "{}: {} (encoding non UTF-8)",
                                     path.display(),
@@ -296,6 +312,14 @@ impl State {
                     self.detections.remove(&tab);
                     self.encodings.remove(&tab);
                     self.bookmarks.remove(&tab);
+                    self.language_auto.remove(&tab);
+                    self.external_notices.remove(&tab);
+                    if self
+                        .external_change
+                        .is_some_and(|(seen_tab, _, _)| seen_tab == tab)
+                    {
+                        self.external_change = None;
+                    }
                     self.outline_cache.remove(&tab);
                     self.markdown_cache.remove(&tab);
                     self.spreadsheet_cache.remove(&tab);
@@ -304,6 +328,7 @@ impl State {
                     self.odt_sources.remove(&tab);
                     self.pdf_previews.remove(&tab);
                     self.pdf_views.remove(&tab);
+                    self.pdf_scrolls.remove(&tab);
                 }
                 Event::ConfirmClose { tab } => {
                     self.confirm_close = Some(tab);
@@ -325,6 +350,8 @@ impl State {
     /// e `file/default_line_ending`): impostazioni applicate
     /// all'editor e codifica di salvataggio registrata per il tab.
     pub(crate) fn apply_new_document_defaults(&mut self, tab: TabId, editor: &mut Editor) {
+        // Documento nuovo: tipo in Auto (dall'estensione al salvataggio).
+        self.language_auto.insert(tab, true);
         self.settings.apply(editor);
         if let Some(choice) =
             menu::EncodingChoice::from_default_name(&self.settings.default_encoding())
@@ -547,10 +574,12 @@ impl State {
                 .info
                 .as_ref()
                 .is_some_and(|(title, _)| title == "Pannello caratteri"),
-            global_refs: self
-                .info
-                .as_ref()
-                .is_some_and(|(title, _)| title == "Riferimenti LaTeX globali"),
+            global_refs: self.global_refs.loaded
+                && self.panels.bottom_open
+                && self.panels.bottom_tab == global_refs_panel::TAB,
+            word_freq: self.word_freq.loaded
+                && self.panels.bottom_open
+                && self.panels.bottom_tab == word_freq_panel::TAB,
             dark: self.settings.is_dark(),
             docks: if self.focus_mode {
                 0
@@ -585,6 +614,10 @@ impl State {
             languagetool: self.settings.languagetool_enabled(),
             chktex_on_save: self.settings.chktex_on_save(),
             dictionary: self.settings.dictionary_language(),
+            language_auto: self
+                .active()
+                .and_then(|tab| self.language_auto.get(&tab).copied())
+                .unwrap_or(false),
             build_profiles: self
                 .profile_store
                 .entries(
@@ -1128,12 +1161,10 @@ impl State {
             head: ByteOffset(edit.selection.1 as u64),
         });
         editor.ensure_cursor_visible();
+        let modified = editor.is_modified();
         self.doc_stats
             .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
-        self.model.apply(Command::SetModified {
-            tab,
-            modified: true,
-        });
+        self.model.apply(Command::SetModified { tab, modified });
         if self.outline_visible() {
             self.refresh_outline();
         }
@@ -1223,6 +1254,9 @@ impl State {
             let _ = std::fs::remove_file(&temp);
             self.status = format!("Errore salvando {}: {error}", path.display());
             return;
+        }
+        if let Some(editor) = self.documents.get_mut(&tab) {
+            editor.mark_saved();
         }
         self.model.apply(Command::SetModified {
             tab,
@@ -1368,6 +1402,9 @@ impl State {
             self.status = format!("Errore salvando {}: {error}", path.display());
             return;
         }
+        if let Some(editor) = self.documents.get_mut(&tab) {
+            editor.mark_saved();
+        }
         self.model.apply(Command::SetModified {
             tab,
             modified: false,
@@ -1392,12 +1429,12 @@ impl State {
         };
         let changed = if redo { editor.redo() } else { editor.undo() };
         if changed {
+            // Tornare (o rifare) fino allo stato salvato toglie il
+            // modificato: niente più stellina a contenuto salvato.
+            let modified = editor.is_modified();
             self.doc_stats
                 .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
-            self.model.apply(Command::SetModified {
-                tab,
-                modified: true,
-            });
+            self.model.apply(Command::SetModified { tab, modified });
         } else {
             self.status = if redo {
                 "Niente da ripristinare".to_string()

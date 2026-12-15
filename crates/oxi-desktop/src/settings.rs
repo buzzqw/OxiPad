@@ -948,7 +948,7 @@ impl AppSettings {
             .get_str("plugin/catalog_url")
             .filter(|url| !url.trim().is_empty())
             .unwrap_or_else(|| {
-                "https://raw.githubusercontent.com/buzzqw/oxipad-plugins/main/index.json"
+                "https://raw.githubusercontent.com/buzzqw/OxiPad/master/catalog/index.json"
                     .to_string()
             })
     }

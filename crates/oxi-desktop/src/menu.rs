@@ -1056,6 +1056,8 @@ pub struct Context {
     /// upstream): derivati dal riquadro informativo corrente in `main.rs`.
     pub character_panel: bool,
     pub global_refs: bool,
+    /// Pannello «Frequenza» aperto nella scheda inferiore attiva.
+    pub word_freq: bool,
     pub dark: bool,
     /// Dock aperti (un bit per voce di [`LEFT_TABS`]).
     pub docks: u16,
@@ -1084,6 +1086,8 @@ pub struct Context {
     /// «ChkTeX automatico al salvataggio» (`latex/chktex_background`).
     pub chktex_on_save: bool,
     pub dictionary: String,
+    /// «Auto» di Imposta tipo di file selezionato per il documento attivo.
+    pub language_auto: bool,
     pub build_profiles: Vec<String>,
     pub active_profile: String,
     pub build_running: bool,
@@ -2471,7 +2475,7 @@ const UPSTREAM_FILE_TYPES: &[&str] = &[
 fn document_menu(ctx: &Context) -> Vec<Entry> {
     let doc = ctx.has_doc;
     let mut languages_menu = Builder::new();
-    languages_menu.when(doc, "Auto", Action::SetLanguageAuto, "");
+    languages_menu.radio("Auto", Action::SetLanguageAuto, "", ctx.language_auto, doc);
     // In ordine di nome, come «Imposta tipo di file» dell'upstream; i
     // linguaggi solo di OxiPad (Typst…) seguono, sempre in ordine.
     let mut modes = languages().to_vec();
@@ -2490,7 +2494,7 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
             language_label(mode),
             Action::SetLanguage(mode),
             "",
-            doc && ctx.mode == mode,
+            doc && !ctx.language_auto && ctx.mode == mode,
             doc,
         );
     }
@@ -2501,19 +2505,14 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
         .item("Definisci linguaggio utente…", Action::UserLanguageNew, "")
         .item("Ricarica linguaggi utente", Action::UserLanguageReload, "");
     let mut dictionary = Builder::new();
-    for (code, label) in [
-        ("it", "Italiano"),
-        ("en", "English"),
-        ("de", "Deutsch"),
-        ("fr", "Français"),
-        ("es", "Español"),
-        ("pl", "Polski"),
-    ] {
+    // Solo i dizionari hunspell davvero installati (scansione cachata);
+    // senza nessuno, i sei codici storici come riserva.
+    for (code, label) in crate::spell::installed_dictionaries() {
         dictionary.radio(
             label,
             Action::SetDictionary(code),
             "",
-            ctx.dictionary == code,
+            ctx.dictionary == *code || crate::spell::dictionary(&ctx.dictionary) == *code,
             true,
         );
     }
@@ -2695,7 +2694,13 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
     )
     .sep()
     .when(doc, "Conteggio parole", Action::WordCount, "")
-    .when(doc, "Frequenza parole...", Action::WordFrequency, "")
+    .push(
+        "Frequenza parole...",
+        Action::WordFrequency,
+        "",
+        Some(ctx.word_freq),
+        doc,
+    )
     .sep()
     .when(doc, "Obiettivo di scrittura...", Action::WritingGoal, "");
     b.build()
@@ -2779,13 +2784,13 @@ fn tools_menu(ctx: &Context) -> Vec<Entry> {
         // Voci aggiunte dal plugin formatter dell'upstream.
         .when(
             doc,
-            "Format Document",
+            "Formatta documento",
             Action::FormatExternal,
             "Ctrl+Alt+Shift+D",
         )
         .when(
             doc,
-            "Format Selection",
+            "Formatta selezione",
             Action::FormatSelection,
             "Ctrl+Alt+Shift+S",
         )
@@ -4039,6 +4044,7 @@ mod tests {
             git_blame: false,
             character_panel: false,
             global_refs: false,
+            word_freq: false,
             dark: true,
             docks: 0,
             bottom_open: false,
@@ -4063,6 +4069,7 @@ mod tests {
             languagetool: false,
             chktex_on_save: false,
             dictionary: "it".to_string(),
+            language_auto: false,
             build_profiles: vec!["LaTeX (pdflatex)".to_string()],
             active_profile: "LaTeX (pdflatex)".to_string(),
             build_running: false,

@@ -720,6 +720,11 @@ pub struct Editor {
     undo_selections: Vec<(SelectionSet, SelectionSet)>,
     redo_selections: Vec<(SelectionSet, SelectionSet)>,
     revision: u64,
+    /// Profondità della pila undo allo stato salvato su disco (punto di
+    /// salvataggio stile Scintilla): `None` se non è più raggiungibile
+    /// (branch sotto il salvataggio o edit raggruppato dentro la
+    /// transazione salvata). Vedi [`Self::is_modified`].
+    saved_depth: Option<usize>,
     /// Identità dell'istanza: un documento ricaricato è un editor nuovo
     /// che riparte da `revision == 0`; le cache esterne la confrontano.
     instance: u64,
@@ -757,6 +762,8 @@ pub struct Editor {
     show_git_blame: bool,
     git_marks: GitMarks,
     git_blame: BTreeMap<u64, String>,
+    /// Segnalibri (righe logiche 0-based) disegnati nel gutter.
+    bookmarks: std::collections::BTreeSet<u64>,
     keyboard_enabled: bool,
     focus_request: u64,
     vim_enabled: bool,
@@ -839,6 +846,7 @@ impl Editor {
             undo_selections: Vec::new(),
             redo_selections: Vec::new(),
             revision: 0,
+            saved_depth: Some(0),
             instance: {
                 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
                 NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -863,6 +871,7 @@ impl Editor {
             show_git_blame: false,
             git_marks: GitMarks::default(),
             git_blame: BTreeMap::new(),
+            bookmarks: std::collections::BTreeSet::new(),
             keyboard_enabled: true,
             focus_request: 0,
             vim_enabled: false,
@@ -1505,6 +1514,16 @@ impl Editor {
         &self.git_marks
     }
 
+    /// Sostituisce i segnalibri mostrati nel gutter (righe logiche 0-based).
+    pub fn set_bookmarks(&mut self, bookmarks: std::collections::BTreeSet<u64>) {
+        self.bookmarks = bookmarks;
+    }
+
+    #[must_use]
+    pub fn bookmarks(&self) -> &std::collections::BTreeSet<u64> {
+        &self.bookmarks
+    }
+
     /// Autore per riga (0-based) del blame git.
     pub fn set_git_blame(&mut self, blame: BTreeMap<u64, String>) {
         self.git_blame = blame;
@@ -1835,6 +1854,22 @@ impl Editor {
     /// Cresce a ogni modifica, undo o redo: il guscio lo usa per "modificato".
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Segna lo stato corrente come salvato su disco (dopo un salvataggio
+    /// riuscito o al caricamento).
+    pub fn mark_saved(&mut self) {
+        self.saved_depth = Some(self.buffer.undo_depth());
+    }
+
+    /// Vero se il contenuto differisce dallo stato salvato: tenere
+    /// conto del punto di salvataggio nella pila undo, così annullare
+    /// fino allo stato salvato (o rifare fino a lì) toglie il
+    /// modificato, e un branch sotto il salvataggio resta modificato
+    /// finché non si salva di nuovo.
+    #[must_use]
+    pub fn is_modified(&self) -> bool {
+        self.saved_depth != Some(self.buffer.undo_depth())
     }
 
     /// Identità di questo editor (unica nel processo).
@@ -4597,6 +4632,15 @@ impl Editor {
     /// raggruppato l'edit (profondità invariata), aggiorna solo lo stato
     /// «dopo» della cima: l'undo del gruppo torna alla selezione iniziale.
     fn record_undo(&mut self, before: SelectionSet, after: SelectionSet, depth_before: usize) {
+        // Punto di salvataggio: un edit sopra un salvataggio già
+        // annullato (branch) o raggruppato DENTRO la transazione
+        // salvata rende lo stato salvato irraggiungibile.
+        if let Some(saved) = self.saved_depth
+            && (depth_before < saved
+                || (self.buffer.undo_depth() == depth_before && depth_before == saved))
+        {
+            self.saved_depth = None;
+        }
         if self.buffer.undo_depth() == depth_before
             && let Some(top) = self.undo_selections.last_mut()
         {

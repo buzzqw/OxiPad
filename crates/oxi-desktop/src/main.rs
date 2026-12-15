@@ -69,6 +69,7 @@ mod ftp_panel;
 mod function_presets;
 mod git_panel;
 mod gitview;
+mod global_refs_panel;
 mod hex_edit;
 mod hex_view;
 mod i18n;
@@ -105,6 +106,7 @@ mod project;
 mod recovery;
 mod registry;
 mod rest_panel;
+mod sessions_dialog;
 mod settings;
 mod sheet_tab;
 mod single_instance;
@@ -118,6 +120,7 @@ mod tools;
 mod user_languages;
 mod utilities;
 mod web_search;
+mod word_freq_panel;
 use app::*;
 use utilities::*;
 
@@ -395,7 +398,7 @@ pub(crate) enum DockDropTarget {
     NewGroup { area: DockArea, at_start: bool },
 }
 
-/// Trascinamento del titolo di un pannello: transato (docs/docking.md §3).
+/// Trascinamento del titolo di un pannello: transato.
 /// Durante il movimento nessuna mutazione di `Panels`: solo soglia,
 /// `target` registrato dagli `on_enter`, commit al rilascio
 /// (`finish_dock_drag`), annullo con ripristino dello `snapshot`.
@@ -827,6 +830,19 @@ const EXPORT_FORMATS: &[ExportFormat] = &[
     ExportFormat::Tex,
 ];
 
+/// Scelte del dialogo di conflitto da modifica esterna del file.
+#[derive(Debug, Clone)]
+pub(crate) enum ExternalEdit {
+    /// Ricarica dal disco, scartando le modifiche locali.
+    Reload,
+    /// Mostra le differenze disco/buffer nella vista di confronto.
+    Differences,
+    /// Mantieni la versione in memoria (al salvataggio sovrascrive).
+    Keep,
+    /// Chiudi la scheda senza salvare le modifiche locali.
+    DiscardTab,
+}
+
 #[derive(Debug, Clone)]
 enum Msg {
     /// Dialogo `preferences` (A-04 fase 2).
@@ -985,8 +1001,8 @@ enum Msg {
     QuickSearchInput(String),
     QuickSearchSubmit,
     QuickSearchStep(bool),
-    /// Clic nel campo di ricerca rapida: il fuoco passa lì e l'editor non
-    /// deve più ricevere i tasti.
+    /// Clic nel campo di ricerca rapida: apre/focalizza la barra
+    /// incrementale (stessa query) e l'editor non riceve più i tasti.
     QuickSearchFocus,
     ToggleLeftPanel,
     CloseDock(usize),
@@ -1091,6 +1107,7 @@ enum Msg {
     LspFormatDone(Result<Vec<oxi_lsp::TextEdit>, String>),
     SpellDone(Result<String, String>),
     Spell(spell::Edit),
+    ExternalChange(ExternalEdit),
     Incremental(incremental::Edit),
     UpdateCheckDone(UpdateCheckResult),
     UpdateDownloadStream(UpdateEvent),
@@ -1161,6 +1178,7 @@ enum Msg {
     Hex(hex_view::Edit),
     Clip(clip_history::Edit),
     PluginManager(plugin_manager::Edit),
+    Sessions(sessions_dialog::Edit),
     WebSearch(web_search::Edit),
     Ai(ai_panel::Edit),
     Ftp(ftp_panel::Edit),
@@ -1168,6 +1186,8 @@ enum Msg {
     DbConn(db_tab::ConnEdit),
     Rest(rest_panel::Edit),
     Pq(pq_panel::Edit),
+    GlobalRefs(global_refs_panel::Edit),
+    WordFreq(word_freq_panel::Edit),
     BibEditor(bib_editor::Edit),
     Lt(lt_panel::Edit),
     Sheet(TabId, sheet_tab::Edit),
@@ -1223,9 +1243,9 @@ enum Msg {
     PdfPage(i32),
     PdfPageInput(String),
     PdfPageSubmit,
-    /// Prima pagina visibile nello scroll continuo (richiede le
-    /// pagine della finestra attorno ad essa).
-    PdfVisiblePage(usize),
+    /// Prima pagina visibile nello scroll continuo e offset Y assoluto
+    /// (richiede le pagine della finestra attorno ad essa).
+    PdfVisiblePage(usize, f32),
     PdfWindowTick(u64),
     PdfZoom(f32),
     PdfFitWidth,
@@ -1416,8 +1436,6 @@ enum PromptKind {
     PlayMacroN,
     /// «Salva macro…»: nome del file nella cartella `macros/`.
     MacroSave,
-    /// «Salva sessione corrente…».
-    SessionSave,
     ProjectNew,
     ProjectGroup,
     ProjectRename(usize),
@@ -1492,10 +1510,8 @@ struct Chooser {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChooserKind {
-    Sessions,
     /// Editor BibTeX: quale `.bib` della cartella.
     BibEditorFile,
-    SessionsDelete,
     Citation,
     BibWizard,
     LatexWizard,
@@ -1708,6 +1724,12 @@ struct State {
     macro_library: Vec<PathBuf>,
     /// Ultimo mtime/len visto per il follow file (per tab).
     follow_mtimes: HashMap<TabId, (SystemTime, u64)>,
+    /// Conflitto da modifica esterna in attesa di scelta:
+    /// `(tab, mtime, len)` della versione su disco.
+    external_change: Option<(TabId, SystemTime, u64)>,
+    /// Ultimo mtime/len esterno già notificato in status bar (tab senza
+    /// modifiche locali e follow spento), per non ripeterlo a ogni tick.
+    external_notices: HashMap<TabId, (SystemTime, u64)>,
     /// Tab di sessione differiti (`file/defer_session_tabs`): il documento
     /// viene letto dal disco solo alla prima attivazione.
     deferred_tabs: HashMap<TabId, PathBuf>,
@@ -1756,14 +1778,15 @@ struct State {
     encodings: HashMap<TabId, menu::EncodingChoice>,
     /// Righe segnalibro per tab (0-based).
     bookmarks: HashMap<TabId, BTreeSet<u64>>,
+    /// Tipo di documento in Auto (dall'estensione) per-tab: vero per i
+    /// documenti nuovi, falso dopo una scelta esplicita di linguaggio.
+    language_auto: HashMap<TabId, bool>,
     settings: AppSettings,
     settings_open: bool,
     settings_tab: usize,
     /// Preset Function List selezionato nelle Preferenze (per i pattern).
     fl_preset: Option<String>,
     toolbar_dialog: Option<customize_toolbar::Dialog>,
-    /// Testo della barra di ricerca rapida (non persistito).
-    quick_search_query: String,
     /// Modalità senza distrazioni: nasconde barre e pannelli senza toccare
     /// le impostazioni di visibilità (così l'uscita li ripristina).
     focus_mode: bool,
@@ -1789,6 +1812,7 @@ struct State {
     hex_view: hex_view::HexView,
     clip: clip_history::ClipState,
     plugin_manager: Option<plugin_manager::PluginManagerUi>,
+    sessions_dialog: Option<sessions_dialog::SessionsUi>,
     web_search: web_search::WebSearch,
     web_search_settings: Option<web_search::SettingsUi>,
     ai: ai_panel::Ai,
@@ -1799,6 +1823,8 @@ struct State {
     db_dialog: Option<db_tab::Dialog>,
     rest: rest_panel::Rest,
     pq: pq_panel::Pq,
+    global_refs: global_refs_panel::GlobalRefs,
+    word_freq: word_freq_panel::WordFreq,
     /// Schede aperte dal Navigatore FTP: Ctrl+S le ricarica sul server.
     remote_tabs: HashMap<TabId, ftp_panel::RemoteFile>,
     /// Schede aperte come foglio di calcolo (P-15).
@@ -1855,6 +1881,10 @@ struct State {
     /// Tab con un rendering PDF in volo (anti-spawn multipli).
     pdf_pending: HashSet<TabId>,
     pdf_views: HashMap<TabId, (usize, f32)>,
+    /// Offset Y assoluto dello scroll continuo PDF per tab: senza questo,
+    /// smontare il pannello (es. modalità senza distrazioni) azzera lo
+    /// stato del widget e l'anteprima torna a inizio pagina.
+    pdf_scrolls: HashMap<TabId, f32>,
     search_query: String,
     /// Generazione del debounce per la ricerca automatica alla digitazione.
     search_generation: u64,
@@ -3490,9 +3520,117 @@ fn run_plugin_message(
         .and_then(|inputs| inputs.get("other"))
         .and_then(serde_json::Value::as_str)
         .is_some_and(|other| !other.trim().is_empty());
-    if plugin == "oxipad.compare" && command == "diff" && !panel_other {
-        state.pending_compare = Some((command, text));
-        return iced::clipboard::read().map(Msg::CompareClipboard);
+    if plugin == "oxipad.compare" {
+        // Il diff testuale del builtin resta il fallback per le chiamate
+        // dirette via API/test del crate: dal desktop i due testi aprono
+        // la vista «Confronta e unisci» (CompareUi::new con le due sorgenti
+        // esatte, perché compare_view::open mette come A la scheda attiva
+        // intera — qui A è la selezione/testo e, per diff_files, il primo
+        // file su disco).
+        let param_input = |name: &str| -> Option<String> {
+            params
+                .as_ref()
+                .and_then(|params| params.get("inputs"))
+                .and_then(|inputs| inputs.get(name))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+                .or_else(|| {
+                    params
+                        .as_ref()
+                        .and_then(|params| params.get(name))
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string)
+                })
+                .filter(|value| !value.trim().is_empty())
+        };
+        let open_compare = |state: &mut State| {
+            state.set_editor_keyboard(false);
+            state.plugin_output = "Confronto aperto: confronta e unisci".to_string();
+            state.status = "Confronto aperto".to_string();
+        };
+        match command.as_str() {
+            "diff" if panel_other || param_input("other").is_some() => {
+                let other = param_input("other").unwrap_or_default();
+                state.compare = Some(compare_view::CompareUi::new(
+                    vec![
+                        compare_view::Source {
+                            name: "selezione".to_string(),
+                            text: text.clone(),
+                            origin: compare_view::Origin::Text,
+                        },
+                        compare_view::Source {
+                            name: "confronto".to_string(),
+                            text: other,
+                            origin: compare_view::Origin::Text,
+                        },
+                    ],
+                    0,
+                    1,
+                ));
+                open_compare(state);
+                return Task::none();
+            }
+            "diff" => {
+                state.pending_compare = Some((command, text));
+                return iced::clipboard::read().map(Msg::CompareClipboard);
+            }
+            "diff_files" => {
+                // Come il builtin: primo file dal campo `file` del pannello
+                // o documento attivo, secondo dal campo `other_file`;
+                // lettura con cap 4 MiB lossy.
+                let first = param_input("file")
+                    .or_else(|| param_input("first_file"))
+                    .or_else(|| active_path(state).map(|path| path.display().to_string()));
+                let second = param_input("other_file").or_else(|| param_input("second_file"));
+                let read_capped = |path: &str| -> Result<compare_view::Source, String> {
+                    let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+                    let cap = 4 * 1024 * 1024usize;
+                    let truncated = bytes.len() > cap;
+                    let mut text =
+                        String::from_utf8_lossy(&bytes[..bytes.len().min(cap)]).into_owned();
+                    if truncated {
+                        text.push_str("\n[contenuto troncato a 4 MiB]\n");
+                    }
+                    let path_buf = PathBuf::from(path);
+                    Ok(compare_view::Source {
+                        name: format!(
+                            "[File] {}",
+                            path_buf.file_name().map_or_else(
+                                || path.to_string(),
+                                |name| name.to_string_lossy().into_owned()
+                            )
+                        ),
+                        text,
+                        origin: compare_view::Origin::File(path_buf),
+                    })
+                };
+                let outcome =
+                    (|| -> Result<(compare_view::Source, compare_view::Source), String> {
+                        let first_path = first.ok_or_else(|| {
+                            "diff_files: nessun documento attivo (indica il primo file nel pannello)"
+                                .to_string()
+                        })?;
+                        let second_path = second.ok_or_else(|| {
+                            "diff_files: indica il secondo file nel campo «Secondo file»"
+                                .to_string()
+                        })?;
+                        Ok((read_capped(&first_path)?, read_capped(&second_path)?))
+                    })();
+                return match outcome {
+                    Ok((left, right)) => {
+                        state.compare = Some(compare_view::CompareUi::new(vec![left, right], 0, 1));
+                        open_compare(state);
+                        Task::none()
+                    }
+                    Err(error) => {
+                        state.plugin_output = error.clone();
+                        state.status = error;
+                        Task::none()
+                    }
+                };
+            }
+            _ => {}
+        }
     }
     if plugin == "oxipad.encrypt" && matches!(command.as_str(), "encrypt" | "decrypt") {
         state.plugin_password.clear();
@@ -3513,6 +3651,13 @@ fn run_plugin_message(
         Err(error) => {
             state.plugin_output = error.clone();
             state.status = error;
+            // Gli errori del formatter esterno devono vedersi: prima
+            // finivano solo nella status bar e il comando sembrava
+            // non fare nulla.
+            if plugin == "oxipad.formatter" {
+                state.info = Some((format!("{plugin}: {command}"), state.plugin_output.clone()));
+                state.set_editor_keyboard(false);
+            }
         }
     }
     Task::none()
@@ -3904,6 +4049,7 @@ fn cycle_highlight(state: &mut State) {
     if let Some(tab) = state.active()
         && let Some(editor) = state.documents.get_mut(&tab)
     {
+        state.language_auto.insert(tab, false);
         let next = next_highlight_mode(editor.highlight_mode());
         editor.set_highlight_mode(next);
         state.status = format!("Evidenziazione: {}", highlight_mode_label(next));
@@ -5270,69 +5416,99 @@ fn autobackup_tick(state: &mut State) {
 }
 
 fn follow_file_tick(state: &mut State) {
-    // `file/follow_file` e `file/autoreload_on_change` condividono il
-    // ricaricamento da disco (mai su buffer modificati, come upstream).
-    if !state.settings.follow_file() && !state.settings.autoreload_on_change() {
-        return;
-    }
-    let Some(tab) = state.active() else {
-        return;
-    };
-    let Some(path) = active_path(state) else {
-        return;
-    };
-    let Ok(meta) = fs::metadata(&path) else {
-        return;
-    };
-    let stamp = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-    let stamp = (stamp, meta.len());
-    match state.follow_mtimes.get(&tab) {
-        Some(previous) if *previous == stamp => return,
-        None => {
-            state.follow_mtimes.insert(tab, stamp);
-            return;
-        }
-        Some(_) => {}
-    }
-    // Come l'upstream: non sovrascrivere un buffer con modifiche non salvate.
-    // Il file verrà ricaricato al prossimo cambiamento dopo il salvataggio.
-    let modified = state
-        .model
-        .snapshot()
+    // Rilevamento modifiche esterne su TUTTE le schede con percorso.
+    // `file/follow_file` e `file/autoreload_on_change` condividono la
+    // ricarica automatica solo se il buffer non è modificato; con
+    // modifiche locali si apre sempre il dialogo di conflitto (una
+    // volta per stamp esterno), qualunque sia l'impostazione.
+    let follow = state.settings.follow_file() || state.settings.autoreload_on_change();
+    let snapshot = state.model.snapshot();
+    let tabs: Vec<(TabId, PathBuf)> = snapshot
         .tabs
         .iter()
-        .any(|entry| entry.id == tab && entry.modified);
-    if modified {
-        state.follow_mtimes.insert(tab, stamp);
-        state.status = format!(
-            "Segui file: {} ha modifiche non salvate, ricarica rimandata",
-            path.display()
+        .filter_map(|entry| entry.path.clone().map(|path| (entry.id, path)))
+        .collect();
+    for (tab, path) in tabs {
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        let stamp = (
+            meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            meta.len(),
         );
-        return;
-    }
-    let selection = state.documents.get(&tab).map(Editor::selection);
-    match Editor::open(&path) {
-        Ok(mut editor) => {
-            let settings = state.settings.clone();
-            settings.apply(&mut editor);
-            editor.set_keyboard_enabled(state.editor_keyboard);
-            if let Some(selection) = selection {
-                editor.set_selection(selection);
+        match state.follow_mtimes.get(&tab) {
+            Some(previous) if *previous == stamp => continue,
+            None => {
+                state.follow_mtimes.insert(tab, stamp);
+                continue;
             }
-            state
-                .doc_stats
-                .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
-            state.documents.insert(tab, editor);
-            state.model.apply(Command::SetModified {
-                tab,
-                modified: false,
-            });
-            state.follow_mtimes.insert(tab, stamp);
-            state.refresh_outline();
-            state.refresh_markdown();
-            state.status = format!("Segui file: ricaricato {}", path.display());
+            Some(_) => {}
         }
-        Err(error) => state.status = format!("{}: {error}", path.display()),
+        let modified = snapshot
+            .tabs
+            .iter()
+            .find(|entry| entry.id == tab)
+            .is_some_and(|entry| entry.modified);
+        if modified {
+            if state.external_change.is_none() {
+                let already =
+                    state
+                        .external_change
+                        .is_some_and(|(seen_tab, seen_stamp, seen_len)| {
+                            seen_tab == tab && (seen_stamp, seen_len) == stamp
+                        });
+                if !already {
+                    state.external_change = Some((tab, stamp.0, stamp.1));
+                    state.set_editor_keyboard(false);
+                    state.status = format!(
+                        "{} modificato esternamente: scegli come procedere",
+                        path.display()
+                    );
+                }
+            }
+            continue;
+        }
+        if !follow {
+            if state.external_notices.get(&tab) != Some(&stamp) {
+                state.external_notices.insert(tab, stamp);
+                state.status = format!(
+                    "{} modificato esternamente: Documento › Ricarica dal disco per ricaricare",
+                    path.display()
+                );
+            }
+            continue;
+        }
+        let selection = state.documents.get(&tab).map(Editor::selection);
+        match Editor::open(&path) {
+            Ok(mut editor) => {
+                let settings = state.settings.clone();
+                settings.apply(&mut editor);
+                editor.set_keyboard_enabled(state.editor_keyboard);
+                if let Some(selection) = selection {
+                    editor.set_selection(selection);
+                }
+                state
+                    .doc_stats
+                    .insert(tab, (editor.line_count(), editor.buffer().len_bytes()));
+                state.documents.insert(tab, editor);
+                state.model.apply(Command::SetModified {
+                    tab,
+                    modified: false,
+                });
+                state.follow_mtimes.insert(tab, stamp);
+                state.external_notices.remove(&tab);
+                if state.active() == Some(tab) {
+                    state.refresh_outline();
+                    state.refresh_markdown();
+                    state.status = format!("Segui file: ricaricato {}", path.display());
+                }
+            }
+            Err(error) => {
+                if state.active() == Some(tab) {
+                    state.status = format!("{}: {error}", path.display());
+                }
+            }
+        }
     }
 }
 
@@ -5650,31 +5826,41 @@ fn sanitize_session_name(name: &str) -> String {
     }
 }
 
-fn save_named_session(state: &mut State, name: &str) {
+fn save_named_session(state: &mut State, name: &str) -> bool {
     let path = sessions_dir().join(format!("{}.json", sanitize_session_name(name)));
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
     match state.workspace_snapshot().save(&path) {
-        Ok(()) => state.status = format!("Sessione salvata in {}", path.display()),
-        Err(error) => state.status = format!("Sessione non salvata: {error}"),
+        Ok(()) => {
+            state.status = format!("Sessione salvata in {}", path.display());
+            true
+        }
+        Err(error) => {
+            state.status = format!("Sessione non salvata: {error}");
+            false
+        }
     }
 }
 
-fn load_named_session(state: &mut State, path: &Path) {
+fn load_named_session(state: &mut State, path: &Path) -> bool {
     // upstream chiude i tab correnti con Save/Discard/Cancel prima di
     // applicare la sessione. Qui non esiste ancora il ramo «Save» del
     // dialogo: rifiutare è l'unica scelta che non perde modifiche.
     if state.has_modified_documents() {
         state.status = "Sessione non caricata: salva o chiudi i documenti modificati".to_string();
-        return;
+        return false;
     }
     match Workspace::load_or_default(path) {
         Ok(workspace) => {
             state.load_workspace(&workspace);
             state.status = format!("Sessione caricata: {}", session_name(path));
+            true
         }
-        Err(error) => state.status = format!("Sessione non valida: {error}"),
+        Err(error) => {
+            state.status = format!("Sessione non valida: {error}");
+            false
+        }
     }
 }
 
@@ -6256,63 +6442,11 @@ fn chktex_after_save(state: &mut State, path: &Path) {
     state.status = format!("Salvato {} — {summary}", path.display());
 }
 
-/// Salta al segnalibro successivo/precedente, con avvolgimento.
-/// Elenco delle definizioni (`\label`) del progetto LaTeX.
+/// Elenco delle definizioni (`\label`) del progetto LaTeX: pannello
+/// inferiore «Riferimenti» (vedi `global_refs_panel`).
 fn latex_global_references(state: &mut State) {
-    // Checkable upstream: un secondo click chiude il pannello.
-    if state
-        .info
-        .as_ref()
-        .is_some_and(|(title, _)| title == "Riferimenti LaTeX globali")
-    {
-        state.info = None;
-        return;
-    }
-    let Some((path, text, files)) = state.active_latex_sources() else {
-        state.status = "Il documento non è LaTeX".to_string();
-        return;
-    };
-    let mut sources = Vec::new();
-    let mut seen = HashSet::new();
-    for file in files {
-        let Ok(canonical) = file.canonicalize() else {
-            continue;
-        };
-        if !seen.insert(canonical) {
-            continue;
-        }
-        let is_current = path
-            .as_ref()
-            .and_then(|path| path.canonicalize().ok())
-            .zip(file.canonicalize().ok())
-            .is_some_and(|(a, b)| a == b);
-        let content = if is_current {
-            text.clone()
-        } else {
-            fs::read_to_string(&file).unwrap_or_default()
-        };
-        sources.push(IndexedSource::new(Some(file), content));
-    }
-    let index = LatexIndex::build(sources, path.clone());
-    let body = if index.definitions.is_empty() {
-        "Nessuna etichetta nel progetto.\n".to_string()
-    } else {
-        index
-            .definitions
-            .iter()
-            .map(|item| {
-                let file = item
-                    .file
-                    .as_ref()
-                    .map_or_else(String::new, |path| path.display().to_string());
-                format!("{}  —  {file}:{}", item.key, item.line + 1)
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    state.info = Some(("Riferimenti LaTeX globali".to_string(), body));
+    global_refs_panel::toggle(state);
 }
-
 /// Salta alla parentesi (o all'ambiente LaTeX) corrispondente.
 fn goto_matching(state: &mut State) {
     let Some(editor) = state.active_editor() else {
@@ -7124,7 +7258,7 @@ fn run_formatter(state: &mut State, whole_document: bool) -> Task<Msg> {
         .active_editor()
         .is_none_or(|editor| editor.selected_text().is_empty())
     {
-        state.status = "Format Selection: seleziona prima il testo da formattare".to_string();
+        state.status = "Formatta selezione: seleziona prima il testo da formattare".to_string();
         return Task::none();
     }
     run_plugin_message(
@@ -7845,58 +7979,6 @@ fn dispatch_shortcut(
     Some(run_action(state, action))
 }
 
-/// Esegue la ricerca rapida della toolbar con il motore di «Trova» e
-/// seleziona l'occorrenza successiva (o precedente) rispetto alla selezione.
-fn quick_search_run(state: &mut State, forward: bool) {
-    let query = state.quick_search_query.trim().to_string();
-    if query.is_empty() {
-        return;
-    }
-    let Some(editor) = state.active_editor() else {
-        return;
-    };
-    let text = editor.text().to_owned();
-    let selection = editor.selection();
-    let (start, end) = (selection.start().0, selection.end().0);
-    let matches: Vec<(u64, u64)> = match compute_find_matches(
-        &text,
-        &query,
-        state.find_regex,
-        state.find_case_sensitive,
-        state.find_whole_word,
-        None,
-    ) {
-        Ok(matches) => matches,
-        Err(error) => {
-            state.find_error = Some(error);
-            state.find_matches.clear();
-            state.status = "Espressione di ricerca non valida".to_string();
-            return;
-        }
-    };
-    state.find_query = query.clone();
-    if matches.is_empty() {
-        state.find_matches.clear();
-        state.find_index = 0;
-        state.status = format!("«{query}» non trovato");
-        return;
-    }
-    let count = matches.len();
-    let cursor = if forward { end } else { start };
-    let next = matches
-        .iter()
-        .position(|(at, _)| *at >= cursor)
-        .unwrap_or(count);
-    state.find_matches = matches;
-    state.find_index = if forward {
-        (next + count - 1) % count
-    } else {
-        next % count
-    };
-    find_step(state, forward);
-    state.status = format!("«{query}»: {} di {count}", state.find_index + 1);
-}
-
 /// Ricalcola le occorrenze e posiziona l'indice in modo che il passo
 /// successivo (`forward`) o precedente parta dal cursore: F3 va alla prima
 /// occorrenza dopo il cursore, Shift+F3 all'ultima prima.
@@ -8159,6 +8241,20 @@ mod tests {
             "una ri…"
         );
         assert_eq!(minimap_excerpt("breve\n", 20), "breve");
+        // Il clic sulla minimappa salta alla riga visuale corrispondente.
+        let body: String = (0..100)
+            .map(|i| {
+                if i == 0 {
+                    "riga 0".into()
+                } else {
+                    format!("\nriga {i}")
+                }
+            })
+            .collect();
+        let editor = Editor::from_text(&body);
+        assert_eq!(minimap_visual_row_at(&editor, 0.0, 100.0), 0);
+        assert_eq!(minimap_visual_row_at(&editor, 50.0, 100.0), 50);
+        assert_eq!(minimap_visual_row_at(&editor, 100.0, 100.0), 99);
     }
 
     #[test]
@@ -8375,6 +8471,31 @@ mod tests {
             formatted,
             "la seconda passata ha cambiato il testo"
         );
+    }
+
+    /// Un formatter esterno mancante/rotto deve mostrare l'errore in un
+    /// dialogo, non solo nella status bar: altrimenti il comando
+    /// «sembra non fare nulla».
+    #[test]
+    fn formatter_failure_is_shown_in_a_dialog() {
+        use crate::menu_audit::{Doc, Env, fresh, set_text, text};
+        let env = Env::new("formatter-errore");
+        let (mut state, _) = fresh(&env, 1, Doc::Tex);
+        set_text(&mut state, "\\begin{document}\nHello\n\\end{document}\n");
+        state.fmt_saved_commands.insert(
+            "latex".to_string(),
+            "programma-inesistente-oxipad".to_string(),
+        );
+        let _ = update(&mut state, Msg::Activate(Action::FormatExternal));
+        let (title, body) = state.info.clone().expect("dialogo di errore formatter");
+        assert!(title.contains("oxipad.formatter"), "{title}");
+        assert!(body.contains("programma-inesistente-oxipad"), "{body}");
+        assert!(
+            text(&state).contains("Hello"),
+            "il testo non doveva cambiare: {}",
+            text(&state)
+        );
+        let _ = std::fs::remove_dir_all(&env.root);
     }
 
     #[test]

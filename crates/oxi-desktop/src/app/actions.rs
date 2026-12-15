@@ -20,6 +20,56 @@ pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {
     task
 }
 
+/// Corpo del riquadro «Pannello caratteri»: il carattere al cursore e i
+/// suoi codici. La prima riga spiega che il pannello segue il cursore.
+pub(crate) fn character_panel_body(state: &State) -> String {
+    const INTRO: &str = "Carattere al cursore (il pannello si aggiorna mentre muovi il cursore):\n";
+    let Some(editor) = state.active_editor() else {
+        return format!("{INTRO}Nessun carattere al cursore.");
+    };
+    let (line, column) = editor.cursor_position();
+    let text = editor.text();
+    let at = (editor.cursor().0 as usize).min(text.len());
+    let ch = text[at..]
+        .chars()
+        .next()
+        .or_else(|| text[..at].chars().next_back());
+    match ch {
+        Some(c) => {
+            let bytes = c.to_string().into_bytes();
+            let hex = bytes
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!(
+                "{INTRO}Carattere: {c:?}\nCode point: U+{:04X}\nDecimale: {}\nUTF-8: {hex}\nRiga: {}\nColonna: {}",
+                u32::from(c),
+                u32::from(c),
+                line + 1,
+                column + 1
+            )
+        }
+        None => format!("{INTRO}Nessun carattere al cursore."),
+    }
+}
+
+/// Se il riquadro «Pannello caratteri» è aperto, ricalcola il corpo sul
+/// cursore corrente (chiamato dopo i movimenti del cursore, non a ogni
+/// redraw).
+pub(crate) fn refresh_character_panel(state: &mut State) {
+    if state
+        .info
+        .as_ref()
+        .is_some_and(|(title, _)| title == "Pannello caratteri")
+    {
+        let body = character_panel_body(state);
+        if let Some((_, current)) = &mut state.info {
+            *current = body;
+        }
+    }
+}
+
 fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
     state.close_menus();
     if matches!(
@@ -46,6 +96,8 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             {
                 let probe = PathBuf::from(format!("modello.{}", template.extension()));
                 editor.set_highlight_mode(HighlightMode::for_path(&probe));
+                // Il modello sceglie il linguaggio: non è più Auto.
+                state.language_auto.insert(tab, false);
                 editor.insert(template.body());
                 editor.set_selection(Selection::caret(ByteOffset(0)));
                 state
@@ -897,8 +949,15 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::ClipboardHistory => {
             clip_history::ensure_loaded(state);
-            state.panels.bottom_open = true;
-            state.panels.bottom_tab = 3;
+            // Attiva il pannello 14 dove si trova: se è stato spostato
+            // in un'altra area/gruppo resta lì (come `DockActivate`);
+            // senza layout ad aree vale il comportamento storico.
+            if state.panels.has_dock_layout() {
+                state.panels.activate_panel(14);
+            } else {
+                state.panels.bottom_open = true;
+                state.panels.bottom_tab = 3;
+            }
             // Semina anche da ciò che è stato copiato fuori dall'app
             // (la cronologia interna da sola sembrava "non fare nulla").
             return iced::clipboard::read().map(Msg::ClipboardSeed);
@@ -966,18 +1025,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::ToolsMacroLoad => return load_macro(state),
         Action::ToolsSessionManager => {
-            let mut items = vec![
-                "Salva sessione corrente…".to_string(),
-                "Elimina sessione…".to_string(),
-            ];
-            items.extend(session_files().iter().map(|path| session_name(path)));
-            state.chooser = Some(Chooser {
-                title: "Sessioni nominate".to_string(),
-                items,
-                kind: ChooserKind::Sessions,
-                data: Vec::new(),
-            });
-            state.set_editor_keyboard(false);
+            return sessions_dialog::update(state, sessions_dialog::Edit::Open);
         }
         Action::ToolsCompareFiles => {
             state.status = "Scegli il file da confrontare...".to_string();
@@ -988,6 +1036,10 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         Action::ToolsColorPicker => {
             state.color_picker = Some(ColorPickerState {
                 input: "#308CC6".to_string(),
+                rgb: (0x30, 0x8C, 0xC6),
+                screenshot: None,
+                shot_point: None,
+                note: String::new(),
             });
             state.set_editor_keyboard(false);
             return operation::focus(COLOR_INPUT);
@@ -1091,6 +1143,19 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             return operation::focus(FIND_INPUT);
         }
         Action::FindNext | Action::FindPrevious => {
+            // Barra incrementale aperta (anche via Ctrl+F): F3 scorre le
+            // sue occorrenze, non quelle del pannello «Trova».
+            if state.incremental.is_some() {
+                incremental::update(
+                    state,
+                    if action == Action::FindNext {
+                        incremental::Edit::Next
+                    } else {
+                        incremental::Edit::Previous
+                    },
+                );
+                return Task::none();
+            }
             if state.find_query.is_empty() {
                 return run_action(state, Action::Find);
             }
@@ -1139,6 +1204,12 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 marks.insert(line);
             }
             let added = marks.contains(&line);
+            // Il segnalibro deve vedersi: lo stesso insieme va all'editor,
+            // che lo disegna nel gutter (prima restava solo navigabile).
+            let visible = marks.clone();
+            if let Some(editor) = state.documents.get_mut(&tab) {
+                editor.set_bookmarks(visible);
+            }
             state.status = format!(
                 "Segnalibro riga {}: {}",
                 line + 1,
@@ -1154,6 +1225,9 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         Action::ClearBookmarks => {
             if let Some(tab) = state.active() {
                 state.bookmarks.remove(&tab);
+                if let Some(editor) = state.documents.get_mut(&tab) {
+                    editor.set_bookmarks(std::collections::BTreeSet::new());
+                }
                 state.status = "Segnalibri rimossi".to_string();
             }
         }
@@ -1204,14 +1278,9 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             state.set_editor_keyboard(false);
         }
         Action::QuickSearch => {
-            if !state.settings.quick_search() {
-                state.settings.toggle_quick_search();
-            }
-            if !state.settings.toolbar() {
-                state.settings.toggle_toolbar();
-            }
-            state.set_editor_keyboard(false);
-            return iced::widget::operation::focus(QUICK_SEARCH_INPUT);
+            // Ricerca rapida e incrementale sono la stessa barra: Ctrl+F
+            // la apre (cerca mentre si digita, F3/Shift+F3 scorrono).
+            return incremental::open_for_quick_search(state);
         }
         Action::ToggleQuickSearch => {
             state.settings.toggle_quick_search();
@@ -1219,11 +1288,17 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             if state.settings.quick_search() && state.settings.toolbar() {
                 // Il campo di ricerca rapida prende il fuoco: senza questo
                 // anche l'editor riceveva i tasti digitati e li inseriva nel
-                // documento. Un clic nell'editor riattiva la tastiera.
+                // documento. Un clic nell'editor riattiva la tastiera. Se la
+                // barra incrementale è aperta, il fuoco va lì (stessa query).
                 state.set_editor_keyboard(false);
-                return operation::focus(QUICK_SEARCH_INPUT);
+                return if state.incremental.is_some() {
+                    // operation::focus(FIELD) via open_for_quick_search.
+                    incremental::open_for_quick_search(state)
+                } else {
+                    operation::focus(QUICK_SEARCH_INPUT)
+                };
             }
-            if !state.settings.quick_search() {
+            if !state.settings.quick_search() && state.incremental.is_none() {
                 state.set_editor_keyboard(true);
             }
         }
@@ -1253,7 +1328,12 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         Action::ToggleWordWrap => return update(state, Msg::SettingToggle(SettingKind::WordWrap)),
         Action::ToggleMinimap => return update(state, Msg::SettingToggle(SettingKind::Minimap)),
         Action::ToggleMinimapHover => {
-            state.settings.toggle_minimap_hover_preview();
+            let enabled = state.settings.toggle_minimap_hover_preview();
+            // L'anteprima hover ha senso solo con la minimappa accesa:
+            // attivandola si accende anche quella, se era spenta.
+            if enabled && !state.settings.show_minimap() {
+                state.settings.toggle_minimap();
+            }
             state.status = on_off(
                 "Anteprima minimappa",
                 state.settings.minimap_hover_preview(),
@@ -1284,6 +1364,14 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             state.focus_mode = !state.focus_mode;
             state.settings.set_focus_mode(state.focus_mode);
             state.status = on_off("Modalità senza distrazioni", state.focus_mode);
+            // Uscendo dalla focus mode il pannello anteprima viene
+            // rimontato da zero: ripristina lo scroll continuo salvato.
+            if !state.focus_mode
+                && state.panels.right_open
+                && let Some(task) = pdf_scroll_restore_active_task(state)
+            {
+                return task;
+            }
         }
         Action::ToggleGitGutter => {
             state.settings.toggle_git_gutter();
@@ -1425,12 +1513,15 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             if let Some(tab) = state.active()
                 && let Some(editor) = state.documents.get_mut(&tab)
             {
-                let mode = if editor.highlight_mode() == HighlightMode::Plain {
+                let was_plain = editor.highlight_mode() == HighlightMode::Plain;
+                let mode = if was_plain {
                     path.map_or(HighlightMode::Latex, |path| HighlightMode::for_path(&path))
                 } else {
                     HighlightMode::Plain
                 };
                 editor.set_highlight_mode(mode);
+                // Verso il tipo da estensione = Auto; verso Plain = scelta.
+                state.language_auto.insert(tab, was_plain);
                 state.status = format!("Linguaggio: {}", menu::language_label(mode));
             }
         }
@@ -1442,33 +1533,8 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 .is_some_and(|(title, _)| title == "Pannello caratteri")
             {
                 state.info = None;
-            } else if let Some(editor) = state.active_editor() {
-                let (line, column) = editor.cursor_position();
-                let text = editor.text();
-                let at = editor.cursor().0 as usize;
-                let ch = text[at..]
-                    .chars()
-                    .next()
-                    .or_else(|| text[..at].chars().next_back());
-                let body = match ch {
-                    Some(c) => {
-                        let bytes = c.to_string().into_bytes();
-                        let hex = bytes
-                            .iter()
-                            .map(|byte| format!("{byte:02X}"))
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        format!(
-                            "Carattere: {:?}\nCode point: U+{:04X}\nDecimale: {}\nUTF-8: {hex}\nRiga: {}\nColonna: {}",
-                            c,
-                            u32::from(c),
-                            u32::from(c),
-                            line + 1,
-                            column + 1
-                        )
-                    }
-                    None => "Nessun carattere al cursore.".to_string(),
-                };
+            } else if state.active_editor().is_some() {
+                let body = character_panel_body(state);
                 state.info = Some(("Pannello caratteri".to_string(), body));
             }
         }
@@ -1479,6 +1545,9 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             return Task::none();
         }
         Action::SetLanguage(mode) => {
+            if let Some(tab) = state.active() {
+                state.language_auto.insert(tab, false);
+            }
             if let Some(editor) = state.active_editor_mut() {
                 editor.set_highlight_mode(mode);
                 state.status = format!("Linguaggio: {}", menu::language_label(mode));
@@ -1486,6 +1555,9 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             }
         }
         Action::SetLanguageAuto => {
+            if let Some(tab) = state.active() {
+                state.language_auto.insert(tab, true);
+            }
             let mode = active_path(state)
                 .map_or(HighlightMode::Plain, |path| HighlightMode::for_path(&path));
             if let Some(editor) = state.active_editor_mut() {
@@ -1698,15 +1770,15 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 Some(oxi_encoding::Bom::Utf8)
             };
             let enabled = detection.bom.is_some();
-            if matches!(detection.label, "UTF-8" | "UTF-8-SIG" | "UTF-8 BOM") {
-                state.encodings.insert(
-                    tab,
-                    if enabled {
-                        menu::EncodingChoice::Utf8Bom
-                    } else {
-                        menu::EncodingChoice::Utf8
-                    },
-                );
+            if enabled {
+                // La BOM è solo UTF-8: attivarla commuta la codifica di
+                // salvataggio a UTF-8 BOM anche da un'altra codifica
+                // (prima il flag girava a vuoto e il salvataggio, che
+                // usa la scelta in `encodings`, non scriveva nulla).
+                state.encodings.insert(tab, menu::EncodingChoice::Utf8Bom);
+                detection.label = "UTF-8";
+            } else if state.encodings.get(&tab) == Some(&menu::EncodingChoice::Utf8Bom) {
+                state.encodings.insert(tab, menu::EncodingChoice::Utf8);
             }
             state.detections.insert(tab, detection);
             state.status = format!(
@@ -1736,12 +1808,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 ));
             }
         }
-        Action::WordFrequency => {
-            let (source, selected) = current_text_or_selection(state);
-            let report = tools::word_frequency(&source);
-            let scope = if selected { "selezione" } else { "documento" };
-            state.info = Some((format!("Frequenza parole ({scope})"), report));
-        }
+        Action::WordFrequency => word_freq_panel::toggle(state),
         Action::WritingGoal => {
             state.prompt = Some(Prompt {
                 title: "Obiettivo di scrittura".to_string(),
@@ -2036,7 +2103,13 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             state.panels.right_open = true;
             state.refresh_markdown();
             state.refresh_outline();
-            return request_pdf_preview(state);
+            let request = request_pdf_preview(state);
+            // Il pannello rimontato riparte da scroll 0: torna all'offset
+            // continuo salvato per la scheda attiva.
+            return match pdf_scroll_restore_active_task(state) {
+                Some(scroll) => Task::batch([request, scroll]),
+                None => request,
+            };
         }
         Action::MathPreview => return math_preview_action(state),
         Action::SyncTexForward => return sync_tex_forward(state),

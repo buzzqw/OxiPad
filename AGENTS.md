@@ -11,10 +11,8 @@ reference data under `fixtures/`.
 ## Reading order
 
 1. [`README.md`](README.md) — product overview
-2. [`docs/status.md`](docs/status.md) — where we are and what is blocked
-3. [`docs/todo.md`](docs/todo.md) — remaining work, in order
-4. [`docs/architecture.md`](docs/architecture.md) — workspace map
-5. [`docs/handoff.md`](docs/handoff.md) — resume on another machine
+2. [`docs/todo.md`](docs/todo.md) — remaining work, in order
+3. [`docs/architecture.md`](docs/architecture.md) — workspace map
 
 ## Rules
 

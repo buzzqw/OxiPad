@@ -7,9 +7,10 @@
 //! righe orizzontali, cioè la struttura che l'esportazione deve
 //! conservare.
 
+use std::collections::HashMap;
 use std::fs::File;
-use std::io::Write;
-use std::path::Path;
+use std::io::{Cursor, Write};
+use std::path::{Path, PathBuf};
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
@@ -566,19 +567,107 @@ fn xml_escape(text: &str) -> String {
     out
 }
 
+/// Immagine locale incorporata in DOCX/ODT: byte e dimensioni in pixel.
+struct EmbeddedImage {
+    bytes: Vec<u8>,
+    /// Estensione normalizzata del file nel pacchetto (`jpg` per jpeg).
+    ext: String,
+    width_px: u32,
+    height_px: u32,
+}
+
+impl EmbeddedImage {
+    fn media_type(&self) -> &'static str {
+        match self.ext.as_str() {
+            "png" => "image/png",
+            "jpg" => "image/jpeg",
+            "gif" => "image/gif",
+            "bmp" => "image/bmp",
+            "webp" => "image/webp",
+            _ => "application/octet-stream",
+        }
+    }
+}
+
+/// Carica un'immagine locale (mai remota) risolvendola rispetto a `base`
+/// (cartella del documento sorgente; senza base, la directory corrente).
+/// Formati incorporabili: png/jpeg/gif/bmp/webp con dimensioni leggibili.
+fn load_embedded_image(url: &str, base: Option<&Path>) -> Option<EmbeddedImage> {
+    let url = url.trim();
+    if url.is_empty() || (url.contains("://") && !url.starts_with("file://")) {
+        return None;
+    }
+    let local = url.strip_prefix("file://").unwrap_or(url);
+    let rel = Path::new(local);
+    let path = if rel.is_absolute() {
+        rel.to_path_buf()
+    } else {
+        base.map_or_else(|| rel.to_path_buf(), |dir| dir.join(rel))
+    };
+    let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+    let ext = match ext.as_str() {
+        "jpeg" => "jpg",
+        "png" | "jpg" | "gif" | "bmp" | "webp" => ext.as_str(),
+        _ => return None,
+    }
+    .to_string();
+    let bytes = std::fs::read(&path).ok()?;
+    let (width_px, height_px) = image::ImageReader::new(Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    if width_px == 0 || height_px == 0 {
+        return None;
+    }
+    Some(EmbeddedImage {
+        bytes,
+        ext,
+        width_px,
+        height_px,
+    })
+}
+
 // ── DOCX ────────────────────────────────────────────────────────────────
 
 struct DocxWriter {
     body: String,
     ordered_starts: Vec<u64>,
+    base: Option<PathBuf>,
+    images: Vec<EmbeddedImage>,
+    image_rids: HashMap<String, (String, u32, u32, usize)>,
 }
 
 impl DocxWriter {
-    fn new() -> Self {
+    fn new(base: Option<&Path>) -> Self {
         Self {
             body: String::new(),
             ordered_starts: Vec::new(),
+            base: base.map(Path::to_path_buf),
+            images: Vec::new(),
+            image_rids: HashMap::new(),
         }
+    }
+
+    /// `(rId, larghezza EMU, altezza EMU)` di un'immagine locale, o `None`
+    /// se remota/illeggibile (il blocco resta il segnaposto di testo).
+    fn embed_image(&mut self, url: &str) -> Option<(String, u32, u32, usize)> {
+        if let Some(found) = self.image_rids.get(url) {
+            return Some(found.clone());
+        }
+        let img = load_embedded_image(url, self.base.as_deref())?;
+        // 9525 EMU per pixel a 96 dpi; mai oltre i 6 pollici di larghezza.
+        const EMU_PER_PX: f64 = 9525.0;
+        const MAX_W_PX: f64 = 6.0 * 96.0;
+        let scale = (MAX_W_PX / img.width_px as f64).min(1.0);
+        let w = (img.width_px as f64 * EMU_PER_PX * scale) as u32;
+        let h = (img.height_px as f64 * EMU_PER_PX * scale) as u32;
+        let index = self.images.len();
+        let rid = format!("rId{}", index + 3);
+        let found = (rid, w.max(1), h.max(1), index);
+        self.image_rids.insert(url.to_string(), found.clone());
+        self.images.push(img);
+        Some(found)
     }
 
     fn paragraph(&mut self, style: Option<&str>, runs: &[Run]) {
@@ -755,14 +844,37 @@ impl DocxWriter {
             } => self.list(*ordered, *start, items, level),
             Block::Table { header, rows } => self.table(header, rows),
             Block::Image { url, alt } => {
-                let label = if alt.is_empty() { url } else { alt };
-                self.paragraph(
-                    None,
-                    &[Run {
-                        text: format!("[immagine: {label}]"),
-                        ..Run::default()
-                    }],
-                );
+                if let Some((rid, cx, cy, index)) = self.embed_image(url) {
+                    let id = index + 1;
+                    let ext = self.images[index].ext.clone();
+                    let descr = format!(" descr=\"{}\"", xml_escape(alt));
+                    self.body.push_str(&format!(
+                        "<w:p><w:r><w:drawing>\
+                         <wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
+                         <wp:extent cx=\"{cx}\" cy=\"{cy}\"/>\
+                         <wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
+                         <wp:docPr id=\"{id}\" name=\"Picture {id}\"{descr}/>\
+                         <wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>\
+                         <a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">\
+                         <pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"image{id}.{ext}\"/>\
+                         <pic:cNvPicPr/></pic:nvPicPr>\
+                         <pic:blipFill><a:blip r:embed=\"{rid}\"/>\
+                         <a:stretch><a:fillRect/></a:stretch></pic:blipFill>\
+                         <pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>\
+                         <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>\
+                         </pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>",
+                        ext = ext,
+                    ));
+                } else {
+                    let label = if alt.is_empty() { url } else { alt };
+                    self.paragraph(
+                        None,
+                        &[Run {
+                            text: format!("[immagine: {label}]"),
+                            ..Run::default()
+                        }],
+                    );
+                }
             }
             Block::Rule => self.paragraph(Some("Rule"), &[]),
         }
@@ -771,7 +883,11 @@ impl DocxWriter {
     fn finish(&self) -> String {
         let mut out = String::from(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-             <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+             <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
+             xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" \
+             xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" \
+             xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+             xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">\
              <w:body>",
         );
         out.push_str(&self.body);
@@ -895,32 +1011,64 @@ fn write_zip(path: &Path, entries: &[(&str, &[u8], bool)]) -> Result<(), String>
 
 /// Scrive un documento Word (OOXML) dal Markdown.
 pub fn write_docx(markdown: &str, path: &Path) -> Result<(), String> {
+    write_docx_in(markdown, path, None)
+}
+
+/// Come [`write_docx`], risolvendo le immagini locali rispetto a `base`
+/// (cartella del documento sorgente) e incorporandole in `word/media/`.
+pub fn write_docx_in(markdown: &str, path: &Path, base: Option<&Path>) -> Result<(), String> {
     let blocks = parse(markdown);
-    let mut writer = DocxWriter::new();
+    let mut writer = DocxWriter::new(base);
     for block in &blocks {
         writer.block(block, 0);
     }
     let document = writer.finish();
     let numbering = writer.numbering();
     let styles = docx_styles();
-    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-        <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
-        <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
-        <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
-        <Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\
-        <Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>\
-        <Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>\
-        </Types>";
+    let mut media_names: Vec<String> = Vec::new();
+    let mut content_types = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+         <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+         <Default Extension=\"xml\" ContentType=\"application/xml\"/>",
+    );
+    let mut seen_ext: Vec<&str> = Vec::new();
+    for (index, image) in writer.images.iter().enumerate() {
+        if !seen_ext.contains(&image.ext.as_str()) {
+            seen_ext.push(&image.ext);
+            content_types.push_str(&format!(
+                "<Default Extension=\"{}\" ContentType=\"{}\"/>",
+                image.ext,
+                image.media_type()
+            ));
+        }
+        media_names.push(format!("word/media/image{}.{}", index + 1, image.ext));
+    }
+    content_types.push_str(
+        "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\
+         <Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>\
+         <Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>\
+         </Types>",
+    );
     let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
         <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
         <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>\
         </Relationships>";
-    let document_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
-        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>\
-        <Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>\
-        </Relationships>";
-    let entries: Vec<(&str, &[u8], bool)> = vec![
+    let mut document_rels = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+         <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>\
+         <Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>",
+    );
+    for (index, name) in media_names.iter().enumerate() {
+        document_rels.push_str(&format!(
+            "<Relationship Id=\"rId{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"{}\"/>",
+            index + 3,
+            name.strip_prefix("word/").unwrap_or(name)
+        ));
+    }
+    document_rels.push_str("</Relationships>");
+    let mut entries: Vec<(&str, &[u8], bool)> = vec![
         ("[Content_Types].xml", content_types.as_bytes(), false),
         ("_rels/.rels", rels.as_bytes(), false),
         (
@@ -932,6 +1080,9 @@ pub fn write_docx(markdown: &str, path: &Path) -> Result<(), String> {
         ("word/styles.xml", styles.as_bytes(), false),
         ("word/numbering.xml", numbering.as_bytes(), false),
     ];
+    for (name, image) in media_names.iter().zip(&writer.images) {
+        entries.push((name, &image.bytes, false));
+    }
     write_zip(path, &entries)
 }
 
@@ -1002,7 +1153,48 @@ fn odt_paragraph(style: Option<&str>, runs: &[Run]) -> String {
     }
 }
 
-fn odt_blocks(blocks: &[Block], out: &mut String) {
+/// Collezionista delle immagini ODT incorporate (`Pictures/…`).
+struct OdtImages {
+    base: Option<PathBuf>,
+    list: Vec<EmbeddedImage>,
+    by_url: HashMap<String, usize>,
+}
+
+impl OdtImages {
+    fn new(base: Option<&Path>) -> Self {
+        Self {
+            base: base.map(Path::to_path_buf),
+            list: Vec::new(),
+            by_url: HashMap::new(),
+        }
+    }
+
+    /// `(nome nel pacchetto, larghezza cm, altezza cm)` o `None` se
+    /// remota/illeggibile (resta il segnaposto di testo).
+    fn embed(&mut self, url: &str) -> Option<(String, f64, f64)> {
+        let index = match self.by_url.get(url) {
+            Some(index) => *index,
+            None => {
+                let img = load_embedded_image(url, self.base.as_deref())?;
+                let index = self.list.len();
+                self.by_url.insert(url.to_string(), index);
+                self.list.push(img);
+                index
+            }
+        };
+        let img = &self.list[index];
+        // 2,54 cm per pollice a 96 dpi; mai oltre 14 cm di larghezza.
+        const PX_TO_CM: f64 = 2.54 / 96.0;
+        let scale = (14.0 / (img.width_px as f64 * PX_TO_CM)).min(1.0);
+        Some((
+            format!("Pictures/image{}.{}", index + 1, img.ext),
+            img.width_px as f64 * PX_TO_CM * scale,
+            img.height_px as f64 * PX_TO_CM * scale,
+        ))
+    }
+}
+
+fn odt_blocks(blocks: &[Block], out: &mut String, images: &mut OdtImages) {
     for block in blocks {
         match block {
             Block::Heading { level, runs } => {
@@ -1017,7 +1209,7 @@ fn odt_blocks(blocks: &[Block], out: &mut String) {
                 for block in blocks {
                     match block {
                         Block::Paragraph(runs) => out.push_str(&odt_paragraph(Some("Quote"), runs)),
-                        other => odt_blocks(std::slice::from_ref(other), out),
+                        other => odt_blocks(std::slice::from_ref(other), out, images),
                     }
                 }
             }
@@ -1033,7 +1225,7 @@ fn odt_blocks(blocks: &[Block], out: &mut String) {
                 out.push_str(&format!("<text:list text:style-name=\"{style}\">"));
                 for item in items {
                     out.push_str("<text:list-item>");
-                    odt_blocks(item, out);
+                    odt_blocks(item, out, images);
                     out.push_str("</text:list-item>");
                 }
                 out.push_str("</text:list>");
@@ -1073,12 +1265,22 @@ fn odt_blocks(blocks: &[Block], out: &mut String) {
                 out.push_str("</table:table>");
             }
             Block::Image { url, alt } => {
-                let label = if alt.is_empty() { url } else { alt };
-                let runs = vec![Run {
-                    text: format!("[immagine: {label}]"),
-                    ..Run::default()
-                }];
-                out.push_str(&odt_paragraph(None, &runs));
+                if let Some((name, width_cm, height_cm)) = images.embed(url) {
+                    let short = name.rsplit('/').next().unwrap_or(&name);
+                    out.push_str(&format!(
+                        "<text:p><draw:frame draw:name=\"{short}\" text:anchor-type=\"paragraph\" \
+                         svg:width=\"{width_cm:.2}cm\" svg:height=\"{height_cm:.2}cm\">\
+                         <draw:image xlink:href=\"{name}\" xlink:type=\"simple\" \
+                         xlink:show=\"embed\" xlink:actuate=\"onLoad\"/></draw:frame></text:p>"
+                    ));
+                } else {
+                    let label = if alt.is_empty() { url } else { alt };
+                    let runs = vec![Run {
+                        text: format!("[immagine: {label}]"),
+                        ..Run::default()
+                    }];
+                    out.push_str(&odt_paragraph(None, &runs));
+                }
             }
             Block::Rule => out.push_str("<text:p text:style-name=\"Rule\"/>"),
         }
@@ -1134,9 +1336,16 @@ fn odt_styles() -> String {
 
 /// Scrive un documento OpenDocument Text dal Markdown.
 pub fn write_odt(markdown: &str, path: &Path) -> Result<(), String> {
+    write_odt_in(markdown, path, None)
+}
+
+/// Come [`write_odt`], risolvendo le immagini locali rispetto a `base`
+/// e incorporandole in `Pictures/`.
+pub fn write_odt_in(markdown: &str, path: &Path, base: Option<&Path>) -> Result<(), String> {
     let blocks = parse(markdown);
     let mut body = String::new();
-    odt_blocks(&blocks, &mut body);
+    let mut images = OdtImages::new(base);
+    odt_blocks(&blocks, &mut body, &mut images);
     let content = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
          <office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
@@ -1144,6 +1353,9 @@ pub fn write_odt(markdown: &str, path: &Path) -> Result<(), String> {
          xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" \
          xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" \
          xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" \
+         xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" \
+         xmlns:xlink=\"http://www.w3.org/1999/xlink\" \
+         xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" \
          office:version=\"1.2\"><office:automatic-styles>\
          <style:style style:name=\"TableGrid\" style:family=\"table\"><style:table-properties table:border-model=\"collapsing\" style:width=\"16cm\"/></style:style>\
          <style:style style:name=\"Cell\" style:family=\"table-cell\"><style:table-cell-properties fo:border=\"0.5pt solid #808080\" fo:padding=\"0.1cm\"/></style:style>\
@@ -1156,21 +1368,35 @@ pub fn write_odt(markdown: &str, path: &Path) -> Result<(), String> {
          <office:meta><meta:generator>OxiPad</meta:generator><dc:title xmlns:dc=\"http://purl.org/dc/elements/1.1/\">{}</dc:title></office:meta></office:document-meta>",
         xml_escape(&document_title(&blocks))
     );
-    let manifest = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-        <manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\" manifest:version=\"1.2\">\
-        <manifest:file-entry manifest:full-path=\"/\" manifest:media-type=\"application/vnd.oasis.opendocument.text\"/>\
-        <manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\"/>\
-        <manifest:file-entry manifest:full-path=\"styles.xml\" manifest:media-type=\"text/xml\"/>\
-        <manifest:file-entry manifest:full-path=\"meta.xml\" manifest:media-type=\"text/xml\"/>\
-        </manifest:manifest>";
+    let mut manifest = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\" manifest:version=\"1.2\">\
+         <manifest:file-entry manifest:full-path=\"/\" manifest:media-type=\"application/vnd.oasis.opendocument.text\"/>\
+         <manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\"/>\
+         <manifest:file-entry manifest:full-path=\"styles.xml\" manifest:media-type=\"text/xml\"/>\
+         <manifest:file-entry manifest:full-path=\"meta.xml\" manifest:media-type=\"text/xml\"/>",
+    );
+    let mut picture_names: Vec<String> = Vec::new();
+    for (index, image) in images.list.iter().enumerate() {
+        let name = format!("Pictures/image{}.{}", index + 1, image.ext);
+        manifest.push_str(&format!(
+            "<manifest:file-entry manifest:full-path=\"{name}\" manifest:media-type=\"{}\"/>",
+            image.media_type()
+        ));
+        picture_names.push(name);
+    }
+    manifest.push_str("</manifest:manifest>");
     let styles = odt_styles();
-    let entries: Vec<(&str, &[u8], bool)> = vec![
+    let mut entries: Vec<(&str, &[u8], bool)> = vec![
         ("mimetype", b"application/vnd.oasis.opendocument.text", true),
         ("META-INF/manifest.xml", manifest.as_bytes(), false),
         ("content.xml", content.as_bytes(), false),
         ("styles.xml", styles.as_bytes(), false),
         ("meta.xml", meta.as_bytes(), false),
     ];
+    for (name, image) in picture_names.iter().zip(&images.list) {
+        entries.push((name, &image.bytes, false));
+    }
     write_zip(path, &entries)
 }
 
@@ -1478,6 +1704,100 @@ mod tests {
             "testo: {:?}",
             runs_text(runs)
         );
+    }
+
+    /// Copia una PNG vera nella cartella del `path` e ne rende il nome.
+    fn sample_png_in(path: &Path) -> Vec<u8> {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/oxipad_48.png");
+        let bytes = std::fs::read(&source).unwrap();
+        std::fs::write(path.parent().unwrap().join("fig.png"), &bytes).unwrap();
+        bytes
+    }
+
+    fn zip_entries(path: &Path) -> Vec<(String, Vec<u8>)> {
+        let file = File::open(path).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let mut entries = Vec::new();
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).unwrap();
+            let name = entry.name().unwrap_or_default().into_owned();
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut bytes).unwrap();
+            entries.push((name, bytes));
+        }
+        entries
+    }
+
+    #[test]
+    fn docx_embeds_local_images_and_keeps_placeholder_for_missing() {
+        let path = temp("docx-img", "prova.docx");
+        let png = sample_png_in(&path);
+        write_docx_in(
+            "# Titolo\n\n![Figura](fig.png)\n\n![Mancante](nope.png)\n",
+            &path,
+            path.parent(),
+        )
+        .unwrap();
+        let entries = zip_entries(&path);
+        let media = entries
+            .iter()
+            .find(|(name, _)| name == "word/media/image1.png")
+            .expect("media incorporato");
+        assert_eq!(media.1, png, "byte PNG alterati");
+        let text = |name: &str| {
+            String::from_utf8(
+                entries
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .unwrap_or_else(|| panic!("manca {name}"))
+                    .1
+                    .clone(),
+            )
+            .unwrap()
+        };
+        let document = text("word/document.xml");
+        assert!(document.contains("r:embed=\"rId3\""), "{document}");
+        assert!(document.contains("[immagine: Mancante]"), "{document}");
+        assert!(text("[Content_Types].xml").contains("Extension=\"png\""));
+        assert!(text("word/_rels/document.xml.rels").contains("media/image1.png"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn odt_embeds_local_images_and_keeps_placeholder_for_missing() {
+        let path = temp("odt-img", "prova.odt");
+        let png = sample_png_in(&path);
+        write_odt_in(
+            "# Titolo\n\n![Figura](fig.png)\n\n![Mancante](nope.png)\n",
+            &path,
+            path.parent(),
+        )
+        .unwrap();
+        let entries = zip_entries(&path);
+        let media = entries
+            .iter()
+            .find(|(name, _)| name == "Pictures/image1.png")
+            .expect("media incorporato");
+        assert_eq!(media.1, png, "byte PNG alterati");
+        let text = |name: &str| {
+            String::from_utf8(
+                entries
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .unwrap_or_else(|| panic!("manca {name}"))
+                    .1
+                    .clone(),
+            )
+            .unwrap()
+        };
+        let content = text("content.xml");
+        assert!(
+            content.contains("xlink:href=\"Pictures/image1.png\""),
+            "{content}"
+        );
+        assert!(content.contains("[immagine: Mancante]"), "{content}");
+        assert!(text("META-INF/manifest.xml").contains("Pictures/image1.png"));
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

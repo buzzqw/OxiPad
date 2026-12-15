@@ -1,7 +1,7 @@
 //! «Esporta come…» come `action_export_as` dell'upstream: DOCX, ODT, HTML e
 //! LaTeX; la conversione (pandoc) è in un altro thread e si può annullare.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use oxi_build::export;
 use oxi_build::process::CancelHandle;
@@ -79,8 +79,11 @@ pub fn convert(state: &mut State, format: ExportFormat, path: PathBuf) -> Task<M
     ));
     let (sender, receiver) = futures::channel::oneshot::channel();
     let target = path.clone();
+    // Cartella del documento sorgente: le immagini locali del Markdown
+    // si risolvono lì e vengono incorporate in DOCX/ODT.
+    let base_dir = active_path(state).and_then(|path| path.parent().map(Path::to_path_buf));
     std::thread::spawn(move || {
-        let result = export::export_text_as_cancellable(&text, input, &target, &cancel);
+        let result = export::export_text_as_in(&text, input, &target, &cancel, base_dir.as_deref());
         let _ = sender.send(result);
     });
     Task::perform(

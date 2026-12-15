@@ -30,11 +30,14 @@ pub(crate) struct RegexTesterState {
 
 impl RegexTesterState {
     pub(crate) fn new() -> Self {
+        // Esempio già vivo all'apertura: si vede subito cosa fa il tester.
         let mut state = Self {
-            pattern: String::new(),
-            replacement: String::new(),
+            pattern: r"(\w+)\s+(\d+)".to_string(),
+            replacement: r"\2 \1".to_string(),
             flags: tools::RegexTestFlags::default(),
-            text: iced::widget::text_editor::Content::with_text(""),
+            text: iced::widget::text_editor::Content::with_text(
+                "OxiPad 2026\nprova regex 42\nuna riga senza numeri\n",
+            ),
             report: tools::RegexTestReport::default(),
         };
         state.refresh();
@@ -254,7 +257,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
         iced::widget::text_editor(&tester.text)
             .placeholder("Incolla qui il testo su cui testare la regex...")
             .on_action(|value| Msg::RegexTester(Edit::Text(value)))
-            .height(Length::Fixed(130.0))
+            .height(Length::Fixed(104.0))
             .padding(Padding::from([6.0, 8.0])),
         text(tester.report.count_label()).size(12).color(c.text),
         {
@@ -274,7 +277,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             limit
         },
         scrollable(text(matches).size(11).font(Font::MONOSPACE).color(c.text))
-            .height(Length::Fixed(120.0)),
+            .height(Length::Fixed(100.0)),
         text("Risultato sostituzione:").size(12).color(c.text_dim),
         scrollable(text(replacement_text).size(11).font(Font::MONOSPACE).color(
             if replacement_is_error {
@@ -283,7 +286,7 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
                 c.text
             }
         ))
-        .height(Length::Fixed(70.0)),
+        .height(Length::Fixed(56.0)),
         row![
             settings_button(c, "Copia pattern", Msg::RegexTester(Edit::Copy)),
             settings_button(c, "Pulisci tutto", Msg::RegexTester(Edit::Clear)),
@@ -315,15 +318,25 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             .spacing(8)
             .align_y(iced::Alignment::Center),
             settings_divider(c),
+            // Altezza fissa del pannello: prima il riferimento a destra
+            // (scrollable Fill senza limiti) allungava il dialogo a
+            // finestra intera, quasi tutto vuoto. Ora la colonna sinistra
+            // scorre e il pannello resta compatto.
             row![
-                container(left).width(Length::Fill),
-                container(reference).width(Length::Fixed(250.0)),
+                container(scrollable(left).height(Length::Fill))
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+                container(reference)
+                    .width(Length::Fixed(230.0))
+                    .height(Length::Fill),
             ]
-            .spacing(16),
+            .spacing(16)
+            .height(Length::Fill),
         ]
         .spacing(12),
     )
-    .width(Length::Fixed(880.0))
+    .width(Length::Fixed(780.0))
+    .height(Length::Fixed(580.0))
     .padding(Padding::from(24))
     .style(move |_| overlay_style(c, dark));
     mouse_area(

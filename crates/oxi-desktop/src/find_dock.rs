@@ -51,6 +51,65 @@ pub struct Dock {
     pub hovered: bool,
     /// Opacità mentre si trascina il cursore (salvata al rilascio).
     pub opacity: Option<u8>,
+    /// Angolo in alto a sinistra del pannello fluttuante, in coordinate
+    /// di finestra; `None` = ancoraggio predefinito (in alto a destra).
+    pub float_pos: Option<(f32, f32)>,
+    /// Trascinamento della barra dell'intestazione in corso.
+    pub float_drag: Option<FloatDrag>,
+}
+
+/// Trascinamento del pannello fluttuante: `grab` è lo scarto fra il
+/// puntatore e l'angolo del pannello alla pressione (nessun salto),
+/// `start` l'angolo di partenza (ripristinato all'annullo).
+#[derive(Debug, Clone, Copy)]
+pub struct FloatDrag {
+    pub grab: (f32, f32),
+    pub start: (f32, f32),
+}
+
+/// Larghezza del pannello fluttuante e sua posizione predefinita
+/// (in alto a destra, `view`).
+const FLOAT_W: f32 = 720.0;
+const FLOAT_RIGHT: f32 = 24.0;
+const FLOAT_TOP: f32 = 96.0;
+
+fn float_panel_height(state: &State) -> f32 {
+    f32::from(state.panels.find_height.max(240))
+}
+
+/// Angolo del pannello fluttuante tenuto dentro la finestra.
+fn clamp_float_pos(pos: (f32, f32), window: (f32, f32), panel_h: f32) -> (f32, f32) {
+    (
+        pos.0.clamp(0.0, (window.0 - FLOAT_W).max(0.0)),
+        pos.1.clamp(0.0, (window.1 - panel_h).max(0.0)),
+    )
+}
+
+/// Angolo effettivo del pannello fluttuante: quello trascinato, o
+/// l'ancoraggio predefinito in alto a destra.
+fn float_origin(state: &State) -> (f32, f32) {
+    let raw = state
+        .find
+        .float_pos
+        .unwrap_or((state.window_size.0 - FLOAT_RIGHT - FLOAT_W, FLOAT_TOP));
+    clamp_float_pos(raw, state.window_size, float_panel_height(state))
+}
+
+fn move_float(state: &mut State, at: Point) {
+    if let Some(drag) = &state.find.float_drag {
+        let target = (at.x - drag.grab.0, at.y - drag.grab.1);
+        state.find.float_pos = Some(clamp_float_pos(
+            target,
+            state.window_size,
+            float_panel_height(state),
+        ));
+    }
+}
+
+fn cancel_float_drag(state: &mut State) {
+    if let Some(drag) = state.find.float_drag.take() {
+        state.find.float_pos = Some(drag.start);
+    }
 }
 
 /// Voci tenute per campo.
@@ -66,7 +125,17 @@ fn push_history(list: &mut Vec<String>, value: &str) {
 }
 
 /// Registra i campi usati da un'azione di ricerca o sostituzione.
+/// Vede ogni messaggio prima del dispatch: qui segue anche il
+/// trascinamento del pannello fluttuante, perché i movimenti del
+/// puntatore arrivano come `Msg::Pointer` globali (sottoscrizione
+/// della finestra) anche fuori dalla barra di trascinamento.
 pub fn remember(state: &mut State, msg: &Msg) {
+    match msg {
+        Msg::Pointer(at) => move_float(state, *at),
+        Msg::PointerRelease => state.find.float_drag = None,
+        Msg::WindowUnfocused => cancel_float_drag(state),
+        _ => {}
+    }
     let (find, replace) = match msg {
         Msg::FindStep(_) | Msg::FindDock(Edit::MarkAll) => (state.find_query.clone(), None),
         Msg::ReplaceOne | Msg::ReplaceAll => {
@@ -144,6 +213,12 @@ pub enum Edit {
     AllReplaceRun,
     AllOpen(TabId, u64),
     Floating,
+    /// Pressione sulla barra del pannello fluttuante (coordinate di finestra).
+    FloatDragStart(Point),
+    /// Movimento del puntatore durante il trascinamento.
+    FloatDragMove(Point),
+    /// Rilascio del pulsante durante il trascinamento.
+    FloatDragEnd,
     Transparent,
     Opacity(u8),
     OpacitySave,
@@ -415,7 +490,19 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             let value = !state.settings.find_floating();
             state.settings.set_find_floating(value);
             state.find.hovered = false;
+            state.find.float_drag = None;
         }
+        Edit::FloatDragStart(at) => {
+            if state.settings.find_floating() {
+                let origin = float_origin(state);
+                state.find.float_drag = Some(FloatDrag {
+                    grab: (at.x - origin.0, at.y - origin.1),
+                    start: origin,
+                });
+            }
+        }
+        Edit::FloatDragMove(at) => move_float(state, at),
+        Edit::FloatDragEnd => state.find.float_drag = None,
         Edit::Transparent => {
             let value = !state.settings.find_transparent();
             state.settings.set_find_transparent(value);
@@ -488,6 +575,10 @@ fn result_row<'a>(
     open: Msg,
     replace: Option<Msg>,
 ) -> Element<'a, Msg> {
+    // Il testo della riga è `Fill` e il contenitore lo ritaglia
+    // (`clip`): con larghezza intrinseca e `Wrapping::None` una riga
+    // lunga occupava tutto lo spazio e si disegnava sopra il pulsante
+    // «Sostituisci» a fondo riga, coprendolo e rendendolo invisibile.
     let mut item = row![
         mouse_area(
             row![
@@ -495,16 +586,22 @@ fn result_row<'a>(
                     .size(11)
                     .color(c.text_dim)
                     .width(Length::Fixed(120.0)),
-                text(line)
-                    .size(12)
-                    .color(c.text)
-                    .font(Font::MONOSPACE)
-                    .wrapping(iced::widget::text::Wrapping::None),
+                container(
+                    text(line)
+                        .size(12)
+                        .color(c.text)
+                        .font(Font::MONOSPACE)
+                        .wrapping(iced::widget::text::Wrapping::None)
+                        .width(Length::Fill),
+                )
+                .width(Length::Fill)
+                .clip(true),
             ]
             .width(Length::Fill)
         )
         .on_press(open),
     ]
+    .width(Length::Fill)
     .spacing(6)
     // A destra resta il posto per la barra di scorrimento.
     .padding(Padding {
@@ -837,6 +934,91 @@ fn documents_tab(state: &State, c: Chrome) -> Element<'_, Msg> {
     .into()
 }
 
+/// Maniglia di trascinamento del pannello fluttuante, stesa sotto
+/// l'intestazione (schede e «×» restano sopra e prendono i loro clic;
+/// la pressione sulle zone vuote della barra avvia lo spostamento).
+/// I movimenti durante il trascinamento li segue anche `remember`
+/// dai `Msg::Pointer` globali, così il pannello segue il puntatore
+/// anche uscito dalla barra.
+struct FloatDragProgram {
+    dragging: bool,
+    grip: Color,
+}
+
+impl canvas::Program<Msg> for FloatDragProgram {
+    type State = ();
+
+    fn update(
+        &self,
+        _state: &mut Self::State,
+        event: &iced::Event,
+        bounds: Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Option<canvas::Action<Msg>> {
+        use iced::mouse::{Button, Event as Mouse};
+        match event {
+            iced::Event::Mouse(Mouse::ButtonPressed(Button::Left)) => {
+                cursor.position_in(bounds)?;
+                let at = cursor.position()?;
+                Some(canvas::Action::publish(Msg::FindDock(Edit::FloatDragStart(at))).and_capture())
+            }
+            iced::Event::Mouse(Mouse::CursorMoved { .. }) if self.dragging => {
+                let at = cursor.position()?;
+                Some(canvas::Action::publish(Msg::FindDock(Edit::FloatDragMove(at))).and_capture())
+            }
+            iced::Event::Mouse(Mouse::ButtonReleased(Button::Left)) if self.dragging => {
+                Some(canvas::Action::publish(Msg::FindDock(Edit::FloatDragEnd)))
+            }
+            iced::Event::Mouse(Mouse::CursorLeft) if self.dragging => {
+                Some(canvas::Action::publish(Msg::FindDock(Edit::FloatDragEnd)))
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> Vec<Geometry> {
+        if bounds.width < FLOAT_W - 160.0 {
+            return Vec::new();
+        }
+        // Presa stilizzata (6 punti) a destra, prima della «×».
+        let mut frame = Frame::new(renderer, bounds.size());
+        let cy = bounds.height / 2.0;
+        for row in 0..2 {
+            for col in 0..3 {
+                frame.fill_rectangle(
+                    Point::new(
+                        bounds.width - 62.0 + col as f32 * 8.0,
+                        cy - 5.0 + row as f32 * 8.0,
+                    ),
+                    Size::new(3.0, 3.0),
+                    self.grip,
+                );
+            }
+        }
+        vec![frame.into_geometry()]
+    }
+
+    fn mouse_interaction(
+        &self,
+        _state: &Self::State,
+        _bounds: Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> iced::mouse::Interaction {
+        if self.dragging {
+            iced::mouse::Interaction::Grabbing
+        } else {
+            iced::mouse::Interaction::Grab
+        }
+    }
+}
+
 /// Il pannello, agganciato sotto l'editor.
 pub fn view(state: &State) -> Element<'_, Msg> {
     let c = chrome(state);
@@ -855,13 +1037,30 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         )
         .on_press(Msg::FindClose),
     );
+    let floating = state.settings.find_floating();
+    // Da fluttuante la barra delle schede è anche la maniglia di
+    // trascinamento: il canvas sta sotto, schede e «×» sopra.
+    let header: Element<'_, Msg> = if floating {
+        stack![
+            Canvas::new(FloatDragProgram {
+                dragging: state.find.float_drag.is_some(),
+                grip: c.text_dim,
+            })
+            .width(Length::Fill)
+            .height(Length::Fill),
+            header,
+        ]
+        .width(Length::Fill)
+        .into()
+    } else {
+        header.into()
+    };
     let body = match state.find.tab {
         1 => replace_tab(state, c),
         2 => directory_tab(state, c),
         3 => documents_tab(state, c),
         _ => find_tab(state, c),
     };
-    let floating = state.settings.find_floating();
     let transparent = state.settings.find_transparent();
     let opacity = state
         .find
@@ -936,16 +1135,19 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         .on_press(Msg::Nothing)
         .on_enter(Msg::FindDock(Edit::Hover(true)))
         .on_exit(Msg::FindDock(Edit::Hover(false)));
-    // In alto a destra sopra l'editor, sotto menu, barre e schede.
+    // Sopra l'editor, sotto menu, barre e schede: in alto a destra di
+    // partenza, poi dove lo ha lasciato il trascinamento della barra.
+    let (fx, fy) = float_origin(state);
     container(hover)
         .width(Length::Fill)
         .height(Length::Fill)
-        .align_x(iced::alignment::Horizontal::Right)
+        .align_x(iced::alignment::Horizontal::Left)
+        .align_y(iced::alignment::Vertical::Top)
         .padding(Padding {
-            top: 96.0,
-            right: 24.0,
+            top: fy,
+            right: 0.0,
             bottom: 0.0,
-            left: 0.0,
+            left: fx,
         })
         .into()
 }
@@ -1006,6 +1208,111 @@ mod tests {
         assert!(state.find.hovered);
         let _ = update(&mut state, Edit::Floating);
         assert!(!state.settings.find_floating() && !state.find.hovered);
+    }
+
+    /// Una riga risultato lunghissima non deve disegnarsi sopra il
+    /// pulsante «Sostituisci» di fondo riga: il suo spazio allocato è
+    /// ritagliato (`container::clip`, come in `compare_view`) entro
+    /// ciò che resta (larghezza finestra meno colonna «Riga n»,
+    /// pulsante e margini). Il simulatore misura i bounds allocati,
+    /// non l'estensione dipinta dei glifi: è la condizione necessaria
+    /// perché il ritaglio lasci libero il pulsante.
+    #[test]
+    fn long_result_line_stays_clear_of_the_replace_button() {
+        use iced_test::Simulator;
+        let env = crate::menu_audit::Env::new("find-overlap");
+        let (mut state, _) = crate::menu_audit::fresh(&env, 1, crate::menu_audit::Doc::Tex);
+        let long = format!("uno {}", "x".repeat(400));
+        let content = format!("{long}\nuno due\n");
+        state.edit_with(|text, _| {
+            Some(textops::Edit {
+                start: 0,
+                end: text.len(),
+                text: content.clone(),
+                selection: (0, 0),
+            })
+        });
+        let _ = crate::update(&mut state, Msg::FindInput("uno".into()));
+        let _ = crate::update(&mut state, Msg::FindDock(Edit::Tab(1)));
+        // `rows` tronca la riga mostrata a 300 caratteri.
+        let shown: String = long.chars().take(300).collect();
+        let mut sim = Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(700.0, 800.0),
+            view(&state),
+        );
+        let bounds = sim
+            .find(shown.as_str())
+            .ok()
+            .and_then(|found| found.visible_bounds())
+            .expect("la riga lunga è nell'elenco");
+        let right = bounds.x + bounds.width;
+        assert!(
+            right <= 650.0 && bounds.width <= 540.0,
+            "la riga si disegna sopra il pulsante: {bounds:?}"
+        );
+    }
+
+    /// Il pannello fluttuante si trascina dalla barra: segue il
+    /// puntatore senza salti, resta dentro la finestra, e i
+    /// movimenti globali contano solo con un trascinamento attivo.
+    #[test]
+    fn floating_panel_drag_moves_clamps_and_ends() {
+        use iced_test::Simulator;
+        let env = crate::menu_audit::Env::new("find-float-drag");
+        let (mut state, _) = crate::menu_audit::fresh(&env, 1, crate::menu_audit::Doc::Tex);
+        state.settings.set_find_floating(true);
+        state.window_size = (1200.0, 750.0);
+        let origin = float_origin(&state);
+        assert_eq!(origin, (456.0, 96.0), "ancoraggio in alto a destra");
+        let tab_bounds = |state: &State| {
+            let mut sim = Simulator::with_size(
+                iced::Settings::default(),
+                iced::Size::new(1200.0, 750.0),
+                view(state),
+            );
+            sim.find(TABS[0])
+                .ok()
+                .and_then(|found| found.visible_bounds())
+                .expect("la scheda Cerca è visibile")
+        };
+        let before = tab_bounds(&state);
+        // Pressione sulla barra, scarto (100, 10) dall'angolo.
+        let _ = update(
+            &mut state,
+            Edit::FloatDragStart(Point::new(origin.0 + 100.0, origin.1 + 10.0)),
+        );
+        assert_eq!(
+            state.find.float_drag.map(|drag| drag.grab),
+            Some((100.0, 10.0))
+        );
+        // Movimento globale (Msg::Pointer): il pannello segue.
+        let _ = crate::update(&mut state, Msg::Pointer(Point::new(350.0, 200.0)));
+        assert_eq!(float_origin(&state), (250.0, 190.0));
+        let after = tab_bounds(&state);
+        assert!(
+            (after.x - before.x + 206.0).abs() <= 2.0,
+            "{before:?} -> {after:?}"
+        );
+        assert!(
+            (after.y - before.y - 94.0).abs() <= 2.0,
+            "{before:?} -> {after:?}"
+        );
+        // Oltre i bordi: resta interamente nella finestra.
+        let _ = crate::update(&mut state, Msg::Pointer(Point::new(5000.0, 5000.0)));
+        assert_eq!(float_origin(&state), (480.0, 390.0));
+        // Rilascio: i movimenti successivi non spostano più.
+        let _ = crate::update(&mut state, Msg::PointerRelease);
+        assert!(state.find.float_drag.is_none());
+        let _ = crate::update(&mut state, Msg::Pointer(Point::new(300.0, 200.0)));
+        assert_eq!(float_origin(&state), (480.0, 390.0));
+        // Annullo (perdita del focus): torna all'angolo di partenza.
+        let _ = update(&mut state, Edit::FloatDragStart(Point::new(500.0, 400.0)));
+        let _ = crate::update(&mut state, Msg::Pointer(Point::new(400.0, 300.0)));
+        assert_eq!(float_origin(&state), (380.0, 290.0));
+        remember(&mut state, &Msg::WindowUnfocused);
+        assert!(state.find.float_drag.is_none());
+        assert_eq!(float_origin(&state), (480.0, 390.0));
     }
 
     #[test]

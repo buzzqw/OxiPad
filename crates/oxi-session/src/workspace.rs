@@ -48,10 +48,11 @@ impl WorkspaceTab {
 
 /// Pannello anteprima (oltre i 12 dock laterali).
 pub const PANEL_PREVIEW: u8 = 12;
-/// Pannelli inferiori: Build, Appunti, Dati, REST, Ricerca avanzata, LanguageTool.
-pub const BOTTOM_PANELS: [u8; 6] = [13, 14, 15, 16, 17, 18];
-/// Totale pannelli agganciabili (12 laterali + anteprima + 6 inferiori).
-pub const PANELS_TOTAL: u8 = 19;
+/// Pannelli inferiori: Build, Appunti, Dati, REST, Ricerca avanzata,
+/// LanguageTool, Riferimenti LaTeX, Frequenza parole.
+pub const BOTTOM_PANELS: [u8; 8] = [13, 14, 15, 16, 17, 18, 19, 20];
+/// Totale pannelli agganciabili (12 laterali + anteprima + 8 inferiori).
+pub const PANELS_TOTAL: u8 = 21;
 
 /// Indice salvato di `bottom_tab` per un pannello inferiore, se lo è.
 #[must_use]
@@ -63,6 +64,8 @@ pub fn bottom_tab_of(panel: u8) -> Option<usize> {
         16 => Some(5),
         17 => Some(6),
         18 => Some(7),
+        19 => Some(8),
+        20 => Some(9),
         _ => None,
     }
 }
@@ -78,6 +81,8 @@ pub fn panel_of_bottom_tab(tab: usize) -> Option<u8> {
         5 => Some(16),
         6 => Some(17),
         7 => Some(18),
+        8 => Some(19),
+        9 => Some(20),
         _ => None,
     }
 }
@@ -319,7 +324,7 @@ impl Panels {
         }
     }
 
-    /// Imposta la visibilità di un pannello qualunque (0..19).
+    /// Imposta la visibilità di un pannello qualunque (0..21).
     pub fn set_panel(&mut self, panel: u8, open: bool) {
         if panel >= PANELS_TOTAL {
             return;
@@ -786,7 +791,7 @@ impl Workspace {
         if !self.tabs.is_empty() && self.active >= self.tabs.len() {
             return Err(SessionError::Invalid("active tab out of range"));
         }
-        if usize::from(self.panels.docks_open) >= 1 << DOCKS || self.panels.bottom_tab > 7 {
+        if usize::from(self.panels.docks_open) >= 1 << DOCKS || self.panels.bottom_tab > 9 {
             return Err(SessionError::Invalid("panel tab out of range"));
         }
         for tab in &self.tabs {
@@ -964,6 +969,23 @@ mod tests {
             Some((DockArea::Right, 1, 0))
         );
         assert_eq!(panels.panel_location(13), Some((DockArea::Bottom, 0, 0)));
+    }
+
+    #[test]
+    fn bottom_tabs_map_new_panels_19_and_20() {
+        assert_eq!(PANELS_TOTAL, 21);
+        assert_eq!(BOTTOM_PANELS, [13, 14, 15, 16, 17, 18, 19, 20]);
+        assert_eq!(bottom_tab_of(19), Some(8));
+        assert_eq!(bottom_tab_of(20), Some(9));
+        assert_eq!(panel_of_bottom_tab(8), Some(19));
+        assert_eq!(panel_of_bottom_tab(9), Some(20));
+        assert_eq!(panel_of_bottom_tab(10), None);
+        let panels = Panels::default();
+        assert_eq!(panels.panel_location(19), Some((DockArea::Bottom, 0, 6)));
+        assert_eq!(panels.panel_location(20), Some((DockArea::Bottom, 0, 7)));
+        // Sessioni salvate con le nuove schede restano valide.
+        let json = br#"{"schema":1,"tabs":[],"panels":{"bottom_tab":9}}"#;
+        assert_eq!(Workspace::from_json(json).unwrap().panels.bottom_tab, 9);
     }
 
     #[test]

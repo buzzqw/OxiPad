@@ -684,42 +684,6 @@ pub fn regex_test(
     }
 }
 
-/// Frequenza delle parole (top 50), come `action_word_frequency` dell'upstream.
-#[must_use]
-pub fn word_frequency(text: &str) -> String {
-    let mut words = Vec::new();
-    let mut current = String::new();
-    for c in text.chars() {
-        if c.is_alphanumeric() || c == '\'' {
-            current.push(c);
-        } else if !current.is_empty() {
-            words.push(current.to_lowercase());
-            current.clear();
-        }
-    }
-    if !current.is_empty() {
-        words.push(current.to_lowercase());
-    }
-    if words.is_empty() {
-        return "Nessuna parola trovata.\n".to_string();
-    }
-    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-    for word in &words {
-        *counts.entry(word.clone()).or_insert(0) += 1;
-    }
-    let mut entries: Vec<(String, usize)> = counts.into_iter().collect();
-    entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let mut out = format!(
-        "Parole totali: {}  —  Uniche: {}\n\n",
-        words.len(),
-        entries.len()
-    );
-    for (word, count) in entries.iter().take(50) {
-        out.push_str(&format!("{count:>5}  {word}\n"));
-    }
-    out
-}
-
 /// Titolo e livello di un'intestazione Markdown.
 struct Heading {
     level: usize,

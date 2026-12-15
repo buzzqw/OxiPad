@@ -77,6 +77,8 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             if state.find_open {
                 recompute_find_matches(state);
             }
+            // Il «Pannello caratteri» segue il cursore anche al cambio scheda.
+            refresh_character_panel(state);
         }
         Msg::PanelEditor(panel, action) => {
             state.focus_panel_tab(panel);
@@ -390,6 +392,8 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             if follow_sync {
                 state.update_calltip();
                 state.update_bracket_match();
+                // Il «Pannello caratteri» segue il cursore.
+                refresh_character_panel(state);
             }
             if follow_sync && let Some(task) = markdown_scroll_sync_task(state) {
                 refresh_task = Task::batch([refresh_task, task]);
@@ -591,6 +595,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                         incremental::Edit::Next
                     };
                     incremental::update(state, edit);
+                    refresh_character_panel(state);
                     return Task::none();
                 }
                 // Tab/Shift+Tab: navigazione tra i campi quando la

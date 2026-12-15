@@ -1553,7 +1553,7 @@ strings:
   oxipad.tooltip.build_profiles: Управление профилями сборки
   oxipad.tooltip.build_recipes: Выбрать рецепт (профиль) для этого документа
   oxipad.tooltip.case: Изменить регистр выделенного
-  oxipad.tooltip.character_panel: Открыть панель специальных символов
+  oxipad.tooltip.character_panel: Показать символ под курсором (кодовая точка и байты UTF-8); обновляется при перемещении
   oxipad.tooltip.check_updates: Показать, как получить обновления
   oxipad.tooltip.choose_citation: Выбрать цитату из библиографии
   oxipad.tooltip.clean_aux_now: Удалить вспомогательные файлы сборки сейчас
@@ -3080,3 +3080,7 @@ strings:
   oxipad.tooltip.preview_refresh: Обновить предпросмотр, перезагрузив PDF
   oxipad.tooltip.preview_compile: Собрать текущий документ LaTeX
   oxipad.tooltip.latex_ref_check: Показать неопределённые ссылки/цитаты, дублирующиеся или неиспользуемые метки
+  "oxipad.tooltip.lsp_code_actions": "LSP quick actions (quickfix and refactor)"
+  "oxipad.tooltip.toggle_breadcrumbs": "Show or hide breadcrumbs"
+  "oxipad.tooltip.toggle_panel_zoom": "Zoom the side or bottom panel to fill the window"
+  "tooltip.preview_synctex_continuous": "SyncTeX active (continuous scroll): click the PDF to go to the source line"

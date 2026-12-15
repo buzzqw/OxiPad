@@ -9,6 +9,8 @@ use iced::widget::column;
 /// Messaggi del dialogo; la radice li porta in `Msg::Keybinding`.
 #[derive(Debug, Clone)]
 pub(crate) enum Edit {
+    /// Cambia profilo scorciatoie (etichetta, come in Preferenze).
+    Profile(String),
     Filter(String),
     Select(usize),
     Draft(String),
@@ -42,6 +44,9 @@ pub(crate) struct KeybindingState {
     pub(crate) capturing: bool,
     /// Override al momento dell'apertura, per Annulla.
     pub(crate) initial: std::collections::BTreeMap<String, String>,
+    /// Profilo scorciatoie corrente (etichetta): si applica subito e
+    /// Annulla non lo ripristina (come in Preferenze).
+    pub(crate) profile: String,
 }
 
 impl KeybindingState {
@@ -84,6 +89,29 @@ impl KeybindingState {
             conflict: String::new(),
             capturing: false,
             initial: state.settings.shortcut_overrides(),
+            profile: crate::keymaps::profile(&state.settings.shortcut_profile())
+                .label
+                .to_string(),
+        }
+    }
+
+    /// Ricostruisce le righe dopo un cambio profilo, conservando
+    /// filtro, selezione (per percorso) e snapshot Annulla.
+    pub(crate) fn rebuild(&mut self, state: &State) {
+        let filter = self.filter.clone();
+        let selected_path = self
+            .selected
+            .and_then(|index| self.rows.get(index))
+            .map(|row| row.path.clone());
+        let initial = self.initial.clone();
+        *self = Self::new(state);
+        self.initial = initial;
+        self.filter = filter;
+        self.refilter();
+        if let Some(path) = selected_path
+            && let Some(index) = self.rows.iter().position(|row| row.path == path)
+        {
+            self.select(index);
         }
     }
 
@@ -225,6 +253,19 @@ impl KeybindingState {
 
 pub(crate) fn update(state: &mut State, edit: Edit) -> Task<Msg> {
     match edit {
+        Edit::Profile(label) => {
+            if let Some(profile) = crate::keymaps::by_label(&label)
+                && state.settings.set_shortcut_profile(profile.id)
+            {
+                crate::keymaps::install_editor_filter(profile.id);
+                state.status = format!("Scorciatoie: profilo {label}");
+                if let Some(mut keybinding) = state.keybinding.take() {
+                    keybinding.profile = label;
+                    keybinding.rebuild(state);
+                    state.keybinding = Some(keybinding);
+                }
+            }
+        }
         Edit::Filter(filter) => {
             if let Some(keybinding) = state.keybinding.as_mut() {
                 keybinding.filter = filter;
@@ -348,7 +389,28 @@ pub(crate) fn view(state: &State) -> Element<'_, Msg> {
             .spacing(8)
             .align_y(iced::Alignment::Center),
             settings_divider(c),
-            text_input("Filtra azioni o scorciatoie", &keybinding.filter)
+            row![
+                text("Profilo scorciatoie")
+                    .size(12)
+                    .color(c.text_dim)
+                    .width(Length::Fixed(140.0)),
+                iced::widget::pick_list(
+                    crate::keymaps::PROFILES
+                        .iter()
+                        .map(|p| p.label)
+                        .collect::<Vec<_>>(),
+                    Some(keybinding.profile.as_str()),
+                    |label| Msg::Keybinding(Edit::Profile(label.to_string())),
+                )
+                .text_size(12)
+                .width(Length::Fixed(220.0)),
+                text("le scorciatoie personalizzate restano prioritarie")
+                    .size(11)
+                    .color(c.text_dim),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            text_input("Filtra azioni o scorciatoia", &keybinding.filter)
                 .style(qt_line_edit_style(c))
                 .on_input(|value| Msg::Keybinding(Edit::Filter(value)))
                 .padding(Padding::from([6.0, 10.0])),

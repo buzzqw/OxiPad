@@ -820,7 +820,11 @@ fn ime_for<'a>(
     state: &'a State,
     bounds: Rectangle,
 ) -> input_method::InputMethod<&'a str> {
-    if !state.focused || !state.window_focused || !editor.keyboard_enabled() {
+    if !state.focused
+        || !state.window_focused
+        || !editor.keyboard_enabled()
+        || editor.is_read_only()
+    {
         return input_method::InputMethod::Disabled;
     }
     input_method::InputMethod::Enabled {
@@ -1011,7 +1015,12 @@ impl Widget<Message, Theme, Renderer> for EditorWidget<'_> {
                     viewport,
                 );
                 let bounds = layout.bounds();
-                let state = tree.state.downcast_ref::<State>();
+                let state = tree.state.downcast_mut::<State>();
+                // Gate chiuso (dialogo o sola lettura): niente preedit
+                // stantio da riproporre alla riapertura.
+                if !self.editor.keyboard_enabled() || self.editor.is_read_only() {
+                    state.preedit = None;
+                }
                 shell.request_input_method(&ime_for(self.editor, state, bounds));
                 return;
             }
@@ -1099,6 +1108,17 @@ fn horizontal_target(editor: &Editor, bounds: Rectangle, x: f32) -> u64 {
     let total = editor.max_columns() as u64;
     let view = editor.viewport().1 as u64;
     (frac * total.saturating_sub(view) as f32).round() as u64
+}
+
+/// Segnalibro sulla riga: cerchio ambra nel margine, a sinistra dei
+/// numeri (sopra la barretta git se presente).
+fn bookmark_glyph(frame: &mut Frame, editor: &Editor, line: u64, y: f32, row_h: f32) {
+    if editor.bookmarks().contains(&line) {
+        frame.fill(
+            &canvas::Path::circle(Point::new(4.5, y + row_h / 2.0), 3.0),
+            Color::from_rgb8(0xe0, 0x8a, 0x1e),
+        );
+    }
 }
 
 fn paint_scrollbars(editor: &Editor, palette: &Palette, frame: &mut Frame, bounds: Rectangle) {
@@ -1482,6 +1502,8 @@ impl canvas::Program<Message> for Program<'_> {
                 // la continuazione di una riga lungawrap inizia a
                 // text_x, non alla sua colonna assoluta nella logica.
                 let row_start = editor.visual_row_start(line, row_in_line);
+                let dim = dim_range
+                    .is_some_and(|(first, last)| line < first as u64 || line > last as u64);
                 let row_column_x =
                     |column: u64| text_x + column.saturating_sub(row_start) as f32 * cell_w;
                 if line == caret_line {
@@ -1510,6 +1532,7 @@ impl canvas::Program<Message> for Program<'_> {
                             git_color(kind),
                         );
                     }
+                    bookmark_glyph(&mut frame, editor, line, y, row_h);
                     frame.fill_text(text(
                         format!("{:>digits$}", line + 1),
                         metrics.padding,
@@ -1589,7 +1612,11 @@ impl canvas::Program<Message> for Program<'_> {
                             run.text,
                             x,
                             y,
-                            palette.syntax.color(run.class),
+                            if dim {
+                                palette.dim_text
+                            } else {
+                                palette.syntax.color(run.class)
+                            },
                             run_font,
                         ));
                     }
@@ -1607,7 +1634,12 @@ impl canvas::Program<Message> for Program<'_> {
                         columns + 1,
                     );
                     if !content.is_empty() {
-                        frame.fill_text(text(content, row_column_x(start_column), y, palette.text));
+                        frame.fill_text(text(
+                            content,
+                            row_column_x(start_column),
+                            y,
+                            if dim { palette.dim_text } else { palette.text },
+                        ));
                     }
                 }
                 if visual == last_visual_row(line) {
@@ -1717,6 +1749,7 @@ impl canvas::Program<Message> for Program<'_> {
                         git_color(kind),
                     );
                 }
+                bookmark_glyph(&mut frame, editor, line, y, row_h);
                 frame.fill_text(text(
                     format!("{:>digits$}", line + 1),
                     metrics.padding,
@@ -1976,6 +2009,13 @@ mod tests {
         };
         assert_eq!(
             ime_for(&e, &window_blurred, bounds()),
+            input_method::InputMethod::Disabled
+        );
+
+        // Sola lettura: niente finestra candidati per un commit scartato.
+        e.set_read_only(true);
+        assert_eq!(
+            ime_for(&e, &state, bounds()),
             input_method::InputMethod::Disabled
         );
     }

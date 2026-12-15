@@ -1553,7 +1553,7 @@ strings:
   oxipad.tooltip.build_profiles: 管理编译配置文件
   oxipad.tooltip.build_recipes: 为此文档选择配方 (配置文件)
   oxipad.tooltip.case: 更改选区的大小写
-  oxipad.tooltip.character_panel: 打开特殊字符面板
+  oxipad.tooltip.character_panel: 显示光标处字符（码点与 UTF-8 字节）；移动时自动更新
   oxipad.tooltip.check_updates: 显示获取更新的方法
   oxipad.tooltip.choose_citation: 从参考文献中选择引用
   oxipad.tooltip.clean_aux_now: 立即清除编译辅助文件
@@ -3080,3 +3080,7 @@ strings:
   oxipad.tooltip.preview_refresh: 重新加载 PDF 刷新预览
   oxipad.tooltip.preview_compile: 编译当前 LaTeX 文档
   oxipad.tooltip.latex_ref_check: 列出未定义的引用/引文、重复或未使用的标签
+  "oxipad.tooltip.lsp_code_actions": "LSP quick actions (quickfix and refactor)"
+  "oxipad.tooltip.toggle_breadcrumbs": "Show or hide breadcrumbs"
+  "oxipad.tooltip.toggle_panel_zoom": "Zoom the side or bottom panel to fill the window"
+  "tooltip.preview_synctex_continuous": "SyncTeX active (continuous scroll): click the PDF to go to the source line"

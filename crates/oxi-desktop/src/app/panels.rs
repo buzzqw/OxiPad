@@ -727,7 +727,7 @@ pub(crate) fn spreadsheet_view(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
-/// Nome visualizzato di un pannello agganciabile (0..=18): i 12 laterali
+/// Nome visualizzato di un pannello agganciabile (0..=20): i 12 laterali
 /// da `menu::LEFT_TABS`, poi anteprima e pannelli inferiori con le stesse
 /// etichette delle intestazioni storiche (`right_panel`/`bottom_panel`).
 pub(crate) fn panel_name(panel: u8) -> &'static str {
@@ -740,6 +740,8 @@ pub(crate) fn panel_name(panel: u8) -> &'static str {
         16 => "REST",
         17 => "Ricerca",
         18 => "LanguageTool",
+        19 => "Riferimenti",
+        20 => "Frequenza",
         _ => "",
     }
 }
@@ -753,15 +755,17 @@ pub(crate) fn panel_tab_visible(state: &State, panel: u8, is_active: bool) -> bo
         16 => state.rest.loaded || is_active,
         17 => state.pq.loaded || is_active,
         18 => state.settings.languagetool_enabled() || is_active,
+        19 => state.global_refs.loaded || is_active,
+        20 => state.word_freq.loaded || is_active,
         _ => true,
     }
 }
 
 /// Corpo di un singolo pannello agganciabile, senza intestazione né
 /// contenitore: 0..=11 laterali (stesso match di `dock_column`),
-/// 12 anteprima (corpo di `right_panel`), 13..=18 pannelli inferiori
+/// 12 anteprima (corpo di `right_panel`), 13..=20 pannelli inferiori
 /// (stesso match di `bottom_panel`: Build, Clip, Data, REST, Ricerca,
-/// LanguageTool).
+/// LanguageTool, Riferimenti, Frequenza).
 pub(crate) fn dock_body(state: &State, panel: u8) -> Element<'_, Msg> {
     match panel {
         0 => file_browser::view(state),
@@ -783,16 +787,38 @@ pub(crate) fn dock_body(state: &State, panel: u8) -> Element<'_, Msg> {
         16 => rest_panel::view(state),
         17 => pq_panel::view(state),
         18 => lt_panel::view(state),
+        19 => global_refs_panel::view(state),
+        20 => word_freq_panel::view(state),
         _ => Space::new().into(),
     }
 }
 
 pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
+    // Intestazione legacy (senza layout ad aree): le schede mandano
+    // `DockActivate(panel)` come in modalità ad aree. L'attivazione arma
+    // il trascinamento (`dock_drag`) e, senza layout, `update_panels`
+    // migra prima ad aree: così anche qui una scheda si può staccare
+    // dal gruppo inferiore invece di restare «attaccata» a Build.
     let c = chrome(state);
     let header = row![
-        panel_tab("Build", state.panels.bottom_tab <= 1, Msg::BottomTab(0), c),
-        panel_tab("Clip", state.panels.bottom_tab == 3, Msg::BottomTab(3), c),
-        panel_tab("Data", state.panels.bottom_tab == 4, Msg::BottomTab(4), c),
+        panel_tab(
+            "Build",
+            state.panels.bottom_tab <= 1,
+            Msg::DockActivate(13),
+            c
+        ),
+        panel_tab(
+            "Clip",
+            state.panels.bottom_tab == 3,
+            Msg::DockActivate(14),
+            c
+        ),
+        panel_tab(
+            "Data",
+            state.panels.bottom_tab == 4,
+            Msg::DockActivate(15),
+            c
+        ),
     ]
     .spacing(1);
     // La scheda REST compare quando il REST Client è stato aperto.
@@ -800,7 +826,7 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
         header.push(panel_tab(
             "REST",
             state.panels.bottom_tab == rest_panel::TAB,
-            Msg::BottomTab(rest_panel::TAB),
+            Msg::DockActivate(16),
             c,
         ))
     } else {
@@ -811,7 +837,7 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
             header.push(panel_tab(
                 "LanguageTool",
                 state.panels.bottom_tab == lt_panel::TAB,
-                Msg::BottomTab(lt_panel::TAB),
+                Msg::DockActivate(18),
                 c,
             ))
         } else {
@@ -821,7 +847,27 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
         header.push(panel_tab(
             "Ricerca",
             state.panels.bottom_tab == pq_panel::TAB,
-            Msg::BottomTab(pq_panel::TAB),
+            Msg::DockActivate(17),
+            c,
+        ))
+    } else {
+        header
+    };
+    let header = if state.global_refs.loaded || state.panels.bottom_tab == global_refs_panel::TAB {
+        header.push(panel_tab(
+            "Riferimenti",
+            state.panels.bottom_tab == global_refs_panel::TAB,
+            Msg::DockActivate(19),
+            c,
+        ))
+    } else {
+        header
+    };
+    let header = if state.word_freq.loaded || state.panels.bottom_tab == word_freq_panel::TAB {
+        header.push(panel_tab(
+            "Frequenza",
+            state.panels.bottom_tab == word_freq_panel::TAB,
+            Msg::DockActivate(20),
             c,
         ))
     } else {
@@ -839,6 +885,8 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
         rest_panel::TAB => rest_panel::view(state),
         pq_panel::TAB => pq_panel::view(state),
         lt_panel::TAB => lt_panel::view(state),
+        global_refs_panel::TAB => global_refs_panel::view(state),
+        word_freq_panel::TAB => word_freq_panel::view(state),
         _ => build_panel::view(state),
     };
     container(column![header, body].height(Length::Fill))

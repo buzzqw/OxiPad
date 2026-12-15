@@ -1553,7 +1553,7 @@ strings:
   oxipad.tooltip.build_profiles: बिल्ड प्रोफ़ाइल प्रबंधित करें
   oxipad.tooltip.build_recipes: इस दस्तावेज़ के लिए रेसिपी (प्रोफ़ाइल) चुनें
   oxipad.tooltip.case: चयन का केस बदलें
-  oxipad.tooltip.character_panel: विशेष अक्षर पैनल खोलें
+  oxipad.tooltip.character_panel: कर्सर पर वर्ण दिखाएँ (कोड पॉइंट और UTF-8 बाइट); घूमने पर अद्यतन होता है
   oxipad.tooltip.check_updates: अपडेट कैसे पाएँ दिखाएँ
   oxipad.tooltip.choose_citation: ग्रंथसूची से उद्धरण चुनें
   oxipad.tooltip.clean_aux_now: अभी बिल्ड सहायक फ़ाइलें हटाएँ
@@ -3080,3 +3080,7 @@ strings:
   oxipad.tooltip.preview_refresh: PDF पुनः लोड करके पूर्वावलोकन ताज़ा करें
   oxipad.tooltip.preview_compile: वर्तमान LaTeX दस्तावेज़ बिल्ड करें
   oxipad.tooltip.latex_ref_check: अपरिभाषित संदर्भ/उद्धरण, डुप्लिकेट या अप्रयुक्त लेबल सूचीबद्ध करें
+  "oxipad.tooltip.lsp_code_actions": "LSP quick actions (quickfix and refactor)"
+  "oxipad.tooltip.toggle_breadcrumbs": "Show or hide breadcrumbs"
+  "oxipad.tooltip.toggle_panel_zoom": "Zoom the side or bottom panel to fill the window"
+  "tooltip.preview_synctex_continuous": "SyncTeX active (continuous scroll): click the PDF to go to the source line"

@@ -157,6 +157,100 @@ fn websearch_wikipedia_and_duckduckgo_success() {
 }
 
 #[test]
+fn websearch_search_engine_custom_template_and_disabled_engines() {
+    // Motore personalizzato iniettato come fa il desktop: template locale
+    // con {query}, query con caratteri speciali da codificare per URL.
+    let (url, seen, handle) = one_shot("risultato del motore personalizzato", "text/plain");
+    let plugin = WebSearchPlugin::new();
+    let template = format!("{}/cerca?q={{query}}", url.trim_end_matches('/'));
+    let out = plugin
+        .call(
+            "search_engine",
+            &json!({
+                "text": "c++ & rust",
+                "engine": "MotoreProbe",
+                "websearch_enabled_engines": ["wiki", "ddg"],
+                "websearch_custom_engines": [
+                    {"name": "MotoreProbe", "url": template}
+                ],
+                "websearch_language": "en",
+            }),
+        )
+        .expect("motore personalizzato locale deve riuscire");
+    let text = out["output"].as_str().unwrap();
+    assert!(
+        text.contains("risultato del motore personalizzato"),
+        "{text}"
+    );
+    handle.join().unwrap();
+    let req = seen.lock().unwrap().clone();
+    assert!(
+        req.contains("q=c%2B%2B%20%26%20rust"),
+        "query codificata per URL attesa: {req}"
+    );
+
+    // Motore integrato non abilitato nelle impostazioni iniettate:
+    // errore chiaro in italiano, nessuna richiesta di rete.
+    let err = plugin.call(
+        "search_engine",
+        &json!({
+            "text": "latex",
+            "engine": "google",
+            "websearch_enabled_engines": ["wiki"],
+        }),
+    );
+    let message = err
+        .expect_err("Google non abilitato deve fallire")
+        .to_string();
+    assert!(
+        message.contains("non è abilitato") && message.contains("Google"),
+        "{message}"
+    );
+
+    // Retrocompatibilità filtrata: wikipedia/duckduckgo storici senza
+    // l'elenco iniettato restano ammessi (qui si verifica solo il filtro:
+    // con elenco senza il motore, errore prima della rete).
+    let err = plugin.call(
+        "wikipedia",
+        &json!({"text": "latex", "websearch_enabled_engines": ["ddg"]}),
+    );
+    let message = err
+        .expect_err("Wikipedia disabilitata deve fallire")
+        .to_string();
+    assert!(
+        message.contains("non è abilitato") && message.contains("Wikipedia"),
+        "{message}"
+    );
+    let err = plugin.call(
+        "duckduckgo",
+        &json!({"text": "latex", "websearch_enabled_engines": ["wiki"]}),
+    );
+    let message = err
+        .expect_err("DuckDuckGo disabilitato deve fallire")
+        .to_string();
+    assert!(
+        message.contains("non è abilitato") && message.contains("DuckDuckGo"),
+        "{message}"
+    );
+
+    // Motore sconosciuto/non abilitato: errore chiaro, nessun output.
+    let err = plugin.call(
+        "search_engine",
+        &json!({
+            "text": "latex",
+            "engine": "MotoreAssente",
+            "websearch_enabled_engines": ["wiki"],
+            "websearch_custom_engines": [],
+        }),
+    );
+    let message = err.expect_err("motore assente deve fallire").to_string();
+    assert!(
+        message.contains("sconosciuto o non abilitato") && message.contains("MotoreAssente"),
+        "{message}"
+    );
+}
+
+#[test]
 fn languagetool_check_success_and_unreachable() {
     let lt_body = r#"{"matches":[{"message":"Errore di prova","offset":0,"length":4,"replacements":[{"value":"correzione"}],"rule":{"id":"PROBE"}}]}"#;
     let (url, seen, handle) = one_shot(lt_body, "application/json");

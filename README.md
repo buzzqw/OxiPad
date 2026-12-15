@@ -11,13 +11,17 @@ GPU-accelerated rendering with a software fallback, plus the command-line tools 
 (TeX Live, `texlab`, `rustfmt`, `pandoc`, …).
 
 [Manual](docs/manuali/MANUAL_EN.md) ·
-[Status](docs/status.md) ·
-[Architecture](docs/architecture.md) ·
-[Docking](docs/docking.md)
+[Architecture](docs/architecture.md)
 
 </div>
 
 ![OxiPad editing a LaTeX document in the light theme](assets/screenshot.png)
+
+**Status (2026-12-15):** full workspace suite green on a faster machine —
+clippy workspace, `fmt --check` and ledger clean;
+`cargo test --profile fast --workspace`: 1152 passed, 0 failed, 6 ignored
+(last `--release` run: 1111 passed). Remaining work:
+[`docs/todo.md`](docs/todo.md).
 
 ## Install
 
@@ -83,13 +87,9 @@ Typing latency is instrumented with `OXIPAD_UI_BENCH=1` and measured with
 
 | Document | What's inside |
 |---|---|
-| [`docs/status.md`](docs/status.md) | Current state, measured numbers, known limits |
 | [`docs/todo.md`](docs/todo.md) | Remaining work, in order |
 | [`docs/architecture.md`](docs/architecture.md) | Workspace map and data flow |
-| [`docs/docking.md`](docs/docking.md) | Panel docking model and the decisions behind it |
-| [`docs/handoff.md`](docs/handoff.md) | Resume development on another machine |
 | [`docs/plugin-format.md`](docs/plugin-format.md) | Plugin manifest, ABI and signing |
-| [`docs/ledger.md`](docs/ledger.md) | Feature ledger and its validation |
 | [`docs/manuali/MANUAL_EN.md`](docs/manuali/MANUAL_EN.md) | User manual (with the [LaTeX companion](docs/manuali/MANUAL_LATEX_EN.md)) |
 | [`docs/bench/`](docs/bench/) | Benchmarks (lexer, cross-editor comparison) |
 

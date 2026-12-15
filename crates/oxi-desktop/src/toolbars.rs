@@ -678,11 +678,16 @@ pub(crate) fn toolbar_view(state: &State) -> Element<'_, Msg> {
 }
 
 /// Campo della barra di ricerca rapida con i pulsanti occorrenza
-/// precedente/successiva. Riusa il motore di «Trova» (Invio = successiva).
+/// precedente/successiva. È la stessa barra incrementale: mostra la sua
+/// query e clic/pulsanti la aprono (Ctrl+F, F3/Shift+F3 la scorrono).
 fn quick_search_bar<'a>(state: &'a State, id: u16) -> Element<'a, Msg> {
     let c = chrome(state);
     let dark = state.settings.is_dark();
-    let input = text_input("Cerca… (Invio)", &state.quick_search_query)
+    let query = state
+        .incremental
+        .as_ref()
+        .map_or("", |bar| bar.query.as_str());
+    let input = text_input("Cerca… (Ctrl+F)", query)
         .id(super::QUICK_SEARCH_INPUT)
         .on_input(Msg::QuickSearchInput)
         .on_submit(Msg::QuickSearchSubmit)
@@ -700,7 +705,7 @@ fn quick_search_bar<'a>(state: &'a State, id: u16) -> Element<'a, Msg> {
         dark,
         TOOLBAR_H,
         Msg::QuickSearchStep(false),
-        "Occorrenza precedente",
+        "Occorrenza precedente (Shift+F3)",
         c,
     );
     let next = flat(
@@ -710,7 +715,7 @@ fn quick_search_bar<'a>(state: &'a State, id: u16) -> Element<'a, Msg> {
         dark,
         TOOLBAR_H,
         Msg::QuickSearchStep(true),
-        "Occorrenza successiva",
+        "Occorrenza successiva (F3)",
         c,
     );
     row![input, previous, next]

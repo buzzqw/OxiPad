@@ -148,6 +148,37 @@ pub fn open(state: &mut State) -> Task<Msg> {
     Task::batch([operation::focus(FIELD), operation::select_all(FIELD)])
 }
 
+/// Apre la barra per la ricerca rapida (Ctrl+F / campo toolbar): se è già
+/// aperta la rifocalizza senza toccare query e occorrenza corrente.
+pub fn open_for_quick_search(state: &mut State) -> Task<Msg> {
+    if state.incremental.is_some() {
+        state.set_editor_keyboard(false);
+        return Task::batch([operation::focus(FIELD), operation::select_all(FIELD)]);
+    }
+    open(state)
+}
+
+/// Imposta la query della barra (campo toolbar): cerca mentre si digita,
+/// come `Edit::Query`, aprendo la barra se serve.
+pub fn set_query(state: &mut State, query: String) {
+    state.incremental.get_or_insert_with(Bar::default).query = query;
+    state.set_editor_keyboard(false);
+    search(state);
+    jump(state);
+}
+
+/// Passo avanti/indietro della ricerca rapida (pulsanti ◀/▶ della toolbar):
+/// apre la barra se serve, poi scorre le sue occorrenze.
+pub fn step(state: &mut State, forward: bool) -> Task<Msg> {
+    let opened = if state.incremental.is_none() {
+        Some(open(state))
+    } else {
+        None
+    };
+    update(state, if forward { Edit::Next } else { Edit::Previous });
+    opened.unwrap_or_else(Task::none)
+}
+
 /// Come upstream: l'ultima occorrenza che inizia prima del cursore.
 fn jump(state: &mut State) {
     let caret = state

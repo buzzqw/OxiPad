@@ -5014,6 +5014,7 @@ version = "1.0.0"
 name = "oxi-build"
 version = "1.0.0"
 dependencies = [
+ "image",
  "nix 0.29.0",
  "oxi-odf",
  "oxi-synctex",
@@ -5124,6 +5125,7 @@ dependencies = [
  "trash",
  "unicode-normalization",
  "ureq",
+ "x11rb",
  "zip",
 ]
 

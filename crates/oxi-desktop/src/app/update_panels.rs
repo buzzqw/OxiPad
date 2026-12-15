@@ -36,6 +36,7 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::Db(..)
             | Msg::DbConn(..)
             | Msg::DockSide(..)
+            | Msg::ExternalChange(..)
             | Msg::FileBrowserChoose
             | Msg::FileBrowserChosen(..)
             | Msg::FileBrowserDelete(..)
@@ -52,6 +53,7 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::FileBrowserUp
             | Msg::Forwarded(..)
             | Msg::Ftp(..)
+            | Msg::GlobalRefs(..)
             | Msg::Git(..)
             | Msg::GitActionsMenu
             | Msg::GitBranchMenu
@@ -86,6 +88,7 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::OutlineSort
             | Msg::PdfTab(..)
             | Msg::PluginManager(..)
+            | Msg::Sessions(..)
             | Msg::PopupOpen(..)
             | Msg::Pq(..)
             | Msg::Project(..)
@@ -112,13 +115,33 @@ pub(crate) fn update_panels_handles(msg: &Msg) -> bool {
             | Msg::ToggleRightPanel
             | Msg::WebSearch(..)
             | Msg::WindowFocused
+            | Msg::WordFreq(..)
     )
+}
+
+/// Senza layout ad aree (sessione legacy), lo migra dai campi legacy
+/// e dalle impostazioni, come all'avvio (`state_init`): serve quando
+/// un gesto legacy (pressione su una scheda del pannello inferiore o
+/// inizio trascinamento di un titolo) deve poter operare sulle aree.
+/// La migrazione è senza perdita per gli stati visibili (vedi test in
+/// `oxi-session`), quindi scatta anche al semplice click.
+pub(crate) fn ensure_dock_layout(state: &mut State) {
+    if state.panels.has_dock_layout() {
+        return;
+    }
+    let dock_order = state.settings.dock_order();
+    let preview_area = match state.settings.preview_position().as_str() {
+        "left" => oxi_session::workspace::DockArea::Left,
+        "bottom" => oxi_session::workspace::DockArea::Bottom,
+        _ => oxi_session::workspace::DockArea::Right,
+    };
+    state.panels.migrate_legacy(&dock_order, preview_area);
 }
 
 /// Riallinea il layout ad aree ai campi legacy quando qualche gestore
 /// ha scritto solo quelli (anteprima, pannello inferiore): finché i
-/// mirror non saranno rimossi (step 6 di docs/docking.md), il layout
-/// resta la fonte per il rendering e i legacy per il resto del codice.
+/// mirror legacy non saranno rimossi, il layout resta la fonte per il
+/// rendering e i legacy per il resto del codice.
 pub(crate) fn reconcile_panel_layout(state: &mut State) {
     if !state.panels.has_dock_layout() {
         return;
@@ -512,6 +535,9 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::DockDragStart(panel) => {
+            // Legacy: il trascinamento opera sulle aree, quindi prima
+            // si migra (lo snapshot di annullo è già post-migrazione).
+            ensure_dock_layout(state);
             // Transato (step 5): snapshot per l'annullo, nessuna mutazione
             // finché `finish_dock_drag` non applica la destinazione.
             state.dock_drag = Some(DockDrag {
@@ -524,6 +550,10 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             state.popup_menu = None;
         }
         Msg::DockActivate(panel) => {
+            // Legacy (schede del pannello inferiore storico): si migra
+            // ad aree prima di attivare, così attivazione e drag
+            // funzionano dove il pannello si trova.
+            ensure_dock_layout(state);
             state.panels.activate_panel(panel);
             // La pressione sulla scheda arma anche il drag transato:
             // senza movimento è un semplice click (commit no-op).
@@ -578,6 +608,58 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::StartResizeArea(area) => {
             state.resizing = Some(ResizeKind::Area(area));
         }
+        Msg::ExternalChange(edit) => {
+            let Some((tab, stamp, len)) = state.external_change.take() else {
+                return Task::none();
+            };
+            let path = state
+                .model
+                .snapshot()
+                .tabs
+                .iter()
+                .find(|entry| entry.id == tab)
+                .and_then(|entry| entry.path.clone());
+            let seen = |state: &mut State| {
+                state.follow_mtimes.insert(tab, (stamp, len));
+                state.external_notices.remove(&tab);
+            };
+            match edit {
+                ExternalEdit::Reload => {
+                    if let Some(path) = &path {
+                        state.reload_tab(tab, path);
+                    }
+                    seen(state);
+                    state.set_editor_keyboard(true);
+                }
+                ExternalEdit::Differences => {
+                    seen(state);
+                    state.set_editor_keyboard(true);
+                    if let Some(path) = &path {
+                        return match compare_view::file_source(path) {
+                            Ok(source) => compare_view::open(state, Some(source)),
+                            Err(error) => {
+                                state.status = error;
+                                Task::none()
+                            }
+                        };
+                    }
+                }
+                ExternalEdit::Keep => {
+                    seen(state);
+                    state.set_editor_keyboard(true);
+                    state.status =
+                        "Versione in memoria mantenuta: al salvataggio sovrascriverà il file esterno"
+                            .to_string();
+                }
+                ExternalEdit::DiscardTab => {
+                    state.set_editor_keyboard(true);
+                    state.close(Command::CloseTab {
+                        tab,
+                        unsaved: UnsavedPolicy::Discard,
+                    });
+                }
+            }
+        }
         Msg::BottomTab(index) => {
             // Terminale unificato (upstream 2.3.1): la shell prende il
             // posto del log nel pannello Build.
@@ -592,7 +674,7 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             state.panels.bottom_tab = if index == 2 {
                 0
             } else {
-                index.min(lt_panel::TAB)
+                index.min(word_freq_panel::TAB)
             };
             state.panels.bottom_open = true;
             resize_terminal_pty(state);
@@ -775,6 +857,7 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::Hex(edit) => return hex_view::update(state, edit),
         Msg::Clip(edit) => return clip_history::update(state, edit),
         Msg::PluginManager(edit) => return plugin_manager::update(state, edit),
+        Msg::Sessions(edit) => return sessions_dialog::update(state, edit),
         Msg::WebSearch(edit) => return web_search::update(state, edit),
         Msg::Ai(edit) => return ai_panel::update(state, edit),
         Msg::Ftp(edit) => return ftp_panel::update(state, edit),
@@ -782,6 +865,8 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::DbConn(edit) => return db_tab::dialog_update(state, edit),
         Msg::Rest(edit) => return rest_panel::update(state, edit),
         Msg::Pq(edit) => return pq_panel::update(state, edit),
+        Msg::GlobalRefs(edit) => return global_refs_panel::update(state, edit),
+        Msg::WordFreq(edit) => return word_freq_panel::update(state, edit),
         Msg::BibEditor(edit) => return bib_editor::update(state, edit),
         Msg::Lt(edit) => return lt_panel::update(state, edit),
         Msg::Sheet(tab, edit) => return sheet_tab::update(state, tab, edit),

@@ -232,6 +232,35 @@ fn undo_redo_una_transazione_per_tasto() {
 }
 
 #[test]
+fn modificato_si_spegne_tornando_allo_stato_salvato() {
+    let mut e = Editor::from_text("abc");
+    assert!(!e.is_modified(), "appena aperto non è modificato");
+    e.insert("x");
+    assert!(e.is_modified());
+    assert!(e.undo());
+    assert!(
+        !e.is_modified(),
+        "undo allo stato salvato spegne il modificato"
+    );
+    assert!(e.redo());
+    assert!(e.is_modified());
+    // Salva qui, torna indietro e riscrivi un ramo diverso: lo stato
+    // salvato non è più raggiungibile, resta modificato per sempre.
+    e.mark_saved();
+    assert!(!e.is_modified());
+    assert!(e.undo());
+    assert!(e.is_modified());
+    e.insert("y");
+    assert!(e.is_modified());
+    assert!(e.undo());
+    assert!(e.is_modified(), "branch sotto il salvataggio: mai più pari");
+    assert!(e.redo());
+    assert!(e.is_modified());
+    e.mark_saved();
+    assert!(!e.is_modified());
+}
+
+#[test]
 fn undo_ripristina_la_selezione_sostituita() {
     let mut e = Editor::from_text("abc");
     ctrl(&mut e, "a");

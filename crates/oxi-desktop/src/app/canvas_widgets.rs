@@ -343,6 +343,27 @@ pub(crate) struct MinimapProgram<'a> {
 #[derive(Debug, Default)]
 pub(crate) struct MinimapState {
     pub(crate) hover: Option<Point>,
+    /// Trascinamento in corso (salto continuo mentre si tiene premuto).
+    pub(crate) dragging: bool,
+    /// Ultima riga pubblicata, per non ripubblicare lo stesso salto.
+    pub(crate) last_row: Option<u64>,
+}
+
+impl MinimapProgram<'_> {
+    /// Salta la vista sulla riga sotto `position` (una volta per riga).
+    fn jump(
+        &self,
+        state: &mut MinimapState,
+        position: Point,
+        bounds: Rectangle,
+    ) -> Option<canvas::Action<Msg>> {
+        let row = minimap_visual_row_at(self.editor, position.y, bounds.height);
+        if state.last_row == Some(row) {
+            return Some(canvas::Action::request_redraw().and_capture());
+        }
+        state.last_row = Some(row);
+        Some(canvas::Action::publish(Msg::Editor(EditorMsg::ScrollToRow(row))).and_capture())
+    }
 }
 
 impl canvas::Program<Msg> for MinimapProgram<'_> {
@@ -356,6 +377,20 @@ impl canvas::Program<Msg> for MinimapProgram<'_> {
         cursor: iced::mouse::Cursor,
     ) -> Option<canvas::Action<Msg>> {
         match event {
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)) => {
+                let position = cursor.position_in(bounds)?;
+                state.dragging = true;
+                self.jump(state, position, bounds)
+            }
+            iced::Event::Mouse(iced::mouse::Event::CursorMoved { .. }) if state.dragging => {
+                let position = cursor.position_in(bounds)?;
+                self.jump(state, position, bounds)
+            }
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
+                state.dragging = false;
+                state.last_row = None;
+                None
+            }
             iced::Event::Mouse(iced::mouse::Event::CursorMoved { .. }) if self.hover => {
                 state.hover = cursor.position_in(bounds);
                 Some(canvas::Action::request_redraw())
@@ -368,6 +403,19 @@ impl canvas::Program<Msg> for MinimapProgram<'_> {
                 }
             }
             _ => None,
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        state: &Self::State,
+        _bounds: Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> iced::mouse::Interaction {
+        if state.dragging {
+            iced::mouse::Interaction::Grabbing
+        } else {
+            iced::mouse::Interaction::Pointer
         }
     }
 
@@ -432,6 +480,13 @@ impl canvas::Program<Msg> for MinimapProgram<'_> {
         oxi_editor::bench::minimap_done(bench);
         vec![frame.into_geometry()]
     }
+}
+
+/// Riga **visual** da portare in cima alla vista per un clic in `y`
+/// sulla minimappa: la riga logica sotto il puntatore convertita con
+/// `visual_row_for_line` (wrap e fold contano, come nella scrollbar).
+pub(crate) fn minimap_visual_row_at(editor: &Editor, y: f32, height: f32) -> u64 {
+    editor.visual_row_for_line(minimap_line_at(y, height, editor.line_count()))
 }
 
 /// Riga della minimappa sotto `y` (0-based, limitata al documento).

@@ -262,34 +262,36 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
             return task;
         }
         Msg::CompareClipboard(other) => {
-            let Some((command, text)) = state.pending_compare.take() else {
+            let Some((_command, text)) = state.pending_compare.take() else {
                 return Task::none();
             };
-            let Some(other) = other else {
+            let Some(other) = other.filter(|text| !text.is_empty()) else {
                 state.status = "Appunti vuoti: copia il testo da confrontare".to_string();
                 return Task::none();
             };
-            let result = state.plugins.run(
-                "oxipad.compare",
-                &command,
-                &serde_json::json!({"text": text, "other": other}),
-            );
-            match result {
-                Ok(value) => {
-                    let output = value
-                        .get("output")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
-                    state.plugin_output = output.clone();
-                    state.info = Some(("Confronto con gli appunti".to_string(), output));
-                    state.status = "Diff calcolato".to_string();
-                }
-                Err(error) => {
-                    state.plugin_output = error.to_string();
-                    state.status = error.to_string();
-                }
-            }
+            // Come gli altri rami compare in run_plugin_message: il diff
+            // testuale del builtin resta per le chiamate dirette via API;
+            // dal desktop i due testi aprono «Confronta e unisci» invece
+            // di finire in plugin_output/info.
+            state.compare = Some(compare_view::CompareUi::new(
+                vec![
+                    compare_view::Source {
+                        name: "selezione".to_string(),
+                        text,
+                        origin: compare_view::Origin::Text,
+                    },
+                    compare_view::Source {
+                        name: "[Appunti]".to_string(),
+                        text: other,
+                        origin: compare_view::Origin::Clipboard,
+                    },
+                ],
+                0,
+                1,
+            ));
+            state.set_editor_keyboard(false);
+            state.plugin_output = "Confronto aperto: confronta e unisci".to_string();
+            state.status = "Confronto aperto".to_string();
         }
         Msg::PluginPassword(value) => state.plugin_password = value,
         Msg::PluginPasswordCancel => {
@@ -628,18 +630,12 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
                 None => state.status = "Tema attivo sconosciuto".to_string(),
             }
         }
-        Msg::QuickSearchInput(value) => {
-            // Il campo ha il fuoco: evita che gli stessi tasti arrivino
-            // anche all'editor (venivano inseriti nel documento).
-            state.set_editor_keyboard(false);
-            state.quick_search_query = value;
-        }
-        Msg::QuickSearchSubmit => quick_search_run(state, true),
-        Msg::QuickSearchStep(forward) => quick_search_run(state, forward),
-        Msg::QuickSearchFocus => {
-            state.set_editor_keyboard(false);
-            return operation::focus(QUICK_SEARCH_INPUT);
-        }
+        // Ricerca rapida = barra incrementale: stesso stato e motore.
+        // Digitando si cerca subito; Invio/pulsanti scorrono le occorrenze.
+        Msg::QuickSearchInput(value) => incremental::set_query(state, value),
+        Msg::QuickSearchSubmit => incremental::update(state, incremental::Edit::Next),
+        Msg::QuickSearchStep(forward) => return incremental::step(state, forward),
+        Msg::QuickSearchFocus => return incremental::open_for_quick_search(state),
         _ => unreachable!("variante fuori dal gruppo"),
     }
     Task::none()

@@ -869,7 +869,10 @@ pub(crate) fn preview_view<'a>(state: &'a State) -> Element<'a, Msg> {
                     .on_scroll(move |viewport| {
                         let offset = viewport.absolute_offset().y;
                         let first = ((offset - 8.0).max(0.0) / (page_h + 8.0)).floor() as usize;
-                        Msg::PdfVisiblePage(first.min(total_pages.saturating_sub(1)))
+                        Msg::PdfVisiblePage(
+                            first.min(total_pages.saturating_sub(1)),
+                            offset.max(0.0),
+                        )
                     })
                     .height(Length::Fill)
                     .width(Length::Fill)
@@ -1000,6 +1003,42 @@ pub(crate) fn pdf_page_scroll_task(state: &State, tab: TabId, page: usize) -> Op
             y: Some(y),
         },
     ))
+}
+
+/// Offset Y da ripristinare per la tab: quello salvato dallo scroll
+/// continuo, oppure la cima della pagina ancorata in `pdf_views`.
+pub(crate) fn pdf_restore_y(state: &State, tab: TabId) -> Option<f32> {
+    let preview = state.pdf_previews.get(&tab)?;
+    if !preview.continuous {
+        return None;
+    }
+    if let Some(y) = state.pdf_scrolls.get(&tab) {
+        return Some((*y).max(0.0));
+    }
+    let page = state.pdf_views.get(&tab).map_or(0, |(page, _)| *page);
+    let (_, page_h) = pdf_page_metrics(preview, preview_panel_width(state));
+    Some(8.0 + page as f32 * (page_h + 8.0))
+}
+
+/// Task di ripristino dello scroll continuo PDF per `tab` all'offset
+/// salvato (fallback: cima della pagina ancorata). Da usare quando il
+/// pannello viene rimontato e lo stato del widget è andato perso
+/// (riapertura anteprima, uscita dalla modalità senza distrazioni).
+pub(crate) fn pdf_scroll_restore_task(state: &State, tab: TabId) -> Option<Task<Msg>> {
+    let preview = state.pdf_previews.get(&tab)?;
+    let y = pdf_restore_y(state, tab)?;
+    Some(operation::scroll_to(
+        pdf_preview_scroll_id(preview.zoom),
+        iced::widget::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(y),
+        },
+    ))
+}
+
+/// Come `pdf_scroll_restore_task` per la scheda attiva.
+pub(crate) fn pdf_scroll_restore_active_task(state: &State) -> Option<Task<Msg>> {
+    pdf_scroll_restore_task(state, state.active()?)
 }
 
 pub(crate) fn maybe_schedule_sync_follow(state: &mut State) -> Option<Task<Msg>> {

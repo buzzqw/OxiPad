@@ -236,7 +236,23 @@ fn store_password(state: &State, name: &str, password: Option<&str>) {
 }
 
 /// Aggiunge o sostituisce (per nome) una connessione salvata.
+/// Storicamente salva sempre la password passata (vuota = rimuove il
+/// segreto salvato): semantica invariante per i chiamanti esistenti.
+#[allow(dead_code)] // API storica del modulo; il dialogo usa add_saved_choice.
 pub fn add_saved(state: &mut State, info: &ConnInfo, password: &str, old_name: Option<&str>) {
+    add_saved_choice(state, info, Some(password), old_name);
+}
+
+/// Come [`add_saved`], ma `password_store` decide il destino del segreto:
+/// `Some(p)` salva `p` (vuoto = rimuove), `None` non tocca il segreto già
+/// salvato per questo nome (la password digitata resta solo nella sessione
+/// aperta). Il rinominare rimuove comunque il segreto del vecchio nome.
+fn add_saved_choice(
+    state: &mut State,
+    info: &ConnInfo,
+    password_store: Option<&str>,
+    old_name: Option<&str>,
+) {
     let mut list = saved(state);
     if let Some(old) = old_name.filter(|old| *old != info.name) {
         list.retain(|c| c.name != old);
@@ -247,7 +263,9 @@ pub fn add_saved(state: &mut State, info: &ConnInfo, password: &str, old_name: O
         None => list.push(info.clone()),
     }
     store(state, &list);
-    store_password(state, &info.name, Some(password));
+    if let Some(password) = password_store {
+        store_password(state, &info.name, Some(password));
+    }
 }
 
 fn remove_saved(state: &mut State, name: &str) {
@@ -2102,6 +2120,10 @@ pub struct ConnectUi {
     pub info: ConnInfo,
     pub port: String,
     pub password: String,
+    /// Occhio della password: solo presentazione, mai il valore salvato.
+    pub show_password: bool,
+    /// «Salva password nel file segreti»: vedi [`password_to_store`].
+    pub save_password: bool,
     pub test: String,
     pub test_ok: Option<bool>,
     test_generation: u64,
@@ -2127,6 +2149,8 @@ pub enum ConnEdit {
     Drivers,
     Field(u8, String),
     Kind(Kind),
+    TogglePasswordVisibility,
+    SavePassword(bool),
     Browse,
     Browsed(Option<PathBuf>),
     Test,
@@ -2152,11 +2176,105 @@ fn connect_ui(info: ConnInfo, password: String, editing: Option<String>) -> Conn
         },
         info,
         password,
+        // Default storici: password nascosta ma salvabile (come prima,
+        // dove il salvataggio avveniva sempre con password non vuota).
+        show_password: false,
+        save_password: true,
         test: String::new(),
         test_ok: None,
         test_generation: 0,
         editing,
         error: String::new(),
+    }
+}
+
+/// Anteprima live dell'indirizzo di connessione (stile DBeaver), dai soli
+/// campi supportati da `ConnInfo`: percorso file per SQLite,
+/// `schema://host:porta/database` per gli altri tipi. Mai la password.
+pub(crate) fn preview_url(ui: &ConnectUi) -> String {
+    match ui.info.kind {
+        Kind::Sqlite => {
+            let path = ui.info.sqlite_path.trim();
+            if path.is_empty() {
+                "sqlite:// (file del database non indicato)".to_string()
+            } else {
+                path.to_string()
+            }
+        }
+        kind => {
+            let scheme = if kind == Kind::Postgres {
+                "postgresql"
+            } else {
+                "mysql"
+            };
+            let host = {
+                let host = ui.info.host.trim();
+                if host.is_empty() { "localhost" } else { host }
+            };
+            let port = ui
+                .port
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|port| *port > 0)
+                .unwrap_or_else(|| u32::from(kind.default_port()));
+            let database = ui.info.database.trim().trim_start_matches('/');
+            if database.is_empty() {
+                format!("{scheme}://{host}:{port}")
+            } else {
+                format!("{scheme}://{host}:{port}/{database}")
+            }
+        }
+    }
+}
+
+/// Errore inline di un campo (`ConnEdit::Field` 0..=6), per-tipo: gli
+/// obbligatori sono nome; file per SQLite; host/porta/database/utente
+/// per PostgreSQL/MySQL. La password non è mai obbligatoria.
+fn field_error(ui: &ConnectUi, index: u8) -> Option<&'static str> {
+    let empty = |value: &str| value.trim().is_empty();
+    match index {
+        0 if empty(&ui.info.name) => Some("Obbligatorio: inserisci un nome per la connessione."),
+        1 if ui.info.kind == Kind::Sqlite && empty(&ui.info.sqlite_path) => {
+            Some("Obbligatorio per SQLite: indica il file del database.")
+        }
+        2 if ui.info.kind != Kind::Sqlite && empty(&ui.info.host) => {
+            Some("Obbligatorio: inserisci l'host del server.")
+        }
+        3 if ui.info.kind != Kind::Sqlite => {
+            let valid = ui
+                .port
+                .trim()
+                .parse::<u32>()
+                .is_ok_and(|port| (1..=65535).contains(&port));
+            (!valid).then_some("Porta non valida: un numero da 1 a 65535.")
+        }
+        4 if ui.info.kind != Kind::Sqlite && empty(&ui.info.database) => {
+            Some("Obbligatorio: inserisci il nome del database.")
+        }
+        5 if ui.info.kind != Kind::Sqlite && empty(&ui.info.username) => {
+            Some("Obbligatorio: inserisci l'utente del database.")
+        }
+        _ => None,
+    }
+}
+
+/// Scelta sulla password all'OK, coerente col toggle «Salva password»:
+/// - selezionata: salva ciò che sta nel campo (storico: non vuota salva,
+///   vuota rimuove il segreto salvato);
+/// - deselezionata: non salva la password digitata; rimuove il segreto
+///   salvato solo in modifica con campo vuoto (nessuna password nuova),
+///   altrimenti lo conserva (una password già salvata e ancora nel campo
+///   resta salvata: deselezionare serve a non aggiungere/aggiornare
+///   segreti, non a cancellare d'improvviso quello esistente).
+///   `None` = non toccare il segreto salvato.
+fn password_to_store(ui: &ConnectUi) -> Option<String> {
+    if ui.save_password {
+        Some(ui.password.clone())
+    } else if ui.editing.is_some() && ui.password.is_empty() {
+        Some(String::new())
+    } else {
+        None
     }
 }
 
@@ -2213,6 +2331,18 @@ pub fn dialog_update(state: &mut State, edit: ConnEdit) -> Task<Msg> {
                 }
                 ui.test.clear();
                 ui.test_ok = None;
+                ui.error.clear();
+            }
+        }
+        ConnEdit::TogglePasswordVisibility => {
+            if let Some(Dialog::Connect(ui)) = &mut state.db_dialog {
+                // Solo presentazione: il valore della password non cambia.
+                ui.show_password = !ui.show_password;
+            }
+        }
+        ConnEdit::SavePassword(save) => {
+            if let Some(Dialog::Connect(ui)) = &mut state.db_dialog {
+                ui.save_password = save;
             }
         }
         ConnEdit::Browse => {
@@ -2277,10 +2407,31 @@ pub fn dialog_update(state: &mut State, edit: ConnEdit) -> Task<Msg> {
                 ui.error = "Indica il file del database SQLite.".into();
                 return Task::none();
             }
+            if ui.info.kind != Kind::Sqlite {
+                // Validazione inline per campo (field_error), con errore
+                // generale: stessi testi, mostrati anche sotto i campi.
+                if ui.info.host.trim().is_empty() {
+                    ui.error = "Inserisci l'host del server.".into();
+                    return Task::none();
+                }
+                if field_error(ui, 3).is_some() {
+                    ui.error = "Porta non valida: un numero da 1 a 65535.".into();
+                    return Task::none();
+                }
+                if ui.info.database.trim().is_empty() {
+                    ui.error = "Inserisci il nome del database.".into();
+                    return Task::none();
+                }
+                if ui.info.username.trim().is_empty() {
+                    ui.error = "Inserisci l'utente del database.".into();
+                    return Task::none();
+                }
+            }
             let info = filled(ui);
             let password = ui.password.clone();
             let editing = ui.editing.clone();
-            add_saved(state, &info, &password, editing.as_deref());
+            let password_store = password_to_store(ui);
+            add_saved_choice(state, &info, password_store.as_deref(), editing.as_deref());
             state.db_dialog = None;
             if editing.is_some() {
                 // Modifica dall'elenco: si torna all'elenco.
@@ -2535,25 +2686,55 @@ pub fn dialog_overlay(state: &State) -> Element<'_, Msg> {
 }
 
 fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
-    let field = |label: &'static str, value: &str, index: u8, placeholder: &'static str| {
-        let mut input = text_input(placeholder, value)
-            .on_input(move |v| Msg::DbConn(ConnEdit::Field(index, v)))
-            .secure(index == 6)
-            .size(12)
-            .style(qt_line_edit_style(c));
-        if index == 0 {
-            input = input.id(NAME_ID);
-        }
-        row![
-            text(label)
-                .size(12)
-                .color(c.text)
-                .width(Length::Fixed(130.0)),
-            input,
-        ]
-        .spacing(6)
-        .align_y(iced::Alignment::Center)
+    // Sezioni in stile DBeaver, solo con capacità reali di ConnInfo:
+    // niente SSL/SSH/tunnel/timeout (il backend non li supporta).
+    let section = |title: &'static str| {
+        text(title)
+            .size(13)
+            .font(iced::Font {
+                weight: iced::font::Weight::Bold,
+                ..iced::Font::DEFAULT
+            })
+            .color(c.text)
     };
+    let label = |title: &'static str| {
+        text(title)
+            .size(12)
+            .color(c.text)
+            .width(Length::Fixed(130.0))
+    };
+    // Validazione inline: sotto il campo, dopo un OK fallito (errore
+    // generale presente) o per la porta non valida già digitata.
+    let field =
+        |label_text: &'static str, value: &str, index: u8, placeholder: &str| -> Element<'_, Msg> {
+            let mut input = text_input(placeholder, value)
+                .on_input(move |v| Msg::DbConn(ConnEdit::Field(index, v)))
+                .secure(index == 6 && !ui.show_password)
+                .size(12)
+                .style(qt_line_edit_style(c));
+            if index == 0 {
+                input = input.id(NAME_ID);
+            }
+            let row = row![label(label_text), input]
+                .spacing(6)
+                .align_y(iced::Alignment::Center);
+            let error = field_error(ui, index);
+            let show_error = error.is_some() && (!ui.error.is_empty() || index == 3);
+            if show_error {
+                column![
+                    row,
+                    row![
+                        Space::new().width(Length::Fixed(136.0)),
+                        text(error.unwrap()).size(11).color(RED),
+                    ]
+                    .spacing(6),
+                ]
+                .spacing(2)
+                .into()
+            } else {
+                row.into()
+            }
+        };
     let mut form = column![
         text(if ui.editing.is_some() {
             "Modifica connessione"
@@ -2562,12 +2743,10 @@ fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
         })
         .size(16)
         .color(c.text),
+        section("Generale"),
         field("Nome connessione:", &ui.info.name, 0, "es. Il mio server"),
         row![
-            text("Tipo:")
-                .size(12)
-                .color(c.text)
-                .width(Length::Fixed(130.0)),
+            label("Tipo:"),
             iced::widget::pick_list(Kind::ALL, Some(ui.info.kind), |k| Msg::DbConn(
                 ConnEdit::Kind(k)
             ))
@@ -2575,40 +2754,94 @@ fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
         ]
         .spacing(6)
         .align_y(iced::Alignment::Center),
+        section("Server"),
     ]
     .spacing(8);
     if ui.info.kind == Kind::Sqlite {
         form = form.push(
             row![
-                text("File database:")
-                    .size(12)
-                    .color(c.text)
-                    .width(Length::Fixed(130.0)),
+                label("File database:"),
                 text_input("Percorso del file .db/.sqlite…", &ui.info.sqlite_path)
                     .on_input(|v| Msg::DbConn(ConnEdit::Field(1, v)))
                     .size(12)
                     .style(qt_line_edit_style(c)),
-                small(c, "…", Some(Msg::DbConn(ConnEdit::Browse))),
+                small(c, "Sfoglia…", Some(Msg::DbConn(ConnEdit::Browse))),
             ]
             .spacing(6)
             .align_y(iced::Alignment::Center),
         );
+        if !ui.error.is_empty()
+            && let Some(error) = field_error(ui, 1)
+        {
+            form = form.push(
+                row![
+                    Space::new().width(Length::Fixed(136.0)),
+                    text(error).size(11).color(RED),
+                ]
+                .spacing(6),
+            );
+        }
     } else {
+        let port_placeholder = ui.info.kind.default_port().to_string();
         form = form
-            .push(field("Host:", &ui.info.host, 2, "localhost"))
-            .push(field("Porta:", &ui.port, 3, ""))
-            .push(field("Database:", &ui.info.database, 4, ""))
-            .push(field("Utente:", &ui.info.username, 5, ""))
             .push(field(
-                "Password:",
-                &ui.password,
-                6,
-                "salvata nel file segreti",
+                "Host:",
+                &ui.info.host,
+                2,
+                "es. localhost (obbligatorio)",
+            ))
+            .push(field("Porta:", &ui.port, 3, &port_placeholder))
+            .push(field(
+                "Database:",
+                &ui.info.database,
+                4,
+                "es. mio_database (obbligatorio)",
+            ))
+            .push(field(
+                "Utente:",
+                &ui.info.username,
+                5,
+                "es. postgres (obbligatorio)",
             ));
+        // Password con occhio: la visibilità è solo presentazione.
+        let password_input = text_input("vuota = nessuna password / già salvata", &ui.password)
+            .on_input(|v| Msg::DbConn(ConnEdit::Field(6, v)))
+            .secure(!ui.show_password)
+            .size(12)
+            .style(qt_line_edit_style(c));
+        form = form.push(
+            row![
+                label("Password:"),
+                password_input,
+                small(
+                    c,
+                    if ui.show_password {
+                        "Nascondi"
+                    } else {
+                        "Mostra"
+                    },
+                    Some(Msg::DbConn(ConnEdit::TogglePasswordVisibility)),
+                ),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+        );
+        form = form.push(
+            row![
+                Space::new().width(Length::Fixed(136.0)),
+                iced::widget::checkbox(ui.save_password)
+                    .label("Salva password nel file segreti")
+                    .on_toggle(|save| Msg::DbConn(ConnEdit::SavePassword(save)))
+                    .size(14)
+                    .text_size(12),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+        );
     }
     form = form.push(
         row![
-            small(c, "Testa connessione", Some(Msg::DbConn(ConnEdit::Test))),
+            settings_button(c, "Testa connessione", Msg::DbConn(ConnEdit::Test)),
             text(ui.test.clone()).size(11).color(match ui.test_ok {
                 Some(true) => GREEN,
                 Some(false) => RED,
@@ -2621,14 +2854,27 @@ fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
     if !ui.error.is_empty() {
         form = form.push(text(ui.error.clone()).size(12).color(RED));
     }
-    form = form.push(settings_divider(c)).push(
-        row![
-            Space::new().width(Length::Fill),
-            settings_button(c, "OK", Msg::DbConn(ConnEdit::Ok)),
-            settings_button(c, "Annulla", Msg::DbConn(ConnEdit::Close)),
-        ]
-        .spacing(8),
-    );
+    form = form
+        .push(
+            row![
+                text("Indirizzo di connessione:")
+                    .size(12)
+                    .color(c.text_dim)
+                    .width(Length::Fixed(180.0)),
+                text(preview_url(ui)).size(12).color(c.text),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+        )
+        .push(settings_divider(c))
+        .push(
+            row![
+                Space::new().width(Length::Fill),
+                settings_button(c, "OK", Msg::DbConn(ConnEdit::Ok)),
+                settings_button(c, "Annulla", Msg::DbConn(ConnEdit::Close)),
+            ]
+            .spacing(8),
+        );
     form.into()
 }
 
@@ -2841,5 +3087,104 @@ mod tests {
         assert_eq!(kinds, vec![0, 1, 0, 0, 3, 2]);
         assert_eq!(encode("è€", "latin-1"), vec![0xE8, b'?']);
         assert_eq!(&encode("a", "utf-16"), &[0xFF, 0xFE, b'a', 0]);
+    }
+
+    #[test]
+    fn connection_preview_covers_the_three_kinds() {
+        // SQLite: il percorso del file, così com'è.
+        let sqlite = connect_ui(
+            ConnInfo {
+                sqlite_path: "/tmp/esempio/prova.db".into(),
+                ..ConnInfo::default()
+            },
+            String::new(),
+            None,
+        );
+        assert_eq!(preview_url(&sqlite), "/tmp/esempio/prova.db");
+        // PostgreSQL: schema://host:porta/database (porta digitata).
+        let postgres = connect_ui(
+            ConnInfo {
+                kind: Kind::Postgres,
+                host: "db.esempio.it".into(),
+                port: 5433,
+                database: "clienti".into(),
+                ..ConnInfo::default()
+            },
+            "segreta".into(),
+            None,
+        );
+        assert_eq!(
+            preview_url(&postgres),
+            "postgresql://db.esempio.it:5433/clienti"
+        );
+        assert!(
+            !preview_url(&postgres).contains("segreta"),
+            "la password non sta mai nell'anteprima"
+        );
+        // MySQL: porta di default del tipo quando non digitata.
+        let mysql = connect_ui(
+            ConnInfo {
+                kind: Kind::Mysql,
+                host: "localhost".into(),
+                database: "app".into(),
+                ..ConnInfo::default()
+            },
+            String::new(),
+            None,
+        );
+        assert_eq!(preview_url(&mysql), "mysql://localhost:3306/app");
+    }
+
+    #[test]
+    fn changing_kind_prefills_the_default_port() {
+        let env = Env::new("db-kind-port");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        let _ = dialog_update(&mut state, ConnEdit::New); // SQLite, porta vuota
+        let _ = dialog_update(&mut state, ConnEdit::Kind(Kind::Postgres));
+        let Some(Dialog::Connect(ui)) = &state.db_dialog else {
+            panic!("dialogo");
+        };
+        assert_eq!(ui.port, "5432");
+        let _ = dialog_update(&mut state, ConnEdit::Kind(Kind::Mysql));
+        let Some(Dialog::Connect(ui)) = &state.db_dialog else {
+            panic!("dialogo");
+        };
+        assert_eq!(ui.port, "3306");
+        // Una porta personalizzata non viene sovrascritta dal cambio tipo.
+        let _ = dialog_update(&mut state, ConnEdit::Field(3, "1234".into()));
+        let _ = dialog_update(&mut state, ConnEdit::Kind(Kind::Postgres));
+        let Some(Dialog::Connect(ui)) = &state.db_dialog else {
+            panic!("dialogo");
+        };
+        assert_eq!(ui.port, "1234");
+    }
+
+    #[test]
+    fn password_visibility_toggle_does_not_change_the_value() {
+        let env = Env::new("db-password-toggle");
+        let (mut state, _) = fresh(&env, 1, Doc::Md);
+        let _ = dialog_update(&mut state, ConnEdit::New);
+        let _ = dialog_update(&mut state, ConnEdit::Kind(Kind::Postgres));
+        let _ = dialog_update(&mut state, ConnEdit::Field(6, "segreta".into()));
+        let _ = dialog_update(&mut state, ConnEdit::TogglePasswordVisibility);
+        let Some(Dialog::Connect(ui)) = &state.db_dialog else {
+            panic!("dialogo");
+        };
+        assert!(ui.show_password);
+        assert_eq!(ui.password, "segreta");
+        assert_eq!(password_to_store(ui).as_deref(), Some("segreta"));
+        let _ = dialog_update(&mut state, ConnEdit::TogglePasswordVisibility);
+        let Some(Dialog::Connect(ui)) = &state.db_dialog else {
+            panic!("dialogo");
+        };
+        assert!(!ui.show_password);
+        assert_eq!(ui.password, "segreta");
+        // Checkbox «salva» spenta: con password nel campo non salva la
+        // nuova e non cancella quella già salvata (None = non toccare).
+        let _ = dialog_update(&mut state, ConnEdit::SavePassword(false));
+        let Some(Dialog::Connect(ui)) = &state.db_dialog else {
+            panic!("dialogo");
+        };
+        assert_eq!(password_to_store(ui), None);
     }
 }

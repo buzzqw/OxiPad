@@ -458,7 +458,58 @@ pub(crate) fn password_overlay(state: &State) -> Element<'_, Msg> {
         .into()
 }
 
-/// Overlay «Personalizza barra degli strumenti…»: mostra/nasconde i pulsanti
+/// Overlay di conflitto: il file è stato modificato fuori da OxiPad
+/// mentre il buffer ha modifiche non salvate. Scelte: ricarica dal
+/// disco, mostra le differenze, mantieni questa versione, chiudi la
+/// scheda senza salvare. Esc equivale a «mantieni».
+pub(crate) fn external_change_overlay(state: &State) -> Element<'static, Msg> {
+    let c = chrome(state);
+    let dark = state.settings.is_dark();
+    let Some((tab, _, _)) = state.external_change else {
+        return Space::new().into();
+    };
+    let path = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .find(|entry| entry.id == tab)
+        .and_then(|entry| entry.path.clone())
+        .map_or_else(|| "il file".to_string(), |path| path.display().to_string());
+    let button = |label: &'static str, edit: ExternalEdit| {
+        settings_button(c, label, Msg::ExternalChange(edit))
+    };
+    let panel = container(
+        column![
+            text("File modificato esternamente").size(16).color(c.text),
+            settings_divider(c),
+            text(format!(
+                "{path} è stato modificato fuori da OxiPad e questo \
+                 documento ha modifiche non salvate. Scegli come procedere:"
+            ))
+            .size(12)
+            .color(c.text),
+            row![
+                button("Ricarica dal disco", ExternalEdit::Reload),
+                button("Mostra differenze", ExternalEdit::Differences),
+                button("Mantieni la mia versione", ExternalEdit::Keep),
+                button("Chiudi senza salvare", ExternalEdit::DiscardTab),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+    )
+    .width(Length::Fixed(640.0))
+    .padding(Padding::from(16))
+    .style(move |_| overlay_style(c, dark));
+    container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+}
+
 /// della barra principale, con ripristino dei default.
 /// Pulizia lista toolbar come upstream: niente separatori doppi, né in
 /// testa né in coda, né lista di soli separatori.

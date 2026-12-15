@@ -388,9 +388,6 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                 PromptKind::ProjectRename(index) => {
                     project::rename_group(state, index, &prompt.value)
                 }
-                PromptKind::SessionSave => {
-                    save_named_session(state, &prompt.value);
-                }
                 PromptKind::TerminalCmd => {
                     state.settings.set_terminal_cmd(prompt.value.trim());
                     state.status = if state.settings.terminal_cmd().is_empty() {
@@ -703,43 +700,6 @@ pub(crate) fn update_menus(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.set_editor_keyboard(true);
                     if let Some(path) = chooser.data.first() {
                         file_browser::delete(state, Path::new(path));
-                    }
-                }
-                ChooserKind::Sessions => {
-                    if index == 0 {
-                        state.prompt = Some(Prompt {
-                            title: "Salva sessione corrente".to_string(),
-                            hint: "Nome della sessione".to_string(),
-                            value: "sessione".to_string(),
-                            kind: PromptKind::SessionSave,
-                        });
-                    } else if index == 1 {
-                        let files = session_files();
-                        if files.is_empty() {
-                            state.status = "Nessuna sessione da eliminare".to_string();
-                        } else {
-                            state.chooser = Some(Chooser {
-                                title: "Elimina sessione".to_string(),
-                                items: files.iter().map(|path| session_name(path)).collect(),
-                                kind: ChooserKind::SessionsDelete,
-                                data: Vec::new(),
-                            });
-                        }
-                    } else if let Some(path) = session_files().get(index - 2) {
-                        load_named_session(state, path);
-                    } else {
-                        state.status = "Sessione non trovata".to_string();
-                    }
-                }
-                ChooserKind::SessionsDelete => {
-                    if let Some(path) = session_files().get(index) {
-                        let name = session_name(path);
-                        match fs::remove_file(path) {
-                            Ok(()) => state.status = format!("Sessione eliminata: {name}"),
-                            Err(error) => state.status = format!("Sessione non eliminata: {error}"),
-                        }
-                    } else {
-                        state.status = "Sessione non trovata".to_string();
                     }
                 }
                 ChooserKind::Recipe => {

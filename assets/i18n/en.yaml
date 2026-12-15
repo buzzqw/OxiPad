@@ -1543,7 +1543,7 @@ strings:
   oxipad.tooltip.build_profiles: Manage build profiles
   oxipad.tooltip.build_recipes: Choose the recipe (profile) for this document
   oxipad.tooltip.case: Change the case of the selection
-  oxipad.tooltip.character_panel: Open the special characters panel
+  oxipad.tooltip.character_panel: Show the character at the cursor (code point and UTF-8 bytes); updates as you move
   oxipad.tooltip.check_updates: Show how to get updates
   oxipad.tooltip.choose_citation: Choose a citation from the bibliography
   oxipad.tooltip.clean_aux_now: Remove build auxiliary files now

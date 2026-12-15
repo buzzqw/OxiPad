@@ -6,7 +6,8 @@
 use std::path::PathBuf;
 
 use oxi_plugin::builtin::{
-    BuiltinPlugin, ComparePlugin, FormatterPlugin, FtpPlugin, GitPlugin, TextToolsPlugin,
+    BuiltinPlugin, ComparePlugin, FormatterPlugin, FtpPlugin, GitPlugin, SpreadsheetPlugin,
+    TextToolsPlugin,
 };
 use serde_json::json;
 
@@ -124,6 +125,74 @@ fn compare_diff_files_and_panel_other() {
         .expect("diff da pannello");
     assert!(out["output"].as_str().unwrap().contains("DUE"));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn spreadsheet_evaluate_sort_and_tabularx() {
+    let plugin = SpreadsheetPlugin::new();
+
+    // evaluate: le formule `=…` delle righe diventano il valore calcolato.
+    let out = plugin
+        .call(
+            "evaluate",
+            &json!({"text": "a,b,c\n1,2,=SUM(A2:B2)\n4,5,=SUM(A2:B3)\n"}),
+        )
+        .expect("evaluate");
+    let text = out["replacement"].as_str().unwrap();
+    assert!(
+        text.contains("1,2,3") && text.contains("4,5,12"),
+        "formule valutate attese: {text}"
+    );
+
+    // sort: colonna 0-based dai soli args; intestazione ferma se chiesta.
+    let out = plugin
+        .call(
+            "sort",
+            &json!({"text": "nome,eta\nBruno,2\nAnna,1\n", "column": 1}),
+        )
+        .expect("sort per colonna numerica");
+    assert_eq!(
+        out["replacement"].as_str().unwrap(),
+        "Anna,1\nBruno,2\nnome,eta\n",
+        "sort senza intestazione ordina tutte le righe per la colonna 1 (numeri prima dei testi)"
+    );
+    let out = plugin
+        .call(
+            "sort",
+            &json!({
+                "text": "nome,eta\nBruno,2\nAnna,1\n",
+                "column": "eta",
+                "params": {"checks": {"header": true, "ascending": true}},
+            }),
+        )
+        .expect("sort per nome colonna con intestazione");
+    assert_eq!(
+        out["replacement"].as_str().unwrap(),
+        "nome,eta\nAnna,1\nBruno,2\n",
+        "con intestazione la prima riga resta ferma e si ordina per «eta»"
+    );
+    // Argomento mancante: errore chiaro.
+    let err = plugin.call("sort", &json!({"text": "b,2\na,1\n"}));
+    let message = err
+        .expect_err("sort senza colonna deve fallire")
+        .to_string();
+    assert!(message.contains("indica la colonna"), "{message}");
+
+    // to_tabularx: prima riga = intestazione, resto = dati, didascalia dai campi.
+    let out = plugin
+        .call(
+            "to_tabularx",
+            &json!({"text": "nome,eta\nAnna,1\n", "caption": "Persone"}),
+        )
+        .expect("to_tabularx");
+    let text = out["output"].as_str().unwrap();
+    assert!(
+        text.contains("\\begin{tabularx}")
+            && text.contains("\\textbf{nome}")
+            && text.contains("Anna")
+            && text.contains("\\caption{Persone}"),
+        "{text}"
+    );
 }
 
 #[test]

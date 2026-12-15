@@ -201,6 +201,7 @@ impl State {
         self.doc_stats.clear();
         self.pdf_previews.clear();
         self.pdf_views.clear();
+        self.pdf_scrolls.clear();
         self.outline_cache.clear();
         self.markdown_cache.clear();
         self.spreadsheet_cache.clear();
@@ -209,6 +210,9 @@ impl State {
         self.odt_sources.clear();
         self.encodings.clear();
         self.bookmarks.clear();
+        self.language_auto.clear();
+        self.external_change = None;
+        self.external_notices.clear();
         self.panels = workspace.panels.clone();
         // Come all'avvio: ordine dock e posizione anteprima stanno nelle
         // impostazioni, non nella sessione; senza layout si migra da lì.

@@ -1004,6 +1004,8 @@ fn setup_plugin(state: &mut State, rt: &mut Runtime, plugin: &str, command: &str
         ("oxipad.ftp", _) => "ftp://127.0.0.1:9/",
         ("oxipad.db", _) => "SELECT 1 AS uno",
         ("oxipad.spreadsheet", "to_csv") => "a\tb\n1\t2\n",
+        ("oxipad.spreadsheet", "evaluate") => "a,b,c\n1,2,=SUM(A2:B2)\n",
+        ("oxipad.spreadsheet", "sort") => "b,2\na,1\n",
         ("oxipad.spreadsheet", _) => "a,b\n1,2\n",
         ("oxipad.text", "base64_decode") => "Y2lhbw==",
         ("oxipad.richtext", _) => "# Titolo\n\n**grassetto**\n",
@@ -1040,10 +1042,18 @@ fn setup_plugin(state: &mut State, rt: &mut Runtime, plugin: &str, command: &str
 /// Esito di un plugin che dipende dalla rete o da un programma assente: deve
 /// fallire con un messaggio comprensibile, non in silenzio.
 fn graceful_error(state: &State, what: &str) -> Result<(), String> {
+    // Errore spiegato in status bar oppure nel dialogo informativo
+    // (il formatter ora mostra gli errori in un riquadro dedicato).
+    let explained = !state.status.is_empty()
+        && match &state.info {
+            None => true,
+            Some((_, body)) => body.contains(&state.status) || state.status.contains(body),
+        };
     ensure!(
-        !state.status.is_empty() && state.info.is_none(),
-        "{what}: atteso un errore spiegato, status={:?}",
-        state.status
+        explained,
+        "{what}: atteso un errore spiegato, status={:?}, info={:?}",
+        state.status,
+        state.info
     );
     Ok(())
 }
@@ -1069,16 +1079,55 @@ fn check_plugin(
                 Ok(format!("blame senza file: {status}"))
             }
         }
-        // Diff tra file: il runtime desktop devia ogni comando compare
-        // sugli appunti (bug noto in main.rs, patch nel report plugin),
-        // quindi dal menu arriva un errore spiegato, non un resoconto.
+        // Diff tra file dal menu: senza secondo file nel pannello arriva
+        // un errore spiegato; con entrambi i file si apre la vista compare.
         ("oxipad.compare", "diff_files") => {
-            if info.is_some() {
+            if let Some(ui) = &state.compare {
+                ensure!(ui.sources.len() >= 2, "compare senza due sorgenti");
+                Ok("diff tra file aperto nella vista compare".into())
+            } else if info.is_some() {
                 Ok("diff tra file con resoconto".into())
             } else {
                 graceful_error(state, "compare diff_files")?;
                 Ok(format!("diff_files: {status}"))
             }
+        }
+        // Diff con gli appunti dal menu: apre la vista «Confronta e
+        // unisci» (selezione contro appunti) invece del diff testuale.
+        ("oxipad.compare", _) => {
+            let ui = state
+                .compare
+                .as_ref()
+                .ok_or_else(|| format!("nessuna vista compare aperta; status={status:?}"))?;
+            ensure!(
+                ui.sources[ui.a].text.contains("riga due"),
+                "sorgente A senza la selezione: {:?}",
+                ui.sources[ui.a].text
+            );
+            ensure!(
+                ui.sources[ui.b].text.contains("DUE"),
+                "sorgente B senza gli appunti: {:?}",
+                ui.sources[ui.b].text
+            );
+            Ok("diff con gli appunti aperto nella vista compare".into())
+        }
+        ("oxipad.spreadsheet", "evaluate") => {
+            ensure!(
+                changed,
+                "evaluate senza formule valutate; status={status:?}"
+            );
+            ensure!(text(state).contains("1,2,3"), "evaluate: {:?}", text(state));
+            Ok("formule valutate".into())
+        }
+        ("oxipad.spreadsheet", "sort") => {
+            // Dal menu non arriva la colonna del pannello: errore spiegato.
+            graceful_error(state, "spreadsheet sort")?;
+            Ok(format!("sort senza colonna: {status}"))
+        }
+        ("oxipad.spreadsheet", "to_tabularx") => {
+            let (_, body) = info.ok_or(format!("nessun tabularx; status={status:?}"))?;
+            ensure!(body.contains("tabularx"), "to_tabularx: {body:?}");
+            Ok(format!("tabularx di {} caratteri", body.len()))
         }
         // Elenco tabelle di un database vuoto: solo l'intestazione
         // `type name` (nessuna tabella utente), non la SELECT 1.
@@ -1110,8 +1159,7 @@ fn check_plugin(
         | ("oxipad.search", "find")
         | ("oxipad.hex", "hex_dump")
         | ("oxipad.git", _)
-        | ("oxipad.db", _)
-        | ("oxipad.compare", _) => {
+        | ("oxipad.db", _) => {
             let (_, body) = info.ok_or(format!("nessun resoconto mostrato; status={status:?}"))?;
             ensure!(
                 !body.trim().is_empty() || plugin == "oxipad.git",
@@ -1121,12 +1169,6 @@ fn check_plugin(
                 ensure!(
                     body.contains("uno") && body.contains('1'),
                     "query: {body:?}"
-                );
-            }
-            if plugin == "oxipad.compare" {
-                ensure!(
-                    body.contains("DUE"),
-                    "diff senza la riga cambiata: {body:?}"
                 );
             }
             if plugin == "oxipad.hex" {
@@ -1633,6 +1675,37 @@ fn check(
                 state.settings.shortcut_overrides().is_empty(),
                 "ripristino totale non riuscito"
             );
+            // Profilo applicabile dall'editor stesso: Notepad++ assegna
+            // Ctrl+D a «Duplica riga», e le righe si ricostruiscono.
+            let _ = update(
+                state,
+                Msg::Keybinding(keybinding_editor::Edit::Profile("Notepad++".to_string())),
+            );
+            ensure!(
+                state.settings.shortcut_profile() == "notepadpp",
+                "profilo non applicato: {}",
+                state.settings.shortcut_profile()
+            );
+            ensure!(
+                state
+                    .keybinding
+                    .as_ref()
+                    .is_some_and(|kb| kb.profile == "Notepad++"
+                        && kb
+                            .rows
+                            .iter()
+                            .any(|row| row.path == "Modifica › Duplica riga"
+                                && row.current == "Ctrl+D")),
+                "righe non aggiornate al profilo Notepad++"
+            );
+            let _ = update(
+                state,
+                Msg::Keybinding(keybinding_editor::Edit::Profile("OxiPad".to_string())),
+            );
+            ensure!(
+                state.settings.shortcut_profile() == "oxipad",
+                "ritorno al profilo OxiPad non riuscito"
+            );
             let _ = update(state, Msg::Keybinding(keybinding_editor::Edit::Cancel));
             ensure!(state.keybinding.is_none(), "editor non chiuso");
         }
@@ -1751,33 +1824,42 @@ fn check(
             ensure!(state.compare.is_none(), "confronto non chiuso");
         }
         Action::ToolsSessionManager => {
-            ensure!(state.chooser.is_some(), "elenco sessioni non aperto");
-            let _ = update(state, Msg::ChooserPick(0));
-            ensure!(state.prompt.is_some(), "richiesta nome non aperta");
-            let _ = update(state, Msg::PromptInput("audit".to_string()));
-            let _ = update(state, Msg::PromptSubmit);
+            use crate::sessions_dialog::Edit as S;
+            ensure!(
+                state.sessions_dialog.is_some(),
+                "dialogo sessioni non aperto"
+            );
+            let _ = update(state, Msg::Sessions(S::Name("audit".to_string())));
+            let _ = update(state, Msg::Sessions(S::Save));
             let path = sessions_dir().join("audit.json");
             ensure!(path.is_file(), "sessione non salvata in {}", path.display());
-            let task = run_action(state, Action::ToolsSessionManager);
-            drive(state, task, rt);
-            let _ = update(state, Msg::ChooserPick(2));
+            // Ricarica dalla lista aggiornata, poi chiudi e riapri per eliminare.
+            let _ = update(state, Msg::Sessions(S::Select(path.clone())));
+            let _ = update(state, Msg::Sessions(S::Load));
             ensure!(
                 state.status.contains("Sessione caricata"),
                 "sessione non caricata: {:?}",
                 state.status
             );
             ensure!(tab_count(state) >= 1, "nessun tab dopo il caricamento");
+            ensure!(
+                state.sessions_dialog.is_none(),
+                "dialogo sessioni non chiuso dopo il caricamento"
+            );
             let task = run_action(state, Action::ToolsSessionManager);
             drive(state, task, rt);
-            let _ = update(state, Msg::ChooserPick(1));
-            ensure!(state.chooser.is_some(), "elenco eliminazione non aperto");
-            let _ = update(state, Msg::ChooserPick(0));
+            let _ = update(state, Msg::Sessions(S::Select(path.clone())));
+            // Primo click: arma soltanto. Secondo click: elimina.
+            let _ = update(state, Msg::Sessions(S::Delete));
+            ensure!(path.is_file(), "sessione eliminata al primo click");
+            let _ = update(state, Msg::Sessions(S::Delete));
             ensure!(
                 state.status.contains("Sessione eliminata: audit"),
                 "sessione non eliminata: {:?}",
                 state.status
             );
             ensure!(!path.is_file(), "file sessione ancora presente");
+            let _ = update(state, Msg::Sessions(S::Close));
         }
         Action::OpenSelectedFile => {
             ensure!(
@@ -1977,11 +2059,25 @@ fn check(
             );
         }
         Action::WordFrequency => {
-            let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
             ensure!(
-                body.contains("uno") && body.contains("Parole totali: 3"),
-                "{body}"
+                state.word_freq.loaded
+                    && state.panels.bottom_open
+                    && state.panels.bottom_tab == word_freq_panel::TAB,
+                "pannello Frequenza non aperto"
             );
+            ensure!(
+                state.word_freq.total_words == 3
+                    && state
+                        .word_freq
+                        .entries
+                        .iter()
+                        .any(|(word, count)| word == "uno" && *count == 2),
+                "entries={:?}",
+                state.word_freq.entries
+            );
+            // Checkable: il secondo click chiude il pannello.
+            let _ = run_action(state, Action::WordFrequency);
+            ensure!(!state.panels.bottom_open, "pannello Frequenza non chiuso");
         }
         Action::WritingGoal => {
             ensure!(state.prompt.is_some(), "richiesta obiettivo non aperta");
@@ -2777,7 +2873,8 @@ fn check(
             ensure!(acted, "nessun effetto: {}", state.status);
         }
         Action::QuickSearch => {
-            ensure!(state.settings.quick_search(), "barra non mostrata");
+            // Ctrl+F apre la barra incrementale (unica ricerca rapida).
+            ensure!(state.incremental.is_some(), "barra incrementale non aperta");
             ensure!(!state.editor_keyboard, "l'editor riceve ancora i tasti");
         }
         Action::ToggleQuickSearch => {
@@ -2785,11 +2882,19 @@ fn check(
                 state.settings.quick_search() != before.quick_search,
                 "invariato"
             );
-            // Se attiva, la barra cerca davvero nel documento.
+            // Se attiva, la barra cerca davvero nel documento: la query
+            // finisce nella barra incrementale (motore unico) e Invio scorre.
             if state.settings.quick_search() {
                 let _ = update(state, Msg::QuickSearchInput("foo".into()));
                 let _ = update(state, Msg::QuickSearchSubmit);
-                ensure!(state.find_query == "foo", "query non applicata");
+                ensure!(
+                    state
+                        .incremental
+                        .as_ref()
+                        .is_some_and(|bar| bar.query == "foo"),
+                    "query non applicata alla barra incrementale: {:?}",
+                    state.incremental.as_ref().map(|bar| &bar.query)
+                );
                 let selected = state
                     .active_editor()
                     .map_or(String::new(), |editor| editor.selected_text().to_string());
@@ -2865,10 +2970,19 @@ fn check(
         Action::ToggleMinimap => {
             ensure!(state.settings.show_minimap() != before.minimap, "invariato")
         }
-        Action::ToggleMinimapHover => ensure!(
-            state.settings.minimap_hover_preview() != before.minimap_hover,
-            "invariato"
-        ),
+        Action::ToggleMinimapHover => {
+            ensure!(
+                state.settings.minimap_hover_preview() != before.minimap_hover,
+                "invariato"
+            );
+            // Attivare l'anteprima accende anche la minimappa, se spenta.
+            if state.settings.minimap_hover_preview() {
+                ensure!(
+                    state.settings.show_minimap(),
+                    "minimappa non attivata con l'anteprima hover"
+                );
+            }
+        }
         Action::ToggleShowWhitespace => {
             ensure!(
                 state.settings.show_whitespace() != before.show_whitespace,
@@ -3340,6 +3454,12 @@ fn check(
                     .is_some_and(|marks| marks.contains(&0)),
                 "segnalibro non aggiunto"
             );
+            ensure!(
+                state
+                    .active_editor()
+                    .is_some_and(|editor| editor.bookmarks().contains(&0)),
+                "segnalibro non passato all'editor (niente glifo nel gutter)"
+            );
         }
         Action::NextBookmark => {
             let line = state.active_editor().unwrap().cursor_position().0;
@@ -3354,6 +3474,12 @@ fn check(
             ensure!(
                 state.bookmarks.get(&tab).is_none_or(BTreeSet::is_empty),
                 "segnalibri non rimossi"
+            );
+            ensure!(
+                state
+                    .active_editor()
+                    .is_some_and(|editor| editor.bookmarks().is_empty()),
+                "glifo segnalibro rimasto nell'editor"
             );
         }
         Action::MarkWithColor(color) => {
@@ -3392,11 +3518,24 @@ fn check(
             );
         }
         Action::GlobalLatexReferences => {
-            let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
-            ensure!(body.contains("sec:uno"), "{body}");
+            ensure!(
+                state.global_refs.loaded
+                    && state.panels.bottom_open
+                    && state.panels.bottom_tab == global_refs_panel::TAB,
+                "pannello Riferimenti non aperto"
+            );
+            ensure!(
+                state
+                    .global_refs
+                    .entries
+                    .iter()
+                    .any(|entry| entry.key == "sec:uno"),
+                "entries={:?}",
+                state.global_refs.entries
+            );
             // Checkable upstream: il secondo click chiude il pannello.
             let _ = run_action(state, Action::GlobalLatexReferences);
-            ensure!(state.info.is_none(), "riferimenti globali non chiusi");
+            ensure!(!state.panels.bottom_open, "riferimenti globali non chiusi");
         }
         Action::WordCount => {
             let (_, body) = state.info.clone().ok_or("nessun riquadro")?;
@@ -3882,6 +4021,64 @@ fn update_check_404_says_no_release_not_failure() {
     assert!(
         body.contains("Controllo non riuscito (rete giù)"),
         "errore generico non più segnalato: {body}"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Regressione: Esc sul dialogo «chiudere senza salvare?» deve risolvere
+/// la conferma anche nel modello (Cancel). Lasciare il pending aperto
+/// faceva ignorare al modello ogni comando successivo: la scheda
+/// sembrava bloccata e Ctrl+W non chiudeva più nulla.
+#[test]
+fn esc_on_close_confirmation_does_not_block_the_tab() {
+    isolate_network();
+    let env = Env::new("ctrlw-bloccata");
+    let (mut state, mut rt) = fresh(&env, 990, Doc::Tex);
+    set_text(&mut state, "modificato\n");
+    let active = state.active().expect("scheda attiva");
+    assert!(modified(&state, active), "scheda non modificata");
+
+    press_char(&mut state, &mut rt, "w", keyboard::Modifiers::CTRL);
+    assert_eq!(state.confirm_close, Some(active), "Ctrl+W non ha chiesto");
+    assert_eq!(
+        state.model.snapshot().pending_close,
+        Some(active),
+        "pending nel modello"
+    );
+
+    let escape = keyboard::Event::KeyPressed {
+        key: keyboard::Key::Named(Named::Escape),
+        modified_key: keyboard::Key::Named(Named::Escape),
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        modifiers: keyboard::Modifiers::empty(),
+        text: None,
+        repeat: false,
+    };
+    let task = update(&mut state, Msg::Key(escape));
+    drive(&mut state, task, &mut rt);
+    assert_eq!(state.confirm_close, None, "modale ancora aperto");
+    assert_eq!(
+        state.model.snapshot().pending_close,
+        None,
+        "Esc non ha risolto il pending: scheda bloccata"
+    );
+    assert!(modified(&state, active), "la scheda non doveva chiudersi");
+
+    // Ctrl+W funziona di nuovo: la conferma riappare e Discard chiude.
+    press_char(&mut state, &mut rt, "w", keyboard::Modifiers::CTRL);
+    assert_eq!(state.confirm_close, Some(active), "Ctrl+W di nuovo inerte");
+    let _ = update(&mut state, Msg::ResolveClose(CloseReply::Discard));
+    assert!(
+        state
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .all(|tab| tab.id != active),
+        "Discard non ha chiuso la scheda"
     );
     let _ = fs::remove_dir_all(&env.root);
 }
@@ -4869,6 +5066,19 @@ fn upstream_parity() {
         }
         match status.as_str() {
             "ok" if oxipad.contains(target) => ok += 1,
+            // Il sottomenu «Lingua dizionario» è dinamico (solo i dizionari
+            // hunspell installati): una lingua non installata non è una
+            // voce mancante, è assente per costruzione su questa macchina.
+            // La conta come coperta dal meccanismo dinamico (verificato
+            // dalle lingue installate presenti nel menu).
+            "ok"
+                if target
+                    .strip_prefix("Documento › Lingua dizionario › ")
+                    .is_some_and(|label| {
+                        !crate::spell::installed_dictionaries()
+                            .iter()
+                            .any(|(_, installed)| *installed == label)
+                    }) => ok += 1,
             "ok" => problems.push(format!("{npq}: «{target}» non esiste in OxiPad")),
             "manca" => missing.push(npq.clone()),
             "non-applicabile" if !target.is_empty() => {}
@@ -6664,7 +6874,7 @@ fn plugin_and_preview_resize_keep_the_pdf_page() {
     // l'ancora tramite gli eventi di scroll della vista sottostante.
     state.settings.set_preview_continuous(true);
     state.info = Some(("Plugin".into(), "output".into()));
-    let _ = update(&mut state, Msg::PdfVisiblePage(0));
+    let _ = update(&mut state, Msg::PdfVisiblePage(0, 0.0));
     assert_eq!(
         state.pdf_views.get(&tab).copied().unwrap().0,
         5,
@@ -6672,7 +6882,7 @@ fn plugin_and_preview_resize_keep_the_pdf_page() {
     );
     state.info = None;
     // Subito dopo il rilascio del resize la guardia resta attiva.
-    let _ = update(&mut state, Msg::PdfVisiblePage(0));
+    let _ = update(&mut state, Msg::PdfVisiblePage(0, 0.0));
     assert_eq!(
         state.pdf_views.get(&tab).copied().unwrap().0,
         5,
@@ -6946,6 +7156,104 @@ fn quick_search_takes_the_keyboard_from_the_editor() {
         !state.editor_keyboard,
         "il clic nel campo di ricerca non toglie i tasti all'editor"
     );
+    assert!(
+        state.incremental.is_some(),
+        "il clic nel campo toolbar non apre la barra incrementale"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Regressione: Ctrl+F apre la barra incrementale; digitata la query
+/// (senza Invio) F3 avanza alla seconda occorrenza e Shift+F3 torna
+/// alla prima. Prima la ricerca rapida era scollegata da F3.
+#[test]
+fn ctrl_f_quick_search_f3_advances_without_enter() {
+    isolate_network();
+    let env = Env::new("ctrl-f-f3");
+    let (mut state, mut rt) = fresh(&env, 1516, Doc::Tex);
+    set_text(&mut state, "foo bar foo baz foo\n");
+    let task = run_action(&mut state, Action::QuickSearch);
+    drive(&mut state, task, &mut rt);
+    assert!(
+        state.incremental.is_some(),
+        "Ctrl+F non apre la barra incrementale"
+    );
+    assert!(!state.editor_keyboard, "l'editor riceve ancora i tasti");
+    // Digitazione nel campo toolbar: nessuna Invio, cerca subito.
+    let _ = update(&mut state, Msg::QuickSearchInput("foo".into()));
+    assert_eq!(
+        state.incremental.as_ref().map(|bar| bar.matches.len()),
+        Some(3),
+        "occorrenze mentre si digita"
+    );
+    assert_eq!(selection(&state), (0, 3), "prima occorrenza");
+    ensure_key(&mut state, &mut rt, Named::F3);
+    assert_eq!(selection(&state), (8, 11), "F3 non avanza alla seconda");
+    // Shift+F3: indietro alla prima.
+    let key = keyboard::Key::Named(Named::F3);
+    let event = keyboard::Event::KeyPressed {
+        key: key.clone(),
+        modified_key: key,
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        modifiers: keyboard::Modifiers::SHIFT,
+        text: None,
+        repeat: false,
+    };
+    let task = update(&mut state, Msg::Key(event));
+    drive(&mut state, task, &mut rt);
+    assert_eq!(selection(&state), (0, 3), "Shift+F3 non torna indietro");
+    // Esc chiude la barra e restituisce i tasti all'editor.
+    ensure_key(&mut state, &mut rt, Named::Escape);
+    assert!(state.incremental.is_none(), "Esc non chiude la barra");
+    assert!(state.editor_keyboard, "i tasti non tornano all'editor");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// «Pannello caratteri»: aperto sul cursore, si aggiorna quando il
+/// cursore si sposta (niente corpo statico); il secondo click chiude.
+#[test]
+fn character_panel_follows_the_cursor() {
+    isolate_network();
+    let env = Env::new("pannello-caratteri-cursore");
+    let (mut state, _) = fresh(&env, 1517, Doc::Tex);
+    set_text(&mut state, "ab\n");
+    let _ = run_action(&mut state, Action::CharacterPanel);
+    let body = |state: &State| {
+        state
+            .info
+            .as_ref()
+            .map(|(_, body)| body.clone())
+            .unwrap_or_default()
+    };
+    let first = body(&state);
+    assert!(
+        first.starts_with("Carattere al cursore"),
+        "riga di scopo assente: {first}"
+    );
+    assert!(
+        first.contains("Code point: U+0061"),
+        "corpo iniziale: {first}"
+    );
+    // Sposta il cursore sulla «b» con un clic nell'editor.
+    let _ = update(
+        &mut state,
+        Msg::Editor(EditorMsg::Click {
+            line: 0,
+            column: 1,
+            extend: false,
+        }),
+    );
+    let second = body(&state);
+    assert!(
+        second.contains("Code point: U+0062"),
+        "il pannello non segue il cursore: {second}"
+    );
+    // Secondo click sull'azione: chiude (comportamento esistente).
+    let _ = run_action(&mut state, Action::CharacterPanel);
+    assert!(state.info.is_none(), "pannello non chiuso al secondo click");
     let _ = fs::remove_dir_all(&env.root);
 }
 
@@ -6990,10 +7298,18 @@ fn follow_file_keeps_unsaved_changes() {
         "le modifiche non salvate sono state sovrascritte"
     );
     assert!(
-        state.status.contains("modifiche non salvate"),
+        state.external_change.is_some(),
+        "il conflitto esterno non è stato rilevato (dialogo atteso)"
+    );
+    assert!(
+        state.status.contains("modificato esternamente"),
         "esito non mostrato: {:?}",
         state.status
     );
+    // Scelta «mantieni»: la versione in memoria resta e sovrascriverà
+    // il file al salvataggio.
+    let _ = update(&mut state, Msg::ExternalChange(ExternalEdit::Keep));
+    assert!(state.external_change.is_none(), "dialogo non chiuso");
 
     // Dopo il salvataggio la ricarica riprende.
     let task = run_action(&mut state, Action::Save);
@@ -7002,6 +7318,72 @@ fn follow_file_keeps_unsaved_changes() {
     let _ = update(&mut state, Msg::Tick);
     assert_eq!(text(&state), "versione remota dopo il salvataggio\n");
 
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Modifica esterna a buffer modificato (follow spento): si apre il
+/// dialogo di conflitto; «Ricarica» sostituisce il buffer, «Mostra
+/// differenze» apre il confronto disco/buffer, «Chiudi senza salvare»
+/// chiude la scheda scartando le modifiche locali.
+#[test]
+fn external_change_conflict_dialog_choices() {
+    isolate_network();
+    let env = Env::new("conflitto-esterno");
+    let (mut state, _rt) = fresh(&env, 1519, Doc::Tex);
+    assert!(!state.settings.follow_file(), "follow deve partire spento");
+    set_text(&mut state, "modifica locale\n");
+    fs::write(env.file("doc.tex"), "versione esterna\n").unwrap();
+    let _ = update(&mut state, Msg::Tick);
+    assert!(
+        state.external_change.is_some(),
+        "con follow spento il conflitto non è stato rilevato"
+    );
+    // Differenze: si chiude il dialogo e si apre il confronto.
+    let _ = update(&mut state, Msg::ExternalChange(ExternalEdit::Differences));
+    assert!(state.external_change.is_none());
+    assert!(state.compare.is_some(), "vista differenze non aperta");
+    let _ = update(&mut state, Msg::Compare(compare_view::Edit::Close));
+    assert!(state.compare.is_none(), "confronto non chiuso");
+    assert_eq!(text(&state), "modifica locale\n", "il buffer è cambiato");
+
+    // Nuova modifica esterna: dialogo di nuovo, poi Ricarica.
+    set_text(&mut state, "altra modifica locale\n");
+    fs::write(env.file("doc.tex"), "seconda versione esterna\n").unwrap();
+    let _ = update(&mut state, Msg::Tick);
+    assert!(
+        state.external_change.is_some(),
+        "secondo conflitto non rilevato"
+    );
+    let _ = update(&mut state, Msg::ExternalChange(ExternalEdit::Reload));
+    assert!(state.external_change.is_none());
+    assert_eq!(text(&state), "seconda versione esterna\n");
+    assert!(
+        !modified(&state, state.active().expect("scheda attiva")),
+        "dopo la ricarica non deve risultare modificato"
+    );
+
+    // Terza modifica esterna con buffer sporco: Chiudi senza salvare.
+    set_text(&mut state, "terza modifica locale\n");
+    let tab = state.active().expect("scheda attiva");
+    fs::write(env.file("doc.tex"), "terza versione esterna\n").unwrap();
+    let _ = update(&mut state, Msg::Tick);
+    assert!(state.external_change.is_some());
+    let _ = update(&mut state, Msg::ExternalChange(ExternalEdit::DiscardTab));
+    assert!(state.external_change.is_none());
+    assert!(
+        state
+            .model
+            .snapshot()
+            .tabs
+            .iter()
+            .all(|entry| entry.id != tab),
+        "la scheda doveva chiudersi scartando le modifiche"
+    );
+    assert_eq!(
+        fs::read_to_string(env.file("doc.tex")).unwrap(),
+        "terza versione esterna\n",
+        "il file su disco non doveva essere toccato"
+    );
     let _ = fs::remove_dir_all(&env.root);
 }
 
@@ -7159,6 +7541,127 @@ fn bom_toggle_after_encoding_choice_updates_save() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// BOM su un documento rilevato come non-UTF-8: attivarla deve scrivere
+/// davvero la BOM al salvataggio (commuta la codifica a UTF-8 BOM),
+/// non solo il flag nel rilevamento.
+#[test]
+fn bom_toggle_on_non_utf8_detection_writes_bom() {
+    isolate_network();
+    let env = Env::new("bom-nonutf8");
+    let (mut state, mut rt) = fresh(&env, 1515, Doc::Tex);
+    set_text(&mut state, "testo con àccenti\n");
+    let tab = state.active().unwrap();
+    state.detections.insert(
+        tab,
+        oxi_encoding::Detection {
+            label: "windows-1252",
+            bom: None,
+            confidence: Some(1.0),
+            method: oxi_encoding::Method::Guess,
+            needs_review: false,
+            line_ending: oxi_encoding::LineEnding::Lf,
+        },
+    );
+    state
+        .encodings
+        .insert(tab, menu::EncodingChoice::Windows1252);
+    let task = run_action(&mut state, Action::ToggleBom);
+    drive(&mut state, task, &mut rt);
+    let task = run_action(&mut state, Action::Save);
+    drive(&mut state, task, &mut rt);
+    let bytes = fs::read(env.file("doc.tex")).unwrap();
+    assert!(
+        bytes.starts_with(&[0xEF, 0xBB, 0xBF]),
+        "BOM non scritta da documento windows-1252: {:02X?}",
+        &bytes[..4.min(bytes.len())]
+    );
+    assert_eq!(&bytes[3..], "testo con àccenti\n".as_bytes());
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Un documento nuovo nasce con tipo «Auto»; una scelta esplicita lo
+/// toglie, «Auto» lo rimette.
+#[test]
+fn new_document_starts_with_language_auto() {
+    isolate_network();
+    let env = Env::new("lingua-auto");
+    let (mut state, mut rt) = fresh(&env, 1516, Doc::Tex);
+    let task = run_action(&mut state, Action::New);
+    drive(&mut state, task, &mut rt);
+    let tab = state.active().expect("nuovo documento");
+    assert_eq!(state.language_auto.get(&tab), Some(&true));
+    assert!(
+        state.menu_context().language_auto,
+        "Auto non marcato nel menu"
+    );
+    let task = run_action(&mut state, Action::SetLanguage(HighlightMode::Latex));
+    drive(&mut state, task, &mut rt);
+    assert_eq!(state.language_auto.get(&tab), Some(&false));
+    assert!(!state.menu_context().language_auto);
+    let task = run_action(&mut state, Action::SetLanguageAuto);
+    drive(&mut state, task, &mut rt);
+    assert_eq!(state.language_auto.get(&tab), Some(&true));
+    assert!(state.menu_context().language_auto);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Dall'editor scorciatoie si applica un profilo (Notepad++/UltraEdit/
+/// VS Code) e le righe si aggiornano; Annulla non lo ripristina.
+#[test]
+fn shortcut_editor_applies_profiles() {
+    isolate_network();
+    let env = Env::new("profilo-editor");
+    let (mut state, mut rt) = fresh(&env, 1517, Doc::Tex);
+    let task = run_action(&mut state, Action::ToolsShortcutEditor);
+    drive(&mut state, task, &mut rt);
+    assert!(state.keybinding.is_some(), "editor non aperto");
+    let _ = update(
+        &mut state,
+        Msg::Keybinding(keybinding_editor::Edit::Profile("Notepad++".to_string())),
+    );
+    assert_eq!(state.settings.shortcut_profile(), "notepadpp");
+    let kb = state.keybinding.as_ref().expect("editor aperto");
+    assert_eq!(kb.profile, "Notepad++");
+    let row = kb
+        .rows
+        .iter()
+        .find(|row| row.path == "Modifica › Duplica riga")
+        .expect("riga duplicazione");
+    assert_eq!(row.current, "Ctrl+D");
+    let _ = update(&mut state, Msg::Keybinding(keybinding_editor::Edit::Cancel));
+    assert_eq!(
+        state.settings.shortcut_profile(),
+        "notepadpp",
+        "Annulla ha ripristinato il profilo"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Annullare fino allo stato salvato (e rifare) deve togliere/ripristinare
+/// la stellina «modificato» sulla scheda.
+#[test]
+fn undo_back_to_saved_clears_the_modified_mark() {
+    isolate_network();
+    let env = Env::new("undo-senza-stellina");
+    let (mut state, mut rt) = fresh(&env, 1518, Doc::Tex);
+    set_text(&mut state, "modifica da annullare\n");
+    let tab = state.active().expect("scheda attiva");
+    assert!(
+        modified(&state, tab),
+        "dopo la modifica deve risultare modificato"
+    );
+    let task = run_action(&mut state, Action::Undo);
+    drive(&mut state, task, &mut rt);
+    assert!(
+        !modified(&state, tab),
+        "undo allo stato salvato deve togliere il modificato"
+    );
+    let task = run_action(&mut state, Action::Redo);
+    drive(&mut state, task, &mut rt);
+    assert!(modified(&state, tab), "redo deve rimettere il modificato");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// Gutter e blame devono caricarsi all'avvio e aprendo un file dal browser,
 /// non solo dopo un cambio di tab.
 #[test]
@@ -7289,6 +7792,83 @@ fn docking_drag_reorders_and_moves_a_panel_to_the_other_side() {
 }
 
 #[test]
+fn clipboard_history_opens_panel_where_it_was_moved() {
+    isolate_network();
+    let env = Env::new("clip-moved");
+    let (mut state, _rt) = fresh(&env, 1603, Doc::Tex);
+    // Build aperto nel gruppo inferiore, Clip spostata nel gruppo a
+    // sinistra e chiusa: dal menu deve riaprirsi lì, non in basso.
+    state.panels.activate_panel(13);
+    let left_id = state.panels.dock_layout.areas[DockArea::Left.index()].groups[0].id;
+    state
+        .panels
+        .move_panel(14, DockArea::Left, Some(left_id), usize::MAX);
+    state.panels.set_panel(14, false);
+    assert_eq!(state.panels.panel_location(14).unwrap().0, DockArea::Left);
+    assert_ne!(state.panels.bottom_tab, 3);
+
+    let _ = run_action(&mut state, Action::ClipboardHistory);
+
+    let (area, group_index, tab_index) = state.panels.panel_location(14).unwrap();
+    assert_eq!(area, DockArea::Left, "la cronologia resta dove stava");
+    assert!(state.panels.panel_open(14));
+    let group = &state.panels.dock_layout.areas[area.index()].groups[group_index];
+    assert_eq!(group.panels[group.active], 14, "attiva nel suo gruppo");
+    assert_eq!(group.active, tab_index);
+    assert_ne!(state.panels.bottom_tab, 3, "bottom_tab legacy non forzato");
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
+fn clipboard_history_legacy_then_tab_press_migrates_and_drags() {
+    isolate_network();
+    let env = Env::new("clip-legacy");
+    let (mut state, _rt) = fresh(&env, 1604, Doc::Tex);
+    // Sessione legacy senza layout: dal menu vale il vecchio
+    // comportamento (pannello inferiore, scheda 3), senza migrazione.
+    state.panels = oxi_session::Workspace::from_json(
+        br#"{"schema":1,"tabs":[],"panels":{"bottom_open":false,"bottom_tab":0}}"#,
+    )
+    .unwrap()
+    .panels;
+    assert!(!state.panels.has_dock_layout());
+    let _ = run_action(&mut state, Action::ClipboardHistory);
+    assert!(state.panels.bottom_open && state.panels.bottom_tab == 3);
+    assert!(!state.panels.has_dock_layout(), "il menu non migra da solo");
+
+    // Pressione sulla scheda Clip legacy: migra ad aree, attiva il
+    // pannello 14 nel gruppo inferiore e arma il trascinamento.
+    state.pointer_pos = (120.0, 400.0);
+    let _ = update(&mut state, Msg::DockActivate(14));
+    assert!(state.panels.has_dock_layout(), "la pressione migra ad aree");
+    assert_eq!(state.panels.panel_location(14).unwrap().0, DockArea::Bottom);
+    assert!(state.panels.bottom_open && state.panels.bottom_tab == 3);
+    assert!(state.dock_drag.is_some());
+
+    // Trascinamento transato: muove solo al rilascio.
+    let _ = update(&mut state, Msg::Pointer(iced::Point::new(120.0, 440.0)));
+    let _ = update(
+        &mut state,
+        Msg::DockDragHover(DockDropTarget::NewGroup {
+            area: DockArea::Right,
+            at_start: false,
+        }),
+    );
+    assert_eq!(
+        state.panels.panel_location(14).unwrap().0,
+        DockArea::Bottom,
+        "nessuna mutazione prima del rilascio"
+    );
+    let _ = update(&mut state, Msg::PointerRelease);
+    assert_eq!(
+        state.panels.panel_location(14).unwrap().0,
+        DockArea::Right,
+        "al rilascio Clip sta a destra"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+#[test]
 fn pdf_visible_page_ignored_during_area_resize_and_after_release() {
     isolate_network();
     let env = Env::new("pdf-resize-ancora");
@@ -7300,10 +7880,10 @@ fn pdf_visible_page_ignored_during_area_resize_and_after_release() {
     // Durante il resize dell'area la geometria è provvisoria: lo scroll
     // segnalato non deve azzerare l'ancora (anteprima vuota).
     let _ = update(&mut state, Msg::StartResizeArea(DockArea::Right));
-    let _ = update(&mut state, Msg::PdfVisiblePage(0));
+    let _ = update(&mut state, Msg::PdfVisiblePage(0, 0.0));
     assert_eq!(state.pdf_views.get(&tab).copied().unwrap().0, 3);
     let _ = update(&mut state, Msg::PointerRelease);
-    let _ = update(&mut state, Msg::PdfVisiblePage(0));
+    let _ = update(&mut state, Msg::PdfVisiblePage(0, 0.0));
     assert_eq!(
         state.pdf_views.get(&tab).copied().unwrap().0,
         3,
@@ -7345,12 +7925,77 @@ fn pdf_visible_page_confirms_anchor_pending() {
     state.settings.set_preview_continuous(true);
     state.pdf_views.insert(tab, (3, 1.0));
     state.pdf_anchor_pending = Some((tab, 3));
-    let _ = update(&mut state, Msg::PdfVisiblePage(3));
+    let _ = update(&mut state, Msg::PdfVisiblePage(3, 432.0));
     assert_eq!(
         state.pdf_anchor_pending, None,
         "la conferma visiva deve fermare la catena di scroll"
     );
     assert_eq!(state.pdf_views.get(&tab).copied().unwrap().0, 3);
+    // Anche a pagina invariata l'offset intra-pagina resta salvato.
+    assert_eq!(state.pdf_scrolls.get(&tab).copied(), Some(432.0));
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Regressione: con l'anteprima continua aperta, la modalità senza
+/// distrazioni smonta il pannello e lo stato dello scrollable si perde.
+/// L'offset Y salvato deve guidare il ripristino al ritorno.
+#[test]
+fn focus_mode_off_restores_pdf_scroll_offset() {
+    isolate_network();
+    let env = Env::new("pdf-scroll-focus");
+    let (mut state, mut rt) = fresh(&env, 1706, Doc::Tex);
+    let tab = state.active().unwrap();
+    state.settings.set_preview_continuous(true);
+    state.panels.right_open = true;
+    let png = oxi_pdf::render_page_png(oxi_pdf::text_pdf("pagina"), 0, 1.0).unwrap();
+    let handle = image::Handle::from_bytes(png);
+    state.pdf_previews.insert(
+        tab,
+        PdfPreview {
+            stamp: (0, 0, 0),
+            page: 1,
+            pages: 3,
+            zoom: 1.5,
+            handles: vec![Some(handle), None, None],
+            page_size: (595.0, 842.0),
+            sync_marker: None,
+            continuous: true,
+            crop: (0.0, 0.0, 0.0, 0.0),
+            crop_requested: (0.0, 0.0, 0.0, 0.0),
+            crops: vec![(0.0, 0.0, 0.0, 0.0)],
+            links: vec![Vec::new(), Vec::new(), Vec::new()],
+        },
+    );
+    state.pdf_views.insert(tab, (1, 1.5));
+    // Scroll continuo a metà pagina 2 (offset assoluto 1500): la pagina
+    // visibile resta la 1, ma l'offset va comunque salvato.
+    let _ = update(&mut state, Msg::PdfVisiblePage(1, 1500.0));
+    assert_eq!(state.pdf_scrolls.get(&tab).copied(), Some(1500.0));
+    assert_eq!(pdf_restore_y(&state, tab), Some(1500.0));
+    assert!(
+        pdf_scroll_restore_task(&state, tab).is_some(),
+        "task di ripristino assente"
+    );
+    // Focus mode accesa e spenta: al ritorno lo scroll punta al salvato.
+    let task = run_action(&mut state, Action::ToggleFocusMode);
+    drive(&mut state, task, &mut rt);
+    assert!(state.focus_mode);
+    let task = run_action(&mut state, Action::ToggleFocusMode);
+    drive(&mut state, task, &mut rt);
+    assert!(!state.focus_mode);
+    assert_eq!(
+        pdf_restore_y(&state, tab),
+        Some(1500.0),
+        "dopo la focus mode il ripristino non punta più all'offset salvato"
+    );
+    // Senza offset salvato: fallback alla cima della pagina ancorata.
+    state.pdf_scrolls.remove(&tab);
+    let (_, page_h) = pdf_page_metrics(&state.pdf_previews[&tab], preview_panel_width(&state));
+    assert_eq!(
+        pdf_restore_y(&state, tab),
+        Some(8.0 + (page_h + 8.0)),
+        "fallback: cima pagina 1 (seconda pagina, indice 1)"
+    );
     let _ = fs::remove_dir_all(&env.root);
 }
 

@@ -1543,7 +1543,7 @@ strings:
   oxipad.tooltip.build_profiles: Gestisce i profili di compilazione
   oxipad.tooltip.build_recipes: Sceglie la ricetta (profilo) per questo documento
   oxipad.tooltip.case: Cambia il maiuscolo della selezione
-  oxipad.tooltip.character_panel: Apre il pannello dei caratteri speciali
+  oxipad.tooltip.character_panel: Mostra il carattere al cursore (code point e byte UTF-8); si aggiorna mentre muovi il cursore
   oxipad.tooltip.check_updates: Mostra come ottenere gli aggiornamenti
   oxipad.tooltip.choose_citation: Sceglie una citazione dalla bibliografia
   oxipad.tooltip.clean_aux_now: Rimuove subito i file ausiliari di build

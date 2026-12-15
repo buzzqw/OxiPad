@@ -1,7 +1,7 @@
 # OxiPad: User Manual
 
-> Version 0.1.0: Advanced text editor based on **Rust/iced**
-> Platforms: Linux, Windows, FreeBSD
+> Version 1.0.x: Advanced text editor based on **Rust/iced**
+> Platforms: Linux (primary); Windows builds compile (`cargo check --target x86_64-pc-windows-gnu` passes for the editor/desktop crates when MinGW is present) but a full Windows run is not yet verified; macOS is untouched. See [Known limitations](#30-known-limitations).
 
 ---
 
@@ -33,26 +33,33 @@
 24. [Advanced search](#24-advanced-search)
 25. [Terminal](#25-terminal)
 26. [Vim Mode](#26-vim-mode)
+27. [Complete Menu Index (Appendix A)](#27-complete-menu-index-appendix-a)
+28. [Complete Settings Key Reference (Appendix B)](#28-complete-settings-key-reference-appendix-b)
+29. [Themes, Languages, Accessibility](#29-themes-languages-accessibility)
+30. [Known Limitations](#30-known-limitations)
+31. [User-defined Languages, Hex Editor, Crash Recovery](#31-user-defined-languages-hex-editor-crash-recovery)
 
 ---
 
 ## 1. Startup and Interface
 
 ```bash
-python main.py                    # opens with previous session or empty tab
-python main.py file1.py file2.md  # opens the specified files
+oxipad                    # opens with previous session or empty tab
+oxipad file1.py file2.md  # opens the specified files
 ```
+
+(The binary is built by `./install.sh` to `~/.local/bin/oxipad`; the development builds are `target/fast/oxipad` and `target/release/oxipad`.)
 
 If OxiPad is already open, files are sent to the existing session without opening a second one; see [section 16](#16-single-instance).
 
 The interface consists of:
 
-- **Menubar**: File / Edit / Search / View / Document / Tools / Plugins / Help (the **Help → Manual** entry opens this manual in the editor as a normal tab; **F1** opens context-sensitive help for the word under the cursor)
-- **Toolbar**: common actions with icons (icon set selectable: Lucide, Material, System)
-- **Tab bar**: one tab per open file; modified files show `*` in the title
-- **Editor**: main text area with syntax highlighting, line numbers, fold margin, symbol margin (bookmarks)
+- **Menubar**: File / Edit / Text / Lines / Search / View / Document / Tools / Build&Run / Plugins / Window, plus a conditional **LaTeX** menu (LaTeX documents only) or **Markdown** menu (Markdown documents only), and Help. The **Help → Manual** entry opens this manual in the editor as a normal tab; **F1** (Context Help) opens context-sensitive help for the word under the cursor. Every leaf is listed in [Appendix A](#27-complete-menu-index-appendix-a).
+- **Toolbar**: common actions with icons (Lucide icons are bundled under `assets/icons/lucide/`; the toolbar content is customizable via **View → Customize Toolbar…**, persisted in the `toolbar/items` key)
+- **Tab bar**: one tab per open file; modified files show `*` in the title; `Ctrl+Tab` shows the MRU popup
+- **Editor**: main text area with syntax highlighting, line numbers, fold margin, symbol margin (bookmarks), optional breadcrumbs bar, optional minimap strip drawn on the editor canvas (it is **not** a dock panel)
 - **Statusbar**: line/column, encoding, line ending, zoom, insert mode; with selected text shows `(selection: N chars / M bytes, K lines)`
-- **Dock panels**: File Browser, Project Manager, Function List, Preview, Build and Terminal panel
+- **Dock panels**: twelve left tabs (File, Structure/Function List, Plugins, Search in Files, Project, Include, Git, JSON/XML Structure, Hex Viewer, Web Search, AI Assistant, FTP/SFTP/SMB Navigator), four bottom tabs (Build, Terminal, Clipboard, Data (CSV); index 2 is intentionally free), and a right-side Preview panel. Panels dock to any of the four areas and can be tabbed; see [section 11](#11-side-and-bottom-panels) for the honest limits (no floating panel windows yet, except the Find panel's own floating mode)
 
 ---
 
@@ -66,12 +73,22 @@ The interface consists of:
 | Save | `Ctrl+S` |
 | Save as | (nessuna) |
 | Save all | `Shift+Ctrl+S` |
-| Reload from disk | `Shift+Ctrl+R` |
-| File properties | `Shift+Ctrl+V` |
+| Reload from disk | `Ctrl+Shift+R` |
+| Local history… | (none) — snapshots of the file on disk, restorable |
+| Diff with saved file | (none) — compares the in-memory buffer with the file on disk |
+| Restore As → Reload from Disk / Recent Files | (none) — reload, or reopen a recent file into this tab |
+| File properties | `Ctrl+Shift+V` |
+| Page setup | (none) — paper, orientation, margins (mm), pages per sheet, print order |
 | Print | `Ctrl+P` |
+| Print preview | (none) |
+| Generate PDF | (none) |
+| Export as… | (none) — e.g. PDF/DOCX/ODT/HTML where a converter is available |
 | Close tab | `Ctrl+W` |
-| Close all | `Shift+Ctrl+W` |
+| Close others | (none) — enabled only with more than one tab |
+| Close all | `Ctrl+Shift+W` |
 | Exit | `Ctrl+Q` |
+
+Save / Save As / Save All / Reload / Local History / Diff with saved file / Properties / Page Setup / Print / Print Preview / Generate PDF / Export as… / Close / Close All are enabled only when a document is open; Reload, Local History and Diff additionally require a path on disk, and Close Others requires at least two tabs. **Recent Files** shows up to 15 entries (`N  name — parent folder`), plus **Clear list** when non-empty; pinned paths (`file/pinned_paths`) stay at the top. The cap is `file/recent_max` (default 20).
 
 ### Recent Files
 **File → Recent Files** shows the last opened files. Click to reopen. The maximum count is configurable in Preferences.
@@ -81,7 +98,7 @@ Right-click a file to **pin** it at the top of the list or unpin it.
 Hold `Ctrl` and press `Tab` to open the tab popup in most-recently-used (MRU) order. Press `Tab` again to move forward, `Shift+Tab` to move backward, then release `Ctrl` to confirm; `Esc` cancels.
 
 ### New from Template
-**File → New from Template** creates a file with a ready-made header for: Python, HTML, LaTeX, Markdown, Bash, C/C++, JavaScript.
+**File → New from Template** creates a file with a ready-made header for: Python, HTML, Markdown, Bash, C/C++, JavaScript, Rust, Typst, and LaTeX (with its own sub-submenu: **article**, **beamer**, **report**).
 
 ### Drag & Drop
 Drag one or more files directly onto the window or editor to open them.
@@ -99,12 +116,9 @@ OxiPad monitors open files and responds in two distinct ways:
 - **Keep open** *(default)*: the tab stays open with the in-memory content (not saved to disk)
 
 ### Large Files and Paged Mode
-Files of at least 200 MB are loaded progressively and opened in paged mode, without loading the entire document into memory. The status bar shows the page, percentage, offset, and approximate global line.
+Very large files (≥ 64 MB, `MAPPED_SNAPSHOT_MIN_BYTES`) open on a memory mapping in piece mode: the first edit no longer copies the file, search streams in 8 MB line-aligned windows, and saving streams the pieces to a temporary file and renames it. In piece mode there are **no** syntax colours, folding or local completion (the status bar shows «⚠ Huge file» with a tooltip); Replace All and a few rare commands (Vim registers, sorting) may still build one full copy, and a regex match longer than 64 KB across two search windows can be missed. See [Known limitations](#30-known-limitations).
 
-- **◀ Previous page / Next page ▶**: navigate between pages; if the current page is modified, you are asked whether to save it, discard it, or cancel.
-- **Go to…**: jump to a percentage of the file.
-- **Ctrl+G**: in a paged file, opens the dialog for navigating to a global line.
-- **Save / Save as**: write in streaming mode without rebuilding the entire file in RAM.
+- **Save / Save as**: stream the pieces to a temporary file in the same folder, sync, keep permissions, and rename over the original.
 
 Operations that require the whole document, such as some global transformations and sorting all lines, are disabled or limited to the current page.
 
@@ -129,7 +143,12 @@ Operations that require the whole document, such as some global transformations 
 | Word count | (none) |
 | Word frequency | (none) |
 | Sort lines (dialog) | (none) |
+| Duplicate line | (none) |
+| Delete line | `Ctrl+Shift+K` |
+| Move line up / down | (none) |
 | Column Editor | `Alt+C` |
+
+The last four entries are the **Edit → Duplicate line / Delete line / Move line up / Move line down** items (writable documents only; Delete line is `Ctrl+Shift+K`). Undo/Redo require a writable document; Cut additionally requires a selection, Copy a selection, Paste/Delete a writable document, Copy file path/name a document with a path. The **Edit → Multi-cursor** submenu holds Select next/all occurrences, Add cursor above/below, Insert incremental numbers (writable only) and Remove extra cursors — see [section 12](#12-multi-cursor).
 
 **Copy file path / Copy file name**: copies the full path of the current file, or just the filename (without directory), to the clipboard. Useful for pasting into a terminal or another document.
 
@@ -244,7 +263,7 @@ Indentation is preserved: the comment is inserted after the leading whitespace, 
 
 **Unindent** (`Ctrl+U`): removes one indentation level from the current line or all selected lines, respecting the configured tab width.
 
-**Smart indentation**: adapts the current line's indentation to the surrounding code context using QScintilla's native auto-indent engine. Useful for realigning a line after manually moving it.
+**Smart indentation**: adapts the current line's indentation to the surrounding code context. Useful for realigning a line after manually moving it. (This is the internal formatter behind **Text → Format Document**, `Alt+Z`-style menu entry `Alt+Shift+F`; it is distinct from the LSP formatter in the Build menu, `Ctrl+Alt+Shift+F`, and from external formatters in the Tools menu, `Ctrl+Alt+Shift+D/S`.)
 
 **Remove trailing spaces**: scans every line of the document (or the selection) and removes all spaces and tabs at the end of the line, before the line terminator. Does not affect line content or leading indentation. This operation can also run automatically on save via the preference "Remove trailing spaces on save".
 
@@ -310,20 +329,17 @@ Sublime Text-style quick navigation. Opens a palette that behaves differently ba
 
 Navigate with `↑`/`↓`, confirm with `Enter`, close with `Esc`.
 
-### Quick Search Bar (`Ctrl+F`)
+### Quick Search Bar (`Ctrl+F`) and Incremental Search (`Ctrl+Shift+F2`)
 
-Shows and focuses the quick search bar in the toolbar (it can also be enabled from **View → Quick Search Bar**). While typing:
+> **Area in evolution.** The quick-search field, the incremental bar and the Find dock below are being reworked in the current worktree; this documents the code as of the manual pass (`crates/oxi-desktop/src/incremental.rs`, `find_dock.rs`, `toolbars.rs`). Re-check these paragraphs when that work lands.
 
-- with no prefix, it searches **open tab names** and the **text of open files**;
-- `>` searches **commands**;
-- `:` jumps to a **line**;
-- `@` searches for a **symbol** (def/class/function) in the current file.
+**View → Quick Search Bar** (`view/quick_search`, off by default) shows a search field in the toolbar. **Search → Quick Search…** (`Ctrl+F`) shows it and focuses it — if a document is open — without resetting an already-open incremental bar. Typing in that field drives the same incremental engine: matches are computed for the active document (literal text with typographic-quote/dash and accent equivalence, or a regex when enabled), highlighted in the editor, and `◀`/`▶` step through them (`F3`/`Shift+F3` also advance). A single-line selection is copied into the field when the bar opens. (The prefixed `>`/`:`/`@` modes belong to **Goto Anything**, next paragraph.)
 
-Use `↑`/`↓` to move through results, `Enter` to open the match and `Esc` to close the list. If there is a single-line selection in the editor, it is copied into the field. Text search treats typographic apostrophes, quotes and dashes as equivalent to their ASCII versions (`’`/`'`, `“”`/`"`, `–`/`-`) and accented letters in composed or decomposed form as the same character.
+**Search → Incremental Search** (`Ctrl+Shift+F2`, a checkable menu item) opens the incremental bar above the status bar: a query field with Case / Regex / Word toggles, a `current / total` counter (or “none”, or “regex ✗” for an invalid pattern), `F3`/`Shift+F3` stepping, and `Esc` to close (which also clears the editor highlights). Results refresh after edits or tab switches; at most 10,000 matches are kept. The navigation jump lands on the last occurrence starting before the caret.
 
-### Find Dialog (`Ctrl+Shift+F`)
+### Find and Replace Panel (`Ctrl+Shift+F` / `Ctrl+H`)
 
-The dialog has 4 tabs.
+The Find/Replace UI is a dock panel with 4 tabs (“Find”, “Replace”, “Find and Replace in Directory”, “Find and Replace in Open Documents”), shared find/replace histories, and — via its header buttons — a **floating mode** (`find/floating`) with an optional **transparent** mode (`find/transparent_enabled`, `find/opacity` 20–100 %, default 70; the docked panel ignores transparency, and hovering the floating panel makes it opaque). At most 500 occurrence rows are shown per list.
 
 #### Tab "Find"
 
@@ -333,7 +349,7 @@ The dialog has 4 tabs.
 |---|---|
 | Case sensitive | Distinguishes `Foo` from `foo` |
 | Whole word | Finds only `hello` and not `helloworld` |
-| Regular expression | Enables Python regex syntax |
+| Regular expression | Enables regex syntax (Rust `regex` engine, with a Python-compatibility layer — see [section 18](#18-regular-expressions-complete-reference)) |
 | Wrap search | Restarts from beginning/end at document end |
 | In selection | Searches only within selected text |
 | Auto-refresh results | Recalculates the list when the document changes |
@@ -385,7 +401,7 @@ Search (and optionally replace) in all files open in tabs.
 | Go to matching bracket | `Ctrl+]` |
 | Inline incremental search | `Ctrl+Shift+F2` |
 
-Incremental search calculates matches on a background snapshot, so typing remains responsive; results from an outdated snapshot are discarded.
+The incremental bar (above) recomputes matches whenever the document fingerprint changes, so results always belong to the current text. **Search → Replace in Files…** is a separate menu entry (no shortcut) opening the directory replace flow; **Search → Find and Replace in Directory…** is `Ctrl+Alt+F` and **Find and Replace in Open Documents** is `Ctrl+Shift+H` (requires a document). Replace requires a writable document; Quick Search, Find, Find Next/Previous, Go to Line, Go to Match and the bookmark/mark items require a document.
 
 ---
 
@@ -408,6 +424,8 @@ Accessible from **Search → Highlight in [color]** or with shortcuts:
 - **Without selection**: marks all occurrences of the word under the cursor
 
 Marks are independent: you can have red, green, and blue text simultaneously. Indicators draw a colored border **under** the text; text remains fully readable regardless of theme.
+
+> `Ctrl+0` is shared with **View → Reset Zoom**. The dispatcher resolves it by context (the same ambiguity existed upstream): if marks exist and the editor has focus, it clears the marks; otherwise it resets the zoom.
 
 ### Smart Highlight (automatic)
 
@@ -480,7 +498,7 @@ On deactivation, everything is restored to the file's original language. Each ta
 - All dock panels hidden
 - Window in fullscreen mode
 
-Press `F11` again (or `Ctrl+Shift+F11` or `Ctrl+F11`) to exit and restore the previous visibility of all elements. Ideal for focused writing sessions.
+Press `F11` again to exit and restore the previous visibility of all elements. Ideal for focused writing sessions.
 
 ### Zoom
 
@@ -493,7 +511,7 @@ Press `F11` again (or `Ctrl+Shift+F11` or `Ctrl+F11`) to exit and restore the pr
 Also `Ctrl+Mouse wheel` directly in the editor.
 
 ### Minimap
-The minimap is a proper dock panel, just like the File Browser, Preview, and other panels. It can be moved, floated, docked to any side (top, bottom, left, right), or detached as an independent window. Activate it from **View → Minimap**. Once visible, drag the title bar to reposition it like any other panel.
+The minimap is a strip drawn on the editor canvas (not a dock panel): enable it from **View → Minimap** (`editor/show_minimap`). Hovering it scrolls/jumps by line; with **View → Minimap: hover preview** (`editor/minimap_hover_preview`) resting the mouse on it for ~400 ms shows a floating excerpt of the code at that position. Enabling hover preview also turns the minimap on.
 
 ### Minimap: Hover Preview
 When enabled (**View → Minimap: hover preview**, or in **Preferences → Editor**), holding the mouse still on the minimap for approximately 400 ms shows a floating popup with a preview of the code at that position.
@@ -502,7 +520,19 @@ When enabled (**View → Minimap: hover preview**, or in **Preferences → Edito
 **View → Typewriter scrolling**: when active, the cursor line is always kept vertically centered on screen. Useful for long writing sessions.
 
 ### Git Blame Inline
-**View → Git Blame inline**: shows, below the line where the cursor is positioned, the author, relative age ("3 days ago"), and commit message of the last git commit that touched that line. Uses QScintilla annotations. Only works on files inside a git repository. Can be toggled from the View menu or **Preferences → Editor**.
+**View → Git Blame inline** (`editor/git_blame_inline`): shows, below the line where the cursor is positioned, the author, relative age ("3 days ago"), and commit message of the last git commit that touched that line. Only works on files inside a git repository. The companion **View → Git Changes in Margin (gutter)** (`editor/git_gutter`, on by default) marks added/modified/deleted lines in the margin.
+
+### Remaining View items
+
+- **Customize Toolbar…**: choose which actions appear on the toolbar (`toolbar/items`).
+- **Language Toolbar (LaTeX/Markdown)** (`Ctrl+Shift+L`, `view/lang_toolbar`): the contextual toolbar described below; off by default.
+- **Breadcrumbs** (`editor/breadcrumbs`): a navigation bar above the editor showing the symbol path at the caret.
+- **Enlarge Panel** (`view` panel zoom): enlarges the active dock panel.
+- **Dark Theme** (`theme/active` = the built-in "Dark" theme, `theme/follow_system` can follow the OS instead).
+- **Side Panel** submenu: Show side panel plus one check per left tab — File (`Ctrl+Shift+E`), Structure, Plugins, Search in Files, Project, Include, Git, JSON/XML Structure (`Ctrl+Shift+J`), Hex Viewer, Web Search, AI Assistant, FTP/SFTP/SMB Navigator — and **Side panel on the right** to move the whole column.
+- **Bottom Panel** submenu: Show bottom panel (`Ctrl+``) plus radio tabs Build, Terminal (`Ctrl+Shift+``), Clipboard, Data (CSV).
+- **Preview Panel** check and **Preview Position** submenu (Right / Bottom / Left radios, `view/preview_position`).
+- **Function List** (`Ctrl+Alt+G`, left tab 1) and **Include List** (left tab 5) are also direct View checks; **Character Panel** and **Global LaTeX References** require a document (the latter a LaTeX one).
 
 ### Language Toolbar (`View → Language Toolbar`)
 
@@ -544,14 +574,14 @@ path automatically; if text is selected, it is used as the label
 ### Preview (`F12`)
 Opens the Preview panel alongside the editor. Supports:
 
-- **Markdown**: HTML rendering in background, does not block the editor during typing. Supports LaTeX math formulas (`$...$`, `$$...$$`) via MathJax and Mermaid diagrams (` ```mermaid ` blocks) via Mermaid.js — both require an internet connection and are loaded automatically when present in the document. Mermaid rendering can be toggled in **Preferences → Preview**.
+- **Markdown**: HTML rendering in background, does not block the editor during typing. LaTeX math and Mermaid diagrams (` ```mermaid ` blocks) are rendered when the corresponding Preview settings are on (**Preferences → Preview**: Mermaid rendering, `preview/mermaid`, off by default, applies to already-open previews immediately); documents over 600 lines are split into rendered parts with ◀ ▶ navigation.
 - Wikilinks such as `[[document]]` are displayed in the preview as links using
   the document name (or the label after `|`); the `[[...]]` syntax remains
   unchanged in the source.
 - **HTML**: direct preview in the integrated web widget
 - **LaTeX**: navigable structure tree (sections, labels, figures, tables)
-- **reStructuredText**: rendering via docutils
-- **PDF**: display with PyMuPDF, continuous scrolling enabled by default, page navigation, zoom, and SyncTeX
+- **reStructuredText**: rendered when a converter (e.g. docutils/pandoc) is available; otherwise the Rust fallback is used
+- **PDF**: self-contained Rust viewer (`preview/renderer`: internal `hayro` by default, or Poppler `pdftoppm` when that toggle is on), continuous scrolling (`preview/continuous`), page navigation, zoom, margin crop (`preview/crop_*`, including auto-crop to content), link clicks (external and internal destinations; `/PageLabels` is still missing), text selection/search, and SyncTeX. Cursor ↔ preview sync is `preview/sync_cursor`; PDF-click → source is the reverse SyncTeX (`preview/sync_reverse`); an external viewer command (`zathura {PDF}`, empty = system default) can be set in Preferences → Preview.
 
 The preview updates automatically with a configurable delay (default 500ms). It does not update when the panel is hidden (saves CPU). For Markdown, the type is also recalculated when an untitled document is saved with a `.md` extension.
 
@@ -564,7 +594,7 @@ Holding the cursor still for half a second over certain elements, OxiPad shows a
 - **Images**: hover over `\includegraphics{...}`, `![...](...)`, or `<img src="...">` to see an image preview. Supports PNG, JPG, and also the first page of vector PDF files.
 - **Math equations**: in LaTeX and Markdown files, hover over a formula (`$E=mc^2$`, `$$...$$`, `\[...\]`, `\begin{equation}...\end{equation}`) to see it rendered at high resolution on a dark background.
 
-> These features require the optional libraries `pymupdf` (for PDFs) and `matplotlib` (for equations); see [section 17](#17-latex-support).
+> PDF/image thumbnails use the built-in Rust PDF/image engines; equation rendering uses the built-in math preview (see [section 17](#17-latex-support)). No Python libraries are required.
 
 ---
 
@@ -579,12 +609,12 @@ Holding the cursor still for half a second over certain elements, OxiPad shows a
 - **Read only**: blocks edits
 - **Write BOM**: adds Byte Order Mark for UTF-8/UTF-16
 - **Word wrap** (`Alt+Z`): wraps text on screen without modifying the file
-- **Spell Check (`F4`)**: activates red squiggle underlines for misspelled words. The dictionary language is independent of the interface language and is selected from **Document → Dictionary Language** (Italian, English, German, French, Spanish). Right-clicking a highlighted word shows up to 8 correction suggestions, "Add to dictionary", and "Ignore all". Ignores all-caps acronyms and words shorter than 3 characters.
-- **Dictionary Language**: Document submenu that selects the spell checker language independently of the interface language. The choice is saved between sessions.
-- **Spell engine**: if Hunspell with the language dictionary is installed, OxiPad uses it automatically and recognises inflected forms too; otherwise it falls back to its built-in word list. `.aff`/`.dic` files can be placed in the `hunspell` folder of the data directory. In LaTeX documents, commands, environments, options, paths and math blocks are ignored.
+- **Spell Check (`F4`)** and **Spelling Review…** (`Shift+F4`): activates red squiggle underlines for misspelled words, or walks through them one by one. Right-clicking a highlighted word shows up to 8 correction suggestions, "Add to dictionary", and "Ignore all". Ignores all-caps acronyms and words shorter than 3 characters.
+- **Dictionary Language**: Document submenu that selects the spell checker language independently of the interface language. Only dictionaries actually installed are listed (Hunspell `.aff`/`.dic` files in the `hunspell` folder of the data directory are scanned); with none installed, the historical six codes (it/en/de/fr/es/pl) are offered as fallback. The choice is saved (`spellcheck/language`, `spellcheck/user_words`).
+- **Spell engine**: if Hunspell with the language dictionary is installed, OxiPad uses it automatically and recognises inflected forms too; otherwise it falls back to its built-in word list. In LaTeX documents, commands, environments, options, paths and math blocks are ignored.
 - **Smart typography**: automatically converts "raw" characters to their proper typographic equivalents: `"..."` → `"..."`, `'...'` → `'...'`, `--` → `—`, `...` → `…`. Does not activate inside code blocks. Toggle from **Document → Smart typography** or from **Preferences → Editor → Writing**.
 - **Paragraph focus**: dims all text outside the current paragraph (delimited by blank lines) to aid concentration. The dim color adapts to light/dark themes automatically. Toggle from **Document → Paragraph focus**. Updates in real time while typing and when switching tabs.
-- **Toggle task (`Ctrl+Shift+L`)**: on a Markdown task list line (`- [ ] text` or `- [x] text`), toggles between completed and not completed. Works with `-`, `*`, `+` markers.
+- **Toggle task (`Ctrl+Alt+L`)**: on a Markdown task list line (`- [ ] text` or `- [x] text`), toggles between completed and not completed. Works with `-`, `*`, `+` markers. (Note: `Ctrl+Shift+L` is the Language Toolbar toggle in View.)
 - **Tail mode**: automatically follows the end of the file as new lines arrive, useful for logs and command output.
 
 ### File Type (Syntax Highlighting)
@@ -593,15 +623,13 @@ Holding the cursor still for half a second over certain elements, OxiPad shows a
 
 The **Automatic** entry (at the top of the menu) re-runs automatic detection based on file extension, special filename (Makefile, Dockerfile, .gitignore...) and content (shebang, `<?xml`, `\\documentclass`, etc.).
 
-**Languages with native QScintilla lexer** (fast, with code folding): Bash/Shell, Batch, C/C++, C#, CMake, CSS, Diff, Fortran, HTML, INI/Config, Java, JavaScript, JSON, LaTeX, Lua, Makefile, Markdown, Pascal, Perl, PostScript, Python, reStructuredText, Ruby, SPICE, SQL, TypeScript, Verilog, VHDL, XML, YAML.
+The selectable file types (in menu order) are: Bash/Shell, C#, C/C++, CMake, CSS, Dart, Diff, Elixir, Go, HTML, Haskell, INI/Config, JSON, Java, JavaScript, Julia, Kotlin, LaTeX, Lua, Makefile, Markdown, PHP, Python, R, Ruby, Rust, SQL, Scala, Swift, TOML, Plain Text, TypeScript, XML, YAML, reStructuredText — plus OxiPad-only entries (Typst and the user-defined languages below) appended in name order. All highlighting is done by the built-in Rust lexers with code folding where the grammar supports it; compiled lexers are shared between documents of the same language.
 
-**Additional languages via Pygments** (more precise syntax coverage): Dart, Elixir, Go, Haskell, Julia, Kotlin, PHP, R, Rust, Scala, Swift, TOML.
-
-Opening a file with extension `.go`, `.rs`, `.php`, `.swift`, `.kt`, `.scala`, `.dart`, `.r`, `.toml`, `.hs`, `.ex`, `.jl` automatically activates the corresponding Pygments lexer.
+The submenu also offers **Next Language** (cycle to the next type) and the user-language entries described in [section 31](#31-user-defined-languages-hex-editor-crash-recovery).
 
 ### Encoding
 
-**Document → Set Encoding**: changes the encoding for the next save. Supported encodings: UTF-8, UTF-8 BOM, Latin-1, CP1252, UTF-16 LE/BE, GB2312.
+**Document → Set Encoding**: changes the encoding for the next save. Supported encodings (menu order): UTF-8, UTF-8 BOM, UTF-16 LE, UTF-16 BE, ISO-8859-1 (Latin-1), ISO-8859-15, Windows-1252, GB2312, GBK, Big5, KOI8-R, ASCII.
 
 ### Line Endings
 
@@ -617,6 +645,13 @@ Opening a file with extension `.go`, `.rs`, `.php`, `.swift`, `.kt`, `.scala`, `
 | Spaces to Tabs | Converts space groups to tabs |
 | Fold all | Closes all foldable blocks |
 | Expand all | Opens all foldable blocks |
+| Remove markers | Clears all colour marks (section 5) |
+| Remove error indicators | Clears build/error squiggles from the document |
+| Word count / Word frequency… | See section 3 |
+| Writing goal… | Set a target word count for the document |
+| Insert/update Markdown table of contents (`Ctrl+Shift+U`) | Inserts or refreshes the generated TOC |
+| Insert Markdown wikilink | Opens a Markdown file selector and inserts `[[path]]` (or `[[path\|label]]` for a selection) |
+| Show Markdown backlinks | Lists documents linking to the current one |
 
 ---
 
@@ -690,6 +725,8 @@ The following variables are available in commands, accepted in both `${VAR}` and
 **Automatic recovery from corrupt auxiliary files**: when compilation fails with an error attributable to a `.aux`, `.toc`, `.lot`, `.lof`, or `.out` file (for example `Missing \begin{document}` or `Extra }`), OxiPad deletes only those files and retries compilation once, leaving `.bbl`, `.bcf`, and index files untouched. The feature is enabled by default and can be turned off from the **Build** menu. The automatic retry is limited to one per build, so a genuine source error cannot cause a loop.
 
 **Error navigation**: after a build with errors, use `Alt+↑` and `Alt+↓`, or the ▲/▼ buttons in the panel, to move to the previous or next error.
+
+**Complete Build menu.** Run (`F5`), Compile (`F6`), Build (`F7`), Compile and Show, Stop (only while running), Build Profiles… (`F8`), Next/Previous Error (`Alt+↓`/`Alt+↑`, only when diagnostics exist), then the checkable toggles: Clean LaTeX auxiliary files before/after compiling, Keep the .synctex.gz file, Clean auxiliary files now (action), ⚡ Draft Mode (no PDF produced), Run LaTeX auxiliary tools automatically, Auto-clean stale LaTeX auxiliary files and retry, Build on Save, Build while Editing, Build when Project Files Change, Unified Errors (LSP + Build). Below them: the LSP entries (Go to Definition `Ctrl+F12`, Show References `Shift+F12`, Rename Symbol `Shift+F6`, Format Document (LSP) `Ctrl+Alt+Shift+F`, Show Diagnostics; see [section 20](#20-lsp-language-server-protocol)), **Project Tasks…**, the **Active Profile:** submenu (Automatic (by extension) plus one radio per configured profile — builds always resolve the profile afresh), **SyncTeX: Show in PDF** (LaTeX documents only), LSP Completion (`Ctrl+Space`), LSP Hover Info and LSP Code Actions (`Ctrl+.`).
 
 Example: LaTeX compilation with pdflatex:
 ```
@@ -790,6 +827,13 @@ about 3 seconds on an Intel N97).
 | **Column Statistics** | Statistical analysis of numeric values in the current column |
 | **Shortcut Editor** | Customize keyboard shortcuts |
 | **Named Sessions** | Save and restore groups of files as named sessions |
+| **Compare Files…** | Open the two-file comparison (also `F9`, see Plugins) |
+| **Convert Text…** | Case/encoding/line-ending conversions on the selection or document |
+| **Reload Configuration** | Re-reads the settings file from disk |
+| **Open Terminal Here** | Opens the terminal panel in the current file's directory |
+| **Format Document / Format Selection** (`Ctrl+Alt+Shift+D` / `Ctrl+Alt+Shift+S`) | Run the configured external formatter (Tools → Formatter Preferences…); distinct from Text → Format Document and from the LSP formatter |
+| **Encrypt Selected Text… / Decrypt Selected Text…** (`Ctrl+Shift+E` / `Ctrl+Shift+W`) | AES-256-GCM (default) or ChaCha20-Poly1305 (see Plugins) |
+| **Open Settings (file)…** | Opens the TOML settings file itself in the editor |
 
 ### Line Operations (Tools → Line Operations)
 
@@ -831,9 +875,9 @@ Advanced operations on document lines. Applied to the selection (if present) or 
 
 ## 10. Plugins
 
-Plugins are loaded automatically from the `plugins/` folder. To install them, copy them into `plugins/` or place them in `plugins_to_copy/` and re-run `install.sh`.
+OxiPad has two plugin kinds. **Built-in Rust plugins** (in the `oxi-plugin` crate) are: Text Tools, Encrypt, Git, Hex Viewer, Compare & Merge, Code Formatter, REST Client, Web Search, LanguageTool, Spreadsheet, AI Assistant, Database, FTP/SFTP/SMB Navigator, Rich Text (conversions), Advanced Search — plus two built-in panels that are not registry plugins: Clipboard History and the PDF Viewer. Their commands appear under **Plugins → …** (Clipboard History `Ctrl+Alt+V`, Compare & Merge `F9`, Advanced Search `Ctrl+Alt+F`, AI Assistant `Ctrl+Alt+A`, REST Client `Ctrl+Alt+R`, Hex Viewer `Ctrl+Alt+H`), in upstream order; plugins disabled in the Plugin Manager (`plugin/disabled`) are hidden. Generic plugin commands need a document open.
 
-All plugins show Lucide icons in the Plugins menu (same style as the main toolbar). If the icons have not been downloaded yet, use **Help → Download icons** or the banner that appears at startup.
+**External signed WASM plugins** are managed from **Plugins → Plugin Manager…** (*Installed* and *Catalog* tabs). The catalog is a signed `index.json` at `plugin/catalog_url` (default: `https://raw.githubusercontent.com/buzzqw/OxiPad/master/catalog/index.json`, i.e. the `catalog/` folder of this repository); install/update/uninstall verify the index signature (Ed25519), per-file size and SHA-256, the plugin signature and id/version match, and replace files atomically. `file://` catalogs work for local testing. **Honest state:** this repository does not yet contain a published `catalog/` (no signed index is committed yet) and the repository becomes public at the first real release, so until then the default URL answers 404 and builds without the official signing key refuse catalog installs — both are shown in the dialog. Maintainers build/sign a catalog with `oxipad-plugin-sign catalog`. The sample plugin in `samples/hello-plugin/` shows the manifest format.
 
 | Plugin | Shortcut | Function |
 |---|---|---|
@@ -843,7 +887,7 @@ All plugins show Lucide icons in the Plugins menu (same style as the main toolba
 | **Database** | — | SQL client for SQLite, PostgreSQL, MySQL with AI query generation |
 | **Encrypt/Decrypt** | `Ctrl+Shift+E` / `Ctrl+Shift+W` | AES-256-GCM and ChaCha20-Poly1305 encryption of selected text or the entire file |
 | **FTP Browser** | — | Browse and edit files on FTP servers |
-| **Rich Text Editor** | — | WYSIWYG editor for .docx, .odt, .rtf, .html powered by Jodit (see [section 23](#23-rich-text-editor)) |
+| **Rich Text** | — | Built-in conversions on the selection/document: Markdown → HTML, Markdown → plain text, HTML → text, plain text → HTML, RTF → text (see [section 23](#23-rich-text-editor)) |
 | **Spreadsheet** | — | Full editor for CSV, XLSX, XLS, ODS (see [section 22](#22-spreadsheet)) |
 | **Git Integration** | — | Full Git panel (see below) |
 | **Hex Viewer** | `Ctrl+Alt+H` | View the current file in hexadecimal format |
@@ -851,7 +895,7 @@ All plugins show Lucide icons in the Plugins menu (same style as the main toolba
 | **REST Client** | `Ctrl+Alt+R` | HTTP request editor with wizard, collections and variable environments |
 | **Advanced search** | `Ctrl+Alt+F` | Advanced search and replace in the document: TEXT/REGEXP/LIKE modes, result queue, inline filter, replacement (see [section 24](#24-advanced-search)) |
 | **AI Assistant** | `Ctrl+Alt+A` | Integrated AI assistant in a dock panel |
-| **Terminal** | `Ctrl+Alt+T` | xterm.js terminal with native PTY as an independent dock panel (see [section 25](#25-terminal)) |
+| **Terminal** (bottom panel tab) | `Ctrl+Shift+`` | Persistent PTY shell with a real VT emulator (`alacritty_terminal`) as a bottom-panel tab (see [section 25](#25-terminal)) |
 | **Web Search** | — | Web and Wikipedia search on selected text from the context menu |
 
 ### REST Client
@@ -897,7 +941,7 @@ With tokens configured, you can create Pull Requests (GitHub) and Merge Requests
 
 ## 11. Side and Bottom Panels
 
-All panels are dock widgets: they can be moved, resized, detached as floating windows, or re-docked by dragging the title bar.
+All panels dock to any of the four areas (left/right/top/bottom) and can be tabbed with each other: drag a panel title (or tab) to an edge/centre drop target — the drag is transacted, with snapshot cancel via `Esc`/right-click — or use the ▲▼◀▶ buttons in the panel header. The layout persists in the session. **Floating windows are the remaining gap** (they need the multi-window daemon conversion); the one exception is the Find panel's own floating mode (section 4). The left column holds 12 tabs (File, Structure, Plugins, Search in Files, Project, Include, Git, JSON/XML Structure, Hex Viewer, Web Search, AI Assistant, FTP/SFTP/SMB Navigator); the bottom panel holds Build, Terminal, Clipboard and Data (CSV).
 
 ### File Browser (`Ctrl+Shift+E`)
 Left panel with the directory structure. Double-click a file to open it in the editor.
@@ -926,7 +970,7 @@ The **Include List** panel lists images, included files, and BibTeX references f
 
 ### Build Panel (`` Ctrl+` ``)
 
-A single bottom dock with three tabs. The terminal and search results have been moved to independent dock plugins (see [section 24](#24-search-pq) and [section 25](#25-terminal)).
+The Build tab of the bottom panel. The terminal is a separate bottom tab (section 25) and advanced-search results live in their own panel (section 24).
 
 **Tab "Build Output"**: text output of the build command with color-coded errors (red), warnings (yellow), and info (blue). The error list is clickable; click an error to jump to the line in the source file. After a successful LaTeX compilation, the PDF is automatically detected for the Preview panel.
 
@@ -1044,63 +1088,44 @@ On next startup, files are reopened automatically (if enabled in Preferences →
 
 **Auto-save on focus loss:** if enabled in Preferences → File → Auto-save, silently saves all modified files with a path on disk every time the window loses focus (e.g. switching to another application).
 
-**Named sessions:** via **Tools → Named Sessions** you can save and restore groups of files as named sessions independent of the automatic session.
+**Named sessions:** via **Tools → Session Manager…** you can save and restore groups of files as named sessions independent of the automatic session.
+
+**Crash recovery** (`file/crash_recovery`, on by default): every 30 s, unsaved/untitled buffers are written atomically to `<data>/recovery.json`. A regular exit removes it; if it is still there at startup, the last run crashed and a dialog lists the buffers: **Restore** reopens them (replacing older untitled session buffers, no duplicates), **Discard**/`Esc` keeps the file as `recovery.prev.json`. Restored file-backed buffers stay modified, so *Diff with saved file* shows the differences. Not covered: huge documents opened in piece mode.
+
+**Deferred session tabs** (`file/defer_session_tabs`, on by default; `file/defer_tabs_threshold_mb`, default 4 MB, 0 = never): documents restored from a session above the threshold are only loaded when first activated. `file/prefetch_budget_mb` (default 256) bounds background prefetching.
 
 ---
 
 ## 15. Preferences
 
-Open with `Ctrl+Alt+P` or **Tools → Preferences**. Changes can be applied immediately with **Apply** without closing the dialog.
+Open with `Ctrl+Alt+P` or **Tools → Preferences…**. The dialog has nine tabs (Editor, Appearance, File, Autocomplete, Preview, Build, Function List, Language, AI) plus **Reset to Defaults**, **OK**, **Cancel** and **Apply** buttons; the settings file path is shown at the bottom. Changes are visible immediately; **Apply** snapshots the current values, and **Cancel** (or ✕) restores the last applied snapshot (or the values at open time), while **OK** keeps them. Resetting to defaults also resets the (separate) formatter settings; build profiles and the session are kept. [Appendix B](#28-complete-settings-key-reference-appendix-b) lists **every** schema key with its default; below is what each tab exposes.
 
-### Editor Tab
-- Font and size
-- Tab width and indentation type (tabs/spaces)
-- Auto-indent
-- The Display section presents options in a 2-column layout. Checkboxes include: Line numbers, Code folding margin, Show spaces/tabs, Show end of line, Word wrap, Minimap, Minimap: hover preview, Git changes in margin, Git Blame inline
-- Panels visible at startup (build output, document structure)
-- **Writing**: group with two options for Markdown and plain text:
-  - *Smart typography*: auto-converts quotes, em dashes and ellipses
-  - *Paragraph focus*: enables dimming of text outside the current paragraph
+### Editor tab
+Font size (`editor/font_size`, ±), font family (`editor/font_family`, “Automatic” + installed monospace families), tab width (`editor/tab_width`), side-panel width, toggles: Line numbers, Word wrap, Minimap, Use tabs instead of spaces (`editor/use_tabs`), Auto-indent, **Vim mode** (`editor/vim_mode_enabled`, applies to open documents at once), guide column (`editor/edge_column`, 0 = off), typewriter dead-zone rows (`editor/typewriter_deadzone`); under “Editor tiling”: Split editor by dragging files onto edges (`view/tiling_enabled`) and edge-zone size (`view/tiling_edge_percent`, default 25 %). Applied immediately.
 
-### Appearance Tab
-- **Active theme**: selectable from combo; the change applies immediately to all open editors
-- **Theme editor**: edit colors of the current theme with real-time preview
-- **Import / Export theme**: JSON format, for sharing themes between installations
-- **Toolbar icon set**: Lucide (linear, modern), Material (Google, filled), System (native OS icons). If the set is not available locally, it is automatically downloaded from the internet when selected.
+### Appearance tab
+Active theme name with **Choose theme…**, **Import…**, **Export…** (JSON) and **Edit theme…** (live preview) buttons (`theme/active`, custom themes in `themes_custom.json`); Follow system theme (`theme/follow_system`); Toolbar visible (`view/toolbar`); under “Accessibility”: interface zoom 80–200 % (`view/ui_scale`, live), Minimum WCAG AA contrast (`theme/min_contrast`, raises editor palette and tokens of any theme to ≥ 4.5:1), Status bar (`view/statusbar`).
 
-### Files Tab
-- Default encoding (UTF-8, UTF-8 BOM, Latin-1, CP1252, UTF-16, GB2312)
-- Default line ending (LF, CRLF, CR)
-- Backup on save (`.bak`)
-- Remove trailing spaces on save
-- Add newline at end of file
-- Restore session at startup
-- Maximum number of recent files
-- **Periodic auto-backup**: interval in minutes and destination folder
-- **Auto-save**: automatically saves modified files when the window loses focus
+### File tab
+Default encoding (UTF-8, UTF-8-BOM, Latin-1, CP1252, GB2312, UTF-16), default line ending (LF/CRLF/CR); toggles: Backup on save (`.bak`), Trim trailing spaces on save, Add newline at end of file, Autosave on focus loss, Reload files changed on disk (`file/autoreload_on_change`), Load session documents only on activation (`file/defer_session_tabs`), defer threshold MB (0 = never), maximum recent files (`file/recent_max`), Crash recovery every 30 s (`file/crash_recovery`), Periodic autobackup, Autosave into the backup folder (`file/autosave_to_backup`), autobackup interval minutes and folder (empty = next to the file); under “Session”: Restore session, Restore unsaved buffers.
 
-### Autocomplete Tab
-- Enable/disable autocomplete
-- Sources: words in document, all open tabs, per-language snippets, API dictionaries, LSP
-- Activation threshold (minimum number of characters)
+### Autocomplete tab
+Enable autocomplete (`autocomplete/enabled`); source toggles Words from all tabs (`cross_tab`), Snippets, API dictionaries, LSP (`autocomplete/lsp`, off by default); activate after N characters (`autocomplete/threshold`, default 2); CWL directories for LaTeX completion (`latex/cwl_directories`, separated by `;` or `:`). Note: `Ctrl+Space` always requests LSP completion even with LSP completion items off (Build menu).
 
-### Preview Tab
-- Enable side preview panel
-- Editor cursor ↔ preview synchronization
-- Update delay in milliseconds
-- **Mermaid diagram rendering**: enable/disable automatic rendering of ` ```mermaid ` blocks (requires internet connection)
+### Preview tab
+Preview delay ms (`preview/delay_ms`, default 500); Cursor ↔ preview sync (`preview/sync_cursor`); Click in PDF → source (reverse SyncTeX, `preview/sync_reverse`); Mermaid rendering (`preview/mermaid`); Use Poppler (`pdftoppm`) for PDF preview (`preview/renderer` = `pdftoppm` vs internal `hayro`); External PDF viewer command (`preview/external_viewer_command`, e.g. `zathura {PDF}`, empty = system default).
 
-### Build Tab
-- **Auto-save before building**: automatically saves the file before running a build command
-- **Always keep output panel visible**: the Build panel stays open at all times
-- **Auto-build on file save**: trigger the build command automatically when saving a file
-- **Unified errors (LSP + Build)**: merge LSP diagnostics with build errors in a single view
-- **Max output lines**: configurable limit for the build log (default 10000) to prevent memory issues on long builds
-- **Build timeout**: maximum time in seconds (default 300); `0` disables the timeout
+### Build tab
+Save before building (`build/save_before`); Respect `% !TEX program` (`build/respect_magic_program`); Always keep output panel visible (`build/panel_always`); Build automatically on save (`build/trigger_on_save`); Unified errors (LSP + Build) (`build/unified_errors`); Auto-rerun LaTeX when more passes are needed (`build/auto_rerun`, on by default); build timeout seconds (`build/timeout_seconds`, default 300, 0 = never); maximum output lines (`build/output_max_lines`, default 10,000); external terminal: preset list plus custom command (`build/terminal_cmd`, `{DIR}` = folder, empty = internal panel).
 
-### Language Tab
-- Select the interface language among: Italian, English, German, French, Spanish
-- The change is applied immediately without restart
+### Function List tab
+Bundled per-language presets (name, extensions, pattern count) with enable/disable dots — enabled presets replace the built-in parsers for that language; selecting a preset shows its pattern kinds, each hideable per language (`function_list/hidden_kinds`, `hidden_kinds_by_lang`, `disabled_presets`); toggle “Project parser for multi-file LaTeX” (`function_list/latex_prefer_project_parser`).
+
+### Language tab
+Interface language chooser (Italian, English, German, Spanish, French, Polish, Russian, Chinese, Hindi — see [section 29](#29-themes-languages-accessibility); applied immediately, English fallback for missing strings); Shortcut profile chooser (OxiPad / Notepad++ / UltraEdit / VS Code, `editor/shortcut_profile`); Compact LaTeX menu toggle (`view/latex_menu_compact`, off by default — the snippet submenus move to the command palette); LanguageTool grammar check toggle + **LanguageTool Settings…** and **Formatter Settings…** buttons (separate panels/files).
+
+### AI tab
+Shows the current endpoint/model (`ai/endpoint`, `ai/model`) and opens the AI settings (`OXIPAD_AI_*` environment variables take precedence over saved values there).
 
 ---
 
@@ -1112,7 +1137,7 @@ The existing window is automatically brought to the foreground even if it was mi
 
 ```bash
 # If OxiPad is already open, this opens the file in the existing session
-python main.py new_file.py
+oxipad new_file.py
 ```
 
 Works automatically on Linux, Windows, and macOS without any configuration.
@@ -1124,7 +1149,7 @@ Works automatically on Linux, Windows, and macOS without any configuration.
 This section is a summary. See the dedicated [complete LaTeX manual](MANUAL_LATEX_EN.md)
 for the full build, preview, multi-file, SyncTeX and troubleshooting reference.
 
-OxiPad has comprehensive LaTeX support, but **advanced** features require optional libraries. The `install.sh` script interactively asks whether to install them: choose component **[1] Advanced LaTeX** when prompted. If you already have TeX Live installed, `synctex` is already available.
+OxiPad has comprehensive LaTeX support. The editor, checkers, PDF viewer and SyncTeX parsing are built in (Rust); the **external tools** (a TeX distribution, `synctex`, `texlab`, ChkTeX, …) are optional system programs — features that need them degrade to the built-in fallbacks when they are absent, and the missing entries are reported as skipped (see [Known limitations](#30-known-limitations)). `./install.sh --deps` can install the system libraries.
 
 ### Features Always Available (no extra dependencies)
 - **Full LaTeX syntax highlighting**
@@ -1144,34 +1169,15 @@ OxiPad has comprehensive LaTeX support, but **advanced** features require option
 - **TikZ checker**: reports drawing commands (`\draw`, `\path`, `\node`, etc.) without a terminating semicolon inside `tikzpicture`. The control construct `\foreach` does not require its own semicolon.
 - **LaTeX sections**: project structure also recognizes short titles such as `\section[Table of contents entry]{Full title}` and uses the short entry for navigation.
 
-### Features Requiring Optional Libraries
+### External tools (optional system programs)
 
-| Feature | Required library | Installation |
+| Feature | Needs | Fallback when absent |
 |---|---|---|
-| PDF preview (hover on `\includegraphics`) | `pymupdf` | `pip install pymupdf` |
-| PDF preview in Preview panel | `pymupdf` | `pip install pymupdf` |
-| Equation hover rendering (`$...$`, `$$...$$`) | `matplotlib` | `pip install matplotlib` |
-| Symbolic computation | `sympy` | `pip install sympy` |
-| SyncTeX (editor cursor ↔ PDF position) | `synctex` | included in TeX Live |
-
-**Install via install.sh** (recommended):
-```bash
-bash install.sh   # select [1] Advanced LaTeX when prompted
-```
-
-**Manual install:**
-```bash
-pip install pymupdf matplotlib sympy
-```
-
-On **Arch Linux**:
-```bash
-sudo pacman -S python-pymupdf python-matplotlib python-sympy texlive-bin
-```
-
-> On Debian/Ubuntu, if `pip` is blocked by the system package manager, `install.sh` automatically offers to install packages in a dedicated virtualenv (`<project>/.venv`).
-
-Optional features activate automatically if the libraries are present; no additional configuration is needed.
+| PDF preview / thumbnails | built-in Rust PDF engine (or Poppler with the Preview toggle) | — |
+| Equation hover rendering | built-in math preview | — |
+| SyncTeX editor ↔ PDF | `synctex` CLI from the TeX installation (a Tectonic round trip was verified on the pre-release machine; never verified on the N97 dev machine) | forward search unavailable, preview still opens |
+| Semantic navigation / completion | `texlab` (optional) | local multi-file parsing |
+| ChkTeX / lacheck / latexindent / tex-fmt | the respective binaries | internal checker stays active |
 
 ### Project tools and semantic navigation
 
@@ -1199,8 +1205,7 @@ checker and build infrastructure:
 
 ### External LaTeX tools
 
-The internal checker remains active independently. From **LaTeX → Strumenti
-progetto** you can explicitly run optional external tools:
+The internal checker remains active independently. From **LaTeX → Project Tools** you can explicitly run optional external tools:
 
 - **ChkTeX** or **lacheck**: diagnostics are parsed into a navigable list.
 - **latexindent**: formats the document only after a successful subprocess;
@@ -1273,7 +1278,7 @@ Drops in other languages continue to use the normal file-opening behavior.
 
 ## 18. Regular Expressions: Complete Reference
 
-Regexes use Python syntax (`re` module). Available wherever the "Regular expression" option is present. The inline manual appears automatically in the Find dialog when the checkbox is activated.
+Regexes use the Rust `regex` engine through a Python-compatibility layer (`crates/oxi-regex/src/python_compat.rs`): patterns are first compiled with `regex`, and constructs it cannot express fall back to `fancy-regex`. Available wherever the "Regular expression" option is present. The inline manual appears automatically in the Find panel when the checkbox is activated. Differences from Python `re`: the base Rust engine has no look-around or backreferences (those are handled by the fancy fallback when the pattern needs them), and `\d`/`\w`/`\s` are Unicode-aware by default. Replacement fields accept `\1`, `\2`, … and `\g<n>`.
 
 ### Basic Metacharacters
 
@@ -1449,11 +1454,15 @@ comments) from the LaTeX menu; they stay in the command palette
 | `F12` | Preview |
 | `Ctrl+Shift+E` | File Browser |
 | `Ctrl+Alt+G` | Function List |
-| `` Ctrl+` `` | Build and Terminal panel |
+| `` Ctrl+` `` | Show/hide Bottom Panel |
+| `Ctrl+Shift+`` | Terminal tab |
 | `Ctrl+Alt+N` | Plain text mode (per tab) |
-| `Ctrl+Alt+T` | Open integrated terminal |
+| `Ctrl+Shift+`` | Terminal tab |
+
+Note: `Ctrl+Alt+T` is **Text → Convert to Table → Markdown**, not the terminal.
 | `F4` | Spell check |
-| `Ctrl+Shift+L` | Toggle task (Markdown task list `[ ]` ↔ `[x]`) |
+| `Ctrl+Shift+L` | Toggle Language Toolbar |
+| `Ctrl+Alt+L` | Toggle task (Markdown task list `[ ]` ↔ `[x]`) |
 
 ### Multi-Cursor
 
@@ -1488,7 +1497,8 @@ comments) from the LaTeX menu; they stay in the command palette
 | `Ctrl+F12` | LSP: Go to definition |
 | `Shift+F12` | LSP: Show references |
 | `Shift+F6` | LSP: Rename symbol |
-| `Alt+Shift+F` | LSP: Format document |
+| `Alt+Shift+F` | Text: Format Document (internal) |
+| `Ctrl+Alt+Shift+F` | LSP: Format Document |
 | `Ctrl+Alt+A` | Open/close AI Assistant panel |
 | `F1` | Context help (opens manual at the word under the cursor) |
 
@@ -1518,7 +1528,9 @@ The LSP client activates automatically when you open a file whose language has a
 | **Go to definition** | `Ctrl+F12` or Tools → LSP |
 | **Show references** | `Shift+F12` |
 | **Rename symbol** | `Shift+F6` → enter new name |
-| **Format document** | `Alt+Shift+F` |
+| **Format document (LSP)** | `Ctrl+Alt+Shift+F` (Build menu) — distinct from internal **Text → Format Document** (`Alt+Shift+F`) and external format (`Ctrl+Alt+Shift+D`) |
+| **Code actions** | `Ctrl+.` |
+| **Completion on demand** | `Ctrl+Space` (also in the Build menu) |
 
 ---
 
@@ -1599,7 +1611,7 @@ You can also use **Plugins → Spreadsheet → Open spreadsheet...** to choose t
 When loading a CSV or TSV file for the first time, a wizard appears with:
 - Column separator choice: `,` `;` `\t` `|` `\` space or custom
 - "First row as header" checkbox
-- Text encoding combo (UTF-8, Latin-1, Windows-1252, ...), auto-detected with chardet
+- Text encoding combo (UTF-8, Latin-1, Windows-1252, ...), auto-detected by the built-in detector
 - Raw text preview (first 15 rows) and real-time updated table preview
 
 **Multi-sheet files (XLSX/XLS):**
@@ -1750,7 +1762,7 @@ Select the cells to display, then click **📊 Chart**. In the chart window:
 - The pie chart uses only the first numeric series (max 12 values)
 - **💾 Save image...** exports the chart as PNG, SVG, or PDF
 
-> Requires `matplotlib`: `pip install matplotlib`
+> Charts are rendered by the built-in Rust code; no extra dependency is required.
 
 ### Save and Export
 
@@ -1768,10 +1780,7 @@ The "Save as" dialog automatically updates the suggested extension when you chan
 
 | Format | Library | Installation |
 |---|---|---|
-| XLSX / XLSM (read + write) | `openpyxl` | `pip install openpyxl` |
-| XLS (read-only) | `xlrd` | `pip install xlrd` |
-| ODS (write) | `odfpy` | `pip install odfpy` |
-| CSV encoding detection | `chardet` | already included in requirements.txt |
+| XLSX / XLSM / ODS (read + write), XLS (read-only), CSV encoding detection | built-in Rust spreadsheet engine (`oxi-spreadsheet`) | — (no Python libraries) |
 
 ---
 
@@ -1779,69 +1788,7 @@ The "Save as" dialog automatically updates the suggested extension when you chan
 
 ## 23. Rich Text Editor
 
-The **Rich Text Editor** plugin opens `.doc`, `.docx`, `.odt`, `.rtf`, and `.html` documents in a full WYSIWYG tab powered by **Jodit 4** (MIT licence), embedded via QWebEngineView.
-
-### Opening files
-
-Files with extension `.doc`, `.docx`, `.odt`, `.rtf` are opened automatically as rich text when you use **File → Open** or drag them into the editor.
-
-You can also use **Plugin → Rich Text Editor → Open document…** to browse manually, or **New document** to start a blank document.
-
-### Interface
-
-The top toolbar provides:
-
-| Button | Function |
-|---|---|
-| 💾 Save | Save in the original format (`Ctrl+S`) |
-| 📁 Save as… | Choose format and path (`Ctrl+Shift+S`) |
-| 📄 Export PDF | Export the document as PDF via Qt |
-| ✎ Open as text | Convert current HTML to a new text tab |
-
-The Jodit built-in toolbar (inside the editor area) includes: bold, italic, underline, strikethrough, superscript/subscript, lists, indents, font, size, colour, tables, images, links, alignment, undo/redo, find, HTML source, fullscreen.
-
-### Supported formats
-
-| Format | Read | Write | Dependency |
-|---|---|---|---|
-| `.html` / `.htm` | native | native | — |
-| `.docx` | `mammoth` | `htmldocx` / `python-docx` | `pip install mammoth htmldocx` |
-| `.doc` (Word 97-2003) | `libreoffice` + `mammoth` | — | system LibreOffice install |
-| `.odt` / `.rtf` | `pandoc` | `pandoc` | system pandoc install |
-| `.pdf` | — | Qt (print) | PyQt6-WebEngine |
-
-> **Note on writing `.doc`**: the legacy binary Word 97-2003 format is not supported for writing. Save as `.docx` or `.odt` instead.
-
-### First-time setup — Jodit
-
-Jodit assets are bundled in `ui/assets/jodit/`. If they are missing (incomplete manual install) use **Plugin → Rich Text Editor → Download Jodit dependencies…** to fetch them automatically.
-
-### Optional dependencies
-
-```bash
-pip install mammoth htmldocx        # DOCX read/write
-pip install PyQt6-WebEngine         # required for the widget
-# pandoc: system-level install for ODT/RTF
-# libreoffice: system-level install for .doc (Word 97-2003)
-```
-
-#### What happens if LibreOffice is not installed?
-
-If you open a `.doc` file without LibreOffice installed, OxiPad shows an error dialog:
-
-> *"LibreOffice not found — install libreoffice to open .doc files"*
-
-The file is **not** opened as raw text: the `.doc` format is binary and unreadable without conversion. To open the file you have two options:
-- Install LibreOffice (`sudo pacman -S libreoffice-still` / `sudo apt install libreoffice` / `sudo dnf install libreoffice`)
-- Convert the file to `.docx` first using LibreOffice or Word, then open normally
-
-#### What happens if pandoc is not installed?
-
-For `.odt` and `.rtf` files, if the `pandoc` command is not available, OxiPad shows:
-
-> *"pandoc not found — install pandoc to open ODT/RTF files"*
-
-Install pandoc with: `sudo pacman -S pandoc` / `sudo apt install pandoc` / `sudo dnf install pandoc`
+The built-in **Rich Text** plugin (`oxipad.richtext`) exposes five conversions on the selection (or the whole document): **Markdown → HTML**, **Markdown → plain text**, **HTML → text**, **plain text → HTML** and **RTF → text**, from the Plugins menu or its panel. There is no Jodit/WebEngine WYSIWYG editor in the Rust build: documents are edited as text, and rich formats go through **File → Generate PDF / Export as…** (DOCX/ODT exports are produced by the built-in exporters and embed local PNG/JPEG/GIF/BMP/WebP images resolved against the source folder; remote or unreadable images keep their alt-text placeholder). Opening a `.docx`/`.odt` for editing as rich text is **not** supported — convert to Markdown/HTML first. (The old Python build's Jodit-based editor was dropped in the Rust rewrite.)
 
 ---
 
@@ -1889,13 +1836,7 @@ Right-click on a result row: copy line text, position, all occurrences, or CSV; 
 
 ## 25. Terminal
 
-The **Terminal** plugin (`Ctrl+Alt+T`, or **Plugins → Terminal**) exposes the integrated terminal (xterm.js + shell with native PTY) as an independent dock panel, repositionable and floatable like any other panel.
-
-- Automatically syncs with the directory of the file open in the editor on tab change.
-- Supports any interactive program: vim, Python REPL, ssh, git, compilers.
-- No external dependencies; works on Linux, Windows, and macOS.
-
-The panel can be docked to any side of the window (top, bottom, left, right) or detached as an independent window by dragging the title bar.
+The **Terminal** bottom-panel tab (View → Bottom Panel → Terminal, `Ctrl+Shift+``) is a persistent PTY shell rendered by a real VT emulator (`alacritty_terminal`, the same engine family as Zed): alternate screen, scrollback, colours and cursor shapes included. It syncs to the active file's directory on tab change, runs any interactive program (vim, Python REPL, ssh, git, compilers), and **Tools → Open Terminal Here** opens it in the current folder. **Tools → Preferences → Build** can instead point “Open Terminal Here” at an external terminal (preset list or custom command with `{DIR}`). Build profiles keep their own streamed output (optionally PTY/interactive via the panel toggle); terminal builds keep piped stdout with `/dev/null` stdin. No external dependency is needed for the internal terminal.
 
 ---
 
@@ -1917,4 +1858,998 @@ Press `:` in `NORMAL` mode to open the Vim command prompt, which shows examples 
 
 ---
 
+## 27. Complete Menu Index (Appendix A)
+
+Every top-level menu and submenu, with each entry. Shortcuts are the ones bound in `crates/oxi-desktop/src/menu.rs` (customizable via the Shortcut Editor; a shortcut profile may rebind them — section 19). “✓” = checkable item. Entries marked **Rust extra** exist in the Rust menu but not in the legacy `fixtures/ui/menubar.json` export (507 unique paths including the 13 top-level menus, pinned by `fixtures/ui/parity.tsv`: 460 `ok`, 4 `non-applicabile`). Dynamic entries (recent files, open tabs, encodings, dictionaries, build profiles, saved macros, plugins, user languages) are one menu item per element.
+
+### File
+
+| Entry | Shortcut | Notes |
+|---|---|---|
+| New | `Ctrl+N` |  |
+| New from Template | `` |  |
+| New from Template > Python | `` |  |
+| New from Template > HTML | `` |  |
+| New from Template > Markdown | `` |  |
+| New from Template > Bash | `` |  |
+| New from Template > C/C++ | `` |  |
+| New from Template > JavaScript | `` |  |
+| New from Template > LaTeX | `` |  |
+| New from Template > LaTeX > article | `` |  |
+| New from Template > LaTeX > beamer | `` |  |
+| New from Template > LaTeX > report | `` |  |
+| Open... | `Ctrl+O` |  |
+| Open Selected File | `Ctrl+Shift+O` |  |
+| Recent Files | `` |  |
+| Recent Files > No results found for "". | `` |  |
+| Save | `Ctrl+S` |  |
+| Save As... | `` |  |
+| Save All | `Ctrl+Shift+S` |  |
+| Reload from Disk | `Ctrl+Shift+R` |  |
+| Diff with saved file | `` |  |
+| Restore As | `` |  |
+| Restore As > Reload from Disk | `` |  |
+| Restore As > Recent Files | `` |  |
+| Properties | `Ctrl+Shift+V` |  |
+| Page Setup | `` |  |
+| Print... | `Ctrl+P` |  |
+| Print Preview | `` |  |
+| Generate PDF | `` |  |
+| Export as… | `` |  |
+| Close | `Ctrl+W` |  |
+| Close Others | `` |  |
+| Close All | `Ctrl+Shift+W` |  |
+| Quit | `Ctrl+Q` |  |
+| **Rust extra:** Local History… (requires a path on disk) | | |
+| **Rust extra:** Clear Recent Files (in Recent Files submenu, when non-empty) | | |
+| **Rust extra:** Templates: Rust, Typst (plus LaTeX article/beamer/report) | | |
+
+### Edit
+
+| Entry | Shortcut | Notes |
+|---|---|---|
+| Undo | `Ctrl+Z` |  |
+| Redo | `Ctrl+Y` |  |
+| Cut | `Ctrl+X` |  |
+| Copy | `Ctrl+C` |  |
+| Paste | `Ctrl+V` |  |
+| Delete | `Del` |  |
+| Select All | `Ctrl+A` |  |
+| Copy File Path | `` |  |
+| Copy File Name | `` |  |
+| 🖊  Multi-cursor | `` |  |
+| 🖊  Multi-cursor > Select Next Occurrence | `Ctrl+D` |  |
+| 🖊  Multi-cursor > Select All Occurrences | `Ctrl+Shift+D` |  |
+| 🖊  Multi-cursor > Add Cursor Above | `Ctrl+Alt+Up` |  |
+| 🖊  Multi-cursor > Add Cursor Below | `Ctrl+Alt+Down` |  |
+| 🖊  Multi-cursor > Insert Incremental Numbers | `Ctrl+Alt+Shift+C` |  |
+| 🖊  Multi-cursor > Remove Extra Cursors | `Esc` |  |
+| **Rust extra:** Duplicate Line | | |
+| **Rust extra:** Delete Line (Ctrl+Shift+K) | | |
+| **Rust extra:** Move Line Up | | |
+| **Rust extra:** Move Line Down | | |
+
+### Text
+
+| Entry | Shortcut | Notes |
+|---|---|---|
+| Bold | `Ctrl+B` |  |
+| Italic | `Ctrl+I` |  |
+| Strikethrough | `Ctrl+Shift+X` |  |
+| Wrap in Environment... | `Alt+E` |  |
+| Toggle Comment | `Ctrl+E` |  |
+| Comment Line(s) | `` |  |
+| Uncomment Line(s) | `` |  |
+| Align Table | `Alt+T` |  |
+| Convert to table | `` |  |
+| Convert to table > Markdown | `Ctrl+Alt+T` |  |
+| Convert to table > LaTeX tabularx | `` |  |
+| Increase Indent | `Ctrl+Shift+I` |  |
+| Decrease Indent | `Ctrl+U` |  |
+| Smart Indent | `` |  |
+| Trim Trailing Whitespace | `` |  |
+| Convert Tabs to Spaces | `` |  |
+| Convert Spaces to Tabs | `` |  |
+| Column Editor… | `Alt+C` |  |
+| Join Lines | `` |  |
+| Insert Line Break | `` |  |
+| Wrap Lines/Block | `` |  |
+| UPPERCASE | `` |  |
+| lowercase | `` |  |
+| Title Case | `` |  |
+| iNVERT cASE | `Ctrl+Alt+U` |  |
+| Insert Date/Time | `` |  |
+| Format Document | `Alt+Shift+F` |  |
+
+### Lines
+
+| Entry | Shortcut | Notes |
+|---|---|---|
+| Sort Lines... | `` |  |
+| Sort Lines Ascending | `` |  |
+| Sort Lines Descending | `` |  |
+| Sort by Length (↑) | `` |  |
+| Sort by Length (↓) | `` |  |
+| Sort Randomly | `` |  |
+| Remove Duplicate Lines (Sorted) | `` |  |
+| Remove Duplicate Lines (Ordered) | `` |  |
+| Remove Unique Lines | `` |  |
+| Keep Unique Lines | `` |  |
+| Remove Empty Lines | `` |  |
+| Remove Whitespace Lines | `` |  |
+| Remove Every Nth Line... | `` |  |
+
+### Search
+
+| Entry | Shortcut | Notes |
+|---|---|---|
+| Command list... | `Ctrl+Shift+P` |  |
+| Go to... (file, line, symbol) | `Ctrl+Shift+G` |  |
+| Quick Search... | `Ctrl+F` |  |
+| Find... | `Ctrl+Shift+F` |  |
+| Find Next | `F3` |  |
+| Find Previous | `Shift+F3` |  |
+| Replace... | `Ctrl+H` |  |
+| Find  Replace in Directory... | `Ctrl+Alt+F` |  |
+| Find  Replace in Open Documents | `Ctrl+Shift+H` |  |
+| Go to Line... | `Ctrl+G` |  |
+| Go to Match (bracket/environment) | `Ctrl+]` |  |
+| Toggle Bookmark | `Ctrl+F2` |  |
+| Next Bookmark | `F2` |  |
+| Previous Bookmark | `Shift+F2` |  |
+| Clear All Bookmarks | `` |  |
+| **Rust extra:** Incremental Search (checkable, Ctrl+Shift+F2) | | |
+| **Rust extra:** Automatic Word Highlight (checkable) | | |
+| **Rust extra:** Highlight in Red/Green/Blue/Orange/Purple (Ctrl+1…Ctrl+5) | | |
+| **Rust extra:** Remove All Marks (Ctrl+0 — shared with Zoom Reset, see section 5) | | |
+| **Rust extra:** Replace in Files… | | |
+
+### View
+
+| Entry | Shortcut | Notes |
+|---|---|---|
+| Toolbar | `` | ✓ checkable |
+| Customize Toolbar… | `` |  |
+| Quick Search Bar | `` | ✓ checkable |
+| Language Toolbar (LaTeX/Markdown) | `Ctrl+Shift+L` | ✓ checkable |
+| Status Bar | `` | ✓ checkable |
+| Line Numbers | `` | ✓ checkable |
+| Fold Margin | `` | ✓ checkable |
+| Show Whitespace | `` | ✓ checkable |
+| Show End of Line | `` | ✓ checkable |
+| Minimap | `` | ✓ checkable |
+| Minimap: hover preview | `` | ✓ checkable |
+| Build  Terminal Panel | `Ctrl+`` | ✓ checkable |
+| Terminal | `Ctrl+Shift+`` |  |
+| File Browser | `Ctrl+Shift+E` | ✓ checkable |
+| Project Manager | `` | ✓ checkable |
+| Character Panel | `` | ✓ checkable |
+| Global LaTeX References | `` | ✓ checkable |
+| Show/Hide Preview | `F12` | ✓ checkable |
+| Zoom In | `Ctrl+=` |  |
+| Zoom Out | `Ctrl+-` |  |
+| Reset Zoom | `Ctrl+0` |  |
+| Split View | `` |  |
+| Split View > Split View (Left/Right) | `Ctrl+Alt+2` |  |
+| Split View > Split View (Top/Bottom) | `Ctrl+Alt+3` |  |
+| Split View > Rotate Split | `Ctrl+Alt+R` |  |
+| Split View > Move Tab to Other Panel | `Ctrl+Alt+M` |  |
+| Split View > Sync Cursor Between Panels | `` | ✓ checkable |
+| Split View > Sync Zoom Between Panels | `` | ✓ checkable |
+| Split View > Close Split View | `Ctrl+Alt+1` |  |
+| Split View > Close Panel | `Ctrl+Alt+W` |  |
+| Focus Mode (Distraction-Free) | `F11` | ✓ checkable |
+| Typewriter Mode (centered line) | `` | ✓ checkable |
+| Plain Text Mode | `Ctrl+Alt+N` | ✓ checkable |
+| Git Changes in Margin (gutter) | `` | ✓ checkable |
+| Git Blame Inline (author per line) | `` | ✓ checkable |
+| **Rust extra:** Breadcrumbs (checkable) | | |
+| **Rust extra:** Enlarge Panel (checkable) | | |
+| **Rust extra:** Dark Theme (checkable) | | |
+| **Rust extra:** Side Panel submenu (12 left tabs + Show Side Panel + Side Panel on the Right) | | |
+| **Rust extra:** Bottom Panel submenu (Build / Terminal / Clipboard / Data (CSV) radios) | | |
+| **Rust extra:** Preview Panel (checkable) | | |
+| **Rust extra:** Preview Position submenu (Right/Bottom/Left radios) | | |
+| **Rust extra:** Function List (Ctrl+Alt+G) | | |
+| **Rust extra:** Include List | | |
+| **Rust extra:** JSON/XML Structure (Ctrl+Shift+J) | | |
+| **Rust extra:** Git Changes in Margin (gutter) (checkable) | | |
+
+### Document
+
+| Entry | Shortcut | Notes |
+|---|---|---|
+| Word Wrap | `Alt+Z` | ✓ checkable |
+| Auto Indent | `` | ✓ checkable |
+| Auto-indent on Paste | `` | ✓ checkable |
+| Auto-close Brackets/Quotes | `` | ✓ checkable |
+| Spell Check | `F4` | ✓ checkable |
+| Spelling Review... | `Shift+F4` |  |
+| Smart typography | `` | ✓ checkable |
+| Paragraph focus | `` | ✓ checkable |
+| Dictionary Language | `` |  |
+| Dictionary Language > Italiano | `` | ✓ checkable |
+| Dictionary Language > English | `` | ✓ checkable |
+| Dictionary Language > Deutsch | `` | ✓ checkable |
+| Dictionary Language > Français | `` | ✓ checkable |
+| Dictionary Language > Español | `` | ✓ checkable |
+| Dictionary Language > Polski | `` | ✓ checkable |
+| Indent Type | `` |  |
+| Indent Type > Tab size (Tab) | `` | ✓ checkable |
+| Indent Type > Use spaces instead of tabs | `` | ✓ checkable |
+| Indent Width | `` |  |
+| Read Only | `` | ✓ checkable |
+| Write Unicode BOM | `` | ✓ checkable |
+| Follow file (tail -f) | `` | ✓ checkable |
+| Set File Type | `` |  |
+| Set File Type > Auto | `` |  |
+| Set File Type > Bash/Shell | `` | ✓ checkable |
+| Set File Type > C# | `` | ✓ checkable |
+| Set File Type > C/C++ | `` | ✓ checkable |
+| Set File Type > CMake | `` | ✓ checkable |
+| Set File Type > CSS | `` | ✓ checkable |
+| Set File Type > Dart | `` | ✓ checkable |
+| Set File Type > Diff | `` | ✓ checkable |
+| Set File Type > Elixir | `` | ✓ checkable |
+| Set File Type > Go | `` | ✓ checkable |
+| Set File Type > HTML | `` | ✓ checkable |
+| Set File Type > Haskell | `` | ✓ checkable |
+| Set File Type > INI/Config | `` | ✓ checkable |
+| Set File Type > JSON | `` | ✓ checkable |
+| Set File Type > Java | `` | ✓ checkable |
+| Set File Type > JavaScript | `` | ✓ checkable |
+| Set File Type > Julia | `` | ✓ checkable |
+| Set File Type > Kotlin | `` | ✓ checkable |
+| Set File Type > LaTeX | `` | ✓ checkable |
+| Set File Type > Lua | `` | ✓ checkable |
+| Set File Type > Makefile | `` | ✓ checkable |
+| Set File Type > Markdown | `` | ✓ checkable |
+| Set File Type > PHP | `` | ✓ checkable |
+| Set File Type > Python | `` | ✓ checkable |
+| Set File Type > R | `` | ✓ checkable |
+| Set File Type > Ruby | `` | ✓ checkable |
+| Set File Type > Rust | `` | ✓ checkable |
+| Set File Type > SQL | `` | ✓ checkable |
+| Set File Type > Scala | `` | ✓ checkable |
+| Set File Type > Swift | `` | ✓ checkable |
+| Set File Type > TOML | `` | ✓ checkable |
+| Set File Type > Plain Text | `` | ✓ checkable |
+| Set File Type > TypeScript | `` | ✓ checkable |
+| Set File Type > XML | `` | ✓ checkable |
+| Set File Type > YAML | `` | ✓ checkable |
+| Set File Type > reStructuredText | `` | ✓ checkable |
+| Set Encoding | `` |  |
+| Set Encoding > UTF-8 | `` | ✓ checkable |
+| Set Encoding > UTF-8 BOM | `` | ✓ checkable |
+| Set Encoding > UTF-16 LE | `` | ✓ checkable |
+| Set Encoding > UTF-16 BE | `` | ✓ checkable |
+| Set Encoding > ISO-8859-1 (Latin-1) | `` | ✓ checkable |
+| Set Encoding > ISO-8859-15 | `` | ✓ checkable |
+| Set Encoding > Windows-1252 | `` | ✓ checkable |
+| Set Encoding > GB2312 | `` | ✓ checkable |
+| Set Encoding > GBK | `` | ✓ checkable |
+| Set Encoding > Big5 | `` | ✓ checkable |
+| Set Encoding > KOI8-R | `` | ✓ checkable |
+| Set Encoding > ASCII | `` | ✓ checkable |
+| Set Line Ending | `` |  |
+| Set Line Ending > LF (Unix) | `` | ✓ checkable |
+| Set Line Ending > CRLF (Windows) | `` | ✓ checkable |
+| Set Line Ending > CR (Mac) | `` | ✓ checkable |
+| Clone Document | `` |  |
+| Fold All | `` |  |
+| Unfold All | `` |  |
+| Remove Markers | `` |  |
+| Remove Error Indicators | `` |  |
+| Toggle task | `Ctrl+Alt+L` |  |
+| Insert/update Markdown table of contents | `Ctrl+Shift+U` |  |
+| Insert Markdown wikilink | `` |  |
+| Show Markdown backlinks | `` |  |
+| Word Count | `` |  |
+| Word Frequency... | `` |  |
+| Writing Goal... | `` |  |
+| **Rust extra:** Next Language | | |
+| **Rust extra:** Define User Language… | | |
+| **Rust extra:** Reload User Languages | | |
+| **Rust extra:** Remove Markers | | |
+| **Rust extra:** Remove Error Indicators | | |
+| **Rust extra:** Writing Goal… | | |
+| **Rust extra:** Toggle Task (Ctrl+Alt+L) | | |
+
+### Tools
+
+| Entry | Shortcut | Notes |
+|---|---|---|
+| Record Macro | `` |  |
+| Stop Recording | `` |  |
+| Play Macro | `` |  |
+| Run Macro N Times... | `` |  |
+| Save Macro... | `` |  |
+| Load Macro... | `` |  |
+| Session Manager... | `` |  |
+| Compare Files... | `` |  |
+| Color Picker... | `` |  |
+| Regular Expression Tester... | `` |  |
+| Number Converter... | `` |  |
+| Column Statistics… | `Ctrl+Alt+S` |  |
+| Insert Placeholder Text (Lorem Ipsum)… | `` |  |
+| Convert Text… | `` |  |
+| Keyboard Shortcuts Editor... | `` |  |
+| Reload Configuration | `` |  |
+| Preferences... | `Ctrl+Alt+P` |  |
+| Open Terminal Here | `` |  |
+| **Rust extra:** Macro: Run Macro to End of File | | |
+| **Rust extra:** Run Rhai Script… | | |
+| **Rust extra:** Saved Macros submenu (every .json macro and .rhai script in macros/) | | |
+| **Rust extra:** Convert Text… | | |
+| **Rust extra:** Open Settings (file)… | | |
+| **Rust extra:** Reload Configuration | | |
+
+### Build/Run
+
+| Entry | Shortcut | Notes |
+|---|---|---|
+| Run | `F5` |  |
+| Compile | `F6` |  |
+| Build | `F7` |  |
+| Build  View | `` |  |
+| Stop | `` |  |
+| Build Profiles... | `F8` |  |
+| Next error | `Alt+Down` |  |
+| Previous error | `Alt+Up` |  |
+| Clean LaTeX auxiliary files before compiling | `` | ✓ checkable |
+| Clean LaTeX auxiliary files after compiling | `` | ✓ checkable |
+| Keep the .synctex.gz file | `` | ✓ checkable |
+| Clean auxiliary files now | `` |  |
+| ⚡ Draft Mode (no PDF) | `` | ✓ checkable |
+| Run LaTeX auxiliary tools automatically | `` | ✓ checkable |
+| Auto-clean stale LaTeX auxiliary files and retry | `` | ✓ checkable |
+| Build on Save | `` | ✓ checkable |
+| Build while editing | `` | ✓ checkable |
+| Build when project files change | `` | ✓ checkable |
+| Unified Errors (LSP + Build) | `` | ✓ checkable |
+| Go to Definition | `Ctrl+F12` |  |
+| Find References | `Shift+F12` |  |
+| Rename Symbol | `Shift+F6` |  |
+| Format Document (LSP) | `Ctrl+Alt+Shift+F` |  |
+| Show Diagnostics | `` |  |
+| **Rust extra:** Compile and Show | | |
+| **Rust extra:** Active Profile: submenu (Automatic + one radio per profile) | | |
+| **Rust extra:** SyncTeX: Show in PDF (LaTeX only) | | |
+| **Rust extra:** LSP Completion (Ctrl+Space) | | |
+| **Rust extra:** LSP Hover Info | | |
+| **Rust extra:** LSP Code Actions… (Ctrl+.) | | |
+| **Rust extra:** Project Tasks… | | |
+
+### Plugins
+
+| Entry | Shortcut | Notes |
+|---|---|---|
+| Plugin Manager... | `` |  |
+
+### Windows
+
+| Entry | Shortcut | Notes |
+|---|---|---|
+
+### LaTeX
+
+| Entry | Shortcut | Notes |
+|---|---|---|
+| \documentclass | `` |  |
+| \usepackage{} | `` |  |
+| AMS Packages | `` |  |
+| \begin{document} | `` |  |
+| \title{} | `` |  |
+| \author{} | `` |  |
+| \date{} | `` |  |
+| \maketitle | `` |  |
+| \tableofcontents | `` |  |
+| Insert Image… | `` |  |
+| Tabella rapida… | `` |  |
+| Wrap selection | `` |  |
+| Wrap selection > itemize | `` |  |
+| Wrap selection > enumerate | `` |  |
+| Wrap selection > center | `` |  |
+| Wrap selection > quote | `` |  |
+| Wrap selection > equation | `` |  |
+| Wrap selection > align | `` |  |
+| Wrap selection > figure | `` |  |
+| Wrap selection > table | `` |  |
+| Wrap selection > verbatim | `` |  |
+| Toggle math delimiters | `` |  |
+| Sectioning | `` |  |
+| Sectioning > \part{} | `` |  |
+| Sectioning > \chapter{} | `` |  |
+| Sectioning > \section{} | `` |  |
+| Sectioning > \subsection{} | `` |  |
+| Sectioning > \subsubsection{} | `` |  |
+| Sectioning > \paragraph{} | `` |  |
+| Sectioning > \subparagraph{} | `` |  |
+| Sectioning > \part*{} | `` |  |
+| Sectioning > \chapter*{} | `` |  |
+| Sectioning > \section*{} | `` |  |
+| Sectioning > \subsection*{} | `` |  |
+| Sectioning > \subsubsection*{} | `` |  |
+| Sectioning > Promote section | `` |  |
+| Sectioning > Demote section | `` |  |
+| Environments | `` |  |
+| Environments > \begin{abstract} | `` |  |
+| Environments > \begin{center} | `` |  |
+| Environments > \begin{flushleft} | `` |  |
+| Environments > \begin{flushright} | `` |  |
+| Environments > \begin{verbatim} | `` |  |
+| Environments > \begin{verbatim*} | `` |  |
+| Environments > \begin{quote} | `` |  |
+| Environments > \begin{quotation} | `` |  |
+| Environments > \begin{verse} | `` |  |
+| Environments > \begin{minipage} | `` |  |
+| Environments > \begin{figure} | `` |  |
+| Environments > \begin{equation} | `` |  |
+| Environments > \begin{align} | `` |  |
+| Environments > \begin{align*} | `` |  |
+| List Environments | `` |  |
+| List Environments > \begin{itemize} | `` |  |
+| List Environments > \begin{enumerate} | `` |  |
+| List Environments > \begin{description} | `` |  |
+| List Environments > \item | `` |  |
+| List Environments > \item[] | `` |  |
+| Boxes | `` |  |
+| Boxes > \mbox{} | `` |  |
+| Boxes > \fbox{} | `` |  |
+| Boxes > \makebox[]{} | `` |  |
+| Boxes > \framebox[]{} | `` |  |
+| Boxes > \parbox{}{} | `` |  |
+| Boxes > \raisebox{}{} | `` |  |
+| Boxes > \rule{}{} | `` |  |
+| Character Styles | `` |  |
+| Character Styles > \textbf{} | `` |  |
+| Character Styles > \textit{} | `` |  |
+| Character Styles > \texttt{} | `` |  |
+| Character Styles > \textrm{} | `` |  |
+| Character Styles > \textsf{} | `` |  |
+| Character Styles > \textsc{} | `` |  |
+| Character Styles > \textsl{} | `` |  |
+| Character Styles > \emph{} | `` |  |
+| Character Styles > \underline{} | `` |  |
+| Character Styles > \textnormal{} | `` |  |
+| Font Size | `` |  |
+| Font Size > \tiny | `` |  |
+| Font Size > \scriptsize | `` |  |
+| Font Size > \footnotesize | `` |  |
+| Font Size > \small | `` |  |
+| Font Size > \normalsize | `` |  |
+| Font Size > \large | `` |  |
+| Font Size > \Large | `` |  |
+| Font Size > \LARGE | `` |  |
+| Font Size > \huge | `` |  |
+| Font Size > \Huge | `` |  |
+| Table Environments | `` |  |
+| Table Environments > \begin{table} | `` |  |
+| Table Environments > \begin{tabular} | `` |  |
+| Table Environments > \begin{tabularx} | `` |  |
+| Table Environments > \begin{longtable} | `` |  |
+| Table Environments > \begin{xltabular} | `` |  |
+| Table Environments > \begin{tblr} | `` |  |
+| Table Environments > \begin{array} | `` |  |
+| Horizontal Spacing | `` |  |
+| Horizontal Spacing > \hspace{} | `` |  |
+| Horizontal Spacing > \hspace*{} | `` |  |
+| Horizontal Spacing > \hfill | `` |  |
+| Horizontal Spacing > \hrulefill | `` |  |
+| Horizontal Spacing > \dotfill | `` |  |
+| Horizontal Spacing > \quad | `` |  |
+| Horizontal Spacing > \qquad | `` |  |
+| Horizontal Spacing > \enspace | `` |  |
+| Horizontal Spacing > \,  (spazio sottile) | `` |  |
+| Horizontal Spacing > \:  (spazio medio) | `` |  |
+| Horizontal Spacing > \;  (spazio spesso) | `` |  |
+| Horizontal Spacing > \ (spazio forzato) | `` |  |
+| Horizontal Spacing > \noindent | `` |  |
+| Horizontal Spacing > \indent | `` |  |
+| Vertical Spacing | `` |  |
+| Vertical Spacing > \vspace{} | `` |  |
+| Vertical Spacing > \vspace*{} | `` |  |
+| Vertical Spacing > \vfill | `` |  |
+| Vertical Spacing > \smallskip | `` |  |
+| Vertical Spacing > \medskip | `` |  |
+| Vertical Spacing > \bigskip | `` |  |
+| Vertical Spacing > \\ (a capo) | `` |  |
+| Vertical Spacing > \\[] (a capo con spazio) | `` |  |
+| Vertical Spacing > \newline | `` |  |
+| Vertical Spacing > \newpage | `` |  |
+| Vertical Spacing > \clearpage | `` |  |
+| Vertical Spacing > \cleardoublepage | `` |  |
+| International Accents | `` |  |
+| International Accents > \'{} — acuto (á é) | `` |  |
+| International Accents > \`{} — grave (à è) | `` |  |
+| International Accents > \^{} — circonflesso (â ê) | `` |  |
+| International Accents > \"{}  — dieresi (ä ë) | `` |  |
+| International Accents > \~{} — tilde (ã ñ) | `` |  |
+| International Accents > \={} — macron (ā ē) | `` |  |
+| International Accents > \.{} — punto (ḃ ċ) | `` |  |
+| International Accents > \u{} — breve (ă ĕ) | `` |  |
+| International Accents > \v{} — caron (č š) | `` |  |
+| International Accents > \c{} — cediglia (ç) | `` |  |
+| International Accents > \H{} — doppio acuto (ő) | `` |  |
+| International Accents > \d{} — punto sotto (ạ) | `` |  |
+| International Accents > \b{} — barra sotto (ḇ) | `` |  |
+| Insert/Include File | `` |  |
+| Insert/Include File > \input{} | `` |  |
+| Insert/Include File > \include{} | `` |  |
+| Insert/Include File > \includeonly{} | `` |  |
+| Insert/Include File > Insert Image… | `` |  |
+| Insert/Include File > \bibliography{} | `` |  |
+| Insert/Include File > \bibliographystyle{} | `` |  |
+| Review Comments (changes) | `` |  |
+| Review Comments (changes) > \added{} | `` |  |
+| Review Comments (changes) > \deleted{} | `` |  |
+| Review Comments (changes) > \replaced{}{} | `` |  |
+| Review Comments (changes) > \comment{} | `` |  |
+| Review Comments (changes) > \usepackage[final]{changes} | `` |  |
+| Cross References | `` |  |
+| Cross References > \label{} | `` |  |
+| Cross References > \ref{} | `` |  |
+| Cross References > \pageref{} | `` |  |
+| Cross References > \eqref{} | `` |  |
+| Cross References > \cite{} | `` |  |
+| Cross References > \cite[]{} | `` |  |
+| Cross References > Scegli citazione... | `` |  |
+| Cross References > \nocite{} | `` |  |
+| Cross References > \footnote{} | `` |  |
+| Cross References > \endnote{} | `` |  |
+| Bibliography | `` |  |
+| Bibliography > @article | `` |  |
+| Bibliography > @book | `` |  |
+| Bibliography > @inproceedings | `` |  |
+| Bibliography > @incollection | `` |  |
+| Bibliography > @misc | `` |  |
+| Bibliography > @phdthesis | `` |  |
+| Bibliography > @techreport | `` |  |
+| Bibliography > @unpublished | `` |  |
+| Bibliography > BibTeX Wizard... | `` |  |
+| Bibliography > Importa file BibTeX... | `` |  |
+| Bibliography > Format .bib file | `` |  |
+| Bibliography > Sort by key | `` |  |
+| Bibliography > Sort by year (descending) | `` |  |
+| Bibliography > Check duplicate keys | `` |  |
+| Insert Reference to Next Label | `Ctrl+Alt+R` |  |
+| Insert Reference to Previous Label | `` |  |
+| Edit Tables | `` |  |
+| Edit Tables > Insert row above | `` |  |
+| Edit Tables > Insert row below | `` |  |
+| Edit Tables > Insert column left | `` |  |
+| Edit Tables > Insert column right | `` |  |
+| Edit Tables > Delete row | `` |  |
+| Edit Tables > Delete column | `` |  |
+| Add Magic Comments… | `` |  |
+| Add Magic Comments… > % !TEX root = | `` |  |
+| Add Magic Comments… > % !TEX program = pdflatex | `` |  |
+| Add Magic Comments… > % !TEX program = lualatex | `` |  |
+| Add Magic Comments… > % !TEX program = xelatex | `` |  |
+| Add Magic Comments… > % !TEX program = tectonic | `` |  |
+| Add Magic Comments… > % !TEX encoding = UTF-8 | `` |  |
+| Add Magic Comments… > % !TEX spellcheck = it_IT | `` |  |
+| Add Magic Comments… > % !TEX spellcheck = en_US | `` |  |
+| Add Magic Comments… > % !BIB program = bibtex | `` |  |
+| Add Magic Comments… > % !BIB program = biber | `` |  |
+| Add Magic Comments… > % !arara: pdflatex | `` |  |
+| Add Magic Comments… > % !arara: xelatex | `` |  |
+| Add Magic Comments… > % !arara: lualatex | `` |  |
+| Project tools | `` |  |
+| Project tools > Table/equation/environment wizard… | `` |  |
+| Project tools > LaTeX symbol palette… | `` |  |
+| Project tools > Project dashboard… | `` |  |
+| Project tools > Build recipes… | `` |  |
+| Project tools > Check toolchain… | `` |  |
+| Project tools > Global references | `` |  |
+| Project tools > ChkTeX / lacheck / latexindent / tex-fmt… | `` |  |
+| Project tools > Automatic ChkTeX on save | `` | ✓ checkable |
+| Project tools > Indices and glossaries | `` |  |
+| Project tools > Indices and glossaries > \makeindex | `` |  |
+| Project tools > Indices and glossaries > \makeglossaries | `` |  |
+| Project tools > Indices and glossaries > \makenomenclature | `` |  |
+| Project tools > Indices and glossaries > Run makeindex | `` |  |
+| Project tools > Indices and glossaries > Run makeglossaries | `` |  |
+| Project tools > Indices and glossaries > Run nomencl | `` |  |
+| Project tools > ○ Python LaTeX fallback active | `` |  |
+| **Rust extra:** Formula Preview (Math Preview) | | |
+| **Rust extra:** BibTeX Editor… | | |
+| **Rust extra:** LaTeX Reference Check… | | |
+| **Rust extra:** Edit Table (dialog)… (in Edit Tables) | | |
+| **Rust extra:** Quick Table… (Table Rapid) | | |
+
+### Help
+
+| Entry | Shortcut | Notes |
+|---|---|---|
+| Context Help | `F1` |  |
+| Manual | `` |  |
+| About NotePadPQ... | `` |  |
+| About Qt... | `` |  |
+| Check for Updates... | `` |  |
+| Support the Project (PayPal)... | `` |  |
+| **Rust extra:** Keyboard Shortcuts | | |
+| **Rust extra:** Command Palette… (Ctrl+Shift+P) | | |
+
+### Markdown (conditional, Markdown documents)
+
+- **Rust extra:** Bold **…**, Italic *…*, Strikethrough ~~…~~, Inline Code `…`
+- **Rust extra:** Headings > Heading 1/2/3/4 (# … #### …)
+- **Rust extra:** Bulleted List, Numbered List, Task - [ ], Blockquote >
+- **Rust extra:** Link [text](url), Image ![alt](url), Code Block, Table, Horizontal Rule
+
+### Window
+
+- **Rust extra:** Previous Document (MRU) (Ctrl+Tab, requires >1 tab)
+- **Rust extra:** One radio per open tab (Alt+1…Alt+9 for the first nine; • marks modified tabs)
+
+LaTeX snippet submenus (Sections, Environments, List Environments, Boxes, Character Styles, Font Size, Table Environments, Horizontal/Vertical Spacing, International Accents, Insert/Include File, Review Comments (changes), Cross References, Bibliography, Edit Tables, Add Magic Comments…, Project Tools incl. Indexes and Glossaries) list every command above; the entries insert the named snippet at the caret (wrapping the selection where applicable), promote/demote sections, or open the named dialog. With **Compact LaTeX Menu** on (Preferences → Language), the snippet submenus (Boxes, Character Styles, Font Size, Spacing, Accents, Review Comments, Magic Comments — 84 entries) leave the menu bar but stay in the command palette.
+
+---
+
+## 28. Complete Settings Key Reference (Appendix B)
+
+All keys of schema 1 (`crates/oxi-config/src/schema.rs`, TOML file, `schema = 1`), grouped by section as written to disk (`[section]` + `name = value`; logical key shown as `section/name`). Defaults are the schema defaults. Keys marked *(secrets)* are stored only in the secrets file, never in the main settings file. Internal/ephemeral keys (window geometry, panel order, usage counters, caches) are listed for completeness.
+
+### `editor` (29 keys)
+
+| Key | Default |
+|---|---|
+| `editor/font_family` | — (none) |
+| `editor/font_size` | 11 |
+| `editor/tab_width` | 4 |
+| `editor/use_tabs` | false |
+| `editor/auto_indent` | true |
+| `editor/auto_indent_paste` | false |
+| `editor/auto_close` | true |
+| `editor/show_line_numbers` | true |
+| `editor/show_fold_margin` | true |
+| `editor/show_whitespace` | false |
+| `editor/show_eol` | false |
+| `editor/word_wrap` | false |
+| `editor/fast_typing` | true |
+| `editor/show_minimap` | false |
+| `editor/breadcrumbs` | false |
+| `editor/minimap_hover_preview` | false |
+| `editor/typewriter_mode` | false |
+| `editor/git_gutter` | true |
+| `editor/git_blame_inline` | false |
+| `editor/vim_mode_enabled` | false |
+| `editor/edge_column` | 0 |
+| `editor/typewriter_deadzone` | 0 |
+| `editor/smart_typography` | false |
+| `editor/paragraph_focus` | false |
+| `editor/follow_file` | false |
+| `editor/smart_highlight_enabled` | true |
+| `editor/inline_math_preview` | true |
+| `editor/shortcut_overrides` | "{}" |
+| `editor/shortcut_profile` | "oxipad" |
+
+### `theme` (3 keys)
+
+| Key | Default |
+|---|---|
+| `theme/active` | "Dark" |
+| `theme/follow_system` | false |
+| `theme/min_contrast` | false |
+
+### `file` (32 keys)
+
+| Key | Default |
+|---|---|
+| `file/default_encoding` | "UTF-8" |
+| `file/default_line_ending` | "LF" |
+| `file/backup_on_save` | false |
+| `file/autobackup_enabled` | false |
+| `file/autosave_to_backup` | false |
+| `file/crash_recovery` | true |
+| `file/autobackup_interval` | 5 |
+| `file/autobackup_dir` | "" |
+| `file/autobackup_max_per_file` | 20 |
+| `file/autobackup_max_total` | 200 |
+| `file/trim_trailing` | false |
+| `file/add_newline_eof` | true |
+| `file/autosave_on_focus_loss` | false |
+| `file/autoreload_on_change` | false |
+| `file/restore_session` | true |
+| `file/restore_unsaved` | true |
+| `file/defer_session_tabs` | true |
+| `file/defer_tabs_threshold_mb` | 4 |
+| `file/prefetch_budget_mb` | 256 |
+| `file/recent_max` | 20 |
+| `file/recent_paths` | (see section) |
+| `file/pinned_paths` | (see section) |
+| `file/page_paper` | "A4" |
+| `file/page_orientation` | "portrait" |
+| `file/page_margin_top` | 20 |
+| `file/page_margin_bottom` | 20 |
+| `file/page_margin_left` | 25 |
+| `file/page_margin_right` | 25 |
+| `file/page_margins_mm` | "" |
+| `file/page_unit` | "mm" |
+| `file/pages_per_sheet` | 1 |
+| `file/page_order` | "lrtb" |
+
+### `build` (19 keys)
+
+| Key | Default |
+|---|---|
+| `build/auto_rerun` | true |
+| `build/save_before` | true |
+| `build/panel_always` | true |
+| `build/terminal_cmd` | "" |
+| `build/keep_synctex` | true |
+| `build/clean_aux_before_compile` | false |
+| `build/clean_aux_after_compile` | false |
+| `build/draft_mode` | false |
+| `build/trigger_on_save` | false |
+| `build/trigger_on_edit` | false |
+| `build/trigger_on_file_change` | false |
+| `build/trigger_on_edit_delay_ms` | 900 |
+| `build/latex_auxiliary_auto` | false |
+| `build/respect_magic_program` | true |
+| `build/latex_auto_clean_retry` | true |
+| `build/output_max_lines` | 10000 |
+| `build/timeout_seconds` | 300 |
+| `build/engine` | "latexmk" |
+| `build/unified_errors` | true |
+
+### `preview` (15 keys)
+
+| Key | Default |
+|---|---|
+| `preview/sync_reverse` | true |
+| `preview/enabled` | false |
+| `preview/delay_ms` | 500 |
+| `preview/sync_cursor` | true |
+| `preview/sync_highlight` | false |
+| `preview/external_viewer_command` | "" |
+| `preview/mermaid` | false |
+| `preview/continuous` | true |
+| `preview/renderer` | "hayro" |
+| `preview/crop_enabled` | false |
+| `preview/crop_top` | 0 |
+| `preview/crop_bottom` | 0 |
+| `preview/crop_left` | 0 |
+| `preview/crop_right` | 0 |
+| `preview/links_highlight` | true |
+
+### `view` (17 keys)
+
+| Key | Default |
+|---|---|
+| `view/tiling_edge_percent` | 25 |
+| `view/ui_scale` | 100 |
+| `view/toolbar` | true |
+| `view/lang_toolbar` | false |
+| `view/quick_search` | false |
+| `view/statusbar` | true |
+| `view/focus_mode` | false |
+| `view/split_sync_zoom` | false |
+| `view/tiling_enabled` | true |
+| `view/tiling_edge_ratio` | (see section) |
+| `view/tiling_file_browser_only` | false |
+| `view/left_panels` | (see section) |
+| `view/left_side` | "left" |
+| `view/dock_order` | "" |
+| `view/preview_position` | "right" |
+| `view/latex_menu_compact` | false |
+| `view/preview_height` | 280 |
+
+### `file_browser` (1 keys)
+
+| Key | Default |
+|---|---|
+| `file_browser/follow_active_file` | true |
+
+### `search` (1 keys)
+
+| Key | Default |
+|---|---|
+| `search/auto_refresh_results` | true |
+
+### `find` (3 keys)
+
+| Key | Default |
+|---|---|
+| `find/floating` | false |
+| `find/transparent_enabled` | false |
+| `find/opacity` | 70 |
+
+### `autocomplete` (6 keys)
+
+| Key | Default |
+|---|---|
+| `autocomplete/enabled` | true |
+| `autocomplete/threshold` | 2 |
+| `autocomplete/cross_tab` | false |
+| `autocomplete/snippets` | true |
+| `autocomplete/api_dict` | true |
+| `autocomplete/lsp` | false |
+
+### `rest` (3 keys)
+
+| Key | Default |
+|---|---|
+| `rest/max_response_bytes` | 50 * 1024 * 1024 |
+| `rest/data` | "" |
+| `rest/secrets` | "" |
+
+### `window` (3 keys)
+
+| Key | Default |
+|---|---|
+| `window/geometry` | — (bytes, hex in TOML) |
+| `window/state` | — (bytes, hex in TOML) |
+| `window/fullscreen` | false |
+
+### `toolbar` (1 keys)
+
+| Key | Default |
+|---|---|
+| `toolbar/items` | (see section) |
+
+### `spellcheck` (3 keys)
+
+| Key | Default |
+|---|---|
+| `spellcheck/enabled` | false |
+| `spellcheck/user_words` | "" |
+| `spellcheck/language` | "it" |
+
+### `ai` (13 keys)
+
+| Key | Default |
+|---|---|
+| `ai/api_key` | "" |
+| `ai/endpoint` | "" |
+| `ai/provider` | "" |
+| `ai/assistant_model` | "" |
+| `ai/system_prompt` | "" |
+| `ai/max_tokens` | "" |
+| `ai/anthropic_key` | "" |
+| `ai/openai_key` | "" |
+| `ai/gemini_key` | "" |
+| `ai/deepseek_key` | "" |
+| `ai/ollama_key` | "" |
+| `ai/llamacpp_key` | "" |
+| `ai/model` | "" |
+
+### `git` (2 keys)
+
+| Key | Default |
+|---|---|
+| `git/github_token` | "" |
+| `git/gitlab_token` | "" |
+
+### `plugin` (3 keys)
+
+| Key | Default |
+|---|---|
+| `plugin/clipboard_history_key` | "" |
+| `plugin/disabled` | (see section) |
+| `plugin/database_path` | "" |
+
+### `websearch` (2 keys)
+
+| Key | Default |
+|---|---|
+| `websearch/enabled_engines` | (see section) |
+| `websearch/custom_engines` | "[]" |
+
+### `ftp` (2 keys)
+
+| Key | Default |
+|---|---|
+| `ftp/profiles` | "[]" |
+| `ftp/passwords` | "" |
+
+### `spreadsheet` (1 keys)
+
+| Key | Default |
+|---|---|
+| `spreadsheet/csv_open` | "ask" |
+
+### `db` (3 keys)
+
+| Key | Default |
+|---|---|
+| `db/connections` | "[]" |
+| `db/passwords` | "" |
+| `db/query_history` | "[]" |
+
+### `pq` (1 keys)
+
+| Key | Default |
+|---|---|
+| `pq/state` | "" |
+
+### `project` (1 keys)
+
+| Key | Default |
+|---|---|
+| `project/files` | "" |
+
+### `languagetool` (6 keys)
+
+| Key | Default |
+|---|---|
+| `languagetool/enabled` | false |
+| `languagetool/endpoint` | "http://127.0.0.1:8081/v2/check" |
+| `languagetool/command` | "languagetool" |
+| `languagetool/auto_start` | true |
+| `languagetool/language` | "it" |
+| `languagetool/max_chars` | 100_000 |
+
+### `latex` (4 keys)
+
+| Key | Default |
+|---|---|
+| `latex/env_usage_counts` | "{}" |
+| `latex/cwl_directories` | (see section) |
+| `latex/completion_usage_counts` | "{}" |
+| `latex/chktex_background` | false |
+
+### `function_list` (5 keys)
+
+| Key | Default |
+|---|---|
+| `function_list/latex_hidden_kinds` | "" |
+| `function_list/disabled_presets` | "" |
+| `function_list/latex_prefer_project_parser` | true |
+| `function_list/hidden_kinds` | "{}" |
+| `function_list/hidden_kinds_by_lang` | "{}" |
+
+### `include_list` (1 keys)
+
+| Key | Default |
+|---|---|
+| `include_list/ref_folders` | "{}" |
+
+Plus keys not in the Preferences tabs but set elsewhere: `file/recent_paths`, `file/pinned_paths` (Recent Files), `toolbar/items` (Customize Toolbar), `view/left_panels`/`left_side`/`dock_order`/`preview_height` (panel layout, session), `window/geometry`/`window/state`/`window/fullscreen` (window state), `latex/env_usage_counts`/`completion_usage_counts` (completion ranking), `function_list/hidden_kinds*` and `include_list/ref_folders` (Function List tab), plugin state under `plugin/disabled`, `plugin/catalog_url` (default `https://raw.githubusercontent.com/buzzqw/OxiPad/master/catalog/index.json`), `spreadsheet/csv_open` (`ask`/`sheet`/`text`), `db/connections` + `db/passwords` *(secrets)* + `db/query_history`, `rest/data` + `rest/secrets` *(secrets)* + `rest/max_response_bytes`, `pq/state` (Advanced Search), `websearch/enabled_engines` + `websearch/custom_engines`, `ftp/profiles` + `ftp/passwords` *(secrets)*, `git/github_token`/`git/gitlab_token` *(secrets)*, `ai/*` provider keys *(secrets)* and `plugin/clipboard_history_key` *(secrets)*, `project/files`, `spellcheck/*`, `languagetool/*` (endpoint default `http://127.0.0.1:8081/v2/check`, command `languagetool`, max chars 100000).
+
+---
+
+## 29. Themes, Languages, Accessibility
+
+### Themes
+17 built-in themes (Dark is the default): Dark, Light, Monokai, Nord, Dracula, Solarized Dark, One Dark, Matrix, Catppuccin Mocha, Gruvbox Dark, SynthWave '84, Solarized Light, Tokyo Night, GitHub Light, Ayu Dark, Plain Dark, Plain Light. Manage them in **Preferences → Appearance**: choose (applies immediately), import/export JSON, edit colours live (editor background/foreground, margin, caret line, selection + per-token colours). User themes persist in `themes_custom.json` and replace a built-in of the same name. **Follow system theme** (`theme/follow_system`) and **Dark Theme** (View menu) switch light/dark with the OS/selection. **Minimum WCAG AA contrast** (`theme/min_contrast`) raises any theme's editor palette and syntax tokens to ≥ 4.5:1 (all built-ins pass, test-pinned).
+
+### Interface languages (i18n)
+Nine UI languages: Italian (default/fallback source), English, German, Spanish, French, Polish, Russian, Chinese, Hindi (`i18n/language`; unset = system/first-run detection). Menus, tooltips, dialogs and panels are translated in all nine; missing strings fall back to English, and interpolated fragments are translated too. The ru/zh/hi tables are machine-translated and await native-speaker review. Change it in **Preferences → Language** (applied immediately, no restart). Dictionary/spellcheck language is independent (Document menu). i18n tables live in `assets/i18n/` (`ui.<lang>.yaml`).
+
+### Accessibility
+`Alt+letter` opens menus (existing Alt shortcuts win), letters jump to items in an open menu, and Enter is the default button only in non-destructive dialogs. Interface text meets WCAG AA (≥ 4.5:1) with every theme; the minimum-contrast option above covers editor text. Interface zoom 80–200 % (`view/ui_scale`) applies live. **Screen readers are blocked** on iced 0.14 not yet exposing AccessKit plumbing — see [Known limitations](#30-known-limitations). IME input is implemented via a delegating wrapper (preedit passthrough to the winit overlay); the manual IBus/Fcitx5 matrix still has to run, and Wayland needs a separate feature decision.
+
+---
+
+## 30. Known Limitations
+
+Highlights:
+
+- **No TeX Live/pandoc/hunspell on the dev machine:** entries needing them are skipped in the menu collaudo (626 run, 20 skipped on the Intel N97; a 642/642 zero-skip run exists from the retired test PC). SyncTeX with Tectonic was verified on a machine with Tectonic 0.17 (live round-trip test), never on the N97. The Rust fallbacks are used and tested when the tools are missing.
+- **Windows/macOS:** Windows compiles (`cargo check --target x86_64-pc-windows-gnu`) but a full Windows build/run is not yet verified; macOS is untouched. GitHub Actions are disabled until 2026-12-31 (CI minutes).
+- **Catalog:** no signed catalog is published in `catalog/` yet, and the default catalog URL/update check need the repository (or at least the release) public — until the first real release the default URL answers 404.
+- **Huge files (≥ 64 MB, piece mode):** no syntax colours, folding or local completion; a match longer than 64 KB across two search windows can be missed; no save-format/local-history snapshot; non-UTF-8/BOM huge files, Replace All and a few rare commands (Vim registers, sorting) still build one full copy; crash recovery does not cover piece-mode documents.
+- **Panels:** floating panel windows are not implemented (multi-window conversion pending); the Find panel's floating mode is the exception. Markdown books over 600 lines are handled in rendered parts.
+- **PDF viewer:** `/PageLabels` still missing.
+- **Git panel:** no SVN (out of scope) by design.
+- **Update check:** maps 404 to a dedicated “no release available” message; the full flow needs a public repository/release.
+
+---
+
+## 31. User-defined Languages, Hex Editor, Crash Recovery
+
+### User-defined languages
+TOML files in `<config>/languages/` (`name`, `extensions`, line/block comment, keywords, types, builtins, string delimiters, operators, case option) become rule tables for the same engine as the shipped lexers; they win over a shipped language with the same extension and appear in **Document → Set File Type**. **Define User Language…** writes a commented template and opens it; saving any file in that folder reloads the languages and recolours open documents; invalid files are reported by name and reason. This is **not** a full Notepad++ UDL (no folding keywords, no nested delimiters).
+
+### Hex editor
+The Hex Viewer dock (Plugins → Hex Viewer, `Ctrl+Alt+H`; left tab 8) edits files on disk: click a byte to place the cursor, overwrite/insert/delete, Replace All on byte sequences, undo/redo, changed bytes in red. A byte piece table keeps the original on disk — only visible rows are read, at any file size. Saving streams to a temp file in the same folder, syncs, keeps permissions and renames over the original; a text tab of the same file is reloaded, and saving is refused while that tab has unsaved edits. Unsaved documents stay read-only in the dock.
+
+### Crash recovery
+See [section 14](#14-sessions-and-restore): 30-second atomic snapshots to `<data>/recovery.json`, restore/discard dialog on the next start.
+
+---
+
 *Manual updated: OxiPad 1.0*
+

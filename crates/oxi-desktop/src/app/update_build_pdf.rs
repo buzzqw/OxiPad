@@ -423,7 +423,7 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
             }
         }
-        Msg::PdfVisiblePage(first) => {
+        Msg::PdfVisiblePage(first, offset_y) => {
             let Some(tab) = state.active() else {
                 return Task::none();
             };
@@ -464,6 +464,9 @@ pub(crate) fn update_build_pdf(state: &mut State, msg: Msg) -> Task<Msg> {
                 // La pagina ancora è visibile: stop alla catena di scroll.
                 state.pdf_anchor_pending = None;
             }
+            // Offset intra-pagina: va salvato anche senza cambio pagina,
+            // altrimenti al rimontaggio del pannello si riparte da zero.
+            state.pdf_scrolls.insert(tab, offset_y.max(0.0));
             if first == current {
                 return Task::none();
             }

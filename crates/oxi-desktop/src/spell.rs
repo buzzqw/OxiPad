@@ -379,16 +379,179 @@ pub fn words(text: &str) -> Vec<Word> {
     found
 }
 
-/// Nome del dizionario hunspell per la lingua scelta.
-pub fn dictionary(language: &str) -> &'static str {
+/// Nome del dizionario hunspell per la lingua scelta. I codici corti
+/// storici (`it`, `en`, ...) si espandono alla variante di default;
+/// uno stem completo da dizionario installato (`en_GB`, `pt_BR`)
+/// passa com'è; il resto ricade su `it_IT`.
+#[must_use]
+pub fn dictionary(language: &str) -> String {
     match language {
+        "en" => "en_US".to_string(),
+        "de" => "de_DE".to_string(),
+        "fr" => "fr_FR".to_string(),
+        "es" => "es_ES".to_string(),
+        "pl" => "pl_PL".to_string(),
+        other
+            if (other.contains('_') || other.contains('@'))
+                && other
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_@-.".contains(c)) =>
+        {
+            other.to_string()
+        }
+        _ => "it_IT".to_string(),
+    }
+}
+
+/// Cartelle di ricerca dei dizionari hunspell (le stesse del percorso
+/// di hunspell: `$DICPATH`, poi XDG/home e le directory di sistema).
+fn dictionary_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(dicpath) = std::env::var("DICPATH") {
+        dirs.extend(
+            dicpath
+                .split(':')
+                .filter(|d| !d.is_empty())
+                .map(std::path::PathBuf::from),
+        );
+    }
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        dirs.push(std::path::PathBuf::from(xdg).join("hunspell"));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        dirs.push(std::path::PathBuf::from(home).join(".local/share/hunspell"));
+    }
+    for dir in [
+        "/usr/local/share/hunspell",
+        "/usr/share/hunspell",
+        "/usr/share/myspell/dicts",
+        "/usr/share/myspell",
+    ] {
+        dirs.push(std::path::PathBuf::from(dir));
+    }
+    dirs
+}
+
+/// Nome nativo leggibile per uno stem (`en_GB` → «English (GB)»,
+/// `it_IT` → «Italiano», `ca_ES@valencia` → «Català (@valencia)»).
+fn dictionary_label(stem: &str) -> String {
+    let (lang, rest) = match stem.split_once(['_', '@']) {
+        Some((lang, rest)) => (lang, Some(rest)),
+        None => (stem, None),
+    };
+    let name = match lang {
+        "it" => "Italiano",
+        "en" => "English",
+        "de" => "Deutsch",
+        "fr" => "Français",
+        "es" => "Español",
+        "pl" => "Polski",
+        "pt" => "Português",
+        "ca" => "Català",
+        "ru" => "Русский",
+        "zh" => "中文",
+        "ja" => "日本語",
+        "ko" => "한국어",
+        "nl" => "Nederlands",
+        "sv" => "Svenska",
+        "da" => "Dansk",
+        "nb" | "nn" => "Norsk",
+        "fi" => "Suomi",
+        "cs" => "Čeština",
+        "sk" => "Slovenčina",
+        "hu" => "Magyar",
+        "ro" => "Română",
+        "tr" => "Türkçe",
+        "uk" => "Українська",
+        "el" => "Ελληνικά",
+        "he" => "עברית",
+        "ar" => "العربية",
+        "hi" => "हिन्दी",
+        "id" => "Bahasa Indonesia",
+        other if other.len() == 2 => return other.to_uppercase(),
+        other => return other.to_string(),
+    };
+    let default_stem = match lang {
+        "it" => "it_IT",
         "en" => "en_US",
         "de" => "de_DE",
         "fr" => "fr_FR",
         "es" => "es_ES",
         "pl" => "pl_PL",
-        _ => "it_IT",
+        _ => "",
+    };
+    if stem == default_stem {
+        return name.to_string();
     }
+    match rest {
+        Some(rest) if rest.contains('@') => {
+            let (region, variant) = rest.split_once('@').unwrap_or((rest, ""));
+            if region.is_empty() {
+                format!("{name} (@{variant})")
+            } else {
+                format!("{name} ({region}@{variant})")
+            }
+        }
+        Some(rest) if !rest.is_empty() => format!("{name} ({rest})"),
+        _ => name.to_string(),
+    }
+}
+
+/// `(stem, etichetta)` dei dizionari `*.dic` presenti in `dirs`,
+/// deduplicati per stem e ordinati per etichetta.
+fn dictionaries_in_dirs(dirs: &[std::path::PathBuf]) -> Vec<(String, String)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut found = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(stem) = name.strip_suffix(".dic") else {
+                continue;
+            };
+            if stem.is_empty()
+                || !stem
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_@-.".contains(c))
+                || !seen.insert(stem.to_string())
+            {
+                continue;
+            }
+            found.push((stem.to_string(), dictionary_label(stem)));
+        }
+    }
+    found.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+    found
+}
+
+/// Dizionari hunspell installati sulla macchina (scansione cachata per
+/// sessione: installare un dizionario a app aperta richiede il riavvio).
+/// Senza nessun dizionario, i sei codici storici come riserva.
+pub fn installed_dictionaries() -> &'static [(&'static str, &'static str)] {
+    static CACHE: std::sync::OnceLock<Vec<(&'static str, &'static str)>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        let found = dictionaries_in_dirs(&dictionary_dirs());
+        let pairs: Vec<(String, String)> = if found.is_empty() {
+            LANGUAGES
+                .iter()
+                .map(|(code, label)| (dictionary(code), (*label).to_string()))
+                .collect()
+        } else {
+            found
+        };
+        pairs
+            .into_iter()
+            .map(|(code, label)| {
+                (
+                    Box::leak(code.into_boxed_str()) as &'static str,
+                    Box::leak(label.into_boxed_str()) as &'static str,
+                )
+            })
+            .collect()
+    })
 }
 
 pub const LANGUAGES: [(&str, &str); 6] = [
@@ -425,18 +588,57 @@ pub fn parse_pipe(output: &str) -> HashMap<String, Vec<String>> {
         .collect()
 }
 
+/// Cache dei verdetti «parola nota» per lingua, nella sessione: come
+/// gli altri editor (dizionario in-process), una parola già accettata
+/// da hunspell non viene riprocessata a ogni controllo. Le parole
+/// ignote non sono in cache: i suggerimenti possono servire di nuovo.
+fn known_cache() -> &'static std::sync::Mutex<HashMap<(String, String), ()>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), ()>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// Le parole non ancora note al dizionario `language` (cache di sessione).
+#[must_use]
+pub fn filter_known_words(words: &[String], language: &str) -> Vec<String> {
+    let cache = known_cache().lock().unwrap_or_else(|e| e.into_inner());
+    words
+        .iter()
+        .filter(|word| !cache.contains_key(&(language.to_string(), (*word).clone())))
+        .cloned()
+        .collect()
+}
+
+/// Segna come note le parole di `words` assenti da `unknown`.
+pub fn remember_known_words(
+    words: &[String],
+    unknown: &std::collections::HashSet<String>,
+    language: &str,
+) {
+    let mut cache = known_cache().lock().unwrap_or_else(|e| e.into_inner());
+    for word in words {
+        if !unknown.contains(word) {
+            cache.insert((language.to_string(), word.clone()), ());
+        }
+    }
+}
+
 /// Interroga hunspell una volta sola con tutte le parole.
 pub fn check(words: &[String], language: &str) -> Result<HashMap<String, Vec<String>>, String> {
     use std::io::Write;
+    let pending = filter_known_words(words, language);
+    if pending.is_empty() {
+        return Ok(HashMap::new());
+    }
     let mut child = std::process::Command::new("hunspell")
-        .args(["-a", "-i", "utf-8", "-d", dictionary(language)])
+        .args(["-a", "-i", "utf-8", "-d", dictionary(language).as_str()])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|error| format!("hunspell: {error}"))?;
     // `^` protegge le parole che iniziano con un carattere di comando.
-    let input: String = words.iter().map(|word| format!("^{word}\n")).collect();
+    let input: String = pending.iter().map(|word| format!("^{word}\n")).collect();
     let mut stdin = child
         .stdin
         .take()
@@ -454,7 +656,10 @@ pub fn check(words: &[String], language: &str) -> Result<HashMap<String, Vec<Str
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    Ok(parse_pipe(&String::from_utf8_lossy(&output.stdout)))
+    let unknown = parse_pipe(&String::from_utf8_lossy(&output.stdout));
+    let unknown_words: std::collections::HashSet<String> = unknown.keys().cloned().collect();
+    remember_known_words(&pending, &unknown_words, language);
+    Ok(unknown)
 }
 
 /// La revisione: un errore alla volta.
@@ -520,15 +725,14 @@ impl Review {
     }
 }
 
-/// Parole del documento attivo da sottoporre al dizionario.
-fn document_words(state: &State) -> Vec<String> {
-    let Some(editor) = state.active_editor() else {
-        return Vec::new();
-    };
-    let mut list: Vec<String> = words(editor.text())
+/// Parole uniche di `text` da sottoporre al dizionario, fuori dal
+/// thread UI: la scansione LaTeX di un documento grande costa più
+/// dell'interrogazione stessa.
+fn unique_words(text: &str, user_words: &std::collections::HashSet<String>) -> Vec<String> {
+    let mut list: Vec<String> = words(text)
         .into_iter()
         .map(|word| word.text)
-        .filter(|word| !state.settings.spell_user_words().contains(word))
+        .filter(|word| !user_words.contains(word))
         .collect();
     list.sort();
     list.dedup();
@@ -536,14 +740,22 @@ fn document_words(state: &State) -> Vec<String> {
 }
 
 fn check_task(state: &mut State) -> Task<Msg> {
-    let list = document_words(state);
+    let text = state
+        .active_editor()
+        .map_or_else(String::new, |editor| editor.text().to_string());
+    let user_words: std::collections::HashSet<String> =
+        state.settings.spell_user_words().into_iter().collect();
     let language = state.settings.dictionary_language();
     if let Some(review) = &mut state.spell_review {
         review.busy = true;
     }
-    Task::perform(async move { check(&list, &language) }, |result| {
-        Msg::Spell(Edit::Checked(result))
-    })
+    Task::perform(
+        async move {
+            let list = unique_words(&text, &user_words);
+            check(&list, &language)
+        },
+        |result| Msg::Spell(Edit::Checked(result)),
+    )
 }
 
 /// «Revisione ortografica…».
@@ -879,6 +1091,44 @@ mod tests {
         for good in ["casa", "perché", "città"] {
             assert!(!unknown.contains_key(good), "{good}: {unknown:?}");
         }
+    }
+
+    #[test]
+    fn dictionary_list_comes_from_installed_dic_files() {
+        assert_eq!(dictionary("it"), "it_IT");
+        assert_eq!(dictionary("en_GB"), "en_GB");
+        assert_eq!(dictionary("roba;rm -rf"), "it_IT");
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("oxi-dicts-{stamp}"));
+        let other = std::env::temp_dir().join(format!("oxi-dicts-b-{stamp}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        for name in [
+            "it_IT.dic",
+            "en_GB.dic",
+            "en_US.dic",
+            "note.txt",
+            "bad name.dic",
+        ] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        std::fs::write(other.join("it_IT.dic"), "").unwrap();
+        std::fs::write(other.join("pt_BR.dic"), "").unwrap();
+        let found = dictionaries_in_dirs(&[dir.clone(), other.clone()]);
+        assert_eq!(
+            found,
+            vec![
+                ("en_US".to_string(), "English".to_string()),
+                ("en_GB".to_string(), "English (GB)".to_string()),
+                ("it_IT".to_string(), "Italiano".to_string()),
+                ("pt_BR".to_string(), "Português (BR)".to_string()),
+            ]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&other).unwrap();
     }
 
     #[test]

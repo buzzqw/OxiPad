@@ -321,6 +321,12 @@ fn menu_icons_match_upstream() {
         if label == "cerca pq" {
             label = "ricerca avanzata".to_string();
         }
+        // Le voci del formatter in Strumenti sono in italiano in OxiPad.
+        if label == "format document" {
+            label = "formatta documento".to_string();
+        } else if label == "format selection" {
+            label = "formatta selezione".to_string();
+        }
         let found = have.get(&(menu, label));
         if NOT_YET.iter().any(|prefix| path.starts_with(prefix)) {
             if found.is_some_and(|found| *found == Some(icon)) {
@@ -399,11 +405,13 @@ fn npq_containers() -> Containers {
             .split(" › ")
             .map(norm)
             .map(|part| {
-                // Voce upstream rinominata in OxiPad (niente «PQ»).
-                if part == "cerca pq" {
-                    "ricerca avanzata".to_string()
-                } else {
-                    part
+                // Voce upstream rinominata in OxiPad (niente «PQ»;
+                // le voci formatter in Strumenti sono in italiano).
+                match part.as_str() {
+                    "cerca pq" => "ricerca avanzata".to_string(),
+                    "format document" => "formatta documento".to_string(),
+                    "format selection" => "formatta selezione".to_string(),
+                    _ => part,
                 }
             })
             .collect();
@@ -430,8 +438,13 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Contenitori il cui contenuto è dinamico (elenchi di file/finestre).
-const DYNAMIC: &[&str] = &["file › file recenti", "finestre"];
+/// Contenitori il cui contenuto è dinamico (elenchi di file/finestre e
+/// i dizionari hunspell installati sotto «Lingua dizionario»).
+const DYNAMIC: &[&str] = &[
+    "file › file recenti",
+    "finestre",
+    "documento › lingua dizionario",
+];
 
 /// Scorciatoie diverse da upstream per scelta registrata (DEC-4):
 /// `percorso → scorciatoia di OxiPad`.

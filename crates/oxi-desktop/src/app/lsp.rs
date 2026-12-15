@@ -465,32 +465,48 @@ pub(crate) fn spell_task(state: &mut State) -> Task<Msg> {
         state.status = "Nessun documento attivo".to_string();
         return Task::none();
     };
-    // Solo la prosa: comandi, chiavi e matematica non si controllano.
-    let text = spell::words(editor.text())
-        .into_iter()
-        .map(|word| word.text)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let dictionary = spell::dictionary(&state.settings.dictionary_language());
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos());
-    let path =
-        std::env::temp_dir().join(format!("oxipad-spell-{}-{stamp}.txt", std::process::id()));
-    if let Err(error) = fs::write(&path, text) {
-        state.status = format!("Ortografia: {error}");
-        return Task::none();
-    }
+    // Tutto fuori dal thread UI: scansione LaTeX, dedup (su un documento
+    // grande le occorrenze sono ~15× le parole uniche), filtro della
+    // cache verdetti e scrittura del file temporaneo. Solo la prosa:
+    // comandi, chiavi e matematica non si controllano.
+    let full_text = editor.text().to_string();
+    let user_words: std::collections::HashSet<String> =
+        state.settings.spell_user_words().into_iter().collect();
+    let language = state.settings.dictionary_language().to_string();
     state.status = "Controllo ortografico…".to_string();
     Task::perform(
         async move {
+            let mut list: Vec<String> = spell::words(&full_text)
+                .into_iter()
+                .map(|word| word.text)
+                .filter(|word| !user_words.contains(word))
+                .collect();
+            list.sort();
+            list.dedup();
+            let list = spell::filter_known_words(&list, &language);
+            if list.is_empty() {
+                return Ok(String::new());
+            }
+            let dictionary = spell::dictionary(&language);
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos());
+            let path = std::env::temp_dir()
+                .join(format!("oxipad-spell-{}-{stamp}.txt", std::process::id()));
+            if let Err(error) = fs::write(&path, list.join("\n")) {
+                return Err(error.to_string());
+            }
             let output = std::process::Command::new("hunspell")
-                .args(["-l", "-d", dictionary, &path.to_string_lossy()])
+                .args(["-l", "-d", dictionary.as_str(), &path.to_string_lossy()])
                 .output();
             let _ = fs::remove_file(&path);
             match output {
                 Ok(output) if output.status.success() => {
-                    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+                    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+                    let unknown: std::collections::HashSet<String> =
+                        text.lines().map(str::to_string).collect();
+                    spell::remember_known_words(&list, &unknown, &language);
+                    Ok(text)
                 }
                 Ok(output) => {
                     let detail = String::from_utf8_lossy(&output.stderr);

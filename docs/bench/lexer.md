@@ -28,5 +28,5 @@ cargo run --release --example bench -p oxi-latex-lexer -- samples/SADE.tex
   density), not allocator-bound.
 - Typing-latency end-to-end measures: 2.4 ms p50 key→draw on an
   Intel i7-1355U under Xvfb; on an Intel N97 5.0 ms p50 under Xvfb and
-  12.1 ms p50 on the real GPU (see `docs/status.md`; the earlier claim that
+  12.1 ms p50 on the real GPU (the earlier claim that
   rasterization dominated there was wrong).

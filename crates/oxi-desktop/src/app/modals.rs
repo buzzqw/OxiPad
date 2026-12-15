@@ -25,6 +25,7 @@ pub(crate) enum Modal {
     AiSettings,
     WebSearchSettings,
     PluginManager,
+    Sessions,
     NumberConverter,
     Lorem,
     TextConverter,
@@ -56,11 +57,12 @@ pub(crate) enum Modal {
     Print,
     History,
     Recovery,
+    ExternalChange,
 }
 
 impl Modal {
     /// Ordine di disegno di dialoghi aperti nello stesso messaggio.
-    pub(crate) const ALL: [Modal; 48] = [
+    pub(crate) const ALL: [Modal; 50] = [
         Modal::Sort,
         Modal::Prompt,
         Modal::Crypto,
@@ -78,6 +80,7 @@ impl Modal {
         Modal::AiSettings,
         Modal::WebSearchSettings,
         Modal::PluginManager,
+        Modal::Sessions,
         Modal::NumberConverter,
         Modal::Lorem,
         Modal::TextConverter,
@@ -109,6 +112,7 @@ impl Modal {
         Modal::Print,
         Modal::History,
         Modal::Recovery,
+        Modal::ExternalChange,
     ];
 }
 
@@ -132,6 +136,8 @@ impl State {
             Modal::AiSettings => self.ai_settings.is_some(),
             Modal::WebSearchSettings => self.web_search_settings.is_some(),
             Modal::PluginManager => self.plugin_manager.is_some(),
+            Modal::Sessions => self.sessions_dialog.is_some(),
+            Modal::ExternalChange => self.external_change.is_some(),
             Modal::NumberConverter => self.number_converter.is_some(),
             Modal::Lorem => self.lorem.is_some(),
             Modal::TextConverter => self.text_converter.is_some(),
@@ -272,6 +278,19 @@ impl State {
                 self.plugin_manager = None;
                 self.set_editor_keyboard(true);
             }
+            Modal::Sessions => {
+                self.sessions_dialog = None;
+                self.set_editor_keyboard(true);
+            }
+            Modal::ExternalChange => {
+                // Esc = mantieni la versione in memoria (come il pulsante
+                // omonimo): il prompt non si ripresenta per lo stesso stamp.
+                if let Some((tab, stamp, len)) = self.external_change.take() {
+                    self.follow_mtimes.insert(tab, (stamp, len));
+                    self.external_notices.remove(&tab);
+                }
+                self.set_editor_keyboard(true);
+            }
             Modal::NumberConverter => {
                 self.number_converter = None;
                 self.set_editor_keyboard(true);
@@ -366,7 +385,17 @@ impl State {
                 self.confirm_replace = false;
             }
             Modal::ConfirmClose => {
-                self.confirm_close = None;
+                // Chiudere il modale con Esc deve risolvere la conferma
+                // nel modello (Cancel): azzerare solo il campo desktop
+                // lascerebbe il pending aperto e il modello ignorerebbe
+                // ogni comando successivo (tab «bloccata»).
+                if let Some(tab) = self.confirm_close.take() {
+                    let events = self.model.apply(Command::ResolveClose {
+                        tab,
+                        reply: CloseReply::Cancel,
+                    });
+                    self.handle_events(events);
+                }
                 self.set_editor_keyboard(true);
             }
             Modal::ConfirmReload => {
@@ -432,6 +461,8 @@ impl State {
             Modal::AiSettings => ai_panel::settings_overlay(self),
             Modal::WebSearchSettings => web_search::settings_overlay(self),
             Modal::PluginManager => plugin_manager::overlay(self),
+            Modal::Sessions => sessions_dialog::overlay(self),
+            Modal::ExternalChange => external_change_overlay(self),
             Modal::NumberConverter => number_converter::view(self),
             Modal::Lorem => lorem::view(self),
             Modal::TextConverter => text_converter::view(self),

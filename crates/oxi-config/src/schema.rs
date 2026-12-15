@@ -305,7 +305,7 @@ pub const KEYS: &[KeySpec] = &[
     s("plugin/database_path", ""),
     s(
         "plugin/catalog_url",
-        "https://raw.githubusercontent.com/buzzqw/oxipad-plugins/main/index.json",
+        "https://raw.githubusercontent.com/buzzqw/OxiPad/master/catalog/index.json",
     ),
     // project
     s("project/files", ""),

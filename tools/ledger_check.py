@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Valida docs/ledger.toml. Vedi docs/ledger.md §4.
+"""Valida docs/ledger.toml. Schema e stati: header del file stesso.
 
 Uso:
     python tools/ledger_check.py
