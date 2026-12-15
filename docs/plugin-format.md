@@ -321,8 +321,7 @@ lives **inside this repository** in the `catalog/` folder (maintainer
 decision 2026-12-15; no separate plugins repository), with default URL
 `https://raw.githubusercontent.com/buzzqw/OxiPad/master/catalog/index.json`
 (setting `plugin/catalog_url`; `file://` URLs work for local catalogs).
-The repository becomes public at the first real release, which is what
-makes that raw URL reachable anonymously.
+The repository is public, so that raw URL is reachable anonymously.
 
 ```text
 catalog/
@@ -354,8 +353,7 @@ Both checks use the same official public key: a build without
 **Still to do by the maintainer** (not automatable from here): generate
 the official key pair and keep the private key offline, build releases
 with `OXIPAD_PLUGIN_PUBKEY`, and publish the first signed catalog in
-the `catalog/` folder of this repository (which goes public at the
-first real release).
+the `catalog/` folder of this repository.
 
 ## Troubleshooting
 

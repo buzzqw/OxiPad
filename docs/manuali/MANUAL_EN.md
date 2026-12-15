@@ -978,7 +978,7 @@ Advanced operations on document lines. Applied to the selection (if present) or 
 
 OxiPad has two plugin kinds. **Built-in Rust plugins** (in the `oxi-plugin` crate) are: Text Tools, Encrypt, Git, Hex Viewer, Compare & Merge, Code Formatter, REST Client, Web Search, LanguageTool, Spreadsheet, AI Assistant, Database, FTP/SFTP/SMB Navigator, Rich Text (conversions), Advanced Search — plus two built-in panels that are not registry plugins: Clipboard History and the PDF Viewer. Their commands appear under **Plugins → …** (Clipboard History `Ctrl+Alt+V`, Compare & Merge `F9`, Advanced Search `Ctrl+Alt+F`, AI Assistant `Ctrl+Alt+A`, REST Client `Ctrl+Alt+R`, Hex Viewer `Ctrl+Alt+H`), in upstream order; plugins disabled in the Plugin Manager (`plugin/disabled`) are hidden. Generic plugin commands need a document open.
 
-**External signed WASM plugins** are managed from **Plugins → Plugin Manager…** (*Installed* and *Catalog* tabs). The catalog is a signed `index.json` at `plugin/catalog_url` (default: `https://raw.githubusercontent.com/buzzqw/OxiPad/master/catalog/index.json`, i.e. the `catalog/` folder of this repository); install/update/uninstall verify the index signature (Ed25519), per-file size and SHA-256, the plugin signature and id/version match, and replace files atomically. `file://` catalogs work for local testing. **Honest state:** this repository does not yet contain a published `catalog/` (no signed index is committed yet) and the repository becomes public at the first real release, so until then the default URL answers 404 and builds without the official signing key refuse catalog installs — both are shown in the dialog. Maintainers build/sign a catalog with `oxipad-plugin-sign catalog`. The sample plugin in `samples/hello-plugin/` shows the manifest format.
+**External signed WASM plugins** are managed from **Plugins → Plugin Manager…** (*Installed* and *Catalog* tabs). The catalog is a signed `index.json` at `plugin/catalog_url` (default: `https://raw.githubusercontent.com/buzzqw/OxiPad/master/catalog/index.json`, i.e. the `catalog/` folder of this repository); install/update/uninstall verify the index signature (Ed25519), per-file size and SHA-256, the plugin signature and id/version match, and replace files atomically. `file://` catalogs work for local testing. **Honest state:** the repository is public, but no signed catalog is published yet (`catalog/` currently contains only an unsigned placeholder `index.json`) and builds without the official signing key refuse catalog installs — both are shown in the dialog. Maintainers build/sign a catalog with `oxipad-plugin-sign catalog`. The sample plugin in `samples/hello-plugin/` shows the manifest format.
 
 | Plugin | Shortcut | Function |
 |---|---|---|
@@ -2933,13 +2933,13 @@ Nine UI languages: Italian (default/fallback source), English, German, Spanish, 
 Highlights:
 
 - **No TeX Live/pandoc/hunspell on the dev machine:** entries needing them are skipped in the menu collaudo (626 run, 20 skipped on the Intel N97; a 642/642 zero-skip run exists from the retired test PC). SyncTeX with Tectonic was verified on a machine with Tectonic 0.17 (live round-trip test), never on the N97. The Rust fallbacks are used and tested when the tools are missing.
-- **Windows/macOS:** Windows compiles (`cargo check --target x86_64-pc-windows-gnu`) but a full Windows build/run is not yet verified; macOS is untouched. GitHub Actions are disabled until 2026-12-31 (CI minutes).
-- **Catalog:** no signed catalog is published in `catalog/` yet, and the default catalog URL/update check need the repository (or at least the release) public — until the first real release the default URL answers 404.
+- **Windows/macOS:** Windows compiles (`cargo check --target x86_64-pc-windows-gnu`) but a full Windows build/run is not yet verified; macOS is untouched. GitHub Actions is enabled (`windows` active, `tests` disabled manually).
+- **Catalog:** no signed catalog is published in `catalog/` yet (only an unsigned, empty placeholder `index.json`); the default URL is reachable because the repository is public, but catalog installs still require a signed index and a build with the official signing key.
 - **Huge files (≥ 64 MB, piece mode):** no syntax colours, folding or local completion; a match longer than 64 KB across two search windows can be missed; no save-format/local-history snapshot; non-UTF-8/BOM huge files, Replace All and a few rare commands (Vim registers, sorting) still build one full copy; crash recovery does not cover piece-mode documents.
 - **Panels:** floating panel windows are not implemented (multi-window conversion pending); the Find panel's floating mode is the exception. Markdown books over 600 lines are handled in rendered parts.
 - **PDF viewer:** `/PageLabels` still missing.
 - **Git panel:** no SVN (out of scope) by design.
-- **Update check:** maps 404 to a dedicated “no release available” message; the full flow needs a public repository/release.
+- **Update check:** queries GitHub's public `releases/latest` endpoint for this repository and maps 404 to a dedicated “no release available” message.
 
 ---
 

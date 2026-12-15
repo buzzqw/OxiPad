@@ -2,8 +2,7 @@ name: windows
 
 # Build Windows x86_64 (MSVC) e asset per la release.
 # Si attiva a mano (workflow_dispatch) o a ogni tag v* (che crea
-# anche la GitHub Release con gli asset): finché il repo è privato
-# o Actions è spenta lato GitHub, questo file resta solo preparato.
+# anche la GitHub Release con gli asset).
 on:
   workflow_dispatch:
   push:
