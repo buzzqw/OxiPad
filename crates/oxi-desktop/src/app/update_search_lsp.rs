@@ -644,7 +644,13 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     );
                     state.info = Some(("Controlla aggiornamenti".to_string(), body));
                 }
-                Err(error) => {
+                Err(UpdateCheckError::NoRelease) => {
+                    let body = format!(
+                        "OxiPad {versione}: nessuna release disponibile (il repository potrebbe non avere release, oppure è privato e richiede autenticazione).\n\n{OXI_RELEASES_URL}"
+                    );
+                    state.info = Some(("Controlla aggiornamenti".to_string(), body));
+                }
+                Err(UpdateCheckError::Failed(error)) => {
                     let body = format!(
                         "Controllo non riuscito ({error}).\nPuoi verificare manualmente:\n{OXI_RELEASES_URL}"
                     );

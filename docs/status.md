@@ -48,9 +48,9 @@ nine-language interface (it/en/de/es/fr/pl/ru/zh/hi).
 
 ## Verified
 
-- Per-crate `cargo test --profile fast -p …`: green (see above). Last full
-  `--workspace` / clippy run: before points 7–13; to repeat on a faster
-  machine before a release.
+- Per-crate `cargo test --profile fast -p …`: green (see above). Full
+  `--workspace` release run and workspace clippy: green on a faster machine
+  on 2026-12-15 (see the final section below).
 - `cargo fmt --all -- --check`: green.
 - `python3 tools/ledger_check.py --strict`: 75 entries, 0 errors.
 - Full menu collaudo (`every_menu_item_works`): green — every menu leaf is
@@ -309,3 +309,40 @@ PC that had them; SyncTeX with Tectonic has never been verified.
 - Windows: `cargo check --target x86_64-pc-windows-gnu` passes for
   `oxi-editor`/`oxi-editor-view`/`oxi-desktop` when MinGW is present; a full
   Windows build/run is not yet verified. macOS is untouched.
+
+## Pre-release full run (2026-12-15)
+
+Run on a faster machine than the N97 mini PC, which never completed it,
+with `OXIPAD_HOME` pointed at a temporary directory throughout:
+
+- `cargo clippy --workspace --all-targets -- -D warnings`: **clean**
+  (first run 32.9 s). Two findings fixed: `needless_borrow` in
+  `oxi-syntect` (`parse_line(line, set)`) and `chunks_exact_to_as_chunks`
+  in an `oxi-pdf` test (`as_chunks::<4>().0.iter()`). The `bench` example
+  name collided between `oxi-syntect` and `oxi-latex-lexer`; the syntect
+  one is now `syntect_bench`.
+- `cargo fmt --all -- --check`: **clean**.
+- `python3 tools/ledger_check.py --strict`: **75 entries, 0 errors**.
+- `cargo test --release --workspace`: **1111 passed, 0 failed, 6 ignored**
+  (final run 648 s; cold run 1049 s, of which 15m54s of compilation; the
+  `oxi-desktop` test binary alone takes ~9 min of LTO to build).
+  Per crate, unit + integration tests: `oxi-desktop` 439 passed / 1
+  ignored, `oxi-editor` 134 / 2, `oxi-build` 62, `oxi-config` 50,
+  `oxi-plugin` 58, `oxi-latex` 52, `oxi-bibtex` 26, `oxi-syntax` 30,
+  `oxi-regex` 31, `oxi-cwl` 22, `oxi-text` 22, `oxi-ui-model` 19,
+  `oxi-search` 18, `oxi-pdf` 17, `oxi-session` 17, `oxi-encoding` 16,
+  `oxi-spreadsheet` 15, `oxi-fuzzy` 11, `oxi-lsp` 11, `oxi-latex-lexer`
+  10, `oxi-editor-view` 9, `oxi-crypto` 8, `oxi-synctex` 8 / 1 ignored,
+  `oxi-http` 4, `oxi-rest` 4, `oxi-db` 3 / 1 ignored,
+  `oxi-latex-project` 3, `oxi-remote` 3 / 1 ignored, `oxi-odf` 2,
+  `oxi-syntect` 2, `oxi-latex-commands` 1, plus 4 doctests.
+  The 6 ignored tests need a live database/remote server, the native
+  SyncTeX CLI comparison, or are manual/huge-file cost probes.
+- **Update check:** the GitHub repository is private and has no
+  published releases yet, so the anonymous `releases/latest` request
+  answers 404 — including, for anonymous callers, after a first release
+  is published while the repository stays private. The checker now maps
+  404 to a dedicated «no release available» message (translated in all
+  eight UI languages, pinned by a test) instead of «check failed»; real
+  network/HTTP errors still report as failures. The full update flow
+  needs the repository (or at least the release) public.

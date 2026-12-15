@@ -2123,9 +2123,13 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                         .get("https://api.github.com/repos/buzzqw/OxiPad/releases/latest")
                         .set("User-Agent", "oxipad")
                         .call()
-                        .map_err(|error| error.to_string())?;
-                    let body: serde_json::Value =
-                        response.into_json().map_err(|error| error.to_string())?;
+                        .map_err(|error| match error {
+                            ureq::Error::Status(404, _) => UpdateCheckError::NoRelease,
+                            other => UpdateCheckError::Failed(other.to_string()),
+                        })?;
+                    let body: serde_json::Value = response
+                        .into_json()
+                        .map_err(|error| UpdateCheckError::Failed(error.to_string()))?;
                     let tag = body
                         .get("tag_name")
                         .and_then(serde_json::Value::as_str)
@@ -2169,9 +2173,9 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                             });
                             Some((download, size, sha_url))
                         });
-                    Ok::<(String, String, Option<(String, usize, Option<String>)>), String>((
-                        tag, url, asset,
-                    ))
+                    Ok::<(String, String, Option<(String, usize, Option<String>)>), UpdateCheckError>(
+                        (tag, url, asset),
+                    )
                 },
                 Msg::UpdateCheckDone,
             );

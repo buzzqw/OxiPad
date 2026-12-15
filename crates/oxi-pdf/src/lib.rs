@@ -1023,7 +1023,9 @@ mod tests {
         assert!((page.width as i64 - hayro[0].1.width as i64).abs() <= 2);
         let dark = page
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|px| (px[0] as u32) + (px[1] as u32) + (px[2] as u32) < 300)
             .count();
         assert!(dark > 100, "pagina Poppler quasi vuota: {dark} pixel scuri");

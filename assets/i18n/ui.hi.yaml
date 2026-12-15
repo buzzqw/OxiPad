@@ -400,6 +400,7 @@ strings:
   "Controllo grammaticale locale con LanguageTool Standalone.": "LanguageTool Standalone के साथ स्थानीय व्याकरण जाँच।"
   "Controllo in corso…": "जाँच हो रही है…"
   "Controllo non riuscito ({error}).\nPuoi verificare manualmente:\n{OXI_RELEASES_URL}": "जाँच विफल ({error})।\nआप मैन्युअल रूप से जाँच सकते हैं:\n{OXI_RELEASES_URL}"
+  "OxiPad {versione}: nessuna release disponibile (il repository potrebbe non avere release, oppure è privato e richiede autenticazione).\n\n{OXI_RELEASES_URL}": "OxiPad {versione}: कोई उपलब्ध रिलीज़ नहीं है (रेपॉज़िटरी में अभी कोई रिलीज़ नहीं हो सकती है, या यह निजी है और प्रमाणीकरण आवश्यक है)।\n\n{OXI_RELEASES_URL}"
   "Controllo ortografico attivo": "वर्तनी जाँच चालू"
   "Controllo ortografico disattivo": "वर्तनी जाँच बंद"
   "Controllo ortografico…": "वर्तनी जाँच…"

@@ -3855,6 +3855,37 @@ fn update_install_confirm_is_simulated_in_tests() {
     let _ = fs::remove_dir_all(&env.root);
 }
 
+/// Un 404 al controllo aggiornamenti (repository privato o senza
+/// release) non è un guasto: il riquadro lo dice senza «non riuscito».
+#[test]
+fn update_check_404_says_no_release_not_failure() {
+    isolate_network();
+    let env = Env::new("aggiorna-404");
+    let (mut state, _) = fresh(&env, 990, Doc::Tex);
+    let _ = update(
+        &mut state,
+        Msg::UpdateCheckDone(Err(UpdateCheckError::NoRelease)),
+    );
+    let (title, body) = state.info.clone().expect("riquadro aggiornamenti");
+    assert!(title.contains("aggiornamenti"), "{title}");
+    assert!(
+        body.contains("nessuna release disponibile")
+            && !body.contains("Controllo non riuscito")
+            && body.contains("github.com/buzzqw/OxiPad/releases/latest"),
+        "messaggio 404 sbagliato: {body}"
+    );
+    let _ = update(
+        &mut state,
+        Msg::UpdateCheckDone(Err(UpdateCheckError::Failed("rete giù".to_string()))),
+    );
+    let (_, body) = state.info.clone().expect("riquadro aggiornamenti");
+    assert!(
+        body.contains("Controllo non riuscito (rete giù)"),
+        "errore generico non più segnalato: {body}"
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
 /// «Salva tutto» con una scheda senza nome modificata: salva i documenti
 /// con percorso e chiede dove salvare la prima scheda senza nome.
 #[test]

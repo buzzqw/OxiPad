@@ -1,6 +1,6 @@
 //! Copertura e prestazioni syntect sulle 12 lingue.
 //!
-//! `cargo run --release -p oxi-syntect --example bench`
+//! `cargo run --release -p oxi-syntect --example syntect_bench`
 
 use std::time::Instant;
 

@@ -763,8 +763,19 @@ enum BuildEvent {
     Done(Result<ProcessOutput, String>),
 }
 
+/// Errore del controllo aggiornamenti.
+#[derive(Debug, Clone)]
+enum UpdateCheckError {
+    /// HTTP 404: il repository non ha release pubblicate (o è privato e
+    /// richiede autenticazione). Non è un guasto della rete.
+    NoRelease,
+    /// Qualsiasi altro errore (rete, JSON, altro status HTTP).
+    Failed(String),
+}
+
 /// Esito del controllo aggiornamenti: `(tag, url release, asset)`.
-type UpdateCheckResult = Result<(String, String, Option<(String, usize, Option<String>)>), String>;
+type UpdateCheckResult =
+    Result<(String, String, Option<(String, usize, Option<String>)>), UpdateCheckError>;
 
 /// Eventi del download di aggiornamento (thread dedicato, progresso incluso).
 #[derive(Debug, Clone)]

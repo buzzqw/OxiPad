@@ -302,6 +302,7 @@ strings:
   "Controllo grammaticale locale con LanguageTool Standalone.": "Vérification grammaticale locale avec LanguageTool Standalone."
   "Controllo in corso…": "Vérification…"
   "Controllo non riuscito ({error}).\nPuoi verificare manualmente:\n{OXI_RELEASES_URL}": "Échec de la vérification ({error}).\nVous pouvez vérifier manuellement :\n{OXI_RELEASES_URL}"
+  "OxiPad {versione}: nessuna release disponibile (il repository potrebbe non avere release, oppure è privato e richiede autenticazione).\n\n{OXI_RELEASES_URL}": "OxiPad {versione} : aucune version disponible (le dépôt n’a peut-être aucune version, ou il est privé et nécessite une authentification).\n\n{OXI_RELEASES_URL}"
   "Controllo ortografico attivo": "Orthographe activée"
   "Controllo ortografico disattivo": "Orthographe désactivée"
   "Controllo ortografico…": "Vérification orthographique…"

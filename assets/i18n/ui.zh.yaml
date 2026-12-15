@@ -400,6 +400,7 @@ strings:
   "Controllo grammaticale locale con LanguageTool Standalone.": "使用 LanguageTool Standalone 进行本地语法检查。"
   "Controllo in corso…": "正在检查…"
   "Controllo non riuscito ({error}).\nPuoi verificare manualmente:\n{OXI_RELEASES_URL}": "检查失败（{error}）。\n可以手动检查：\n{OXI_RELEASES_URL}"
+  "OxiPad {versione}: nessuna release disponibile (il repository potrebbe non avere release, oppure è privato e richiede autenticazione).\n\n{OXI_RELEASES_URL}": "OxiPad {versione}：无可用版本（仓库可能尚无版本，或者为私有仓库、需要身份验证）。\n\n{OXI_RELEASES_URL}"
   "Controllo ortografico attivo": "拼写检查已开启"
   "Controllo ortografico disattivo": "拼写检查已关闭"
   "Controllo ortografico…": "拼写检查…"

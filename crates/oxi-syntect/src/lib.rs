@@ -152,7 +152,7 @@ pub fn style_bytes(alias: &str, text: &str) -> Result<Vec<u8>, SyntectError> {
     let mut line_start = 0usize;
     for line in text.split_inclusive('\n') {
         let ops = state
-            .parse_line(line, &set)
+            .parse_line(line, set)
             .map_err(|error| SyntectError::Parse(error.to_string()))?;
         for (region, operation) in ScopeRegionIterator::new(&ops, line) {
             stack
