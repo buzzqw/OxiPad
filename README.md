@@ -6,12 +6,12 @@
 
 **Your fast, native editor. Fully prepared for LaTeX and Markdown.**
 
-OxiPad is a standalone Rust desktop editor for code, writing and documents —
+OxiPad is a standalone Rust desktop editor for code, writing and documents;
 LaTeX, Markdown, Typst, CSV and plain text alike. No Python, no Qt, no
 Electron: one native binary, GPU-accelerated rendering with a software
 fallback, and instant startup even on modest hardware. It talks to the
-command-line tools you already use — TeX Live, `texlab`, `rustfmt`, `pandoc`,
-Git, hunspell, Typst — instead of replacing them.
+command-line tools you already use; TeX Live, `texlab`, `rustfmt`, `pandoc`,
+Git, hunspell, Typst, instead of replacing them.
 
 [The Manual](docs/manuali/MANUAL_EN.md) · [Plugin guide](docs/plugin-format.md)
 
@@ -21,8 +21,8 @@ Git, hunspell, Typst — instead of replacing them.
 
 ## Try it in 30 seconds
 
-Grab the latest build from [the Releases page](https://github.com/buzzqw/OxiPad/releases)
-— one self-contained binary for Linux x86_64, update-checked from inside the app —
+Grab the latest build from [the Releases page](https://github.com/buzzqw/OxiPad/releases);
+one self-contained binary for Linux x86_64, update-checked from inside the app,
 or build it yourself (Rust 1.92+ required):
 
 ```bash
@@ -38,42 +38,42 @@ parallel release on ≥4 cores and the fast profile below that;
 
 ## Why people switch
 
-- **It feels instant.** Window mapped in ~0.03–0.12 s, a 3 MB LaTeX file open in
-  a third of a second, typing latency in single-digit milliseconds — measured on
+- **It feels instant.** Window mapped in ~0.03 to 0.12 s, a 3 MB LaTeX file open in
+  a third of a second, typing latency in single-digit milliseconds, measured on
   everything from an Intel i7 down to a fanless N97 mini-PC (numbers below).
 - **Your workspace, your layout.** Every panel docks to any side, stacks into
-  tabbed groups, drags between areas — and detaches into its own real OS window
+  tabbed groups, drags between areas, and detaches into its own real OS window
   for a second monitor. Layouts, sessions and even unsaved buffers survive
   restarts and crashes.
 - **LaTeX without the friction.** Project root detection, included files,
   outline, labels and citations with goto-definition, a BibTeX wizard,
   table/editor dialogs, ChkTeX, SyncTeX both ways, and build profiles for
-  LaTeX engines, Python, C/C++, Rust, Go, Make and more — with live diagnostics
+  LaTeX engines, Python, C/C++, Rust, Go, Make and more, with live diagnostics
   you can click through.
 - **Markdown that behaves.** Native rendering, images in the preview, export to
-  PDF/HTML/DOCX/ODT with local images embedded — no external renderer needed.
+  PDF/HTML/DOCX/ODT with local images embedded; no external renderer needed.
 - **Honest about your files.** Encoding detection, BOM toggling, atomic saves
   that preserve permissions and line endings, and conflict dialogs when a file
   changes under you. Nothing is silently overwritten, nothing is lost.
-- **Extensible without the risk.** Signed, sandboxed WASM plugins (ABI 1–3,
-  capability-gated, fuel-capped) plus 15 built-in Rust plugins — REST client,
+- **Extensible without the risk.** Signed, sandboxed WASM plugins (ABI 1 to 3,
+  capability-gated, fuel-capped) plus 15 built-in Rust plugins, REST client,
   database browser (SQLite/PostgreSQL/MySQL), FTP/SFTP, Git, formatter, AI
   assistant over six providers, and more.
 
 ## Coming from Notepad++ or NotePadPQ?
 
-Notepad++ set the bar for fast, no-nonsense text editing on Windows — if that's
+Notepad++ set the bar for fast, no-nonsense text editing on Windows; if that's
 your home editor and you work on Linux (or you're tired of Wine for your daily
 editor), OxiPad is built to feel familiar from minute one: tabbed documents,
 docking panels, Find/Replace, function lists, macros, themes, and a plugin
-system — then it keeps going where Notepad++ stops:
+system; then it keeps going where Notepad++ stops:
 
 - **Native Linux, no compatibility layer.** One Rust binary, X11 and Wayland,
-  instant startup, tens of megabytes at idle — not an emulator tax.
+  instant startup, tens of megabytes at idle; not an emulator tax.
 - **LaTeX and Markdown as first-class citizens.** Live PDF preview, SyncTeX,
-  outline and citations, a real table editor — without a plugin hunt.
+  outline and citations, a real table editor, without a plugin hunt.
 - **Panels that move.** Dock anywhere, stack tabs, or detach a panel into its
-  own window on a second monitor — the same for every panel, including search.
+  own window on a second monitor; the same for every panel, including search.
 - **Your files, respected.** Hardcore notepad users live in other people's
   files: OxiPad detects encodings, preserves line endings and permissions,
   recovers unsaved buffers after a crash, and asks before overwriting when a
@@ -82,7 +82,7 @@ system — then it keeps going where Notepad++ stops:
   Ed25519-signed; the built-ins (REST, database, FTP/SFTP, Git, AI) don't need
   a plugin store at all.
 
-Keep Notepad++ for Windows-only days — but give your Linux desktop an editor
+Keep Notepad++ for Windows-only days; but give your Linux desktop an editor
 that was born there. Clone, `./install.sh`, and your first document is in
 about 30 seconds.
 
@@ -91,12 +91,12 @@ about 30 seconds.
 | Area | Highlights |
 |---|---|
 | **LaTeX workflow** | Project root and included files, incremental index, outline, labels, citations, BibTeX wizard, table editing, ChkTeX/lacheck/latexindent, makeindex/glossaries/nomencl, SyncTeX in both directions, full build profiles (LaTeX engines, Python, C/C++, Rust, Go, Make, Bash, JavaScript) with user/project profiles and `% !TEX program` overrides |
-| **Live preview** | PDF rendered in Rust (hayro) with an optional Poppler (`pdftoppm`) backend — continuous or single page, fit/zoom, margin crop, clickable links, SyncTeX follow. Markdown renders natively; Typst via the `typst` CLI |
+| **Live preview** | PDF rendered in Rust (hayro) with an optional Poppler (`pdftoppm`) backend; continuous or single page, fit/zoom, margin crop, clickable links, SyncTeX follow. Markdown renders natively; Typst via the `typst` CLI |
 | **Editor core** | Piece-table buffer over a memory-mapped file (multi-gigabyte files open by mapping), multi-cursor, word wrap, folding, minimap, bracket matching, bookmarks in the gutter, paragraph focus, Vim mode, recordable macros (actions + Rhai), user-defined languages (TOML) and a byte-level hex editor with atomic save |
 | **Search** | One unified search: incremental bar while you type (F3/Shift+F3), a full Find/Replace dock panel (document, directory, open documents) that docks, detaches and drags like any other panel, smart multi-word search, regex with Python-compatible semantics and a built-in tester |
 | **Panels & windows** | Drag panels between Left/Right/Top/Bottom areas, stack tabs, or detach them into real windows ("Stacca in finestra" in every panel menu). File browser, outline, Git, hex, AI assistant (Anthropic/OpenAI/Gemini/DeepSeek/Ollama/llama.cpp, streaming), FTP/SFTP browser, spreadsheet grid, REST client, database browser, clipboard history, word frequency, global LaTeX references, character inspector, build log/terminal |
 | **Highlighting** | Incremental, visible-lines-only styling for LaTeX, Markdown, Typst and 30+ code languages, plus partial reStructuredText |
-| **Plugins** | Signed (Ed25519) sandboxed WASM plugins (ABI 1–3: filesystem, network, processes, `ai_chat` streaming — fuel/memory caps, capability declarations), a signed catalog in the Plugin Manager, 15 built-in Rust plugins, and a starter in [`samples/hello-plugin/`](samples/hello-plugin/). Guide: [`docs/plugin-format.md`](docs/plugin-format.md) |
+| **Plugins** | Signed (Ed25519) sandboxed WASM plugins (ABI 1 to 3: filesystem, network, processes, `ai_chat` streaming, fuel/memory caps, capability declarations), a signed catalog in the Plugin Manager, 15 built-in Rust plugins, and a starter in [`samples/hello-plugin/`](samples/hello-plugin/). Guide: [`docs/plugin-format.md`](docs/plugin-format.md) |
 | **Languages & themes** | Interface in 9 languages (it/en/de/es/fr/pl/ru/zh/hi), informative tooltips throughout, 17 built-in themes plus importable user themes |
 | **Sessions & safety** | Versioned TOML settings (one-time import of 2.x), session restore including unsaved buffers, crash recovery offered at next start, external-change conflict dialogs, undo that knows when you're back to the saved state |
 
@@ -120,7 +120,7 @@ PSS = proportional memory):
 | Geany | 0.50 s | 0.51 s | 57 MB / 57 MB |
 | Gedit | 0.39 s | 0.40 s | 44 MB / 69 MB |
 | Mousepad | 0.32 s | 0.41 s | 31 MB / 58 MB |
-| Zed | —\* | 0.34 s | 218 MB / 229 MB |
+| Zed | n/a\* | 0.34 s | 218 MB / 229 MB |
 
 \*Zed's empty-workspace startup is not detected by the title poll. Full
 methodology, the Xvfb series and the caveats (e.g. live PSS splits shared
@@ -136,7 +136,7 @@ Typing latency is instrumented with `OXIPAD_UI_BENCH=1` and measured with
 | Document | What's inside |
 |---|---|
 | [`docs/manuali/MANUAL_EN.md`](docs/manuali/MANUAL_EN.md) | User manual (with the [LaTeX companion](docs/manuali/MANUAL_LATEX_EN.md)) |
-| [`docs/plugin-format.md`](docs/plugin-format.md) | Write a plugin: manifest, ABI 1–3, signing, catalog |
+| [`docs/plugin-format.md`](docs/plugin-format.md) | Write a plugin: manifest, ABI 1 to 3, signing, catalog |
 
 ## Development
 
@@ -155,4 +155,4 @@ If OxiPad is useful to you, you can support development through
 
 ## License
 
-Apache-2.0 — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+Apache-2.0; see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
