@@ -9,7 +9,7 @@
 OxiPad is a standalone Rust desktop editor for code, writing and documents;
 LaTeX, Markdown, Typst, CSV and plain text alike. No Python, no Qt, no
 Electron: one native binary, GPU-accelerated rendering with a software
-fallback, and instant startup even on modest hardware. It talks to the
+fallback, and instant startup even on modest hardware. It runs natively on both X11 and Wayland sessions. It talks to the
 command-line tools you already use; TeX Live, `texlab`, `rustfmt`, `pandoc`,
 Git, hunspell, Typst, instead of replacing them.
 
@@ -35,6 +35,8 @@ cd OxiPad
 Prefer a sized-to-your-machine build? `PROFILE=auto ./install.sh` picks thin-LTO
 parallel release on ≥4 cores and the fast profile below that;
 `PROFILE=release ./install.sh` is the full-LTO distribution build (~5 min).
+The same binary runs natively on **X11 and Wayland** sessions (no XWayland in
+between); `./install.sh --deps` installs the libraries for both.
 
 ## Why people switch
 
