@@ -4,13 +4,14 @@
 
 # OxiPad
 
-**Your LaTeX, Markdown and code — in one fast native editor that respects your workflow.**
+**Your fast, native editor. Fully prepared for LaTeX and Markdown.**
 
-OxiPad is a standalone Rust desktop editor for LaTeX, Markdown, Typst, CSV and
-plain text. No Python, no Qt, no Electron: one native binary, GPU-accelerated
-rendering with a software fallback, and instant startup even on modest hardware.
-It talks to the command-line tools you already use — TeX Live, `texlab`,
-`rustfmt`, `pandoc`, Git, hunspell, Typst — instead of replacing them.
+OxiPad is a standalone Rust desktop editor for code, writing and documents —
+LaTeX, Markdown, Typst, CSV and plain text alike. No Python, no Qt, no
+Electron: one native binary, GPU-accelerated rendering with a software
+fallback, and instant startup even on modest hardware. It talks to the
+command-line tools you already use — TeX Live, `texlab`, `rustfmt`, `pandoc`,
+Git, hunspell, Typst — instead of replacing them.
 
 [The Manual](docs/manuali/MANUAL_EN.md) · [Plugin guide](docs/plugin-format.md)
 
