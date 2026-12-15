@@ -805,6 +805,7 @@ strings:
   "Modifiche annullate: {path}": "Cambios descartados: {path}"
   "Modifiche non salvate. Salvare prima di chiudere?": "Cambios sin guardar. ¿Guardar antes de cerrar?"
   "Mostra": "Mostrar"
+  "Mostra Cerca e sostituisci agganciato in basso (trascinalo in un'altra area come gli altri pannelli): quattro schede per documento, directory e documenti aperti.": "Muestra Buscar y reemplazar acoplado abajo (arrástralo a otra área como los demás paneles): cuatro pestañas para el documento, el directorio y los documentos abiertos."
   "Mostra nel file manager": "Mostrar en el gestor de archivos"
   "Mostra pannello laterale": "Mostrar panel lateral"
   "Mostra valore": "Mostrar valor"

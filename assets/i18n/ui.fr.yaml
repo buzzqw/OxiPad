@@ -805,6 +805,7 @@ strings:
   "Modifiche annullate: {path}": "Modifications abandonnées : {path}"
   "Modifiche non salvate. Salvare prima di chiudere?": "Modifications non enregistrées. Enregistrer avant de fermer ?"
   "Mostra": "Afficher"
+  "Mostra Cerca e sostituisci agganciato in basso (trascinalo in un'altra area come gli altri pannelli): quattro schede per documento, directory e documenti aperti.": "Affiche Rechercher et remplacer ancré en bas (glissez-le vers une autre zone comme les autres panneaux) : quatre onglets pour le document, le répertoire et les documents ouverts."
   "Mostra nel file manager": "Afficher dans le gestionnaire de fichiers"
   "Mostra pannello laterale": "Afficher le panneau latéral"
   "Mostra valore": "Afficher la valeur"

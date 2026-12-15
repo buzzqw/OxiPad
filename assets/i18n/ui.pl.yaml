@@ -805,6 +805,7 @@ strings:
   "Modifiche annullate: {path}": "Odrzucono zmiany: {path}"
   "Modifiche non salvate. Salvare prima di chiudere?": "Niezapisane zmiany. Zapisać przed zamknięciem?"
   "Mostra": "Pokaż"
+  "Mostra Cerca e sostituisci agganciato in basso (trascinalo in un'altra area come gli altri pannelli): quattro schede per documento, directory e documenti aperti.": "Pokaż Znajdź i zamień zadokowane na dole (przeciągnij do innego obszaru jak pozostałe panele): cztery karty dokumentu, katalogu i otwartych dokumentów."
   "Mostra nel file manager": "Pokaż w menedżerze plików"
   "Mostra pannello laterale": "Pokaż panel boczny"
   "Mostra valore": "Pokaż wartość"

@@ -19,7 +19,7 @@ GPU-accelerated rendering with a software fallback, plus the command-line tools 
 
 **Status (2026-12-15):** full workspace suite green on a faster machine —
 clippy workspace, `fmt --check` and ledger clean;
-`cargo test --profile fast --workspace`: 1158 passed, 0 failed, 6 ignored
+`cargo test --profile fast --workspace`: 1164 passed, 0 failed, 6 ignored
 (last `--release` run: 1111 passed). Remaining work:
 [`docs/todo.md`](docs/todo.md).
 

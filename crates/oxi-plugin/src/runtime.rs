@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -14,15 +15,19 @@ use crate::manifest::{Capability, Manifest};
 use crate::{PluginBundle, PluginError};
 
 /// Limiti di sicurezza di una chiamata.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HostLimits {
     pub memory_bytes: usize,
     pub fuel: u64,
     /// Radice di confinamento per `fs_*` (ABI 2) e cwd di `spawn`.
     /// `None`: nessun filesystem accessibile ai plugin.
     pub sandbox_root: Option<PathBuf>,
-    /// Consente `http_get` (ABI 2) solo con la capability `net` dichiarata.
+    /// Consente `http_get`/`http_post` (ABI 2/3) solo con la capability `net` dichiarata.
     pub allow_network: bool,
+    /// Template AI per `ai_chat` (ABI 3): provider/modello/chiave scelti
+    /// dall'host. `None`: AI negata anche con capability dichiarata.
+    /// La chiave vive solo qui, mai in memoria del guest.
+    pub ai: Option<Arc<oxi_ai::ChatRequest>>,
 }
 
 impl Default for HostLimits {
@@ -32,6 +37,7 @@ impl Default for HostLimits {
             fuel: 20_000_000,
             sandbox_root: None,
             allow_network: false,
+            ai: None,
         }
     }
 }
@@ -42,6 +48,11 @@ const MAX_FS_BYTES: usize = 1024 * 1024;
 const MAX_HTTP_BYTES: usize = 512 * 1024;
 /// Tetto dello stdout catturato da `spawn` (ABI 2).
 const MAX_SPAWN_BYTES: usize = 512 * 1024;
+/// Tetto del testo restituito da `ai_chat` (ABI 3).
+const MAX_AI_BYTES: usize = 2 * 1024 * 1024;
+/// Tetto dei messaggi e dei singoli contenuti accettati da `ai_chat`.
+const MAX_AI_MESSAGES: usize = 64;
+const MAX_AI_CONTENT: usize = 256 * 1024;
 /// Tetto della richiesta JSON degli import ABI 2 (il contenuto di
 /// `fs_write` è poi limitato a `MAX_FS_BYTES`).
 const MAX_HOST_REQUEST: i32 = 8 * 1024 * 1024;
@@ -61,6 +72,7 @@ struct HostState {
     limits: StoreLimits,
     sandbox_root: Option<PathBuf>,
     allow_network: bool,
+    ai: Option<Arc<oxi_ai::ChatRequest>>,
 }
 
 /// Plugin compilato, pronto per chiamate isolate.
@@ -123,6 +135,7 @@ impl PluginRuntime {
                     .build(),
                 sandbox_root: self.limits.sandbox_root.clone(),
                 allow_network: self.limits.allow_network,
+                ai: self.limits.ai.clone(),
             },
         );
         store.limiter(|state| &mut state.limits);
@@ -131,12 +144,10 @@ impl PluginRuntime {
             .map_err(|error| PluginError::Runtime(error.to_string()))?;
 
         let mut linker = Linker::new(&self.engine);
-        // Gli import ABI 2 sono collegati solo per i manifest api=2:
-        // un modulo api=1 che li importa non si istanzia, come in ABI 1.
-        add_host_functions(
-            &mut linker,
-            self.manifest.api == crate::manifest::API_VERSION_2,
-        )?;
+        // Gli import ABI 2 sono collegati solo per i manifest api>=2 e
+        // quelli ABI 3 per api>=3: un modulo api=1 (o 2) che importa
+        // oltre il suo livello non si istanzia.
+        add_host_functions(&mut linker, self.manifest.api)?;
         let instance = linker
             .instantiate_and_start(&mut store, &self.module)
             .map_err(|error| PluginError::Runtime(error.to_string()))?;
@@ -210,7 +221,7 @@ impl PluginRuntime {
     }
 }
 
-fn add_host_functions(linker: &mut Linker<HostState>, abi2: bool) -> Result<(), PluginError> {
+fn add_host_functions(linker: &mut Linker<HostState>, api: u32) -> Result<(), PluginError> {
     linker
         .func_wrap(
             "oxipad",
@@ -240,7 +251,7 @@ fn add_host_functions(linker: &mut Linker<HostState>, abi2: bool) -> Result<(), 
             },
         )
         .map_err(|error| PluginError::Runtime(error.to_string()))?;
-    if abi2 {
+    if api >= crate::manifest::API_VERSION_2 {
         for (name, handler) in [
             (
                 "fs_read",
@@ -249,6 +260,25 @@ fn add_host_functions(linker: &mut Linker<HostState>, abi2: bool) -> Result<(), 
             ("fs_write", op_fs_write),
             ("http_get", op_http_get),
             ("spawn", op_spawn),
+        ] {
+            linker
+                .func_wrap(
+                    "oxipad",
+                    name,
+                    move |mut caller: Caller<'_, HostState>, pointer: i32, length: i32| {
+                        respond(&mut caller, pointer, length, handler)
+                    },
+                )
+                .map_err(|error| PluginError::Runtime(error.to_string()))?;
+        }
+    }
+    if api >= crate::manifest::API_VERSION_3 {
+        for (name, handler) in [
+            (
+                "http_post",
+                op_http_post as fn(&HostState, &Value) -> Result<Value, String>,
+            ),
+            ("ai_chat", op_ai_chat),
         ] {
             linker
                 .func_wrap(
@@ -507,6 +537,117 @@ fn op_http_get(state: &HostState, request: &Value) -> Result<Value, String> {
         })),
         Err(error) => Err(error.to_string()),
     }
+}
+
+fn op_http_post(state: &HostState, request: &Value) -> Result<Value, String> {
+    require_capability(state, Capability::Net)?;
+    if !state.allow_network {
+        return Err("rete disabilitata dall'host (allow_network=false)".into());
+    }
+    let url = string_field(request, "url")?;
+    let body = request.get("body").and_then(Value::as_str).unwrap_or("");
+    let mut headers: Vec<(String, String)> = Vec::new();
+    if let Some(map) = request.get("headers").and_then(Value::as_object) {
+        for (name, value) in map {
+            if let Some(value) = value.as_str() {
+                headers.push((name.clone(), value.to_string()));
+            }
+        }
+    }
+    let header_refs: Vec<(&str, &str)> = headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    match oxi_http::post_json(url, &header_refs, body, Duration::from_secs(20)) {
+        Ok(response) => Ok(json!({
+            "status": response.status,
+            "content_type": response.content_type,
+            "body": lossy_capped(response.body.as_bytes(), MAX_HTTP_BYTES),
+        })),
+        Err(oxi_http::HttpError::Status(status, body)) => Ok(json!({
+            "status": status,
+            "body": lossy_capped(body.as_bytes(), MAX_HTTP_BYTES),
+        })),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// `ai_chat` (ABI 3): chat non-streaming col provider configurato
+/// dall'host. Il guest fornisce solo prompt/messaggi, system e
+/// modello opzionali: chiave e base URL non attraversano mai il
+/// confine (il template sta in `HostState`). Streaming per i WASM
+/// non esiste: il protocollo sincrono `(ptr,len) -> i64` non ha
+/// canali a pezzi.
+fn op_ai_chat(state: &HostState, request: &Value) -> Result<Value, String> {
+    require_capability(state, Capability::Ai)?;
+    let template = state
+        .ai
+        .as_ref()
+        .ok_or_else(|| "AI non configurata dall'host".to_string())?;
+    let mut outgoing = (**template).clone();
+    if let Some(system) = request.get("system").and_then(Value::as_str) {
+        if system.len() > MAX_AI_CONTENT {
+            return Err("system prompt troppo lungo".into());
+        }
+        outgoing.system = system.to_string();
+    }
+    if let Some(model) = request.get("model").and_then(Value::as_str) {
+        if model.trim().is_empty() || model.len() > 200 {
+            return Err("modello non valido".into());
+        }
+        outgoing.model = model.to_string();
+    }
+    if let Some(list) = request.get("messages").and_then(Value::as_array) {
+        if list.is_empty() || list.len() > MAX_AI_MESSAGES {
+            return Err(format!(
+                "messages: attesi da 1 a {MAX_AI_MESSAGES} messaggi"
+            ));
+        }
+        let mut messages = Vec::new();
+        let mut systems: Vec<String> = Vec::new();
+        for entry in list {
+            let content = entry
+                .get("content")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "messages[].content mancante o non stringa".to_string())?;
+            if content.len() > MAX_AI_CONTENT {
+                return Err("messaggio troppo lungo".into());
+            }
+            match entry.get("role").and_then(Value::as_str).unwrap_or("user") {
+                "user" => messages.push(oxi_ai::ChatMessage::user(content)),
+                "assistant" => messages.push(oxi_ai::ChatMessage {
+                    role: oxi_ai::Role::Assistant,
+                    content: content.to_string(),
+                    images: Vec::new(),
+                }),
+                "system" => systems.push(content.to_string()),
+                other => return Err(format!("messages[].role non valido: {other}")),
+            }
+        }
+        if !systems.is_empty() {
+            let joined = systems.join("\n\n");
+            outgoing.system = if outgoing.system.is_empty() {
+                joined
+            } else {
+                format!("{}\n\n{joined}", outgoing.system)
+            };
+        }
+        outgoing.messages = messages;
+    } else {
+        let prompt = string_field(request, "prompt")?;
+        if prompt.trim().is_empty() {
+            return Err("prompt vuoto".into());
+        }
+        if prompt.len() > MAX_AI_CONTENT {
+            return Err("prompt troppo lungo".into());
+        }
+        outgoing.messages = vec![oxi_ai::ChatMessage::user(prompt)];
+    }
+    if outgoing.messages.is_empty() {
+        return Err("nessun messaggio da inviare".into());
+    }
+    let output = oxi_ai::chat(&outgoing)?;
+    Ok(json!({"output": lossy_capped(output.as_bytes(), MAX_AI_BYTES)}))
 }
 
 fn op_spawn(state: &HostState, request: &Value) -> Result<Value, String> {
@@ -768,6 +909,44 @@ mod tests {
         manifest
     }
 
+    fn manifest_api3(capabilities: Vec<crate::manifest::Capability>) -> Manifest {
+        let mut manifest = manifest();
+        manifest.api = crate::manifest::API_VERSION_3;
+        manifest.capabilities = capabilities;
+        manifest
+    }
+
+    /// Come `abi2_wat` ma con `oxipad_abi` che dichiara il livello dato.
+    fn abi_wat(api: u32, import: &str, request: &str) -> String {
+        let escaped = request.replace('\\', "\\\\").replace('"', "\\\"");
+        format!(
+            r#"(module
+                (import "oxipad" "{import}" (func $imp (param i32 i32) (result i64)))
+                (memory (export "memory") 1)
+                (data (i32.const 128) "{escaped}")
+                (func (export "oxipad_abi") (result i32) i32.const {api})
+                (func (export "oxipad_alloc") (param i32) (result i32) i32.const 4096)
+                (func (export "oxipad_call") (param i32 i32) (result i64)
+                    i32.const 128
+                    i32.const {len}
+                    call $imp)
+            )"#,
+            len = request.len(),
+        )
+    }
+
+    fn run_abi(
+        manifest: Manifest,
+        limits: HostLimits,
+        api: u32,
+        import: &str,
+        request: Value,
+    ) -> Result<PluginCall, PluginError> {
+        let wat = abi_wat(api, import, &request.to_string());
+        let runtime = PluginRuntime::with_limits(manifest, wat.as_bytes(), limits).unwrap();
+        runtime.call("echo", json!({}))
+    }
+
     fn temp_sandbox(name: &str) -> PathBuf {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -938,6 +1117,89 @@ mod tests {
         );
         server.join().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn abi3_ai_chat_uses_host_template_and_requires_capability() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 2048];
+            let _ = stream.read(&mut buffer);
+            let body = r#"{"message":{"role":"assistant","content":"risposta ai"}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        });
+        let template = std::sync::Arc::new(oxi_ai::ChatRequest {
+            provider: "ollama".to_string(),
+            base_url: format!("http://{address}"),
+            model: "llama3.2".to_string(),
+            api_key: String::new(),
+            system: String::new(),
+            max_tokens: 4096,
+            thinking: false,
+            messages: Vec::new(),
+        });
+        let limits = HostLimits {
+            ai: Some(template),
+            ..HostLimits::default()
+        };
+        // Senza capability `ai` dichiarata: rifiuto prima della rete.
+        let denied = run_abi(
+            manifest_api3(vec![]),
+            limits.clone(),
+            3,
+            "ai_chat",
+            json!({"prompt": "ciao"}),
+        );
+        assert!(error_text(&denied).contains("capability ai"), "{denied:?}");
+        // Con capability ma senza template host: rifiuto esplicito.
+        let unconfigured = run_abi(
+            manifest_api3(vec![crate::manifest::Capability::Ai]),
+            HostLimits::default(),
+            3,
+            "ai_chat",
+            json!({"prompt": "ciao"}),
+        );
+        assert!(
+            error_text(&unconfigured).contains("AI non configurata"),
+            "{unconfigured:?}"
+        );
+        // Felice: il guest non vede mai chiave/base, solo il prompt.
+        let answered = run_abi(
+            manifest_api3(vec![crate::manifest::Capability::Ai]),
+            limits,
+            3,
+            "ai_chat",
+            json!({"prompt": "ciao"}),
+        )
+        .unwrap()
+        .result;
+        assert_eq!(
+            answered.get("output").and_then(Value::as_str),
+            Some("risposta ai")
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn abi2_module_importing_ai_chat_is_refused() {
+        let refused = run_abi(
+            manifest_api2(vec![crate::manifest::Capability::Ai]),
+            HostLimits::default(),
+            2,
+            "ai_chat",
+            json!({"prompt": "ciao"}),
+        );
+        assert!(refused.is_err(), "{refused:?}");
     }
 
     #[test]

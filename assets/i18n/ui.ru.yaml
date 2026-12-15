@@ -911,6 +911,7 @@ strings:
   "Modifiche annullate: {path}": "Изменения отменены: {path}"
   "Modifiche non salvate. Salvare prima di chiudere?": "Несохранённые изменения. Сохранить перед закрытием?"
   "Mostra": "Показать"
+  "Mostra Cerca e sostituisci agganciato in basso (trascinalo in un'altra area come gli altri pannelli): quattro schede per documento, directory e documenti aperti.": "Показать «Найти и заменить» закреплённую внизу (перетащите в другую область, как остальные панели): четыре вкладки — документ, каталог и открытые документы."
   "Mostra nel file manager": "Показать в файловом менеджере"
   "Mostra pannello laterale": "Показать боковую панель"
   "Mostra valore": "Показать значение"

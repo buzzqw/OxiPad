@@ -117,6 +117,10 @@ impl State {
                 object.insert("db_database".to_string(), serde_json::json!(info.database));
                 object.insert("db_username".to_string(), serde_json::json!(info.username));
                 object.insert(
+                    "db_sslmode".to_string(),
+                    serde_json::json!(info.sslmode.as_query()),
+                );
+                object.insert(
                     "db_password".to_string(),
                     serde_json::json!(crate::db_tab::password(self, &info.name)),
                 );

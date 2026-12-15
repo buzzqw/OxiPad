@@ -8,6 +8,9 @@
 use super::*;
 use iced::widget::{column, row};
 
+/// Indice legacy `bottom_tab` del pannello (panel 21 nel layout ad aree).
+pub const TAB: usize = 10;
+
 pub const TABS: [&str; 4] = [
     "Cerca",
     "Sostituisci",
@@ -29,6 +32,8 @@ const REGEX_HELP: &str = r"SINTASSI ESPRESSIONI REGOLARI
 
 #[derive(Debug, Default, Clone)]
 pub struct Dock {
+    /// Aperto almeno una volta: la scheda compare tra i pannelli.
+    pub loaded: bool,
     pub tab: usize,
     pub backwards: bool,
     /// Più parole: tutte sulla stessa riga, in qualsiasi ordine.
@@ -324,11 +329,32 @@ pub fn rows(text: &str, matches: &[(u64, u64)]) -> Vec<(u64, String)> {
 }
 
 pub fn open(state: &mut State, tab: usize) {
+    state.find.loaded = true;
     state.find_open = true;
+    // Pannello dockabile come gli altri (id 21): bit nel layout,
+    // mirror legacy per la stradina senza aree. `find_height` diventa
+    // l'altezza iniziale dell'area inferiore (da fluttuante resta
+    // l'altezza del pannello staccato).
+    state.panels.activate_panel(oxi_session::PANEL_FIND);
+    state.panels.bottom_open = true;
+    state.panels.bottom_tab = TAB;
+    let adopted = state.panels.find_height.clamp(200, 600);
+    if state.panels.bottom_height < adopted {
+        state.panels.bottom_height = adopted;
+    }
     state.find.tab = tab;
     state.replace_open = tab == 1;
     if tab == 2 && state.find.dir.is_empty() {
         state.find.dir = state.file_browser_root.display().to_string();
+    }
+}
+
+/// Chiude il pannello: bit del layout spento e mirror legacy allineati.
+pub fn close(state: &mut State) {
+    state.find_open = false;
+    state.panels.set_panel(oxi_session::PANEL_FIND, false);
+    if state.panels.bottom_tab == TAB {
+        state.panels.bottom_open = false;
     }
 }
 
@@ -1350,7 +1376,11 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     } else {
         Length::Fill
     })
-    .height(Length::Fixed(f32::from(state.panels.find_height.max(240))))
+    .height(if floating {
+        Length::Fixed(f32::from(state.panels.find_height.max(240)))
+    } else {
+        Length::Fill
+    })
     .style(move |_| container::Style {
         background: Some(Background::Color(panel)),
         border: Border {

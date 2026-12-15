@@ -95,7 +95,7 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::FindStep(next) => find_step(state, next),
         Msg::FindDock(edit) => return find_dock::update(state, edit),
         Msg::FindClose => {
-            state.find_open = false;
+            find_dock::close(state);
             state.set_editor_keyboard(true);
         }
         Msg::FindToggleRegex => {

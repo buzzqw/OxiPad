@@ -16,8 +16,8 @@
 pub mod workspace;
 
 pub use workspace::{
-    BOTTOM_PANELS, DockArea, DockAreaState, DockGroup, DockLayout, PANEL_PREVIEW, PANELS_TOTAL,
-    Panels, UnsavedContent, WORKSPACE_SCHEMA, Workspace, WorkspaceTab, bottom_tab_of,
+    BOTTOM_PANELS, DockArea, DockAreaState, DockGroup, DockLayout, PANEL_FIND, PANEL_PREVIEW,
+    PANELS_TOTAL, Panels, UnsavedContent, WORKSPACE_SCHEMA, Workspace, WorkspaceTab, bottom_tab_of,
     panel_of_bottom_tab,
 };
 

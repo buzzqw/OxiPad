@@ -6,6 +6,9 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub const API_VERSION: u32 = 1;
 /// ABI 2: importa gli host import `fs_read`/`fs_write`/`http_get`/`spawn`.
 pub const API_VERSION_2: u32 = 2;
+/// ABI 3: in più `http_post` e `ai_chat` (con capability `ai` dedicata
+/// e configurazione AI fornita solo dall'host, mai dal guest).
+pub const API_VERSION_3: u32 = 3;
 
 /// Permesso dichiarato. Le capability non dichiarate non sono visibili.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -14,6 +17,7 @@ pub enum Capability {
     Fs,
     Net,
     Process,
+    Ai,
 }
 
 impl Capability {
@@ -22,6 +26,7 @@ impl Capability {
             Self::Fs => "fs",
             Self::Net => "net",
             Self::Process => "process",
+            Self::Ai => "ai",
         }
     }
 }
@@ -106,9 +111,9 @@ impl Manifest {
                 self.schema
             )));
         }
-        if !(API_VERSION..=API_VERSION_2).contains(&self.api) {
+        if !(API_VERSION..=API_VERSION_3).contains(&self.api) {
             return Err(crate::PluginError::Manifest(format!(
-                "api {} non supportata (attesa {API_VERSION} o {API_VERSION_2})",
+                "api {} non supportata (attesa {API_VERSION}..{API_VERSION_3})",
                 self.api
             )));
         }

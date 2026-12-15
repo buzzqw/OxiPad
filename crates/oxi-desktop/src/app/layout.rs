@@ -320,16 +320,8 @@ pub(crate) fn view_inner(state: &State) -> Element<'_, Msg> {
         base = base.push(toolbars::hairline(c));
     }
     base = base.push(main);
-    if state.find_open && !state.settings.find_floating() {
-        base = base
-            .push(horizontal_splitter(
-                Msg::StartResizeFind,
-                Msg::ResetPanelSize(ResizeKind::Find),
-                tip.clone(),
-                splitter_chrome,
-            ))
-            .push(find_dock::view(state));
-    }
+    // Cerca agganciato: è un pannello come gli altri (id 21), reso da
+    // `dock_body`/`bottom_panel`. Resta solo il ramo fluttuante sotto.
     if let Some((message_text, _, action)) = &state.toast {
         let c = chrome(state);
         let mut row = row![

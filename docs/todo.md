@@ -29,15 +29,16 @@
 ### Editor and documents
 
 - [ ] PDF viewer: `/PageLabels` (text selection and links are done).
-- [ ] Plugin depth, residuals after the 2026-12-15 rework (builtin
-      REST su `oxi-rest`, DB su `oxi-db` con segreti iniettati, FTP
-      put/mkdir/rename/remove + FTPS/SFTP su `oxi-remote`, AI su
-      config del pannello con builder per-provider non-streaming):
-      TLS di Postgres in `oxi-db` (oggi `NoTls`), streaming del
-      builtin AI (serve estrarre `oxi-ai` dal pannello), import di
-      dominio in un'ABI 3 per i plugin WASM esterni.
-- [ ] Find panel: full dock integration (today only the floating mode
-      is draggable; no drop targets / tabbing like the side panels).
+- [ ] Plugin depth residuals (after the 2026-12-15 rework: builtin
+      REST/DB/FTP/AI on the real crates, Postgres TLS `sslmode` in
+      `oxi-db`, shared `oxi-ai` crate, ABI 3 `ai_chat`/`http_post`
+      for WASM guests): MySQL TLS certificate options in `oxi-db`
+      (today crate defaults), streaming `ai_chat` for WASM guests
+      (needs a chunked-import design; non-streaming is the contract).
+- [ ] Floating panel *windows* (true multi-window): deferred, needs
+      the multi-window `daemon()` conversion. In-window docking is
+      complete, Find panel included (panel 21, draggable between
+      areas like the others; floating mode stays a separate option).
 
 ### Platform and accessibility
 
@@ -51,8 +52,6 @@
       surrounding-text API).
 - [ ] Screen readers: blocked on iced exposing AccessKit; plan in
       `accessibility.md`.
-- [ ] Floating panel windows: deferred (needs the multi-window
-      `daemon()` conversion).
 
 ### i18n
 

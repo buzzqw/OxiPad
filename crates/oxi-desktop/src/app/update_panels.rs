@@ -202,6 +202,10 @@ pub(crate) fn reconcile_panel_layout(state: &mut State) {
             panels.set_panel(dock as u8, open);
         }
     }
+    // Specchio della visibilità di Cerca: con layout è autorevole il
+    // bit del pannello 21 (apertura, × della scheda, trascinamento);
+    // senza layout lo mantiene `find_dock::open`/`FindClose`.
+    state.find_open = state.panels.panel_open(oxi_session::PANEL_FIND);
 }
 
 /// Gestisce un messaggio del gruppo (`update_panels_handles` vero).
@@ -566,6 +570,9 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             // ad aree prima di attivare, così attivazione e drag
             // funzionano dove il pannello si trova.
             ensure_dock_layout(state);
+            if panel == oxi_session::PANEL_FIND {
+                state.find.loaded = true;
+            }
             state.panels.activate_panel(panel);
             // La pressione sulla scheda arma anche il drag transato:
             // senza movimento è un semplice click (commit no-op).
@@ -686,7 +693,7 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             state.panels.bottom_tab = if index == 2 {
                 0
             } else {
-                index.min(word_freq_panel::TAB)
+                index.min(find_dock::TAB)
             };
             state.panels.bottom_open = true;
             resize_terminal_pty(state);
@@ -803,7 +810,6 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
         Msg::ResetPanelSize(kind) => match kind {
             ResizeKind::Left => state.panels.left_width = 240,
             ResizeKind::Docks => state.panels.docks_right_width = 240,
-            ResizeKind::Find => state.panels.find_height = 360,
             ResizeKind::Bottom => state.panels.bottom_height = 180,
             ResizeKind::Right | ResizeKind::PreviewLeft => state.panels.right_width = 480,
             ResizeKind::PreviewBottom => {

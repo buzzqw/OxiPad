@@ -129,6 +129,31 @@ Network is off unless the host sets `allow_network: true`
 (desktop default: off). Without the declared capability each import
 returns `{"ok":false,"error":…}` instead of trapping.
 
+## ABI 3 (domain imports)
+
+Manifests with `api = 3` additionally get two imports (same packed-
+pointer JSON protocol; an ABI 2 module importing them still fails
+instantiation):
+
+| Import | Capability | Request | Result |
+|---|---|---|---|
+| `oxipad.http_post` | `net` + host `allow_network` | `{"url", "body"?, "headers"?: {name: value}}` | `{"status": N, "content_type"?, "body": …}` (512 KiB cap) |
+| `oxipad.ai_chat` | `ai` + host AI template | `{"prompt"}` or `{"messages": [{"role","content"}…], "system"?, "model"?}` | `{"output": …}` (2 MiB cap) |
+
+`ai_chat` is non-streaming (the synchronous import protocol has no
+chunk channel; streaming lives in the desktop AI panel). The guest
+never sees credentials: provider, model, base URL and API key come
+from a host-side template (`HostLimits::ai`, populated by the desktop
+from the AI panel settings — `ai_panel::plugin_ai_template`); with no
+template configured, or without the `ai` capability, the import is
+refused with an error. Guest overrides are validated (message count
+and sizes capped, unknown roles rejected; `system` messages fold
+into the system prompt).
+
+Both use the shared `oxi-ai` crate (provider builders and response
+parsers) that also backs the desktop AI panel and the `oxipad.ai`
+builtin, so all three paths shape requests identically.
+
 ## Walkthrough: build your first plugin
 
 Start from the worked example in `samples/hello-plugin/` — a
@@ -349,10 +374,11 @@ Pure Rust, same interface (`oxi_plugin::BuiltinPlugin`):
   desktop database panel. The panel takes a saved connection name
   (fields and password injected by the desktop from the secret store;
   passwords never come from panel fields) or explicit
-  kind/host/port/database/user fields plus a SQLite path. Known
-  limit inherited from `oxi-db`: PostgreSQL connects without TLS
-  (`NoTls`), so servers requiring `sslmode=require` are unreachable
-  until the crate gains TLS.
+  kind/host/port/database/user fields plus a SQLite path.
+  PostgreSQL TLS is selectable per connection (`sslmode`:
+  `disable`/`prefer`/`require`, rustls with system roots; the
+  desktop dialog exposes it and `?sslmode=` round-trips in
+  connection URLs).
 - **FTP** (`oxipad.ftp`): list, download, upload, mkdir, rename and
   remove over FTP, FTPS and SFTP through the workspace `oxi-remote`
   engine (TOFU `known_hosts` for SFTP; plaintext FTP only with

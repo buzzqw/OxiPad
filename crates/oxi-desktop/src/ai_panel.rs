@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use iced::widget::{column, markdown, row, text_editor};
+#[cfg(test)]
 use serde_json::{Value, json};
 
 use super::*;
@@ -32,9 +33,6 @@ pub const DOCK: usize = 10;
 pub const DOCK_WIDTH: u16 = 460;
 pub const INPUT_ID: &str = "oxipad-ai-input";
 const DEFAULT_MAX_TOKENS: u32 = 64_000;
-const ANTHROPIC_VERSION: &str = "2026-10-21";
-/// Ogni quanto il thread consegna il testo accumulato (come upstream).
-const FLUSH: Duration = Duration::from_millis(40);
 const ATTACH_MAX_CHARS: usize = 200_000;
 const IMAGE_MAX_BYTES: u64 = 5_000_000;
 
@@ -141,15 +139,6 @@ const MODEL_COST: [(&str, f64, f64); 10] = [
     ("gpt-4o-mini", 0.15, 0.6),
     ("deepseek-chat", 0.27, 1.10),
     ("deepseek-reasoner", 0.55, 2.19),
-];
-
-/// Modelli Anthropic che accettano il ripiego lato server sui rifiuti.
-const FALLBACK_MODELS: [&str; 5] = [
-    "claude-fable-5-2",
-    "claude-fable-5-1",
-    "claude-opus-5-5",
-    "claude-opus-5",
-    "claude-sonnet-5-5",
 ];
 
 /// Le otto azioni di upstream: etichetta e richiesta (le prime quattro
@@ -399,6 +388,42 @@ pub(crate) fn plugin_ai_args(settings: &AppSettings) -> serde_json::Value {
         "ai_api_key": api_key,
         "ai_base_url": base_url,
     })
+}
+
+/// Template AI per `ai_chat` (ABI 3 dei plugin WASM): stessa
+/// configurazione di `plugin_ai_args`, ma come `ChatRequest` pronta
+/// per l'host dei plugin. Il guest non vede mai chiave né URL: qui
+/// stanno solo in memoria host. `None` se nessun provider è scelto.
+pub(crate) fn plugin_ai_template(
+    settings: &AppSettings,
+) -> Option<std::sync::Arc<oxi_ai::ChatRequest>> {
+    let provider_id = settings.get_string("ai/provider");
+    let provider = PROVIDERS.iter().find(|entry| entry.id == provider_id)?;
+    let mut model = settings.get_string("ai/assistant_model");
+    if model.trim().is_empty() {
+        model = provider.default.to_string();
+    }
+    let max_tokens: u32 = settings
+        .get_string("ai/max_tokens")
+        .trim()
+        .parse()
+        .unwrap_or(DEFAULT_MAX_TOKENS)
+        .clamp(256, 1_000_000);
+    let (api_key, base_url) = if provider.local {
+        (String::new(), local_url(settings, provider.id))
+    } else {
+        (settings.secret(&key_setting(provider.id)), String::new())
+    };
+    Some(std::sync::Arc::new(oxi_ai::ChatRequest {
+        provider: provider.id.to_string(),
+        base_url,
+        model,
+        api_key,
+        system: settings.get_string("ai/system_prompt"),
+        max_tokens,
+        thinking: false,
+        messages: Vec::new(),
+    }))
 }
 
 pub fn validate_key(pid: &str, key: &str) -> Option<&'static str> {
@@ -814,472 +839,58 @@ pub fn current_model(state: &State) -> String {
     }
 }
 
-fn friendly_error(error: oxi_http::HttpError) -> String {
-    match error {
-        oxi_http::HttpError::Status(code, body) => {
-            let detail = serde_json::from_str::<Value>(&body)
-                .ok()
-                .and_then(|v| {
-                    v.pointer("/error/message")
-                        .or_else(|| v.pointer("/error"))
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .unwrap_or(body);
-            let hint = match code {
-                401 | 403 => "chiave API non valida o senza permessi",
-                404 => "modello o indirizzo non trovato",
-                429 => "troppe richieste o credito esaurito",
-                500..=599 => "il servizio ha un problema, riprova tra poco",
-                _ => "richiesta rifiutata",
-            };
-            format!("HTTP {code}: {hint}. {detail}")
-        }
-        other => other.to_string(),
-    }
-}
-
-fn text_with_images(message: &Message, anthropic: bool) -> Value {
-    if message.images.is_empty() {
-        return Value::String(message.content.clone());
-    }
-    let mut parts: Vec<Value> = message
-        .images
-        .iter()
-        .map(|image| {
-            if anthropic {
-                json!({"type": "image", "source": {"type": "base64", "media_type": image.media_type, "data": image.data}})
-            } else {
-                Value::Null
-            }
-        })
-        .collect();
-    parts.push(json!({"type": "text", "text": message.content}));
-    Value::Array(parts)
-}
-
-fn role_name(role: Role) -> &'static str {
-    if role == Role::Assistant {
-        "assistant"
-    } else {
-        "user"
-    }
-}
-
-/// Esegue la richiesta in streaming; `emit` riceve testo e pensieri a
-/// pezzi (al più ogni 40 ms), uso dei token e velocità.
-pub fn stream(request: &Request, cancel: &AtomicBool, emit: impl Fn(Stream)) -> Result<(), String> {
-    let mut text_buffer = String::new();
-    let mut think_buffer = String::new();
-    let mut last_flush = Instant::now();
-    let mut error: Option<String> = None;
-    let started = Instant::now();
-    let mut output_chars = 0usize;
-    let flush = |text: &mut String, think: &mut String, emit: &dyn Fn(Stream)| {
-        if !think.is_empty() {
-            emit(Stream::Think(std::mem::take(think)));
-        }
-        if !text.is_empty() {
-            emit(Stream::Text(std::mem::take(text)));
-        }
-    };
-    let (url, headers, body, sse): (String, Vec<(String, String)>, Value, bool) = match request.pid
-    {
-        "anthropic" => {
-            let messages: Vec<Value> = request
-                .messages
-                .iter()
-                .map(|m| json!({"role": role_name(m.role), "content": text_with_images(m, true)}))
-                .collect();
-            let mut body = json!({
-                "model": request.model,
-                "max_tokens": request.max_tokens,
-                "stream": true,
-                "messages": messages,
-            });
-            if !request.system.is_empty() {
-                body["system"] = Value::String(request.system.clone());
-            }
-            if request.thinking {
-                body["thinking"] = json!({"type": "adaptive", "display": "summarized"});
-            }
-            let mut headers = vec![
-                ("x-api-key".to_string(), request.key.trim().to_string()),
-                (
-                    "anthropic-version".to_string(),
-                    ANTHROPIC_VERSION.to_string(),
-                ),
-            ];
-            if FALLBACK_MODELS.contains(&request.model.as_str()) {
-                body["fallbacks"] = Value::String("default".into());
-                headers.push((
-                    "anthropic-beta".to_string(),
-                    "server-side-fallback-2026-07-01".to_string(),
-                ));
-            }
-            let base = if request.base.is_empty() {
-                "https://api.anthropic.com"
-            } else {
-                &request.base
-            };
-            (format!("{base}/v1/messages"), headers, body, true)
-        }
-        "gemini" => {
-            let contents: Vec<Value> = request
-                .messages
-                .iter()
-                .map(|m| {
-                    let mut parts: Vec<Value> = m
-                        .images
-                        .iter()
-                        .map(|i| json!({"inline_data": {"mime_type": i.media_type, "data": i.data}}))
-                        .collect();
-                    parts.push(json!({"text": m.content}));
-                    json!({"role": if m.role == Role::Assistant {"model"} else {"user"}, "parts": parts})
-                })
-                .collect();
-            let mut body = json!({
-                "contents": contents,
-                "generationConfig": {"maxOutputTokens": request.max_tokens},
-            });
-            if !request.system.is_empty() {
-                body["systemInstruction"] = json!({"parts": [{"text": request.system}]});
-            }
-            let base = if request.base.is_empty() {
-                "https://generativelanguage.googleapis.com"
-            } else {
-                &request.base
-            };
-            (
-                format!(
-                    "{base}/v1beta/models/{}:streamGenerateContent?alt=sse",
-                    request.model
-                ),
-                vec![("x-goog-api-key".to_string(), request.key.trim().to_string())],
-                body,
-                true,
-            )
-        }
-        "ollama" => {
-            let mut messages: Vec<Value> = Vec::new();
-            if !request.system.is_empty() {
-                messages.push(json!({"role": "system", "content": request.system}));
-            }
-            messages.extend(
-                request
-                    .messages
-                    .iter()
-                    .map(|m| json!({"role": role_name(m.role), "content": m.content})),
-            );
-            (
-                format!("{}/api/chat", request.base),
-                Vec::new(),
-                json!({"model": request.model, "messages": messages, "stream": true}),
-                false,
-            )
-        }
-        _ => {
-            // OpenAI, DeepSeek e llama.cpp: API compatibile OpenAI.
-            let mut messages: Vec<Value> = Vec::new();
-            if !request.system.is_empty() {
-                messages.push(json!({"role": "system", "content": request.system}));
-            }
-            messages.extend(
-                request
-                    .messages
-                    .iter()
-                    .map(|m| json!({"role": role_name(m.role), "content": m.content})),
-            );
-            let mut body = json!({
-                "model": request.model,
-                "messages": messages,
-                "stream": true,
-            });
-            let url = match request.pid {
-                "openai" => {
-                    body["max_completion_tokens"] = json!(request.max_tokens);
-                    body["stream_options"] = json!({"include_usage": true});
-                    let base = if request.base.is_empty() {
-                        "https://api.openai.com"
-                    } else {
-                        &request.base
-                    };
-                    format!("{base}/v1/chat/completions")
-                }
-                "deepseek" => {
-                    body["max_tokens"] = json!(request.max_tokens);
-                    let base = if request.base.is_empty() {
-                        "https://api.deepseek.com"
-                    } else {
-                        &request.base
-                    };
-                    format!("{base}/chat/completions")
-                }
-                _ => format!("{}/v1/chat/completions", request.base),
-            };
-            let headers = if request.key.trim().is_empty() {
-                Vec::new()
-            } else {
-                vec![(
-                    "Authorization".to_string(),
-                    format!("Bearer {}", request.key.trim()),
-                )]
-            };
-            (url, headers, body, true)
-        }
-    };
-    let header_refs: Vec<(&str, &str)> = headers
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
-    let result = oxi_http::post_json_lines(
-        &url,
-        &header_refs,
-        &body.to_string(),
-        Duration::from_secs(20),
-        Duration::from_secs(300),
-        |line| {
-            if cancel.load(Ordering::Relaxed) {
-                return false;
-            }
-            let payload = if sse {
-                match line.strip_prefix("data:") {
-                    Some(data) => data.trim(),
-                    None => return true,
-                }
-            } else {
-                line.trim()
-            };
-            if payload.is_empty() {
-                return true;
-            }
-            if payload == "[DONE]" {
-                return false;
-            }
-            let Ok(event) = serde_json::from_str::<Value>(payload) else {
-                return true;
-            };
-            let mut text = |piece: &str| {
-                output_chars += piece.chars().count();
-                text_buffer.push_str(piece);
-            };
-            match request.pid {
-                "anthropic" => match event["type"].as_str().unwrap_or("") {
-                    "content_block_delta" => {
-                        let delta = &event["delta"];
-                        match delta["type"].as_str().unwrap_or("") {
-                            "text_delta" => text(delta["text"].as_str().unwrap_or("")),
-                            "thinking_delta" => {
-                                think_buffer.push_str(delta["thinking"].as_str().unwrap_or(""));
-                            }
-                            _ => {}
-                        }
-                    }
-                    "message_start" => {
-                        let input = event
-                            .pointer("/message/usage/input_tokens")
-                            .and_then(Value::as_u64)
-                            .unwrap_or(0);
-                        emit(Stream::Usage(input, 0));
-                    }
-                    "message_delta" => {
-                        if let Some(output) = event
-                            .pointer("/usage/output_tokens")
-                            .and_then(Value::as_u64)
-                        {
-                            emit(Stream::Usage(0, output));
-                        }
-                        match event.pointer("/delta/stop_reason").and_then(Value::as_str) {
-                            Some("refusal") => emit(Stream::Note(
-                                "⚠ Il modello ha rifiutato la richiesta.".into(),
-                            )),
-                            Some("max_tokens") => emit(Stream::Note(
-                                "⚠ Risposta troncata: raggiunto il massimo di token (⚙).".into(),
-                            )),
-                            _ => {}
-                        }
-                    }
-                    "error" => {
-                        error = Some(
-                            event
-                                .pointer("/error/message")
-                                .and_then(Value::as_str)
-                                .unwrap_or("errore del servizio")
-                                .to_string(),
-                        );
-                        return false;
-                    }
-                    _ => {}
+/// Conversione nel tipo condiviso di `oxi-ai` (niente markdown
+/// items né nomi file: qui conta solo il filo verso il provider).
+fn to_chat_request(request: &Request) -> oxi_ai::ChatRequest {
+    oxi_ai::ChatRequest {
+        provider: request.pid.to_string(),
+        base_url: request.base.clone(),
+        model: request.model.clone(),
+        api_key: request.key.clone(),
+        system: request.system.clone(),
+        max_tokens: request.max_tokens,
+        thinking: request.thinking,
+        messages: request
+            .messages
+            .iter()
+            .map(|m| oxi_ai::ChatMessage {
+                role: match m.role {
+                    Role::User => oxi_ai::Role::User,
+                    Role::Assistant => oxi_ai::Role::Assistant,
+                    Role::System => oxi_ai::Role::System,
                 },
-                "gemini" => {
-                    if let Some(parts) = event
-                        .pointer("/candidates/0/content/parts")
-                        .and_then(Value::as_array)
-                    {
-                        for part in parts {
-                            let piece = part["text"].as_str().unwrap_or("");
-                            if part["thought"].as_bool() == Some(true) {
-                                think_buffer.push_str(piece);
-                            } else {
-                                text(piece);
-                            }
-                        }
-                    }
-                    if let Some(usage) = event.get("usageMetadata") {
-                        emit(Stream::Usage(
-                            usage["promptTokenCount"].as_u64().unwrap_or(0),
-                            usage["candidatesTokenCount"].as_u64().unwrap_or(0),
-                        ));
-                    }
-                    if let Some(message) = event.pointer("/error/message").and_then(Value::as_str) {
-                        error = Some(message.to_string());
-                        return false;
-                    }
-                }
-                "ollama" => {
-                    if let Some(message) = event.get("error").and_then(Value::as_str) {
-                        error = Some(message.to_string());
-                        return false;
-                    }
-                    if let Some(piece) = event.pointer("/message/thinking").and_then(Value::as_str)
-                    {
-                        think_buffer.push_str(piece);
-                    }
-                    text(
-                        event
-                            .pointer("/message/content")
-                            .and_then(Value::as_str)
-                            .unwrap_or(""),
-                    );
-                    if event["done"].as_bool() == Some(true) {
-                        let output = event["eval_count"].as_u64().unwrap_or(0);
-                        emit(Stream::Usage(
-                            event["prompt_eval_count"].as_u64().unwrap_or(0),
-                            output,
-                        ));
-                        let nanos = event["eval_duration"].as_u64().unwrap_or(0);
-                        if nanos > 0 {
-                            emit(Stream::Speed(output as f64 / (nanos as f64 / 1e9)));
-                        }
-                        return false;
-                    }
-                }
-                _ => {
-                    if let Some(message) = event.pointer("/error/message").and_then(Value::as_str) {
-                        error = Some(message.to_string());
-                        return false;
-                    }
-                    let delta = event.pointer("/choices/0/delta");
-                    if let Some(delta) = delta {
-                        if let Some(piece) = delta
-                            .get("reasoning_content")
-                            .or_else(|| delta.get("reasoning"))
-                            .and_then(Value::as_str)
-                        {
-                            think_buffer.push_str(piece);
-                        }
-                        text(delta["content"].as_str().unwrap_or(""));
-                    }
-                    if let Some(usage) = event.get("usage").filter(|u| u.is_object()) {
-                        emit(Stream::Usage(
-                            usage["prompt_tokens"].as_u64().unwrap_or(0),
-                            usage["completion_tokens"].as_u64().unwrap_or(0),
-                        ));
-                    }
-                    if let Some(speed) = event
-                        .pointer("/timings/predicted_per_second")
-                        .and_then(Value::as_f64)
-                    {
-                        emit(Stream::Speed(speed));
-                    }
-                }
-            }
-            if last_flush.elapsed() >= FLUSH {
-                flush(&mut text_buffer, &mut think_buffer, &emit);
-                last_flush = Instant::now();
-            }
-            true
-        },
-    );
-    flush(&mut text_buffer, &mut think_buffer, &emit);
-    if let Some(error) = error {
-        return Err(error);
+                content: m.content.clone(),
+                images: m
+                    .images
+                    .iter()
+                    .map(|i| oxi_ai::ImagePart {
+                        media_type: i.media_type.clone(),
+                        data: i.data.clone(),
+                    })
+                    .collect(),
+            })
+            .collect(),
     }
-    result.map_err(friendly_error)?;
-    let _ = (started, output_chars);
-    Ok(())
 }
 
-/// Elenco dei modelli dal provider (pulsante «↻»).
+/// Esegue la richiesta in streaming via `oxi-ai` (builder e parser
+/// condivisi col builtin); `emit` riceve pezzi di testo/pensieri.
+pub fn stream(request: &Request, cancel: &AtomicBool, emit: impl Fn(Stream)) -> Result<(), String> {
+    let converted = to_chat_request(request);
+    oxi_ai::stream(&converted, cancel, |event| {
+        emit(match event {
+            oxi_ai::StreamEvent::Text(text) => Stream::Text(text),
+            oxi_ai::StreamEvent::Think(text) => Stream::Think(text),
+            oxi_ai::StreamEvent::Usage(input, output) => Stream::Usage(input, output),
+            oxi_ai::StreamEvent::Speed(speed) => Stream::Speed(speed),
+            oxi_ai::StreamEvent::Note(note) => Stream::Note(note),
+        })
+    })
+}
+
+/// Elenco dei modelli dal provider (pulsante «↻»), via `oxi-ai`.
 pub fn fetch_models(pid: &str, key: &str, base: &str) -> Result<Vec<String>, String> {
-    let timeout = Duration::from_secs(15);
-    let key = key.trim();
-    let (url, headers): (String, Vec<(&str, String)>) = match pid {
-        "anthropic" => (
-            "https://api.anthropic.com/v1/models?limit=100".into(),
-            vec![
-                ("x-api-key", key.to_string()),
-                ("anthropic-version", ANTHROPIC_VERSION.to_string()),
-            ],
-        ),
-        "openai" => (
-            "https://api.openai.com/v1/models".into(),
-            vec![("Authorization", format!("Bearer {key}"))],
-        ),
-        "deepseek" => (
-            "https://api.deepseek.com/models".into(),
-            vec![("Authorization", format!("Bearer {key}"))],
-        ),
-        "gemini" => (
-            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200".into(),
-            vec![("x-goog-api-key", key.to_string())],
-        ),
-        "ollama" => (format!("{base}/api/tags"), Vec::new()),
-        _ => (format!("{base}/v1/models"), Vec::new()),
-    };
-    let header_refs: Vec<(&str, &str)> = headers.iter().map(|(n, v)| (*n, v.as_str())).collect();
-    let response =
-        oxi_http::get_with_headers(&url, &header_refs, timeout).map_err(friendly_error)?;
-    let value: Value = serde_json::from_str(&response.body).map_err(|e| e.to_string())?;
-    let mut list: Vec<String> = match pid {
-        "gemini" => value["models"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|m| {
-                m["supportedGenerationMethods"]
-                    .as_array()
-                    .is_some_and(|methods| methods.iter().any(|x| x == "generateContent"))
-            })
-            .filter_map(|m| m["name"].as_str())
-            .map(|name| name.trim_start_matches("models/").to_string())
-            .collect(),
-        "ollama" => value["models"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|m| m["name"].as_str().map(str::to_string))
-            .collect(),
-        _ => value["data"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|m| m["id"].as_str().map(str::to_string))
-            .filter(|id| {
-                pid != "openai"
-                    || id.starts_with("gpt")
-                    || id.starts_with('o')
-                    || id.starts_with("chatgpt")
-            })
-            .collect(),
-    };
-    if pid == "openai" {
-        list.sort();
-    }
-    if list.is_empty() {
-        return Err("nessun modello nella risposta".into());
-    }
-    Ok(list)
+    oxi_ai::fetch_models(pid, key, base)
 }
 
 fn last_response(ai: &Ai) -> Option<&str> {

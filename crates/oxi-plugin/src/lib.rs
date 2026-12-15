@@ -49,8 +49,8 @@ pub use builtin::{
     RichTextPlugin, SearchPlugin, SpreadsheetPlugin, TextToolsPlugin, WebSearchPlugin,
 };
 pub use manifest::{
-    API_VERSION, API_VERSION_2, Capability, Manifest, PanelWidget, PluginCommand, PluginPanel,
-    SCHEMA_VERSION,
+    API_VERSION, API_VERSION_2, API_VERSION_3, Capability, Manifest, PanelWidget, PluginCommand,
+    PluginPanel, SCHEMA_VERSION,
 };
 pub use runtime::{HostLimits, PluginCall, PluginRuntime};
 pub use signature::{PluginBundle, Verifier};

@@ -18,6 +18,7 @@ base64 = "0.22"
 oxi-crypto = { path = "../oxi-crypto" }
 oxi-build = { path = "../oxi-build" }
 oxi-http = { path = "../oxi-http" }
+oxi-ai = { path = "../oxi-ai" }
 oxi-rest = { path = "../oxi-rest" }
 oxi-db = { path = "../oxi-db" }
 oxi-remote = { path = "../oxi-remote" }

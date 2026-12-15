@@ -4822,6 +4822,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxi-ai"
+version = "1.0.0"
+dependencies = [
+ "oxi-http",
+ "serde_json",
+]
+
+[[package]]
 name = "oxi-bibtex"
 version = "1.0.0"
 
@@ -4878,7 +4886,11 @@ dependencies = [
  "mysql",
  "postgres",
  "rusqlite",
+ "rustls",
  "serde",
+ "tokio",
+ "tokio-rustls",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -4898,6 +4910,7 @@ dependencies = [
  "iced_test",
  "image",
  "memchr",
+ "oxi-ai",
  "oxi-bibtex",
  "oxi-build",
  "oxi-config",
@@ -5050,6 +5063,7 @@ name = "oxi-plugin"
 version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
+ "oxi-ai",
  "oxi-build",
  "oxi-crypto",
  "oxi-db",
@@ -7607,6 +7621,16 @@ dependencies = [
  "tokio",
  "tokio-util",
  "whoami",
+]
+
+[[package]]
+name = "tokio-rustls"
+version = "0.26.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
+dependencies = [
+ "rustls",
+ "tokio",
 ]
 
 [[package]]

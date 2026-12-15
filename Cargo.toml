@@ -6,6 +6,8 @@ members = [
   "crates/oxi-crypto",
   "crates/oxi-cwl",
   "crates/oxi-desktop",
+  "crates/oxi-ai",
+  "crates/oxi-ai",
   "crates/oxi-editor",
   "crates/oxi-editor-view",
   "crates/oxi-encoding",

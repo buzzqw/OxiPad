@@ -40,7 +40,7 @@ impl Kind {
     pub fn crate_name(self) -> &'static str {
         match self {
             Kind::Sqlite => "rusqlite (SQLite 3 incluso)",
-            Kind::Postgres => "postgres",
+            Kind::Postgres => "postgres (rustls)",
             Kind::Mysql => "mysql (rustls)",
         }
     }
@@ -52,6 +52,52 @@ impl std::fmt::Display for Kind {
             Kind::Sqlite => "SQLite",
             Kind::Postgres => "PostgreSQL",
             Kind::Mysql => "MySQL / MariaDB",
+        })
+    }
+}
+
+/// Modalità TLS per PostgreSQL (gli altri driver non la usano qui:
+/// MySQL usa i default del crate, SQLite è un file).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SslMode {
+    /// Niente TLS: connessione in chiaro (`NoTls`).
+    Disable,
+    /// TLS se il server lo offre, altrimenti in chiaro.
+    #[default]
+    Prefer,
+    /// Solo TLS: fallisce se il server non lo supporta.
+    Require,
+}
+
+impl SslMode {
+    pub const ALL: [SslMode; 3] = [SslMode::Disable, SslMode::Prefer, SslMode::Require];
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "disable" => Some(SslMode::Disable),
+            "prefer" => Some(SslMode::Prefer),
+            "require" => Some(SslMode::Require),
+            _ => None,
+        }
+    }
+
+    /// Valore della query string `sslmode=` nelle URL (`libpq`).
+    pub fn as_query(self) -> &'static str {
+        match self {
+            SslMode::Disable => "disable",
+            SslMode::Prefer => "prefer",
+            SslMode::Require => "require",
+        }
+    }
+}
+
+impl std::fmt::Display for SslMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            SslMode::Disable => "disabilitato (in chiaro)",
+            SslMode::Prefer => "preferito (se disponibile)",
+            SslMode::Require => "richiesto (solo TLS)",
         })
     }
 }
@@ -68,6 +114,8 @@ pub struct ConnInfo {
     pub port: u16,
     pub database: String,
     pub username: String,
+    /// Solo PostgreSQL: `disable`/`prefer`/`require` (default `prefer`).
+    pub sslmode: SslMode,
 }
 
 impl Default for ConnInfo {
@@ -80,6 +128,7 @@ impl Default for ConnInfo {
             port: 0,
             database: String::new(),
             username: String::new(),
+            sslmode: SslMode::Prefer,
         }
     }
 }
@@ -110,7 +159,9 @@ pub struct Cancel(Arc<Mutex<Option<CancelInner>>>);
 
 enum CancelInner {
     Sqlite(rusqlite::InterruptHandle),
-    Postgres(postgres::CancelToken),
+    /// Il connettore TLS usato per la connessione (`None` = in chiaro):
+    /// `cancel_query` vuole lo stesso tipo di trasporto.
+    Postgres(postgres::CancelToken, Option<PgTlsConnector>),
     Mysql(mysql::Opts, u32),
 }
 
@@ -119,9 +170,14 @@ impl Cancel {
         let guard = self.0.lock().expect("cancel");
         match guard.as_ref() {
             Some(CancelInner::Sqlite(handle)) => handle.interrupt(),
-            Some(CancelInner::Postgres(token)) => {
-                let _ = token.cancel_query(postgres::NoTls);
-            }
+            Some(CancelInner::Postgres(token, connector)) => match connector {
+                Some(connector) => {
+                    let _ = token.cancel_query(connector.clone());
+                }
+                None => {
+                    let _ = token.cancel_query(postgres::NoTls);
+                }
+            },
             Some(CancelInner::Mysql(opts, id)) => {
                 if let Ok(mut conn) = mysql::Conn::new(opts.clone()) {
                     use mysql::prelude::Queryable;
@@ -130,6 +186,132 @@ impl Cancel {
             }
             None => {}
         }
+    }
+}
+
+/// Connettore TLS PostgreSQL su rustls (stesso schema di `oxi-remote`):
+/// `postgres-rustls` non è nell'indice di questo ambiente, il trait di
+/// `tokio-postgres` qui è implementato a mano sopra `tokio-rustls`.
+#[derive(Clone)]
+struct PgTlsConnector {
+    config: Arc<rustls::ClientConfig>,
+}
+
+/// Stream già in TLS: delega lettura/scrittura a `tokio-rustls` e
+/// dichiara il trait di `tokio-postgres` (niente channel binding:
+/// `ChannelBinding::none()` è il default onesto senza `tls-server-end-point`).
+struct PgTlsStream<S>(tokio_rustls::client::TlsStream<S>);
+
+impl<S> postgres::tls::TlsStream for PgTlsStream<S>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    fn channel_binding(&self) -> postgres::tls::ChannelBinding {
+        postgres::tls::ChannelBinding::none()
+    }
+}
+
+impl<S> tokio::io::AsyncRead for PgTlsStream<S>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_read(cx, buf)
+    }
+}
+
+impl<S> tokio::io::AsyncWrite for PgTlsStream<S>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_shutdown(cx)
+    }
+}
+
+struct PgTlsConnect {
+    connector: tokio_rustls::TlsConnector,
+    domain: rustls::pki_types::ServerName<'static>,
+}
+
+impl<S> postgres::tls::TlsConnect<S> for PgTlsConnect
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    type Stream = PgTlsStream<S>;
+    type Error = std::io::Error;
+    type Future = std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Self::Stream, Self::Error>> + Send>,
+    >;
+
+    fn connect(self, stream: S) -> Self::Future {
+        Box::pin(async move {
+            self.connector
+                .connect(self.domain, stream)
+                .await
+                .map(PgTlsStream)
+        })
+    }
+}
+
+impl<S> postgres::tls::MakeTlsConnect<S> for PgTlsConnector
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    type Stream = PgTlsStream<S>;
+    type TlsConnect = PgTlsConnect;
+    type Error = std::io::Error;
+
+    fn make_tls_connect(&mut self, domain: &str) -> Result<Self::TlsConnect, Self::Error> {
+        let domain = rustls::pki_types::ServerName::try_from(domain.to_owned()).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "nome host non valido")
+        })?;
+        Ok(PgTlsConnect {
+            connector: tokio_rustls::TlsConnector::from(Arc::clone(&self.config)),
+            domain,
+        })
+    }
+}
+
+impl PgTlsConnector {
+    // Stesso pattern di oxi-remote/oxi-rest: provider `ring` unico nel
+    // workspace (aws-lc-rs vorrebbe un compilatore C e cmake in più).
+    #[allow(deprecated)]
+    fn new() -> Result<Self, String> {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|error| format!("TLS PostgreSQL: {error}"))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        Ok(Self {
+            config: Arc::new(config),
+        })
     }
 }
 
@@ -202,10 +384,22 @@ impl Db {
                         &info.database
                     })
                     .connect_timeout(TIMEOUT)
+                    .ssl_mode(match info.sslmode {
+                        SslMode::Disable => postgres::config::SslMode::Disable,
+                        SslMode::Prefer => postgres::config::SslMode::Prefer,
+                        SslMode::Require => postgres::config::SslMode::Require,
+                    })
                     .application_name("OxiPad");
-                let client = config.connect(postgres::NoTls).map_err(pg_err)?;
+                let (client, connector) = match info.sslmode {
+                    SslMode::Disable => (config.connect(postgres::NoTls).map_err(pg_err)?, None),
+                    _ => {
+                        let connector = PgTlsConnector::new()?;
+                        let client = config.connect(connector.clone()).map_err(pg_err)?;
+                        (client, Some(connector))
+                    }
+                };
                 *cancel.0.lock().expect("cancel") =
-                    Some(CancelInner::Postgres(client.cancel_token()));
+                    Some(CancelInner::Postgres(client.cancel_token(), connector));
                 Inner::Postgres(Box::new(client))
             }
             Kind::Mysql => {

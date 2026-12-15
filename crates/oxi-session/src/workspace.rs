@@ -48,11 +48,13 @@ impl WorkspaceTab {
 
 /// Pannello anteprima (oltre i 12 dock laterali).
 pub const PANEL_PREVIEW: u8 = 12;
+/// Pannello «Cerca e sostituisci».
+pub const PANEL_FIND: u8 = 21;
 /// Pannelli inferiori: Build, Appunti, Dati, REST, Ricerca avanzata,
-/// LanguageTool, Riferimenti LaTeX, Frequenza parole.
-pub const BOTTOM_PANELS: [u8; 8] = [13, 14, 15, 16, 17, 18, 19, 20];
-/// Totale pannelli agganciabili (12 laterali + anteprima + 8 inferiori).
-pub const PANELS_TOTAL: u8 = 21;
+/// LanguageTool, Riferimenti LaTeX, Frequenza parole, Cerca e sostituisci.
+pub const BOTTOM_PANELS: [u8; 9] = [13, 14, 15, 16, 17, 18, 19, 20, 21];
+/// Totale pannelli agganciabili (12 laterali + anteprima + 9 inferiori).
+pub const PANELS_TOTAL: u8 = 22;
 
 /// Indice salvato di `bottom_tab` per un pannello inferiore, se lo è.
 #[must_use]
@@ -66,6 +68,7 @@ pub fn bottom_tab_of(panel: u8) -> Option<usize> {
         18 => Some(7),
         19 => Some(8),
         20 => Some(9),
+        21 => Some(10),
         _ => None,
     }
 }
@@ -83,6 +86,7 @@ pub fn panel_of_bottom_tab(tab: usize) -> Option<u8> {
         7 => Some(18),
         8 => Some(19),
         9 => Some(20),
+        10 => Some(21),
         _ => None,
     }
 }
@@ -802,7 +806,7 @@ impl Workspace {
         if !self.tabs.is_empty() && self.active >= self.tabs.len() {
             return Err(SessionError::Invalid("active tab out of range"));
         }
-        if usize::from(self.panels.docks_open) >= 1 << DOCKS || self.panels.bottom_tab > 9 {
+        if usize::from(self.panels.docks_open) >= 1 << DOCKS || self.panels.bottom_tab > 10 {
             return Err(SessionError::Invalid("panel tab out of range"));
         }
         for tab in &self.tabs {
@@ -984,16 +988,22 @@ mod tests {
 
     #[test]
     fn bottom_tabs_map_new_panels_19_and_20() {
-        assert_eq!(PANELS_TOTAL, 21);
-        assert_eq!(BOTTOM_PANELS, [13, 14, 15, 16, 17, 18, 19, 20]);
+        assert_eq!(PANELS_TOTAL, 22);
+        assert_eq!(BOTTOM_PANELS, [13, 14, 15, 16, 17, 18, 19, 20, 21]);
         assert_eq!(bottom_tab_of(19), Some(8));
         assert_eq!(bottom_tab_of(20), Some(9));
+        assert_eq!(bottom_tab_of(PANEL_FIND), Some(10));
         assert_eq!(panel_of_bottom_tab(8), Some(19));
         assert_eq!(panel_of_bottom_tab(9), Some(20));
-        assert_eq!(panel_of_bottom_tab(10), None);
+        assert_eq!(panel_of_bottom_tab(10), Some(PANEL_FIND));
+        assert_eq!(panel_of_bottom_tab(11), None);
         let panels = Panels::default();
         assert_eq!(panels.panel_location(19), Some((DockArea::Bottom, 0, 6)));
         assert_eq!(panels.panel_location(20), Some((DockArea::Bottom, 0, 7)));
+        assert_eq!(
+            panels.panel_location(PANEL_FIND),
+            Some((DockArea::Bottom, 0, 8))
+        );
         // Sessioni salvate con le nuove schede restano valide.
         let json = br#"{"schema":1,"tabs":[],"panels":{"bottom_tab":9}}"#;
         assert_eq!(Workspace::from_json(json).unwrap().panels.bottom_tab, 9);

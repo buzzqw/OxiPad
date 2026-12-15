@@ -1,0 +1,13 @@
+[package]
+name = "oxi-ai"
+version = "1.0.0"
+description = "Provider AI per OxiPad: builder per-provider, streaming SSE/NDJSON e chat sincrona (condivisi da pannello, builtin e plugin WASM)."
+edition.workspace = true
+rust-version = "1.89"
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+serde_json = "1"
+oxi-http = { path = "../oxi-http" }

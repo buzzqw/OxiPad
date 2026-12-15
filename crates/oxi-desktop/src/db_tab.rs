@@ -16,7 +16,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use iced::widget::{column, row, text_editor};
-use oxi_db::{Cancel, ConnInfo, Db, Kind, QueryResult};
+use oxi_db::{Cancel, ConnInfo, Db, Kind, QueryResult, SslMode};
 
 use super::*;
 
@@ -2155,6 +2155,7 @@ pub enum ConnEdit {
     Url(String),
     ByUrl(bool),
     Kind(Kind),
+    SslMode(SslMode),
     TogglePasswordVisibility,
     SavePassword(bool),
     Browse,
@@ -2227,10 +2228,15 @@ fn composed_url(info: &ConnInfo, port: &str) -> String {
                 .filter(|port| *port > 0)
                 .unwrap_or_else(|| u32::from(kind.default_port()));
             let database = info.database.trim().trim_start_matches('/');
-            if database.is_empty() {
+            let base = if database.is_empty() {
                 format!("{scheme}://{host}:{port}")
             } else {
                 format!("{scheme}://{host}:{port}/{database}")
+            };
+            if kind == Kind::Postgres && info.sslmode != SslMode::Prefer {
+                format!("{base}?sslmode={}", info.sslmode.as_query())
+            } else {
+                base
             }
         }
     }
@@ -2242,9 +2248,20 @@ pub(crate) fn preview_url(ui: &ConnectUi) -> String {
 }
 
 /// Analizza un URL stile DBeaver (`postgresql://host:porta/db`,
-/// userinfo e query ignorati) in `(host, porta, database)`.
-fn parse_conn_url(kind: Kind, url: &str) -> Option<(String, String, String)> {
-    let rest = url.trim();
+/// userinfo ignorato) in `(host, porta, database, sslmode)`: di una
+/// eventuale query conta solo `sslmode=` (PostgreSQL).
+fn parse_conn_url(kind: Kind, url: &str) -> Option<(String, String, String, Option<SslMode>)> {
+    let trimmed = url.trim();
+    let sslmode = trimmed
+        .split_once('?')
+        .map(|(_, query)| query.split(['&', '#']).next().unwrap_or_default())
+        .and_then(|pairs| {
+            pairs.split('&').find_map(|pair| {
+                let (key, value) = pair.split_once('=')?;
+                (key == "sslmode").then(|| SslMode::parse(value)).flatten()
+            })
+        });
+    let rest = trimmed;
     let rest = rest
         .split_once("://")
         .map_or(rest, |(_, authority)| authority);
@@ -2267,7 +2284,7 @@ fn parse_conn_url(kind: Kind, url: &str) -> Option<(String, String, String)> {
     if host.is_empty() {
         return None;
     }
-    Some((host.to_string(), port, database.to_string()))
+    Some((host.to_string(), port, database.to_string(), sslmode))
 }
 
 /// Errore inline di un campo (`ConnEdit::Field` 0..=6), per-tipo: gli
@@ -2366,11 +2383,15 @@ pub fn dialog_update(state: &mut State, edit: ConnEdit) -> Task<Msg> {
         ConnEdit::Url(value) => {
             if let Some(Dialog::Connect(ui)) = &mut state.db_dialog {
                 ui.url = value;
-                if let Some((host, port, database)) = parse_conn_url(ui.info.kind, &ui.url.clone())
+                if let Some((host, port, database, sslmode)) =
+                    parse_conn_url(ui.info.kind, &ui.url.clone())
                 {
                     ui.info.host = host;
                     ui.port = port;
                     ui.info.database = database;
+                    if let Some(mode) = sslmode {
+                        ui.info.sslmode = mode;
+                    }
                 }
                 ui.error.clear();
             }
@@ -2394,6 +2415,17 @@ pub fn dialog_update(state: &mut State, edit: ConnEdit) -> Task<Msg> {
                         kind.default_port().to_string()
                     };
                 }
+                ui.test.clear();
+                ui.test_ok = None;
+                ui.error.clear();
+                if !ui.by_url {
+                    ui.url = preview_url(ui);
+                }
+            }
+        }
+        ConnEdit::SslMode(mode) => {
+            if let Some(Dialog::Connect(ui)) = &mut state.db_dialog {
+                ui.info.sslmode = mode;
                 ui.test.clear();
                 ui.test_ok = None;
                 ui.error.clear();
@@ -2768,7 +2800,8 @@ fn tip_wrap<'a>(c: Chrome, elem: Element<'a, Msg>, tip: &str) -> Element<'a, Msg
 
 fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
     // Sezioni in stile DBeaver, solo con capacità reali di ConnInfo:
-    // niente SSL/SSH/tunnel/timeout (il backend non li supporta).
+    // niente SSH/tunnel/timeout (il backend non li supporta); SSL/TLS
+    // c'è per PostgreSQL (sslmode in ConnInfo, rustls in oxi-db).
     let section = |title: &'static str| {
         text(title)
             .size(13)
@@ -3030,6 +3063,18 @@ fn connect_form(c: Chrome, ui: &ConnectUi) -> Element<'_, Msg> {
                     .on_toggle(|save| Msg::DbConn(ConnEdit::SavePassword(save)))
                     .size(14)
                     .text_size(12),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+        );
+    }
+    if ui.info.kind == Kind::Postgres {
+        form = form.push(section("SSL / TLS")).push(
+            row![
+                label("SSL mode:"),
+                iced::widget::pick_list(SslMode::ALL, Some(ui.info.sslmode), |mode| Msg::DbConn(
+                    ConnEdit::SslMode(mode)
+                ),)
             ]
             .spacing(6)
             .align_y(iced::Alignment::Center),
@@ -3339,6 +3384,49 @@ mod tests {
             None,
         );
         assert_eq!(preview_url(&mysql), "mysql://localhost:3306/app");
+    }
+
+    #[test]
+    fn sslmode_round_trips_through_url_and_dialog() {
+        // Require entra nella URL composta; Prefer (default) no.
+        let mut info = ConnInfo {
+            kind: Kind::Postgres,
+            host: "db.esempio.it".into(),
+            port: 5432,
+            database: "clienti".into(),
+            ..ConnInfo::default()
+        };
+        assert_eq!(info.sslmode, SslMode::Prefer);
+        let ui = connect_ui(info.clone(), String::new(), None);
+        assert_eq!(preview_url(&ui), "postgresql://db.esempio.it:5432/clienti");
+        info.sslmode = SslMode::Require;
+        let ui = connect_ui(info, String::new(), None);
+        assert_eq!(
+            preview_url(&ui),
+            "postgresql://db.esempio.it:5432/clienti?sslmode=require"
+        );
+        // L'URL incollata aggiorna il campo dal parsing.
+        let env = Env::new("db-sslmode-url");
+        let (mut state, _) = fresh(&env, 8, Doc::Md);
+        let _ = dialog_update(&mut state, ConnEdit::New);
+        let _ = dialog_update(&mut state, ConnEdit::Kind(Kind::Postgres));
+        let _ = dialog_update(
+            &mut state,
+            ConnEdit::Url("postgresql://db.esempio.it:5433/clienti?sslmode=require".into()),
+        );
+        let Some(Dialog::Connect(ui)) = &state.db_dialog else {
+            panic!("dialogo connessione assente");
+        };
+        assert_eq!(ui.info.sslmode, SslMode::Require);
+        assert_eq!(ui.info.host, "db.esempio.it");
+        assert_eq!(ui.port, "5433");
+        // La scelta dal selettore torna indietro alla preferenza.
+        let _ = dialog_update(&mut state, ConnEdit::SslMode(SslMode::Prefer));
+        let Some(Dialog::Connect(ui)) = &state.db_dialog else {
+            panic!("dialogo connessione assente");
+        };
+        assert_eq!(ui.info.sslmode, SslMode::Prefer);
+        let _ = fs::remove_dir_all(&env.root);
     }
 
     #[test]

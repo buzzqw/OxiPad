@@ -682,9 +682,12 @@ impl State {
             match PluginBundle::load(&path, &verifier).and_then(|bundle| {
                 // ABI 2: sandbox = directory corrente all'avvio;
                 // rete spenta di default (http_get richiede opt-in host).
+                // ABI 3: template AI dell'host (stessa config del
+                // pannello AI); la chiave resta solo qui.
                 let limits = oxi_plugin::HostLimits {
                     sandbox_root: std::env::current_dir().ok(),
                     allow_network: false,
+                    ai: ai_panel::plugin_ai_template(&self.settings),
                     ..Default::default()
                 };
                 Ok((

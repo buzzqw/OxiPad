@@ -799,7 +799,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 if state.find_open {
                     match key {
                         keyboard::Key::Named(Named::Escape) => {
-                            state.find_open = false;
+                            find_dock::close(state);
                             state.set_editor_keyboard(true);
                         }
                         keyboard::Key::Named(Named::Enter) => {

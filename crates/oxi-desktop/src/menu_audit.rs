@@ -7701,7 +7701,7 @@ fn find_and_replace_follow_the_active_tab_without_stale_offsets() {
     isolate_network();
     let env = Env::new("find-tab-crash");
     let (mut state, _rt) = fresh(&env, 1601, Doc::Tex);
-    state.find_open = true;
+    crate::find_dock::open(&mut state, 0);
     state.find_query = "\\documentclass".into();
     refresh_find(&mut state);
     assert!(

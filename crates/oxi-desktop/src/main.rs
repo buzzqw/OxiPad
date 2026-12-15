@@ -1027,7 +1027,6 @@ enum Msg {
     /// Inizio del ridimensionamento di un'area di aggancio.
     StartResizeArea(DockArea),
     StartResizeDocks,
-    StartResizeFind,
     ToggleBottomPanel,
     ToggleRightPanel,
     BottomTab(usize),
@@ -1330,8 +1329,6 @@ enum ResizeKind {
     Left,
     /// Colonna dei dock di destra.
     Docks,
-    /// Pannello Cerca/Sostituisci.
-    Find,
     Bottom,
     Right,
     Split,
@@ -3791,7 +3788,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::StartResizeLeft => state.resizing = Some(ResizeKind::Left),
         Msg::StartResizeDocks => state.resizing = Some(ResizeKind::Docks),
-        Msg::StartResizeFind => state.resizing = Some(ResizeKind::Find),
         Msg::StartResizeBottom => state.resizing = Some(ResizeKind::Bottom),
         Msg::StartResizeRight => state.resizing = Some(ResizeKind::Right),
         Msg::StartResizeSplit => state.resizing = Some(ResizeKind::Split),
@@ -3890,19 +3886,6 @@ fn update_inner(state: &mut State, msg: Msg) -> Task<Msg> {
                     let width = state.window_size.0 - position.x;
                     let max = (state.window_size.0 - 200.0).max(160.0);
                     state.panels.docks_right_width = width.clamp(160.0, max) as u16;
-                }
-                Some(ResizeKind::Find) => {
-                    // Sotto restano il pannello inferiore e la barra di stato.
-                    let below = if state.panels.bottom_open {
-                        f32::from(state.panels.bottom_height) + 5.0
-                    } else {
-                        0.0
-                    };
-                    let height = state.window_size.1 - below - 26.0 - position.y;
-                    let max = (state.window_size.1 * 0.8).max(240.0);
-                    let height = height.clamp(240.0, max) as u16;
-                    // Il pannello inferiore sta sopra: l'altezza parte da qui.
-                    state.panels.find_height = height;
                 }
                 Some(ResizeKind::PreviewLeft) => {
                     let max = (state.window_size.0 * 0.6).max(240.0);

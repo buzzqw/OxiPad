@@ -742,6 +742,7 @@ pub(crate) fn panel_name(panel: u8) -> &'static str {
         18 => "LanguageTool",
         19 => "Riferimenti",
         20 => "Frequenza",
+        oxi_session::PANEL_FIND => "Cerca",
         _ => "",
     }
 }
@@ -757,6 +758,10 @@ pub(crate) fn panel_tab_visible(state: &State, panel: u8, is_active: bool) -> bo
         18 => state.settings.languagetool_enabled() || is_active,
         19 => state.global_refs.loaded || is_active,
         20 => state.word_freq.loaded || is_active,
+        // Da fluttuante il pannello vive sopra l'editor, non nel gruppo.
+        oxi_session::PANEL_FIND => {
+            !state.settings.find_floating() && (state.find.loaded || is_active)
+        }
         _ => true,
     }
 }
@@ -789,6 +794,15 @@ pub(crate) fn dock_body(state: &State, panel: u8) -> Element<'_, Msg> {
         18 => lt_panel::view(state),
         19 => global_refs_panel::view(state),
         20 => word_freq_panel::view(state),
+        // Da fluttuante il corpo sta allo stack sopra l'editor
+        // (`layout.rs`), qui resta vuoto per non duplicarlo.
+        oxi_session::PANEL_FIND => {
+            if state.settings.find_floating() {
+                Space::new().into()
+            } else {
+                find_dock::view(state)
+            }
+        }
         _ => Space::new().into(),
     }
 }
@@ -918,6 +932,18 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
     } else {
         header
     };
+    let header = if state.find.loaded || state.panels.bottom_tab == find_dock::TAB {
+        header.push(panel_tab_tooltip(
+            "Cerca",
+            state.panels.bottom_tab == find_dock::TAB,
+            Msg::DockActivate(oxi_session::PANEL_FIND),
+            c,
+            "Mostra Cerca e sostituisci agganciato in basso (trascinalo in un'altra area come gli altri pannelli): quattro schede per documento, directory e documenti aperti.",
+            iced::widget::tooltip::Position::Top,
+        ))
+    } else {
+        header
+    };
     let header = row![
         header,
         Space::new().width(Length::Fill),
@@ -941,6 +967,7 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
         lt_panel::TAB => lt_panel::view(state),
         global_refs_panel::TAB => global_refs_panel::view(state),
         word_freq_panel::TAB => word_freq_panel::view(state),
+        find_dock::TAB => find_dock::view(state),
         _ => build_panel::view(state),
     };
     container(column![header, body].height(Length::Fill))

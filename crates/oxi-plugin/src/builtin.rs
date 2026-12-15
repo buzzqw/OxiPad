@@ -2233,57 +2233,12 @@ impl AiPlugin {
     }
 }
 
-fn parse_ai_response(body: &str) -> Result<String, PluginError> {
-    let value: Value = serde_json::from_str(body)
-        .map_err(|error| PluginError::Protocol(format!("JSON AI: {error}")))?;
-    if let Some(content) = value
-        .get("choices")
-        .and_then(Value::as_array)
-        .and_then(|choices| choices.first())
-        .and_then(|choice| choice.get("message"))
-        .and_then(|message| message.get("content"))
-        .and_then(Value::as_str)
-    {
-        return Ok(content.to_string());
-    }
-    if let Some(content) = value
-        .get("message")
-        .and_then(|message| message.get("content"))
-        .and_then(Value::as_str)
-    {
-        // Ollama /api/chat
-        return Ok(content.to_string());
-    }
-    if let Some(content) = value.get("response").and_then(Value::as_str) {
-        // Ollama /api/generate
-        return Ok(content.to_string());
-    }
-    if let Some(content) = value.get("output").and_then(Value::as_str) {
-        return Ok(content.to_string());
-    }
-    if let Some(content) = value
-        .get("choices")
-        .and_then(Value::as_array)
-        .and_then(|choices| choices.first())
-        .and_then(|choice| choice.get("text"))
-        .and_then(Value::as_str)
-    {
-        // API completions (non-chat)
-        return Ok(content.to_string());
-    }
-    if let Some(error) = value.get("error") {
-        return Err(PluginError::Protocol(format!("endpoint AI: {error}")));
-    }
-    Err(PluginError::Protocol(
-        "risposta AI senza `choices[0].message.content`".into(),
-    ))
-}
-
 /// Chat non-streaming verso il provider configurato nel pannello AI
 /// del desktop (argomenti `ai_provider` & co. iniettati da lì):
-/// system prompt vero per-provider, header propri, niente prompt
-/// concatenati. Lo streaming resta del pannello: il builtin è
-/// sincrono per contratto (`call` restituisce un valore chiuso).
+/// delega a `oxi-ai` (stessi builder del pannello, system prompt
+/// vero per-provider). Lo streaming sincrono non esiste nel
+/// contratto dei builtin (`call` restituisce un valore chiuso):
+/// per lo streaming c'è il pannello AI.
 fn ai_provider_chat(
     provider: &str,
     args: &Value,
@@ -2296,225 +2251,23 @@ fn ai_provider_chat(
             .filter(|value| !value.trim().is_empty())
             .map(str::to_string)
     };
-    let key = arg_str("ai_api_key").unwrap_or_default();
-    let base = arg_str("ai_base_url").unwrap_or_default();
     let max_tokens = args
         .get("ai_max_tokens")
         .and_then(Value::as_u64)
         .map(|value| value.clamp(256, 1_000_000) as u32)
         .unwrap_or(4096);
-    let model = arg_str("ai_model");
-    let default_model = |fallback: &str| model.clone().unwrap_or_else(|| fallback.to_string());
-    let system = system.map(str::trim).filter(|value| !value.is_empty());
-    let need_key = |name: &str| -> Result<(), PluginError> {
-        if key.is_empty() {
-            Err(PluginError::Protocol(format!(
-                "chiave API mancante per {name}: impostala nel pannello AI (⚙)"
-            )))
-        } else {
-            Ok(())
-        }
+    let request = oxi_ai::ChatRequest {
+        provider: provider.to_string(),
+        base_url: arg_str("ai_base_url").unwrap_or_default(),
+        model: arg_str("ai_model").unwrap_or_default(),
+        api_key: arg_str("ai_api_key").unwrap_or_default(),
+        system: system.unwrap_or("").to_string(),
+        max_tokens,
+        thinking: false,
+        messages: vec![oxi_ai::ChatMessage::user(prompt)],
     };
-    let messages = {
-        let mut list = Vec::new();
-        if let Some(system) = system {
-            list.push(json!({"role": "system", "content": system}));
-        }
-        list.push(json!({"role": "user", "content": prompt}));
-        list
-    };
-    let (url, headers_owned, request): (String, Vec<(String, String)>, Value) = match provider {
-        "anthropic" => {
-            need_key("Anthropic")?;
-            let mut body = json!({
-                "model": default_model("claude-opus-5-5"),
-                "max_tokens": max_tokens,
-                "stream": false,
-                "messages": [{"role": "user", "content": prompt}],
-            });
-            if let Some(system) = system {
-                body["system"] = json!(system);
-            }
-            (
-                "https://api.anthropic.com/v1/messages".to_string(),
-                vec![
-                    ("x-api-key".to_string(), key.clone()),
-                    ("anthropic-version".to_string(), "2026-10-21".to_string()),
-                    ("content-type".to_string(), "application/json".to_string()),
-                ],
-                body,
-            )
-        }
-        "gemini" => {
-            need_key("Gemini")?;
-            let model = default_model("gemini-2.5-flash");
-            let mut body = json!({
-                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": {"maxOutputTokens": max_tokens},
-            });
-            if let Some(system) = system {
-                body["systemInstruction"] = json!({"parts": [{"text": system}]});
-            }
-            (
-                format!(
-                    "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-                ),
-                vec![
-                    ("x-goog-api-key".to_string(), key.clone()),
-                    ("content-type".to_string(), "application/json".to_string()),
-                ],
-                body,
-            )
-        }
-        "ollama" => {
-            let base = if base.trim().is_empty() {
-                "http://localhost:11434".to_string()
-            } else {
-                base.trim_end_matches('/').to_string()
-            };
-            (
-                format!("{base}/api/chat"),
-                vec![("content-type".to_string(), "application/json".to_string())],
-                json!({
-                    "model": default_model("llama3.2"),
-                    "stream": false,
-                    "messages": messages,
-                }),
-            )
-        }
-        "openai" => {
-            need_key("OpenAI")?;
-            (
-                "https://api.openai.com/v1/chat/completions".to_string(),
-                vec![
-                    ("authorization".to_string(), format!("Bearer {key}")),
-                    ("content-type".to_string(), "application/json".to_string()),
-                ],
-                json!({
-                    "model": default_model("gpt-5"),
-                    "messages": messages,
-                    "max_completion_tokens": max_tokens,
-                }),
-            )
-        }
-        "deepseek" => {
-            need_key("DeepSeek")?;
-            (
-                "https://api.deepseek.com/chat/completions".to_string(),
-                vec![
-                    ("authorization".to_string(), format!("Bearer {key}")),
-                    ("content-type".to_string(), "application/json".to_string()),
-                ],
-                json!({
-                    "model": default_model("deepseek-v4-pro"),
-                    "messages": messages,
-                    "max_tokens": max_tokens,
-                }),
-            )
-        }
-        "llamacpp" => {
-            let base = if base.trim().is_empty() {
-                "http://localhost:8080".to_string()
-            } else {
-                base.trim_end_matches('/').to_string()
-            };
-            let mut headers = vec![("content-type".to_string(), "application/json".to_string())];
-            if !key.is_empty() {
-                headers.push(("authorization".to_string(), format!("Bearer {key}")));
-            }
-            (
-                format!("{base}/v1/chat/completions"),
-                headers,
-                json!({
-                    "model": default_model("llama-3.2"),
-                    "messages": messages,
-                }),
-            )
-        }
-        other => {
-            return Err(PluginError::Protocol(format!(
-                "provider AI sconosciuto: {other} (usa anthropic, openai, gemini, deepseek, ollama, llamacpp)"
-            )));
-        }
-    };
-    let headers: Vec<(&str, &str)> = headers_owned
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
-    let response = oxi_http::post_json(
-        &url,
-        &headers,
-        &request.to_string(),
-        std::time::Duration::from_secs(60),
-    )
-    .map_err(|error| PluginError::Protocol(format!("provider {provider}: {error}")))?;
-    let parsed = match provider {
-        "anthropic" => parse_anthropic_response(&response.body),
-        "gemini" => parse_gemini_response(&response.body),
-        _ => parse_ai_response(&response.body),
-    };
-    match parsed {
-        Ok(text) => Ok(json!({ "output": text })),
-        Err(error) => {
-            let snippet: String = response.body.chars().take(300).collect();
-            Err(PluginError::Protocol(format!(
-                "{error} (HTTP {}, corpo: {snippet})",
-                response.status
-            )))
-        }
-    }
-}
-
-fn parse_anthropic_response(body: &str) -> Result<String, PluginError> {
-    let value: Value = serde_json::from_str(body)
-        .map_err(|error| PluginError::Protocol(format!("JSON Anthropic: {error}")))?;
-    if let Some(blocks) = value.get("content").and_then(Value::as_array) {
-        let text: String = blocks
-            .iter()
-            .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-            .filter_map(|block| block.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join("");
-        if !text.is_empty() {
-            return Ok(text);
-        }
-    }
-    if let Some(error) = value.get("error") {
-        return Err(PluginError::Protocol(format!(
-            "endpoint Anthropic: {error}"
-        )));
-    }
-    Err(PluginError::Protocol(
-        "risposta Anthropic senza blocchi di testo".into(),
-    ))
-}
-
-fn parse_gemini_response(body: &str) -> Result<String, PluginError> {
-    let value: Value = serde_json::from_str(body)
-        .map_err(|error| PluginError::Protocol(format!("JSON Gemini: {error}")))?;
-    if let Some(parts) = value
-        .get("candidates")
-        .and_then(Value::as_array)
-        .and_then(|candidates| candidates.first())
-        .and_then(|candidate| candidate.get("content"))
-        .and_then(|content| content.get("parts"))
-        .and_then(Value::as_array)
-    {
-        let text: String = parts
-            .iter()
-            .filter_map(|part| part.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join("");
-        if !text.is_empty() {
-            return Ok(text);
-        }
-    }
-    if let Some(error) = value.get("error") {
-        return Err(PluginError::Protocol(format!("endpoint Gemini: {error}")));
-    }
-    Err(PluginError::Protocol(
-        "risposta Gemini senza candidates[0].content.parts".into(),
-    ))
+    let output = oxi_ai::chat(&request).map_err(PluginError::Protocol)?;
+    Ok(json!({ "output": output }))
 }
 
 impl BuiltinPlugin for AiPlugin {
@@ -2610,7 +2363,9 @@ impl BuiltinPlugin for AiPlugin {
             std::time::Duration::from_secs(60),
         )
         .map_err(|error| PluginError::Protocol(error.to_string()))?;
-        Ok(json!({ "output": parse_ai_response(&response.body)? }))
+        Ok(
+            json!({ "output": oxi_ai::parse_response("openai", &response.body).map_err(PluginError::Protocol)? }),
+        )
     }
 }
 
@@ -2666,6 +2421,7 @@ impl DatabasePlugin {
                     inp("port", "Porta (vuota = default del kind)"),
                     inp("dbname", "Nome database (PostgreSQL/MySQL)"),
                     inp("user", "Utente (PostgreSQL/MySQL)"),
+                    inp("sslmode", "SSL PostgreSQL: disable, prefer, require (vuoto = prefer)"),
                     inp("database", "Percorso SQLite (vuoto = salvato o OXIPAD_DB_PATH)"),
                     inp("sql", "Query SELECT (vuoto = selezione)"),
                     inp("table", "Tabella per lo schema"),
@@ -2738,6 +2494,13 @@ fn db_conn_info(args: &Value) -> Result<(oxi_db::ConnInfo, String), PluginError>
     }
     info.database = db_arg(args, "db_database", "dbname").unwrap_or_default();
     info.username = db_arg(args, "db_username", "user").unwrap_or_default();
+    if let Some(mode) = db_arg(args, "db_sslmode", "sslmode") {
+        info.sslmode = oxi_db::SslMode::parse(&mode).ok_or_else(|| {
+            PluginError::Protocol(format!(
+                "sslmode non valido: {mode} (usa disable, prefer o require)"
+            ))
+        })?;
+    }
     // La password non arriva mai dai campi del pannello: solo argomento
     // iniettato dal desktop (magazzino segreti) o variabile d'ambiente.
     let password = args
@@ -3867,7 +3630,7 @@ mod tests {
     #[test]
     fn ai_response_is_extracted() {
         let body = r#"{"choices":[{"message":{"content":"risposta"}}]}"#;
-        assert_eq!(parse_ai_response(body).unwrap(), "risposta");
+        assert_eq!(oxi_ai::parse_response("openai", body).unwrap(), "risposta");
     }
 
     #[test]
@@ -4141,13 +3904,16 @@ mod tests {
     fn ai_provider_responses_are_extracted() {
         let anthropic = r#"{"content":[{"type":"thinking","thinking":"segreto"},{"type":"text","text":"risposta "},{"type":"text","text":"finale"}],"stop_reason":"end_turn"}"#;
         assert_eq!(
-            parse_anthropic_response(anthropic).unwrap(),
+            oxi_ai::parse_response("anthropic", anthropic).unwrap(),
             "risposta finale"
         );
         let gemini = r#"{"candidates":[{"content":{"parts":[{"text":"parte "},{"text":"due"}]}}]}"#;
-        assert_eq!(parse_gemini_response(gemini).unwrap(), "parte due");
-        assert!(parse_anthropic_response(r#"{"error":{"message":"boom"}}"#).is_err());
-        assert!(parse_gemini_response(r#"{"error":{"message":"boom"}}"#).is_err());
+        assert_eq!(
+            oxi_ai::parse_response("gemini", gemini).unwrap(),
+            "parte due"
+        );
+        assert!(oxi_ai::parse_response("anthropic", r#"{"error":{"message":"boom"}}"#).is_err());
+        assert!(oxi_ai::parse_response("gemini", r#"{"error":{"message":"boom"}}"#).is_err());
     }
 
     #[test]

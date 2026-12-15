@@ -40,6 +40,7 @@ oxi-session = { path = "../oxi-session" }
 oxi-config = { path = "../oxi-config" }
 oxi-crypto = { path = "../oxi-crypto" }
 oxi-http = { path = "../oxi-http" }
+oxi-ai = { path = "../oxi-ai" }
 oxi-remote = { path = "../oxi-remote" }
 oxi-db = { path = "../oxi-db" }
 oxi-rest = { path = "../oxi-rest" }

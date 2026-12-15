@@ -806,6 +806,7 @@ strings:
   "Modifiche annullate: {path}": "Changes discarded: {path}"
   "Modifiche non salvate. Salvare prima di chiudere?": "Unsaved changes. Save before closing?"
   "Mostra": "Show"
+  "Mostra Cerca e sostituisci agganciato in basso (trascinalo in un'altra area come gli altri pannelli): quattro schede per documento, directory e documenti aperti.": "Show Find and Replace docked at the bottom (drag it to another area like the other panels): four tabs for the document, directory and open documents."
   "Mostra nel file manager": "Show in file manager"
   "Mostra pannello laterale": "Show side panel"
   "Mostra valore": "Show value"

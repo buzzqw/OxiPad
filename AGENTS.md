@@ -25,6 +25,11 @@ reference data under `fixtures/`.
 4. Accumulate related fixes into batches; run the test suite only at
    milestones (compile times are high), but never claim "done"
    without green tests and measured numbers.
+4b. **Limit compilations** (maintainer rule, 2026-12-15): building is
+   expensive on this machine — batch all edits first, re-read the
+   risky spots by hand, and compile only at the end of the batch
+   (targeted tests only when a final run actually fails). No
+   per-change compile/test loops.
 5. Do not make irreversible decisions without recording them in the
    relevant document under `docs/`.
 6. Work directly on `master`: commit and push there; do not create
