@@ -977,6 +977,11 @@ enum Msg {
     FunctionListToggleKind(String, String),
     FlPresetToggle(String),
     TaskDone(String),
+    RunAuxDone {
+        title: String,
+        body: String,
+        status: String,
+    },
     ThemeChoose,
     LanguageChoose,
     ThemeImport,
@@ -1105,7 +1110,7 @@ enum Msg {
     GotoLspDebounce(u64),
     LspReferencesDone(Result<Vec<oxi_lsp::LspLocation>, String>),
     LspRenameDone(Result<Vec<(PathBuf, Vec<oxi_lsp::TextEdit>)>, String>),
-    LspFormatDone(Result<Vec<oxi_lsp::TextEdit>, String>),
+    LspFormatDone(PathBuf, Result<Vec<oxi_lsp::TextEdit>, String>),
     SpellDone(Result<String, String>),
     Spell(spell::Edit),
     ExternalChange(ExternalEdit),
@@ -1589,6 +1594,9 @@ struct PreparedBuild {
     post_hook: Option<LaunchCommand>,
     env: Vec<(String, String)>,
     aux_tools: Vec<&'static str>,
+    /// Nota mostrata in testa al log build (profilo magico, draft non
+    /// supportato); `None` se non c'è nulla da segnalare.
+    note: Option<String>,
 }
 
 /// Menu a tendina ancorato a un pulsante della barra LaTeX/Markdown.
@@ -2270,9 +2278,10 @@ fn resolve_document_profile(
     settings: &AppSettings,
     path: &Path,
     text: &str,
-) -> Option<(String, BuildProfile)> {
+) -> Option<(String, BuildProfile, Option<String>)> {
     let project = project_profiles(path);
     let mut name = store.profile_for_file(path, &project)?;
+    let mut magic_note: Option<String> = None;
     let extension = profile_extension(path);
     if matches!(extension.as_str(), ".tex" | ".ltx" | ".latex") && settings.respect_magic_program()
     {
@@ -2296,12 +2305,16 @@ fn resolve_document_profile(
         }
         if let Some(program) = program
             && let Some(magic) = store.profile_for_program(&program, &project)
+            && magic != name
         {
+            magic_note = Some(format!(
+                "Profilo magico % !TeX program: {magic} (sostituisce {name})"
+            ));
             name = magic;
         }
     }
     let profile = store.resolve_profile(&name, &project)?.clone();
-    Some((name, profile))
+    Some((name, profile, magic_note))
 }
 
 /// Ultimo profilo attivo risolto. La risoluzione (radice del progetto
@@ -2364,7 +2377,7 @@ fn active_profile_name(state: &State) -> Option<String> {
         .map(|editor| (editor.instance_id(), editor.revision()));
     let text = document_text(state, &path);
     let name = resolve_document_profile(&state.profile_store, &state.settings, &path, &text)
-        .map(|(name, _)| name);
+        .map(|(name, _, _)| name);
     *state.profile_name_memo.borrow_mut() = Some(ProfileNameMemo {
         path,
         respect_magic,
@@ -2386,7 +2399,7 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
     } else {
         path.to_path_buf()
     };
-    let (profile_name, mut profile) =
+    let (profile_name, mut profile, magic_note) =
         resolve_document_profile(&state.profile_store, &state.settings, path, &text)
             .ok_or_else(|| format!("Nessun profilo per {extension}"))?;
     if !profile.has_action(action) {
@@ -2496,17 +2509,47 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
     };
     // Pipeline (come l'upstream): sostituisce il comando singolo e viene
     // eseguita passo per passo nel runner; `stop_on_error` interrompe.
-    let pipeline: Vec<(LaunchCommand, bool)> = profile
+    let pipeline_cmds: Vec<(String, bool)> = profile
         .pipeline
         .iter()
         .filter(|step| !step.cmd.trim().is_empty())
         .map(|step| {
+            let cmd = step.cmd.trim();
+            let cmd = if latex && state.settings.draft_mode() {
+                oxi_build::profiles::add_draftmode_flag(cmd)
+            } else {
+                cmd.to_string()
+            };
+            (cmd, step.stop_on_error)
+        })
+        .collect();
+    let pipeline: Vec<(LaunchCommand, bool)> = pipeline_cmds
+        .iter()
+        .map(|(cmd, stop_on_error)| {
             (
-                launch_command(step.cmd.trim(), &context, latex, cfg!(windows)),
-                step.stop_on_error,
+                launch_command(cmd, &context, latex, cfg!(windows)),
+                *stop_on_error,
             )
         })
         .collect();
+    // Draft attivo ma nessun comando (singolo o di pipeline) ha potuto
+    // ricevere -draftmode (tectonic/arara/...): il PDF verrà prodotto.
+    let draft_unsupported = latex
+        && state.settings.draft_mode()
+        && !command.contains("-draftmode")
+        && !pipeline_cmds
+            .iter()
+            .any(|(cmd, _)| cmd.contains("-draftmode"));
+    let mut note_parts: Vec<String> = Vec::new();
+    if let Some(magic_note) = magic_note {
+        note_parts.push(magic_note);
+    }
+    if draft_unsupported {
+        note_parts.push(
+            "Modalità Draft non supportata da questo profilo: verrà prodotto il PDF.".to_string(),
+        );
+    }
+    let note = (!note_parts.is_empty()).then(|| note_parts.join("; "));
     let plan = if pipeline.is_empty() {
         launch_command(&command, &context, latex, cfg!(windows))
     } else {
@@ -2546,6 +2589,7 @@ fn prepare_build(state: &State, path: &Path, action: BuildAction) -> Result<Prep
         ramdisk_copy,
         env,
         aux_tools,
+        note,
     })
 }
 
@@ -6653,13 +6697,16 @@ fn project_dashboard(state: &mut State) {
     );
 }
 
-/// Esegue un processore ausiliario nella cartella del documento.
-fn run_auxiliary_tool(state: &mut State, tool: latex_tools::AuxTool) {
-    let Some(path) = active_path(state) else {
-        state.status = "Nessun documento attivo".to_string();
-        return;
-    };
-    let root = resolve_project_root(&path, state.active_editor().map(Editor::text));
+/// Parte sincrona dell'esecuzione di un processore ausiliario: dai
+/// file della radice del progetto ricava programma e argomenti,
+/// esegue il programma (timeout 60 s) e costruisce titolo del
+/// riquadro, corpo e riga di stato, come mostrava la vecchia versione
+/// sincrona. Gira sul thread generato da `run_auxiliary_tool`, mai su
+/// quello della UI.
+fn run_auxiliary_tool_compute(
+    tool: latex_tools::AuxTool,
+    root: PathBuf,
+) -> (String, String, String) {
     let directory = root.parent().unwrap_or_else(|| Path::new("."));
     let stem = root
         .file_stem()
@@ -6678,7 +6725,7 @@ fn run_auxiliary_tool(state: &mut State, tool: latex_tools::AuxTool) {
     };
     // Timeout come per la build: makeindex/makeglossaries non devono poter
     // bloccare l'interfaccia all'infinito.
-    let body = match process::run(
+    let (body, status) = match process::run(
         tool.program(),
         &args,
         Some(directory),
@@ -6695,7 +6742,7 @@ fn run_auxiliary_tool(state: &mut State, tool: latex_tools::AuxTool) {
             if body.lines().count() == 1 {
                 body.push_str("(nessun output)\n");
             }
-            state.status = if output.cancelled {
+            let status = if output.cancelled {
                 format!("{}: annullato", tool.label())
             } else if output.timed_out {
                 format!("{}: timeout", tool.label())
@@ -6704,18 +6751,54 @@ fn run_auxiliary_tool(state: &mut State, tool: latex_tools::AuxTool) {
             } else {
                 format!("{}: uscita {:?}", tool.label(), output.status)
             };
-            body
+            (body, status)
         }
         Err(error) => {
-            state.status = format!("{}: {error}", tool.label());
-            format!(
+            let status = format!("{}: {error}", tool.label());
+            let body = format!(
                 "Impossibile eseguire {} in {}: {error}",
                 tool.program(),
                 directory.display()
-            )
+            );
+            (body, status)
         }
     };
-    state.info = Some((tool.label().to_string(), body));
+    (tool.label().to_string(), body, status)
+}
+
+/// Esegue un processore ausiliario nella cartella del documento senza
+/// bloccare la UI: risolve la radice, mostra subito lo stato
+/// «…» e lascia che un thread generato calcoli l'esito con
+/// `run_auxiliary_tool_compute`; il risultato torna come
+/// `Msg::RunAuxDone` (stesso andamento di SyncTeX e delle attività
+/// di progetto).
+fn run_auxiliary_tool(state: &mut State, tool: latex_tools::AuxTool) -> Task<Msg> {
+    let Some(path) = active_path(state) else {
+        state.status = "Nessun documento attivo".to_string();
+        return Task::none();
+    };
+    let root = resolve_project_root(&path, state.active_editor().map(Editor::text));
+    state.status = format!("{}: …", tool.label());
+    let (sender, receiver) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(run_auxiliary_tool_compute(tool, root));
+    });
+    Task::perform(
+        async move {
+            receiver.await.unwrap_or_else(|_| {
+                (
+                    tool.label().to_string(),
+                    format!("Impossibile eseguire {}", tool.program()),
+                    format!("{}: annullato", tool.label()),
+                )
+            })
+        },
+        |outcome| Msg::RunAuxDone {
+            title: outcome.0,
+            body: outcome.1,
+            status: outcome.2,
+        },
+    )
 }
 
 /// Esegue ChkTeX/lacheck/latexindent/tex-fmt scelto dalla palette.

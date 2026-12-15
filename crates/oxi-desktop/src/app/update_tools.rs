@@ -66,6 +66,7 @@ pub(crate) fn update_tools_handles(msg: &Msg) -> bool {
             | Msg::QuickSearchStep(..)
             | Msg::QuickSearchSubmit
             | Msg::RunPlugin(..)
+            | Msg::RunAuxDone { .. }
             | Msg::TaskDone(..)
             | Msg::ThemeChoose
             | Msg::ThemeEditorClose
@@ -552,6 +553,17 @@ pub(crate) fn update_tools(state: &mut State, msg: Msg) -> Task<Msg> {
             } else {
                 format!("Function List: {kind} mostrato")
             };
+        }
+        Msg::RunAuxDone {
+            title,
+            body,
+            status,
+        } => {
+            state.info = Some((title, body));
+            state.status = status;
+            if !state.editor_keyboard {
+                state.set_editor_keyboard(true);
+            }
         }
         Msg::TaskDone(message) => {
             state.build_output.push_str(&message);

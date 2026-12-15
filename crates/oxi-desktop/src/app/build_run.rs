@@ -40,6 +40,12 @@ pub(crate) fn needs_rerun(command: &str, output: &str) -> bool {
 /// Numero massimo di ripetizioni automatiche.
 pub(crate) const MAX_AUTO_RERUNS: u8 = 3;
 
+/// Nota aggiunta all'output quando la pulizia post-build rimuove il
+/// `.synctex.gz`: `finish_build` la riconosce nel testo combinato e
+/// ripete l'avviso nella riga di stato.
+pub(crate) const SYNCTEX_REMOVED_HINT: &str =
+    "SyncTeX non disponibile finché non ricompili con .synctex.gz";
+
 pub(crate) fn start_build(state: &mut State) -> Task<Msg> {
     start_build_mode(state, BuildMode::Compile)
 }
@@ -249,7 +255,15 @@ pub(crate) fn finish_build(
                     .status
                     .map_or_else(|| "terminata".to_string(), |code| format!("uscita {code}"))
             };
-            state.status = format!("Build {verdict} in {:.1} s", output.duration.as_secs_f64());
+            let synctex_hint = if text.contains(SYNCTEX_REMOVED_HINT) {
+                format!(" ({SYNCTEX_REMOVED_HINT})")
+            } else {
+                String::new()
+            };
+            state.status = format!(
+                "Build {verdict} in {:.1} s{synctex_hint}",
+                output.duration.as_secs_f64()
+            );
             state.build_status = build_panel::Status::Done(
                 succeeded,
                 format!(
@@ -383,9 +397,16 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
         state.build_profile_used = None;
         let cancel = process::CancelHandle::new();
         state.build_cancel = cancel.clone();
-        state.build_output = format!("$ {}\n", plan.display());
+        state.build_output = if state.settings.draft_mode() {
+            format!(
+                "Modalità Draft non supportata da questo profilo: verrà prodotto il PDF.\n$ {}\n",
+                plan.display()
+            )
+        } else {
+            format!("$ {}\n", plan.display())
+        };
         state.build_command_line = plan.display();
-        state.build_output_lines = 1;
+        state.build_output_lines = state.build_output.matches('\n').count();
         state.build_log_follow = true;
         return Task::batch([
             panel_task,
@@ -450,6 +471,9 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
         }
         header
     };
+    if let Some(note) = &prepared.note {
+        header = format!("{note}\n{header}");
+    }
     if let Some(hook) = &prepared.pre_hook {
         header.push_str(&format!("pre-hook: {}\n", hook.display));
     }
@@ -586,7 +610,13 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
                 append_output(&mut output, hook_output);
             }
             if clean_after {
-                oxi_build::aux::clean_aux_files(&base, keep_synctex);
+                let removed = oxi_build::aux::clean_aux_files(&base, keep_synctex);
+                if !keep_synctex && removed.iter().any(|name| name.ends_with(".synctex.gz")) {
+                    if !output.stdout.is_empty() && !output.stdout.ends_with('\n') {
+                        output.stdout.push('\n');
+                    }
+                    output.stdout.push_str(&format!("{SYNCTEX_REMOVED_HINT}\n"));
+                }
             }
             Ok(output)
         })();

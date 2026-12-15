@@ -34,6 +34,10 @@ pub(crate) fn start_lsp_completion(state: &mut State) -> Task<Msg> {
 }
 
 pub(crate) fn start_lsp_hover(state: &mut State) -> Task<Msg> {
+    if state.lsp_running {
+        state.status = "LSP già in corso".to_string();
+        return Task::none();
+    }
     let Some((server, path, text, line, column)) = lsp_context(state) else {
         state.status = "Nessun server LSP per il documento".to_string();
         return Task::none();
@@ -58,6 +62,10 @@ pub(crate) fn lsp_pos_of(text: &str, byte: usize) -> (u64, u64) {
 }
 
 pub(crate) fn start_lsp_code_actions(state: &mut State) -> Task<Msg> {
+    if state.lsp_running {
+        state.status = "LSP già in corso".to_string();
+        return Task::none();
+    }
     let Some((server, path, text, _, _)) = lsp_context(state) else {
         state.status = "Nessun server LSP per il documento".to_string();
         return Task::none();
@@ -68,6 +76,29 @@ pub(crate) fn start_lsp_code_actions(state: &mut State) -> Task<Msg> {
     let selection = editor.selection();
     let (start_line, start_column) = lsp_pos_of(&text, selection.anchor.0 as usize);
     let (end_line, end_column) = lsp_pos_of(&text, selection.head.0 as usize);
+    // Diagnostiche correnti del documento attivo, nel formato interno LSP:
+    // `diagnostic_path` risolve i nomi relativi (log LaTeX) rispetto alla
+    // directory del documento e `same_file_path` pareggia symlink/relativi.
+    let diagnostics: Vec<oxi_lsp::LspDiagnostic> = state
+        .build_diagnostics
+        .iter()
+        .filter_map(|diagnostic| {
+            let file = diagnostic_path(state, diagnostic)?;
+            if same_file_path(&file, &path) {
+                Some(oxi_lsp::LspDiagnostic {
+                    file,
+                    line: diagnostic.line.unwrap_or(1) as u64,
+                    column: diagnostic.column.unwrap_or(1) as u64,
+                    severity: diagnostic.severity.clone(),
+                    message: diagnostic.message.clone(),
+                    source: diagnostic.source.clone(),
+                    code: diagnostic.code.clone(),
+                })
+            } else {
+                None
+            }
+        })
+        .collect();
     state.lsp_running = true;
     state.status = format!("LSP: azioni rapide con {}", server.program);
     Task::perform(
@@ -80,6 +111,7 @@ pub(crate) fn start_lsp_code_actions(state: &mut State) -> Task<Msg> {
                 start_column,
                 end_line,
                 end_column,
+                diagnostics,
                 Duration::from_secs(6),
             )
             .map_err(|error| error.to_string())
@@ -89,6 +121,10 @@ pub(crate) fn start_lsp_code_actions(state: &mut State) -> Task<Msg> {
 }
 
 pub(crate) fn start_lsp_definition(state: &mut State) -> Task<Msg> {
+    if state.lsp_running {
+        state.status = "LSP già in corso".to_string();
+        return Task::none();
+    }
     let Some((server, path, text, line, column)) = lsp_context(state) else {
         state.status = "Nessun server LSP per il documento".to_string();
         return Task::none();
@@ -105,6 +141,10 @@ pub(crate) fn start_lsp_definition(state: &mut State) -> Task<Msg> {
 }
 
 pub(crate) fn start_lsp_references(state: &mut State) -> Task<Msg> {
+    if state.lsp_running {
+        state.status = "LSP già in corso".to_string();
+        return Task::none();
+    }
     let Some((server, path, text, line, column)) = lsp_context(state) else {
         state.status = "Nessun server LSP per il documento".to_string();
         return Task::none();
@@ -121,12 +161,19 @@ pub(crate) fn start_lsp_references(state: &mut State) -> Task<Msg> {
 }
 
 pub(crate) fn start_lsp_format(state: &mut State) -> Task<Msg> {
+    if state.lsp_running {
+        state.status = "LSP già in corso".to_string();
+        return Task::none();
+    }
     let Some((server, path, text, _, _)) = lsp_context(state) else {
         state.status = "Nessun server LSP per il documento".to_string();
         return Task::none();
     };
     let tab_size = state.active_tab_width() as u64;
     let insert_spaces = !state.active_use_tabs();
+    // Il percorso viaggia con il messaggio: al completamento la scheda
+    // attiva può essere un'altra e le modifiche vanno a quella di partenza.
+    let done_path = path.clone();
     state.lsp_running = true;
     state.status = format!("LSP: formattazione con {}", server.program);
     Task::perform(
@@ -141,13 +188,17 @@ pub(crate) fn start_lsp_format(state: &mut State) -> Task<Msg> {
             )
             .map_err(|error| error.to_string())
         },
-        Msg::LspFormatDone,
+        move |result| Msg::LspFormatDone(done_path, result),
     )
 }
 
 pub(crate) fn start_lsp_rename(state: &mut State, new_name: String) -> Task<Msg> {
     if new_name.trim().is_empty() {
         state.status = "Rinomina: nome vuoto".to_string();
+        return Task::none();
+    }
+    if state.lsp_running {
+        state.status = "LSP già in corso".to_string();
         return Task::none();
     }
     let Some((server, path, text, line, column)) = lsp_context(state) else {
@@ -225,6 +276,47 @@ pub(crate) fn apply_lsp_edits(state: &mut State, path: &Path, edits: &[oxi_lsp::
     };
     let updated = oxi_lsp::apply_text_edits(&text, edits);
     fs::write(path, updated).is_ok()
+}
+
+/// Come `apply_lsp_edits`, ma solo per una scheda già aperta e senza
+/// attivarla: serve alla formattazione, il cui completamento non deve
+/// né cambiare scheda né scrivere su disco se la scheda è stata chiusa
+/// nel frattempo.
+pub(crate) fn apply_lsp_edits_in_open_tab(
+    state: &mut State,
+    path: &Path,
+    edits: &[oxi_lsp::TextEdit],
+) -> bool {
+    let snapshot = state.model.snapshot();
+    let Some(tab) = snapshot
+        .tabs
+        .iter()
+        .find(|tab| {
+            tab.path
+                .as_deref()
+                .is_some_and(|open| same_file_path(open, path))
+        })
+        .map(|tab| tab.id)
+    else {
+        return false;
+    };
+    let before = state
+        .documents
+        .get(&tab)
+        .map(|editor| editor.text().to_string())
+        .unwrap_or_default();
+    state.edit_tab(tab, |source, _| {
+        Some(textops::Edit {
+            start: 0,
+            end: source.len(),
+            text: oxi_lsp::apply_text_edits(source, edits),
+            selection: (0, 0),
+        })
+    });
+    state
+        .documents
+        .get(&tab)
+        .is_some_and(|editor| editor.text() != before)
 }
 
 pub(crate) fn word_at(text: &str, at: usize) -> Option<(usize, usize, String)> {

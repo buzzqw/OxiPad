@@ -1200,17 +1200,72 @@ pub fn configure_bibliography(command: &str, backend: &str) -> String {
     }
 }
 
-/// Aggiunge `-draftmode` dopo il motore diretto, come l'upstream
-/// (`BuildManager._add_draftmode_flag`): solo `pdflatex`/`xelatex`/
-/// `lualatex`, mai `latexmk` (il flag non è suo).
+/// Aggiunge `-draftmode` dopo il motore diretto (`pdflatex`/`xelatex`/
+/// `lualatex`). `latexmk` non ha un vero `-draftmode` (esce 12 senza
+/// PDF): un comando `latexmk` viene riscritto in un singolo passaggio
+/// diretto del motore scelto (`-xelatex`/`-lualatex*`/`-pdflatex*`,
+/// `pdflatex` per `-pdf` o assenza), tenendo solo le opzioni del motore
+/// elencate sotto e scartando le altre flag di latexmk.
 #[must_use]
 pub fn add_draftmode_flag(command: &str) -> String {
     let parts: Vec<&str> = command.split_whitespace().collect();
+    if parts.contains(&"-draftmode") {
+        return command.to_string();
+    }
+    if parts.first() == Some(&"latexmk") {
+        let engine = if parts
+            .iter()
+            .any(|token| *token == "-xelatex" || token.starts_with("-xelatex="))
+        {
+            "xelatex"
+        } else if parts.iter().any(|token| token.starts_with("-lualatex")) {
+            "lualatex"
+        } else {
+            // `-pdflatex*`, `-pdf` o nessun motore esplicito.
+            "pdflatex"
+        };
+        let mut kept: Vec<&str> = Vec::new();
+        let mut output_dir_value: Option<usize> = None;
+        let mut index = 1;
+        while index < parts.len() {
+            let token = parts[index];
+            if token == "-output-directory" {
+                kept.push(token);
+                if index + 1 < parts.len() {
+                    kept.push(parts[index + 1]);
+                    output_dir_value = Some(index + 1);
+                    index += 1;
+                }
+            } else if token.starts_with("-output-directory=")
+                || token.starts_with("-interaction=")
+                || token.starts_with("-synctex=")
+                || token.starts_with("-extra-options=")
+                || matches!(
+                    token,
+                    "-file-line-error" | "-halt-on-error" | "-shell-escape"
+                )
+            {
+                kept.push(token);
+            }
+            index += 1;
+        }
+        let Some(file) = parts
+            .iter()
+            .enumerate()
+            .skip(1)
+            .rev()
+            .find(|(index, token)| !token.starts_with('-') && output_dir_value != Some(*index))
+            .map(|(_, token)| *token)
+        else {
+            return command.to_string();
+        };
+        let mut result = vec![engine, "-draftmode"];
+        result.extend(kept);
+        result.push(file);
+        return result.join(" ");
+    }
     for index in 0..parts.len() {
         if matches!(parts[index], "pdflatex" | "xelatex" | "lualatex") {
-            if parts.contains(&"-draftmode") {
-                return command.to_string();
-            }
             let mut parts = parts;
             parts.insert(index + 1, "-draftmode");
             return parts.join(" ");
@@ -1483,11 +1538,37 @@ mod tests {
             add_draftmode_flag("xelatex -draftmode ${FILE}"),
             "xelatex -draftmode ${FILE}"
         );
-        // latexmk non riceve il flag, come nell'upstream.
+        // latexmk non ha un vero -draftmode: riscritto in un passaggio
+        // diretto del motore (-pdf -> pdflatex), altre flag scartate.
         assert_eq!(
             add_draftmode_flag("latexmk -pdf ${FILE}"),
-            "latexmk -pdf ${FILE}"
+            "pdflatex -draftmode ${FILE}"
         );
+        assert_eq!(
+            add_draftmode_flag("latexmk ${FILE}"),
+            "pdflatex -draftmode ${FILE}"
+        );
+        assert_eq!(
+            add_draftmode_flag(
+                "latexmk -xelatex -output-directory=DIR -interaction=nonstopmode -bibtex ${FILE}"
+            ),
+            "xelatex -draftmode -output-directory=DIR -interaction=nonstopmode ${FILE}"
+        );
+        assert_eq!(
+            add_draftmode_flag("latexmk -lualatex -output-directory DIR -shell-escape ${FILE}"),
+            "lualatex -draftmode -output-directory DIR -shell-escape ${FILE}"
+        );
+        // Idempotenza: dopo la riscrittura -draftmode è già presente.
+        let rewritten = add_draftmode_flag("latexmk -pdf ${FILE}");
+        assert_eq!(add_draftmode_flag(&rewritten), rewritten);
+        assert_eq!(
+            add_draftmode_flag("latexmk -pdf -draftmode ${FILE}"),
+            "latexmk -pdf -draftmode ${FILE}"
+        );
+        // Senza file da compilare il comando resta invariato.
+        assert_eq!(add_draftmode_flag("latexmk -pdf"), "latexmk -pdf");
+        // Motori non supportati (tectonic) restano invariati.
+        assert_eq!(add_draftmode_flag("tectonic ${FILE}"), "tectonic ${FILE}");
     }
 
     #[test]

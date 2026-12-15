@@ -3687,22 +3687,38 @@ fn check(
             ensure!(!state.settings.unified_errors(), "toggle invariato")
         }
         Action::LspDefinition => {
+            ensure!(!state.lsp_running, "LSP ancora in corso");
+            // Un risultato: salto diretto sulla riga della \label (4 in
+            // base 0 nel fixture). Più risultati: popup con doc.tex.
+            // Vuoto ed errore (status "definizione" anche in quei casi)
+            // non devono passare.
+            let line = state.active_editor().unwrap().source_position().0;
+            let popup_hit = state.popup_menu.as_ref().is_some_and(|menu| {
+                menu.items.iter().any(|item| match item {
+                    PopupItem::Item(label, _) => label.contains("doc.tex:"),
+                    PopupItem::Sep => false,
+                })
+            });
             ensure!(
-                !state.lsp_running && state.status.contains("definizione"),
-                "status={:?}",
+                line == 4 || popup_hit,
+                "definizione non raggiunta: riga {line}, status={:?}",
                 state.status
             );
-            // Un risultato: salto diretto. Più risultati: popup di scelta.
-            if let Some(menu) = &state.popup_menu {
-                ensure!(!menu.items.is_empty(), "popup definizioni vuoto");
-                state.popup_menu = None;
-                return Ok("definizione scelta dal popup".into());
-            }
-            return Ok("definizione raggiunta direttamente".into());
+            state.popup_menu = None;
+            return Ok("definizione raggiunta".into());
         }
         Action::LspCodeActions => {
             ensure!(!state.lsp_running, "LSP ancora in corso");
-            ensure!(state.status.contains("LSP"), "status={:?}", state.status);
+            // "LSP" da solo passerebbe anche in errore/timeout: fuori
+            // gli esiti di guasto, restano "azioni" o "nessuna azione".
+            ensure!(
+                state.status.starts_with("LSP")
+                    && !state.status.contains("installa")
+                    && !state.status.contains("timeout")
+                    && !state.status.contains("errore"),
+                "status={:?}",
+                state.status
+            );
             if let Some(menu) = &state.popup_menu {
                 ensure!(!menu.items.is_empty(), "popup azioni vuoto");
                 state.popup_menu = None;
@@ -3710,17 +3726,26 @@ fn check(
             return Ok(format!("azioni rapide: {}", state.status));
         }
         Action::LspReferences => {
+            ensure!(!state.lsp_running, "LSP ancora in corso");
+            // Dichiarazione + uso: atteso il popup con le occorrenze in
+            // doc.tex (righe 4/5 nel formato file:riga:colonna), non un
+            // semplice status che passerebbe anche a vuoto/in errore.
+            let popup_hit = state.popup_menu.as_ref().is_some_and(|menu| {
+                menu.items
+                    .iter()
+                    .filter_map(|item| match item {
+                        PopupItem::Item(label, _) => Some(label.as_str()),
+                        PopupItem::Sep => None,
+                    })
+                    .any(|label| label.contains("doc.tex:"))
+            });
             ensure!(
-                !state.lsp_running && state.status.contains("riferiment"),
-                "status={:?}",
+                popup_hit,
+                "popup riferimenti assente o senza doc.tex; status={:?}",
                 state.status
             );
-            if let Some(menu) = &state.popup_menu {
-                ensure!(!menu.items.is_empty(), "popup riferimenti vuoto");
-                state.popup_menu = None;
-                return Ok("riferimenti scelti dal popup".into());
-            }
-            return Ok("riferimento raggiunto direttamente".into());
+            state.popup_menu = None;
+            return Ok("riferimenti dal popup".into());
         }
         Action::LspRename => {
             let prompt = state
@@ -3736,7 +3761,9 @@ fn check(
             ensure!(
                 state.status.starts_with("LSP:")
                     && !state.status.contains("non valid")
-                    && !state.status.contains("errore"),
+                    && !state.status.contains("errore")
+                    && !state.status.contains("timeout")
+                    && !state.status.contains("installa"),
                 "status={:?}",
                 state.status
             );
@@ -9093,5 +9120,138 @@ fn detached_windows_persist_title_and_gate_events() {
     };
     let _ = update(&mut state, Msg::Key(ctrl_n));
     assert_eq!(state.model.snapshot().tabs.len(), tabs);
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Diagnostici LSP su un documento rotto: texlab deve produrre almeno
+/// un diagnostico vero (riferimento indefinito), non solo uno stato.
+/// In errore di server i diagnostici build esistenti restano (fix).
+#[test]
+fn lsp_diagnostics_reports_undefined_reference() {
+    isolate_network();
+    if let Some(tool) = missing_tool(&Action::LspDiagnostics) {
+        eprintln!("SKIP: strumento assente per i diagnostici LSP: {tool}");
+        return;
+    }
+    let env = Env::new("lsp-diag");
+    let (mut state, mut rt) = fresh(&env, 1604, Doc::Tex);
+    // Errore di sintassi vero (graffa sezione mai chiusa): texlab
+    // pubblica diagnostici di parsing affidabili; un semplice
+    // riferimento indefinito qui ha dato 0 diagnostiche.
+    set_text(
+        &mut state,
+        "\\documentclass{article}\n\\begin{document}\n\\section{Rotta\nTesto senza chiusura.\n\\end{document}\n",
+    );
+    let sentinel = oxi_build::diagnostics::Diagnostic {
+        file: Some("doc.tex".into()),
+        line: Some(1),
+        column: None,
+        message: "sentinella".into(),
+        severity: "error".into(),
+        source: "build".into(),
+        code: None,
+    };
+    state.build_diagnostics = vec![sentinel.clone()];
+    // Server irraggiungibile (comando inesistente): i diagnostici
+    // esistenti non devono sparire.
+    let saved_cmd = std::env::var("OXIPAD_LSP_COMMAND").ok();
+    unsafe { std::env::set_var("OXIPAD_LSP_COMMAND", "oxipad-tool-inesistente-xyz") };
+    let task = run_action(&mut state, Action::LspDiagnostics);
+    drive(&mut state, task, &mut rt);
+    match saved_cmd {
+        Some(value) => unsafe { std::env::set_var("OXIPAD_LSP_COMMAND", value) },
+        None => unsafe { std::env::remove_var("OXIPAD_LSP_COMMAND") },
+    }
+    assert!(
+        state
+            .build_diagnostics
+            .iter()
+            .any(|d| d.message == "sentinella"),
+        "i diagnostici esistenti sono stati cancellati in errore: {:?}",
+        state.build_diagnostics
+    );
+    // Server vero: almeno un diagnostico per il riferimento mancante.
+    let task = run_action(&mut state, Action::LspDiagnostics);
+    drive(&mut state, task, &mut rt);
+    assert!(
+        state
+            .build_diagnostics
+            .iter()
+            .any(|d| d.message != "sentinella"),
+        "nessun diagnostico LSP per la sezione rotta: status={:?} diags={:?}",
+        state.status,
+        state.build_diagnostics
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// Modalità Draft con l'azione Build (profilo latexmk): deve produrre
+/// ausiliari ma NESSUN pdf (prima era un no-op: riscritto come
+/// passaggio engine diretto con -draftmode).
+#[test]
+fn draft_mode_build_produces_no_pdf() {
+    isolate_network();
+    if let Some(tool) = missing_tool(&Action::Build) {
+        eprintln!("SKIP: strumento assente per la build: {tool}");
+        return;
+    }
+    let env = Env::new("draft-build");
+    let (mut state, mut rt) = fresh(&env, 1605, Doc::Tex);
+    state.settings.toggle_draft_mode();
+    let task = run_action(&mut state, Action::Build);
+    drive(&mut state, task, &mut rt);
+    assert!(!state.build_running, "build in corso: {}", state.status);
+    assert!(
+        !env.file("doc.pdf").exists(),
+        "Draft ha prodotto un PDF: {}",
+        state.status
+    );
+    assert!(
+        env.file("doc.aux").exists(),
+        "Draft senza .aux: {}",
+        state.status
+    );
+    let _ = fs::remove_dir_all(&env.root);
+}
+
+/// «Pulisci file ausiliari ora» da un capitolo incluso deve pulire gli
+/// ausiliari del file RADICE (% !TEX root), non del capitolo.
+#[test]
+fn clean_aux_now_uses_project_root() {
+    isolate_network();
+    let env = Env::new("clean-root");
+    let (mut state, _rt) = fresh(&env, 1606, Doc::Tex);
+    fs::write(
+        env.file("main.tex"),
+        "\\documentclass{article}\n\\begin{document}\n\\input{chapter}\n\\end{document}\n",
+    )
+    .unwrap();
+    fs::write(
+        env.file("chapter.tex"),
+        "% !TEX root = main.tex\nCapitolo incluso.\n",
+    )
+    .unwrap();
+    let events = state
+        .model
+        .apply(Command::OpenPaths(vec![env.file("chapter.tex")]));
+    state.handle_events(events);
+    let id = tab_of(&state, &env.file("chapter.tex")).unwrap();
+    let _ = update(&mut state, Msg::Tab(id));
+    for name in ["main.aux", "main.log", "chapter.aux"] {
+        fs::write(env.file(name), "x").unwrap();
+    }
+    let _ = run_action(&mut state, Action::CleanAuxNow);
+    assert!(
+        !env.file("main.aux").exists(),
+        "main.aux non rimosso (radice)"
+    );
+    assert!(
+        !env.file("main.log").exists(),
+        "main.log non rimosso (radice)"
+    );
+    assert!(
+        env.file("chapter.aux").exists(),
+        "chapter.aux rimosso: la pulizia deve colpire la radice"
+    );
     let _ = fs::remove_dir_all(&env.root);
 }

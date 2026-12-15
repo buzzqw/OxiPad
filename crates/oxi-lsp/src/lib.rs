@@ -781,9 +781,49 @@ pub fn workspace_symbols(
     ))
 }
 
+/// Diagnostic in formato JSON del protocollo LSP, per `context.diagnostics`.
+///
+/// `line`/`column` sono 1-based in [`LspDiagnostic`] e tornano 0-based qui;
+/// l'estremo finale è sintetizzato a un carattere perché il protocollo
+/// interno non conserva la fine originale dell'intervallo. Il `code`
+/// numerico o stringa viene ripristinato dal valore JSON prodotto da
+/// `parse_diagnostics` quando è possibile.
+fn diagnostic_json(diagnostic: &LspDiagnostic) -> Value {
+    let severity = match diagnostic.severity.as_str() {
+        "error" => 1,
+        "warning" => 2,
+        "info" | "information" => 3,
+        _ => 4,
+    };
+    let line = diagnostic.line.saturating_sub(1);
+    let character = diagnostic.column.saturating_sub(1);
+    let mut value = json!({
+        "range": {
+            "start": {"line": line, "character": character},
+            "end": {"line": line, "character": character + 1}
+        },
+        "severity": severity,
+        "message": diagnostic.message,
+    });
+    if !diagnostic.source.is_empty() {
+        value["source"] = json!(diagnostic.source);
+    }
+    if let Some(code) = &diagnostic.code {
+        let parsed = serde_json::from_str::<Value>(code)
+            .ok()
+            .filter(|value| value.is_string() || value.is_number())
+            .unwrap_or_else(|| json!(code));
+        value["code"] = parsed;
+    }
+    value
+}
+
 /// Azioni disponibili per un intervallo (`textDocument/codeAction`).
 ///
 /// Le posizioni sono 0-based (colonna in unità UTF-16), come il protocollo.
+/// `diagnostics` sono le diagnostiche correnti del documento, inviate in
+/// `context.diagnostics` perché molte azioni rapide (quickfix) ne hanno
+/// bisogno per essere proposte.
 #[allow(clippy::too_many_arguments)]
 pub fn code_actions(
     server: &LspServer,
@@ -793,9 +833,11 @@ pub fn code_actions(
     start_column: u64,
     end_line: u64,
     end_column: u64,
+    diagnostics: Vec<LspDiagnostic>,
     timeout: Duration,
 ) -> Result<Vec<LspCodeAction>, LspError> {
     let uri = path_to_uri(path);
+    let context_diagnostics: Vec<Value> = diagnostics.iter().map(diagnostic_json).collect();
     let response = request(
         server,
         path,
@@ -807,7 +849,7 @@ pub fn code_actions(
                 "start": {"line": start_line, "character": start_column},
                 "end": {"line": end_line, "character": end_column}
             },
-            "context": {"diagnostics": []}
+            "context": {"diagnostics": context_diagnostics}
         }),
         timeout,
     )?;
@@ -903,19 +945,49 @@ fn run_session(
         }),
     )?;
 
+    // texlab pubblica spesso prima un elenco vuoto, poi quello vero
+    // dopo l'analisi: fermarsi alla prima publish perderebbe i
+    // diagnostici reali. Si raccoglie finché il server tace per un
+    // secondo dopo l'ultima publish (l'ultima vince), o fino alla
+    // scadenza (con almeno una publish vista si restituisce l'ultima).
     let deadline = Instant::now() + timeout;
+    let mut latest: Option<Vec<LspDiagnostic>> = None;
+    let mut last_publish: Option<Instant> = None;
     let diagnostics = loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err(LspError::Timeout("publishDiagnostics".into()));
+            break latest.ok_or_else(|| LspError::Timeout("publishDiagnostics".into()))?;
         }
-        let message = receiver
-            .recv_timeout(remaining)
-            .map_err(|_| LspError::Timeout("publishDiagnostics".into()))?;
-        if message.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics")
-            && let Some(params) = message.get("params")
-        {
-            break parse_diagnostics(params, path);
+        let wait = match last_publish {
+            Some(at) => {
+                let quiet = Duration::from_millis(1000).saturating_sub(at.elapsed());
+                if quiet.is_zero() {
+                    break latest.expect("publish vista");
+                }
+                quiet.min(remaining)
+            }
+            None => remaining,
+        };
+        match receiver.recv_timeout(wait) {
+            Ok(message) => {
+                if message.get("method").and_then(Value::as_str)
+                    == Some("textDocument/publishDiagnostics")
+                    && let Some(params) = message.get("params")
+                {
+                    latest = Some(parse_diagnostics(params, path));
+                    last_publish = Some(Instant::now());
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let (Some(diags), Some(at)) = (&latest, last_publish)
+                    && at.elapsed() >= Duration::from_millis(1000)
+                {
+                    break diags.clone();
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break latest.ok_or_else(|| LspError::Timeout("publishDiagnostics".into()))?;
+            }
         }
     };
 

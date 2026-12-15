@@ -959,7 +959,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 if enabled { "attivo" } else { "disattivo" }
             );
         }
-        Action::RunAux(tool) => run_auxiliary_tool(state, tool),
+        Action::RunAux(tool) => return run_auxiliary_tool(state, tool),
         Action::CopyPath | Action::CopyName => {
             if let Some(path) = active_path(state) {
                 let value = if action == Action::CopyPath {
@@ -1988,9 +1988,14 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                 state.status = "Nessun documento attivo".to_string();
                 return Task::none();
             };
-            let base = aux::auxiliary_base(&path);
-            let removed = aux::clean_aux_files(&base, state.settings.keep_synctex());
-            state.status = if removed.is_empty() {
+            // Gli ausiliari stanno accanto alla radice del progetto
+            // (la stessa risoluzione di `RunAux`), non al file attivo:
+            // senza un «magic comment» la radice è il file stesso.
+            let root = resolve_project_root(&path, state.active_editor().map(Editor::text));
+            let base = aux::auxiliary_base(&root);
+            let keep_synctex = state.settings.keep_synctex();
+            let removed = aux::clean_aux_files(&base, keep_synctex);
+            let mut status = if removed.is_empty() {
                 "Nessun file ausiliario da rimuovere".to_string()
             } else {
                 format!(
@@ -1999,6 +2004,10 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                     removed.join(", ")
                 )
             };
+            if !keep_synctex && removed.iter().any(|name| name.ends_with(".synctex.gz")) {
+                status.push_str(" (SyncTeX non disponibile finché non ricompili con .synctex.gz)");
+            }
+            state.status = status;
         }
         Action::ToggleCleanAuxBefore => {
             state.settings.toggle_clean_aux_before();
@@ -2112,6 +2121,10 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             let extension = profile_extension(&path);
             match state.profile_store.clear_profile_override(&extension) {
                 Ok(()) => {
+                    // Default di schema per build/engine (oxi-config).
+                    if matches!(extension.as_str(), ".tex" | ".ltx" | ".latex") {
+                        state.settings.set_build_engine("latexmk");
+                    }
                     let active = active_profile_name(state).unwrap_or_else(|| "nessuno".into());
                     state.status = format!("Profilo {extension}: automatico ({active})");
                 }

@@ -357,7 +357,6 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     }
                 }
                 Err(error) => {
-                    state.build_diagnostics.clear();
                     state.status = format!("LSP: {}", lsp_error_hint(&error));
                 }
             }
@@ -584,15 +583,11 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                 Err(error) => state.status = format!("LSP rinomina: {}", lsp_error_hint(&error)),
             }
         }
-        Msg::LspFormatDone(result) => {
+        Msg::LspFormatDone(path, result) => {
             state.lsp_running = false;
-            let Some(path) = active_path(state) else {
-                state.status = "Nessun documento attivo".to_string();
-                return Task::none();
-            };
             match result {
                 Ok(edits) if !edits.is_empty() => {
-                    if apply_lsp_edits(state, &path, &edits) {
+                    if apply_lsp_edits_in_open_tab(state, &path, &edits) {
                         state.status =
                             format!("LSP: documento formattato ({} modifiche)", edits.len());
                     } else {

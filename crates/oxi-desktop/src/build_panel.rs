@@ -560,12 +560,12 @@ fn profile_info(state: &State) -> (String, bool, bool, bool) {
     let has = |action: BuildAction| {
         resolved
             .as_ref()
-            .is_some_and(|(_, profile)| profile.has_action(action))
+            .is_some_and(|(_, profile, _)| profile.has_action(action))
     };
     let computed = (
         resolved
             .as_ref()
-            .map(|(name, _)| name.clone())
+            .map(|(name, _, _)| name.clone())
             .unwrap_or_else(|| "nessuno".to_string()),
         has(BuildAction::Run),
         has(BuildAction::Compile),
