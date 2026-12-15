@@ -89,6 +89,23 @@ PC that had them; SyncTeX with Tectonic has never been verified.
   - Partial redraw was not needed: iced 0.14 has no damage regions, and
     the editor draw is 0.4–1 ms; the rest of a frame is vsync wait.
 
+## Code check and optimization (2026-12-15)
+
+- Clippy `-D warnings` clean on the crates touched in this round
+  (`oxi-syntax`, `oxi-editor`, `oxi-config`, `oxi-plugin`, `oxi-desktop`,
+  all targets): six findings fixed.
+- Compiled lexers are shared between open documents (`Lexer::shared`, held
+  by `Weak`): a Python lexer costs ~70 ms to compile on the N97, so twenty
+  Python files restored from a session went from ~1.4 s to 89 ms on the UI
+  thread. Memory is released when the last document of a language closes.
+- Themes are handed out as `Arc` instead of a full clone (maps plus the
+  theme's raw JSON) on each of the many `chrome()` calls per frame. This
+  also fixes a bug: a theme re-imported or edited under the same name kept
+  showing the old colours until another theme was picked.
+- Six size checks no longer copy a huge document to measure it (point 12).
+- Typing latency after the batch (N97, Xvfb, 1 MB LaTeX): p50 3.09 ms,
+  p99 5.03 ms (was 3.2 / 5.0).
+
 ## Accessibility
 
 - Alt+letter opens menus (existing Alt shortcuts win), letters jump to items
