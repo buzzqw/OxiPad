@@ -186,6 +186,8 @@ strings:
   action.play_macro_n: Run Macro N Times...
   action.play_macro_to_end: "फ़ाइल के अंत तक मैक्रो चलाएँ"
   action.run_macro_script: "Rhai स्क्रिप्ट चलाएँ..."
+  action.user_language_new: "उपयोगकर्ता भाषा परिभाषित करें…"
+  action.user_language_reload: "उपयोगकर्ता भाषाएँ फिर से लोड करें"
   action.saved_macros: "सहेजे गए मैक्रो"
   action.no_saved_macros: "कोई सहेजा गया मैक्रो नहीं"
   action.plugin_manager: Plugin Manager...
@@ -1745,6 +1747,8 @@ strings:
   oxipad.tooltip.tools_macro_load: सहेजा मैक्रो लोड करें
   oxipad.tooltip.tools_macro_play_to_end: "कर्सर के आगे बढ़ने तक मैक्रो दोहराएँ, फ़ाइल के अंत तक"
   oxipad.tooltip.tools_macro_script: "दस्तावेज़ पर Rhai स्क्रिप्ट चलाएँ (पाठ, पंक्तियाँ, मेनू आदेश, खोज)"
+  oxipad.tooltip.user_language_new: "कीवर्ड, टिप्पणियों और स्ट्रिंग के साथ भाषा बनाता है (languages फ़ोल्डर में TOML फ़ाइल) और उसे खोलता है"
+  oxipad.tooltip.user_language_reload: "उपयोगकर्ता भाषाएँ फिर से पढ़ता है और खुले दस्तावेज़ों के रंग ताज़ा करता है"
   oxipad.tooltip.tools_macro_run: "macros/ फ़ोल्डर में सहेजा मैक्रो या स्क्रिप्ट चलाएँ"
   oxipad.tooltip.tools_macro_play: रिकॉर्ड किया मैक्रो चलाएँ
   oxipad.tooltip.tools_macro_play_n: मैक्रो N बार चलाएँ

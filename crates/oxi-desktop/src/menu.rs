@@ -316,6 +316,10 @@ pub enum Action {
     ToolsMacroPlayToEnd,
     /// Esegue uno script Rhai scelto dal disco.
     ToolsMacroScript,
+    /// Documento › Linguaggio: crea un linguaggio dell'utente dal modello.
+    UserLanguageNew,
+    /// Documento › Linguaggio: rilegge `<config>/languages/`.
+    UserLanguageReload,
     /// Macro (`.json`) o script (`.rhai`) salvato in `macros/`.
     ToolsMacroRun(PathBuf),
     ToolsSessionManager,
@@ -565,6 +569,8 @@ impl Action {
             Self::ToolsMacroLoad => Some("oxipad.tooltip.tools_macro_load"),
             Self::ToolsMacroPlayToEnd => Some("oxipad.tooltip.tools_macro_play_to_end"),
             Self::ToolsMacroScript => Some("oxipad.tooltip.tools_macro_script"),
+            Self::UserLanguageNew => Some("oxipad.tooltip.user_language_new"),
+            Self::UserLanguageReload => Some("oxipad.tooltip.user_language_reload"),
             Self::ToolsMacroRun(..) => Some("oxipad.tooltip.tools_macro_run"),
             Self::ToolsSessionManager => Some("oxipad.tooltip.tools_session_manager"),
             Self::ToolsCompareFiles => Some("oxipad.tooltip.tools_compare_files"),
@@ -2469,6 +2475,12 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
     // In ordine di nome, come «Imposta tipo di file» dell'upstream; i
     // linguaggi solo di OxiPad (Typst…) seguono, sempre in ordine.
     let mut modes = languages().to_vec();
+    // Linguaggi dell'utente (`<config>/languages/*.toml`), anch'essi in ordine.
+    modes.extend(
+        oxi_editor::user_languages::languages()
+            .into_iter()
+            .map(HighlightMode::Code),
+    );
     modes.sort_by_key(|&mode| {
         let label = language_label(mode);
         (!UPSTREAM_FILE_TYPES.contains(&label), label)
@@ -2484,7 +2496,10 @@ fn document_menu(ctx: &Context) -> Vec<Entry> {
     }
     languages_menu
         .sep()
-        .when(doc, "Successivo", Action::NextLanguage, "");
+        .when(doc, "Successivo", Action::NextLanguage, "")
+        .sep()
+        .item("Definisci linguaggio utente…", Action::UserLanguageNew, "")
+        .item("Ricarica linguaggi utente", Action::UserLanguageReload, "");
     let mut dictionary = Builder::new();
     for (code, label) in [
         ("it", "Italiano"),

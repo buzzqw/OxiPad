@@ -186,6 +186,8 @@ strings:
   action.play_macro_n: Run Macro N Times...
   action.play_macro_to_end: "运行宏直到文件末尾"
   action.run_macro_script: "运行 Rhai 脚本..."
+  action.user_language_new: "定义用户语言…"
+  action.user_language_reload: "重新加载用户语言"
   action.saved_macros: "已保存的宏"
   action.no_saved_macros: "没有已保存的宏"
   action.plugin_manager: Plugin Manager...
@@ -1745,6 +1747,8 @@ strings:
   oxipad.tooltip.tools_macro_load: 加载已保存的宏
   oxipad.tooltip.tools_macro_play_to_end: "在光标前进时重复运行宏，直到文件末尾"
   oxipad.tooltip.tools_macro_script: "在文档上运行 Rhai 脚本（文本、行、菜单命令、搜索）"
+  oxipad.tooltip.user_language_new: "创建包含关键字、注释和字符串的语言（languages 文件夹中的 TOML 文件）并打开"
+  oxipad.tooltip.user_language_reload: "重新读取用户语言并刷新已打开文档的颜色"
   oxipad.tooltip.tools_macro_run: "运行保存在 macros/ 文件夹中的宏或脚本"
   oxipad.tooltip.tools_macro_play: 播放已录制的宏
   oxipad.tooltip.tools_macro_play_n: 播放宏 N 次

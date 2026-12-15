@@ -44,7 +44,7 @@ nine-language interface (it/en/de/es/fr/pl/ru/zh/hi).
 - `cargo test --release --workspace`: all green.
 - `cargo clippy --workspace --all-targets -- -D warnings`: green.
 - `cargo fmt --all -- --check`: green.
-- `python3 tools/ledger_check.py --strict`: 71 entries, 0 errors.
+- `python3 tools/ledger_check.py --strict`: 73 entries, 0 errors.
 - Full menu collaudo (`every_menu_item_works`): green — every menu leaf is
   executed with real effects (latexmk, synctex, texlab, git, rustfmt where
   present).
@@ -80,6 +80,26 @@ Tectonic is still unverified (Tectonic is not installed).
       on 1 MB): only the visible window is built now.
   - Partial redraw was not needed: iced 0.14 has no damage regions, and
     the editor draw is 0.4–1 ms; the rest of a frame is vsync wait.
+
+## User languages and hex editing (point 9)
+
+- **User-defined languages:** TOML files in `<config>/languages/` (name,
+  extensions, line/block comment, keywords, types, builtins, string
+  delimiters, operators, case option) become rule tables for the same
+  engine as the shipped lexers; they win over a shipped language with the
+  same extension and appear in Documento › Linguaggio. «Definisci
+  linguaggio utente…» writes a commented template and opens it; saving any
+  file in that folder reloads the languages and recolours open documents;
+  invalid files are reported by name and reason. Not a full Notepad++ UDL
+  (no folding keywords, no delimiters with nesting).
+- **Hex editor:** the hex dock edits files on disk — click a byte for the
+  cursor, overwrite / insert / delete, Replace All on byte sequences, undo
+  and redo, changed bytes in red. A byte piece table keeps the original on
+  disk: only the visible rows are read, at any file size. Saving streams to
+  a temporary file in the same folder, syncs it, keeps the permissions and
+  renames it over the original; a text tab of the same file is reloaded,
+  and saving is refused while that tab has unsaved edits. Unsaved
+  documents stay read-only in the dock.
 
 ## Interface font fallback
 

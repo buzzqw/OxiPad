@@ -1,5 +1,6 @@
-//! Visualizzatore Hex (P-09), come `plugins/hex_viewer_plugin.py`:
-//! dock con il file della scheda attiva in sola lettura, righe da 16 byte
+//! Editor Hex (P-09, modifica dal punto 9 di oxi-note), da
+//! `plugins/hex_viewer_plugin.py`: dock con il file della scheda attiva,
+//! righe da 16 byte
 //! `offset  hex  │ascii│`, ricerca di una sequenza di byte in sottofondo
 //! (annullabile) e offset iniziale.
 //!
@@ -7,19 +8,25 @@
 //! solo le righe visibili, a qualunque punto del file), la ricerca accetta
 //! anche testo tra virgolette e prosegue dal risultato precedente, i
 //! documenti non ancora salvati si vedono dal contenuto in memoria.
+//!
+//! Modifica (solo per i file su disco): clic su un byte per il cursore,
+//! sovrascrivi / inserisci / elimina, sostituisci tutto, annulla e ripeti,
+//! salvataggio atomico in streaming ([`crate::hex_edit::ByteDoc`]). I byte
+//! modificati sono evidenziati.
 
-use std::io::{Read as _, Seek as _, SeekFrom};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use iced::widget::{column, row};
 
 use super::*;
+use crate::hex_edit::ByteDoc;
 
 pub const BYTES_PER_ROW: u64 = 16;
 /// Larghezza che mostra una riga intera (offset, 16 byte, ASCII).
 pub const DOCK_WIDTH: u16 = 610;
 const ROW_HEIGHT: f32 = 15.0;
+#[cfg(test)]
 const SEARCH_CHUNK: usize = 4 * 1024 * 1024;
 pub const SEARCH_ID: &str = "oxipad-hex-search";
 
@@ -45,6 +52,13 @@ pub struct HexView {
     pub found: Option<(u64, usize)>,
     cancel: Option<Arc<AtomicBool>>,
     generation: u64,
+    /// Contenuto modificabile sopra `source`.
+    pub doc: Option<ByteDoc>,
+    /// Byte su cui agiscono le modifiche.
+    pub cursor: u64,
+    marks: Vec<bool>,
+    pub edit_input: String,
+    pub replace_input: String,
 }
 
 #[derive(Debug, Clone)]
@@ -58,6 +72,17 @@ pub enum Edit {
     Wheel(f32),
     Slider(f64),
     Area(Size),
+    Cursor(u64),
+    EditInput(String),
+    ReplaceInput(String),
+    Overwrite,
+    Insert,
+    Delete,
+    ReplaceAll,
+    Undo,
+    Redo,
+    Save,
+    Discard,
 }
 
 impl HexView {
@@ -77,15 +102,34 @@ impl HexView {
         let length =
             (self.visible_rows() as u64 * BYTES_PER_ROW).min(self.size.saturating_sub(start));
         self.window_start = start;
-        self.window = match &self.source {
-            Some(Source::Bytes(bytes)) => {
-                let end = (start + length).min(bytes.len() as u64);
-                bytes[start.min(end) as usize..end as usize].to_vec()
-            }
-            Some(Source::File(path)) => {
-                read_range(path, start, length as usize).unwrap_or_default()
-            }
-            None => Vec::new(),
+        (self.window, self.marks) = match &self.doc {
+            Some(doc) => doc.read_marked(start, length as usize),
+            None => (Vec::new(), Vec::new()),
+        };
+    }
+
+    /// Le modifiche valgono solo per i file su disco.
+    pub fn editable(&self) -> bool {
+        matches!(self.source, Some(Source::File(_))) && self.doc.is_some()
+    }
+
+    pub fn is_modified(&self) -> bool {
+        self.doc.as_ref().is_some_and(ByteDoc::is_modified)
+    }
+
+    /// Dopo una modifica: dimensione, cursore e righe visibili.
+    fn after_edit(&mut self, cursor: u64) {
+        self.size = self.doc.as_ref().map_or(0, ByteDoc::len);
+        self.cursor = cursor.min(self.size.saturating_sub(1));
+        self.found = None;
+        self.show_offset(self.cursor);
+        self.info = if self.is_modified() {
+            format!(
+                "Modificato (non salvato): {} byte",
+                group_thousands(self.size)
+            )
+        } else {
+            format!("Dimensione: {} byte", group_thousands(self.size))
         };
     }
 
@@ -97,14 +141,6 @@ impl HexView {
         }
         self.refresh_window();
     }
-}
-
-fn read_range(path: &Path, start: u64, length: usize) -> std::io::Result<Vec<u8>> {
-    let mut file = fs::File::open(path)?;
-    file.seek(SeekFrom::Start(start))?;
-    let mut buffer = Vec::with_capacity(length);
-    file.take(length as u64).read_to_end(&mut buffer)?;
-    Ok(buffer)
 }
 
 /// Sequenza da cercare: byte esadecimali («4D 5A», «0x4d5a») oppure testo
@@ -139,49 +175,18 @@ pub fn parse_offset(text: &str) -> Option<u64> {
 
 /// Prima occorrenza di `needle` da `from` in poi, a blocchi con
 /// sovrapposizione (una sequenza a cavallo di due blocchi si trova).
+#[cfg(test)]
 pub fn search_source(
     source: &Source,
     needle: &[u8],
     from: u64,
     cancel: &AtomicBool,
 ) -> Result<Option<u64>, String> {
-    let find = |haystack: &[u8]| {
-        haystack
-            .windows(needle.len())
-            .position(|window| window == needle)
+    let size = match source {
+        Source::Bytes(bytes) => bytes.len() as u64,
+        Source::File(path) => fs::metadata(path).map_err(|error| error.to_string())?.len(),
     };
-    match source {
-        Source::Bytes(bytes) => {
-            let start = (from as usize).min(bytes.len());
-            Ok(find(&bytes[start..]).map(|at| (start + at) as u64))
-        }
-        Source::File(path) => {
-            let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
-            file.seek(SeekFrom::Start(from))
-                .map_err(|error| error.to_string())?;
-            let mut base = from;
-            let mut carry: Vec<u8> = Vec::new();
-            let mut chunk = vec![0u8; SEARCH_CHUNK];
-            loop {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err("ricerca annullata".to_string());
-                }
-                let read = file.read(&mut chunk).map_err(|error| error.to_string())?;
-                if read == 0 {
-                    return Ok(None);
-                }
-                let mut haystack = std::mem::take(&mut carry);
-                let carried = haystack.len() as u64;
-                haystack.extend_from_slice(&chunk[..read]);
-                if let Some(at) = find(&haystack) {
-                    return Ok(Some(base - carried + at as u64));
-                }
-                let keep = needle.len().saturating_sub(1).min(haystack.len());
-                carry = haystack[haystack.len() - keep..].to_vec();
-                base += read as u64;
-            }
-        }
-    }
+    ByteDoc::new(source.clone(), size).find(needle, from, cancel)
 }
 
 /// Carica il file (o il contenuto) della scheda attiva.
@@ -195,12 +200,17 @@ pub fn load_current(state: &mut State) {
             .or_else(|| active_path(state))
     });
     let hex = &mut state.hex_view;
+    if hex.is_modified() {
+        hex.info = "Modifiche esadecimali non salvate: salva o scarta prima".to_string();
+        return;
+    }
     if let Some(cancel) = hex.cancel.take() {
         cancel.store(true, Ordering::Relaxed);
     }
     hex.generation = hex.generation.wrapping_add(1);
     hex.tab = tab;
     hex.top_row = 0;
+    hex.cursor = 0;
     hex.found = None;
     match path.filter(|path| path.is_file()) {
         Some(path) => {
@@ -232,6 +242,10 @@ pub fn load_current(state: &mut State) {
             }
         },
     }
+    hex.doc = hex
+        .source
+        .clone()
+        .map(|source| ByteDoc::new(source, hex.size));
     hex.offset_input = "0".to_string();
     hex.refresh_window();
 }
@@ -239,7 +253,11 @@ pub fn load_current(state: &mut State) {
 /// La scheda attiva è cambiata con il dock aperto: si ricarica (come
 /// `on_editor_changed` upstream).
 pub fn follow_active(state: &mut State) {
-    if state.panels.dock_open(8) && state.active() != state.hex_view.tab {
+    // Con modifiche non salvate il dock resta sul suo file.
+    if state.panels.dock_open(8)
+        && state.active() != state.hex_view.tab
+        && !state.hex_view.is_modified()
+    {
         load_current(state);
     }
 }
@@ -270,7 +288,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 hex.info = "Annullamento ricerca…".to_string();
                 return Task::none();
             }
-            let Some(source) = hex.source.clone() else {
+            let Some(doc) = hex.doc.as_ref().map(ByteDoc::for_search) else {
                 return Task::none();
             };
             let Some(needle) = parse_needle(&hex.query) else {
@@ -289,7 +307,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             let generation = hex.generation;
             let (sender, receiver) = futures::channel::oneshot::channel();
             std::thread::spawn(move || {
-                let result = search_source(&source, &needle, from, &cancel);
+                let result = doc.find(&needle, from, &cancel);
                 let _ = sender.send((needle, result));
             });
             return Task::perform(receiver, move |result| {
@@ -311,6 +329,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
             match result {
                 Ok(Some(at)) => {
                     hex.found = Some((at, needle.len()));
+                    hex.cursor = at;
                     hex.info = format!("✓ Trovato a offset 0x{at:08X} ({})", group_thousands(at));
                     hex.show_offset(at);
                 }
@@ -325,6 +344,7 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
         Edit::OffsetSubmit => match parse_offset(&hex.offset_input) {
             Some(offset) if offset < hex.size.max(1) => {
                 hex.top_row = offset / BYTES_PER_ROW;
+                hex.cursor = offset;
                 hex.found = None;
                 hex.refresh_window();
             }
@@ -346,8 +366,162 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
                 hex.refresh_window();
             }
         }
+        Edit::Cursor(at) => {
+            hex.cursor = at.min(hex.size.saturating_sub(1));
+            hex.offset_input = format!("0x{:X}", hex.cursor);
+        }
+        Edit::EditInput(value) => hex.edit_input = value,
+        Edit::ReplaceInput(value) => hex.replace_input = value,
+        Edit::Overwrite | Edit::Insert | Edit::Delete | Edit::ReplaceAll => {
+            apply_edit(hex, &edit);
+        }
+        Edit::Undo | Edit::Redo => {
+            let done = hex.doc.as_mut().is_some_and(|doc| {
+                if matches!(edit, Edit::Undo) {
+                    doc.undo()
+                } else {
+                    doc.redo()
+                }
+            });
+            if done {
+                let cursor = hex.cursor;
+                hex.after_edit(cursor);
+            }
+        }
+        Edit::Save => save(state),
+        Edit::Discard => {
+            if let Some(doc) = hex.doc.as_mut() {
+                while doc.undo() {}
+            }
+            let cursor = hex.cursor;
+            hex.after_edit(cursor);
+            hex.info = "Modifiche esadecimali scartate".to_string();
+        }
     }
     Task::none()
+}
+
+fn apply_edit(hex: &mut HexView, edit: &Edit) {
+    if !hex.editable() {
+        hex.info = "⚠ Modificabile solo un file salvato su disco".to_string();
+        return;
+    }
+    let cursor = hex.cursor;
+    let bytes = parse_needle(&hex.edit_input);
+    let Some(doc) = hex.doc.as_mut() else { return };
+    match edit {
+        Edit::Overwrite | Edit::Insert => {
+            let Some(bytes) = bytes else {
+                hex.info = "⚠ Byte non validi: es. «DE AD» o «\"testo\"»".to_string();
+                return;
+            };
+            let remove = if matches!(edit, Edit::Overwrite) {
+                bytes.len() as u64
+            } else {
+                0
+            };
+            doc.replace(cursor, remove, &bytes);
+            hex.after_edit(cursor + bytes.len() as u64);
+        }
+        Edit::Delete => {
+            // Selezione trovata con la ricerca, altrimenti un byte.
+            let remove = match hex.found {
+                Some((at, len)) if at == cursor => len as u64,
+                _ => 1,
+            };
+            if doc.len() == 0 {
+                return;
+            }
+            doc.replace(cursor, remove, &[]);
+            hex.after_edit(cursor);
+        }
+        Edit::ReplaceAll => {
+            let (Some(needle), Some(with)) = (
+                parse_needle(&hex.query),
+                parse_needle(&hex.replace_input)
+                    .or_else(|| hex.replace_input.trim().is_empty().then(Vec::new)),
+            ) else {
+                hex.info = "⚠ Sequenze non valide (Cerca / Sostituisci con)".to_string();
+                return;
+            };
+            match doc.replace_all(&needle, &with, &AtomicBool::new(false)) {
+                Ok(0) => hex.info = "Byte non trovati".to_string(),
+                Ok(count) => {
+                    hex.after_edit(cursor);
+                    hex.info = format!("Sostituite {count} occorrenze (non salvato)");
+                }
+                Err(error) => hex.info = format!("Errore: {error}"),
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Salvataggio atomico in streaming: file temporaneo nella stessa
+/// cartella, sincronizzato, stessi permessi, poi rinominato sull'originale.
+fn save(state: &mut State) {
+    let hex = &state.hex_view;
+    let (Some(Source::File(path)), Some(doc)) = (hex.source.clone(), hex.doc.as_ref()) else {
+        return;
+    };
+    if !doc.is_modified() {
+        state.hex_view.info = "Nessuna modifica da salvare".to_string();
+        return;
+    }
+    // Il file aperto anche come testo con modifiche: una delle due
+    // versioni andrebbe persa.
+    let text_tab = state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .find(|tab| tab.path.as_deref() == Some(path.as_path()))
+        .map(|tab| (tab.id, tab.modified));
+    if let Some((_, true)) = text_tab {
+        state.hex_view.info =
+            "⚠ Il file ha modifiche non salvate nell'editor: salvale o annullale prima".to_string();
+        return;
+    }
+    let temp = path.with_file_name(format!(
+        ".{}.oxipad-hex-{}",
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        std::process::id()
+    ));
+    let permissions = fs::metadata(&path).ok().map(|meta| meta.permissions());
+    let result = (|| -> std::io::Result<()> {
+        let file = fs::File::create(&temp)?;
+        let mut writer = std::io::BufWriter::new(file);
+        doc.write_to(&mut writer)?;
+        let file = writer
+            .into_inner()
+            .map_err(std::io::IntoInnerError::into_error)?;
+        file.sync_all()?;
+        if let Some(permissions) = permissions {
+            fs::set_permissions(&temp, permissions)?;
+        }
+        fs::rename(&temp, &path)
+    })();
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temp);
+        state.hex_view.info = format!("Errore salvando: {error}");
+        return;
+    }
+    let size = fs::metadata(&path).map_or(0, |meta| meta.len());
+    let hex = &mut state.hex_view;
+    hex.size = size;
+    hex.doc = Some(ByteDoc::new(Source::File(path.clone()), size));
+    let cursor = hex.cursor;
+    hex.after_edit(cursor);
+    hex.info = format!(
+        "Salvato {} ({} byte)",
+        path.display(),
+        group_thousands(size)
+    );
+    if let Some((tab, false)) = text_tab {
+        state.reload_tab(tab, &path);
+    }
 }
 
 /// Una riga: offset, 16 byte in esadecimale e la loro resa ASCII, con i
@@ -355,8 +529,12 @@ pub fn update(state: &mut State, edit: Edit) -> Task<Msg> {
 fn row_spans<'a>(
     offset: u64,
     chunk: &[u8],
+    marks: &[bool],
     found: Option<(u64, usize)>,
+    cursor: Option<u64>,
 ) -> Vec<iced::widget::text::Span<'a, Msg>> {
+    let changed = Color::from_rgb8(0xff, 0x6b, 0x6b);
+    let caret = Color::from_rgb8(0x26, 0x4f, 0x78);
     let offset_color = Color::from_rgb8(0x6a, 0x9f, 0xb5);
     let byte_color = Color::from_rgb8(0xd4, 0xd4, 0xd4);
     let ascii_color = Color::from_rgb8(0xb5, 0xbd, 0x68);
@@ -372,9 +550,18 @@ fn row_spans<'a>(
         let cell = chunk
             .get(index)
             .map_or_else(|| "  ".to_string(), |byte| format!("{byte:02X}"));
+        let position = offset + index as u64;
         let mut span = iced::widget::span(cell).color(byte_color);
+        if marks.get(index).copied().unwrap_or(false) {
+            span = span.color(changed);
+        }
         if hit(index) {
             span = span.background(mark).color(Color::BLACK);
+        } else if cursor == Some(position) {
+            span = span.background(caret).underline(true);
+        }
+        if index < chunk.len() {
+            span = span.link(Msg::Hex(Edit::Cursor(position)));
         }
         spans.push(span);
         spans.push(iced::widget::span(if index == 7 { "  " } else { " " }).color(byte_color));
@@ -386,11 +573,17 @@ fn row_spans<'a>(
         } else {
             '·'
         };
+        let position = offset + index as u64;
         let mut span = iced::widget::span(ch.to_string()).color(ascii_color);
+        if marks.get(index).copied().unwrap_or(false) {
+            span = span.color(changed);
+        }
         if hit(index) {
             span = span.background(mark).color(Color::BLACK);
+        } else if cursor == Some(position) {
+            span = span.background(caret);
         }
-        spans.push(span);
+        spans.push(span.link(Msg::Hex(Edit::Cursor(position))));
     }
     spans.push(iced::widget::span("│").color(offset_color));
     spans
@@ -452,7 +645,13 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         .enumerate()
         .map(|(index, chunk)| {
             let offset = hex.window_start + index as u64 * BYTES_PER_ROW;
-            iced::widget::rich_text(row_spans(offset, chunk, hex.found))
+            let marks = hex
+                .marks
+                .get(index * BYTES_PER_ROW as usize..)
+                .unwrap_or_default();
+            let cursor = hex.editable().then_some(hex.cursor);
+            iced::widget::rich_text(row_spans(offset, chunk, marks, hex.found, cursor))
+                .on_link_click(|message| message)
                 .size(11)
                 .font(Font::MONOSPACE)
                 .line_height(iced::widget::text::LineHeight::Absolute(Pixels(ROW_HEIGHT)))
@@ -499,10 +698,76 @@ pub fn view(state: &State) -> Element<'_, Msg> {
     )
     .on_show(|size| Msg::Hex(Edit::Area(size)))
     .on_resize(|size| Msg::Hex(Edit::Area(size)));
+    let field = |placeholder: &str, value: &str, on_input: fn(String) -> Edit| {
+        text_input(placeholder, value)
+            .on_input(move |value| Msg::Hex(on_input(value)))
+            .size(11)
+            .padding(Padding::from([2.0, 4.0]))
+            .width(Length::Fill)
+    };
+    let mut controls = column![].spacing(4);
+    if hex.editable() {
+        let modified = hex.is_modified();
+        let can_undo = hex.doc.as_ref().is_some_and(ByteDoc::can_undo);
+        let can_redo = hex.doc.as_ref().is_some_and(ByteDoc::can_redo);
+        controls = controls
+            .push(
+                row![
+                    text("Cursore").size(11).color(c.text_dim),
+                    text(format!("0x{:08X}", hex.cursor))
+                        .size(11)
+                        .font(Font::MONOSPACE)
+                        .color(c.text),
+                    field(
+                        "byte: DE AD  o  \"testo\"",
+                        &hex.edit_input,
+                        Edit::EditInput
+                    )
+                    .on_submit(Msg::Hex(Edit::Overwrite)),
+                ]
+                .spacing(6)
+                .align_y(iced::Alignment::Center),
+            )
+            .push(
+                row![
+                    small("Sovrascrivi", Msg::Hex(Edit::Overwrite)),
+                    small("Inserisci", Msg::Hex(Edit::Insert)),
+                    small("Elimina", Msg::Hex(Edit::Delete)),
+                ]
+                .spacing(6),
+            )
+            .push(
+                row![
+                    text("Sostituisci con:").size(11).color(c.text_dim),
+                    field(
+                        "byte (vuoto = elimina)",
+                        &hex.replace_input,
+                        Edit::ReplaceInput
+                    ),
+                    small("Sostituisci tutto", Msg::Hex(Edit::ReplaceAll)),
+                ]
+                .spacing(6)
+                .align_y(iced::Alignment::Center),
+            );
+        let mut actions = row![].spacing(6).align_y(iced::Alignment::Center);
+        if can_undo {
+            actions = actions.push(small("Annulla", Msg::Hex(Edit::Undo)));
+        }
+        if can_redo {
+            actions = actions.push(small("Ripeti", Msg::Hex(Edit::Redo)));
+        }
+        if modified {
+            actions = actions
+                .push(small("Salva", Msg::Hex(Edit::Save)))
+                .push(small("Scarta modifiche", Msg::Hex(Edit::Discard)));
+        }
+        controls = controls.push(actions);
+    }
     column![
         top,
         search,
         offset,
+        controls,
         body,
         text(hex.info.clone()).size(11).color(c.text_dim),
     ]

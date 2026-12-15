@@ -1699,6 +1699,28 @@ fn check(
                 state.status
             );
         }
+        Action::UserLanguageNew => {
+            let opened = active_path(state);
+            ensure!(
+                opened
+                    .as_ref()
+                    .is_some_and(|p| p.extension().is_some_and(|e| e == "toml")
+                        && p.parent().is_some_and(|d| d.ends_with("languages"))),
+                "modello non aperto: {opened:?} ({})",
+                state.status
+            );
+            ensure!(
+                text(state) == oxi_editor::user_languages::TEMPLATE,
+                "contenuto diverso dal modello"
+            );
+        }
+        Action::UserLanguageReload => {
+            ensure!(
+                state.status.starts_with("Linguaggi utente"),
+                "nessun esito: {}",
+                state.status
+            );
+        }
         Action::ToolsMacroScript => {
             ensure!(
                 text(state) == "ciao" && state.status == "fatto",
@@ -7766,4 +7788,62 @@ fn crash_recovery_restores_unsaved_buffers_without_duplicates() {
     let (clean, _rt3) = fresh(&env, 3, Doc::Rs);
     recovery::write_now(&clean);
     assert!(recovery::pending().is_none());
+}
+
+/// Punto 9: il dock esadecimale modifica un file su disco (sovrascrivi,
+/// inserisci, elimina, sostituisci tutto), annulla, salva in modo atomico
+/// e ricarica la scheda di testo dello stesso file.
+#[test]
+fn hex_dock_edits_and_saves_the_file() {
+    isolate_network();
+    let env = Env::new("hex-edit");
+    let (mut state, _rt) = fresh(&env, 1, Doc::Rs);
+    let path = env.root.join("dati.bin");
+    fs::write(&path, b"ABCDEFGHIJ").unwrap();
+    assert!(state.open_path_at(path.clone(), 0, 0), "{}", state.status);
+    state.panels.set_dock(8, true);
+    let _ = update(&mut state, Msg::Hex(hex_view::Edit::Load));
+    assert!(state.hex_view.editable());
+    let hex = |state: &mut State, edit: hex_view::Edit| {
+        let _ = update(state, Msg::Hex(edit));
+    };
+    hex(&mut state, hex_view::Edit::Cursor(2));
+    hex(&mut state, hex_view::Edit::EditInput("78 79".into()));
+    hex(&mut state, hex_view::Edit::Overwrite);
+    hex(&mut state, hex_view::Edit::Cursor(0));
+    hex(&mut state, hex_view::Edit::EditInput("\"<<\"".into()));
+    hex(&mut state, hex_view::Edit::Insert);
+    hex(&mut state, hex_view::Edit::Cursor(11));
+    hex(&mut state, hex_view::Edit::Delete);
+    hex(&mut state, hex_view::Edit::Query("\"EF\"".into()));
+    hex(&mut state, hex_view::Edit::ReplaceInput("".into()));
+    hex(&mut state, hex_view::Edit::ReplaceAll);
+    // Il file su disco non cambia finché non si salva.
+    assert_eq!(fs::read(&path).unwrap(), b"ABCDEFGHIJ");
+    hex(&mut state, hex_view::Edit::Undo);
+    hex(&mut state, hex_view::Edit::Redo);
+    // Cambio di scheda con modifiche: il dock resta sul file.
+    hex(&mut state, hex_view::Edit::Load);
+    assert!(state.hex_view.is_modified(), "{}", state.hex_view.info);
+    hex(&mut state, hex_view::Edit::Save);
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        b"<<ABxyGHI",
+        "{}",
+        state.hex_view.info
+    );
+    assert!(!state.hex_view.is_modified());
+    let tab = tab_of(&state, &path).unwrap();
+    assert_eq!(
+        state.documents[&tab].text(),
+        "<<ABxyGHI",
+        "scheda di testo non ricaricata"
+    );
+    // Nessun temporaneo rimasto accanto al file.
+    let leftovers: Vec<_> = fs::read_dir(&env.root)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains("oxipad-hex"))
+        .collect();
+    assert!(leftovers.is_empty());
 }

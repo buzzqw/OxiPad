@@ -19,7 +19,16 @@ impl State {
             None
         };
         let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+        // Prima di aprire i documenti: il loro linguaggio automatico può
+        // essere uno dell'utente.
+        let languages = user_languages::load_from(&user_languages::dir());
         let (mut state, task) = Self::create(settings, workspace, paths, true);
+        if !languages.errors.is_empty() {
+            state.status = format!(
+                "Linguaggi utente con errori: {}",
+                languages.errors.join("; ")
+            );
+        }
         // Solo nel processo vero (non in `create`, usato dai test): un
         // `recovery.json` rimasto vuol dire che l'ultima uscita non è stata
         // regolare.

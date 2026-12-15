@@ -697,3 +697,23 @@ crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/recovery.rs", "crates/oxi-desktop/src/menu_audit.rs"]
 notes = "recovery.json ogni 30 s se cambia; uscita regolare lo cancella; dialogo all'avvio; Scarta lo conserva come recovery.prev.json"
+
+[[feature]]
+id = "editor.user-languages"
+title = "Linguaggi definiti dall'utente (TOML in languages/)"
+area = "editor"
+source = ["crates/oxi-syntax/src/user.rs", "crates/oxi-desktop/src/user_languages.rs"]
+crate = "oxi-syntax"
+state = "done"
+tests = ["crates/oxi-syntax/src/user.rs", "crates/oxi-desktop/src/user_languages.rs", "crates/oxi-desktop/src/menu_audit.rs"]
+notes = "parole chiave, tipi, builtin, commenti, stringhe, operatori; stesso motore dei linguaggi predefiniti; ricarica al salvataggio"
+
+[[feature]]
+id = "tools.hex-editor"
+title = "Editor esadecimale con modifica, sostituzione e salvataggio atomico"
+area = "editor"
+source = ["crates/oxi-desktop/src/hex_edit.rs", "crates/oxi-desktop/src/hex_view.rs"]
+crate = "oxi-desktop"
+state = "done"
+tests = ["crates/oxi-desktop/src/hex_edit.rs", "crates/oxi-desktop/src/menu_audit.rs", "crates/oxi-desktop/src/visual_tests.rs"]
+notes = "tabella a pezzi di byte: file di qualunque dimensione, solo righe visibili lette; annulla/ripeti; salvataggio in streaming"

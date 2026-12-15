@@ -1775,3 +1775,33 @@ fn raffica_toggle_contrastanti_non_crolla() {
         view(&state),
     );
 }
+
+/// Punto 9: i comandi di modifica del dock esadecimale si vedono interi.
+#[test]
+fn hex_dock_edit_controls_are_visible() {
+    isolate_network();
+    let env = Env::new("vista-hex");
+    let (mut state, _) = fresh(&env, 1, Doc::Rs);
+    let path = env.root.join("vista.bin");
+    fs::write(&path, b"0123456789abcdef0123456789").unwrap();
+    assert!(state.open_path_at(path, 0, 0));
+    state.panels.set_dock(8, true);
+    let _ = update(&mut state, Msg::Hex(hex_view::Edit::Load));
+    let _ = update(&mut state, Msg::Hex(hex_view::Edit::EditInput("FF".into())));
+    let _ = update(&mut state, Msg::Hex(hex_view::Edit::Overwrite));
+    for label in [
+        "Sovrascrivi",
+        "Inserisci",
+        "Elimina",
+        "Sostituisci tutto",
+        "Salva",
+        "Annulla",
+    ] {
+        let bounds = visible(&state, label)
+            .unwrap_or_else(|| panic!("«{label}» non visibile nel dock esadecimale"));
+        assert!(
+            bounds.height > 8.0 && bounds.width > 10.0,
+            "«{label}» tagliato: {bounds:?}"
+        );
+    }
+}

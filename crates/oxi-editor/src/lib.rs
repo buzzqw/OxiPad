@@ -43,6 +43,7 @@ pub use editor::{
 pub use highlight::{HighlightClass, HighlightMode, HighlightSpan, StyledRun};
 #[cfg(feature = "highlight")]
 pub use oxi_syntax::languages;
+pub use oxi_syntax::user as user_languages;
 pub use oxi_text::{BufferError, ByteOffset, TextBuffer};
 #[cfg(feature = "view")]
 pub use view::{

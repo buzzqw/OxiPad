@@ -1359,6 +1359,7 @@ impl State {
         self.settings.push_recent(&path);
         local_history::snapshot(self, &path, &bytes);
         chktex_after_save(self, &path);
+        user_languages::after_save(self, &path);
     }
 
     pub(crate) fn undo_active(&mut self, redo: bool) {

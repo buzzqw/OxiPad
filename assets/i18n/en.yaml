@@ -186,6 +186,8 @@ strings:
   action.play_macro_n: Run Macro N Times...
   action.play_macro_to_end: "Run Macro to End of File"
   action.run_macro_script: "Run Rhai Script..."
+  action.user_language_new: "Define User Language…"
+  action.user_language_reload: "Reload User Languages"
   action.saved_macros: "Saved Macros"
   action.no_saved_macros: "No saved macros"
   action.plugin_manager: Plugin Manager...
@@ -1738,6 +1740,8 @@ strings:
   oxipad.tooltip.tools_macro_load: Load a saved macro
   oxipad.tooltip.tools_macro_play_to_end: "Repeat the macro while the caret moves forward, up to the end of the file"
   oxipad.tooltip.tools_macro_script: "Run a Rhai script on the document (text, lines, menu commands, search)"
+  oxipad.tooltip.user_language_new: "Create a language with keywords, comments and strings (TOML file in the languages folder) and open it"
+  oxipad.tooltip.user_language_reload: "Re-read the user languages and refresh the colours of open documents"
   oxipad.tooltip.tools_macro_run: "Run the macro or script saved in the macros/ folder"
   oxipad.tooltip.tools_macro_play: Play the recorded macro
   oxipad.tooltip.tools_macro_play_n: Play the macro N times

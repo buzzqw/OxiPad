@@ -31,7 +31,7 @@ Order: (1) i18n gaps + stronger literal test + ru/zh/hi; (2) typing
 latency on N97 with real GPU + partial redraw; (3) ✅ action macros + Rhai;
 (4) ✅ shortcut profiles + slimmer LaTeX menu; (5) ✅ undo/redo fuzz property;
 (6) ✅ piece-based snapshot + single block line index; (7) ✅ RAM audit + lazy
-subsystems; (8) periodic backup + crash recovery; (9) user grammars +
+subsystems; (8) periodic backup + crash recovery; (9) ✅ user grammars +
 editable hex; (10) plugin catalog; (11) runtime-less features finished or
 hidden; (12) status/README consistency.
 

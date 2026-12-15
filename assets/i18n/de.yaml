@@ -186,6 +186,8 @@ strings:
   action.play_macro_n: Makro N-mal ausführen...
   action.play_macro_to_end: "Makro bis zum Dateiende ausführen"
   action.run_macro_script: "Rhai-Skript ausführen..."
+  action.user_language_new: "Benutzersprache definieren…"
+  action.user_language_reload: "Benutzersprachen neu laden"
   action.saved_macros: "Gespeicherte Makros"
   action.no_saved_macros: "Keine gespeicherten Makros"
   action.plugin_manager: Erweiterungsverwaltung...
@@ -1644,6 +1646,8 @@ strings:
   oxipad.tooltip.tools_macro_load: Load a saved macro
   oxipad.tooltip.tools_macro_play_to_end: "Wiederholt das Makro, solange der Cursor vorrückt, bis zum Dateiende"
   oxipad.tooltip.tools_macro_script: "Führt ein Rhai-Skript auf dem Dokument aus (Text, Zeilen, Menübefehle, Suche)"
+  oxipad.tooltip.user_language_new: "Erstellt eine Sprache mit Schlüsselwörtern, Kommentaren und Zeichenketten (TOML-Datei im Ordner languages) und öffnet sie"
+  oxipad.tooltip.user_language_reload: "Liest die Benutzersprachen neu und aktualisiert die Farben offener Dokumente"
   oxipad.tooltip.tools_macro_run: "Führt das im Ordner macros/ gespeicherte Makro oder Skript aus"
   oxipad.tooltip.tools_macro_play: Play the recorded macro
   oxipad.tooltip.tools_macro_play_n: Play the macro N times

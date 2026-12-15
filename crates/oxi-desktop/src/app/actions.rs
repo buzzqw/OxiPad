@@ -937,6 +937,8 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
             return crate::macros::replay(state, &steps, crate::macros::Repeat::ToEnd);
         }
         Action::ToolsMacroScript => return pick_macro_script(),
+        Action::UserLanguageNew => user_languages::create_template(state),
+        Action::UserLanguageReload => user_languages::reload(state),
         Action::ToolsMacroRun(path) => return crate::macros::run_saved(state, &path),
         Action::ToolsMacroPlayN => {
             state.prompt = Some(Prompt {

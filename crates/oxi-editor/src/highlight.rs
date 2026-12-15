@@ -372,7 +372,10 @@ impl Highlighter {
             }
             HighlightMode::Typst => {}
             HighlightMode::Code(language) => {
-                match Lexer::from_tables(oxi_syntax::engine::TABLES_JSON, language.alias) {
+                // Linguaggi dell'utente: tabella generata dal loro TOML.
+                let user = oxi_syntax::user::tables_json(language.alias);
+                let tables = user.as_deref().unwrap_or(oxi_syntax::engine::TABLES_JSON);
+                match Lexer::from_tables(tables, language.alias) {
                     Ok(lexer) => {
                         self.code = Some(CodeState {
                             lexer,

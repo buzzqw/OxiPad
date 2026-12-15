@@ -124,13 +124,21 @@ pub const LANGUAGES: &[Language] = &[
     language("rst", "reStructuredText", &[".rst", ".rest"], "", ("", "")),
 ];
 
+/// Cerca per alias; i linguaggi dell'utente ([`crate::user`]) prima.
 pub fn by_alias(alias: &str) -> Option<&'static Language> {
-    LANGUAGES
-        .iter()
-        .find(|language| language.alias.eq_ignore_ascii_case(alias))
+    crate::user::by_alias(alias).or_else(|| {
+        LANGUAGES
+            .iter()
+            .find(|language| language.alias.eq_ignore_ascii_case(alias))
+    })
 }
 
+/// Cerca per estensione (con il punto); un linguaggio dell'utente vince
+/// su quello predefinito con la stessa estensione.
 pub fn by_extension(extension: &str) -> Option<&'static Language> {
+    if let Some(language) = crate::user::by_extension(extension) {
+        return Some(language);
+    }
     LANGUAGES.iter().find(|language| {
         language
             .extensions
