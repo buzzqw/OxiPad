@@ -185,7 +185,7 @@ impl State {
         if self
             .documents
             .get(&tab)
-            .is_some_and(|editor| editor.text().len() > 64 * 1024 * 1024)
+            .is_some_and(|editor| editor.len_bytes() > 64 * 1024 * 1024)
         {
             self.outline_cache.insert(
                 tab,

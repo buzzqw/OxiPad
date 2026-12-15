@@ -2357,6 +2357,11 @@ impl Editor {
     // (riga, `s`/`%s`, `noh`).
 
     pub fn set_vim_mode(&mut self, enabled: bool) {
+        // Riapplicare le impostazioni (qualunque altra preferenza) non
+        // deve far uscire dall'Inserimento a metà digitazione.
+        if enabled == self.vim_enabled {
+            return;
+        }
         self.vim_enabled = enabled;
         if enabled {
             self.vim_mode = VimMode::Normal;

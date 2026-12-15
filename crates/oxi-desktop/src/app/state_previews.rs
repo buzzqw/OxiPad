@@ -142,7 +142,7 @@ impl State {
         let Some(editor) = self.documents.get_mut(&tab) else {
             return Err("nessun documento attivo".to_string());
         };
-        let len = editor.text().len() as u64;
+        let len = editor.len_bytes() as u64;
         editor.set_selection(Selection {
             anchor: oxi_editor::ByteOffset(0),
             head: oxi_editor::ByteOffset(len),

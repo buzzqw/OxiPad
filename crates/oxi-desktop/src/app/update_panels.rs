@@ -268,6 +268,10 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
                 SettingKind::PreviewMermaid => {
                     state.settings.toggle_preview_mermaid();
+                    // L'anteprima aperta si ridisegna con/senza diagrammi.
+                    state.mermaid_cache.clear();
+                    state.markdown_cache.clear();
+                    state.refresh_markdown();
                 }
                 SettingKind::PreviewRenderer => {
                     state.settings.toggle_preview_renderer();
@@ -278,6 +282,8 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
                 }
                 SettingKind::VimMode => {
                     state.settings.toggle_vim_mode_enabled();
+                    // Subito sui documenti aperti, non al prossimo avvio.
+                    state.apply_settings();
                 }
                 SettingKind::LatexProjectParser => {
                     state.settings.toggle_latex_prefer_project_parser();

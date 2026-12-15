@@ -396,7 +396,7 @@ mod tests {
             seed ^= seed << 13;
             seed ^= seed >> 7;
             seed ^= seed << 17;
-            let len = editor.text().len() as u64;
+            let len = editor.len_bytes() as u64;
             let mut at = (seed % (len + 1)) as usize;
             // Metà dei passi vicino alla fine, come chi scrive in fondo.
             if step % 2 == 0 {
@@ -434,9 +434,9 @@ mod tests {
         let first = Editor::from_text(&"\\begin{a}\n".repeat(STEP / 5));
         let second = Editor::from_text(&"x\n".repeat(STEP));
         let mut cache = PrefixScanCache::default();
-        let (_, envs) = cache.scan(&first, first.text().len());
+        let (_, envs) = cache.scan(&first, first.len_bytes());
         assert!(!envs.is_empty());
-        let (_, envs) = cache.scan(&second, second.text().len());
+        let (_, envs) = cache.scan(&second, second.len_bytes());
         assert!(envs.is_empty());
     }
 }

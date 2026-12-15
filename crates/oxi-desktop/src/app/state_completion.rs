@@ -376,7 +376,7 @@ impl State {
             return;
         };
         if let Some(editor) = self.documents.get_mut(&tab) {
-            let total = editor.text().len();
+            let total = editor.len_bytes();
             let start = start.min(total);
             let end = (start + len).min(total);
             editor.set_selection(Selection {
@@ -481,7 +481,7 @@ impl State {
         if self
             .documents
             .get(&tab)
-            .is_some_and(|editor| editor.text().len() > LATEX_INDEX_MAX_BYTES)
+            .is_some_and(|editor| editor.len_bytes() > LATEX_INDEX_MAX_BYTES)
         {
             return None;
         }
@@ -961,7 +961,7 @@ impl State {
                 Some(completion::Detected::Environment { .. })
             ) && candidate.kind == "environment"
                 && self.documents.get(&tab).is_some_and(|editor| {
-                    let caret = (editor.selection().head.0 as usize).min(editor.text().len());
+                    let caret = (editor.selection().head.0 as usize).min(editor.len_bytes());
                     editor
                         .text()
                         .get(start.min(caret)..caret)
@@ -986,7 +986,7 @@ impl State {
                     candidate.select_len = 0;
                 }
                 let caret_now = self.documents.get(&tab).map_or(0, |editor| {
-                    (editor.selection().head.0 as usize).min(editor.text().len())
+                    (editor.selection().head.0 as usize).min(editor.len_bytes())
                 });
                 if self
                     .documents
@@ -997,9 +997,9 @@ impl State {
                 }
             }
             if let Some(editor) = self.documents.get_mut(&tab) {
-                let caret = (editor.selection().head.0 as usize).min(editor.text().len());
+                let caret = (editor.selection().head.0 as usize).min(editor.len_bytes());
                 let from = start.min(caret);
-                let to = (caret + replace_end_extra).min(editor.text().len());
+                let to = (caret + replace_end_extra).min(editor.len_bytes());
                 editor.set_selection(Selection {
                     anchor: ByteOffset(from as u64),
                     head: ByteOffset(to as u64),
@@ -1010,7 +1010,7 @@ impl State {
                             .caret_at
                             .unwrap_or(candidate.insert.len())
                             .min(candidate.insert.len());
-                    let len = editor.text().len();
+                    let len = editor.len_bytes();
                     let at = at.min(len);
                     if candidate.select_len > 0 {
                         editor.set_selection(Selection {

@@ -1835,3 +1835,34 @@ fn plugin_catalog_tab_is_visible_and_refuses_without_a_key() {
         CatalogState::Outdated("0.9".into())
     );
 }
+
+/// Punto 12 / oxi-note 4.5: un file aperto a pezzi lo dice nella barra.
+#[test]
+fn huge_file_mode_is_announced_in_the_status_bar() {
+    isolate_network();
+    let env = Env::new("vista-enorme");
+    let (mut state, _) = fresh(&env, 1, Doc::Rs);
+    let path = env.root.join("enorme-vista.txt");
+    {
+        use std::io::Write;
+        let block = "riga di prova per il file enorme 0123456789\n".repeat(16 * 1024);
+        let mut file = std::io::BufWriter::new(fs::File::create(&path).unwrap());
+        let mut written = 0usize;
+        while written <= oxi_editor::MAPPED_SNAPSHOT_MIN_BYTES {
+            file.write_all(block.as_bytes()).unwrap();
+            written += block.len();
+        }
+    }
+    assert!(state.open_path_at(path.clone(), 0, 0));
+    // Prima modifica: il documento passa a pezzi.
+    let _ = update(
+        &mut state,
+        Msg::Editor(EditorMsg::Key(oxi_editor::KeyInput::text("x"))),
+    );
+    assert!(state.active_editor().unwrap().is_piecewise());
+    assert!(
+        visible(&state, "⚠ File enorme").is_some(),
+        "indicatore assente"
+    );
+    let _ = fs::remove_file(path);
+}

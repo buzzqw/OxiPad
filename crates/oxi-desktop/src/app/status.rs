@@ -130,6 +130,21 @@ pub(crate) fn status_view(state: &State) -> Element<'_, Msg> {
         );
     }
     bar = bar.push(Space::new().width(Length::Fill));
+    // Punto 12 / oxi-note 4.5: un file enorme aperto a pezzi spegne
+    // alcune funzioni; la barra lo dice invece di lasciarle inerti.
+    if state.active_editor().is_some_and(Editor::is_piecewise) {
+        bar = bar.push(status_tooltip(
+            state,
+            text("⚠ File enorme")
+                .size(12)
+                .color(Color::from_rgb8(0xe0, 0x9a, 0x3a))
+                .into(),
+            crate::i18n::tr(
+                "Documento oltre 64 MB aperto a pezzi: modifica, ricerca e salvataggio restano veloci; colori della sintassi, folding e completamento locale sono disattivati.",
+            )
+            .into_owned(),
+        ));
+    }
     let separator = move || {
         container(Space::new())
             .width(Length::Fixed(1.0))

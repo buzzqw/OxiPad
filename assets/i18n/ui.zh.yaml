@@ -2039,3 +2039,5 @@ strings:
   "Installa": "安装"
   "Aggiorna": "更新"
   "Disinstalla": "卸载"
+  "Documento oltre 64 MB aperto a pezzi: modifica, ricerca e salvataggio restano veloci; colori della sintassi, folding e completamento locale sono disattivati.": "超过 64 MB 的文档按块打开：编辑、搜索和保存仍然很快；语法着色、折叠和本地补全已关闭。"
+  "⚠ File enorme": "⚠ 超大文件"

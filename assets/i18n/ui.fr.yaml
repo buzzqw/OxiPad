@@ -2810,3 +2810,5 @@ strings:
   "Aggiorna catalogo": "Actualiser le catalogue"
   "Installa": "Installer"
   "Disinstalla": "Désinstaller"
+  "Documento oltre 64 MB aperto a pezzi: modifica, ricerca e salvataggio restano veloci; colori della sintassi, folding e completamento locale sono disattivati.": "Document de plus de 64 Mo ouvert par morceaux : édition, recherche et enregistrement restent rapides ; couleurs syntaxiques, repliage et complétion locale sont désactivés."
+  "⚠ File enorme": "⚠ Fichier énorme"

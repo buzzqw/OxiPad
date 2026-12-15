@@ -2039,3 +2039,5 @@ strings:
   "Installa": "Установить"
   "Aggiorna": "Обновить"
   "Disinstalla": "Удалить"
+  "Documento oltre 64 MB aperto a pezzi: modifica, ricerca e salvataggio restano veloci; colori della sintassi, folding e completamento locale sono disattivati.": "Документ больше 64 МБ открыт по частям: правка, поиск и сохранение остаются быстрыми; подсветка синтаксиса, сворачивание и локальное автодополнение отключены."
+  "⚠ File enorme": "⚠ Огромный файл"

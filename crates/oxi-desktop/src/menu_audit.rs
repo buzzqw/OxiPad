@@ -7847,3 +7847,54 @@ fn hex_dock_edits_and_saves_the_file() {
         .collect();
     assert!(leftovers.is_empty());
 }
+
+/// Punto 12: le funzioni che lo stato descriveva come «runtime-less».
+/// Vim: l'interruttore delle Preferenze vale subito sui documenti aperti
+/// e riapplicare altre impostazioni non interrompe l'Inserimento.
+#[test]
+fn vim_toggle_applies_to_open_documents_at_once() {
+    isolate_network();
+    let env = Env::new("vim-toggle");
+    let (mut state, _rt) = fresh(&env, 1, Doc::Rs);
+    let key = |state: &mut State, ch: &str| {
+        let _ = update(
+            state,
+            Msg::Editor(EditorMsg::Key(oxi_editor::KeyInput::text(ch))),
+        );
+    };
+    set_text(&mut state, "uno\ndue\ntre\n");
+    select(&mut state, 0, 0);
+    let _ = update(&mut state, Msg::SettingToggle(SettingKind::VimMode));
+    assert!(state.active_editor().unwrap().vim_enabled());
+    key(&mut state, "d");
+    key(&mut state, "d");
+    assert_eq!(text(&state), "due\ntre\n", "dd non ha cancellato la riga");
+    key(&mut state, "i");
+    key(&mut state, "X");
+    // Un'altra preferenza riapplica le impostazioni: si resta in Inserimento.
+    let _ = update(&mut state, Msg::SettingToggle(SettingKind::LineNumbers));
+    key(&mut state, "Y");
+    assert_eq!(text(&state), "XYdue\ntre\n");
+    let _ = update(&mut state, Msg::SettingToggle(SettingKind::VimMode));
+    assert!(!state.active_editor().unwrap().vim_enabled());
+}
+
+/// Mermaid: un blocco ```mermaid nell'anteprima Markdown diventa SVG.
+#[test]
+fn mermaid_blocks_render_in_the_markdown_preview() {
+    isolate_network();
+    let env = Env::new("mermaid");
+    let (mut state, _rt) = fresh(&env, 1, Doc::Md);
+    set_text(
+        &mut state,
+        "# Titolo\n\n```mermaid\ngraph TD\n  A[Inizio] --> B[Fine]\n```\n",
+    );
+    if !state.settings.preview_mermaid() {
+        let _ = update(&mut state, Msg::SettingToggle(SettingKind::PreviewMermaid));
+    }
+    state.markdown_cache.clear();
+    state.refresh_markdown();
+    assert_eq!(state.mermaid_cache.len(), 1, "diagramma non disegnato");
+    let _ = update(&mut state, Msg::SettingToggle(SettingKind::PreviewMermaid));
+    assert!(state.mermaid_cache.is_empty(), "spento ma ancora in cache");
+}

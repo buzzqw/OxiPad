@@ -81,6 +81,18 @@ Tectonic is still unverified (Tectonic is not installed).
   - Partial redraw was not needed: iced 0.14 has no damage regions, and
     the editor draw is 0.4–1 ms; the rest of a frame is vsync wait.
 
+## Honest states (point 12)
+
+- The four features listed as "runtime-less" were re-checked: they work.
+  Two toggles were inert until restart and now apply at once (Vim mode on
+  open documents, Mermaid in the open preview); re-applying any other
+  preference no longer drops Vim out of Insert mode.
+- A document opened in piece mode (over 64 MB) shows «⚠ File enorme» in
+  the status bar, with a tooltip naming what is off (syntax colours,
+  folding, local completion) and what stays fast.
+- Six size checks called `text().len()`, copying a huge document whole
+  just to measure it; they use `len_bytes()` now.
+
 ## Plugin catalog (point 11)
 
 - Plugin Manager › Catalogo downloads a signed `index.json`
@@ -251,9 +263,10 @@ Tectonic is still unverified (Tectonic is not installed).
   cycling); LSP is gated by `autocomplete/enabled|lsp`. IME in the canvas
   editor is implemented via a delegating wrapper widget (preedit passthrough
   to the winit overlay; manual IBus/Fcitx5 matrix still to run; Wayland needs
-  a separate feature decision). Still runtime-less behind their settings: Vim
-  engine, tiling drag&drop, Mermaid renderer and per-language Function List
-  presets. Screen readers are blocked on iced 0.14 having no accessibility
+  a separate feature decision). Vim engine, tiling drag&drop, Mermaid
+  renderer and per-language Function List presets are operational (point
+  12 re-check, each pinned by a test; the Vim toggle used to apply only
+  after a restart). Screen readers are blocked on iced 0.14 having no accessibility
   plumbing.
 - GitHub Actions are disabled until 2026-12-31 (CI minutes exhausted on
   maintainer request).
