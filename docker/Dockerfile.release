@@ -1,0 +1,35 @@
+# Build riproducibile dell'asset Linux per le release GitHub.
+#
+# Uso (dalla root del repo):
+#   docker build -f docker/Dockerfile.release --build-arg TAG=v1.0.0 -t oxipad-release .
+#   mkdir -p dist && docker run --rm -v "$PWD/dist:/out" oxipad-release
+# Produce in dist/: oxipad-<TAG>-linux-x86_64 (+ .sha256), la convenzione
+# che l'updater in-app riconosce. Vedi docs/RELEASE.md.
+#
+# Nota rete: il build scarica i crate da crates.io; in ambienti con
+# proxy serve passare le env HTTPS_PROXY/SSL_CERT_FILE al docker build.
+FROM rust:1.97-slim-bookworm
+
+# Stesse librerie di sistema del workflow CI (.github/workflows/tests.yml).
+RUN apt-get update -qq && apt-get install -y --no-install-recommends \
+      libegl1 libgl1 libxkbcommon-x11-0 libdbus-1-3 \
+      libfontconfig1 libfreetype6 libxcb-cursor0 libxcb-icccm4 \
+      libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+      libxcb-shape0 libxcb-xfixes0 libxcb-xkb1 libxkbcommon0 \
+      libxcomposite1 libxdamage1 libxrandr2 libasound2 \
+      libxtst6 libxi6 pkg-config \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY . .
+
+ARG TAG=dev
+ENV TAG=$TAG
+# Chiave pubblica plugin (opzionale): --build-arg PUBKEY=<hex> la incorpora
+# nel binario (option_env OXIPAD_PLUGIN_PUBKEY in oxi-plugin).
+ARG PUBKEY=""
+ENV OXIPAD_PLUGIN_PUBKEY=$PUBKEY
+
+RUN cargo build --release -p oxi-desktop
+
+CMD ["sh", "-c", "mkdir -p /out && cp target/release/oxipad /out/oxipad-$TAG-linux-x86_64 && cd /out && sha256sum oxipad-$TAG-linux-x86_64 > oxipad-$TAG-linux-x86_64.sha256 && ls -l /out"]

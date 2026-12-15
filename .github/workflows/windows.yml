@@ -1,0 +1,44 @@
+name: windows
+
+# Build Windows x86_64 (MSVC) e asset per la release.
+# Si attiva a mano (workflow_dispatch) o a ogni tag v* (che crea
+# anche la GitHub Release con gli asset): finché il repo è privato
+# o Actions è spenta lato GitHub, questo file resta solo preparato.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Build release (stesso profilo della release Linux)
+        run: cargo build --release -p oxi-desktop
+      - name: Smoke --version
+        run: ./target/release/oxipad.exe --version
+      - name: Asset per l'updater (nome + sha256)
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/*') { $env:GITHUB_REF_NAME } else { 'dev' }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $asset = "oxipad-$tag-windows-x86_64.exe"
+          Copy-Item target/release/oxipad.exe "dist/$asset"
+          $hash = (Get-FileHash "dist/$asset" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $asset" | Out-File -Encoding ascii "dist/$asset.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: dist/*
+      - name: Release dai tag
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

@@ -751,4 +751,4 @@ source = ["crates/oxi-desktop/src/menu_view.rs", "crates/oxi-desktop/src/themes.
 crate = "oxi-desktop"
 state = "done"
 tests = ["crates/oxi-desktop/src/menu_audit.rs", "crates/oxi-desktop/src/themes.rs"]
-notes = "lettori di schermo bloccati da iced 0.14 senza AccessKit: piano in docs/accessibility.md"
+notes = "lettori di schermo bloccati da iced 0.14 senza AccessKit"

@@ -148,6 +148,7 @@ impl State {
             replace_open: false,
             replace_text: String::new(),
             info: None,
+            character_text: String::new(),
             status: String::new(),
             status_since: Instant::now(),
             model: Model::new(Options::default()),

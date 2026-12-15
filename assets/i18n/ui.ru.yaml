@@ -911,6 +911,8 @@ strings:
   "Modifiche annullate: {path}": "Изменения отменены: {path}"
   "Modifiche non salvate. Salvare prima di chiudere?": "Несохранённые изменения. Сохранить перед закрытием?"
   "Mostra": "Показать"
+  "Mostra il controllo riferimenti LaTeX: riferimenti e citazioni non definiti, label duplicate e inutilizzate; un clic salta alla riga indicata.": "Показать проверку ссылок LaTeX: неопределённые ссылки и цитирования, продублированные и неиспользуемые метки; щелчок переходит к указанной строке."
+  "Mostra il pannello caratteri: il carattere al cursore con code point, valore decimale e byte UTF-8, aggiornato mentre il cursore si sposta.": "Показать панель «Символы»: символ в позиции курсора с кодовой точкой, десятичным значением и байтами UTF-8, обновляется при движении курсора."
   "Mostra Cerca e sostituisci agganciato in basso (trascinalo in un'altra area come gli altri pannelli): quattro schede per documento, directory e documenti aperti.": "Показать «Найти и заменить» закреплённую внизу (перетащите в другую область, как остальные панели): четыре вкладки — документ, каталог и открытые документы."
   "Mostra nel file manager": "Показать в файловом менеджере"
   "Mostra pannello laterale": "Показать боковую панель"

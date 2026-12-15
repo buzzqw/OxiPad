@@ -14,7 +14,7 @@ not a description of OxiPad's current menus or toolbars.
 - `npq_*.{tsv,json}`: other NotePadPQ snapshots (context menus, toolbars,
   LaTeX dialogs and tooltips, tables, crypto test vectors, spelling words).
 - `themes.json`: the 17 built-in themes, carried over unchanged (contrast
-  measurements in `docs/accessibility.md`).
+  measurements-note: contrast enforced by the WCAG AA tests).
 - `actions.json` (NotePadPQ's 193 actions and shortcuts), `style_map.json`
   (its lexer style → theme key table) and `icons/` (its toolbar icons):
   kept for reference while porting; no test reads them today.

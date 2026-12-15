@@ -6,15 +6,30 @@ use std::path::PathBuf;
 /// directory (utile per test manuali e ambienti portatili).
 pub fn override_home() -> Option<PathBuf> {
     #[cfg(test)]
-    if let Some(home) = TEST_HOME.lock().ok().and_then(|home| home.clone()) {
+    if let Some(home) = TEST_HOME.with(|home| home.borrow().clone()) {
         return Some(home);
     }
     std::env::var_os("OXIPAD_HOME").map(PathBuf::from)
 }
 
-/// Home isolata per i test, senza toccare le variabili d'ambiente.
+// Home isolata per i test, senza toccare le variabili d'ambiente.
+// Thread-local di proposito: i test girano in parallelo su thread
+// diversi e un globale unico faceva sì che un test spostasse la
+// home sotto un altro a metà asserzione (flake intermittenti su
+// recovery/clip-history). I thread di lavoro NON vedono il valore:
+// ricadono su `OXIPAD_HOME`/default, come prima per i percorsi
+// toccati dai task in background.
 #[cfg(test)]
-pub static TEST_HOME: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+thread_local! {
+    static TEST_HOME: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Imposta la home isolata del thread corrente (solo test).
+#[cfg(test)]
+pub fn set_test_home(home: Option<PathBuf>) {
+    TEST_HOME.with(|cell| *cell.borrow_mut() = home);
+}
 
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)

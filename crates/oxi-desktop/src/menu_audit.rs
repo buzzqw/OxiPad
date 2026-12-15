@@ -54,7 +54,7 @@ impl Env {
         let root = std::env::temp_dir().join(format!("oxipad-audit-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("docs")).unwrap();
-        *paths::TEST_HOME.lock().unwrap() = Some(audit_home());
+        paths::set_test_home(Some(audit_home()));
         // Repository git di prova per le voci del plugin Git.
         let docs = root.join("docs");
         for args in [
@@ -3495,15 +3495,28 @@ fn check(
             ensure!(editor.marks().is_empty(), "marchi non rimossi");
         }
         Action::CharacterPanel => {
-            let (title, body) = state.info.clone().ok_or("nessun riquadro")?;
-            ensure!(title.contains("caratteri"), "{title}");
-            ensure!(body.contains("Code point: U+"), "{body}");
+            ensure!(
+                state.panels.panel_open(crate::character_panel::PANEL),
+                "pannello caratteri non aperto"
+            );
+            ensure!(
+                state.character_text.contains("Code point: U+"),
+                "{}",
+                state.character_text
+            );
             // Checkable upstream: il secondo click chiude il pannello.
             let _ = run_action(state, Action::CharacterPanel);
-            ensure!(state.info.is_none(), "pannello caratteri non chiuso");
+            ensure!(
+                !state.panels.panel_open(crate::character_panel::PANEL),
+                "pannello caratteri non chiuso"
+            );
         }
         Action::LatexRefCheck => {
             ensure!(state.refcheck_open, "checker riferimenti non aperto");
+            ensure!(
+                state.panels.panel_open(oxi_session::PANEL_REFCHECK),
+                "pannello checker non aperto"
+            );
             // Il documento di collaudo ha \label{sec:uno} non referenziata:
             // deve comparire tra le label inutilizzate (o nessun problema
             // se il parser la tratta diversamente).
@@ -3966,6 +3979,30 @@ fn profile_actions_change_overrides() {
 
 /// Aggiornamento online: nei test la rete è isolata, quindi la conferma
 /// INSTALLA si ferma alla simulazione senza scaricare nulla.
+#[test]
+fn release_asset_matches_linux_and_windows_conventions() {
+    let assets = vec![
+        serde_json::json!({"name": "oxipad-v1.0.0-linux-x86_64", "browser_download_url": "https://example.test/linux", "size": 10}),
+        serde_json::json!({"name": "oxipad-v1.0.0-linux-x86_64.sha256", "browser_download_url": "https://example.test/linux.sha256", "size": 1}),
+        serde_json::json!({"name": "oxipad-v1.0.0-windows-x86_64.exe", "browser_download_url": "https://example.test/win.exe", "size": 20}),
+        serde_json::json!({"name": "oxipad-v1.0.0-windows-x86_64.exe.sha256", "browser_download_url": "https://example.test/win.exe.sha256", "size": 1}),
+        serde_json::json!({"name": "oxipad-v1.0.0-macos-arm64", "browser_download_url": "https://example.test/mac", "size": 30}),
+    ];
+    let linux = crate::release_asset(&assets, "x86_64").expect("asset linux");
+    assert_eq!(linux.0, "https://example.test/linux");
+    assert_eq!(
+        linux.2.as_deref(),
+        Some("https://example.test/linux.sha256")
+    );
+    let windows_first = crate::release_asset(&assets[2..], "x86_64").expect("asset .exe");
+    assert_eq!(windows_first.0, "https://example.test/win.exe");
+    assert_eq!(
+        windows_first.2.as_deref(),
+        Some("https://example.test/win.exe.sha256")
+    );
+    assert!(crate::release_asset(&assets, "aarch64").is_none());
+}
+
 #[test]
 fn update_install_confirm_is_simulated_in_tests() {
     isolate_network();
@@ -7223,13 +7260,7 @@ fn character_panel_follows_the_cursor() {
     let (mut state, _) = fresh(&env, 1517, Doc::Tex);
     set_text(&mut state, "ab\n");
     let _ = run_action(&mut state, Action::CharacterPanel);
-    let body = |state: &State| {
-        state
-            .info
-            .as_ref()
-            .map(|(_, body)| body.clone())
-            .unwrap_or_default()
-    };
+    let body = |state: &State| state.character_text.clone();
     let first = body(&state);
     assert!(
         first.starts_with("Carattere al cursore"),
@@ -7255,7 +7286,10 @@ fn character_panel_follows_the_cursor() {
     );
     // Secondo click sull'azione: chiude (comportamento esistente).
     let _ = run_action(&mut state, Action::CharacterPanel);
-    assert!(state.info.is_none(), "pannello non chiuso al secondo click");
+    assert!(
+        !state.panels.panel_open(crate::character_panel::PANEL),
+        "pannello non chiuso al secondo click"
+    );
     let _ = fs::remove_dir_all(&env.root);
 }
 
@@ -8481,10 +8515,9 @@ fn crash_recovery_restores_unsaved_buffers_without_duplicates() {
     next.startup_untitled = vec![stale];
     next.offer_recovery(Some(buffers));
     assert!(next.modal_is_open(Modal::Recovery));
-    // `TEST_HOME` è un globale condiviso tra i test in parallelo: il
-    // percorso va catturato prima dell'accept e l'apparizione del
-    // file attesa brevemente, altrimenti un altro test che sposta la
-    // home (o la pulisce) tra i due momenti fa fallire a intermittenza.
+    // Il percorso va catturato prima dell'accept: `TEST_HOME` ora è
+    // thread-local (niente più stomping tra test), ma la cattura resta
+    // corretta anche se un helper futuro cambiasse home a metà test.
     let prev_path = recovery::path().with_file_name("recovery.prev.json");
     let _ = update(&mut next, Msg::RecoveryAccept);
     assert!(!next.modal_is_open(Modal::Recovery));

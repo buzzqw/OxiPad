@@ -899,6 +899,10 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                             });
                             state.panels.bottom_open = true;
                             state.panels.bottom_tab = 4;
+                            // Dati (15) spostato fuori da Bottom: riapri sul posto.
+                            if state.panels.has_dock_layout() {
+                                state.panels.activate_panel(15);
+                            }
                             state.status = format!("Importati i valori di {}", path.display());
                         }
                         Err(error) => {
@@ -910,6 +914,9 @@ pub(crate) fn update_search_lsp(state: &mut State, msg: Msg) -> Task<Msg> {
                     state.handle_events(events);
                     state.panels.bottom_open = true;
                     state.panels.bottom_tab = 4;
+                    if state.panels.has_dock_layout() {
+                        state.panels.activate_panel(15);
+                    }
                     state.refresh_spreadsheet();
                 }
             }

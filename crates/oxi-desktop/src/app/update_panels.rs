@@ -140,13 +140,61 @@ pub(crate) fn ensure_dock_layout(state: &mut State) {
     state.panels.migrate_legacy(&dock_order, preview_area);
 }
 
+/// Vero se il pannello è aperto e attivo nella sua scheda di gruppo:
+/// a differenza dei mirror legacy (`bottom_open`/`bottom_tab`), vale
+/// anche quando il pannello è stato spostato fuori dall'area Bottom.
+pub(crate) fn panel_is_active_visible(state: &State, panel: u8) -> bool {
+    if !state.panels.panel_open(panel) {
+        return false;
+    }
+    let Some((area, group, tab)) = state.panels.panel_location(panel) else {
+        return false;
+    };
+    state
+        .panels
+        .dock_layout
+        .areas
+        .get(area.index())
+        .and_then(|area_state| area_state.groups.get(group))
+        .is_some_and(|group_state| group_state.active == tab)
+}
+
+/// Euristica per il rilascio del mouse: la finestra è nella banda
+/// dell'area canonica del pannello (larghezza/altezza da
+/// `dock_layout`, `size_or` come fallback a 0), specchiando Left/Right
+/// quando «pannello sinistro a destra» è attivo (come
+/// `layout::physical_area`). Approssimativa: Bottom lascia fuori la
+/// barra di stato (~28 px), Top include menu/barre (~110 px).
+pub(crate) fn point_in_panel_area(state: &State, panel: u8, pos: iced::Point) -> bool {
+    let Some((area, _, _)) = state.panels.panel_location(panel) else {
+        return false;
+    };
+    let size = f32::from(state.panels.dock_layout.areas[area.index()].size_or(area));
+    let physical = if state.settings.left_panel_on_right() {
+        match area {
+            oxi_session::DockArea::Left => oxi_session::DockArea::Right,
+            oxi_session::DockArea::Right => oxi_session::DockArea::Left,
+            other => other,
+        }
+    } else {
+        area
+    };
+    let (w, h) = state.window_size;
+    match physical {
+        oxi_session::DockArea::Left => pos.x < size,
+        oxi_session::DockArea::Right => pos.x > w - size,
+        oxi_session::DockArea::Bottom => pos.y > h - size - 28.0,
+        oxi_session::DockArea::Top => pos.y < size + 110.0,
+    }
+}
+
 /// Riallinea il layout ad aree ai campi legacy quando qualche gestore
 /// ha scritto solo quelli (anteprima, pannello inferiore): finché i
 /// mirror legacy non saranno rimossi, il layout resta la fonte per il
 /// rendering e i legacy per il resto del codice.
-pub(crate) fn reconcile_panel_layout(state: &mut State) {
+pub(crate) fn reconcile_panel_layout(state: &mut State) -> Task<Msg> {
     if !state.panels.has_dock_layout() {
-        return;
+        return Task::none();
     }
     let panels = &mut state.panels;
     // Dimensioni: adotta quelle legacy quando divergono (vecchi splitter
@@ -208,6 +256,31 @@ pub(crate) fn reconcile_panel_layout(state: &mut State) {
     // bit del pannello 21 (apertura, × della scheda, trascinamento);
     // senza layout lo mantiene `find_dock::open`/`FindClose`.
     state.find_open = state.panels.panel_open(oxi_session::PANEL_FIND);
+    // Finestre staccate i cui pannelli sono stati chiusi dai bit del
+    // layout: sono orfane, chiudile; se era l'ultima finestra rimasta
+    // (principale già chiusa), esci come in `ReattachPanel`.
+    let detached: Vec<(iced::window::Id, u8)> = state
+        .detached_panels
+        .iter()
+        .map(|(&id, &panel)| (id, panel))
+        .collect();
+    let closed: Vec<iced::window::Id> = detached
+        .iter()
+        .filter(|(_, panel)| !state.panels.panel_open(*panel))
+        .map(|(id, _)| *id)
+        .collect();
+    if closed.is_empty() {
+        return Task::none();
+    }
+    let mut tasks: Vec<Task<Msg>> = Vec::with_capacity(closed.len() + 1);
+    for id in closed {
+        state.detached_panels.remove(&id);
+        tasks.push(iced::window::close(id));
+    }
+    if state.main_closed && state.detached_panels.is_empty() {
+        tasks.push(iced::exit());
+    }
+    Task::batch(tasks)
 }
 
 /// Gestisce un messaggio del gruppo (`update_panels_handles` vero).
@@ -589,6 +662,7 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(true);
         }
         Msg::DockMoveTo(panel, area, new_group) => {
+            ensure_dock_layout(state);
             if new_group {
                 // Gruppo nuovo in coda all'area (`move_panel(None)`).
                 state.panels.move_panel(panel, area, None, usize::MAX);
@@ -610,12 +684,18 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(true);
         }
         Msg::DetachPanel(panel) => {
-            if state
+            // Già staccato: alza la finestra esistente invece di
+            // aprirne una seconda (pattern `single_instance::open`).
+            let existing = state
                 .detached_panels
-                .values()
-                .any(|&detached| detached == panel)
-            {
-                return Task::none();
+                .iter()
+                .find(|&(_, &detached)| detached == panel)
+                .map(|(&id, _)| id);
+            if let Some(id) = existing {
+                state.popup_menu = None;
+                state.set_editor_keyboard(true);
+                return iced::window::minimize::<Msg>(id, false)
+                    .chain(iced::window::gain_focus(id));
             }
             let (id, task) = iced::window::open(iced::window::Settings {
                 size: Size::new(760.0, 520.0),
@@ -723,6 +803,12 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             if index == 1 {
                 state.panels.bottom_tab = 0;
                 state.panels.bottom_open = true;
+                // Build (13) spostato fuori da Bottom: riapri sul posto.
+                if state.panels.has_dock_layout()
+                    && let Some(panel) = oxi_session::panel_of_bottom_tab(0)
+                {
+                    state.panels.activate_panel(panel);
+                }
                 state.build_tab = 0;
                 state.build_terminal = true;
                 resize_terminal_pty(state);
@@ -745,6 +831,15 @@ pub(crate) fn update_panels(state: &mut State, msg: Msg) -> Task<Msg> {
             }
             if state.panels.bottom_tab == pq_panel::TAB {
                 return update(state, Msg::Pq(pq_panel::Edit::Open));
+            }
+            // Pannello spostato fuori da Bottom: attiva dove si trova
+            // (REST/PQ sopra si attivano già con la loro `Open`).
+            // Dopo i controlli sui mirror qui sopra: `activate_panel`
+            // risincronizza i legacy e potrebbe riscrivere `bottom_tab`.
+            if state.panels.has_dock_layout()
+                && let Some(panel) = oxi_session::panel_of_bottom_tab(state.panels.bottom_tab)
+            {
+                state.panels.activate_panel(panel);
             }
         }
         Msg::FileBrowserUp => {

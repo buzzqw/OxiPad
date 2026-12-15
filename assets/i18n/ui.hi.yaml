@@ -911,6 +911,8 @@ strings:
   "Modifiche annullate: {path}": "परिवर्तन छोड़े गए: {path}"
   "Modifiche non salvate. Salvare prima di chiudere?": "बिना सहेजे परिवर्तन। बंद करने से पहले सहेजें?"
   "Mostra": "दिखाएँ"
+  "Mostra il controllo riferimenti LaTeX: riferimenti e citazioni non definiti, label duplicate e inutilizzate; un clic salta alla riga indicata.": "LaTeX संदर्भ जाँच दिखाएँ: अपरिभाषित संदर्भ और उद्धरण, डुप्लिकेट और अप्रयुक्त लेबल; क्लिक संकेतित पंक्ति पर जाता है।"
+  "Mostra il pannello caratteri: il carattere al cursore con code point, valore decimale e byte UTF-8, aggiornato mentre il cursore si sposta.": "अक्षर पैनल दिखाएँ: कर्सर पर वर्ण कोड पॉइंट, दशमलव मान और UTF-8 बाइट्स के साथ, कर्सर हिलाने पर अपडेट होता है।"
   "Mostra Cerca e sostituisci agganciato in basso (trascinalo in un'altra area come gli altri pannelli): quattro schede per documento, directory e documenti aperti.": "नीचे डॉक किया गया “खोजें और बदलें” दिखाएँ (अन्य पैनलों की तरह इसे किसी अन्य क्षेत्र में खींचें): दस्तावेज़, निर्देशिका और खुले दस्तावेज़ों के लिए चार टैब।"
   "Mostra nel file manager": "फ़ाइल प्रबंधक में दिखाएँ"
   "Mostra pannello laterale": "साइड पैनल दिखाएँ"

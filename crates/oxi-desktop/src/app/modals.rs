@@ -32,7 +32,6 @@ pub(crate) enum Modal {
     ColumnStats,
     Compare,
     Keybinding,
-    RefCheck,
     Ai,
     LanguageTool,
     Formatter,
@@ -62,7 +61,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// Ordine di disegno di dialoghi aperti nello stesso messaggio.
-    pub(crate) const ALL: [Modal; 50] = [
+    pub(crate) const ALL: [Modal; 49] = [
         Modal::Sort,
         Modal::Prompt,
         Modal::Crypto,
@@ -87,7 +86,6 @@ impl Modal {
         Modal::ColumnStats,
         Modal::Compare,
         Modal::Keybinding,
-        Modal::RefCheck,
         Modal::Ai,
         Modal::LanguageTool,
         Modal::Formatter,
@@ -144,7 +142,6 @@ impl State {
             Modal::ColumnStats => self.column_stats.is_some(),
             Modal::Compare => self.compare.is_some(),
             Modal::Keybinding => self.keybinding.is_some(),
-            Modal::RefCheck => self.refcheck_open,
             Modal::Ai => self.ai_open,
             Modal::LanguageTool => self.lt_open,
             Modal::Formatter => self.fmt_open,
@@ -317,10 +314,6 @@ impl State {
                 }
                 self.set_editor_keyboard(true);
             }
-            Modal::RefCheck => {
-                self.refcheck_open = false;
-                self.set_editor_keyboard(true);
-            }
             Modal::Ai => {
                 self.ai_open = false;
                 self.set_editor_keyboard(true);
@@ -469,7 +462,6 @@ impl State {
             Modal::ColumnStats => column_stats::view(self),
             Modal::Compare => compare_view::overlay(self),
             Modal::Keybinding => keybinding_editor::view(self),
-            Modal::RefCheck => refcheck_overlay(self),
             Modal::Ai => ai_overlay(self),
             Modal::LanguageTool => languagetool_overlay(self),
             Modal::Formatter => formatter_overlay(self),

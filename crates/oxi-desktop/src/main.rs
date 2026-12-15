@@ -51,6 +51,7 @@ mod app;
 mod bar_dialogs;
 mod bib_editor;
 mod build_panel;
+mod character_panel;
 mod clip_history;
 mod column_dialog;
 mod compare_view;
@@ -87,6 +88,7 @@ mod latex_tooltips;
 mod local_history;
 mod macro_script;
 mod macros;
+mod refcheck_panel;
 use macros::macros_dir;
 mod lt_panel;
 mod menu;
@@ -994,7 +996,6 @@ enum Msg {
     /// Annulla: chiude e rimette le impostazioni di quando si è aperto.
     WindowUnfocused(iced::window::Id),
     ExternalTerminalDone(Result<(), String>),
-    RefCheckClose,
     RefCheckGoto(usize),
     DiagnosticFix(usize),
     SettingToggle(SettingKind),
@@ -1759,6 +1760,9 @@ struct State {
     replace_open: bool,
     replace_text: String,
     info: Option<(String, String)>,
+    /// Corpo del pannello «Pannello caratteri» (pannello dock 22),
+    /// ricalcolato al cursore in `character_panel::{toggle,refresh}`.
+    character_text: String,
     status: String,
     /// Quando è comparso il messaggio (sparisce dopo pochi secondi).
     status_since: Instant,
@@ -3181,8 +3185,7 @@ fn main() -> iced::Result {
                 iced::window::resize_events().map(|(id, size)| Msg::WindowResized(id, size)),
                 iced::time::every(tick).map(|_| Msg::Tick),
                 ai_panel::subscription(state),
-                if state.panels.bottom_open
-                    && state.panels.bottom_tab == 3
+                if state.panels.panel_open(14)
                     && plugin_manager::is_enabled(state, plugin_manager::CLIPBOARD_ID)
                 {
                     iced::time::every(clip_history::POLL)
@@ -3377,7 +3380,7 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         state.set_editor_keyboard(true);
     }
     state.sync_modals();
-    update_panels::reconcile_panel_layout(state);
+    let task = Task::batch([task, update_panels::reconcile_panel_layout(state)]);
     // «Aggiorna risultati automaticamente»: l'elenco segue il testo senza
     // spostare il cursore.
     if typed && state.find_open && state.find.auto_refresh {

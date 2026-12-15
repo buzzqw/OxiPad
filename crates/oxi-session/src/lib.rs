@@ -16,9 +16,9 @@
 pub mod workspace;
 
 pub use workspace::{
-    BOTTOM_PANELS, DockArea, DockAreaState, DockGroup, DockLayout, PANEL_FIND, PANEL_PREVIEW,
-    PANELS_TOTAL, Panels, UnsavedContent, WORKSPACE_SCHEMA, Workspace, WorkspaceTab, bottom_tab_of,
-    panel_of_bottom_tab,
+    BOTTOM_PANELS, DockArea, DockAreaState, DockGroup, DockLayout, PANEL_CHARACTER, PANEL_FIND,
+    PANEL_PREVIEW, PANEL_REFCHECK, PANELS_TOTAL, Panels, UnsavedContent, WORKSPACE_SCHEMA,
+    Workspace, WorkspaceTab, bottom_tab_of, panel_of_bottom_tab,
 };
 
 use std::io;

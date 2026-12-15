@@ -322,6 +322,11 @@ impl State {
         }
         self.refcheck_items = items;
         self.refcheck_open = true;
+        ensure_dock_layout(self);
+        self.panels.activate_panel(refcheck_panel::PANEL);
+        if self.panels.bottom_height < 200 {
+            self.panels.bottom_height = 200;
+        }
     }
 
     /// Registra l'uso di un candidato accettato (ranking upstream).

@@ -22,4 +22,4 @@ DISPLAY=:99 PQ_BENCH_FILE=/home/andres/oxi-bench-data/bench-100k.txt \
 
 Su Linux servono `xvfb`, `libfontconfig1-dev`, `libxkbcommon-dev`,
 `libxkbcommon-x11-dev`, `libxcb1-dev`, `libxcb-xkb-dev` e un ICD Vulkan.
-I risultati completi sono in [`docs/bench/ui-frameworks.md`](../../../docs/bench/ui-frameworks.md).
+I risultati completi sono negli output degli script di benchmark in questa cartella.

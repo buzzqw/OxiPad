@@ -11,8 +11,8 @@ reference data under `fixtures/`.
 ## Reading order
 
 1. [`README.md`](README.md) — product overview
-2. [`docs/todo.md`](docs/todo.md) — remaining work, in order
-3. [`docs/architecture.md`](docs/architecture.md) — workspace map
+2. [`docs/manuali/MANUAL_EN.md`](docs/manuali/MANUAL_EN.md) — product behaviour
+3. [`docs/plugin-format.md`](docs/plugin-format.md) — plugin guide (when working on plugins)
 
 ## Rules
 

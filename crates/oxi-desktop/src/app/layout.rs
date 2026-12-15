@@ -860,6 +860,11 @@ pub(crate) fn dock_group_view<'a>(
                     Msg::DetachPanel(panel),
                 ));
             }
+            tab_popup_items.push(PopupItem::Sep);
+            tab_popup_items.push(PopupItem::Item(
+                "Chiudi".to_string(),
+                Msg::CloseDock(usize::from(panel)),
+            ));
             let tab = mouse_area(panel_tab(
                 panel_name(panel),
                 panel == active_panel,

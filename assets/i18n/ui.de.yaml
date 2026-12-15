@@ -805,6 +805,8 @@ strings:
   "Modifiche annullate: {path}": "Änderungen verworfen: {path}"
   "Modifiche non salvate. Salvare prima di chiudere?": "Ungespeicherte Änderungen. Vor dem Schließen speichern?"
   "Mostra": "Anzeigen"
+  "Mostra il controllo riferimenti LaTeX: riferimenti e citazioni non definiti, label duplicate e inutilizzate; un clic salta alla riga indicata.": "LaTeX-Referenzprüfung anzeigen: undefinierte Referenzen und Zitate, doppelte und ungenutzte Labels; ein Klick springt zur angegebenen Zeile."
+  "Mostra il pannello caratteri: il carattere al cursore con code point, valore decimale e byte UTF-8, aggiornato mentre il cursore si sposta.": "Zeichenpanel anzeigen: das Zeichen an der Cursorposition mit Codepoint, Dezimalwert und UTF-8-Bytes, aktualisiert bei Cursorbewegungen."
   "Mostra Cerca e sostituisci agganciato in basso (trascinalo in un'altra area come gli altri pannelli): quattro schede per documento, directory e documenti aperti.": "Suche und Ersetzen unten angedockt anzeigen (wie andere Panels in einen anderen Bereich ziehen): vier Reiter für Dokument, Verzeichnis und offene Dokumente."
   "Mostra nel file manager": "Im Dateimanager anzeigen"
   "Mostra pannello laterale": "Seitenleiste anzeigen"

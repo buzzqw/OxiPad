@@ -50,11 +50,16 @@ impl WorkspaceTab {
 pub const PANEL_PREVIEW: u8 = 12;
 /// Pannello «Cerca e sostituisci».
 pub const PANEL_FIND: u8 = 21;
+/// Pannello caratteri.
+pub const PANEL_CHARACTER: u8 = 22;
+/// Pannello diagnostica RefCheck.
+pub const PANEL_REFCHECK: u8 = 23;
 /// Pannelli inferiori: Build, Appunti, Dati, REST, Ricerca avanzata,
-/// LanguageTool, Riferimenti LaTeX, Frequenza parole, Cerca e sostituisci.
-pub const BOTTOM_PANELS: [u8; 9] = [13, 14, 15, 16, 17, 18, 19, 20, 21];
-/// Totale pannelli agganciabili (12 laterali + anteprima + 9 inferiori).
-pub const PANELS_TOTAL: u8 = 22;
+/// LanguageTool, Riferimenti LaTeX, Frequenza parole, Cerca e sostituisci,
+/// Caratteri, diagnostica RefCheck.
+pub const BOTTOM_PANELS: [u8; 11] = [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
+/// Totale pannelli agganciabili (12 laterali + anteprima + 11 inferiori).
+pub const PANELS_TOTAL: u8 = 24;
 
 /// Indice salvato di `bottom_tab` per un pannello inferiore, se lo è.
 #[must_use]
@@ -69,6 +74,8 @@ pub fn bottom_tab_of(panel: u8) -> Option<usize> {
         19 => Some(8),
         20 => Some(9),
         21 => Some(10),
+        22 => Some(11),
+        23 => Some(12),
         _ => None,
     }
 }
@@ -87,6 +94,8 @@ pub fn panel_of_bottom_tab(tab: usize) -> Option<u8> {
         8 => Some(19),
         9 => Some(20),
         10 => Some(21),
+        11 => Some(22),
+        12 => Some(23),
         _ => None,
     }
 }
@@ -328,7 +337,7 @@ impl Panels {
         }
     }
 
-    /// Imposta la visibilità di un pannello qualunque (0..21).
+    /// Imposta la visibilità di un pannello qualunque (0..=23).
     pub fn set_panel(&mut self, panel: u8, open: bool) {
         if panel >= PANELS_TOTAL {
             return;
@@ -806,7 +815,7 @@ impl Workspace {
         if !self.tabs.is_empty() && self.active >= self.tabs.len() {
             return Err(SessionError::Invalid("active tab out of range"));
         }
-        if usize::from(self.panels.docks_open) >= 1 << DOCKS || self.panels.bottom_tab > 10 {
+        if usize::from(self.panels.docks_open) >= 1 << DOCKS || self.panels.bottom_tab > 12 {
             return Err(SessionError::Invalid("panel tab out of range"));
         }
         for tab in &self.tabs {
@@ -988,15 +997,19 @@ mod tests {
 
     #[test]
     fn bottom_tabs_map_new_panels_19_and_20() {
-        assert_eq!(PANELS_TOTAL, 22);
-        assert_eq!(BOTTOM_PANELS, [13, 14, 15, 16, 17, 18, 19, 20, 21]);
+        assert_eq!(PANELS_TOTAL, 24);
+        assert_eq!(BOTTOM_PANELS, [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
         assert_eq!(bottom_tab_of(19), Some(8));
         assert_eq!(bottom_tab_of(20), Some(9));
         assert_eq!(bottom_tab_of(PANEL_FIND), Some(10));
+        assert_eq!(bottom_tab_of(PANEL_CHARACTER), Some(11));
+        assert_eq!(bottom_tab_of(PANEL_REFCHECK), Some(12));
         assert_eq!(panel_of_bottom_tab(8), Some(19));
         assert_eq!(panel_of_bottom_tab(9), Some(20));
         assert_eq!(panel_of_bottom_tab(10), Some(PANEL_FIND));
-        assert_eq!(panel_of_bottom_tab(11), None);
+        assert_eq!(panel_of_bottom_tab(11), Some(PANEL_CHARACTER));
+        assert_eq!(panel_of_bottom_tab(12), Some(PANEL_REFCHECK));
+        assert_eq!(panel_of_bottom_tab(13), None);
         let panels = Panels::default();
         assert_eq!(panels.panel_location(19), Some((DockArea::Bottom, 0, 6)));
         assert_eq!(panels.panel_location(20), Some((DockArea::Bottom, 0, 7)));
@@ -1004,9 +1017,19 @@ mod tests {
             panels.panel_location(PANEL_FIND),
             Some((DockArea::Bottom, 0, 8))
         );
+        assert_eq!(
+            panels.panel_location(PANEL_CHARACTER),
+            Some((DockArea::Bottom, 0, 9))
+        );
+        assert_eq!(
+            panels.panel_location(PANEL_REFCHECK),
+            Some((DockArea::Bottom, 0, 10))
+        );
         // Sessioni salvate con le nuove schede restano valide.
         let json = br#"{"schema":1,"tabs":[],"panels":{"bottom_tab":9}}"#;
         assert_eq!(Workspace::from_json(json).unwrap().panels.bottom_tab, 9);
+        let json = br#"{"schema":1,"tabs":[],"panels":{"bottom_tab":12}}"#;
+        assert_eq!(Workspace::from_json(json).unwrap().panels.bottom_tab, 12);
     }
 
     #[test]

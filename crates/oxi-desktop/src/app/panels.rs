@@ -727,7 +727,7 @@ pub(crate) fn spreadsheet_view(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
-/// Nome visualizzato di un pannello agganciabile (0..=20): i 12 laterali
+/// Nome visualizzato di un pannello agganciabile (0..=23): i 12 laterali
 /// da `menu::LEFT_TABS`, poi anteprima e pannelli inferiori con le stesse
 /// etichette delle intestazioni storiche (`right_panel`/`bottom_panel`).
 pub(crate) fn panel_name(panel: u8) -> &'static str {
@@ -743,14 +743,18 @@ pub(crate) fn panel_name(panel: u8) -> &'static str {
         19 => "Riferimenti",
         20 => "Frequenza",
         oxi_session::PANEL_FIND => "Cerca",
+        oxi_session::PANEL_CHARACTER => "Caratteri",
+        oxi_session::PANEL_REFCHECK => "Controllo riferimenti",
         _ => "",
     }
 }
 
 /// Se un pannello compare tra le schede di un gruppo: come nelle
 /// intestazioni storiche, REST/Ricerca compaiono solo dopo l'apertura
-/// (il pannello attivo del gruppo resta comunque visibile) e
-/// LanguageTool solo se abilitato (o attivo).
+/// (il pannello attivo del gruppo resta comunque visibile),
+/// LanguageTool solo se abilitato (o attivo), Caratteri dopo il primo
+/// calcolo sul carattere al cursore e Controllo riferimenti dopo la
+/// prima verifica (o attivo).
 pub(crate) fn panel_tab_visible(state: &State, panel: u8, is_active: bool) -> bool {
     // Pannello staccato in una finestra separata: non compare tra le
     // schede del gruppo (e il gruppo ripiega su un altro pannello).
@@ -767,6 +771,10 @@ pub(crate) fn panel_tab_visible(state: &State, panel: u8, is_active: bool) -> bo
         18 => state.settings.languagetool_enabled() || is_active,
         19 => state.global_refs.loaded || is_active,
         20 => state.word_freq.loaded || is_active,
+        oxi_session::PANEL_CHARACTER => is_active || !state.character_text.is_empty(),
+        oxi_session::PANEL_REFCHECK => {
+            is_active || state.refcheck_open || !state.refcheck_items.is_empty()
+        }
         // Da fluttuante il pannello vive sopra l'editor, non nel gruppo.
         oxi_session::PANEL_FIND => {
             !state.settings.find_floating() && (state.find.loaded || is_active)
@@ -777,9 +785,10 @@ pub(crate) fn panel_tab_visible(state: &State, panel: u8, is_active: bool) -> bo
 
 /// Corpo di un singolo pannello agganciabile, senza intestazione né
 /// contenitore: 0..=11 laterali (stesso match di `dock_column`),
-/// 12 anteprima (corpo di `right_panel`), 13..=20 pannelli inferiori
+/// 12 anteprima (corpo di `right_panel`), 13..=23 pannelli inferiori
 /// (stesso match di `bottom_panel`: Build, Clip, Data, REST, Ricerca,
-/// LanguageTool, Riferimenti, Frequenza).
+/// LanguageTool, Riferimenti, Frequenza, Caratteri, Controllo
+/// riferimenti).
 pub(crate) fn dock_body(state: &State, panel: u8) -> Element<'_, Msg> {
     // Pannello staccato: nella finestra principale non si rende (lo
     // mostra solo la sua finestra, via `detached_dock_body`).
@@ -828,6 +837,8 @@ fn dock_body_render(state: &State, panel: u8) -> Element<'_, Msg> {
         18 => lt_panel::view(state),
         19 => global_refs_panel::view(state),
         20 => word_freq_panel::view(state),
+        oxi_session::PANEL_CHARACTER => character_panel::view(state),
+        oxi_session::PANEL_REFCHECK => refcheck_panel::view(state),
         // Da fluttuante il corpo sta allo stack sopra l'editor
         // (`layout.rs`), qui resta vuoto per non duplicarlo.
         oxi_session::PANEL_FIND => {
@@ -862,6 +873,59 @@ fn panel_tab_tooltip(
     .into()
 }
 
+/// Voci del menu contestuale di una scheda legacy del pannello
+/// inferiore: sposta tra le aree, stacca in finestra (se non già
+/// staccata) e chiudi, come nei titoli dei dock ad aree.
+fn legacy_bottom_tab_popup_items(state: &State, panel: u8) -> Vec<PopupItem> {
+    let mut items: Vec<PopupItem> = vec![
+        PopupItem::Item(
+            "Sposta a sinistra".to_string(),
+            Msg::DockMoveTo(panel, oxi_session::DockArea::Left, false),
+        ),
+        PopupItem::Item(
+            "Sposta a destra".to_string(),
+            Msg::DockMoveTo(panel, oxi_session::DockArea::Right, false),
+        ),
+        PopupItem::Item(
+            "Sposta in alto".to_string(),
+            Msg::DockMoveTo(panel, oxi_session::DockArea::Top, false),
+        ),
+        PopupItem::Item(
+            "Sposta in basso".to_string(),
+            Msg::DockMoveTo(panel, oxi_session::DockArea::Bottom, false),
+        ),
+    ];
+    if !state
+        .detached_panels
+        .values()
+        .any(|&detached| detached == panel)
+    {
+        items.push(PopupItem::Sep);
+        items.push(PopupItem::Item(
+            "Stacca in finestra".to_string(),
+            Msg::DetachPanel(panel),
+        ));
+    }
+    items.push(PopupItem::Sep);
+    items.push(PopupItem::Item(
+        "Chiudi".to_string(),
+        Msg::CloseDock(usize::from(panel)),
+    ));
+    items
+}
+
+/// Scheda legacy con menu contestuale: la pressione a sinistra resta
+/// quella interna (`DockActivate`, che migra e arma il drag).
+fn with_legacy_bottom_tab_popup(
+    state: &State,
+    panel: u8,
+    tab: Element<'static, Msg>,
+) -> Element<'static, Msg> {
+    mouse_area(tab)
+        .on_right_press(Msg::PopupOpen(legacy_bottom_tab_popup_items(state, panel)))
+        .into()
+}
+
 pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
     // Intestazione legacy (senza layout ad aree): le schede mandano
     // `DockActivate(panel)` come in modalità ad aree. L'attivazione arma
@@ -869,53 +933,98 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
     // migra prima ad aree: così anche qui una scheda si può staccare
     // dal gruppo inferiore invece di restare «attaccata» a Build.
     let c = chrome(state);
-    let header = row![
-        panel_tab_tooltip(
-            "Build",
-            state.panels.bottom_tab <= 1,
-            Msg::DockActivate(13),
-            c,
-            "Mostra qui sotto il pannello di compilazione: comandi Compila/Esegui/Build, \
+    let mut header = row![].spacing(1);
+    if !state
+        .detached_panels
+        .values()
+        .any(|&detached| detached == 13)
+    {
+        header = header.push(with_legacy_bottom_tab_popup(
+            state,
+            13,
+            panel_tab_tooltip(
+                "Build",
+                state.panels.bottom_tab <= 1,
+                Msg::DockActivate(13),
+                c,
+                "Mostra qui sotto il pannello di compilazione: comandi Compila/Esegui/Build, \
              log di uscita, errori e diagnostica del documento attivo.",
-            iced::widget::tooltip::Position::Top,
-        ),
-        panel_tab_tooltip(
-            "Clip",
-            state.panels.bottom_tab == 3,
-            Msg::DockActivate(14),
-            c,
-            "Mostra la cronologia degli ultimi testi copiati, anche da altre \
+                iced::widget::tooltip::Position::Top,
+            ),
+        ));
+    }
+    if !state
+        .detached_panels
+        .values()
+        .any(|&detached| detached == 14)
+    {
+        header = header.push(with_legacy_bottom_tab_popup(
+            state,
+            14,
+            panel_tab_tooltip(
+                "Clip",
+                state.panels.bottom_tab == 3,
+                Msg::DockActivate(14),
+                c,
+                "Mostra la cronologia degli ultimi testi copiati, anche da altre \
              applicazioni: filtro, anteprima e doppio clic per incollare nell'editor.",
-            iced::widget::tooltip::Position::Top,
-        ),
-        panel_tab_tooltip(
-            "Data",
-            state.panels.bottom_tab == 4,
-            Msg::DockActivate(15),
-            c,
-            "Mostra la tabella del documento CSV/TSV attivo: selezione della cella, \
+                iced::widget::tooltip::Position::Top,
+            ),
+        ));
+    }
+    if !state
+        .detached_panels
+        .values()
+        .any(|&detached| detached == 15)
+    {
+        header = header.push(with_legacy_bottom_tab_popup(
+            state,
+            15,
+            panel_tab_tooltip(
+                "Data",
+                state.panels.bottom_tab == 4,
+                Msg::DockActivate(15),
+                c,
+                "Mostra la tabella del documento CSV/TSV attivo: selezione della cella, \
              modifica dei valori in riga, righe e colonne, salvataggio nel formato scelto.",
-            iced::widget::tooltip::Position::Top,
-        ),
-    ]
-    .spacing(1);
+                iced::widget::tooltip::Position::Top,
+            ),
+        ));
+    }
     // La scheda REST compare quando il REST Client è stato aperto.
-    let header = if state.rest.loaded || state.panels.bottom_tab == rest_panel::TAB {
-        header.push(panel_tab_tooltip(
-            "REST",
-            state.panels.bottom_tab == rest_panel::TAB,
-            Msg::DockActivate(16),
-            c,
-            "Mostra il client REST: richieste salvate in cartelle, invio con metodo, \
+    let header = if (state.rest.loaded || state.panels.bottom_tab == rest_panel::TAB)
+        && !state
+            .detached_panels
+            .values()
+            .any(|&detached| detached == 16)
+    {
+        header.push(with_legacy_bottom_tab_popup(
+            state,
+            16,
+            panel_tab_tooltip(
+                "REST",
+                state.panels.bottom_tab == rest_panel::TAB,
+                Msg::DockActivate(16),
+                c,
+                "Mostra il client REST: richieste salvate in cartelle, invio con metodo, \
              URL e parametri, e risposta con stato, tempo e corpo formattato.",
-            iced::widget::tooltip::Position::Top,
+                iced::widget::tooltip::Position::Top,
+            ),
         ))
     } else {
         header
     };
-    let header =
-        if state.settings.languagetool_enabled() || state.panels.bottom_tab == lt_panel::TAB {
-            header.push(panel_tab_tooltip(
+    let header = if (state.settings.languagetool_enabled()
+        || state.panels.bottom_tab == lt_panel::TAB)
+        && !state
+            .detached_panels
+            .values()
+            .any(|&detached| detached == 18)
+    {
+        header.push(with_legacy_bottom_tab_popup(
+            state,
+            18,
+            panel_tab_tooltip(
                 "LanguageTool",
                 state.panels.bottom_tab == lt_panel::TAB,
                 Msg::DockActivate(18),
@@ -923,58 +1032,143 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
                 "Mostra i problemi di lingua rilevati nel documento attivo, con \
                  riga:colonna e messaggio; un clic seleziona il punto nel testo.",
                 iced::widget::tooltip::Position::Top,
-            ))
-        } else {
-            header
-        };
-    let header = if state.pq.loaded || state.panels.bottom_tab == pq_panel::TAB {
-        header.push(panel_tab_tooltip(
-            "Ricerca",
-            state.panels.bottom_tab == pq_panel::TAB,
-            Msg::DockActivate(17),
-            c,
-            "Mostra la ricerca avanzata nel documento e nei file: risultati ad albero \
+            ),
+        ))
+    } else {
+        header
+    };
+    let header = if (state.pq.loaded || state.panels.bottom_tab == pq_panel::TAB)
+        && !state
+            .detached_panels
+            .values()
+            .any(|&detached| detached == 17)
+    {
+        header.push(with_legacy_bottom_tab_popup(
+            state,
+            17,
+            panel_tab_tooltip(
+                "Ricerca",
+                state.panels.bottom_tab == pq_panel::TAB,
+                Msg::DockActivate(17),
+                c,
+                "Mostra la ricerca avanzata nel documento e nei file: risultati ad albero \
              file → riga, filtro dei risultati e sostituzione guidata.",
-            iced::widget::tooltip::Position::Top,
+                iced::widget::tooltip::Position::Top,
+            ),
         ))
     } else {
         header
     };
-    let header = if state.global_refs.loaded || state.panels.bottom_tab == global_refs_panel::TAB {
-        header.push(panel_tab_tooltip(
-            "Riferimenti",
-            state.panels.bottom_tab == global_refs_panel::TAB,
-            Msg::DockActivate(19),
-            c,
-            "Mostra le definizioni \\label raccolte da tutti i file del progetto LaTeX \
+    let header = if (state.global_refs.loaded || state.panels.bottom_tab == global_refs_panel::TAB)
+        && !state
+            .detached_panels
+            .values()
+            .any(|&detached| detached == 19)
+    {
+        header.push(with_legacy_bottom_tab_popup(
+            state,
+            19,
+            panel_tab_tooltip(
+                "Riferimenti",
+                state.panels.bottom_tab == global_refs_panel::TAB,
+                Msg::DockActivate(19),
+                c,
+                "Mostra le definizioni \\label raccolte da tutti i file del progetto LaTeX \
              attivo; un clic apre il file alla riga dell'etichetta e la seleziona.",
-            iced::widget::tooltip::Position::Top,
+                iced::widget::tooltip::Position::Top,
+            ),
         ))
     } else {
         header
     };
-    let header = if state.word_freq.loaded || state.panels.bottom_tab == word_freq_panel::TAB {
-        header.push(panel_tab_tooltip(
-            "Frequenza",
-            state.panels.bottom_tab == word_freq_panel::TAB,
-            Msg::DockActivate(20),
-            c,
-            "Mostra la tabella parola → occorrenze del documento (o della selezione \
+    let header = if (state.word_freq.loaded || state.panels.bottom_tab == word_freq_panel::TAB)
+        && !state
+            .detached_panels
+            .values()
+            .any(|&detached| detached == 20)
+    {
+        header.push(with_legacy_bottom_tab_popup(
+            state,
+            20,
+            panel_tab_tooltip(
+                "Frequenza",
+                state.panels.bottom_tab == word_freq_panel::TAB,
+                Msg::DockActivate(20),
+                c,
+                "Mostra la tabella parola → occorrenze del documento (o della selezione \
              conteggiata all'apertura); un clic evidenzia la parola nel testo.",
-            iced::widget::tooltip::Position::Top,
+                iced::widget::tooltip::Position::Top,
+            ),
         ))
     } else {
         header
     };
-    let header = if state.find.loaded || state.panels.bottom_tab == find_dock::TAB {
-        header.push(panel_tab_tooltip(
+    let header = if (!state.character_text.is_empty()
+        || state.panels.bottom_tab == character_panel::TAB)
+        && !state
+            .detached_panels
+            .values()
+            .any(|&detached| detached == oxi_session::PANEL_CHARACTER)
+    {
+        header.push(with_legacy_bottom_tab_popup(
+            state,
+            oxi_session::PANEL_CHARACTER,
+            panel_tab_tooltip(
+                "Caratteri",
+                state.panels.bottom_tab == character_panel::TAB,
+                Msg::DockActivate(oxi_session::PANEL_CHARACTER),
+                c,
+                "Mostra il pannello caratteri: il carattere al cursore con code \
+             point, valore decimale e byte UTF-8, aggiornato mentre il \
+             cursore si sposta.",
+                iced::widget::tooltip::Position::Top,
+            ),
+        ))
+    } else {
+        header
+    };
+    let header = if (state.refcheck_open
+        || !state.refcheck_items.is_empty()
+        || state.panels.bottom_tab == refcheck_panel::TAB)
+        && !state
+            .detached_panels
+            .values()
+            .any(|&detached| detached == oxi_session::PANEL_REFCHECK)
+    {
+        header.push(with_legacy_bottom_tab_popup(
+            state,
+            oxi_session::PANEL_REFCHECK,
+            panel_tab_tooltip(
+                "Controllo riferimenti",
+                state.panels.bottom_tab == refcheck_panel::TAB,
+                Msg::DockActivate(oxi_session::PANEL_REFCHECK),
+                c,
+                "Mostra il controllo riferimenti LaTeX: riferimenti e citazioni \
+             non definiti, label duplicate e inutilizzate; un clic salta \
+             alla riga indicata.",
+                iced::widget::tooltip::Position::Top,
+            ),
+        ))
+    } else {
+        header
+    };
+    let header = if (state.find.loaded || state.panels.bottom_tab == find_dock::TAB)
+        && !state
+            .detached_panels
+            .values()
+            .any(|&detached| detached == oxi_session::PANEL_FIND)
+    {
+        header.push(with_legacy_bottom_tab_popup(
+            state,
+            oxi_session::PANEL_FIND,
+            panel_tab_tooltip(
             "Cerca",
             state.panels.bottom_tab == find_dock::TAB,
             Msg::DockActivate(oxi_session::PANEL_FIND),
             c,
             "Mostra Cerca e sostituisci agganciato in basso (trascinalo in un'altra area come gli altri pannelli): quattro schede per documento, directory e documenti aperti.",
             iced::widget::tooltip::Position::Top,
-        ))
+            )))
     } else {
         header
     };
@@ -1011,6 +1205,8 @@ pub(crate) fn bottom_panel(state: &State) -> Element<'_, Msg> {
             lt_panel::TAB => lt_panel::view(state),
             global_refs_panel::TAB => global_refs_panel::view(state),
             word_freq_panel::TAB => word_freq_panel::view(state),
+            character_panel::TAB => character_panel::view(state),
+            refcheck_panel::TAB => refcheck_panel::view(state),
             find_dock::TAB => find_dock::view(state),
             _ => build_panel::view(state),
         }
@@ -1069,6 +1265,66 @@ pub(crate) fn right_panel(state: &State, vertical: bool) -> Element<'_, Msg> {
         ),
     ]
     .spacing(1);
+    let mut popup_items: Vec<PopupItem> = vec![
+        PopupItem::Item(
+            "Sposta a sinistra".to_string(),
+            Msg::DockMoveTo(
+                oxi_session::PANEL_PREVIEW,
+                oxi_session::DockArea::Left,
+                false,
+            ),
+        ),
+        PopupItem::Item(
+            "Sposta a destra".to_string(),
+            Msg::DockMoveTo(
+                oxi_session::PANEL_PREVIEW,
+                oxi_session::DockArea::Right,
+                false,
+            ),
+        ),
+        PopupItem::Item(
+            "Sposta in alto".to_string(),
+            Msg::DockMoveTo(
+                oxi_session::PANEL_PREVIEW,
+                oxi_session::DockArea::Top,
+                false,
+            ),
+        ),
+        PopupItem::Item(
+            "Sposta in basso".to_string(),
+            Msg::DockMoveTo(
+                oxi_session::PANEL_PREVIEW,
+                oxi_session::DockArea::Bottom,
+                false,
+            ),
+        ),
+        PopupItem::Sep,
+        PopupItem::Item(
+            "Sposta su".to_string(),
+            Msg::DockMove(usize::from(oxi_session::PANEL_PREVIEW), -1),
+        ),
+        PopupItem::Item(
+            "Sposta giù".to_string(),
+            Msg::DockMove(usize::from(oxi_session::PANEL_PREVIEW), 1),
+        ),
+    ];
+    if !state
+        .detached_panels
+        .values()
+        .any(|&detached| detached == oxi_session::PANEL_PREVIEW)
+    {
+        popup_items.push(PopupItem::Sep);
+        popup_items.push(PopupItem::Item(
+            "Stacca in finestra".to_string(),
+            Msg::DetachPanel(oxi_session::PANEL_PREVIEW),
+        ));
+    }
+    popup_items.push(PopupItem::Sep);
+    popup_items.push(PopupItem::Item("Chiudi".to_string(), Msg::ToggleRightPanel));
+    let header: Element<'_, Msg> = mouse_area(header)
+        .on_press(Msg::DockDragStart(oxi_session::PANEL_PREVIEW))
+        .on_right_press(Msg::PopupOpen(popup_items))
+        .into();
     container(column![header, preview_view(state)].height(Length::Fill))
         .height(if vertical {
             Length::Fixed(f32::from(state.settings.preview_height()))

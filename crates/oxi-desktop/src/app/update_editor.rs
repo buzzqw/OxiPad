@@ -35,7 +35,6 @@ pub(crate) fn update_editor_handles(msg: &Msg) -> bool {
             | Msg::PaletteSubmit
             | Msg::PanelEditor(..)
             | Msg::PanelsRefresh(..)
-            | Msg::RefCheckClose
             | Msg::RefCheckGoto(..)
             | Msg::ReloadCancel
             | Msg::ReloadConfirm
@@ -76,7 +75,7 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             if state.panels.right_open {
                 state.refresh_markdown();
             }
-            if state.panels.bottom_open && state.panels.bottom_tab == 4 {
+            if state.panels.panel_open(15) {
                 state.refresh_spreadsheet();
             }
             state.ensure_git();
@@ -416,10 +415,6 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
                 oxi_editor::bench::key_update_done();
             }
             return refresh_task;
-        }
-        Msg::RefCheckClose => {
-            state.refcheck_open = false;
-            state.set_editor_keyboard(true);
         }
         Msg::RefCheckGoto(index) => {
             if let Some((_, _, file, line)) = state.refcheck_items.get(index).cloned() {

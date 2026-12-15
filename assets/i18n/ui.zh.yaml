@@ -911,6 +911,8 @@ strings:
   "Modifiche annullate: {path}": "已放弃更改：{path}"
   "Modifiche non salvate. Salvare prima di chiudere?": "有未保存的更改。关闭前保存？"
   "Mostra": "显示"
+  "Mostra il controllo riferimenti LaTeX: riferimenti e citazioni non definiti, label duplicate e inutilizzate; un clic salta alla riga indicata.": "显示 LaTeX 引用检查：未定义的引用和引文、重复和未使用的标签；点击跳转到指示行。"
+  "Mostra il pannello caratteri: il carattere al cursore con code point, valore decimale e byte UTF-8, aggiornato mentre il cursore si sposta.": "显示字符面板：光标处的字符，包含码位、十进制值和 UTF-8 字节，随光标移动更新。"
   "Mostra Cerca e sostituisci agganciato in basso (trascinalo in un'altra area come gli altri pannelli): quattro schede per documento, directory e documenti aperti.": "显示停靠在底部的“查找和替换”（像其他面板一样拖到其他区域）：文档、目录和已打开文档的四个选项卡。"
   "Mostra nel file manager": "在文件管理器中显示"
   "Mostra pannello laterale": "显示侧面板"

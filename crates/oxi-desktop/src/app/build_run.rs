@@ -360,6 +360,9 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
         if state.settings.panel_always() {
             state.panels.bottom_open = true;
             state.panels.bottom_tab = 0;
+            if state.panels.has_dock_layout() {
+                state.panels.activate_panel(13);
+            }
         }
         state.build_running = true;
         state.build_status =
@@ -398,6 +401,10 @@ pub(crate) fn start_build_mode(state: &mut State, mode: BuildMode) -> Task<Msg> 
     }
     state.panels.bottom_open = true;
     state.panels.bottom_tab = 0;
+    // Build (13) spostato fuori da Bottom: riapri sul posto.
+    if state.panels.has_dock_layout() {
+        state.panels.activate_panel(13);
+    }
     state.build_running = true;
     state.build_status = build_panel::Status::Running(format!(
         "▶ {} in corso — profilo: {} …",

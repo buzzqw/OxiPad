@@ -806,6 +806,8 @@ strings:
   "Modifiche annullate: {path}": "Changes discarded: {path}"
   "Modifiche non salvate. Salvare prima di chiudere?": "Unsaved changes. Save before closing?"
   "Mostra": "Show"
+  "Mostra il controllo riferimenti LaTeX: riferimenti e citazioni non definiti, label duplicate e inutilizzate; un clic salta alla riga indicata.": "Show the LaTeX reference check: undefined references and citations, duplicate and unused labels; a click jumps to the indicated line."
+  "Mostra il pannello caratteri: il carattere al cursore con code point, valore decimale e byte UTF-8, aggiornato mentre il cursore si sposta.": "Show the character panel: the character at the cursor with code point, decimal value and UTF-8 bytes, updated as the cursor moves."
   "Mostra Cerca e sostituisci agganciato in basso (trascinalo in un'altra area come gli altri pannelli): quattro schede per documento, directory e documenti aperti.": "Show Find and Replace docked at the bottom (drag it to another area like the other panels): four tabs for the document, directory and open documents."
   "Mostra nel file manager": "Show in file manager"
   "Mostra pannello laterale": "Show side panel"

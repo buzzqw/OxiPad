@@ -4,6 +4,43 @@
 
 use crate::*;
 
+/// Asset scaricabile dalla release più recente per questa
+/// architettura. Convenzione: nome che inizia con `oxipad` e finisce
+/// con `<arch>`, `<arch>.bin` (Linux grezzo) o `<arch>.exe` (Windows);
+/// sidecar `<nome>.sha256` opzionale. Restituisce
+/// `(url_download, dimensione, url_sha256)`.
+pub(crate) fn release_asset(
+    assets: &[serde_json::Value],
+    arch: &str,
+) -> Option<(String, usize, Option<String>)> {
+    let found = assets.iter().find_map(|asset| {
+        let name = asset.get("name")?.as_str()?;
+        let lower = name.to_ascii_lowercase();
+        let is_binary = lower.starts_with("oxipad")
+            && (lower.ends_with(arch)
+                || lower.ends_with(&format!("{arch}.bin"))
+                || lower.ends_with(&format!("{arch}.exe")));
+        if !is_binary {
+            return None;
+        }
+        let download = asset.get("browser_download_url")?.as_str()?;
+        let size = asset.get("size")?.as_u64()? as usize;
+        Some((name.to_string(), download.to_string(), size))
+    })?;
+    let (name, download, size) = found;
+    let sha_url = assets.iter().find_map(|asset| {
+        let candidate = asset.get("name")?.as_str()?;
+        if candidate != format!("{name}.sha256") {
+            return None;
+        }
+        asset
+            .get("browser_download_url")?
+            .as_str()
+            .map(str::to_string)
+    });
+    Some((download, size, sha_url))
+}
+
 pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {
     // Macro: si registra l'azione scelta dall'utente, non quelle che
     // essa a sua volta lancia.
@@ -16,8 +53,7 @@ pub(crate) fn run_action(state: &mut State, action: Action) -> Task<Msg> {
     // I gestori scrivono ancora i mirror legacy: riallinea il layout
     // anche quando si entra dalle azioni (test inclusi), non solo da
     // `update`.
-    super::update_panels::reconcile_panel_layout(state);
-    task
+    Task::batch([task, super::update_panels::reconcile_panel_layout(state)])
 }
 
 /// Corpo del riquadro «Pannello caratteri»: il carattere al cursore e i
@@ -58,16 +94,7 @@ pub(crate) fn character_panel_body(state: &State) -> String {
 /// cursore corrente (chiamato dopo i movimenti del cursore, non a ogni
 /// redraw).
 pub(crate) fn refresh_character_panel(state: &mut State) {
-    if state
-        .info
-        .as_ref()
-        .is_some_and(|(title, _)| title == "Pannello caratteri")
-    {
-        let body = character_panel_body(state);
-        if let Some((_, current)) = &mut state.info {
-            *current = body;
-        }
-    }
+    character_panel::refresh(state);
 }
 
 fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
@@ -1527,21 +1554,12 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         }
         Action::CharacterPanel => {
             // Checkable upstream: un secondo click chiude il pannello.
-            if state
-                .info
-                .as_ref()
-                .is_some_and(|(title, _)| title == "Pannello caratteri")
-            {
-                state.info = None;
-            } else if state.active_editor().is_some() {
-                let body = character_panel_body(state);
-                state.info = Some(("Pannello caratteri".to_string(), body));
-            }
+            character_panel::toggle(state);
         }
         Action::GlobalLatexReferences => latex_global_references(state),
         Action::LatexRefCheck => {
+            // Pannello (non più modale): la tastiera resta all'editor.
             state.open_refcheck();
-            state.set_editor_keyboard(false);
             return Task::none();
         }
         Action::SetLanguage(mode) => {
@@ -1912,6 +1930,12 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
         Action::Run => return start_build_mode(state, BuildMode::Run),
         Action::BuildOnly => return start_build_mode(state, BuildMode::Build),
         Action::BuildAndView => {
+            // Bit prima del mirror: `start_build` attiva il pannello
+            // Build e `sync_legacy` ricalcola `right_open` dal bit 12;
+            // senza bit, la preview appena chiesta si richiuderebbe.
+            if state.panels.has_dock_layout() {
+                state.panels.activate_panel(oxi_session::PANEL_PREVIEW);
+            }
             state.panels.right_open = true;
             return start_build_mode(state, BuildMode::Build);
         }
@@ -2216,36 +2240,7 @@ fn run_action_inner(state: &mut State, action: Action) -> Task<Msg> {
                     let asset = body
                         .get("assets")
                         .and_then(serde_json::Value::as_array)
-                        .and_then(|assets| {
-                            let arch = std::env::consts::ARCH;
-                            let found = assets.iter().find_map(|asset| {
-                                let name = asset.get("name")?.as_str()?;
-                                let lower = name.to_ascii_lowercase();
-                                // Convenzione asset: `oxipad-<tag>-linux-<arch>`
-                                // (binario grezzo) oppure `<arch>.bin`.
-                                let is_binary = lower.starts_with("oxipad")
-                                    && (lower.ends_with(arch)
-                                        || lower.ends_with(&format!("{arch}.bin")));
-                                if !is_binary {
-                                    return None;
-                                }
-                                let download = asset.get("browser_download_url")?.as_str()?;
-                                let size = asset.get("size")?.as_u64()? as usize;
-                                Some((name.to_string(), download.to_string(), size))
-                            })?;
-                            let (name, download, size) = found;
-                            let sha_url = assets.iter().find_map(|asset| {
-                                let candidate = asset.get("name")?.as_str()?;
-                                if candidate != format!("{name}.sha256") {
-                                    return None;
-                                }
-                                asset
-                                    .get("browser_download_url")?
-                                    .as_str()
-                                    .map(str::to_string)
-                            });
-                            Some((download, size, sha_url))
-                        });
+                        .and_then(|assets| release_asset(assets, std::env::consts::ARCH));
                     Ok::<(String, String, Option<(String, usize, Option<String>)>), UpdateCheckError>(
                         (tag, url, asset),
                     )

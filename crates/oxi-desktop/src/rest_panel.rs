@@ -496,14 +496,17 @@ pub fn toggle(state: &mut State) -> Task<Msg> {
 /// catturano il clic, quindi lo si riconosce dalla posizione); un clic
 /// nell'editor la restituisce all'editor.
 pub fn pointer_release(state: &mut State) {
-    if !state.panels.bottom_open || state.panels.bottom_tab != TAB || state.dialog_open() {
+    if state.dialog_open()
+        || !panel_is_active_visible(state, PANEL)
+        || !point_in_panel_area(
+            state,
+            PANEL,
+            iced::Point::new(state.pointer_pos.0, state.pointer_pos.1),
+        )
+    {
         return;
     }
-    // Barra di stato (~26 px) sotto al pannello.
-    let bottom = state.window_size.1 - 26.0;
-    let top = bottom - f32::from(state.panels.bottom_height.max(120));
-    let y = state.pointer_pos.1;
-    if y > top && y < bottom && state.editor_keyboard {
+    if state.editor_keyboard {
         state.set_editor_keyboard(false);
     }
 }
