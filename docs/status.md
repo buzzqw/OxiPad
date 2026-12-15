@@ -81,6 +81,15 @@ Tectonic is still unverified (Tectonic is not installed).
   - Partial redraw was not needed: iced 0.14 has no damage regions, and
     the editor draw is 0.4–1 ms; the rest of a frame is vsync wait.
 
+## Interface font fallback
+
+- cosmic-text's default sans-serif is «Open Sans»; where it is not
+  installed (plain Debian, the N97) Medium-weight ASCII labels — the whole
+  menu bar, most buttons — rendered **empty**. `ensure_sans_serif_family`
+  now points sans-serif at the first installed family among Open Sans,
+  Noto Sans, Cantarell, Ubuntu, Inter, DejaVu Sans, Liberation Sans, Lato.
+  Verified by screenshot on a fresh profile (Xvfb and real display).
+
 ## Crash recovery (point 8)
 
 - Every 30 s, when an unsaved or untitled buffer changed, all unsaved

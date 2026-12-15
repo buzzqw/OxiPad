@@ -2976,6 +2976,43 @@ fn select_gpu_drivers() {
     }
 }
 
+/// Famiglie sans-serif dell'interfaccia, in ordine di preferenza.
+const SANS_SERIF_PREFERENCES: [&str; 8] = [
+    "Open Sans",
+    "Noto Sans",
+    "Cantarell",
+    "Ubuntu",
+    "Inter",
+    "DejaVu Sans",
+    "Liberation Sans",
+    "Lato",
+];
+
+fn pick_sans_serif(installed: &HashSet<String>) -> Option<&'static str> {
+    SANS_SERIF_PREFERENCES
+        .into_iter()
+        .find(|name| installed.contains(&name.to_lowercase()))
+}
+
+/// cosmic-text usa «Open Sans» come sans-serif predefinito. Dove non è
+/// installato (Debian di base, questo N97) il testo dell'interfaccia in
+/// peso Medium — barra dei menu, pulsanti — usciva **vuoto** se fatto di
+/// soli caratteri ASCII: si sceglie una famiglia installata davvero.
+fn ensure_sans_serif_family() {
+    let Ok(mut system) = iced::advanced::graphics::text::font_system().write() else {
+        return;
+    };
+    let installed: HashSet<String> = system
+        .raw()
+        .db()
+        .faces()
+        .flat_map(|face| face.families.iter().map(|(name, _)| name.to_lowercase()))
+        .collect();
+    if let Some(family) = pick_sans_serif(&installed) {
+        system.raw().db_mut().set_sans_serif_family(family);
+    }
+}
+
 fn main() -> iced::Result {
     mimalloc_purge_immediately();
     select_gpu_drivers();
@@ -2997,6 +3034,7 @@ fn main() -> iced::Result {
     if single_instance::hand_over(&cli_args) {
         return Ok(());
     }
+    ensure_sans_serif_family();
     let result = iced::application(State::new, update, view)
         .title(window_title)
         .theme(theme)
@@ -8645,7 +8683,21 @@ mod tests {
 
 #[cfg(test)]
 mod gpu_selection_tests {
-    use super::gpu_driver_selection;
+    use super::{gpu_driver_selection, pick_sans_serif};
+
+    #[test]
+    fn sans_serif_falls_back_to_an_installed_family() {
+        let installed = |names: &[&str]| names.iter().map(|n| n.to_lowercase()).collect();
+        assert_eq!(
+            pick_sans_serif(&installed(&["Open Sans", "Lato"])),
+            Some("Open Sans")
+        );
+        assert_eq!(
+            pick_sans_serif(&installed(&["Lato", "DejaVu Sans"])),
+            Some("DejaVu Sans")
+        );
+        assert_eq!(pick_sans_serif(&installed(&["Comic Neue"])), None);
+    }
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_string()).collect()

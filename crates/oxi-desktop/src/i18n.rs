@@ -213,8 +213,12 @@ pub fn effective_language(settings: &AppSettings) -> String {
     if cfg!(test) {
         return "it".to_string();
     }
-    let env = std::env::var("LC_ALL")
-        .or_else(|_| std::env::var("LANG"))
+    // Una variabile vuota conta come assente (POSIX): `LC_ALL=` non
+    // deve nascondere `LANG`.
+    let env = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
         .unwrap_or_default();
     let code = env
         .split(['.', '_'])
