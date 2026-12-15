@@ -39,6 +39,8 @@ strings:
   "API key da console.anthropic.com (separata dall'abbonamento Claude Pro)": "Klucz API z console.anthropic.com (niezależny od subskrypcji Claude Pro)"
   "Abilita modalità Vim": "Włącz tryb Vim"
   "Aggancia nel dock": "Przenieś z powrotem do doku"
+  "Flottante": "Pływający"
+  "Stacca in finestra": "Odłącz do okna"
   "Aggiorna struttura": "Odśwież strukturę"
   "Aggiornamenti verificati": "Aktualizacje sprawdzone"
   "Aggiornamento annullato": "Aktualizacja anulowana"
