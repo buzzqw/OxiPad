@@ -333,8 +333,20 @@ impl State {
                 Event::ConfirmClose { tab } => {
                     self.confirm_close = Some(tab);
                 }
-                Event::CloseFinished { .. } => {
+                Event::CloseFinished { completed } => {
                     self.confirm_close = None;
+                    // Fine della coda di chiusura avviata per caricare
+                    // una sessione: pronta per il wrapper di update
+                    // (mai caricare dentro handle_events: rientro).
+                    if completed {
+                        if let Some(path) = self.pending_session_load.take() {
+                            self.session_load_ready = Some(path);
+                        }
+                    } else if self.pending_session_load.take().is_some() {
+                        self.status =
+                            "Caricamento sessione annullato: modifiche conservate".to_string();
+                    }
+                    self.pending_close_save_tab = None;
                 }
             }
         }

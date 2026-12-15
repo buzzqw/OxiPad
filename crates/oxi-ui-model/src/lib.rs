@@ -40,6 +40,11 @@ pub enum UnsavedPolicy {
 pub enum CloseReply {
     Discard,
     Cancel,
+    /// Salva prima di chiudere. Il modello non salva nulla: il
+    /// desktop intercetta questa risposta, salva la scheda e poi
+    /// risolve con `Discard`; se arriva qui, è trattata come
+    /// `Discard` (il chiamante ha dichiarato di aver salvato).
+    Save,
 }
 
 /// Comandi in ingresso.
@@ -237,9 +242,21 @@ impl Model {
     pub fn apply(&mut self, command: Command) -> Vec<Event> {
         let mut events = Vec::new();
         if self.pending.as_ref().is_some_and(|p| p.awaiting.is_some()) {
-            // Dialogo modale aperto: passa solo la risposta.
-            if let Command::ResolveClose { tab, reply } = command {
-                self.resolve_close(tab, reply, &mut events);
+            // Dialogo modale aperto: passa solo la risposta, più la
+            // sincronizzazione del salvataggio innescato dalla risposta
+            // stessa (`SetModified`/`SetPath` della scheda in conferma):
+            // senza, chi salva dalla conferma scriverebbe su disco ma
+            // il modello vedrebbe ancora la scheda modificata/senza
+            // percorso. Navigazione e aperture restano bloccate.
+            match &command {
+                Command::ResolveClose { tab, reply } => {
+                    let (tab, reply) = (*tab, *reply);
+                    self.resolve_close(tab, reply, &mut events);
+                }
+                Command::SetModified { .. } | Command::SetPath { .. } => {
+                    self.dispatch(command, &mut events);
+                }
+                _ => {}
             }
         } else {
             self.dispatch(command, &mut events);
@@ -446,7 +463,7 @@ impl Model {
         }
         pending.awaiting = None;
         match reply {
-            CloseReply::Discard => {
+            CloseReply::Discard | CloseReply::Save => {
                 self.remove_tab(tab, events);
                 self.continue_close(events);
             }

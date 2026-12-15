@@ -1730,6 +1730,15 @@ struct State {
     /// Ultimo mtime/len esterno già notificato in status bar (tab senza
     /// modifiche locali e follow spento), per non ripeterlo a ogni tick.
     external_notices: HashMap<TabId, (SystemTime, u64)>,
+    /// Caricamento sessione nominata in attesa: durante la coda di
+    /// chiusura con conferma delle schede modificate.
+    pending_session_load: Option<PathBuf>,
+    /// Sessione pronta da caricare (coda di chiusura completata):
+    /// il wrapper di update la applica a fine messaggio.
+    session_load_ready: Option<PathBuf>,
+    /// Scheda in attesa di «Salva con nome» durante una conferma di
+    /// chiusura con risposta Salva (tab senza percorso).
+    pending_close_save_tab: Option<TabId>,
     /// Tab di sessione differiti (`file/defer_session_tabs`): il documento
     /// viene letto dal disco solo alla prima attivazione.
     deferred_tabs: HashMap<TabId, PathBuf>,
@@ -3305,6 +3314,16 @@ fn update(state: &mut State, msg: Msg) -> Task<Msg> {
         env_sync::follow(state);
     }
     let task = update_inner(state, msg);
+    // Caricamento sessione differito: la coda di chiusura con conferma
+    // (`CloseAll` avviata dal dialogo sessioni) si è completata dentro
+    // `update_inner`; la sessione si applica solo ora, fuori da
+    // `handle_events`, per non rientrare nel modello a metà evento.
+    if let Some(path) = state.session_load_ready.take() {
+        if load_named_session(state, &path) {
+            state.sessions_dialog = None;
+        }
+        state.set_editor_keyboard(true);
+    }
     state.sync_modals();
     update_panels::reconcile_panel_layout(state);
     // «Aggiorna risultati automaticamente»: l'elenco segue il testo senza
@@ -5844,9 +5863,9 @@ fn save_named_session(state: &mut State, name: &str) -> bool {
 }
 
 fn load_named_session(state: &mut State, path: &Path) -> bool {
-    // upstream chiude i tab correnti con Save/Discard/Cancel prima di
-    // applicare la sessione. Qui non esiste ancora il ramo «Save» del
-    // dialogo: rifiutare è l'unica scelta che non perde modifiche.
+    // Il flusso normale (dialogo sessioni) chiude prima le schede con
+    // Save/Discard/Cancel e carica solo a coda completata: questa
+    // guardia resta per i chiamanti diretti, mai perdere modifiche.
     if state.has_modified_documents() {
         state.status = "Sessione non caricata: salva o chiudi i documenti modificati".to_string();
         return false;

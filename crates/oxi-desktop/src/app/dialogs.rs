@@ -542,12 +542,26 @@ pub(crate) fn confirm_overlay(c: Chrome, dark: bool) -> Element<'static, Msg> {
             }),
     )
     .on_press(Msg::ResolveClose(CloseReply::Cancel));
+    let save = mouse_area(
+        container(text("Salva").size(13).color(Color::WHITE))
+            .padding(Padding::from([6.0, 16.0]))
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color::from_rgb(0.20, 0.35, 0.55))),
+                border: Border {
+                    color: Color::from_rgb(0.35, 0.50, 0.70),
+                    width: 1.0,
+                    radius: 3.0.into(),
+                },
+                ..Default::default()
+            }),
+    )
+    .on_press(Msg::ResolveClose(CloseReply::Save));
     let panel = container(
         column![
             text("Chiudere il documento senza salvare?")
                 .size(15)
                 .color(c.text),
-            row![discard, cancel].spacing(8),
+            row![save, discard, cancel].spacing(8),
         ]
         .spacing(14),
     )

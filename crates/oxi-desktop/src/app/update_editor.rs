@@ -6,6 +6,17 @@
 
 use crate::*;
 
+/// La scheda risulta ancora modificata nel modello (dopo un tentativo
+/// di salvataggio riuscito il flag è spento da `save_tab`).
+fn tab_is_modified(state: &State, tab: TabId) -> bool {
+    state
+        .model
+        .snapshot()
+        .tabs
+        .iter()
+        .any(|entry| entry.id == tab && entry.modified)
+}
+
 /// Vero se il messaggio appartiene a questo gruppo.
 pub(crate) fn update_editor_handles(msg: &Msg) -> bool {
     matches!(
@@ -868,7 +879,46 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
             state.set_editor_keyboard(true);
         }
         Msg::SaveAsPicked(path) => {
-            if let Some(path) = path
+            if let Some(tab) = state.pending_close_save_tab.take() {
+                // «Salva» su una scheda senza percorso durante una
+                // conferma di chiusura (tipico: caricamento sessione):
+                // salva col nome scelto, poi fa proseguire la coda;
+                // annullare il dialogo aborta tutta la chiusura.
+                match path {
+                    Some(path) => {
+                        let events = state.model.apply(Command::ActivateTab(tab));
+                        state.handle_events(events);
+                        if let Some(editor) = state.documents.get_mut(&tab) {
+                            editor.set_highlight_mode(HighlightMode::for_path(&path));
+                        }
+                        state.model.apply(Command::SetPath { tab, path });
+                        state.save_tab(tab);
+                        if tab_is_modified(state, tab) {
+                            let why = state.status.clone();
+                            let events = state.model.apply(Command::ResolveClose {
+                                tab,
+                                reply: CloseReply::Cancel,
+                            });
+                            state.handle_events(events);
+                            state.status = format!("{why} — chiusura annullata");
+                        } else {
+                            let events = state.model.apply(Command::ResolveClose {
+                                tab,
+                                reply: CloseReply::Discard,
+                            });
+                            state.handle_events(events);
+                        }
+                    }
+                    None => {
+                        let events = state.model.apply(Command::ResolveClose {
+                            tab,
+                            reply: CloseReply::Cancel,
+                        });
+                        state.handle_events(events);
+                        state.status = "Salvataggio annullato: chiusura annullata".to_string();
+                    }
+                }
+            } else if let Some(path) = path
                 && let Some(tab) = state.active()
             {
                 if let Some(editor) = state.documents.get_mut(&tab) {
@@ -883,8 +933,47 @@ pub(crate) fn update_editor(state: &mut State, msg: Msg) -> Task<Msg> {
         }
         Msg::ResolveClose(reply) => {
             if let Some(tab) = state.confirm_close.take() {
-                let events = state.model.apply(Command::ResolveClose { tab, reply });
-                state.handle_events(events);
+                if reply == CloseReply::Save {
+                    let has_path = state
+                        .model
+                        .snapshot()
+                        .tabs
+                        .iter()
+                        .find(|entry| entry.id == tab)
+                        .is_some_and(|entry| entry.path.is_some());
+                    if has_path {
+                        // Salva, poi chiudi: se il salvataggio è
+                        // rifiutato (sola lettura, sorgente ODT/CSV...)
+                        // la coda si ferma e nulla va perso.
+                        state.save_tab(tab);
+                        if tab_is_modified(state, tab) {
+                            let why = state.status.clone();
+                            let events = state.model.apply(Command::ResolveClose {
+                                tab,
+                                reply: CloseReply::Cancel,
+                            });
+                            state.handle_events(events);
+                            state.status = format!("{why} — chiusura annullata");
+                        } else {
+                            let events = state.model.apply(Command::ResolveClose {
+                                tab,
+                                reply: CloseReply::Discard,
+                            });
+                            state.handle_events(events);
+                        }
+                    } else {
+                        // Senza percorso: «Salva con nome» sulla scheda
+                        // (attivata, come si aspetta il dialogo), poi
+                        // `SaveAsPicked` fa proseguire la coda.
+                        let events = state.model.apply(Command::ActivateTab(tab));
+                        state.handle_events(events);
+                        state.pending_close_save_tab = Some(tab);
+                        return save_as_task(state);
+                    }
+                } else {
+                    let events = state.model.apply(Command::ResolveClose { tab, reply });
+                    state.handle_events(events);
+                }
             }
         }
         Msg::ReloadConfirm => {

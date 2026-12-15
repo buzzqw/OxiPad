@@ -28,6 +28,7 @@ typst-syntax = "0.15.1"
 iced = { version = "=0.14.0", optional = true, default-features = false, features = [
     "tiny-skia",
     "x11",
+    "wayland",
     "thread-pool",
     "linux-theme-detection",
     "canvas",

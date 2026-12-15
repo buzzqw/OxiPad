@@ -213,6 +213,9 @@ impl State {
         self.language_auto.clear();
         self.external_change = None;
         self.external_notices.clear();
+        self.pending_session_load = None;
+        self.session_load_ready = None;
+        self.pending_close_save_tab = None;
         self.panels = workspace.panels.clone();
         // Come all'avvio: ordine dock e posizione anteprima stanno nelle
         // impostazioni, non nella sessione; senza layout si migra da lì.

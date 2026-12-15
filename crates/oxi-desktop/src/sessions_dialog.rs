@@ -2,11 +2,11 @@
 //! `plugin_manager`. Elenco con nome, data di modifica, numero di
 //! documenti e dimensione del file; filtro testuale; salvataggio con
 //! conferma esplicita di sovrascrittura; eliminazione a due passi;
-//! caricamento della riga selezionata (o doppio click). Se ci sono
-//! documenti modificati il caricamento viene rifiutato in modo sicuro
-//! e il motivo è mostrato qui: non esiste ancora un ramo
-//! «salva-e-carica» che chiuda i tab correnti, quindi questo dialogo
-//! non inventa scorciatoie che perderebbero modifiche.
+//! caricamento della riga selezionata (o doppio click). Con documenti
+//! modificati il caricamento passa dalla conferma di chiusura
+//! scheda per scheda (Salva / Scarta / Annulla, come upstream): la
+//! sessione si applica solo a chiusura completata, e annullare in un
+//! qualsiasi punto conserva tutto.
 
 use super::*;
 use iced::widget::{column, row};
@@ -130,20 +130,23 @@ fn set_warning(state: &mut State, warning: String) {
     }
 }
 
-/// Carica `path` se non ci sono documenti modificati; il rifiuto è
-/// sicuro (niente viene chiuso né scartato) e mostrato nel dialogo.
+/// Carica `path`. Con documenti modificati avvia la coda di chiusura
+/// con conferma (Salva/Scarta/Annulla per scheda): il caricamento
+/// avviene nel wrapper di `main::update` solo a coda completata;
+/// annullare conserva le modifiche. Senza modifiche carica subito.
 fn load_path(state: &mut State, path: PathBuf) -> Task<Msg> {
     if let Some(ui) = &mut state.sessions_dialog {
         ui.selected = Some(path.clone());
         ui.confirm_delete = None;
     }
     if state.has_modified_documents() {
-        set_warning(
-            state,
-            "Caricamento rifiutato: ci sono documenti modificati. \
-             Salvali o chiudili, poi riprova: il caricamento non li scarta."
-                .to_string(),
-        );
+        state.pending_session_load = Some(path);
+        state.sessions_dialog = None;
+        state.close(Command::CloseAll {
+            unsaved: UnsavedPolicy::Ask,
+        });
+        state.status =
+            "Caricamento sessione: conferma la chiusura dei documenti modificati".to_string();
         return Task::none();
     }
     if load_named_session(state, &path) {
@@ -676,7 +679,7 @@ mod tests {
     }
 
     #[test]
-    fn load_with_modified_documents_is_refused_inline() {
+    fn load_with_modified_documents_asks_save_discard_cancel() {
         let env = Env::new("sessions-dialog-load");
         let (mut state, _) = fresh(&env, 4, Doc::Md);
         let name = format!("sdload{}", std::process::id());
@@ -686,17 +689,105 @@ mod tests {
         let _ = update(&mut state, Edit::Save);
         assert!(path.is_file());
 
-        let body = "modifica non salvata da proteggere\n";
+        let body = "modifica da salvare prima del caricamento\n";
         set_text(&mut state, body);
+        let _ = update(&mut state, Edit::Select(path.clone()));
         let _ = update(&mut state, Edit::Load);
-        let ui = state
-            .sessions_dialog
-            .as_ref()
-            .expect("dialogo chiuso: caricamento riuscito?");
-        assert!(ui.warning.contains("modificati"), "{}", ui.warning);
+        // Coda di conferma partita: modifiche intatte, niente è chiuso.
+        assert!(
+            state.confirm_close.is_some(),
+            "manca la conferma di chiusura per scheda"
+        );
+        assert!(state.pending_session_load.is_some());
         assert_eq!(text(&state), body, "le modifiche sono state perse");
 
+        // Annulla: la sessione NON si carica e le modifiche restano.
+        let _ = crate::update(
+            &mut state,
+            Msg::ResolveClose(oxi_ui_model::CloseReply::Cancel),
+        );
+        assert!(state.confirm_close.is_none());
+        assert!(state.pending_session_load.is_none());
+        assert!(
+            state.status.contains("annullato"),
+            "status: {}",
+            state.status
+        );
+        assert_eq!(text(&state), body, "annullare ha perso le modifiche");
+
+        // Riprova e rispondi Salva: il file su disco riceve il testo e
+        // la sessione si carica a coda completata.
+        open(&mut state);
+        let _ = update(&mut state, Edit::Select(path.clone()));
+        let _ = update(&mut state, Edit::Load);
+        assert_eq!(text(&state), body);
+        let _ = crate::update(
+            &mut state,
+            Msg::ResolveClose(oxi_ui_model::CloseReply::Save),
+        );
+        let on_disk = fs::read_to_string(env.file("note.md")).unwrap_or_default();
+        assert_eq!(on_disk, body, "il documento non è stato salvato");
+        assert!(
+            state.status.contains("Sessione caricata"),
+            "status: {}",
+            state.status
+        );
+        assert!(state.sessions_dialog.is_none());
+        assert_ne!(text(&state), body, "la sessione non è stata applicata");
+
         let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir_all(&env.root);
+    }
+
+    #[test]
+    fn load_with_untitled_modified_asks_save_as_then_loads() {
+        let env = Env::new("sessions-dialog-load-untitled");
+        let (mut state, _) = fresh(&env, 5, Doc::Md);
+        let name = format!("sdunt{}", std::process::id());
+        let path = sessions_dir().join(format!("{name}.json"));
+        open(&mut state);
+        let _ = update(&mut state, Edit::Name(name.clone()));
+        let _ = update(&mut state, Edit::Save);
+        assert!(path.is_file());
+
+        // Documento senza nome, modificato.
+        state.model.apply(Command::NewUntitled);
+        state.insert_empty_tab();
+        let body = "testo senza nome da salvare con nome\n";
+        set_text(&mut state, body);
+
+        open(&mut state);
+        let _ = update(&mut state, Edit::Select(path.clone()));
+        let _ = update(&mut state, Edit::Load);
+        assert!(state.confirm_close.is_some());
+        assert_eq!(text(&state), body);
+
+        // «Salva» senza percorso: parte «Salva con nome», la coda resta
+        // in attesa della scelta del nome.
+        let _ = crate::update(
+            &mut state,
+            Msg::ResolveClose(oxi_ui_model::CloseReply::Save),
+        );
+        assert!(state.pending_close_save_tab.is_some());
+        assert_eq!(text(&state), body, "le modifiche sono state perse");
+
+        let target = env.root.join("senza-nome.md");
+        let _ = crate::update(&mut state, Msg::SaveAsPicked(Some(target.clone())));
+        assert_eq!(
+            fs::read_to_string(&target).unwrap_or_default(),
+            body,
+            "il documento non è stato salvato col nome scelto"
+        );
+        assert!(
+            state.status.contains("Sessione caricata"),
+            "status: {}",
+            state.status
+        );
+        assert!(state.pending_close_save_tab.is_none());
+        assert_ne!(text(&state), body, "la sessione non è stata applicata");
+
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(&target);
         let _ = fs::remove_dir_all(&env.root);
     }
 }

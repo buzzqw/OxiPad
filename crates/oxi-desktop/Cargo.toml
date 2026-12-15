@@ -23,6 +23,7 @@ iced = { version = "=0.14.0", default-features = false, features = [
     "wgpu",
     "tiny-skia",
     "x11",
+    "wayland",
     "thread-pool",
     "tokio",
     "linux-theme-detection",

@@ -260,6 +260,51 @@ fn commands_are_ignored_while_confirmation_is_pending() {
     assert!(Arc::ptr_eq(&before, &m.snapshot()));
 }
 
+/// Il salvataggio dalla conferma deve poter spegnere `modified` e
+/// assegnare il percorso mentre l'attesa è ancora aperta: sono i due
+/// comandi con cui il desktop registra l'esito di «Salva».
+#[test]
+fn save_sync_passes_while_confirmation_is_pending() {
+    let mut m = Model::default();
+    let [a] = open(&mut m, &["a"])[..] else {
+        panic!()
+    };
+    m.apply(Command::SetModified {
+        tab: a,
+        modified: true,
+    });
+    m.apply(Command::CloseTab {
+        tab: a,
+        unsaved: UnsavedPolicy::Ask,
+    });
+    m.apply(Command::SetModified {
+        tab: a,
+        modified: false,
+    });
+    m.apply(Command::SetPath {
+        tab: a,
+        path: PathBuf::from("salvato.txt"),
+    });
+    let snap = m.snapshot();
+    let tab = &snap.tabs[0];
+    assert!(!tab.modified, "SetModified deve passare durante l'attesa");
+    assert_eq!(
+        tab.path.as_deref(),
+        Some(Path::new("salvato.txt")),
+        "SetPath deve passare durante l'attesa"
+    );
+    // La conferma resta aperta e risolvibile.
+    let events = m.apply(Command::ResolveClose {
+        tab: a,
+        reply: CloseReply::Discard,
+    });
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::TabClosed { tab: t } if *t == a))
+    );
+}
+
 #[test]
 fn closing_active_tab_selects_right_then_left() {
     let mut m = Model::new(Options {
