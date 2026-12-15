@@ -8,6 +8,7 @@
 #
 # Uso:
 #   ./install.sh                     # build `fast`, installa in ~/.local
+#   PROFILE=auto ./install.sh        # profilo scelto in base a core/RAM (vedi sotto)
 #   PROFILE=release ./install.sh     # build release (LTO, ~5 min)
 #   ./install.sh --deps              # installa anche le dipendenze di sistema
 #   ./install.sh --all               # installa tutti i componenti opzionali
@@ -54,7 +55,7 @@ while [[ $# -gt 0 ]]; do
         --all) OPTIONAL_MODE="all" ;;
         --no-optional) OPTIONAL_MODE="none" ;;
         --profile)
-            [[ $# -ge 2 ]] || err "--profile richiede fast o release"
+            [[ $# -ge 2 ]] || err "--profile richiede un profilo (auto, fast, release, dev)"
             PROFILE="$2"; shift ;;
         --profile=*) PROFILE="${1#*=}" ;;
         --prefix)
@@ -67,9 +68,12 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$PROFILE" in
-    fast|release|dev) ;;
-    *) err "profilo non valido: $PROFILE (fast, release, dev)" ;;
+    fast|release|dev|auto) ;;
+    *) err "profilo non valido: $PROFILE (auto, fast, release, dev)" ;;
 esac
+# Profilo effettivo della build: per `auto` lo sceglie apply_auto_profile.
+TARGET_PROFILE="$PROFILE"
+AUTO_DESC=""
 
 BIN_DIR="$PREFIX/bin"
 APPS_DIR="$PREFIX/share/applications"
@@ -207,7 +211,7 @@ check_rust() {
         ok "Rust $have (>= $RUST_MIN)"
     else
         warn "Rust $have è più vecchio di $RUST_MIN: aggiorna con 'rustup update stable'."
-        [[ "$PROFILE" == "release" ]] && err "build release bloccata: toolchain troppo vecchia."
+        [[ "$TARGET_PROFILE" == "release" ]] && err "build release bloccata: toolchain troppo vecchia."
     fi
 }
 
@@ -368,17 +372,72 @@ choose_optional() {
     done
 }
 
+# ─── Profilo automatico ───────────────────────────────────────────────────────
+# Cargo non ha profili condizionali: il manifest è statico. L'«auto» sta
+# nello script: rileva core e RAM disponibili e imposta il profilo
+# effettivo tramite le variabili d'ambiente di configurazione Cargo
+# (CARGO_PROFILE_<PROFILO>_<CHIAVE> e CARGO_BUILD_JOBS), che vincono sul
+# manifest senza modificarlo. Override per ambienti limitati (cgroup,
+# container, CI): OXIPAD_AUTO_JOBS, OXIPAD_AUTO_MEM_GB.
+# OXIPAD_AUTO_DRY_RUN=1 stampa la scelta ed esce senza buildare.
+
+auto_jobs() {
+    if [[ -n "${OXIPAD_AUTO_JOBS:-}" ]]; then echo "$OXIPAD_AUTO_JOBS"; return; fi
+    if command -v nproc &>/dev/null; then nproc;
+    elif [[ $OS == macos ]] && command -v sysctl &>/dev/null; then sysctl -n hw.ncpu;
+    else echo 1; fi
+}
+
+auto_mem_gb() {  # 0 = non rilevabile
+    if [[ -n "${OXIPAD_AUTO_MEM_GB:-}" ]]; then echo "$OXIPAD_AUTO_MEM_GB"; return; fi
+    if [[ -r /proc/meminfo ]]; then
+        awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo
+    elif [[ $OS == macos ]] && command -v sysctl &>/dev/null; then
+        local bytes; bytes="$(sysctl -n hw.memsize 2>/dev/null || echo 0)"
+        echo $(( bytes / 1073741824 ))
+    else echo 0; fi
+}
+
+apply_auto_profile() {
+    local jobs mem cap_by_mem units
+    jobs="$(auto_jobs)"; mem="$(auto_mem_gb)"
+    # ~2 GiB per rustc concorrente/unità di codegen: oltre, il guadagno di
+    # parallelismo non vale il rischio di OOM sui processi più grandi
+    # (oxi-desktop in LTO è il caso critico).
+    if [[ $mem -gt 0 ]]; then
+        cap_by_mem=$(( mem / 2 )); (( cap_by_mem < 1 )) && cap_by_mem=1
+        (( jobs > cap_by_mem )) && jobs=$cap_by_mem
+    fi
+    units=$(( jobs < 16 ? jobs : 16 ))
+    if [[ $jobs -ge 4 ]]; then
+        # Abbastanza CPU da pagare una LTO: thin (non fat) per restare
+        # parallela, codegen-units commisurate alla macchina.
+        TARGET_PROFILE="release"
+        export CARGO_PROFILE_RELEASE_LTO="thin"
+        export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="$units"
+        AUTO_DESC="release, LTO thin, codegen-units=$units"
+    else
+        # Pochi core: niente LTO, build rapida e leggera (profilo fast,
+        # ma con unità ridotte invece delle 16 fisse del manifest).
+        TARGET_PROFILE="fast"
+        export CARGO_PROFILE_FAST_CODEGEN_UNITS="$units"
+        AUTO_DESC="fast (niente LTO), codegen-units=$units"
+    fi
+    export CARGO_BUILD_JOBS="$jobs"
+    info "Profilo auto: $AUTO_DESC, jobs=$jobs, RAM rilevata ${mem} GiB (0 = non rilevata)."
+}
+
 # ─── Build e installazione ────────────────────────────────────────────────────
 
 build_and_install() {
     cd "$ROOT"
-    info "Build OxiPad (profilo $PROFILE)..."
-    cargo build --profile "$PROFILE" -p oxi-desktop
+    info "Build OxiPad (profilo $TARGET_PROFILE${AUTO_DESC:+, $AUTO_DESC})..."
+    cargo build --profile "$TARGET_PROFILE" -p oxi-desktop
 
-    install -Dm755 "$ROOT/target/$PROFILE/oxipad" "$BIN_DIR/oxipad"
+    install -Dm755 "$ROOT/target/$TARGET_PROFILE/oxipad" "$BIN_DIR/oxipad"
     # L'ultima build locale resta anche nel repository (ignorata da git),
     # pronta da copiare o lanciare senza cercarla in target/.
-    install -Dm755 "$ROOT/target/$PROFILE/oxipad" "$ROOT/oxipad"
+    install -Dm755 "$ROOT/target/$TARGET_PROFILE/oxipad" "$ROOT/oxipad"
     install -Dm644 "$ROOT/assets/desktop/oxipad.desktop" "$APPS_DIR/oxipad.desktop"
     local size
     for size in 16 32 48 64 128 256; do
@@ -429,6 +488,14 @@ verify_install() {
 
 echo -e "${BOLD}=== OxiPad setup ===${RESET} ($OS/$DISTRO, profilo $PROFILE)"
 echo
+
+if [[ $PROFILE == auto ]]; then
+    apply_auto_profile
+    if [[ -n "${OXIPAD_AUTO_DRY_RUN:-}" ]]; then
+        info "Dry-run: nessuna build. Profilo effettivo: $TARGET_PROFILE ($AUTO_DESC)."
+        exit 0
+    fi
+fi
 
 check_rust
 

@@ -45,6 +45,7 @@ python3 tools/ledger_check.py --strict
 ./install.sh                    # `fast` profile: rebuilds in seconds
 ./install.sh --deps             # also install system libraries
 PROFILE=release ./install.sh    # full LTO, ~5 min: for distribution only
+PROFILE=auto ./install.sh       # sized to cores/RAM (thin-LTO parallel or fast): use for agent binary builds, not bare `cargo build --profile release`; only explicit `cargo test/clippy` commands keep their literal profiles
 ```
 
 Executables: `target/debug/oxipad`, `target/fast/oxipad`,

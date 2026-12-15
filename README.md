@@ -24,6 +24,7 @@ GPU-accelerated rendering with a software fallback, plus the command-line tools 
 ```bash
 ./install.sh                  # fast profile → ~/.local/bin/oxipad
 ./install.sh --deps           # also install the system libraries
+PROFILE=auto ./install.sh     # profile sized to the machine (thin-LTO parallel release on ≥4 cores, fast below)
 PROFILE=release ./install.sh  # full LTO build (~5 min, for distribution)
 ```
 
