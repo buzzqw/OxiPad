@@ -40,9 +40,9 @@ between); `./install.sh --deps` installs the libraries for both.
 
 ## Why people switch
 
-- **It feels instant.** Window mapped in ~0.03 to 0.12 s, a 3 MB LaTeX file open in
-  a third of a second, typing latency in single-digit milliseconds, measured on
-  everything from an Intel i7 down to a fanless N97 mini-PC (numbers below).
+- **It feels instant.** The window is mapped in 0.09 s, a 3 MB LaTeX file
+  opens in 0.16 s and typing latency stays in single-digit milliseconds,
+  with less memory than Geany, Gedit or Mousepad (numbers below).
 - **Your workspace, your layout.** Every panel docks to any side, stacks into
   tabbed groups, drags between areas, and detaches into its own real OS window
   for a second monitor. Layouts, sessions and even unsaved buffers survive
@@ -104,47 +104,27 @@ about 30 seconds.
 
 ## Measured performance
 
-| Metric | Value |
-|---|---|
-| LaTeX lexer, 3 MB (`samples/OBSSv2.tex`) | **11.5 ms** (261 MB/s) |
-| Startup to mapped window, no file / 3 MB document (Intel N97 mini PC, Xvfb) | **0.12 s / 0.26 s** |
-| Idle memory (PSS, no file / 3 MB document, same run) | **49 MB / 73 MB** |
-| Idle memory on the real display (N97, GPU) | **69 MB** |
-| Typing latency key→draw, 1 MB LaTeX (N97, real display) | **p50 6.0 ms, p95 11.7 ms** |
+All figures: OxiPad 1.0.65 release binary on an HP ProBook 450 G10 (Intel
+i7-1355U, 12 threads, 30 GB RAM, CachyOS, glibc 2.44), every editor under
+the same virtual display (Xvfb, software rendering), fresh profile,
+median of 5 runs, 3 MB LaTeX file `samples/OBSSv2.tex`:
 
-"Mapped window" is when the window appears, before its first frame is
-fully painted. Earlier live comparison on an Intel i7-1355U (medians of 3;
-PSS = proportional memory):
+| Editor | Startup (no file) | Open 3 MB `.tex` | Memory idle, no file | Memory idle, 3 MB | CPU idle |
+|---|---:|---:|---:|---:|---:|
+| **OxiPad** | **0.09 s** | **0.16 s** | **43 MB** | **58 MB** | **0 %** |
+| Geany | 0.26 s | 0.32 s | 66 MB | 81 MB | 0.25 % |
+| Gedit | 0.25 s | 0.28 s | 71 MB | 96 MB | 0.25 % |
+| Mousepad | 0.19 s | 0.25 s | 53 MB | 80 MB | 0 % |
+| Zed | n/a\* | 0.33 s | 304 MB | 312 MB | 1 % |
 
-| Editor | Startup | Open 3 MB `.tex` | PSS idle, no file / 3 MB |
-|---|---:|---:|---:|
-| **OxiPad** | **0.03 s** | 0.33 s | 83 MB / 106 MB |
-| Geany | 0.50 s | 0.51 s | 57 MB / 57 MB |
-| Gedit | 0.39 s | 0.40 s | 44 MB / 69 MB |
-| Mousepad | 0.32 s | 0.41 s | 31 MB / 58 MB |
-| Zed | n/a\* | 0.34 s | 218 MB / 229 MB |
-
-\*Zed's empty-workspace startup is not detected by the title poll. Full
-methodology, the Xvfb series and the caveats (e.g. live PSS splits shared
-GTK library pages across the running desktop) are in
-the benchmark notes kept with the benchmark scripts; reproduce with
-`python3 tools/bench_editors.py --real-display`.
-
-Memory of OxiPad 1.0.65 on an HP ProBook 450 G10 (Intel i7-1355U,
-12 threads, 30 GB RAM, CachyOS, kernel 7.3, glibc 2.44), `fast` profile
-build under Xvfb, heap from `heaptrack`, PSS after a 2 s settle:
-
-| File open | Value |
-|---|---:|
-| 3 MB LaTeX (`OBSSv2.tex`): peak heap at open | **14.2 MB** |
-| 3 MB LaTeX: live heap / PSS idle | **14.0 MB / 56.0 MB** |
-| 13 KB Rust source: live heap | **6.7 MB** |
-| 3 MB Rust source: live heap | **11.3 MB** |
-
-Idle CPU stays at 0 %. Release binary: 95 MB.
-
-Typing latency is instrumented with `OXIPAD_UI_BENCH=1` and measured with
-`tools/bench/bench_ui_latency.py` (N97 under Xvfb: p50 3.2 ms, p99 5.0 ms).
+Startup = until the window is mapped. Memory = PSS (proportional set
+size: shared pages split between the processes using them), after a 2 s
+settle. \*Zed's empty-workspace window is not detected by the title poll.
+On the same machine OxiPad's typing latency on a 1 MB LaTeX file
+(key → frame drawn) is p50 2.4 ms, p99 5.8 ms; the LaTeX lexer scans
+3 MB in 7.5 ms (398 MB/s); the release binary is 95 MB. Reproduce with
+`python3 tools/bench_editors.py`, `tools/bench/bench_ui_latency.py` and
+`cargo run --release -p oxi-latex-lexer --example bench -- samples/OBSSv2.tex`.
 
 ## Documentation
 
